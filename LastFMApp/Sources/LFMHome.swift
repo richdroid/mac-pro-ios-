@@ -12,10 +12,14 @@ import CoreText
 struct HomeView: View {
     @Environment(\.paneLayout) private var pane
     @Environment(\.openRoute) private var open
+    // Sideways and short (folded and turned, under 500 pt tall): WP7's panorama is portrait only (study line 103), and
+    // there it drew a giant "ast.fm" cut at the top and left with no tiles (posture-home 24-62 s). Windows 8's hub is
+    // the landscape form (audit item 3).
+    @State private var short = false
     private var store: Store { Store.shared }
     var body: some View {
         Group {
-            if pane {
+            if pane || short {
                 // Open flat, the wide screen: a Windows 8 hub, not the phone's panorama (Richard, 11-26 on build 81: "look at
                 // a windows 8 metro app").
                 MetroHub(go: go)
@@ -24,6 +28,10 @@ struct HomeView: View {
             }
         }
         .opacity(HomeLeave.shared.cleared ? 0 : 1)
+        .background {
+            Color.clear.ignoresSafeArea()
+                .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height && $0.size.height < 500 } action: { short = $0 }
+        }
         // Home's entrance plays at launch only. Built any later (opened deep by a link or a build's pose, or made again by a
         // turn of the posture while a hub covers it), home is first seen under a Back, and there it must be whole at rest:
         // its parts waited at -80 degrees for the swipe to end, so the Back showed the bare ground and an edge-on title,
@@ -31,7 +39,7 @@ struct HomeView: View {
         .environment(\.turnstileArrived, Home.launchedDeep || !FirstFrames.launching)
         // Open flat, Windows 8's hub ground: one flat dark colour behind the groups (Xbox Music 8.1's), the imagery carried by
         // the hero (lastfm.md §30.6). Folded and upright the panorama draws its own picture.
-        .background { (pane ? Color(white: 0.075) : Color.black).ignoresSafeArea() }
+        .background { (pane || short ? Color(white: 0.075) : Color.black).ignoresSafeArea() }
         .toolbarBackground(.hidden, for: .navigationBar)
         .onAppear { TileClock.shared.start(); HomeSwipe.moving = false; TouchTravel.swiped = false }
         // Back on home finds it as it was: everything flat again (reset once the hub has covered it).
@@ -61,25 +69,16 @@ struct HomeView: View {
 
     private func order(_ key: String) -> TurnstileOut { TurnstileOut(index: Home.order(key), count: Home.count) }
 
-    // Everything leaves first (0.25 s, feathered, the tapped one last), then the hub is pushed without the system's slide:
-    // its own turnstile brings it in.
+    // Since the build-92 audit (item 9): the push is PushTurn's (LFMTransit.swift). Home as it is on screen turns out in
+    // Core Animation from the tap, the hub is pushed under it at once, and the hub turns in once its first frames are on
+    // screen. The SwiftUI turn-out per part ran on the main thread the hub's build stalled: it showed as a cut to black,
+    // ~0.45 s of black and one frame of the turn-in (home-tap 39.0-39.7 s).
     private func go(_ key: String, _ hub: Hub, _ panel: Int?) {
-        guard HomeLeave.shared.chosen == nil else { return }
+        guard !PushTurn.shared.busy else { return }
         // A swipe begun on a tile or word, or one let go while the panorama still moves, is never a tap (WP7; gate on
         // build 71: a quick flick across the menu open flat opened History).
         if TouchTravel.swiped || HomeSwipe.moving { TouchTravel.swiped = false; return }
-        // Read by the turnstiles alone: the tiles and words under them aren't worked out again as they leave.
-        HomeLeave.shared.chosen = Home.order(key)
-        Task { @MainActor in
-            // The parts all but gone (the last starts at 0.06 s and swings 0.25 s, ease in), then the hub, whose own
-            // turnstile starts on its first frame: out and in chained, with no bare frames between (gate on build 71).
-            try? await Task.sleep(nanoseconds: UInt64(HomeLeave.wait(Home.order(key)) * 1_000_000_000))
-            var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { HomeLeave.shared.cleared = true }
-            // Two frames for the black to be on screen before the push's stall.
-            try? await Task.sleep(nanoseconds: 34_000_000)
-            open.hub(hub, panel)
-        }
+        open.hub(hub, panel)
     }
 }
 
@@ -93,10 +92,13 @@ struct HomeView: View {
 // scaled to the screen's height.
 private struct MetroHub: View {
     let go: (String, Hub, Int?) -> Void
+    @Environment(\.restSide) private var restSide
+    // Where the hub is panned: put back at its start on a fold, an unfold or a turn (see below).
+    @State private var pan = ScrollPosition(edge: .leading)
     private var store: Store { Store.shared }
     var body: some View {
         GeometryReader { out in
-            let insets = out.safeAreaInsets
+            let insets = out.safeAreaInsets.sides(restSide)
             GeometryReader { g in
                 let H = max(g.size.height, 1)
                 let u = min(1.15, max(0.8, H / 768))
@@ -142,7 +144,13 @@ private struct MetroHub: View {
                     // A fold, an unfold or a turn opens the hub afresh at its start, as Windows 8 opens a hub: the pan's
                     // offset from the posture before left a sliver of the hero at the left edge (Richard, 11-27: "when I
                     // fold in app").
-                    .id(Int(g.size.width.rounded()))
+                    // Not rebuilt for it any more (it was `.id(width)`: every width a fold animates through built the whole hub
+                    // again, part of the 0.6-2.9 s freezes on a fold, audit item 4): the pan is put back at the start once.
+                    .scrollPosition($pan)
+                    .onChange(of: Int(g.size.width.rounded())) { _, _ in
+                        var t = Transaction(); t.disablesAnimations = true
+                        withTransaction(t) { pan.scrollTo(edge: .leading) }
+                    }
                     // Windows 8's panning indicator instead of the system's bar (study §5): thin, at the foot, only while it pans.
                     .scrollIndicators(.hidden)
                     .onScrollPhaseChange { _, p in
@@ -373,17 +381,20 @@ private struct HomePanorama: View {
     @Environment(\.zoomSpace) private var space
     @Environment(\.turnstileArrived) private var arrived
     @ScaledMetric(relativeTo: .largeTitle) private var k: CGFloat = 1
+    @Environment(\.restSide) private var restSide
     private var store: Store { Store.shared }
     var body: some View {
         GeometryReader { out in
-            let insets = out.safeAreaInsets
+            let insets = out.safeAreaInsets.sides(restSide)
             GeometryReader { g in
                 let side = (leading: insets.leading, trailing: insets.trailing)
                 let W = max(g.size.width, 1), H = g.size.height
                 let pw = max(W - side.leading - side.trailing, 1)
                 // A section is the screen less WP7's 48 px, so the next one's first tiles show at the right; open upright,
                 // no wider than a phone's, so more of the next section shows (never stretched tiles).
-                let sec = min(pw - 48, 440)
+                // Open upright (audit item 7): the page less a 56 pt peek, as WP7 showed 48 px of the next section, not 90 % of
+                // it with "scrobblin" cut at the screen's edge. The tiles grow with it (and read larger, item 22).
+                let sec = pw > 500 ? pw - 56 : pw - 48
                 let count = 4
                 // WP7's panorama title (study §1): FontSize 187 on a 480 px screen (0.39 of the width), Light, plain white,
                 // Margin 10,-76,0,9 in its row under the 32 px tray: the letters' x-height starts 0.18 of the size below
@@ -418,6 +429,9 @@ private struct HomePanorama: View {
                 let bgSide = max(H * 1.02, W + bgRate * travel + 40)
                 let h = H - sectionsTop
                 #if canImport(UIKit)
+                // Never built at a size it isn't shown at (home made out of sight under a deep link measured nothing yet):
+                // the strip is laid out at its real size from its first frame (audit item 1).
+                if W < 200 || H < 200 { Color.black } else {
                 PanoramaStrip(
                     geo: PanoGeo(sec: sec, count: count, W: W, H: H, leading: side.leading, trailing: side.trailing, sectionsTop: sectionsTop,
                                  titleTop: titleTop, titleW: titleW, titleH: ceil(T * 1.45),
@@ -439,6 +453,7 @@ private struct HomePanorama: View {
                         }),
                     ])
                 .frame(width: W, height: H)
+                }
                 #else
                 Color.black
                 #endif

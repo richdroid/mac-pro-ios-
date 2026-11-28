@@ -179,6 +179,7 @@ struct Pager: View {
     @ScaledMetric(relativeTo: .largeTitle) private var k: CGFloat = 1
     // WP7's application title over the names: the hub's name in small capitals (or a title given).
     @Environment(\.hubName) private var hubName
+    @Environment(\.restSide) private var restSide
     @Environment(\.paneLayout) private var paned
     private var caps: String? { title ?? hubName }
     // The application title's line and the gap under it.
@@ -223,7 +224,8 @@ struct Pager: View {
     var body: some View {
         // The bars are read out here, where the safe area still stands: the reader inside is laid out past it.
         GeometryReader { out in
-        let insets = out.safeAreaInsets
+        // The sides as at rest while a swipe moves the page (LFMTransit.swift, audit item 2).
+        let insets = out.safeAreaInsets.sides(restSide)
         // The window's foot below this page, covered explicitly: ignoring the safe area left pushed hubs ~17 pt short of
         // the bottom edge with their last row cut under a black band (run 61 gate).
         let foot = Win.foot(out)
@@ -248,6 +250,9 @@ struct Pager: View {
             let line = zuneLine(nameSize)
             let namesFoot = namesTop + namesHeight / 2 + line / 2
             let cut = accessory == nil ? max(head, ceil(namesFoot) + 2) : head
+            // Nothing drawn before the page has its width: a first pass at no width drew Charts' sub-row as a miniature at
+            // the left for a quarter second (scroll-foot 9.85 s, audit item 12).
+            if g.size.width < 50 { Color.clear } else {
             ZStack(alignment: .topLeading) {
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 0) {
@@ -265,6 +270,9 @@ struct Pager: View {
                     .background(alignment: .topLeading) { FastSettle(lander: motion.lander, pivot: true) }
                 }
                 .scrollTargetBehavior(WPPaging(width: W, count: slotCount, motion: motion))
+                // Nothing of a page under the side strip, mid-swipe either: the incoming page ran under Back and the clock
+                // ("2,969", pivot-charts 22.6 s; his rule 11-27). Cut at the strip's leading edge, as the names are.
+                .mask(alignment: .topLeading) { Rectangle().frame(width: max(1, W - side.trailing)) }
                 .scrollPosition($pos)
                 .defaultScrollAnchor(UnitPoint(x: slotCount > 1 ? CGFloat(mid) / CGFloat(slotCount - 1) : 0, y: 0))
                 .scrollIndicators(.hidden)
@@ -272,6 +280,10 @@ struct Pager: View {
                 .onScrollGeometryChange(for: CGSize.self) { CGSize(width: $0.contentOffset.x, height: $0.containerSize.width) } action: { _, v in
                     // A landing's own report (its target, at once): the names are already animating there.
                     if motion.landing { return }
+                    // Before the carousel is put on its middle slot (place()), the scroll reports offset 0, which the names
+                    // read as the page before: Charts opened on "all time week month" with "all time" lit and snapped to
+                    // "week" 0.25 s later (scroll-foot 9.85-10.35 s, audit item 12). Only a finger moves them before that.
+                    if !placed, motion.phase == .idle { return }
                     motion.x = v.width
                     motion.sample(v.width)
                     motion.f = CGFloat(motion.basePage) + v.width / max(v.height, 1) - CGFloat(motion.mid)
@@ -363,6 +375,7 @@ struct Pager: View {
                 .offset(y: namesTop)
             }
             .frame(width: W, alignment: .topLeading)
+            }
         }
         .ignoresSafeArea(.container, edges: [.top, .horizontal])
         .padding(.bottom, -foot)
@@ -452,7 +465,9 @@ struct Pager: View {
             // WP7's pivot: the page's rows trail its edge as it comes in and lead it as it goes ("the new page's rows arrive
             // moving from the right and settle with the headers", study §3), a tenth of its distance from rest. A transform
             // from the scroll's geometry: no body runs for it.
-            .visualEffect { c, g in c.offset(x: g.frame(in: .scrollView(axis: .horizontal)).minX * 0.1) }
+            // Only the page coming in, and only behind its edge (audit item 6): rows led the leaving page by a tenth too, and
+            // the two pages' rows were drawn over each other mid-swipe ("Elec|rizons", pivot-charts 22.9 s).
+            .visualEffect { c, g in c.offset(x: max(0, g.frame(in: .scrollView(axis: .horizontal)).minX) * 0.1) }
             // A scroll bar only at a real edge of the screen (Richard, 11-26 on build 81 open flat: "the way this scroll bar
             // is placed is retarded"): a pane's edge is the seam, so open flat none.
             // Folded the side strip owns the right edge: a bar there ran down beside the clock (his song page, 11-27).

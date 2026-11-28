@@ -16,9 +16,9 @@ struct RoutePage: View {
             case .track(let s): TrackPage(s: s)
             }
         }
-        // Turned in whole about its left edge (WP7's page turnstile), never zoomed out of a cover any more.
+        // Turned in whole about its left edge (WP7's page turnstile, PushTurn), never zoomed out of a cover any more.
         .turnstile(0)
-        .holdsWhileMoving("page")
+        .restsWhileMoving("page")
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -56,7 +56,9 @@ struct PageLayout<Head: View, Rest: View>: View {
                 // page: the scroll's own top margin put the small capitals lower than every hub's (gate 2a, item 10).
                 Page(capsRow: true, scrolled: $scrolled) {
                     // Lazy: what's below the first screen is laid out as he scrolls, not in the push's first frames.
-                    LazyVStack(alignment: .leading, spacing: S.section) { head(wide); rest() }.padding(.top, TopBar.across() != nil ? 0 : S.head - 8)
+                    // Less the 8 pt the scroll's stack puts after its top marker: the small capitals sat 8 pt lower than on every
+                    // hub (caption top 70 px on hubs, 93 px here; audit item 16).
+                    LazyVStack(alignment: .leading, spacing: S.section) { head(wide); rest() }.padding(.top, (TopBar.across() != nil ? 0 : S.head - 8) - 8)
                 }
             }
         }
@@ -277,14 +279,18 @@ struct ArtistPage: View {
         // there's none).
         // The artist's photo or a plain dark ground, never the cover blown up behind the cover (Richard, 11-27 on the song
         // page: "this doesn't work either"; WP backgrounds ruling: the artist's photo, never the foreground art again).
-        PageLayout(ref: ArtistPhotos.shared.photo(name)) { wide in
+        // No photo (Deezer has none for many of his artists): their cover, muted, as the ground, never a pitch-black page
+        // (audit item 16; the artist page has no cover in front, so the cover is never behind itself).
+        PageLayout(ref: ArtistPhotos.shared.photo(name) ?? cover) { wide in
             // Richard, 11-27: "the artist page looks off". WP7/Zune's artist page: the name as the title (cut at the strip),
             // the photo as the ground, his own figures first (his plays, rank, first and last listened, time), then his
             // history with them, the songs, the albums, about, and who's related, as plain lists on the 12/24 grid.
             PageHead(title: name, ref: ref, wide: wide, story: story, noun: "artists", extra: [
-                info?.listeners.map { (compact($0), "listeners") },
-                info?.plays.map { (compact($0), "plays on Last.fm") },
-            ].compactMap { $0 }, cover: false) { EmptyView() }
+                // Their places held from the first frame ("–" until Last.fm answers), so the grid never grows under him
+                // (audit item 10: the page assembled in four steps).
+                (info?.listeners.map(compact) ?? "–", "listeners"),
+                (info?.plays.map(compact) ?? "–", "plays on Last.fm"),
+            ], cover: false) { EmptyView() }
         } rest: {
             if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent) }
             topTracks
@@ -338,7 +344,13 @@ struct ArtistPage: View {
         async let st = HistoryDB.reader.story(artist: name, median: median)
         async let c = ArtistArt.ref(name)
         async let inf = ArtistInfo.load(name)
-        let story0 = await st, cv = await c, i = await inf
+        // His own story (the phone's history, quick) before the page turns in: it turns in whole (PushTurn waits for this,
+        // 0.35 s at most), and only Last.fm's figures arrive later, in places already held.
+        let story0 = await st
+        guard !Task.isCancelled else { return }
+        story = story0
+        PushTurn.shared.pageReady()
+        let cv = await c, i = await inf
         // Last.fm's top tracks, each with his own plays of it, and covers from his history where he has them.
         let mine = await HistoryDB.reader.playsOf(artist: name, tracks: i.top.map(\.track))
         // Changed only if it's really another cover, so the seeded one isn't drawn again.
@@ -350,7 +362,6 @@ struct ArtistPage: View {
         }
         await afterPush(opened)
         guard !Task.isCancelled else { return }
-        story = story0
         if cv.key != cover?.key { cover = cv }
         Self.kept[name] = (cover, story)
         info = i
@@ -384,9 +395,11 @@ struct AlbumPage: View {
         let ref = ArtRef(artist: artist, album: album, url: image)
         PageLayout(ref: ArtistPhotos.shared.photo(artist), photoOf: artist) { wide in
             PageHead(title: album, ref: ref, wide: wide, story: story, noun: "albums", extra: [
-                info?.listeners.map { (compact($0), "listeners") },
-                info?.plays.map { (compact($0), "plays on Last.fm") },
-            ].compactMap { $0 }) { by }
+                // Their places held from the first frame ("–" until Last.fm answers), so the grid never grows under him
+                // (audit item 10: the page assembled in four steps).
+                (info?.listeners.map(compact) ?? "–", "listeners"),
+                (info?.plays.map(compact) ?? "–", "plays on Last.fm"),
+            ]) { by }
         } rest: {
             if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent) }
             tracks(ref)
@@ -456,12 +469,15 @@ struct AlbumPage: View {
         async let st = HistoryDB.reader.story(artist: artist, album: album, median: LengthFill.shared.median)
         async let inf = AlbumInfo.load(artist: artist, album: album)
         image = await HistoryDB.reader.artURL(artist, album)
-        let story0 = await st, i = await inf
+        let story0 = await st
+        guard !Task.isCancelled else { return }
+        story = story0
+        PushTurn.shared.pageReady()
+        let i = await inf
         var link = ArtStore.shared.appleMusic(ArtRef(artist: artist, album: album, url: image ?? i.image))
         if link == nil { link = await AppleMusic.shared.link(.album, artist: artist, title: album) }
         await afterPush(opened)
         guard !Task.isCancelled else { return }
-        story = story0
         info = i
         if image == nil { image = i.image }
         apple = link
@@ -481,9 +497,9 @@ struct TrackPage: View {
     var body: some View {
         PageLayout(ref: ArtistPhotos.shared.photo(s.artist), photoOf: s.artist) { wide in
             PageHead(title: s.title, ref: s.art, wide: wide, story: story, noun: "tracks", extra: [
-                info?.listeners.map { (compact($0), "listeners") },
-                info?.duration.map { (String(format: "%d:%02d", $0 / 60, $0 % 60), "length") },
-            ].compactMap { $0 }) { titles }
+                (info?.listeners.map(compact) ?? "–", "listeners"),
+                (info?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) } ?? "–", "length"),
+            ]) { titles }
         } rest: {
             if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent) }
             if let info, info.summary != nil || !info.tags.isEmpty {
@@ -549,10 +565,13 @@ struct TrackPage: View {
         let opened = Date()
         async let st = HistoryDB.reader.story(artist: s.artist, track: s.title, median: LengthFill.shared.median)
         async let inf = TrackInfo.load(s)
-        let story0 = await st, info0 = await inf
-        await afterPush(opened)
+        let story0 = await st
         guard !Task.isCancelled else { return }
         story = story0
+        PushTurn.shared.pageReady()
+        let info0 = await inf
+        await afterPush(opened)
+        guard !Task.isCancelled else { return }
         info = info0
         if let d = info0?.duration { await HistoryDB.shared.keepLengths([(s.artist, s.title, d)]) }
         var sim = await TrackInfo.similar(s)

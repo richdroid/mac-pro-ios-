@@ -86,37 +86,36 @@ struct RootView: View {
         // An artist, album or song page, WP7's way (gate on build 83: the zoom read as a cut, with the hub's small capitals
         // left over it): the page in front turns out about its left edge (0.15 s, ease in), the page is pushed with no
         // slide, and turns in from its first on-time frame (TurnstileIn). Black between, WP7's dark moment.
+        // Since the build-92 audit (items 9-11) both are PushTurn's (LFMTransit.swift): the screen turns out in Core Animation
+        // while the page is pushed under it, and the page turns in whole once its first frames are on screen. A detail page
+        // waits (0.35 s at most) for its own figures, so it turns in whole rather than assembling in steps.
         opener.go = { g in
-            guard !PageLeave.shared.leaving else { return }
-            if UIAccessibilityReduceMotion.on { stack.wrappedValue.append(.page(g)); return }
-            PageLeave.shared.leaving = true
-            // The turn-out is the render server's, on the page's own layer: flipping a 3D effect onto the whole SwiftUI
-            // page rebuilt its layers at the tap and froze it ~0.45 s, so the turn-out never showed (run 84, tap-artist).
-            let turned = PageLeave.turnOut()
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: UInt64(PageLeave.time * 1_000_000_000))
+            guard !PushTurn.shared.busy else { return }
+            PushTurn.shared.forward("page", waitsForPage: true) {
                 var t = Transaction(); t.disablesAnimations = true
                 withTransaction(t) { stack.wrappedValue.append(.page(g)) }
-                // The page under it put back flat once it's covered (it is found as it was on Back).
-                try? await Task.sleep(nanoseconds: 80_000_000)
-                PageLeave.restore(turned)
-                PageLeave.shared.leaving = false
             }
         }
         opener.hub = { h, panel in
-            // Home's words swing away first (HomeView); from anywhere else the page simply turns in.
-            var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { stack.wrappedValue.append(.hub(h, panel)) }
+            guard !PushTurn.shared.busy else { return }
+            PushTurn.shared.forward("hub") {
+                var t = Transaction(); t.disablesAnimations = true
+                withTransaction(t) { stack.wrappedValue.append(.hub(h, panel)) }
+            }
         }
         return PaneReader {
             NavigationStack(path: $path) {
                 HomeView()
-                    .holdsWhileMoving("home")
+                    .restsWhileMoving("home")
                     .navigationDestination(for: Nav.self) { n in
-                        switch n {
-                        case .hub(let h, let panel): HubView(hub: h, panel: panel)
-                        case .page(let g): RoutePage(go: g, space: space)
+                        Group {
+                            switch n {
+                            case .hub(let h, let panel): HubView(hub: h, panel: panel)
+                            case .page(let g): RoutePage(go: g, space: space)
+                            }
                         }
+                        // The whole page turns in (PushTurn); its parts don't swing again on their own.
+                        .environment(\.turnstileArrived, PushTurn.on)
                     }
                     .toolbarBackground(.hidden, for: .navigationBar)
             }
@@ -125,6 +124,16 @@ struct RootView: View {
             .tint(.white)
         }
         .onOpenURL { links.open($0) }
+        // The window's size, for the bar's settled place (BarClock): read again once a turn or a fold has settled.
+        .background {
+            Color.clear.ignoresSafeArea()
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in BarClock.shared.sizeChanged() }
+        }
+        .onAppear {
+            NavTransit.shared.onEnd = { BarClock.shared.refresh() }
+            armBack()
+        }
+        .onChange(of: path) { _, _ in armBack() }
         #if canImport(UIKit)
         // The screen in front, for the phone's motion telemetry (LFMMotion.swift).
         .onChange(of: path) { old, p in
@@ -149,6 +158,28 @@ struct RootView: View {
             default: path.append(.page(Go(route: .track(h), zoom: nil)))
             }
         }
+    }
+
+    // Back, tapped, is WP7's backward turnstile (out 0 to -80 degrees, in 50 to flat [S4]) instead of the system's slide,
+    // which left the leaving page groundless with a rounded corner that snapped square (audit item 11). Set on the page in
+    // front as each one arrives; the edge swipe and Back's long press are still the system's.
+    private func armBack() {
+        #if canImport(UIKit)
+        let stack = $path
+        Task { @MainActor in
+            for wait in [0.05, 0.45, 1.2] {
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
+                guard PushTurn.on, let nav = TopBar.navigation(), nav.viewControllers.count > 1, let top = nav.topViewController else { continue }
+                if top.navigationItem.backAction != nil { continue }
+                top.navigationItem.backAction = UIAction { _ in
+                    PushTurn.shared.back {
+                        var t = Transaction(); t.disablesAnimations = true
+                        withTransaction(t) { if !stack.wrappedValue.isEmpty { stack.wrappedValue.removeLast() } }
+                    }
+                }
+            }
+        }
+        #endif
     }
 
     static func name(_ n: Nav?) -> String {
@@ -212,7 +243,7 @@ struct HubView: View {
         .background { if hub == .nowPlaying { NowBackdrop(song: Store.shared.shown) } else { Backdrop(ref: Ground.hubs.pick?.ref) } }
         // Under the edge swipe UIKit re-insets the page in every frame, and both pages were laid out again and their type
         // redrawn each frame of the drag (profile films: 41-48 fps through the swipe). Held at rest size while it moves.
-        .holdsWhileMoving("hub")
+        .restsWhileMoving("hub")
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
     }

@@ -28,6 +28,12 @@ import MetricKit
     private var sendTask: Task<Void, Never>?
     private var lastSend: Date = .distantPast
     private var started = false
+    // Bytes per batch. The bridge refuses a body over 2 MB by dropping the connection, and from 11-28 05:12Z (build 85's
+    // first MetricKit delivery) every batch of 200 lines was over it, so nothing from 86 to 92 ever arrived: the same
+    // head batch was sent and refused at each flush. Batches are now cut by size, halved after each refusal, and a
+    // single line the bridge still refuses is dropped rather than blocking everything behind it.
+    private var budget = 256 * 1024
+    private var refusals = 0
 
     private let bridge: URL? = {
         var a = (UserDefaults.standard.string(forKey: "address") ?? "").trimmingCharacters(in: .whitespaces)
@@ -62,7 +68,19 @@ import MetricKit
         MXMetricManager.shared.add(MetricSink.shared)
         #endif
         StallSampler.shared.start()
+        // An episode the app leaves mid-way (home button, a call, the lock) measures the app asleep, not a hitch: build
+        // 85's "vscroll home worst 85,779 ms" was one. It is thrown away, not sent.
+        for n in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
+            NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { MotionProbe.shared.discard() }
+            }
+        }
         flushSoon(after: 5)
+    }
+    func discard() {
+        guard ep != nil else { return }
+        ep = nil
+        stopLink()
     }
 
     // MARK: Episodes
@@ -158,6 +176,9 @@ import MetricKit
         let now = l.timestamp
         let interval = max(l.targetTimestamp - l.timestamp, 1.0 / 240)
         StallSampler.beat = now
+        // A gap of more than 8 s with the app not active is a suspension the notifications missed (Control Centre,
+        // a banner pulled down): drop the episode.
+        if e.last > 0, now - e.last > 8, UIApplication.shared.applicationState != .active { discard(); return }
         if e.last > 0 {
             let gap = now - e.last
             if let lifted = e.lifted, now > lifted { e.after.add(gap: gap, interval: e.interval) } else { e.drag.add(gap: gap, interval: e.interval) }
@@ -219,6 +240,10 @@ import MetricKit
     // MARK: Sending
 
     func add(_ line: [String: Any]) {
+        var line = line
+        // No one line may outweigh a batch: a MetricKit payload is cut, an episode's stall stacks are thinned.
+        if let p = line["payload"] as? String, p.utf8.count > 60_000 { line["payload"] = String(p.prefix(60_000)); line["payload_cut"] = true }
+        if let st = line["stalls"] as? [[String: Any]], st.count > 8 { line["stalls"] = Array(st.sorted { ($0["ms"] as? Double ?? 0) > ($1["ms"] as? Double ?? 0) }.prefix(8)); line["stalls_cut"] = st.count }
         pending.append(line)
         if pending.count > 3000 { pending.removeFirst(pending.count - 3000) }
         save()
@@ -234,25 +259,49 @@ import MetricKit
             try? await Task.sleep(nanoseconds: UInt64(s * 1e9))
             // Never while a finger is on the glass or a motion is running.
             while self?.ep != nil { try? await Task.sleep(nanoseconds: 500_000_000) }
-            await self?.flush()
+            let next = await self?.flush()
             self?.sendTask = nil
+            // The follow-up is asked for here: from inside flush() the running task would swallow it.
+            if let next { self?.flushSoon(after: next) }
         }
     }
-    func flush() async {
-        guard let bridge, !pending.isEmpty else { return }
-        let batch = Array(pending.prefix(200))
+    @discardableResult func flush() async -> Double? {
+        guard let bridge, !pending.isEmpty else { return nil }
+        // Lines from the head until the byte budget is spent (always at least one); a line that can't be encoded goes.
+        var batch: [[String: Any]] = [], bytes = 0
+        while batch.count < pending.count, batch.count < 200 {
+            let line = pending[batch.count]
+            guard JSONSerialization.isValidJSONObject(line), let d = try? JSONSerialization.data(withJSONObject: line) else {
+                pending.remove(at: batch.count); continue
+            }
+            if !batch.isEmpty, bytes + d.count > budget { break }
+            batch.append(line); bytes += d.count + 1
+        }
+        guard !batch.isEmpty else { save(); return nil }
         let device: [String: Any] = ["model": Self.model, "os": UIDevice.current.systemVersion, "build": Self.build]
-        guard let body = try? JSONSerialization.data(withJSONObject: ["device": device, "episodes": batch]) else { return }
-        var r = URLRequest(url: bridge); r.httpMethod = "POST"; r.timeoutInterval = 15
+        guard let body = try? JSONSerialization.data(withJSONObject: ["device": device, "episodes": batch]) else { return nil }
+        var r = URLRequest(url: bridge); r.httpMethod = "POST"; r.timeoutInterval = 20
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.httpBody = body
-        guard let (_, resp) = try? await URLSession.shared.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200 else {
+        let result = try? await URLSession.shared.data(for: r)
+        let code = (result?.1 as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else {
             lastSend = Date()
-            return
+            // Refused (4xx), or the connection dropped under a big body (the old bridge's 2 MB cut): send less next
+            // time. A lone line refused three times over is dropped so it can't hold the queue.
+            if (400..<500).contains(code) || (code == 0 && body.count > 64 * 1024) {
+                refusals += 1
+                budget = max(16 * 1024, budget / 2)
+                if batch.count == 1, refusals >= 3 { pending.removeFirst(); refusals = 0; save() }
+                return 3
+            }
+            return nil
         }
+        refusals = 0
+        budget = min(256 * 1024, budget * 2)
         pending.removeFirst(min(batch.count, pending.count))
         save()
-        if !pending.isEmpty { flushSoon(after: 2) }
+        return pending.isEmpty ? nil : 2
     }
     private static let model: String = {
         var s = utsname(); uname(&s)

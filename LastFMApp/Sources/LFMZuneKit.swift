@@ -330,7 +330,18 @@ extension View {
 // Read from the stack's own bar, so a page's small capitals sit on Back's row and its huge names start right under it,
 // never a bar's height lower (Richard, 2026-11-25: "i also dont like that its artificially lowered").
 enum TopBar {
+    // As last read at rest for this window size (BarClock): the same place in a push's first frames as at rest, and the
+    // settled place after a turn, never the bar caught mid-move.
     @MainActor static func across() -> CGRect? {
+        let clock = BarClock.shared
+        _ = clock.tick
+        let size = Win.bounds.size
+        if let k = clock.kept, k.size == size { return k.rect }
+        let live = liveAcross()
+        if !NavTransit.shared.inFlight { clock.kept = (size, live) }
+        return live
+    }
+    @MainActor static func liveAcross() -> CGRect? {
         #if canImport(UIKit)
         guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
               let n = nav(w.rootViewController) else { return nil }
@@ -499,7 +510,8 @@ struct WPPaging: ScrollTargetBehavior {
         let mean = Double(d) / T
         let x1 = min(0.6, max(0.16, mean / max(Double(abs(v)), 1)))
         // Slower releases a little longer, so the gentle curve isn't hurried.
-        return Curve(x1: x1, duration: T + (x1 - 0.16) * 0.15)
+        // Capped near WP7's ~0.36-0.39 s (audit item 13: run 89's landings had crept to a 428 ms median).
+        return Curve(x1: x1, duration: min(0.38, T + (x1 - 0.16) * 0.06))
     }
     #if canImport(UIKit)
     private var pending: (() -> Void)?
@@ -692,11 +704,13 @@ struct LiveTile<Front: View, Back: View>: View {
 // - It steps 12 pt into the home indicator's area (the icons stay well above it), so the slab is the band, not a block.
 struct AppBar<Buttons: View>: View {
     @Binding var open: Bool
+    @Environment(\.restSide) private var restSide
     @ViewBuilder let buttons: () -> Buttons
     static var band: CGFloat { 64 }
     var body: some View {
         GeometryReader { g in
-            let l = g.safeAreaInsets.leading, t = g.safeAreaInsets.trailing
+            let i = g.safeAreaInsets.sides(restSide)
+            let l = i.leading, t = i.trailing
             // Half the side strip's width the other way: the buttons' centre is the screen's, kept clear of the dots.
             let shift = min((t - l) / 2, max(0, g.size.width / 2 - 150))
             ZStack(alignment: .trailing) {
@@ -829,16 +843,15 @@ enum Win {
 struct ScreenBleed<C: View>: View {
     @ViewBuilder let content: (CGSize) -> C
     var body: some View {
+        // The reader itself covers the page's whole area, safe areas included (audit item 5, build 92): read from inside the
+        // safe area and sized from the window, the picture stopped 16 pt short of the foot on every hub without an
+        // application bar (a black band slicing the last row, lfm-library/-history/-name), and as a page slid off under the
+        // edge swipe the picture stayed pinned to the window and the page slid on as a black card (home-tap 60.7 s).
+        // Ignoring the safe area it is the page's own size and moves with the page.
         GeometryReader { g in
-            // The whole window from wherever this reader sits in it: the insets alone still left the home indicator's
-            // strip black under the last row upright and folded (run 62, history and now playing).
-            let i = g.safeAreaInsets, f = g.frame(in: .global), w = Win.bounds
-            let x = w.width > 0 ? max(0, f.minX - w.minX) : i.leading, y = w.height > 0 ? max(0, f.minY - w.minY) : i.top
-            let size = CGSize(width: max(g.size.width + i.leading + i.trailing, w.width > 0 ? w.maxX - f.minX + x : 0),
-                              height: max(g.size.height + i.top + Win.foot(g), w.height > 0 ? w.maxY - f.minY + y : 0))
-            content(size).frame(width: size.width, height: size.height).clipped()
-                .offset(x: -x, y: -y)
+            content(g.size).frame(width: g.size.width, height: g.size.height).clipped()
         }
+        .ignoresSafeArea()
     }
 }
 

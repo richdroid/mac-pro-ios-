@@ -109,16 +109,44 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         for (i, s) in sections.enumerated() { hosts[i].rootView = s }
         if resized {
             stopLanding()
-            // Laid out by bounds and position (anchor at the top left): a frame under a transform is undefined.
-            func lay(_ v: UIView?, _ r: CGRect) { guard let v else { return }; v.layer.bounds = CGRect(origin: .zero, size: r.size); v.layer.position = r.origin }
-            lay(bgHost?.view, CGRect(x: 0, y: 0, width: g.bgSide, height: g.H))
-            lay(clip, CGRect(x: 0, y: 0, width: max(1, g.W - g.trailing), height: g.H))
-            lay(titleHost?.view, CGRect(x: g.leading + 10, y: g.titleTop, width: g.titleW + 40, height: g.titleH))
-            strip.layer.anchorPoint = .zero
-            lay(strip, CGRect(x: 0, y: g.sectionsTop, width: g.ring * 3, height: max(1, g.H - g.sectionsTop)))
-            for h in hosts { h.view.layer.bounds = CGRect(x: 0, y: 0, width: g.sec, height: max(1, g.H - g.sectionsTop)) }
-            apply(p, span: (p, p))
+            layAll(g, "update")
         }
+    }
+
+    // Every part placed for the geometry, and each hosted view laid out at once at its size. Laid out by bounds and position
+    // (anchor at the top left): a frame under a transform is undefined.
+    private var laidIn: CGSize?
+    private func layAll(_ g: PanoGeo, _ why: String) {
+        func lay(_ v: UIView?, _ r: CGRect) {
+            guard let v else { return }
+            v.layer.anchorPoint = .zero
+            v.layer.bounds = CGRect(origin: .zero, size: r.size); v.layer.position = r.origin
+        }
+        lay(bgHost?.view, CGRect(x: 0, y: 0, width: g.bgSide, height: g.H))
+        lay(clip, CGRect(x: 0, y: 0, width: max(1, g.W - g.trailing), height: g.H))
+        lay(titleHost?.view, CGRect(x: g.leading + 10, y: g.titleTop, width: g.titleW + 40, height: g.titleH))
+        lay(strip, CGRect(x: 0, y: g.sectionsTop, width: g.ring * 3, height: max(1, g.H - g.sectionsTop)))
+        for h in hosts { h.view.layer.anchorPoint = .zero; h.view.layer.bounds = CGRect(x: 0, y: 0, width: g.sec, height: max(1, g.H - g.sectionsTop)) }
+        apply(p, span: (p, p))
+        if view.window != nil {
+            laidIn = view.bounds.size
+            for v in ([bgHost?.view, titleHost?.view] + hosts.map { $0.view as UIView? }).compactMap({ $0 }) { v.setNeedsLayout(); v.layoutIfNeeded() }
+        }
+        HitchLog.shared.note(String(format: "pano %@ view %.0fx%.0f W %.0f H %.0f sec %.0f top %.0f title %.0f p %.0f page %d window %@",
+                                    why, view.bounds.width, view.bounds.height, g.W, g.H, g.sec, g.sectionsTop, g.titleTop, p, page,
+                                    view.window == nil ? "no" : "yes"))
+    }
+    // Home made out of sight (under a hub opened deep, a link, a pose) was laid out before it was ever in the window, and
+    // came back by Back black under the drag, then with its sections 250 pt up and a turn out of place ("t.fm" over the
+    // words, the lower half black; edge-back-pivot-end, edge-back-portrait-end; audit item 1). Laid out again here, in
+    // the window and before its first frame, and whenever its view's size isn't the one it was laid out for.
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        if let g = geo { layAll(g, "appearing") }
+    }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if let g = geo, view.window != nil, laidIn != view.bounds.size { layAll(g, "layout") }
     }
 
     private func newHost(_ v: AnyView, in parent: UIView) -> UIHostingController<AnyView> {
