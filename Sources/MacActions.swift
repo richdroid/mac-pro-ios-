@@ -141,7 +141,7 @@ struct MPActionRow: View {
                     // Nothing to ask about ("Nothing to clean."), or a refusal: that answer is the outcome.
                     if e.ok == false || n == nil || !Self.wouldDo(e.say) { withAnimation(Motion.quick) { answer = e }; return }
                     asking = (e.say ?? "go ahead", n!)
-                } catch { failure = MacFiles.unreachable(error) ? Phrase.macAway : error.localizedDescription }
+                } catch { failure = MacFiles.unreachable(error) ? Phrase.macAway : AppModel.say(error) }
             }
         } else { run(nonce: nil) }
     }
@@ -154,7 +154,7 @@ struct MPActionRow: View {
                 withAnimation(Motion.quick) { answer = e; answeredAt = Date() }
             } catch {
                 // No answer: whether it ran isn't known, and the row says so rather than "done".
-                failure = MacFiles.unreachable(error) || (error as? URLError)?.code == .timedOut ? "The Mac didn’t answer, so it’s not known whether that ran. Check again in a moment." : error.localizedDescription
+                failure = MacFiles.unreachable(error) || (error as? URLError)?.code == .timedOut ? "The Mac didn’t answer, so it’s not known whether that ran. Check again in a moment." : AppModel.say(error)
             }
         }
     }

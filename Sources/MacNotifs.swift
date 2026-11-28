@@ -160,7 +160,7 @@ struct MacNotifsView: View {
     }
     func post(_ path: String, _ body: [String: Any]) async -> MacActionResult {
         do { return try await model.api.macDo(path, body, timeout: 40) }
-        catch { return MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer, so it’s not known whether that closed. This page checks again by itself." : error.localizedDescription) }
+        catch { return MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer, so it’s not known whether that closed. This page checks again by itself." : AppModel.say(error)) }
     }
     // What the Mac shows now takes over from what was taken out here; Status's count follows with its next reading.
     func settle() async {

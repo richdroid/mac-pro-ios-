@@ -781,7 +781,7 @@ struct MacHealthView: View {
         fixingWhat = names.count == 1 ? names[0] : names.isEmpty ? "what’s down" : names.dropLast().joined(separator: ", ") + " and " + names.last!
         withAnimation(Motion.quick) { fixing = Date() }
         do { report = try await model.api.macBringUp() }
-        catch { fixNote = MacFiles.unreachable(error) ? "The Mac stopped answering while fixing. It may still be working; this page checks again by itself." : error.localizedDescription }
+        catch { fixNote = MacFiles.unreachable(error) ? "The Mac stopped answering while fixing. It may still be working; this page checks again by itself." : AppModel.say(error) }
         withAnimation(Motion.quick) { fixing = nil }
     }
 
@@ -906,7 +906,7 @@ struct MacRestartView: View {
             do { checks = try await model.api.macChecks(); return }
             catch {
                 if MacFiles.unreachable(error), Date().timeIntervalSince(started) < 10 { try? await Task.sleep(nanoseconds: 2_000_000_000); continue }
-                failure = MacFiles.unreachable(error) ? Phrase.macAway : error.localizedDescription
+                failure = MacFiles.unreachable(error) ? Phrase.macAway : AppModel.say(error)
                 return
             }
         }
@@ -931,7 +931,7 @@ struct MacRestartView: View {
                 watch.asked(confirmed: false)
                 withAnimation(Motion.quick) { restarted = true }
             } else {
-                failure = MacFiles.unreachable(error) ? "Can’t reach the Mac. Nothing was restarted." : error.localizedDescription
+                failure = MacFiles.unreachable(error) ? "Can’t reach the Mac. Nothing was restarted." : AppModel.say(error)
             }
         }
     }

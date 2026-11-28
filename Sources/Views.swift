@@ -1885,7 +1885,7 @@ struct ClaudeTab: View {
             let running = try await model.api.restartSession(key)
             // Back running speaks for itself in the row; only a session that couldn't start needs a word.
             sessionNote = running ? nil : "It will start when the Mac can reach Claude. It tries every two minutes."
-        } catch { sessionNote = error.localizedDescription }
+        } catch { sessionNote = AppModel.say(error) }
         await model.refresh()
     }
     // The limits first, the sessions straight under them, then the figures and the service (Richard, 2026-11-10: "also
@@ -2993,7 +2993,7 @@ struct SignInView: View {
         let api = API(base: base)
         if !code.isEmpty {
             do { try await api.login(code: code) }
-            catch { note = MacFiles.unreachable(error) || error is URLError ? "Can’t reach a Mac at this address. Is Tailscale on?" : error.localizedDescription; return }
+            catch { note = MacFiles.unreachable(error) || error is URLError ? "Can’t reach a Mac at this address. Is Tailscale on?" : AppModel.say(error); return }
         }
         do {
             _ = try await api.statusData()
@@ -3271,7 +3271,7 @@ struct SeedSection: View {
                     // At home it installs by itself; away, its row gets Install once the Mac has signed it.
                     await model.refresh()
                 }
-                catch { addFail = error.localizedDescription }
+                catch { addFail = AppModel.say(error) }
             }
         }
     }
