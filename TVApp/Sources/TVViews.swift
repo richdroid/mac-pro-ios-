@@ -258,7 +258,7 @@ struct RootView: View {
     @ViewBuilder private func tabPage(_ t: Int) -> some View {
         switch t {
         case 3: Page(title: "Watch", tab: 3, accessory: AnyView(WatchFilterKey()), retaps: resets[3, default: 0]) { FilmsTab() }
-        case 0: Page(title: "Remote", tab: 0, accessory: AnyView(SpeakerKey()), retaps: resets[0, default: 0]) { RemoteTab() }
+        case 0: Page(title: "Remote", tab: 0, accessory: AnyView(HStack(spacing: 10) { EpisodesKey(); SpeakerKey() }), retaps: resets[0, default: 0]) { RemoteTab() }
         default: Page(title: "Search", tab: 6, retaps: resets[6, default: 0]) { SearchPage() }
         }
     }
@@ -1295,8 +1295,7 @@ struct RemoteTab: View {
         if s.screen == "screensaver" { return "Screensaver" }
         // What's playing, by name, rather than the app it's playing in. Only while it's what's on, never one left behind.
         if model.videoIsCurrent, let p = s.session, !p.showName.isEmpty {
-            // The episodes line under the picture already says "S2 E3 · …": the header has just the show (r26), folded
-            // and open alike now the line is under the picture folded too.
+            // The episodes key beside the name already says "S2 E3": the header has just the show (r26).
             let lined = p.pkg == "com.stremio.one" && p.episodeLine != nil && nextUp.series != nil
             return ([p.showName] + (lined ? [] : Self.detail(p))).joined(separator: " · ")
         }
@@ -1356,15 +1355,8 @@ struct RemoteTab: View {
             .settledAnimation(.easeOut(duration: 0.2), value: model.starting?.played)
         }
     }
-    // The episode line's place is kept from the start of an episode's flick, so it fills in rather than pushes in.
-    var seriesOn: Bool {
-        (model.starting?.line?.hasPrefix("S") ?? false) || model.status?.session?.seasonEpisode != nil
-            || (Date().timeIntervalSince(model.startEndedAt) < 12 && lastStartWasSeries)
-    }
-    @State private var lastStartWasSeries = false
-    @ViewBuilder var episodes: some View {
-        if session && seriesOn { ZStack { EpisodesLine() }.frame(height: 46) } else { EpisodesLine() }
-    }
+    // Which episode is on, and the way to the others, is a key beside the page's name (EpisodesKey): a line of its own under
+    // the picture kept an empty place across the page whenever no show was on (Richard, 2026-11-29).
     // Asleep or out of reach, the picture is dark with a moon or a cut wire, not the last frame passed off as now.
     var dark: Bool { asleep || unreachable || away != nil }
     static let dim = 0.35
@@ -1498,7 +1490,6 @@ struct RemoteTab: View {
         .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
         // Whether something was on when the TV was last heard: kept through a drop, so its keys stay (dimmed).
         .onChange(of: model.status?.session != nil, initial: true) { _, has in if !unreachable { hadSession = has } }
-        .onChange(of: model.starting?.line) { _, line in if let line { lastStartWasSeries = line.hasPrefix("S") } }
     }
     // The pad with volume, across the column's whole width: − and + at the column's two edges (over the first and last
     // keys of the row below) with the pad between them and a slim level bar under it; or, where the column is tall, the
@@ -1527,9 +1518,9 @@ struct RemoteTab: View {
             Transport(playing: .some(model.songPlaying(m))).opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable).transition(.opacity)
         }
     }
-    // The bar and the episode line under the picture, with their spacing: the picture is sized as if they're always there,
-    // folded and open.
-    static let underRoom = barSlot + 46 + 28
+    // What hangs under the picture at its tallest, with its spacing: the bar, or Mint's player (68 pt) in its place. The
+    // picture is sized as if it's always there, so it never changes size as something starts.
+    static let underRoom: CGFloat = 68 + 14
     // Open upright, the transport's keys in the picture's pane: 64 pt (the least a key is), ⏯ a little bigger, on the
     // column's five places, so each sits over the key under it across the fold.
     static let upperKey: CGFloat = 64, upperPlay: CGFloat = 72
@@ -1564,26 +1555,29 @@ struct RemoteTab: View {
             // Typing, the episode line and Mint's player step aside, in every posture: open flat they sat half under the
             // keyboard, and upright the picture's pane gives its height to the bar and the keys (an episode line at the
             // shrunken picture's width read "Episo…", CI 69af3dc). Folded does the same.
-            if !lay { episodes.columnRole(.under); music.columnRole(.under) }
+            if !lay { music.columnRole(.under) }
             // Typing, the keyboard comes up over this pane's foot: the tiles and the send box step aside rather than show
             // through it.
             if !lay {
                 // Out of reach, the tiles can't open anything on the TV: dimmed with every other key, the ring on the app in
                 // front with them (r33: bright, Stremio's ring lit, beside a dimmed pad).
+                // At the column's foot, level with the last row of keys beside it: the room over goes between what's on and
+                // the apps, rather than under the apps (open flat, an empty band under the tiles in his 2026-11-29 shot).
                 if apps, model.status?.apps?.isEmpty == false {
-                    QuickApps().opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+                    Spacer(minLength: 0)
+                    AppTiles(maxRows: panes ? 3 : 2, least: panes ? AppTiles.widest : AppTiles.narrowest)
+                        .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
                         .settledAnimation(.easeInOut(duration: 0.3), value: unreachable).columnRole(.aligned)
                 }
                 // No search box here: Search is its own tab (Richard, 2026-11-11).
             }
             // Upright the field is the pane's foot: a second spacer split the room and floated it (Remote gate 4).
-            if !stackedUpright { Spacer(minLength: 0) }
+            if !stackedUpright && (lay || !apps || model.status?.apps?.isEmpty != false) { Spacer(minLength: 0) }
         }
         .settledAnimation(.spring(response: 0.45, dampingFraction: 0.9), value: musicShown)
         // The bar and the episode line come and go with the TV's status, which is set with no animation: faded in and
         // out here rather than popped (the 2026-11-10 motion pass). Their room is kept either way (PictureColumn).
         .settledAnimation(.easeOut(duration: 0.25), value: session)
-        .settledAnimation(.easeOut(duration: 0.25), value: seriesOn)
         // Open upright, the keys' column's own margins (12 pt), so its edges are theirs across the fold; the fold's own
         // band is under it there, so less at the foot.
         .padding(.horizontal, stackedUpright ? 12 : 20).padding(.bottom, stackedUpright ? 8 : 16)
@@ -1620,84 +1614,86 @@ struct RemoteTab: View {
         }
         // Beside the picture (open flat, folded sideways) the pane is narrow: 6 pt margins leave five 64 pt keys their
         // 8 pt gaps (at 12 they were 62 pt, gate 2026-11-14).
-        .padding(.horizontal, stackedUpright ? 12 : 6).padding(.bottom, panes ? 16 : 8)
-        // The apps, at the foot in every posture (2026-11-20): the same row folded and open; open flat they are the tiles
-        // under the picture.
-        .stripUnder(!panes && !lay ? appStrip : nil)
+        // Its foot level with the picture's column beside it (16 pt), where the apps end.
+        .padding(.horizontal, stackedUpright ? 12 : 6).padding(.bottom, 16)
+        // The apps are in the picture's column in every posture beside the pad (open flat, folded sideways), so the pad
+        // has this column's whole height: folded sideways it was a 120 pt ring over a row of two tiles.
         .opacity(stackedUpright && epPanel.open ? 0 : 1).allowsHitTesting(!(stackedUpright && epPanel.open))
         .modifier(KeysArrive(gate: keysGate))
     }
-    // Open upright, not typing: the picture beside the pad, then the bar, the transport, the episode line, the keys'
-    // row, volume, and the apps at the foot. Every place is kept whatever is on, so nothing moves as a show starts.
+    // Folded and open upright, not typing: the picture beside the pad, then the bar, the transport, the keys' row and the
+    // apps. Every place is kept whatever is on, so nothing moves as a show starts; the height left over is shared evenly
+    // between the rows, never left as one band (Richard, 2026-11-29, folded: "looks retarded" — an empty band where the
+    // episode line's place was kept, and another under the picture). The episode line went to a key beside the page's
+    // name (EpisodesKey), so no place on the page is kept for something that's only there with a show.
     func uprightColumn(width: CGFloat, height: CGFloat, margin: CGFloat = 20) -> some View {
-        // The page's own width and edges: the title, the picture, the keys and the apps start on one line (the column
-        // was 520 pt in the middle of a 669 pt screen: three left edges, gate on b97a5e7).
+        // The page's own width and edges: the title, the picture, the keys and the apps start on one line, the title's
+        // 20 pt in from the edge (folded the column was 14 pt in, under a title 20 pt in).
+        let w = width - 2 * margin
         func gridFor(_ k: CGFloat) -> RemoteGrid {
-            var g = RemoteGrid.keys(width - 2 * margin, maxKey: k)
-            g.width = max(g.width, width - 2 * margin)
+            var g = RemoteGrid.keys(w, maxKey: k)
+            g.width = max(g.width, w)
             g.play = min(g.key + 8, 104)
             return g
         }
-        // Folded there is less height: the same rows, 10 pt apart rather than 14.
-        let gap: CGFloat = height < 600 ? 10 : 14
-        let strip = AppStrip.tile * TVLook.bannerSize.height / TVLook.bannerSize.width + 8
-        // One arrangement whatever is on: the picture beside the pad, and places kept for the bar, the transport and the
-        // episode line. It was two (the picture over the pad when nothing was on), and the first reading, about 1.5 s after
-        // opening, moved everything from one to the other in a spring (audit of 5b7b503). What's on only fills the places.
-        let rows: CGFloat = 4
-        func roomFor(_ g: RemoteGrid) -> CGFloat { max(0, height - (g.key + Self.barSlot + g.play + 46 + strip + 8) - gap * rows) }
-        // The spare height goes to the controls, not to gaps (ruling b): the keys from 72 down only until the pad has
-        // 110 pt, then up (to 96) into whatever the pad, capped by the row's width beside the picture, can't use. With
-        // volume gone (11-24) that room was an empty band folded.
-        let dMax = ((gridFor(72).width - 16) * 9 / 25).rounded(.down)
-        var k: CGFloat = 72
-        while k > 52, roomFor(gridFor(k)) < 110 { k -= 2 }
-        while k < 96, roomFor(gridFor(k + 2)) >= dMax { k += 2 }
+        // The least room between two rows: folded there is less height.
+        let least: CGFloat = height < 600 ? 12 : 14
+        // Between the picture and the pad: air enough that the two read as two things, not one crowded row.
+        let between: CGFloat = 20
+        let apps = AppTiles.apps(model.status?.apps).count
+        func tiles(_ rows: Int) -> AppTiles.Plan { AppTiles.plan(width: w, apps: apps, maxRows: rows, least: AppTiles.narrowest) }
+        // What's left for the pad's row once the bar, the transport, the keys' row, the apps and the least gaps are counted.
+        func room(_ g: RemoteGrid, _ rows: Int) -> CGFloat {
+            height - (g.key + Self.barSlot + g.play + tiles(rows).height + 8) - 4 * least
+        }
+        // The pad as big as its share of the row allows (the picture keeps the rest, 16:9), 240 pt at most so the picture
+        // is the bigger of the two open upright; the keys as big as the width allows, coming down only if the pad would
+        // drop under 110 pt.
+        let dCap = min(240, ((w - between) * 0.45).rounded(.down))
+        var k: CGFloat = 96
+        while k > 64, room(gridFor(k), 1) < 110 { k -= 2 }
         let grid = gridFor(k)
-        let room = roomFor(grid)
-        let w = grid.width
-        // Where the width holds the keys back (folded: five keys and their 8 pt gaps), the pad takes more of its row, up to
-        // 45% (the picture stays the bigger of the two); what's still over is shared between the rows, never one band.
-        let d = max(110, min(((w - 16) * 0.45).rounded(.down), room))
-        let pw = min(w - 16 - d, d * 16 / 9)
-        let spread = min(16, max(0, room - d) / (rows + 1)).rounded(.down)
-        return VStack(spacing: 0) {
-            VStack(spacing: gap + spread) {
-                HStack(spacing: max(16, w - pw - d)) {
-                    picture(closable: true).frame(width: pw, height: pw * 9 / 16)
-                    pad.frame(width: d, height: d)
+        // A second row of apps where they need one and it costs the pad nothing (folded): the room is used for tiles he
+        // can press, not for gaps.
+        let rows = tiles(2).rows == 2 && room(grid, 2) >= dCap ? 2 : 1
+        let r = room(grid, rows)
+        let d = max(110, min(dCap, r))
+        let pw = min(w - between - d, d * 16 / 9)
+        // What's still over goes evenly to the four gaps, so the rows are spread down the page at one spacing.
+        let gap = least + (max(0, r - d) / 4).rounded(.down)
+        return VStack(spacing: gap) {
+            HStack(spacing: 0) {
+                picture(closable: true).frame(width: pw, height: pw * 9 / 16)
+                Spacer(minLength: between)
+                pad.frame(width: d, height: d)
+            }
+            .frame(width: w, height: d)
+            ZStack {
+                if !musicShown && session { progress }
+                // Nothing on: the bar's bare track, so its place reads as the bar it is, never a hole (tv-pass-1122).
+                else { Capsule().fill(.white.opacity(0.1)).frame(height: RemoteGrid.barH).frame(maxHeight: .infinity, alignment: .top).padding(.top, 8) }
+            }.frame(width: w, height: Self.barSlot)
+            ZStack {
+                if musicShown, let m = model.nowMusic { Transport(size: grid.key, playSize: grid.play, playing: .some(model.songPlaying(m))).frame(width: grid.width + grid.gap) }
+                else {
+                    // Idle: still there, dimmed and still, so no key ever moves when something starts (tv-pass-1122).
+                    let idle = !session
+                    Transport(size: grid.key, playSize: grid.play).frame(width: grid.width + grid.gap)
+                        .opacity(idle ? 0.35 : 1).allowsHitTesting(!idle).accessibilityHidden(idle)
                 }
-                .frame(width: w)
-                ZStack {
-                    if !musicShown && session { progress }
-                    // Nothing on: the bar's bare track, so its place reads as the bar it is, never a hole (tv-pass-1122).
-                    else { Capsule().fill(.white.opacity(0.1)).frame(height: RemoteGrid.barH).frame(maxHeight: .infinity, alignment: .top).padding(.top, 8) }
-                }.frame(width: grid.width, height: Self.barSlot)
-                ZStack {
-                    if musicShown, let m = model.nowMusic { Transport(size: grid.key, playSize: grid.play, playing: .some(model.songPlaying(m))).frame(width: grid.width + grid.gap) }
-                    else {
-                        // Idle: still there, dimmed and still, so no key ever moves when something starts (tv-pass-1122).
-                        let idle = !session
-                        Transport(size: grid.key, playSize: grid.play).frame(width: grid.width + grid.gap)
-                            .opacity(idle ? 0.35 : 1).allowsHitTesting(!idle).accessibilityHidden(idle)
-                    }
-                }
-                .frame(width: grid.width, height: grid.play)
-                .opacity(model.flickHandoff ? 0 : unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
-                ZStack { Color.clear; if seriesOn && (session || musicShown) { episodes } }.frame(width: grid.width, height: 46)
-                VStack(spacing: gap) {
-                    keysBlock(grid, transport: false)
-                }
+            }
+            .frame(width: w, height: grid.play)
+            .opacity(model.flickHandoff ? 0 : unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+            keysBlock(grid, transport: false)
                 .opacity(epPanel.open ? 0 : 1).allowsHitTesting(!epPanel.open)
                 .modifier(KeysArrive(gate: keysGate))
-            }
-            Spacer(minLength: 8)
-            AppStrip(inset: margin).opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable).padding(.bottom, 8)
+            AppTiles(maxRows: rows, least: AppTiles.narrowest, width: w)
+                .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+                .settledAnimation(.easeInOut(duration: 0.3), value: unreachable)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-    @ViewBuilder var appStrip: some View {
-        AppStrip().opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+        .frame(width: w)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
     // The folded column as it was before typing began, kept while typing so the keys don't move or shrink.
     @State private var foldedGrid: RemoteGrid?
@@ -1773,7 +1769,7 @@ struct RemoteTab: View {
                 // Folded and turned sideways: the picture beside the pad, as open. Not through FoldSplit, whose split
                 // arrangement shows only its first pane on the folded display (54832f8's shot: no pad and no keys at all).
                 HStack(spacing: 0) {
-                    side(apps: false).ignoresSafeArea(lay ? .keyboard : [], edges: .bottom).overlay { episodesPanel() }.frame(maxWidth: .infinity)
+                    side(apps: true).ignoresSafeArea(lay ? .keyboard : [], edges: .bottom).overlay { episodesPanel() }.frame(maxWidth: .infinity)
                     keysColumn.frame(maxWidth: .infinity)
                 }
             } else {
@@ -1793,7 +1789,7 @@ struct RemoteTab: View {
                 // Folded and not typing: the open phone's column at this width (2026-11-20). The old folded column put the
                 // transport under the apps row and its keys at 42 pt (gate on cbfc0b5).
                 if !lay {
-                    GeometryReader { g in uprightColumn(width: g.size.width, height: g.size.height, margin: 14) }
+                    GeometryReader { g in uprightColumn(width: g.size.width, height: g.size.height) }
                         .overlay { episodesPanel() }
                 } else {
                 GeometryReader { geo in
@@ -1811,7 +1807,7 @@ struct RemoteTab: View {
                         if !lay {
                             picture(closable: true).frame(width: grid.width, height: grid.width * 9 / 16).transition(.opacity)
                             if !musicShown { progress.frame(width: grid.width) }
-                            episodes.frame(width: grid.width); music.frame(width: grid.width)
+                            music.frame(width: grid.width)
                         } else if typingPic >= grid.width * 0.5 {
                             picture(closable: true).frame(width: typingPic, height: typingPic * 9 / 16).transition(.opacity)
                         }
@@ -1836,7 +1832,6 @@ struct RemoteTab: View {
                 .settledAnimation(.spring(response: 0.45, dampingFraction: 0.9), value: musicShown)
                 // As open: the lines under the picture fade with the TV's status rather than pop.
                 .settledAnimation(.easeOut(duration: 0.25), value: session)
-                .settledAnimation(.easeOut(duration: 0.25), value: seriesOn)
                 .padding(.horizontal, 14).padding(.bottom, 8)
                 // The apps under the column, inside the page's own width: as a bottom inset the row ran on under the
                 // tab rail, which cut a tile in half (CI b88affc, folded).
@@ -1917,13 +1912,6 @@ struct RemoteTab: View {
 }
 
 private extension View {
-    // A row at the foot of this view, within its width (never under the tab rail beside it).
-    func stripUnder<S: View>(_ strip: S?) -> some View {
-        VStack(spacing: 0) {
-            self
-            if let strip { strip.clipped().padding(.bottom, 8) }
-        }
-    }
     // One of a key row's five equal places, the key centred in it.
     func slot() -> some View { frame(maxWidth: .infinity) }
     func columnRole(_ role: PictureColumn.Role) -> some View { layoutValue(key: PictureColumn.RoleKey.self, value: role) }
@@ -2221,37 +2209,6 @@ struct StartingNote: View {
 // The apps as one row at the Remote's foot: the launcher's banners, small, sliding sideways, the row ending in the way to
 // all of them. The same row in every posture that hasn't room for the tiles.
 enum AppsRoute: Hashable { case all }
-struct AppStrip: View {
-    @Environment(TVModel.self) var model
-    @Environment(\.pagePush) private var pagePush
-    static let tile: CGFloat = 96
-    var inset: CGFloat = 14
-    var body: some View {
-        let apps = AppsTab.watching(model.status?.apps ?? [])
-        let all = apps.isEmpty ? (model.status?.apps ?? []) : apps
-        let h = Self.tile * TVLook.bannerSize.height / TVLook.bannerSize.width
-        // The banners slide; the key to all of them stays whole at the row's end (it was the last thing in the slide, cut
-        // by the screen's edge: gate on cbfc0b5).
-        HStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) { ForEach(all.prefix(8)) { Banner(app: $0, browses: false, width: Self.tile) } }
-            }
-            // Faded out at its end where more banners follow, and at its start once slid, as Watch's shelves are (RowEdge):
-            // clipped, the last banner was cut square at the edge with nothing to say the row went on (designer gate on
-            // polish-1127).
-            .rowEdge()
-            Button { model.tick(); pagePush.push(AppsRoute.all) } label: {
-                Image(systemName: "square.grid.2x2").font(.system(size: 18, weight: .semibold))
-                    .frame(width: max(h, 44), height: max(h, 44))
-                    .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: TVLook.banner, style: .continuous))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).accessibilityLabel("All apps")
-        }
-        .padding(.horizontal, inset)
-        .frame(height: max(h, 44))
-    }
-}
 // Every app on the TV, opened from the Remote's row.
 struct AppsPage: View {
     var body: some View {
@@ -2262,14 +2219,74 @@ struct AppsPage: View {
             .barPage()
     }
 }
-struct QuickApps: View {
+// The TV's apps on the Remote: whole tiles only, as many across as the width takes at `least` wide or more, in as many rows
+// as they need up to `maxRows`, and the key to all of them in the place after the last one shown. Never a tile cut by the
+// screen's edge or faded out at a row's end (Richard, 2026-11-29, folded: the app in front, YouTube, ring and all, cut
+// through its logo by the sliding row's fade before the key to all of them).
+struct AppTiles: View {
     @Environment(TVModel.self) var model
-    // Never two tiles at the pane's edges with a hole between (r18): at least three across, sized to share the width
-    // equally, as many as fit at the launcher's own size where there's more room. Up to two rows of whole tiles.
+    @Environment(\.pagePush) private var pagePush
+    var maxRows = 2
+    var least: CGFloat = narrowest
+    // Given where the page works its rows out from the width (folded, open upright); measured otherwise.
+    var width: CGFloat? = nil
+    @State private var measured: CGFloat = 0
+    static let gap: CGFloat = 8
+    // The least a tile is: beside the keys (folded, open upright, folded sideways), and in open flat's wider pane.
+    static let narrowest: CGFloat = 76, widest: CGFloat = 104
+    static var aspect: CGFloat { TVLook.bannerSize.height / TVLook.bannerSize.width }
+    // The apps to watch with, in his order; every app only where none of them is known.
+    static func apps(_ all: [TVStatus.App]?) -> [TVStatus.App] {
+        let watch = AppsTab.watching(all ?? [])
+        return watch.isEmpty ? (all ?? []) : watch
+    }
+    struct Plan { var across: Int, rows: Int, tile: CGFloat, tileHeight: CGFloat, height: CGFloat }
+    static func plan(width: CGFloat, apps: Int, maxRows: Int, least: CGFloat) -> Plan {
+        let n = max(3, Int((width + gap) / (least + gap)))
+        let t = max(20, ((width - CGFloat(n - 1) * gap) / CGFloat(n)).rounded(.down))
+        // The apps and the key after them, in whole rows.
+        let r = max(1, min(maxRows, (apps + n) / n))
+        let h = (t * aspect).rounded()
+        return Plan(across: n, rows: r, tile: t, tileHeight: h, height: CGFloat(r) * h + CGFloat(r - 1) * gap)
+    }
+    enum Place: Identifiable {
+        case app(TVStatus.App), all
+        var id: String { if case .app(let a) = self { return a.id } else { return "all apps" } }
+    }
     var body: some View {
-        TileRows(tile: TVLook.bannerSize, gap: TVLook.gap, rows: 2, least: 3) { w in
-            ForEach(Array(AppsTab.watching(model.status?.apps ?? []).prefix(12))) { Banner(app: $0, width: w) }
+        let apps = Self.apps(model.status?.apps)
+        let w = width ?? measured
+        let p = Self.plan(width: max(w, 1), apps: apps.count, maxRows: maxRows, least: least)
+        let places = apps.prefix(p.across * p.rows - 1).map { Place.app($0) } + [.all]
+        VStack(alignment: .leading, spacing: Self.gap) {
+            ForEach(0..<p.rows, id: \.self) { row in
+                HStack(spacing: Self.gap) {
+                    ForEach(places[min(places.count, row * p.across)..<min(places.count, (row + 1) * p.across)]) { place in
+                        switch place {
+                        case .app(let a): Banner(app: a, browses: false, width: p.tile)
+                        case .all: allKey(p.tile, p.tileHeight)
+                        }
+                    }
+                }
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: p.height, alignment: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if abs($0 - measured) > 0.5 { measured = $0 } }
+        .opacity(w > 0 ? 1 : 0)
+    }
+    // The key to every app on the TV: a tile like the rest, so the row ends on a whole shape.
+    func allKey(_ t: CGFloat, _ h: CGFloat) -> some View {
+        Button { model.tick(); pagePush.push(AppsRoute.all) } label: {
+            VStack(spacing: 3) {
+                Image(systemName: "square.grid.2x2").font(.system(size: 16, weight: .semibold))
+                Text("All apps").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .frame(width: t, height: h)
+            .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: TVLook.banner, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: TVLook.banner, style: .continuous))
+        }
+        .buttonStyle(PressCard()).accessibilityLabel("All apps")
     }
 }
 // Whole tiles in rows: as many across as fit, at most `rows` rows, spread to fill the width. Any that don't fit go out of
