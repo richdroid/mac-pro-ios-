@@ -11,10 +11,12 @@ import SwiftUI
 struct DashboardTab: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject private var remote = ConsoleRemote.shared
-    @ObservedObject private var music = MacMusicStore.shared
-    let s: Status
+    // Only whether Apple Music's lyrics are up on the Mac: watching the whole Music store redrew the remote on every
+    // read of the song (each 2 s in a session), and the Music section below has its own.
+    @ObservedObject private var lyrics = MacMusicStore.shared.lyricsUp
     var side: Side = .all
-    init(_ s: Status, side: Side = .all) { self.s = s; self.side = side }
+    // The Mac's status isn't kept: nothing here reads it, and held, every reading (each second) redrew the whole remote.
+    init(_ s: Status, side: Side = .all) { self.side = side }
     var st: ConsoleState? { remote.state }
     var running: Bool { st?.running == true }
     // The Mac can be asked: it has been read, has the routes, and can be reached.
@@ -30,7 +32,7 @@ struct DashboardTab: View {
         if st.display == "asleep" { return .asleep }
         if st.screenStepAside == true { return .aside }
         // Apple Music's lyrics on the Mac's screen (the music session): the dashboard is aside on purpose.
-        if music.on, music.s?.lyricsOff != true, st.frontmost != true { return .lyrics }
+        if lyrics.up, st.frontmost != true { return .lyrics }
         if st.frontmost == false { return .behind }
         return .on
     }
@@ -44,6 +46,8 @@ struct DashboardTab: View {
         })
     }
 
+    // Drawn at least once since launch (a visit, or RootView's warm-up): a warm-up then has nothing left to do.
+    @MainActor static var drawn = false
     var body: some View {
         Group {
             switch side {
@@ -53,6 +57,7 @@ struct DashboardTab: View {
             case .right: switches; MacMusicSection()
             }
         }
+        .onAppear { Self.drawn = true }
         .task(id: side) { if side != .right { await remote.loop(model) } }
         .modifier(MacMusicLoop(on: side != .left))
         .onChange(of: remote.busy) { _, b in if b == nil { asked = [:] } }

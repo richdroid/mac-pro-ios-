@@ -96,10 +96,20 @@ enum PhoneMusic {
     #endif
 }
 
+// Whether Apple Music's lyrics are up on the Mac's screen, on its own: the Dashboard's remote dims the boards for it and
+// watches only this, not every read of the song.
+@MainActor
+final class MacLyricsUp: ObservableObject {
+    @Published fileprivate(set) var up = false
+}
+
 @MainActor
 final class MacMusicStore: ObservableObject {
     static let shared = MacMusicStore()
-    @Published private(set) var s: MacSession?
+    let lyricsUp = MacLyricsUp()
+    @Published private(set) var s: MacSession? {
+        didSet { let u = s?.on == true && s?.lyricsOff != true; if lyricsUp.up != u { lyricsUp.up = u } }
+    }
     @Published private(set) var readAt = Date()
     @Published private(set) var legacy = false
     @Published private(set) var speaker: MacAudioList.Output?
@@ -138,11 +148,11 @@ final class MacMusicStore: ObservableObject {
                              speakerState: ss.speakerConnected == true ? "connected" : "off", song: o.title.map { .init(title: $0, artist: o.artist, playing: o.state == "playing") })
         }
         if busy == nil, let got {   // a press began meanwhile: its own read follows
-            available = true
-            UserDefaults.standard.set(true, forKey: "macMusic.available")
-            if got != s { s = got }
-            legacy = old
-            readAt = Date()
+            // Each set only when it changes: every set redraws the Music section, and this runs every 2 to 10 s.
+            if !available { available = true; UserDefaults.standard.set(true, forKey: "macMusic.available") }
+            // When this reading of the song was taken, for its place between reads: kept while the song is as it was.
+            if got != s { s = got; readAt = Date() }
+            if legacy != old { legacy = old }
             let path = got.on ? got.song?.cover : nil
             if path != coverPath { coverPath = path; await loadCover(model, path) }
         }
@@ -150,8 +160,10 @@ final class MacMusicStore: ObservableObject {
         guard busy == nil, got != nil else { return }
         if let gotAudio {
             let sp = gotAudio.outputs.first { $0.id == gotAudio.preferred }
-            if sp != speaker { speaker = sp }
-            UserDefaults.standard.set(sp?.id, forKey: "macMusic.speakerID"); UserDefaults.standard.set(sp?.name, forKey: "macMusic.speakerName")
+            if sp != speaker {
+                speaker = sp
+                UserDefaults.standard.set(sp?.id, forKey: "macMusic.speakerID"); UserDefaults.standard.set(sp?.name, forKey: "macMusic.speakerName")
+            }
         }
     }
     private func loadCover(_ model: AppModel, _ path: String?) async {
@@ -421,7 +433,8 @@ struct MacMusicSection: View {
     }
 
     private var progress: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { c in
+        // Each second only while a song plays: idle, it redrew a dimmed "–:––" every second for nothing.
+        TimelineView(.periodic(from: .now, by: session && s?.song?.playing == true ? 1 : 3600)) { c in
             let d = s?.song?.duration ?? 0
             let live = session && d > 0
             let playing = s?.song?.playing == true

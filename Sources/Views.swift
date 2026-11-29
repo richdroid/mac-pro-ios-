@@ -68,6 +68,8 @@ struct MacProApp: App {
         let model = self.model
         Task { @MainActor in
             for _ in 0..<80 where !model.gotFresh { try? await Task.sleep(nanoseconds: 250_000_000) }
+            // After the Dashboard's warm-up (RootView), as a hand reaching for the bar would be.
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
             TabTour.run([0, 6, 1, 2, 5]) { model.tab = $0 }
         }
     }
@@ -596,6 +598,24 @@ struct RootView: View {
         }
         #endif
     }
+    // The Dashboard made once the same way, a moment after the macOS page, so its first visit from the tab bar costs what
+    // every later one does: its first visit drew 1.3 to 1.6 s after the tap open upright and flat, the slowest tab, most of
+    // it the runtime looking up its views' types for the first time (CI f40f6be's stall samples). Not if he's on it or
+    // has been, not mid-slide or mid-scroll; its reads don't start (it isn't the tab in front).
+    func warmDashboard() {
+        #if canImport(UIKit)
+        guard !PageWarm.asked("dashboard"), UserDefaults.standard.string(forKey: "musicPress") == nil else { return }
+        let model = self.model
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_400_000_000)
+            for _ in 0..<40 where model.status == nil || NavTransit.shared.active || ScrollHold.holding { try? await Task.sleep(nanoseconds: 250_000_000) }
+            guard let s = model.status, model.tab != 6, !DashboardTab.drawn, !NavTransit.shared.active, !ScrollHold.holding,
+                  UIApplication.shared.applicationState == .active else { return }
+            PageWarm.run("dashboard", [AnyView(List { DashboardTab(s) }.environment(\.duoTabFront, false).environmentObject(model)
+                .environmentObject(model.notice).environmentObject(model.liveStore).environmentObject(model.liveStore.display))])
+        }
+        #endif
+    }
     var body: some View {
         let _ = SwipeLog.mark("root body")
         PaneReader {
@@ -623,7 +643,7 @@ struct RootView: View {
         // The Mac's Console follows the page he's on (MacFollow).
         .background { MacFollower(nav: model.nav) }
         // NavTransit watches every push and pop from the first (it holds a page's layout under the edge swipe).
-        .onAppear { _ = NavTransit.shared; BackFinder.start(); MacPrefs.shareWithWidgets(); AppBadge.set(updateCount); ShotWindow.apply(); warmMacOS() }
+        .onAppear { _ = NavTransit.shared; BackFinder.start(); MacPrefs.shareWithWidgets(); AppBadge.set(updateCount); ShotWindow.apply(); warmMacOS(); warmDashboard() }
         // And on the app's icon on the home screen, like the App Store's.
         .onChange(of: updateCount) { _, n in AppBadge.set(n) }
         .onChange(of: accent) { _, _ in MacPrefs.shareWithWidgets() }
