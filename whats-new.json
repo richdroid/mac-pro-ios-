@@ -34,6 +34,7 @@
     "125": ["Watch always loads", "Episode titles show whole, with their running times"]
   },
   "MacPro.ipa": {
+    "325": ["Status scrolls smoothly while its figures and charts update every second"],
     "324": ["Status shows the big, centred Mac Pro picture folded too, like unfolded", "Clearer messages when something goes wrong, saying what failed and what to try"],
     "323": ["Tabs sit where iOS puts them, five of them, with macOS now a row on Status", "Dragging up off the tab bar no longer jumps the page to the top", "See the notifications left on the Mac's screen from Status, and swipe them away or dismiss all", "Run an AirPlay session on the Mac from the Dashboard's Music card, with lyrics, speaker and End", "The Dashboard holds still while it updates, and dimmed keys say why"],
     "319": ["All six tabs are always in the side bar or tab bar; no more … list", "Pages keep their full size while you swipe back, instead of shrinking under your finger"],

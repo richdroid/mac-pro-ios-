@@ -19,7 +19,7 @@ jobs:
       matrix:
         rev: [base, head]
     runs-on: xcode-27
-    timeout-minutes: 75
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,7 +43,7 @@ jobs:
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
       - name: Shots and films
         continue-on-error: true
-        timeout-minutes: 35
+        timeout-minutes: 80
         env:
           X: ${{ matrix.rev }}
         run: |
@@ -78,21 +78,22 @@ jobs:
           rec() { xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$1 --force dist/$2.mp4 > /dev/null 2>&1 & REC=$!; sleep 3; }
           stop() { kill -INT $REC; wait $REC; xcrun simctl terminate "$DEVICE" $MAC || true; }
           # Status with its readings changing every second: 10 s for the launch, 12 s at rest, flung to its end and back
-          # with real touches, a slow pull, then 8 s at rest again. x is where the finger goes; x2, a second pane's.
+          # with real touches, a slow pull, then 8 s at rest again. x is where the finger goes; x2, a second pane's ("-" for
+          # none); then the app's own arguments. Three flings each way: the runner's touches come slowly (round 1).
           live() {
-            local name=$1 d=$2 x=$3 x2=$4 i
+            local name=$1 d=$2 x=$3 x2=$4 i; shift 4
             local n=macpro-$name
             rec $d $n
-            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9021 -swipeLog YES -frameLog YES -tab 0 > /dev/null
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9021 -swipeLog YES -frameLog YES -tab 0 "$@" > /dev/null
             sleep 10; snap $d $n-0top
             sleep 12
-            for i in 1 2 3 4; do $D "$DEVICE" drag $x 0.8 $x 0.3 0.15 || echo "drag failed"; sleep 1.4; done
+            for i in 1 2 3; do $D "$DEVICE" drag $x 0.8 $x 0.3 0.15 || echo "drag failed"; sleep 1.4; done
             snap $d $n-1end
             $D "$DEVICE" drag $x 0.75 $x 0.4 0.8; sleep 2
-            for i in 1 2 3 4; do $D "$DEVICE" drag $x 0.3 $x 0.8 0.15 || true; sleep 1.4; done
-            if [ -n "$x2" ]; then
-              for i in 1 2; do $D "$DEVICE" drag $x2 0.8 $x2 0.3 0.15 || true; sleep 1.4; done
-              for i in 1 2; do $D "$DEVICE" drag $x2 0.3 $x2 0.8 0.15 || true; sleep 1.4; done
+            for i in 1 2 3; do $D "$DEVICE" drag $x 0.3 $x 0.8 0.15 || true; sleep 1.4; done
+            if [ "$x2" != "-" ]; then
+              $D "$DEVICE" drag $x2 0.8 $x2 0.3 0.15 || true; sleep 1.4
+              $D "$DEVICE" drag $x2 0.3 $x2 0.8 0.15 || true; sleep 1.4
             fi
             snap $d $n-2top
             sleep 8
@@ -104,12 +105,21 @@ jobs:
             shot scrolled$x $d 10 -tab 0 -pose scrolled
             live statuslive$x $d $sx $sx2
           }
+          # Diagnostic, the branch only: Status at rest open upright with the charts drawn as they come (-noSlide YES), to
+          # tell the cost of their slide under the tab bar's glass from everything else.
+          noslide() {
+            local n=macpro-statuslive-noslide-upright
+            rec 3 $n
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9021 -swipeLog YES -frameLog YES -tab 0 -noSlide YES > /dev/null
+            sleep 30; stop; logs $n
+          }
           date
-          posture 1 -folded 0.45 ""
+          posture 1 -folded 0.45 -
           $D "$DEVICE" pose open || true; sleep 5
           $D "$DEVICE" rotate 1 || true; sleep 5
           date
-          posture 3 -upright 0.5 ""
+          posture 3 -upright 0.5 -
+          [ "$X" = head ] && noslide
           $D "$DEVICE" rotate 3 || true; sleep 5
           date
           posture 3 -flat 0.3 0.75

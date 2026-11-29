@@ -18,7 +18,13 @@ struct LiveSpark: UIViewRepresentable {
     // as it comes (mid-slide, on arriving).
     var slide: TimeInterval?
     func makeUIView(context: Context) -> LiveSparkView { LiveSparkView() }
-    func updateUIView(_ v: LiveSparkView, context: Context) { v.set(values, top: top, color: UIColor(color), slide: slide) }
+    func updateUIView(_ v: LiveSparkView, context: Context) { v.set(values, top: top, color: UIColor(color), slide: Self.noSlide ? nil : slide) }
+    // The branch's diagnostic film only (-noSlide YES): the charts drawn as they come, to tell their slide's cost apart.
+    #if DEBUG
+    static let noSlide = UserDefaults.standard.bool(forKey: "noSlide")
+    #else
+    static let noSlide = false
+    #endif
 }
 
 final class LiveSparkView: UIView {
