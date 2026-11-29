@@ -248,7 +248,7 @@ struct ChartsTab: View {
                 FoldSplit {
                     Page(top: top) {
                         VStack(alignment: .leading, spacing: S.section) {
-                            VStack(alignment: .leading, spacing: S.head) { VStack(alignment: .leading, spacing: 0) { AppTitle(text: "charts"); HubTitle(text: m.period.name.lowercased(), size: 80) }; periods; kindRow.padding(.horizontal, S.margin) }
+                            VStack(alignment: .leading, spacing: S.head) { VStack(alignment: .leading, spacing: 0) { AppTitle(text: "charts"); HubTitle(text: m.period.name.lowercased(), size: 58) }; periods; kindRow.padding(.horizontal, S.margin) }
                             content(m.period, onlyLeft: true)
                         }
                         .padding(.top, S.head)
@@ -259,7 +259,7 @@ struct ChartsTab: View {
                             // Never a bare pane while a stretch is worked out: the spinner, or the note when it's empty.
                             if m.entries.isEmpty {
                                 if m.cache[m.key(m.period, m.kind)] == nil {
-                                    ProgressView().tint(.white).controlSize(.large).frame(maxWidth: .infinity).padding(.vertical, S.section * 2)
+                                    WPDots().padding(.vertical, S.head)
                                 } else if !Store.shared.trouble {
                                     // (Last.fm gone: the left pane's card says so; this one doesn't call it empty.)
                                     Text("Nothing in the top \(m.kind.noun) for this stretch.").font(.zune(.body)).foregroundStyle(S.soft)
@@ -321,10 +321,10 @@ struct ChartsTab: View {
         // Last.fm didn't send says so, instead of spinning for ever.
         if hit.0.isEmpty {
             if m.cache[m.key(p, m.kind)] == nil {
-                ProgressView().tint(.white).controlSize(.large).frame(maxWidth: .infinity).padding(.vertical, S.section)
+                WPDots().padding(.vertical, S.head)
             } else if Store.shared.trouble {
-                // The same card as on his page and Now, not bare grey words (run 35).
-                TroubleNote().padding(.horizontal, S.margin).padding(.vertical, S.head)
+                // The same card as on his page and Now, not bare grey words (run 35); here nothing was kept.
+                TroubleNote(nothing: true).padding(.horizontal, S.margin).padding(.vertical, S.head)
             } else {
                 Text("Nothing played in this stretch.")
                     .font(.zune(.body)).foregroundStyle(S.soft).frame(maxWidth: .infinity, alignment: .leading)
@@ -624,7 +624,7 @@ struct WeekPicker: View {
                                     ForEach(years, id: \.self) { y in yearRow(y, weeks: byYear[y]?.count ?? 0, on: y == (year ?? years.first)) }
                                 }
                                 .padding(.horizontal, S.margin)
-                                if m.weeks.isEmpty { ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, S.section) }
+                                if m.weeks.isEmpty { WPDots().padding(.top, S.head) }
                             }
                             .padding(.top, S.head)
                         }
@@ -651,7 +651,7 @@ struct WeekPicker: View {
                                 SectionHead(text: String(y)).padding(.horizontal, S.margin).padding(.top, y == years.first ? 0 : S.section).padding(.bottom, S.head)
                                 ForEach(byYear[y] ?? []) { w in WeekRow(w: w) { m.period = .week(w); dismiss() } .padding(.horizontal, S.margin) }
                             }
-                            if m.weeks.isEmpty { ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, S.section) }
+                            if m.weeks.isEmpty { WPDots().padding(.top, S.head) }
                         }
                         .padding(.bottom, S.section)
                     }

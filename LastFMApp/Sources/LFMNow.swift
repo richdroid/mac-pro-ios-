@@ -100,17 +100,69 @@ struct WeekGlance: View {
 }
 
 // Only after Last.fm hasn't answered for a while; a blip leaves nothing.
+// Audit item 19 (build 92): it said "Showing what it last said" over an empty page (lfm-charts-down), which the page
+// contradicted (2026-11-12: "check the logic, not just the looks"). Where nothing was kept it says so. And it can be put
+// away (the 11-10 ruling: no note that stays without a way to dismiss it); put away, it stays away for half an hour.
 struct TroubleNote: View {
+    // Nothing kept to show under it.
+    var nothing = false
+    @State private var hide = TroubleHide.shared
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "wifi.exclamationmark").foregroundStyle(S.soft)
-            Text("Last.fm isn't answering. Showing what it last said.").font(.zune(.subheadline)).foregroundStyle(.white)
+        if !hide.hidden {
+            HStack(spacing: 8) {
+                Image(systemName: "wifi.exclamationmark").foregroundStyle(S.soft)
+                Text(nothing ? "Last.fm isn't answering, and there's nothing saved for this yet." : "Last.fm isn't answering. Showing what it last said.")
+                    .font(.zune(.subheadline)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button { withAnimation(Z.easeOut(0.25)) { hide.until = Date().addingTimeInterval(1800) } } label: {
+                    Image(systemName: "xmark").font(.zune(.subheadline, .semibold)).foregroundStyle(.white)
+                        .frame(width: 32, height: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
+            }
+            .padding(.leading, S.inner).padding(.trailing, 6).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // A plain band, as flat as the rest: a note, not a control.
+            .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: S.square, style: .continuous))
+            .transition(.move(edge: .top).combined(with: .opacity))
         }
-        .padding(.horizontal, S.inner).padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // A plain band, as flat as the rest: a note, not a control.
-        .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: S.square, style: .continuous))
-        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
+@MainActor @Observable final class TroubleHide {
+    static let shared = TroubleHide()
+    var until = Date.distantPast
+    var hidden: Bool { Date() < until }
+}
+
+// WP7's indeterminate progress (the PerformanceProgressBar): five small dots in the accent crossing the page's top, quick
+// in from the left, slow through the middle, quick out at the right, one after another. Never a centred wheel on an
+// empty page (audit item 20: the system's activity wheel alone for seconds, scroll-foot 9.85-12.6 s).
+struct WPDots: View {
+    var body: some View {
+        TimelineView(.animation) { tl in
+            Canvas { c, size in
+                let t = tl.date.timeIntervalSinceReferenceDate
+                let cycle = 2.4, d: CGFloat = 4
+                for i in 0..<5 {
+                    var f = (t - Double(i) * 0.13).truncatingRemainder(dividingBy: cycle) / cycle
+                    if f < 0 { f += 1 }
+                    // In (0-0.22): eased in from off the left to 40 %; across (0.22-0.6): 40 % to 60 %; out (0.6-0.82): to past
+                    // the right; then gone until the next round.
+                    let x: Double
+                    if f < 0.22 { let k = f / 0.22; x = -0.05 + 0.45 * (1 - pow(1 - k, 3)) }
+                    else if f < 0.6 { x = 0.4 + 0.2 * (f - 0.22) / 0.38 }
+                    else if f < 0.82 { let k = (f - 0.6) / 0.22; x = 0.6 + 0.5 * k * k * k }
+                    else { continue }
+                    let r = CGRect(x: CGFloat(x) * size.width - d / 2 - CGFloat(i) * 9, y: (size.height - d) / 2, width: d, height: d)
+                    c.fill(Path(r), with: .color(S.accent))
+                }
+            }
+        }
+        .frame(height: 12)
+        .frame(maxWidth: .infinity)
+        .allowsHitTesting(false)
+        .accessibilityLabel("Loading")
     }
 }
 

@@ -156,7 +156,7 @@ struct LibraryTab: View {
 
     private var head: some View {
         VStack(alignment: .leading, spacing: S.head) {
-            VStack(alignment: .leading, spacing: 0) { AppTitle(text: "library"); HubTitle(text: m.shelf.name.lowercased(), size: 80) }
+            VStack(alignment: .leading, spacing: 0) { AppTitle(text: "library"); HubTitle(text: m.shelf.name.lowercased(), size: 58) }
             search(m.shelf).padding(.horizontal, S.margin)
             if m.query.isEmpty {
                 Segments(items: LibShelf.allCases, selection: Binding(get: { m.shelf }, set: { m.shelf = $0 }), fill: true) { $0.name }
@@ -247,7 +247,7 @@ struct LibraryTab: View {
                     .padding(.horizontal, S.margin)
                     .onAppear { if e.id == list.prefix(limit).last?.id, limit < list.count { self.shown[sh] = limit + 300 } }
             }
-            if m.count(kind) == nil { ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, S.section) }
+            if m.count(kind) == nil { WPDots().padding(.top, S.head) }
             // Nothing yet (the first read hasn't reached any plays): said, not a blank shelf.
             else if list.isEmpty { Text(HistorySync.shared.complete ? "Nothing here yet." : "Your \(kind.noun) show here as your history is read.").font(.zune(.body)).foregroundStyle(S.soft).padding(.horizontal, S.margin).padding(.top, S.head) }
         }
