@@ -86,6 +86,7 @@ jobs:
           [ "$X" = head ] && cyclefilm remote-cycle-folded 1
           $D "$DEVICE" rotate 3 || true; sleep 4
           remotes 1 sideways
+          [ "$X" = head ] && cyclefilm remote-cycle-sideways 1
           $D "$DEVICE" rotate 1 || true; sleep 4
           $D "$DEVICE" pose open; sleep 5
           $D "$DEVICE" rotate 1; sleep 5
@@ -93,6 +94,7 @@ jobs:
           [ "$X" = head ] && cyclefilm remote-cycle-upright 3
           $D "$DEVICE" rotate 3 || true; sleep 5
           remotes 3 flat
+          [ "$X" = head ] && cyclefilm remote-cycle-flat 3
           date
           ls dist
       - name: Publish
