@@ -612,8 +612,6 @@ struct RootView: View {
                         .badge(badge(it.value))
                 }
             }
-            // Where iOS put its bars (the side strip or across), for Status's portrait (Hero).
-            .readsSideStrip()
             .tint(macBlue)
             .onChange(of: model.tab) { _, t in
                 UserDefaults.standard.set(t, forKey: "tab")
@@ -1399,37 +1397,10 @@ struct Hero: View {
     @EnvironmentObject private var noticeState: NoticeStore  // redrawn when the Mac's reachability changes (not through the model)
     @EnvironmentObject var model: AppModel
     let s: Status
-    @Environment(\.paneLayout) private var panes
-    // Folded and folded on its side, iOS has its bars down the side strip beside one column; open upright they run across.
-    @Environment(\.tabsSide) private var sideTabs
-    // Folded (one column beside the side strip), the Mac's portrait sits beside its name, a third the height, so the figures
-    // he opens Status for start above the fold (Richard, 2026-11-21: the big picture pushed them below the screen).
-    private var chips: some View {
-        // Claude's usage running out isn't the Mac being unwell: it has its banner row, and stays out of this.
-        HeroChips(alerts: s.alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" }, healthBad: s.healthBad, offline: model.stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
-            model.macPage = .health
-        }
-    }
-    @ViewBuilder var body: some View {
-        // Open upright the big portrait stays (Richard, 2026-11-27: "the mac pro image is now too small … revert that one
-        // change"; 256ff29 had widened the small one from folded to every single column).
-        if sideTabs && !panes {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 14) {
-                    Image("MacPro").resizable().scaledToFit().frame(height: 72)
-                        .background(EllipticalGradient(colors: [.white.opacity(0.18), .clear], center: .center, startRadiusFraction: 0.02, endRadiusFraction: 0.5).frame(width: 92, height: 72))
-                        .accessibilityLabel("Mac Pro, Late 2013")
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Mac Pro").font(.system(size: 24, weight: .bold))
-                        Text("macOS \(s.macos) · up \(Format.span(s.uptime))").font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
-                    }
-                    Spacer(minLength: 0)
-                }
-                chips
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else { tall }
-    }
+    // One hero in every posture: the big centred portrait, its name, the subtitle and the chips, as open upright shows it.
+    // The 11-21 folded form (a 72 pt portrait beside the name) looked off-centre and small (Richard, 2026-11-28: "it's how
+    // the mac pro thing looks off centered and small"); on 11-27 he had already called a small one "too small".
+    var body: some View { tall }
     @ViewBuilder var tall: some View {
         let _ = SwipeLog.mark("hero body")
         VStack(spacing: 2) {
