@@ -58,6 +58,20 @@ struct TVIslandAttributes: ActivityAttributes {
         var next: Bool?
     }
 }
+// The card's state read field by field, any field that can't be read left at its plain value instead of failing the
+// whole state. iOS reads every update with this, and one it can't read leaves the card on the Lock Screen and in the
+// island as grey placeholders with dead keys until an update it can read comes (2026-11-29: the Mac cut a long name
+// inside an emoji, and half an emoji is something no JSON reader takes). In an extension, so the memberwise init stays.
+extension TVIslandAttributes.ContentState {
+    private enum ReadKeys: String, CodingKey { case title, subtitle, app, playing, art, artKey, start, end, progress, length, pausedSince, next }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: ReadKeys.self)
+        func read<T: Decodable>(_ k: ReadKeys) -> T? { (try? c.decodeIfPresent(T.self, forKey: k)) ?? nil }
+        self.init(title: read(.title) ?? "", subtitle: read(.subtitle) ?? "", app: read(.app) ?? "", playing: read(.playing) ?? false)
+        art = read(.art); artKey = read(.artKey); start = read(.start); end = read(.end)
+        progress = read(.progress); length = read(.length); pausedSince = read(.pausedSince); next = read(.next)
+    }
+}
 #if DEBUG
 // The build's check of a card whose state iOS can't read (ci/island-1129): launched with -islandBadField YES, the app
 // writes the subtitle as a number, which the card's reader can't take as a name, as it couldn't take half an emoji.
