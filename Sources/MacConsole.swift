@@ -169,7 +169,7 @@ extension API {
         if code == 404 { return nil }
         if code == 401 { throw APIError.signInNeeded }
         if code == 403 { throw APIError.notOwner }
-        guard code == 200 else { throw APIError.badResponse }
+        guard code == 200 else { throw APIError.status(code) }
         let v = try JSONDecoder().decode(T.self, from: d)
         // Kept, so the page (and the Dashboard's tile) opens on what the Mac last said, then quietly updates.
         if !path.contains("?") { FeedCache.save(path, d) }
@@ -187,8 +187,8 @@ extension API {
         let (d, resp) = try await session.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 404, (try? JSONDecoder().decode(MacActionResult.self, from: d))?.error == nil { return MacActionResult(ok: false, error: "The Mac doesn’t know how to do that yet.") }
-        var a = (try? JSONDecoder().decode(MacActionResult.self, from: d)) ?? MacActionResult(ok: false, error: "The Mac sent an unexpected reply (error \(code)).")
-        if code != 200 { a.ok = false; if a.error == nil { a.error = a.say ?? "The Mac refused (error \(code))." } }
+        var a = (try? JSONDecoder().decode(MacActionResult.self, from: d)) ?? MacActionResult(ok: false, error: code == 200 ? APIError.badResponse.localizedDescription : APIError.say(code))
+        if code != 200 { a.ok = false; if a.error == nil { a.error = a.say ?? APIError.say(code) } }
         return a
     }
 }
@@ -667,7 +667,7 @@ struct LinksView: View {
                 fixOutcome = bad.isEmpty ? MacActionResult(ok: true, say: fixed.isEmpty ? "Nothing needed fixing; everything was already running" : "Fixed: " + fixed.joined(separator: ", "))
                     : MacActionResult(ok: false, error: (fixed.isEmpty ? "" : "Fixed: " + fixed.joined(separator: ", ") + ". ") + "Still down: " + bad.map { MacParts.name($0.part) + " (" + $0.say + ")" }.joined(separator: "; "))
             } catch {
-                fixOutcome = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac stopped answering while fixing, so it’s not known what came back. This page checks again by itself." : error.localizedDescription)
+                fixOutcome = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac stopped answering while fixing, so it’s not known what came back. This page checks again by itself." : AppModel.say(error))
             }
             await feed.read(model.api, query: "?fresh")
         }
@@ -680,7 +680,7 @@ struct LinksView: View {
             do { r = try await model.api.macDo("/api/mac/links/action", ["id": l.id, "action": a, "confirm": true], timeout: a == "bringup" ? 180 : 60) }
             catch {
                 // No answer: it may or may not have happened. Said so, and the next read shows which.
-                r = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer, so it’s not known whether that happened. This page checks again by itself." : error.localizedDescription)
+                r = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer, so it’s not known whether that happened. This page checks again by itself." : AppModel.say(error))
             }
             busy.remove(l.id)
             var shown = r
@@ -882,7 +882,7 @@ struct FansView: View {
         busy = true; pending = rpm ?? 0; floorOutcome = nil
         Task {
             do { floorOutcome = try await model.api.macDo("/api/mac/fans/floor", rpm.map { ["rpm": $0, "confirm": true] } ?? ["auto": true], timeout: 20) }
-            catch { floorOutcome = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer, so it’s not known whether the fan changed. This page reads it again by itself." : error.localizedDescription) }
+            catch { floorOutcome = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer, so it’s not known whether the fan changed. This page reads it again by itself." : AppModel.say(error)) }
             await fans.read(model.api)
             withAnimation(Motion.quick) { busy = false; pending = nil }
         }
@@ -1058,7 +1058,7 @@ struct UpdatesView: View {
                                 Button("Upgrade") {
                                     Task {
                                         do { brewOutcome = try await model.api.macDo("/api/mac/updates/brew", ["confirm": true]) }
-                                        catch { brewOutcome = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer; it’s not known whether the upgrade started." : error.localizedDescription) }
+                                        catch { brewOutcome = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer; it’s not known whether the upgrade started." : AppModel.say(error)) }
                                         await feed.read(model.api)
                                     }
                                 }
@@ -1386,7 +1386,7 @@ struct StartupView: View {
         Task {
             let r: MacActionResult
             do { r = try await model.api.macDo("/api/mac/startup/action", ["label": i.label, "action": a, "confirm": true, "confirmProtected": protectedOK]) }
-            catch { r = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer, so it’s not known whether that happened. This page checks again by itself." : error.localizedDescription) }
+            catch { r = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer, so it’s not known whether that happened. This page checks again by itself." : AppModel.say(error)) }
             busy.remove(i.label)
             withAnimation(Motion.quick) { outcomes[i.label] = r }
             await feed.read(model.api, query: "?fresh")

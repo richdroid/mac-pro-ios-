@@ -102,7 +102,7 @@ extension API {
             let a = try? JSONDecoder().decode(ConsoleAnswer.self, from: d)
             if code == 200, a?.ok == true { return (nil, a?.console, a?.say) }
             return (a?.error ?? MacFiles.reason(code, d), a?.console, nil)
-        } catch { return (MacFiles.unreachable(error) ? Phrase.macAway : error.localizedDescription, nil, nil) }
+        } catch { return (MacFiles.unreachable(error) ? Phrase.macAway : AppModel.say(error), nil, nil) }
     }
 }
 
@@ -155,10 +155,15 @@ final class ConsoleRemote: ObservableObject {
         }
         do {
             let s = try await model.api.consoleState()
-            unsupported = s == nil; state = s; read = true
-            if let s, let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: "consoleState") }
+            // Each set only when it changes: every set redraws the Dashboard, and this runs every 3 s while it's in front.
+            if unsupported != (s == nil) { unsupported = s == nil }
+            if !read { read = true }
+            if state != s {
+                state = s
+                if let s, let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: "consoleState") }
+            }
         } catch is CancellationError {
-        } catch { read = true }
+        } catch { if !read { read = true } }
     }
     // Only while the Dashboard is the tab in front (duoTabFront, which the tab view hands each tab), read at
     // once as it comes back, as the system's TabView restarted it.

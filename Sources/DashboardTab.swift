@@ -11,10 +11,12 @@ import SwiftUI
 struct DashboardTab: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject private var remote = ConsoleRemote.shared
-    @ObservedObject private var music = MacMusicStore.shared
-    let s: Status
+    // Only whether Apple Music's lyrics are up on the Mac: watching the whole Music store redrew the remote on every
+    // read of the song (each 2 s in a session), and the Music section below has its own.
+    @ObservedObject private var lyrics = MacMusicStore.shared.lyricsUp
     var side: Side = .all
-    init(_ s: Status, side: Side = .all) { self.s = s; self.side = side }
+    // The Mac's status isn't kept: nothing here reads it, and held, every reading (each second) redrew the whole remote.
+    init(_ s: Status, side: Side = .all) { self.side = side }
     var st: ConsoleState? { remote.state }
     var running: Bool { st?.running == true }
     // The Mac can be asked: it has been read, has the routes, and can be reached.
@@ -30,7 +32,7 @@ struct DashboardTab: View {
         if st.display == "asleep" { return .asleep }
         if st.screenStepAside == true { return .aside }
         // Apple Music's lyrics on the Mac's screen (the music session): the dashboard is aside on purpose.
-        if music.on, music.s?.lyricsOff != true, st.frontmost != true { return .lyrics }
+        if lyrics.up, st.frontmost != true { return .lyrics }
         if st.frontmost == false { return .behind }
         return .on
     }
@@ -93,7 +95,7 @@ struct DashboardTab: View {
         let bed = ConsolePlace.fromBed(st, pose: model.pose)
         let name = bed ? "From bed" : "At the desk", symbol = bed ? "bed.double" : "desktopcomputer"
         if st.glance == true { return (name, symbol, "Glance is on: big, dim figures over the boards. Turn it off to step through them.") }
-        guard st.board != nil else { return (name, symbol, "A page stays up until you pick a board") }
+        guard st.board != nil else { return (name, symbol, "Stays up until you pick a board") }
         let large = st.text == "room" ? ", in large text" : ""
         guard st.rotate == true else { return (name, symbol, "Staying on this board\(large)") }
         // The boards the Console says are taking turns, and its own pace (an older bridge: the phone's reckoning).
@@ -107,14 +109,16 @@ struct DashboardTab: View {
     var modeAbsent: String {
         switch seen {
         case .looking: return "Looking at the Mac…"
-        case .unsupported: return "This Mac’s bridge has no dashboard remote."
+        case .unsupported: return "The Mac needs an update before it can be driven from here."
         case .away: return "The Mac can’t be asked right now."
         default: return "The dashboard isn’t running. Start it to pick boards."
         }
     }
     // Why a key or a switch can't be pressed now, said under it (HIG: a dimmed control says why, or isn't shown).
+    // While the Mac can't be asked the card's own line says so (and the banner above), so nothing more covers the keys: a
+    // third saying of it sat over them and hid "The room" folded (designer gate on macpro-hero-1128).
     var boardsWhy: String? {
-        guard ready else { return "These work once the Mac answers." }
+        guard ready else { return nil }
         if !running { return "Start the dashboard above to put a board on the Mac." }
         if seen == .lyrics { return "A board would sit behind the lyrics. Turn Lyrics off in Music, or wait for the music to end." }
         return nil
@@ -173,6 +177,7 @@ struct DashboardTab: View {
             }
             .padding(Space.card)
             .background(cardFill, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+            .onAppear { LaunchClock.drawn("dash card") }
             .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         }
     }

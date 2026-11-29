@@ -343,7 +343,7 @@ struct CleanupRow: View {
                 let (e, n) = try await model.api.mp("clean", [item.id], dryRun: true)
                 if e.ok == false || n == nil || !MPActionRow.wouldDo(e.say) { withAnimation(Motion.quick) { answer = e }; return }
                 asking = (e.say ?? "remove it", n!)
-            } catch { failure = MacFiles.unreachable(error) ? Phrase.macAway : error.localizedDescription }
+            } catch { failure = MacFiles.unreachable(error) ? Phrase.macAway : AppModel.say(error) }
         }
     }
     func run(_ nonce: String) {

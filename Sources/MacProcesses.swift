@@ -126,7 +126,7 @@ struct ProcessesView: View {
             if gone { note = nil }
             else if p.force { note = "\(p.process.name) is still running." }
             else { note = nil; pending = Pending(process: p.process, force: true) }
-        } catch { note = error.localizedDescription }
+        } catch { note = AppModel.say(error) }
         await load()
     }
 

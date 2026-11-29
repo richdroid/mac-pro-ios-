@@ -647,8 +647,8 @@ extension EnvironmentValues { var duoTabFront: Bool { get { self[DuoTabFrontKey.
 // Whether iOS has its bars down the side strip (folded, open flat, folded on its side) rather than across the top and foot
 // (open upright), read from the scene's safe area around the system's TabView: the status bar, the tab bar and the bar
 // items stand in that strip, on the trailing edge, or the leading one folded and turned on its side with the camera
-// there. The Mac Pro's Status portrait (small beside the strip, big open upright) and Mint Remote's gear (a bar item in
-// the strip, the lip's key open upright) follow it.
+// there. Mint Remote's gear (a bar item in the strip, the lip's key open upright) follows it. (The Mac Pro's Status
+// portrait did until 2026-11-28; it is now the big one in every posture.)
 private struct TabsSideKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues { var tabsSide: Bool { get { self[TabsSideKey.self] } set { self[TabsSideKey.self] = newValue } } }
 struct SideStripReader: ViewModifier {

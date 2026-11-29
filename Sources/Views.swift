@@ -28,7 +28,7 @@ struct MacProApp: App {
                 // A restart asked on the Mac's Console is followed here too.
                 .task { await MacMirror.loop(model) }
                 .onAppear {
-                    model.start(); openScreenIfAsked(); AlertWatch.shared.askOnce(); TabTour.run([0, 1, 2, 4, 5, 9]) { model.tab = $0 }
+                    model.start(); openScreenIfAsked(); AlertWatch.shared.askOnce(); tour()
                     if let id = AlertWatch.pending { openAlert(id) }
                     // The build's shots of a link from the Console landing (-openLink macproapp://…), without the system's
                     // "Open in Mac Pro?" question that simctl openurl leaves over every later shot.
@@ -60,6 +60,16 @@ struct MacProApp: App {
         // 2026-11-07: "a method to remotely push updates").
         // Usage near its limit: the Claude tab, scrolled to the usage.
         if id.hasPrefix("session:") { model.openSession(key: String(id.dropFirst(8))) } else if id.hasPrefix("usage:") { model.show(tab: 3) } else if id == "ios:waiting" { model.tab = 1 } else { model.tab = 0 }
+    }
+    // The build's tour of the five tabs (-pose tour), once the Mac has first answered, so each first visit draws the tab
+    // whole and its cost is read off the log: Status first, then the Dashboard, the rest, and all of them again.
+    private func tour() {
+        guard model.pose == "tour" else { return }
+        let model = self.model
+        Task { @MainActor in
+            for _ in 0..<80 where !model.gotFresh { try? await Task.sleep(nanoseconds: 250_000_000) }
+            TabTour.run([0, 6, 1, 2, 5]) { model.tab = $0 }
+        }
     }
     private func openScreenIfAsked() {
         if ScreenRequest.wanted || UserDefaults.standard.bool(forKey: "openScreen") { ScreenRequest.wanted = false; model.openScreen() }
@@ -432,6 +442,26 @@ struct KeepsPlace: ViewModifier {
     }
 }
 
+// For the build's logs only (-swipeLog YES): a tab's list appearing and the frame that drew it, with how long the
+// process had been running for the first one (the launch).
+enum LaunchClock {
+    nonisolated(unsafe) private static var first = true
+    static func processAge() -> Double {
+        var kp = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&mib, 4, &kp, &size, nil, 0) == 0 else { return 0 }
+        let t = kp.kp_proc.p_starttime
+        return Date().timeIntervalSince1970 - (Double(t.tv_sec) + Double(t.tv_usec) / 1e6)
+    }
+    @MainActor static func drawn(_ what: String) {
+        guard SwipeLog.on else { return }
+        let launch = first; first = false
+        let age = { launch ? String(format: " (process %.0f ms)", processAge() * 1000) : "" }
+        SwipeLog.note("\(what) appeared" + age())
+        DispatchQueue.main.async { SwipeLog.note("\(what) drawn" + age()) }
+    }
+}
+
 // One set of timings for the whole app: quick enough to feel instant, long enough to read as motion, and critically
 // damped or close to it, so nothing wobbles into place.
 enum Motion {
@@ -524,7 +554,10 @@ struct RootView: View {
         }
     }
     private var tabBinding: Binding<Int> {
-        TabReset.binding(Binding(get: { model.tab }, set: { if $0 != model.tab { Haptic.fire(.tick) }; model.tab = $0 })) { t in
+        TabReset.binding(Binding(get: { model.tab }, set: {
+            if $0 != model.tab { Haptic.fire(.tick); if SwipeLog.on { SwipeLog.note("tab tap \(model.tab) -> \($0)") } }
+            model.tab = $0
+        })) { t in
             // Back to the tab's own start. With a page open on it, the page goes back the way Back takes it, the
             // system's animated pop (the pushed page holding its layout as it slides, NavTransit). The tab was rebuilt
             // here too, which swapped the page for the tab's top with no motion at all (Richard, 2026-11-10: "press the
@@ -579,11 +612,10 @@ struct RootView: View {
                         .badge(badge(it.value))
                 }
             }
-            // Where iOS put its bars (the side strip or across), for Status's portrait (Hero).
-            .readsSideStrip()
             .tint(macBlue)
             .onChange(of: model.tab) { _, t in
                 UserDefaults.standard.set(t, forKey: "tab")
+                if SwipeLog.on { SwipeLog.note("tab -> \(t)") }
                 // A tab opens on the Mac as it is now, not as it was at the last 10-second reading.
                 Task { await model.refresh() }
             }
@@ -801,6 +833,9 @@ struct Screen<Content: View>: View {
             // otherwise, and at once on opening a tab), so pulling only ever showed what was already there (Richard,
             // 2026-11-07: the display key "should self update not requiring refresh which u can take the function out").
             .contentMargins(.top, 4, for: .scrollContent)
+            // For the build's logs: when this tab's list first came into the window and when the frame holding it was
+            // committed (the next turn of the main thread), so a first visit's lag behind the bar is read in numbers.
+            .onAppear { LaunchClock.drawn("tab\(tab) \(side)") }
             // Asked for the usage (the Claude widget, or an old link to the Usage tab): the Claude tab opens at it.
             .task(id: model.usageAsked) {
                 // Once per ask, so coming back to the tab later finds it where it was left.
@@ -1362,37 +1397,10 @@ struct Hero: View {
     @EnvironmentObject private var noticeState: NoticeStore  // redrawn when the Mac's reachability changes (not through the model)
     @EnvironmentObject var model: AppModel
     let s: Status
-    @Environment(\.paneLayout) private var panes
-    // Folded and folded on its side, iOS has its bars down the side strip beside one column; open upright they run across.
-    @Environment(\.tabsSide) private var sideTabs
-    // Folded (one column beside the side strip), the Mac's portrait sits beside its name, a third the height, so the figures
-    // he opens Status for start above the fold (Richard, 2026-11-21: the big picture pushed them below the screen).
-    private var chips: some View {
-        // Claude's usage running out isn't the Mac being unwell: it has its banner row, and stays out of this.
-        HeroChips(alerts: s.alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" }, healthBad: s.healthBad, offline: model.stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
-            model.macPage = .health
-        }
-    }
-    @ViewBuilder var body: some View {
-        // Open upright the big portrait stays (Richard, 2026-11-27: "the mac pro image is now too small … revert that one
-        // change"; 256ff29 had widened the small one from folded to every single column).
-        if sideTabs && !panes {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 14) {
-                    Image("MacPro").resizable().scaledToFit().frame(height: 72)
-                        .background(EllipticalGradient(colors: [.white.opacity(0.18), .clear], center: .center, startRadiusFraction: 0.02, endRadiusFraction: 0.5).frame(width: 92, height: 72))
-                        .accessibilityLabel("Mac Pro, Late 2013")
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Mac Pro").font(.system(size: 24, weight: .bold))
-                        Text("macOS \(s.macos) · up \(Format.span(s.uptime))").font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
-                    }
-                    Spacer(minLength: 0)
-                }
-                chips
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else { tall }
-    }
+    // One hero in every posture: the big centred portrait, its name, the subtitle and the chips, as open upright shows it.
+    // The 11-21 folded form (a 72 pt portrait beside the name) looked off-centre and small (Richard, 2026-11-28: "it's how
+    // the mac pro thing looks off centered and small"); on 11-27 he had already called a small one "too small".
+    var body: some View { tall }
     @ViewBuilder var tall: some View {
         let _ = SwipeLog.mark("hero body")
         VStack(spacing: 2) {
@@ -1885,7 +1893,7 @@ struct ClaudeTab: View {
             let running = try await model.api.restartSession(key)
             // Back running speaks for itself in the row; only a session that couldn't start needs a word.
             sessionNote = running ? nil : "It will start when the Mac can reach Claude. It tries every two minutes."
-        } catch { sessionNote = error.localizedDescription }
+        } catch { sessionNote = AppModel.say(error) }
         await model.refresh()
     }
     // The limits first, the sessions straight under them, then the figures and the service (Richard, 2026-11-10: "also
@@ -2993,7 +3001,7 @@ struct SignInView: View {
         let api = API(base: base)
         if !code.isEmpty {
             do { try await api.login(code: code) }
-            catch { note = MacFiles.unreachable(error) || error is URLError ? "Can’t reach a Mac at this address. Is Tailscale on?" : error.localizedDescription; return }
+            catch { note = MacFiles.unreachable(error) || error is URLError ? "Can’t reach a Mac at this address. Is Tailscale on?" : AppModel.say(error); return }
         }
         do {
             _ = try await api.statusData()
@@ -3271,7 +3279,7 @@ struct SeedSection: View {
                     // At home it installs by itself; away, its row gets Install once the Mac has signed it.
                     await model.refresh()
                 }
-                catch { addFail = error.localizedDescription }
+                catch { addFail = AppModel.say(error) }
             }
         }
     }

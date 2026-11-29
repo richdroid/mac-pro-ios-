@@ -220,13 +220,28 @@ extension Status.Fetch: Equatable {}
 enum APIError: LocalizedError {
     // notOwner: the Tailscale door's 403. It has no sign-in (the access code is the public link's), and the bridge gave it
     // for a moment after a restart or a failed `tailscale status` (11-25), so it's a missed answer, never "Sign in".
-    case signInNeeded, message(String), badResponse, notOwner
+    // status: the bridge answered with something other than 200, said by what that code means and what to do about it
+    // (errsweep 11-28: a bare "unexpected reply" said neither).
+    case signInNeeded, message(String), badResponse, notOwner, status(Int)
     var errorDescription: String? {
         switch self {
         case .signInNeeded: return "Sign in to the Mac Pro."
         case .message(let m): return m
-        case .badResponse: return "The Mac Pro sent an unexpected reply."
+        case .badResponse: return "The Mac answered in a way this version can’t read. Update Mac Pro in TestFlight, or restart the Mac dashboard under Connections."
         case .notOwner: return "The Mac didn’t recognise this iPhone’s Tailscale account."
+        case .status(let code): return Self.say(code)
+        }
+    }
+    static func say(_ code: Int) -> String {
+        switch code {
+        case 401: return "Sign in to the Mac Pro."
+        case 403: return "The Mac didn’t recognise this iPhone’s Tailscale account."
+        case 404: return "The Mac can’t do that yet. Restart the Mac dashboard under Connections to load its newest version."
+        case 503: return "The Mac dashboard is restarting. Try again in a moment."
+        case 502, 504: return "The Mac couldn’t get that answer in time. Try again in a moment."
+        case 500...599: return "The Mac ran into a problem answering. Try again; if it keeps happening, restart the Mac dashboard under Connections."
+        case 0: return "The Mac’s answer was cut off. Try again in a moment."
+        default: return "The Mac turned that down. Try again in a moment."
         }
     }
 }
@@ -248,7 +263,7 @@ struct API {
         struct Clip: Decodable { let text: String }
         var r = request("/api/clipboard"); r.timeoutInterval = 8
         let (d, resp) = try await session.data(for: r)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.badResponse }
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.status((resp as? HTTPURLResponse)?.statusCode ?? 0) }
         return try JSONDecoder().decode(Clip.self, from: d).text
     }
     // The Mac's clipboard and its change count, which rises on every copy, the same text or not. Nil from a bridge that
@@ -257,7 +272,7 @@ struct API {
         struct Clip: Decodable { let text: String; let count: Int? }
         var r = request("/api/clipboard"); r.timeoutInterval = 8
         let (d, resp) = try await session.data(for: r)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.badResponse }
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.status((resp as? HTTPURLResponse)?.statusCode ?? 0) }
         let c = try JSONDecoder().decode(Clip.self, from: d)
         return (c.text, c.count)
     }
@@ -267,13 +282,13 @@ struct API {
         r.setValue("1", forHTTPHeaderField: "x-dash")
         r.httpBody = Data(text.utf8)
         let (_, resp) = try await session.data(for: r)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.badResponse }
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.status((resp as? HTTPURLResponse)?.statusCode ?? 0) }
     }
 
     func live() async throws -> LiveStatus {
         var r = request("/api/live"); r.timeoutInterval = 6
         let (data, response) = try await session.data(for: r)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.badResponse }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.status((response as? HTTPURLResponse)?.statusCode ?? 0) }
         return try JSONDecoder().decode(LiveStatus.self, from: data)
     }
 
@@ -281,7 +296,7 @@ struct API {
         struct Answer: Decodable { let points: [TrendPoint] }
         let term = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key
         let (data, response) = try await session.data(for: request("/api/trend?m=\(term)"))
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.badResponse }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.status((response as? HTTPURLResponse)?.statusCode ?? 0) }
         return try JSONDecoder().decode(Answer.self, from: data).points
     }
 
@@ -290,7 +305,7 @@ struct API {
         struct Answer: Decodable { let builds: [BuildNotes] }
         let term = file.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? file
         let (data, response) = try await session.data(for: request("/api/ios-history?file=\(term)"))
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.badResponse }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.status((response as? HTTPURLResponse)?.statusCode ?? 0) }
         return try JSONDecoder().decode(Answer.self, from: data).builds
     }
 
@@ -299,7 +314,7 @@ struct API {
     func ipaInfo(_ file: String) async throws -> IPAAnswer {
         let term = file.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? file
         let (data, response) = try await session.data(for: request("/api/ios-info?file=\(term)"))
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.badResponse }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.status((response as? HTTPURLResponse)?.statusCode ?? 0) }
         return try JSONDecoder().decode(IPAAnswer.self, from: data)
     }
 
@@ -308,7 +323,7 @@ struct API {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 { throw APIError.signInNeeded }
         if code == 403 { throw APIError.notOwner }
-        guard code == 200 else { throw APIError.badResponse }
+        guard code == 200 else { throw APIError.status(code) }
         return data
     }
 
@@ -325,7 +340,7 @@ struct API {
         if code == 200 { return data }
         let err = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
         if code == 401 { throw APIError.signInNeeded }
-        throw APIError.message(err ?? "That did not work.")
+        throw err.map(APIError.message) ?? APIError.status(code)
     }
 
     // Hands an app package to the Mac's library, ready to seed.
@@ -344,13 +359,13 @@ struct API {
     func data(_ path: String) async throws -> Data {
         var r = request(path); r.timeoutInterval = 15
         let (d, resp) = try await session.data(for: r)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.badResponse }
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.status((resp as? HTTPURLResponse)?.statusCode ?? 0) }
         return d
     }
 
     func processes() async throws -> ProcessReport {
         let (data, response) = try await session.data(for: request("/api/procs"))
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.badResponse }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.status((response as? HTTPURLResponse)?.statusCode ?? 0) }
         return try JSONDecoder().decode(ProcessReport.self, from: data)
     }
     // True once it has gone. The Mac waits a few seconds to find out.
@@ -368,7 +383,7 @@ struct API {
     func termScreen(_ key: String) async throws -> Term {
         var r = request("/api/term?name=\(key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key)"); r.timeoutInterval = 10
         let (data, response) = try await session.data(for: r)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.badResponse }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.status((response as? HTTPURLResponse)?.statusCode ?? 0) }
         return try JSONDecoder().decode(Term.self, from: data)
     }
     func termSend(_ key: String, _ body: [String: Any]) async throws -> Term {
@@ -379,7 +394,7 @@ struct API {
         struct Answer: Decodable { let alerts: [Status.Alert] }
         var r = request("/api/alerts"); r.timeoutInterval = 15
         let (data, response) = try await session.data(for: r)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.badResponse }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.status((response as? HTTPURLResponse)?.statusCode ?? 0) }
         return try JSONDecoder().decode(Answer.self, from: data).alerts
     }
 
