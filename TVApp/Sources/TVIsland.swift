@@ -58,6 +58,21 @@ struct TVIslandAttributes: ActivityAttributes {
         var next: Bool?
     }
 }
+// The card's state read field by field, any field that can't be read left at its plain value instead of failing the
+// whole state. iOS reads every update with this in the widget extension; a state it couldn't read crashed the extension
+// on every relaunch (18 times in 20 s on the simulator, 2026-11-29), the card stopped following the TV, and its ⏯ couldn't
+// tell playing from paused. The Mac had cut long names inside an emoji, and half an emoji is something no JSON reader
+// takes. In an extension, so the memberwise init stays.
+extension TVIslandAttributes.ContentState {
+    private enum ReadKeys: String, CodingKey { case title, subtitle, app, playing, art, artKey, start, end, progress, length, pausedSince, next }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: ReadKeys.self)
+        func read<T: Decodable>(_ k: ReadKeys) -> T? { (try? c.decodeIfPresent(T.self, forKey: k)) ?? nil }
+        self.init(title: read(.title) ?? "", subtitle: read(.subtitle) ?? "", app: read(.app) ?? "", playing: read(.playing) ?? false)
+        art = read(.art); artKey = read(.artKey); start = read(.start); end = read(.end)
+        progress = read(.progress); length = read(.length); pausedSince = read(.pausedSince); next = read(.next)
+    }
+}
 
 enum TVIsland {
     // Films and shows, and Mint's songs with their album art (Richard, 2026-11-05: "the dynamic island should show album
