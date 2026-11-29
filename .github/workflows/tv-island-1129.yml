@@ -1,0 +1,45 @@
+name: TV island check (tv-island-1129)
+# The Now Playing card's grey skeleton (2026-11-29): the bridge's exact pushes sent to the simulator's card, the Lock
+# Screen shot after each, the widget extension's memory and log, and a press on ⏯. Only on its own branch.
+on:
+  push:
+    branches: [tv-island-1129]
+permissions:
+  contents: write
+concurrency:
+  group: tv-island-1129
+  cancel-in-progress: true
+jobs:
+  island:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -project MacPro.xcodeproj -scheme TV -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
+      - name: Island
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+          ci/island-1129/run.sh build-sim/Build/Products/Debug-iphonesimulator/TV.app /tmp/dh/.build/release/devicehubctl 2>&1 | tee dist/run.log
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && zip -qr ../island.zip . -x 'build.log' || zip -q ../island.zip /dev/null)
+          tail -40 dist/build.log > build-tail.txt 2>/dev/null || true
+          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          gh release view tv-island-1129 >/dev/null 2>&1 || gh release create tv-island-1129 --prerelease --title "TV island check" --notes "Lock Screen card checks for the tv-island-1129 branch."
+          for f in island.zip status.txt build-tail.txt; do
+            for i in 1 2 3; do gh release upload tv-island-1129 "$f" --clobber && break; sleep 15; done
+          done
