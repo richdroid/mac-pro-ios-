@@ -96,7 +96,7 @@ jobs:
             for L in Dashboard Apps Claude Control Status Dashboard Apps Claude Control Status Dashboard; do
               at=$(awk -v l="$L" '$1 == "tab" && $2 == l {print $3" "$4}' dist/$n-tabs.log | head -1)
               if [ -z "$at" ]; then
-                k=$(case $L in Status) echo 1;; Apps) echo 2;; Claude) echo 3;; Control) echo 4;; Dashboard) echo 5;; esac)
+                k=$(echo "Status Apps Claude Control Dashboard" | tr ' ' '\n' | grep -n "^$L\$" | cut -d: -f1)
                 at=$(grep '^tab ' dist/$n-tabs.log | sed -n "${k}p" | awk '{print $3" "$4}')
               fi
               [ -n "$at" ] || { echo "$n: no $L"; continue; }
