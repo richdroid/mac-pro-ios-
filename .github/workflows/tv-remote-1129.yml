@@ -14,12 +14,21 @@ concurrency:
   cancel-in-progress: true
 jobs:
   shots:
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [head, base]
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      # The base (main 13d0d4d) only for the typing shots, to tell what this branch changed from what was already so.
+      - name: Check out the base (main 13d0d4d)
+        if: matrix.rev == 'base'
+        run: git checkout -q 13d0d4d
       - name: Generate Xcode project
         run: |
           brew install xcodegen
@@ -33,6 +42,8 @@ jobs:
       - name: Shots
         continue-on-error: true
         timeout-minutes: 40
+        env:
+          X: ${{ matrix.rev }}
         run: |
           set +e
           exec > >(tee dist/sim.log) 2>&1
@@ -56,6 +67,7 @@ jobs:
           }
           # Every state in one posture: $1 the display, $2 the posture's name.
           remotes() {
+            if [ "$X" = base ]; then shot remote-type-$2 $1 10 $M/repisode -tab 0 -pose type; return; fi
             for S in ryoutube repisode rfilm ridle rmint roffline; do shot remote-$S-$2 $1 9 $M/$S -tab 0; done
             shot remote-type-$2 $1 10 $M/repisode -tab 0 -pose type
             shot remote-episodes-$2 $1 12 $M/repisode -tab 0 -pose episodes
@@ -71,14 +83,14 @@ jobs:
           }
           date
           remotes 1 folded
-          cyclefilm remote-cycle-folded 1
+          [ "$X" = head ] && cyclefilm remote-cycle-folded 1
           $D "$DEVICE" rotate 3 || true; sleep 4
           remotes 1 sideways
           $D "$DEVICE" rotate 1 || true; sleep 4
           $D "$DEVICE" pose open; sleep 5
           $D "$DEVICE" rotate 1; sleep 5
           remotes 3 upright
-          cyclefilm remote-cycle-upright 3
+          [ "$X" = head ] && cyclefilm remote-cycle-upright 3
           $D "$DEVICE" rotate 3 || true; sleep 5
           remotes 3 flat
           date
@@ -87,11 +99,12 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          X: ${{ matrix.rev }}
         run: |
-          (cd dist && zip -qr ../shots.zip . -i '*.png' '*.log' || zip -q ../shots.zip /dev/null)
-          (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
-          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          (cd dist && zip -qr ../shots-$X.zip . -i '*.png' '*.log' || zip -q ../shots-$X.zip /dev/null)
+          (cd dist && zip -qr0 ../films-$X.zip . -i '*.mp4' || zip -q ../films-$X.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }}" > status-$X.txt
           gh release view tv-remote-1129-shots >/dev/null 2>&1 || gh release create tv-remote-1129-shots --prerelease --title "TV Remote layout check (tv-remote-1129)" --notes "Branch tv-remote-1129: the Remote in every posture and state."
-          for f in shots.zip films.zip status.txt; do
+          for f in shots-$X.zip films-$X.zip status-$X.txt; do
             for i in 1 2 3; do gh release upload tv-remote-1129-shots "$f" --clobber && break; sleep 15; done
           done
