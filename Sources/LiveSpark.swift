@@ -18,13 +18,7 @@ struct LiveSpark: UIViewRepresentable {
     // as it comes (mid-slide, on arriving).
     var slide: TimeInterval?
     func makeUIView(context: Context) -> LiveSparkView { LiveSparkView() }
-    func updateUIView(_ v: LiveSparkView, context: Context) { v.set(values, top: top, color: UIColor(color), slide: Self.noSlide ? nil : slide) }
-    // The branch's diagnostic film only (-noSlide YES): the charts drawn as they come, to tell their slide's cost apart.
-    #if DEBUG
-    static let noSlide = UserDefaults.standard.bool(forKey: "noSlide")
-    #else
-    static let noSlide = false
-    #endif
+    func updateUIView(_ v: LiveSparkView, context: Context) { v.set(values, top: top, color: UIColor(color), slide: slide) }
 }
 
 final class LiveSparkView: UIView {
@@ -92,6 +86,8 @@ final class LiveSparkView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.size != drawnSize else { return }
+        // A new width (a turn, the fold) lands the slide under way at once: it was set out in the old width's steps.
+        strip.removeAnimation(forKey: "slide")
         redraw()
     }
 
