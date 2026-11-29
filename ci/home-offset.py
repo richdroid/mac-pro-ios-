@@ -22,8 +22,15 @@ for n in names:
                    key=lambda f: int(f[len(n)+5:-4]))
     end = os.path.join(dist, f"lfm-{n}-end.png")
     if not shots or not os.path.exists(end): out.append(f"{n} NO STILLS"); continue
-    first = os.path.join(dist, shots[0])
-    a = np.asarray(Image.open(first).convert('L')).astype(float); b = np.asarray(Image.open(end).convert('L')).astype(float)
+    b = np.asarray(Image.open(end).convert('L')).astype(float)
+    # The first still that shows something of the same shape: a display still dark (the inner display while folded, or
+    # before the app has drawn on it) is no reference (run 95: posture-unfold-home-4 was black and read as a 162 pt shift).
+    pick = None
+    for f in shots:
+        a = np.asarray(Image.open(os.path.join(dist, f)).convert('L')).astype(float)
+        if a.shape == b.shape and a.mean() > 20: pick = f; break
+    if pick is None: out.append(f"{n} NO REFERENCE STILL"); continue
+    shots = [pick]
     if a.shape != b.shape: out.append(f"{n} SIZE {a.shape} vs {b.shape} ({shots[0]})"); continue
     scale = 3.0
     t = shift(a, b, 0.02, 0.14) / scale; h = shift(a, b, 0.14, 0.22) / scale
