@@ -1565,7 +1565,9 @@ struct RemoteTab: View {
                 // the apps, rather than under the apps (open flat, an empty band under the tiles in his 2026-11-29 shot).
                 if apps, model.status?.apps?.isEmpty == false {
                     Spacer(minLength: 0)
-                    AppTiles(maxRows: panes ? 3 : 2, least: panes ? AppTiles.widest : AppTiles.narrowest)
+                    // Two rows open flat (a third shrank the picture to 257 pt, round 1), one folded sideways, where the
+                    // height is short and two rows shrank the picture to 160 pt (round 1).
+                    AppTiles(maxRows: panes ? 2 : 1)
                         .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
                         .settledAnimation(.easeInOut(duration: 0.3), value: unreachable).columnRole(.aligned)
                 }
@@ -2232,8 +2234,8 @@ struct AppTiles: View {
     var width: CGFloat? = nil
     @State private var measured: CGFloat = 0
     static let gap: CGFloat = 8
-    // The least a tile is: beside the keys (folded, open upright, folded sideways), and in open flat's wider pane.
-    static let narrowest: CGFloat = 76, widest: CGFloat = 104
+    // The least a tile is.
+    static let narrowest: CGFloat = 76
     static var aspect: CGFloat { TVLook.bannerSize.height / TVLook.bannerSize.width }
     // The apps to watch with, in his order; every app only where none of them is known.
     static func apps(_ all: [TVStatus.App]?) -> [TVStatus.App] {
@@ -2511,7 +2513,7 @@ struct Banner: View {
             .frame(width: width, height: width * TVLook.bannerSize.height / TVLook.bannerSize.width)
             .clipShape(RoundedRectangle(cornerRadius: TVLook.banner, style: .continuous))
             .overlay { FrontRing(pkg: app.pkg) }
-            .overlay(alignment: .topTrailing) { OnTVMark(pkg: app.pkg) }
+            .overlay(alignment: .topTrailing) { OnTVMark(pkg: app.pkg, small: width < 100) }
             .shotSpot(browses && app.pkg == "com.stremio.one" ? "stremio" : "", pose: "stremiotile")
         }
         .buttonStyle(PressCard()).accessibilityLabel(app.name).accessibilityAddTraits(model.frontApp == app.pkg ? .isSelected : [])
@@ -2539,11 +2541,14 @@ private struct FrontRing: View {
 private struct OnTVMark: View {
     @Environment(TVModel.self) var model
     let pkg: String
+    // On the Remote's smaller tiles (under 100 pt) a smaller mark, tucked into the corner: the 20 pt one covered the end of
+    // the logo ("YouTu", round 1 of tv-remote-1129).
+    var small = false
     var body: some View {
         let on = model.frontApp == pkg && model.openingApp?.pkg != pkg
-        Image(systemName: "tv.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(.black.opacity(0.85))
-            .frame(width: 20, height: 20).background(TVLook.accent, in: Circle())
-            .padding(5)
+        Image(systemName: "tv.fill").font(.system(size: small ? 7 : 9, weight: .bold)).foregroundStyle(.black.opacity(0.85))
+            .frame(width: small ? 14 : 20, height: small ? 14 : 20).background(TVLook.accent, in: Circle())
+            .padding(small ? 3 : 5)
             .opacity(on ? 1 : 0)
             .settledAnimation(.easeOut(duration: 0.15), value: on)
             .accessibilityHidden(true)
