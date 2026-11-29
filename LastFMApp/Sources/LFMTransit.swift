@@ -28,37 +28,23 @@ extension EdgeInsets {
     }
 }
 
+// Held while the edge swipe moves the page (`restSide` set, as the window's insets, a fallback only). Each reader keeps
+// the insets it read last at rest (RestInsets) and lays out from those while held: run 93 showed a reading taken from a
+// view that ignores the safe area is all zeros, and the window's own insets aren't every reader's (a pane open flat).
 struct RestsWhileMoving: ViewModifier {
     let name: String
     private var transit = NavTransit.shared
-    @State private var box = Box()
-    @MainActor final class Box { var rest: EdgeInsets?; var size: CGSize?; var shown = true; var logged = false }
     init(name: String) { self.name = name }
     func body(content: Content) -> some View {
-        let held = transit.active && transit.underFinger
-        let side: EdgeInsets? = held ? (box.rest ?? Win.insets) : nil
-        content
-            .frame(width: held ? box.size?.width : nil, height: held ? box.size?.height : nil, alignment: .topLeading)
-            .environment(\.restSide, side)
-            .background {
-                Color.clear.ignoresSafeArea()
-                    .onGeometryChange(for: HoldsWhileMoving.Reading.self) { HoldsWhileMoving.Reading(size: $0.size, insets: $0.safeAreaInsets) } action: { r in
-                        let moving = NavTransit.shared.inFlight
-                        if !moving, box.shown { box.rest = r.insets; box.size = r.size }
-                        #if canImport(UIKit)
-                        // For the build's films: what the page read as the move began, against its rest and the window's.
-                        if moving, !box.logged {
-                            box.logged = true
-                            let w = Win.insets
-                            HitchLog.shared.note(String(format: "rest %@ moving l%.0f r%.0f, rest l%.0f r%.0f, window l%.0f r%.0f", name,
-                                                        r.insets.leading, r.insets.trailing, box.rest?.leading ?? -1, box.rest?.trailing ?? -1, w.leading, w.trailing))
-                        }
-                        #endif
-                        if !moving { box.logged = false }
-                    }
-            }
-            .onAppear { box.shown = true }
-            .onDisappear { box.shown = false }
+        content.environment(\.restSide, transit.active && transit.underFinger ? Win.insets : nil)
+    }
+}
+@MainActor final class RestInsets {
+    private var kept: EdgeInsets?
+    // The insets to lay out from: the live ones at rest (kept), the kept ones while held.
+    func read(_ live: EdgeInsets, held: EdgeInsets?) -> EdgeInsets {
+        guard let held else { kept = live; return live }
+        return kept ?? live.sides(held)
     }
 }
 extension View {
@@ -142,6 +128,8 @@ extension Win {
     private weak var found: UIViewController?
     private var foundAt: CFTimeInterval = 0, last: CFTimeInterval = 0, onTime = 0
     private var label = ""
+    private var moved: CFTimeInterval = 0
+    nonisolated static let pushAfter = 0.16
 
     func forward(_ what: String, waitsForPage: Bool = false, _ move: @escaping () -> Void) { run(what, out: 50, in: -80, waits: waitsForPage, move) }
     func back(_ move: @escaping () -> Void) { run("back", out: -80, in: 50, waits: false, move) }
@@ -186,7 +174,14 @@ extension Win {
         inFrom = angle; self.waits = waits; readyAt = nil; found = nil; onTime = 0; last = 0
         HitchLog.shared.note("turn \(what) out")
         MotionProbe.shared.note("turn \(what) out")
-        move()
+        // The push once the turn-out has had 0.16 s on a free main thread (run 93: pushed at once, the new page's first
+        // build stalled the main thread and the turn-out showed one frame of its swing), so its swing is seen; the rest of
+        // it runs in the render server through the page's build.
+        moved = 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pushAfter) { [weak self] in
+            self?.moved = CACurrentMediaTime()
+            move()
+        }
         let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
         l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         l.add(to: .main, forMode: .common)
@@ -196,17 +191,17 @@ extension Win {
     @objc private func tick(_ l: CADisplayLink) {
         let now = CACurrentMediaTime()
         guard let nav = TopBar.navigation() else { turnIn(nil, now); return }
-        // Never stuck: whatever is in front turns in.
-        if now - started > 1.2 { turnIn(nav.topViewController, now); return }
-        guard let top = nav.topViewController, top !== before, top.view.window != nil, nav.transitionCoordinator == nil else { return }
-        let period = max(l.targetTimestamp - l.timestamp, 1.0 / 120)
-        if found !== top { found = top; foundAt = now; last = l.timestamp; onTime = 0; return }
-        onTime = l.timestamp - last < period * 1.5 ? onTime + 1 : 0
-        last = l.timestamp
-        // Two frames on time: its first frame is drawn and the stall is over.
-        guard onTime >= 2 else { return }
-        if waits, readyAt == nil, now - foundAt < 0.35 { return }
-        guard now - started >= 0.2 else { return }
+        // Never stuck: whatever is in front turns in, a second after the push at most.
+        if moved > 0, now - moved > 1.0 { turnIn(nav.topViewController, now); return }
+        guard moved > 0, let top = nav.topViewController, top !== before, top.view.window != nil, nav.transitionCoordinator == nil else { return }
+        // The first display frame after the page is in the stack: its first frame is committed (run 93: waiting for two
+        // on-time frames on a page still busy drawing held the black to the 1.2 s cap, tap-artist 22.4-23.5 s). The turn-in
+        // is the render server's from there, whatever the main thread does next.
+        if found !== top { found = top; foundAt = now; return }
+        // A detail page: its own figures first (0.25 s at most), so it turns in whole.
+        if waits, readyAt == nil, now - foundAt < 0.25 { return }
+        // Never before the turn-out has finished.
+        guard now - started >= Self.outTime else { return }
         turnIn(top, now)
     }
 

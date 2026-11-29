@@ -76,7 +76,10 @@ enum Nav: Hashable, Sendable {
 // same place for the posture (the Duo's side strip folded and open flat, the top bar open upright), with the edge swipe
 // and the long press for history; no tab bar, no hidden bars, no hand-made Back.
 struct RootView: View {
-    @State private var path: [Nav] = RootView.posed()
+    // A build's pose (-hub, -tab) is pushed just after home's first frame, never built under it at launch: home made
+    // out of sight under a hub was offered no size until 10 s into a Back swipe and drew black under the drag (run 93,
+    // edge-back-pivot). A link at launch already comes after home's first frame.
+    @State private var path: [Nav] = []
     @State private var opener = OpenRoute()
     @Namespace private var space
     private var links: Links { Links.shared }
@@ -146,6 +149,13 @@ struct RootView: View {
             links.go = nil
             var t = Transaction(); t.disablesAnimations = true
             withTransaction(t) { path = g }
+        }
+        .task {
+            let posed = RootView.posed()
+            guard !posed.isEmpty else { return }
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { path = posed }
         }
         .task {
             // The build's poses: a page up over its hub.

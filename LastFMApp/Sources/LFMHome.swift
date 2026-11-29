@@ -93,12 +93,13 @@ struct HomeView: View {
 private struct MetroHub: View {
     let go: (String, Hub, Int?) -> Void
     @Environment(\.restSide) private var restSide
+    @State private var rest = RestInsets()
     // Where the hub is panned: put back at its start on a fold, an unfold or a turn (see below).
     @State private var pan = ScrollPosition(edge: .leading)
     private var store: Store { Store.shared }
     var body: some View {
         GeometryReader { out in
-            let insets = out.safeAreaInsets.sides(restSide)
+            let insets = rest.read(out.safeAreaInsets, held: restSide)
             GeometryReader { g in
                 let H = max(g.size.height, 1)
                 let u = min(1.15, max(0.8, H / 768))
@@ -382,13 +383,17 @@ private struct HomePanorama: View {
     @Environment(\.turnstileArrived) private var arrived
     @ScaledMetric(relativeTo: .largeTitle) private var k: CGFloat = 1
     @Environment(\.restSide) private var restSide
+    @State private var rest = RestInsets()
     private var store: Store { Store.shared }
     var body: some View {
         GeometryReader { out in
-            let insets = out.safeAreaInsets.sides(restSide)
+            let insets = rest.read(out.safeAreaInsets, held: restSide)
             GeometryReader { g in
                 let side = (leading: insets.leading, trailing: insets.trailing)
-                let W = max(g.size.width, 1), H = g.size.height
+                // Home first made under a Back swipe is offered no size for a while (run 93: built 10 s into the drag): it takes
+                // the window's, so it is whole under the drag rather than black.
+                let small = g.size.width < 200 || g.size.height < 200
+                let W = small ? Win.bounds.width : max(g.size.width, 1), H = small ? Win.bounds.height : g.size.height
                 let pw = max(W - side.leading - side.trailing, 1)
                 // A section is the screen less WP7's 48 px, so the next one's first tiles show at the right; open upright,
                 // no wider than a phone's, so more of the next section shows (never stretched tiles).
@@ -464,8 +469,12 @@ private struct HomePanorama: View {
 
     // A hosted section keeps what the stack hands down (its own hosting controller doesn't inherit it).
     private func hosted<V: View>(_ v: V) -> AnyView {
+        // Hung from its host's top left whatever the host's size: centred, a section laid out for one width in a host still
+        // at a turn's passing width rested 40 pt to the left after a turn or a fold (run 93, posture-home-end,
+        // posture-home-inner-end), the title (already top-left) in place above it.
         AnyView(v.environment(\.openRoute, open).environment(\.zoomSpace, space).environment(\.paneLayout, false)
-            .environment(\.turnstileArrived, arrived).tint(.white))
+            .environment(\.turnstileArrived, arrived).tint(.white)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
     }
 
     // A section: its name (WP7's panorama header, Semilight 42.667 px, lowercase), then its content, which scrolls on its

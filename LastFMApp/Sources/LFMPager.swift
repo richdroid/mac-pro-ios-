@@ -180,6 +180,7 @@ struct Pager: View {
     // WP7's application title over the names: the hub's name in small capitals (or a title given).
     @Environment(\.hubName) private var hubName
     @Environment(\.restSide) private var restSide
+    @State private var rest = RestInsets()
     @Environment(\.paneLayout) private var paned
     private var caps: String? { title ?? hubName }
     // The application title's line and the gap under it.
@@ -225,7 +226,7 @@ struct Pager: View {
         // The bars are read out here, where the safe area still stands: the reader inside is laid out past it.
         GeometryReader { out in
         // The sides as at rest while a swipe moves the page (LFMTransit.swift, audit item 2).
-        let insets = out.safeAreaInsets.sides(restSide)
+        let insets = rest.read(out.safeAreaInsets, held: restSide)
         // The window's foot below this page, covered explicitly: ignoring the safe area left pushed hubs ~17 pt short of
         // the bottom edge with their last row cut under a black band (run 61 gate).
         let foot = Win.foot(out)

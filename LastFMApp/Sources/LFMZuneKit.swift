@@ -705,11 +705,12 @@ struct LiveTile<Front: View, Back: View>: View {
 struct AppBar<Buttons: View>: View {
     @Binding var open: Bool
     @Environment(\.restSide) private var restSide
+    @State private var rest = RestInsets()
     @ViewBuilder let buttons: () -> Buttons
     static var band: CGFloat { 64 }
     var body: some View {
         GeometryReader { g in
-            let i = g.safeAreaInsets.sides(restSide)
+            let i = rest.read(g.safeAreaInsets, held: restSide)
             let l = i.leading, t = i.trailing
             // Half the side strip's width the other way: the buttons' centre is the screen's, kept clear of the dots.
             let shift = min((t - l) / 2, max(0, g.size.width / 2 - 150))
@@ -841,6 +842,7 @@ enum Win {
 // moved up and left by the insets (inside a background, ignoring the safe area left it short of the side strip and the
 // foot: run 60/61, now playing black down its right quarter).
 struct ScreenBleed<C: View>: View {
+    static var foot: CGFloat { 64 }
     @ViewBuilder let content: (CGSize) -> C
     var body: some View {
         // The reader itself covers the page's whole area, safe areas included (audit item 5, build 92): read from inside the
@@ -848,8 +850,13 @@ struct ScreenBleed<C: View>: View {
         // application bar (a black band slicing the last row, lfm-library/-history/-name), and as a page slid off under the
         // edge swipe the picture stayed pinned to the window and the page slid on as a black card (home-tap 60.7 s).
         // Ignoring the safe area it is the page's own size and moves with the page.
+        // Run 93: even ignoring the safe area a hub's frame ends 16 pt short of the screen's foot (the band stayed on
+        // lfm-library/-history/-name), so the picture is drawn 64 pt on past its foot, as the application bar's band runs
+        // on past its own (drawing past a page's frame is shown; the bar reaches the screen's foot on Charts).
         GeometryReader { g in
-            content(g.size).frame(width: g.size.width, height: g.size.height).clipped()
+            let size = CGSize(width: g.size.width, height: g.size.height + Self.foot)
+            content(size).frame(width: size.width, height: size.height).clipped()
+                .frame(width: g.size.width, height: g.size.height, alignment: .top)
         }
         .ignoresSafeArea()
     }

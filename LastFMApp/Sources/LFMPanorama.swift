@@ -128,7 +128,8 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         lay(strip, CGRect(x: 0, y: g.sectionsTop, width: g.ring * 3, height: max(1, g.H - g.sectionsTop)))
         for h in hosts { h.view.layer.anchorPoint = .zero; h.view.layer.bounds = CGRect(x: 0, y: 0, width: g.sec, height: max(1, g.H - g.sectionsTop)) }
         apply(p, span: (p, p))
-        if view.window != nil {
+        // Laid out at once only at the size it is drawn at, never at a turn's passing size.
+        if view.window != nil, abs(view.bounds.width - g.W) < 1, abs(view.bounds.height - g.H) < 1 {
             laidIn = view.bounds.size
             for v in ([bgHost?.view, titleHost?.view] + hosts.map { $0.view as UIView? }).compactMap({ $0 }) { v.setNeedsLayout(); v.layoutIfNeeded() }
         }

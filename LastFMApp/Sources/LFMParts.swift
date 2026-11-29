@@ -377,12 +377,13 @@ struct Page<C: View>: View {
     @ViewBuilder let content: () -> C
     @Environment(\.paneLayout) private var paned
     @Environment(\.restSide) private var restSide
+    @State private var restBox = RestInsets()
     var body: some View {
         GeometryReader { g in
             // As a pivot's page does: the scroll runs on under the side bars (the rail open flat, the side tabs folded),
             // the content padded clear of them, and the bleed said, so a strip reaches the screen's edge. Inside the safe
             // area the scroll clipped it at an invisible line short of the rail (run 49 gate: comebacks on Discover).
-            let rest = g.safeAreaInsets.sides(restSide)
+            let rest = restBox.read(g.safeAreaInsets, held: restSide)
             let side = (leading: rest.leading, trailing: rest.trailing)
             // WP7's top: the page starts at the top margin, or right under Back's row when the bar runs across the top;
             // never a bar's height lower (Richard, 2026-11-25). The page's own small capitals sit S.head into it.
