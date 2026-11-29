@@ -58,6 +58,23 @@ struct TVIslandAttributes: ActivityAttributes {
         var next: Bool?
     }
 }
+#if DEBUG
+// The build's check of a card whose state iOS can't read (ci/island-1129): launched with -islandBadField YES, the app
+// writes the subtitle as a number, which the card's reader can't take as a name, as it couldn't take half an emoji.
+extension TVIslandAttributes.ContentState {
+    private enum TestKeys: String, CodingKey { case title, subtitle, app, playing, art, artKey, start, end, progress, length, pausedSince, next }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: TestKeys.self)
+        try c.encode(title, forKey: .title)
+        if UserDefaults.standard.bool(forKey: "islandBadField") { try c.encode(7, forKey: .subtitle) } else { try c.encode(subtitle, forKey: .subtitle) }
+        try c.encode(app, forKey: .app); try c.encode(playing, forKey: .playing)
+        try c.encodeIfPresent(art, forKey: .art); try c.encodeIfPresent(artKey, forKey: .artKey)
+        try c.encodeIfPresent(start, forKey: .start); try c.encodeIfPresent(end, forKey: .end)
+        try c.encodeIfPresent(progress, forKey: .progress); try c.encodeIfPresent(length, forKey: .length)
+        try c.encodeIfPresent(pausedSince, forKey: .pausedSince); try c.encodeIfPresent(next, forKey: .next)
+    }
+}
+#endif
 
 enum TVIsland {
     // Films and shows, and Mint's songs with their album art (Richard, 2026-11-05: "the dynamic island should show album
