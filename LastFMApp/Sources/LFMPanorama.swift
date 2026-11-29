@@ -117,16 +117,20 @@ struct PanoramaStrip: UIViewControllerRepresentable {
     // (anchor at the top left): a frame under a transform is undefined.
     private var laidIn: CGSize?
     private func layAll(_ g: PanoGeo, _ why: String) {
+        // Sized through UIView's own bounds, never the layer's: a hosting view learns its new size only from its view's
+        // bounds, so set on the layer a section kept the size it was first drawn at, and after a turn or a fold (home made
+        // again mid-turn at a passing size) the title and sections rested 22-42 pt to the left for good (run 94,
+        // posture-home-end, posture-home-inner-end; run 89, sized once at its final size, came back whole).
         func lay(_ v: UIView?, _ r: CGRect) {
             guard let v else { return }
             v.layer.anchorPoint = .zero
-            v.layer.bounds = CGRect(origin: .zero, size: r.size); v.layer.position = r.origin
+            v.bounds = CGRect(origin: .zero, size: r.size); v.layer.position = r.origin
         }
         lay(bgHost?.view, CGRect(x: 0, y: 0, width: g.bgSide, height: g.H))
         lay(clip, CGRect(x: 0, y: 0, width: max(1, g.W - g.trailing), height: g.H))
         lay(titleHost?.view, CGRect(x: g.leading + 10, y: g.titleTop, width: g.titleW + 40, height: g.titleH))
         lay(strip, CGRect(x: 0, y: g.sectionsTop, width: g.ring * 3, height: max(1, g.H - g.sectionsTop)))
-        for h in hosts { h.view.layer.anchorPoint = .zero; h.view.layer.bounds = CGRect(x: 0, y: 0, width: g.sec, height: max(1, g.H - g.sectionsTop)) }
+        for h in hosts { h.view.layer.anchorPoint = .zero; h.view.bounds = CGRect(x: 0, y: 0, width: g.sec, height: max(1, g.H - g.sectionsTop)) }
         apply(p, span: (p, p))
         // Laid out at once only at the size it is drawn at, never at a turn's passing size.
         if view.window != nil, abs(view.bounds.width - g.W) < 1, abs(view.bounds.height - g.H) < 1 {

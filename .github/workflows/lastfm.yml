@@ -302,6 +302,10 @@ jobs:
           # start, nothing left of the one before and nothing under the side strip (11-27).
           upright
           STEPS="shot:4 landscape:6 shot:2 partial:6 shot:2 open:6 shot:2 portrait:6 shot:2" film posture-home-inner 3 44 -hub home
+          # Home folded and opened upright again, the move he makes most (audit 2026-11-28): the inner display filmed, dark
+          # while folded; home must come back at its start (ci/home-offset.py).
+          upright
+          STEPS="shot:4 closed:6 shot:2 open:8 shot:2 portrait:6 shot:3" film posture-unfold-home 3 36 -hub home
           # Open upright: the films the gate reads in that posture.
           upright
           STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 pull:2 flingback:2" film scroll-now-portrait 3 20 -tab 0 -panel 1
@@ -375,5 +379,9 @@ jobs:
           # The app's own frame times, film by film: every film's line of totals in one file, the second-by-second logs
           # in the zip. A film missing from hitches.txt has no evidence of its smoothness.
           for f in dist/hitches-*.txt; do [ -f "$f" ] && echo "$(basename "$f" .txt | sed 's/^hitches-//') $(head -1 "$f")"; done > hitches.txt
-          (cd dist && zip -q ../films-logs.zip films.log publish.log hitches-*.txt 2>/dev/null || zip -q ../films-logs.zip /dev/null)
+          # Home back at its start after every size change: each posture film's last still against its first.
+          python3 -m pip install --quiet --break-system-packages pillow numpy 2>/dev/null || python3 -m pip install --quiet pillow numpy 2>/dev/null || true
+          python3 ci/home-offset.py dist posture-home posture-home-inner posture-unfold-home || true
+          [ -f dist/home-offset.txt ] && cat dist/home-offset.txt >> films.txt
+          (cd dist && zip -q ../films-logs.zip films.log publish.log hitches-*.txt home-offset.txt 2>/dev/null || zip -q ../films-logs.zip /dev/null)
           upload films.txt hitches.txt films-logs.zip

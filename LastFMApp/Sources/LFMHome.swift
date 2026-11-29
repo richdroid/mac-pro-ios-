@@ -627,13 +627,18 @@ private struct TileWords: View {
     let line: String
     var small: String? = nil
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let small { Text(small).font(.zuneCaps(size: 14, .semibold)).textCase(.uppercase).tracking(0.8).foregroundStyle(.white.opacity(0.85)).lineLimit(1) }
-            Text(big).font(.zune(size: 40, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
-            Text(line).font(.zune(size: 16, .regular)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
+        // Sized from the tile's own height (set for a 150 pt tile): on the sideways hub's 90 pt tiles the words ran into
+        // the tile's name ("scrobbles" over "profile", "83 plays this week" over "charts"; run 94, posture-home 12 s).
+        GeometryReader { g in
+            let k = min(1, max(0.6, g.size.height / 150))
+            VStack(alignment: .leading, spacing: 0) {
+                if let small { Text(small).font(.zuneCaps(size: 14 * k, .semibold)).textCase(.uppercase).tracking(0.8).foregroundStyle(.white.opacity(0.85)).lineLimit(1) }
+                Text(big).font(.zune(size: 40 * k, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
+                Text(line).font(.zune(size: max(11, 16 * k), .regular)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
+            }
+            .padding(.horizontal, 10 * k).padding(.top, 8 * k)
+            .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
         }
-        .padding(.horizontal, 10).padding(.top, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 // A symbol in the tile's centre, white, as WP7's tile icons are.
