@@ -28,7 +28,7 @@ struct MacProApp: App {
                 // A restart asked on the Mac's Console is followed here too.
                 .task { await MacMirror.loop(model) }
                 .onAppear {
-                    model.start(); openScreenIfAsked(); AlertWatch.shared.askOnce(); TabTour.run([0, 1, 2, 4, 5, 9]) { model.tab = $0 }
+                    model.start(); openScreenIfAsked(); AlertWatch.shared.askOnce(); tour()
                     if let id = AlertWatch.pending { openAlert(id) }
                     // The build's shots of a link from the Console landing (-openLink macproapp://…), without the system's
                     // "Open in Mac Pro?" question that simctl openurl leaves over every later shot.
@@ -60,6 +60,16 @@ struct MacProApp: App {
         // 2026-11-07: "a method to remotely push updates").
         // Usage near its limit: the Claude tab, scrolled to the usage.
         if id.hasPrefix("session:") { model.openSession(key: String(id.dropFirst(8))) } else if id.hasPrefix("usage:") { model.show(tab: 3) } else if id == "ios:waiting" { model.tab = 1 } else { model.tab = 0 }
+    }
+    // The build's tour of the five tabs (-pose tour), once the Mac has first answered, so each first visit draws the tab
+    // whole and its cost is read off the log: Status first, then the Dashboard, the rest, and all of them again.
+    private func tour() {
+        guard model.pose == "tour" else { return }
+        let model = self.model
+        Task { @MainActor in
+            for _ in 0..<80 where !model.gotFresh { try? await Task.sleep(nanoseconds: 250_000_000) }
+            TabTour.run([0, 6, 1, 2, 5]) { model.tab = $0 }
+        }
     }
     private func openScreenIfAsked() {
         if ScreenRequest.wanted || UserDefaults.standard.bool(forKey: "openScreen") { ScreenRequest.wanted = false; model.openScreen() }
@@ -432,6 +442,26 @@ struct KeepsPlace: ViewModifier {
     }
 }
 
+// For the build's logs only (-swipeLog YES): a tab's list appearing and the frame that drew it, with how long the
+// process had been running for the first one (the launch).
+enum LaunchClock {
+    nonisolated(unsafe) private static var first = true
+    static func processAge() -> Double {
+        var kp = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&mib, 4, &kp, &size, nil, 0) == 0 else { return 0 }
+        let t = kp.kp_proc.p_starttime
+        return Date().timeIntervalSince1970 - (Double(t.tv_sec) + Double(t.tv_usec) / 1e6)
+    }
+    @MainActor static func drawn(_ what: String) {
+        guard SwipeLog.on else { return }
+        let launch = first; first = false
+        let age = { launch ? String(format: " (process %.0f ms)", processAge() * 1000) : "" }
+        SwipeLog.note("\(what) appeared" + age())
+        DispatchQueue.main.async { SwipeLog.note("\(what) drawn" + age()) }
+    }
+}
+
 // One set of timings for the whole app: quick enough to feel instant, long enough to read as motion, and critically
 // damped or close to it, so nothing wobbles into place.
 enum Motion {
@@ -524,7 +554,10 @@ struct RootView: View {
         }
     }
     private var tabBinding: Binding<Int> {
-        TabReset.binding(Binding(get: { model.tab }, set: { if $0 != model.tab { Haptic.fire(.tick) }; model.tab = $0 })) { t in
+        TabReset.binding(Binding(get: { model.tab }, set: {
+            if $0 != model.tab { Haptic.fire(.tick); if SwipeLog.on { SwipeLog.note("tab tap \(model.tab) -> \($0)") } }
+            model.tab = $0
+        })) { t in
             // Back to the tab's own start. With a page open on it, the page goes back the way Back takes it, the
             // system's animated pop (the pushed page holding its layout as it slides, NavTransit). The tab was rebuilt
             // here too, which swapped the page for the tab's top with no motion at all (Richard, 2026-11-10: "press the
@@ -584,6 +617,7 @@ struct RootView: View {
             .tint(macBlue)
             .onChange(of: model.tab) { _, t in
                 UserDefaults.standard.set(t, forKey: "tab")
+                if SwipeLog.on { SwipeLog.note("tab -> \(t)") }
                 // A tab opens on the Mac as it is now, not as it was at the last 10-second reading.
                 Task { await model.refresh() }
             }
@@ -801,6 +835,9 @@ struct Screen<Content: View>: View {
             // otherwise, and at once on opening a tab), so pulling only ever showed what was already there (Richard,
             // 2026-11-07: the display key "should self update not requiring refresh which u can take the function out").
             .contentMargins(.top, 4, for: .scrollContent)
+            // For the build's logs: when this tab's list first came into the window and when the frame holding it was
+            // committed (the next turn of the main thread), so a first visit's lag behind the bar is read in numbers.
+            .onAppear { LaunchClock.drawn("tab\(tab) \(side)") }
             // Asked for the usage (the Claude widget, or an old link to the Usage tab): the Claude tab opens at it.
             .task(id: model.usageAsked) {
                 // Once per ask, so coming back to the tab later finds it where it was left.

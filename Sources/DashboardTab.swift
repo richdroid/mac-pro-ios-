@@ -173,6 +173,7 @@ struct DashboardTab: View {
             }
             .padding(Space.card)
             .background(cardFill, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+            .onAppear { LaunchClock.drawn("dash card") }
             .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         }
     }
