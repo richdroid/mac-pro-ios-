@@ -59,9 +59,10 @@ struct TVIslandAttributes: ActivityAttributes {
     }
 }
 // The card's state read field by field, any field that can't be read left at its plain value instead of failing the
-// whole state. iOS reads every update with this, and one it can't read leaves the card on the Lock Screen and in the
-// island as grey placeholders with dead keys until an update it can read comes (2026-11-29: the Mac cut a long name
-// inside an emoji, and half an emoji is something no JSON reader takes). In an extension, so the memberwise init stays.
+// whole state. iOS reads every update with this in the widget extension; a state it couldn't read crashed the extension
+// on every relaunch (18 times in 20 s on the simulator, 2026-11-29), the card stopped following the TV, and its ⏯ couldn't
+// tell playing from paused. The Mac had cut long names inside an emoji, and half an emoji is something no JSON reader
+// takes. In an extension, so the memberwise init stays.
 extension TVIslandAttributes.ContentState {
     private enum ReadKeys: String, CodingKey { case title, subtitle, app, playing, art, artKey, start, end, progress, length, pausedSince, next }
     init(from decoder: Decoder) throws {
@@ -72,23 +73,6 @@ extension TVIslandAttributes.ContentState {
         progress = read(.progress); length = read(.length); pausedSince = read(.pausedSince); next = read(.next)
     }
 }
-#if DEBUG
-// The build's check of a card whose state iOS can't read (ci/island-1129): launched with -islandBadField YES, the app
-// writes the subtitle as a number, which the card's reader can't take as a name, as it couldn't take half an emoji.
-extension TVIslandAttributes.ContentState {
-    private enum TestKeys: String, CodingKey { case title, subtitle, app, playing, art, artKey, start, end, progress, length, pausedSince, next }
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: TestKeys.self)
-        try c.encode(title, forKey: .title)
-        if UserDefaults.standard.bool(forKey: "islandBadField") { try c.encode(7, forKey: .subtitle) } else { try c.encode(subtitle, forKey: .subtitle) }
-        try c.encode(app, forKey: .app); try c.encode(playing, forKey: .playing)
-        try c.encodeIfPresent(art, forKey: .art); try c.encodeIfPresent(artKey, forKey: .artKey)
-        try c.encodeIfPresent(start, forKey: .start); try c.encodeIfPresent(end, forKey: .end)
-        try c.encodeIfPresent(progress, forKey: .progress); try c.encodeIfPresent(length, forKey: .length)
-        try c.encodeIfPresent(pausedSince, forKey: .pausedSince); try c.encodeIfPresent(next, forKey: .next)
-    }
-}
-#endif
 
 enum TVIsland {
     // Films and shows, and Mint's songs with their album art (Richard, 2026-11-05: "the dynamic island should show album
