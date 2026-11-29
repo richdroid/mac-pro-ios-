@@ -1153,10 +1153,18 @@ struct WebTile: View {
                 // Each form kept by its place, not its words: keyed by the figure itself, every reading was a new view, and
                 // the digits cut from one to the next instead of rolling (Richard, 2026-11-27: "the way the numbers are
                 // updating is slow and choppy").
-                ViewThatFits(in: .horizontal) {
-                    let forms = Self.distinct([value] + figures)
-                    ForEach(forms.indices, id: \.self) { i in figureText(forms[i]).lineLimit(1).fixedSize() }
-                    figureText(figures.last ?? value).lineLimit(1)
+                // One form (Status's four): the figure alone, no ViewThatFits. Whole when it fits and cut only when it can't,
+                // as the ViewThatFits of it whole then cut drew it; but that measured both forms again on every frame of a
+                // roll, the tiles' row with them, a late frame or more each second (status-smooth-1129).
+                Group {
+                    if figures.isEmpty { figureText(value).lineLimit(1) }
+                    else {
+                        ViewThatFits(in: .horizontal) {
+                            let forms = Self.distinct([value] + figures)
+                            ForEach(forms.indices, id: \.self) { i in figureText(forms[i]).lineLimit(1).fixedSize() }
+                            figureText(figures.last ?? value).lineLimit(1)
+                        }
+                    }
                 }
                 .contentTransition(.numericText())
                 // Not while a page slides on or off: Status comes back from a page with the readings it missed, and
@@ -1167,18 +1175,25 @@ struct WebTile: View {
             // The longest that fits whole, never cut with an ellipsis. It rolls with the figure, on the same ease in the same
             // moment: swapped in a frame, CPU's "Load" changed about 100 ms before the figure above it was seen to roll
             // (designer gate on polish-1127). Kept by place, as the figure's forms are, so a new line rolls rather than cuts.
-            ViewThatFits(in: .horizontal) {
-                let lines = Self.distinct([detail] + details)
-                ForEach(lines.indices, id: \.self) { i in Text(lines[i]).lineLimit(1).fixedSize() }
-                Text(details.last ?? detail).lineLimit(1)
+            // One line (Status's four): the line alone, as the figure (above).
+            Group {
+                if details.isEmpty { Text(detail).lineLimit(1) }
+                else {
+                    ViewThatFits(in: .horizontal) {
+                        let lines = Self.distinct([detail] + details)
+                        ForEach(lines.indices, id: \.self) { i in Text(lines[i]).lineLimit(1).fixedSize() }
+                        Text(details.last ?? detail).lineLimit(1)
+                    }
+                }
             }
             .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
             .contentTransition(.numericText())
             .animation(roll, value: detail)
             if spark.count > 1 {
                 // Only a picture here: a touch on it belongs to the page's scrolling or opens the full history.
-                // Sliding along by each second's sample, as the figure rolls (never mid-slide or on arriving).
-                SparkLine(values: spark, top: top, slide: NavTransit.shared.active || AppModel.justArrived ? nil : min(MacPrefs.liveEvery, 2))
+                // Sliding along by each second's sample, as the figure rolls (never mid-slide or on arriving). Drawn and slid
+                // by Core Animation (LiveSpark), never by SwiftUI frame by frame.
+                LiveSpark(values: spark, top: top, slide: NavTransit.shared.active || AppModel.justArrived ? nil : min(MacPrefs.liveEvery, 2))
                     .frame(height: 42).padding(.top, 8)
             }
         }
@@ -1354,11 +1369,21 @@ struct EvenGrid: Layout {
         return (across, cell, rows)
     }
     // Each dial is measured once per width, not again to place it: building the row mid-scroll measured all eight twice.
-    struct Cache { var width: CGFloat = -1; var grid: (across: Int, cell: CGFloat, rows: [CGFloat]) = (1, 0, []) }
+    // Kept across readings too (status-smooth-1129): a reading changes a dial's figure and ticks, never its height, yet every
+    // reading and every frame of its roll measured all eight again. Measured afresh when the width, the number of dials or
+    // the first dial's height changes (a new sensor, a larger text size).
+    struct Cache { var width: CGFloat = -1; var count = -1; var probe: CGFloat = -1; var grid: (across: Int, cell: CGFloat, rows: [CGFloat]) = (1, 0, []) }
     func makeCache(subviews: Subviews) -> Cache { Cache() }
-    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache.width = -1 }
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        guard cache.width >= 0, subviews.count == cache.count, let first = subviews.first else { cache.width = -1; return }
+        let h = first.sizeThatFits(ProposedViewSize(width: Self.dial(cache.grid.cell, largest), height: nil)).height
+        if h != cache.probe { cache.width = -1 }
+    }
     private func cached(_ width: CGFloat, _ subviews: Subviews, _ cache: inout Cache) -> (across: Int, cell: CGFloat, rows: [CGFloat]) {
-        if cache.width != width { cache.grid = grid(width, subviews); cache.width = width }
+        if cache.width != width || cache.count != subviews.count {
+            cache.grid = grid(width, subviews); cache.width = width; cache.count = subviews.count
+            cache.probe = subviews.first.map { $0.sizeThatFits(ProposedViewSize(width: Self.dial(cache.grid.cell, largest), height: nil)).height } ?? -1
+        }
         return cache.grid
     }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {

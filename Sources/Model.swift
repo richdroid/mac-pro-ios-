@@ -418,11 +418,14 @@ final class AppModel: ObservableObject {
         let asked = Date()
         do {
             let data = try await api.statusData()
-            // It answered: reachable, whatever it said. Fresh only once what it said has been read (below).
+            // It answered: reachable, whatever it said. Fresh only once what it said has been read (below). The Live dot
+            // beats for it, but not under his finger: the beat is an animation in the top row, worked out each frame
+            // while the page scrolls (status-smooth-1129); the next answer at rest beats it.
+            // (Readings that land while the page moves wait for it to settle; see `parks`.)
             Reach.shared.hit()
             if problem != nil, pose != "unreachable" { withAnimation(Motion.quick) { problem = nil } }
             if needsSignIn { withAnimation(Motion.quick) { needsSignIn = false } }
-            func markFresh() { unread = 0; pulse.lastFresh = pose == "unreachable" ? Date().addingTimeInterval(-25) : Date(); pulse.beats &+= 1; if !gotFresh { gotFresh = true; prefetchDashboard() }; if unreadable != (pose == "unreadable") { withAnimation(Motion.quick) { unreadable = pose == "unreadable" } } }
+            func markFresh() { unread = 0; pulse.lastFresh = pose == "unreachable" ? Date().addingTimeInterval(-25) : Date(); if !ScrollHold.holding { pulse.beats &+= 1 }; if !gotFresh { gotFresh = true; prefetchDashboard() }; if unreadable != (pose == "unreadable") { withAnimation(Motion.quick) { unreadable = pose == "unreadable" } } }
             // The build's shot of the Admin key row, in place well before the picture is taken.
             if pose == "api-sheet", !posedSheet {
                 posedSheet = true
