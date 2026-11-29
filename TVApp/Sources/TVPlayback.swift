@@ -966,75 +966,52 @@ struct RunningEdge: Shape {
     }
 }
 
-// Under the picture of a show while it plays: which episode it is, and the way to the rest of them. One tap, the whole
-// line (Richard, 2026-11-05: "there should be an episode picker in the interface i just showed").
-struct EpisodesLine: View {
+// Beside the Remote's name while a show plays: which episode it is, and the way to the rest of them, one tap (Richard,
+// 2026-11-05: "there should be an episode picker in the interface i just showed"). It was a line of its own under the
+// picture, and the place kept for it was an empty band across the Remote whenever anything else was on (Richard,
+// 2026-11-29: "looks retarded"). While an episode's start is under way it names that episode, dimmed, from the start's own
+// line, never the one still reported from before it.
+struct EpisodesKey: View {
     @Environment(TVModel.self) var model
     @ObservedObject private var nextUp = NextUp.shared
     @ObservedObject private var panel = EpisodesPanel.shared
-    // How far down the screen the line sits, so the list above it can stop below the page's title: grown to the top, it
-    // covered "Remote" all but a sliver of its R, which read as a stray letter (r27, r28).
-    var body: some View {
-        // A start under way: its own episode, read from the start, never the one still reported from before it (2026-11-08:
-        // the next episode thrown, and the line under its poster still named the last one until the TV caught up). The
-        // picker waits for the TV's word on the new show.
+    struct Which: Equatable { var short: String, line: String, live: Bool }
+    var which: Which? {
         if let st = model.starting, !st.played {
-            if let line = st.line {
-                HStack(spacing: 10) {
-                    Image(systemName: "list.bullet.rectangle.portrait").foregroundStyle(.secondary)
-                    Text(line).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Spacer(minLength: 8)
-                }
-                .padding(.horizontal, 16).frame(height: 46)
-                .glassEffect(.regular, in: Capsule())
-                .opacity(model.flickHandoff ? 0 : 0.7)
-                .transition(.opacity)
-                .accessibilityLabel("Starting \(line)")
-            }
-        } else if model.videoIsCurrent, let s = model.status?.session, s.pkg == "com.stremio.one", let line = s.episodeLine, nextUp.series != nil {
-          Group {
-            Button { model.tick(); withAnimation(.easeOut(duration: 0.22)) { panel.open = true } } label: {
-                // Where the whole line doesn't fit (folded, beside the side bar), the word "Episodes" gives way before the
-                // episode's own name does (r33: "S1 E…  Episod/es").
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "list.bullet.rectangle.portrait").foregroundStyle(TVLook.accent)
-                        Text(line).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
-                        Spacer(minLength: 8)
-                        Text("Episodes").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
-                        Image(systemName: "chevron.up").font(.caption.weight(.bold)).foregroundStyle(TVLook.accent)
-                    }
-                    HStack(spacing: 10) {
-                        Image(systemName: "list.bullet.rectangle.portrait").foregroundStyle(TVLook.accent)
-                        Text(line).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.up").font(.caption.weight(.bold)).foregroundStyle(TVLook.accent)
-                    }
-                    // Narrower still (folded, and folded sideways): "S1 E3" as a caption over the episode's whole name,
-                    // never "Episode T…" (the Remote's gate 3, 2026-11-11).
-                    HStack(spacing: 10) {
-                        Image(systemName: "list.bullet.rectangle.portrait").foregroundStyle(TVLook.accent)
-                        let parts = line.components(separatedBy: " · ")
-                        VStack(alignment: .leading, spacing: 0) {
-                            if parts.count > 1 { Text(parts[0]).font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
-                            Text(parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : line)
-                                .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                        }
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.up").font(.caption.weight(.bold)).foregroundStyle(TVLook.accent)
-                    }
-                    .accessibilityLabel("Episodes, \(line)")
-                }
-                .padding(.horizontal, 16).frame(height: 46).contentShape(Capsule())
-            }
-            .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())
-            // Out of the way while a flick's screen moves onto the picture above it, like the bar.
-            .opacity(model.flickHandoff ? 0 : 1)
-            .transition(.opacity)
-          }
-          // The build's shot of the episodes over the Remote ("-pose episodes").
-          .task { if UserDefaults.standard.string(forKey: "pose") == "episodes" { try? await Task.sleep(nanoseconds: 3_000_000_000); panel.open = true } }
+            guard let line = st.line, line.hasPrefix("S") else { return nil }
+            return Which(short: Self.short(line), line: line, live: false)
         }
+        if model.videoIsCurrent, let s = model.status?.session, s.pkg == "com.stremio.one", let line = s.episodeLine, nextUp.series != nil {
+            return Which(short: Self.short(line), line: line, live: true)
+        }
+        return nil
+    }
+    // "S1 E2" from "S1 E2 · Episode Two".
+    static func short(_ line: String) -> String { String(line.prefix { $0 != "·" }).trimmingCharacters(in: .whitespaces) }
+    var body: some View {
+        // A ZStack, so it takes no room while nothing's there and the speaker key keeps its place.
+        ZStack {
+            if let w = which {
+                Button { model.tick(); withAnimation(.easeOut(duration: 0.22)) { panel.open = true } } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "list.bullet.rectangle.portrait").foregroundStyle(w.live ? TVLook.accent : .secondary)
+                        Text(w.short).monospacedDigit().lineLimit(1).fixedSize()
+                    }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white.opacity(w.live ? 1 : 0.6))
+                    .padding(.horizontal, 14).frame(height: 44)
+                    .background(.white.opacity(0.12), in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .allowsHitTesting(w.live)
+                .accessibilityLabel(w.live ? "Episodes, \(w.line)" : "Starting \(w.line)")
+                .transition(.opacity)
+                // The build's shot of the episodes over the Remote ("-pose episodes").
+                .task(id: w.live) { if w.live, UserDefaults.standard.string(forKey: "pose") == "episodes" { try? await Task.sleep(nanoseconds: 3_000_000_000); panel.open = true } }
+            }
+        }
+        .settledAnimation(.easeOut(duration: 0.2), value: which)
     }
 }
 

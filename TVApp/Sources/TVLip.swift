@@ -89,8 +89,13 @@ struct Lip: View {
                             Text("Reconnecting…").font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.away).lineLimit(1)
                                 .transition(.opacity)
                         }
-                        // On the Remote the episode and the time are under its picture: the lip says only what's on, not twice.
-                        else if now.kind == .video, tab == 0, landed == nil { EmptyView() }
+                        // On the Remote the time is under its picture: the lip says only the episode, by name, as Mint's says
+                        // the artist (the line under the picture that named it went to the key beside "Remote", tv-remote-1129).
+                        else if now.kind == .video, tab == 0, landed == nil {
+                            if let e = model.status?.session?.episodeLine {
+                                Text(e).font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                            }
+                        }
                         else if now.kind == .video, landed == nil, let s = model.status?.session { LipClock(session: s, line: now.line) }
                         else if let l = (landed != nil && !starting ? "Starting…" : now.line) {
                             Text(l).font(.system(size: 14, weight: .medium)).foregroundStyle(starting || landed != nil ? TVLook.accent : .white.opacity(0.7)).lineLimit(1)
