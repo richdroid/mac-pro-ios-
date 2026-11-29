@@ -243,7 +243,11 @@ struct Art<Content: View, Placeholder: View>: View {
         // Art that arrives after the first frame fades in over its stand-in, which goes only once the fade is done; art
         // already kept is there from the start.
         .task(id: url) {
-            guard let url, ImageStore.shared.cached(url) == nil else { return }
+            guard let url else { return }
+            // Kept already, maybe only since this body was drawn: the launch's warm() fills the store off the main thread
+            // and the store isn't watched, so a tile drawn a moment before stayed on its stand-in for good (Richard,
+            // 11-29: the Remote's six app tiles blank). Take it as is, no fade.
+            if let kept = ImageStore.shared.cached(url) { if loaded == nil { loaded = kept }; return }
             let i = await ImageStore.shared.load(url)
             fading = true
             withAnimation(.easeOut(duration: 0.25)) { loaded = i }
