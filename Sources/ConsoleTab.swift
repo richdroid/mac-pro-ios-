@@ -102,7 +102,7 @@ extension API {
             let a = try? JSONDecoder().decode(ConsoleAnswer.self, from: d)
             if code == 200, a?.ok == true { return (nil, a?.console, a?.say) }
             return (a?.error ?? MacFiles.reason(code, d), a?.console, nil)
-        } catch { return (MacFiles.unreachable(error) ? Phrase.macAway : error.localizedDescription, nil, nil) }
+        } catch { return (MacFiles.unreachable(error) ? Phrase.macAway : AppModel.say(error), nil, nil) }
     }
 }
 

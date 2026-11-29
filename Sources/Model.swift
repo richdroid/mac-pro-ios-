@@ -599,7 +599,21 @@ final class AppModel: ObservableObject {
         do { try await api.sendSealed(name, secret: secret, extra: extra); await refresh(); return nil }
         catch { return Self.say(error) }
     }
-    static func say(_ error: Error) -> String { MacFiles.unreachable(error) ? Phrase.macAway : error.localizedDescription }
+    // Never the system's own words ("The data couldn’t be read because it is missing."): what failed, and what to do.
+    nonisolated static func say(_ error: Error) -> String {
+        if MacFiles.unreachable(error) { return Phrase.macAway }
+        if error is DecodingError { return APIError.badResponse.localizedDescription }
+        if let u = error as? URLError {
+            switch u.code {
+            case .cancelled: return "Stopped before the Mac answered. Try again."
+            case .badServerResponse, .cannotParseResponse, .zeroByteResource: return "The Mac’s answer was cut off. Try again in a moment."
+            case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid, .clientCertificateRejected:
+                return "The Mac’s secure link wasn’t trusted. Check that Tailscale is on and signed in, then try again."
+            default: return "Couldn’t talk to the Mac (network error \(u.code.rawValue)). Check Tailscale, then try again."
+            }
+        }
+        return error.localizedDescription
+    }
 }
 
 enum Format {

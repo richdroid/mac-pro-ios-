@@ -244,6 +244,9 @@ final class SendQueue: ObservableObject {
                         continue
                     }
                     job.state = .failed("Can’t reach the Mac. Is Tailscale on?")
+                } else if let u = error as? URLError {
+                    // Not the system's words: what stopped the send, and what to do.
+                    job.state = .failed("The send stopped (network error \(u.code.rawValue)). Check Tailscale, then send it again.")
                 } else {
                     job.state = .failed(error.localizedDescription)
                 }

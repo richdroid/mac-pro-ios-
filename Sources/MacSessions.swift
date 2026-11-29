@@ -149,7 +149,7 @@ struct SessionTerminal: View {
                 if sendFailed != nil { withAnimation(Motion.quick) { sendFailed = nil } }
             } catch {
                 if let restore { message = message.isEmpty ? restore : restore + "\n" + message }
-                let why = MacFiles.unreachable(error) ? Phrase.macAway : error.localizedDescription
+                let why = MacFiles.unreachable(error) ? Phrase.macAway : AppModel.say(error)
                 withAnimation(Motion.quick) { sendFailed = restore != nil ? "Not sent: \(why) Your message is back in the box." : why }
             }
         }
@@ -159,7 +159,7 @@ struct SessionTerminal: View {
         starting = true
         Task {
             do { if !(try await model.api.restartSession(k)) { withAnimation(Motion.quick) { note = "It will start when the Mac can reach Claude." } } }
-            catch { withAnimation(Motion.quick) { note = error.localizedDescription } }
+            catch { withAnimation(Motion.quick) { note = AppModel.say(error) } }
             starting = false
             await load()
         }
