@@ -609,7 +609,7 @@ final class AppModel: ObservableObject {
             case .badServerResponse, .cannotParseResponse, .zeroByteResource: return "The Mac’s answer was cut off. Try again in a moment."
             case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid, .clientCertificateRejected:
                 return "The Mac’s secure link wasn’t trusted. Check that Tailscale is on and signed in, then try again."
-            default: return "Couldn’t talk to the Mac (network error \(u.code.rawValue)). Check Tailscale, then try again."
+            default: return "Couldn’t talk to the Mac. Check Tailscale, then try again."
             }
         }
         return error.localizedDescription

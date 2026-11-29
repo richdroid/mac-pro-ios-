@@ -227,7 +227,7 @@ enum APIError: LocalizedError {
         switch self {
         case .signInNeeded: return "Sign in to the Mac Pro."
         case .message(let m): return m
-        case .badResponse: return "The Mac answered in a form this build doesn’t read. Update Mac Pro from TestFlight, or restart the bridge under Connections."
+        case .badResponse: return "The Mac answered in a way this version can’t read. Update Mac Pro in TestFlight, or restart the Mac dashboard under Connections."
         case .notOwner: return "The Mac didn’t recognise this iPhone’s Tailscale account."
         case .status(let code): return Self.say(code)
         }
@@ -236,12 +236,12 @@ enum APIError: LocalizedError {
         switch code {
         case 401: return "Sign in to the Mac Pro."
         case 403: return "The Mac didn’t recognise this iPhone’s Tailscale account."
-        case 404: return "This Mac’s bridge doesn’t have that yet. Restart the bridge under Connections to load its newest version."
-        case 503: return "The Mac’s bridge is restarting. Try again in a moment."
+        case 404: return "The Mac can’t do that yet. Restart the Mac dashboard under Connections to load its newest version."
+        case 503: return "The Mac dashboard is restarting. Try again in a moment."
         case 502, 504: return "The Mac couldn’t get that answer in time. Try again in a moment."
-        case 500...599: return "The Mac’s bridge hit an error answering (\(code)). Try again; if it keeps happening, restart the bridge under Connections."
+        case 500...599: return "The Mac ran into a problem answering. Try again; if it keeps happening, restart the Mac dashboard under Connections."
         case 0: return "The Mac’s answer was cut off. Try again in a moment."
-        default: return "The Mac turned that down (\(code)). Try again in a moment."
+        default: return "The Mac turned that down. Try again in a moment."
         }
     }
 }

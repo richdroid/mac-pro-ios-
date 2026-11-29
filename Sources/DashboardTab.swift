@@ -46,8 +46,6 @@ struct DashboardTab: View {
         })
     }
 
-    // Drawn at least once since launch (a visit, or RootView's warm-up): a warm-up then has nothing left to do.
-    @MainActor static var drawn = false
     var body: some View {
         Group {
             switch side {
@@ -57,7 +55,6 @@ struct DashboardTab: View {
             case .right: switches; MacMusicSection()
             }
         }
-        .onAppear { Self.drawn = true }
         .task(id: side) { if side != .right { await remote.loop(model) } }
         .modifier(MacMusicLoop(on: side != .left))
         .onChange(of: remote.busy) { _, b in if b == nil { asked = [:] } }
@@ -98,7 +95,7 @@ struct DashboardTab: View {
         let bed = ConsolePlace.fromBed(st, pose: model.pose)
         let name = bed ? "From bed" : "At the desk", symbol = bed ? "bed.double" : "desktopcomputer"
         if st.glance == true { return (name, symbol, "Glance is on: big, dim figures over the boards. Turn it off to step through them.") }
-        guard st.board != nil else { return (name, symbol, "A page stays up until you pick a board") }
+        guard st.board != nil else { return (name, symbol, "Stays up until you pick a board") }
         let large = st.text == "room" ? ", in large text" : ""
         guard st.rotate == true else { return (name, symbol, "Staying on this board\(large)") }
         // The boards the Console says are taking turns, and its own pace (an older bridge: the phone's reckoning).
@@ -112,14 +109,16 @@ struct DashboardTab: View {
     var modeAbsent: String {
         switch seen {
         case .looking: return "Looking at the Mac…"
-        case .unsupported: return "This Mac’s bridge has no dashboard remote."
+        case .unsupported: return "The Mac needs an update before it can be driven from here."
         case .away: return "The Mac can’t be asked right now."
         default: return "The dashboard isn’t running. Start it to pick boards."
         }
     }
     // Why a key or a switch can't be pressed now, said under it (HIG: a dimmed control says why, or isn't shown).
+    // While the Mac can't be asked the card's own line says so (and the banner above), so nothing more covers the keys: a
+    // third saying of it sat over them and hid "The room" folded (designer gate on macpro-hero-1128).
     var boardsWhy: String? {
-        guard ready else { return "These work once the Mac answers." }
+        guard ready else { return nil }
         if !running { return "Start the dashboard above to put a board on the Mac." }
         if seen == .lyrics { return "A board would sit behind the lyrics. Turn Lyrics off in Music, or wait for the music to end." }
         return nil
