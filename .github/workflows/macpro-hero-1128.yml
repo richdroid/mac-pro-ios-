@@ -1,0 +1,199 @@
+name: Mac Pro hero and Dashboard check (macpro-hero-1128)
+# Branch-only: the Status hero (big and centred in every posture) and the Dashboard pass, shot beside a base build (main
+# 5808a70 with the timing logs only), each in its own job, in macpro.yml's postures: folded, folded on its side, open
+# upright, open flat. Every Status and Dashboard shot, real taps on every tab (first visits and repeats), the tab tour,
+# the Dashboard and Status flung, a push from Status, and cold launches, all with the swipe log's timings. Removed
+# before the branch merges.
+on:
+  push:
+    branches: [macpro-hero-1128]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: macpro-hero-1128-shots
+  cancel-in-progress: true
+jobs:
+  shots:
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [base, head]
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check out the base (5808a70 with the timing logs)
+        if: matrix.rev == 'base'
+        run: git checkout -q 749d7a1a4a8956a4fb5ebdecc990582ee2c9148f
+      - name: Draw the launch art
+        run: swift ci/launch-glow.swift Assets.xcassets/LaunchHero.imageset
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          xcodebuild -project MacPro.xcodeproj -scheme MacPro -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
+      - name: Shots and films
+        continue-on-error: true
+        timeout-minutes: 80
+        env:
+          X: ${{ matrix.rev }}
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          P=build-sim/Build/Products/Debug-iphonesimulator
+          xcrun simctl install "$DEVICE" $P/MacPro.app
+          node ci/mock-chumby.js &
+          sleep 2
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          open -a DeviceHub; sleep 10
+          MAC=local.macpro.MacPro
+          now() { perl -MTime::HiRes=time -e 'printf "%.2f\n", time'; }
+          snap() { xcrun simctl io "$DEVICE" screenshot --display=$1 dist/$2.png > /dev/null 2>&1; }
+          caches() { local c; c=$(xcrun simctl get_app_container "$DEVICE" $MAC data 2>/dev/null) && echo "$c/Library/Caches"; }
+          backlog() { local c; c=$(caches) && cat "$c/back-at.txt" 2>/dev/null; }
+          spot() { backlog | awk -v n="$1" '$1 == "spot" && $2 == n {print $3" "$4}' | head -1; }
+          # The swipe log, the frame log and the stall samples of the last launch, under one name.
+          logs() {
+            local c; c=$(caches) || return 0
+            [ -f "$c/swipe-log.txt" ] && mv "$c/swipe-log.txt" dist/$1-swipe.log
+            [ -f "$c/frame-log.txt" ] && mv "$c/frame-log.txt" dist/$1-frames.log
+            [ -f "$c/stalls.txt" ] && mv "$c/stalls.txt" dist/$1-stalls.txt
+          }
+          shot() {
+            local n=$1 d=$2 wait=$3 port=9001; shift 3
+            if [ "$1" = "@" ]; then port=$2; shift 2; fi
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$port "$@" > /dev/null
+            sleep $wait; snap $d macpro-$n
+            xcrun simctl terminate "$DEVICE" $MAC || true
+          }
+          rec() { xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$1 --force dist/$2.mp4 > /dev/null 2>&1 & REC=$!; sleep 3; }
+          stop() { kill -INT $REC; wait $REC; xcrun simctl terminate "$DEVICE" $MAC || true; }
+          # Real taps on each tab where the system put it: the Dashboard first (its first visit), then the rest, then all
+          # five again (repeats). The swipe log has each tap, each list's first draw and every late frame.
+          tabtaps() {
+            local d=$1 x=$2 n=macpro-tabtaps$2 L at
+            rec $d $n
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -findBack YES -swipeLog YES -tab 0 > /dev/null
+            sleep 12
+            backlog | grep '^tab ' > dist/$n-tabs.log; echo "$n: $(wc -l < dist/$n-tabs.log) tabs"
+            for L in Dashboard Apps Claude Control Status Dashboard Apps Claude Control Status Dashboard; do
+              at=$(awk -v l="$L" '$1 == "tab" && $2 == l {print $3" "$4}' dist/$n-tabs.log | head -1)
+              [ -n "$at" ] || { echo "$n: no $L"; continue; }
+              $D "$DEVICE" touch $at 0.08 || echo "tap failed"; sleep 0.25; snap $d $n-$L-0.25s; sleep 1.75
+            done
+            stop; logs $n
+          }
+          # The tab tour (-pose tour): Status, Dashboard, Apps, Claude, Control, twice, set by the app itself.
+          tour() { local d=$1 n=macpro-tour$2; rec $d $n; xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -swipeLog YES -tab 0 -pose tour > /dev/null; sleep 34; stop; logs $n; }
+          # A page flung down to its end and back with real touches, at the readings that change every second (9021).
+          fling() {
+            local name=$1 d=$2 x=$3 i; shift 3
+            local n=macpro-$name
+            rec $d $n
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9021 -swipeLog YES -frameLog YES "$@" > /dev/null
+            sleep 10; snap $d $n-0top
+            for i in 1 2 3 4; do $D "$DEVICE" drag $x 0.8 $x 0.3 0.15 || echo "drag failed"; sleep 1.4; done
+            snap $d $n-1end
+            $D "$DEVICE" drag $x 0.75 $x 0.4 0.8; sleep 2
+            for i in 1 2 3 4; do $D "$DEVICE" drag $x 0.3 $x 0.8 0.15 || true; sleep 1.4; done
+            snap $d $n-2top
+            stop; logs $n
+          }
+          # A push from Status (the macOS row) and Back, twice: first push and a repeat.
+          pushfilm() {
+            local d=$1 x=$2 n=macpro-push$2 at back
+            rec $d $n
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -findBack YES -swipeLog YES -tab 0 -pose macosrow > /dev/null
+            sleep 11
+            for i in 1 2; do
+              at=$(spot macosrow); echo "$n row at '$at'"
+              [ -n "$at" ] || break
+              $D "$DEVICE" touch $at 0.08; sleep 0.3; snap $d $n-$i-mid; sleep 3; snap $d $n-$i-page
+              back=$(backlog | head -1); echo "$n Back at $back"
+              case "$back" in none|"") break;; esac
+              $D "$DEVICE" touch $back 0.08; sleep 3; snap $d $n-$i-back
+            done
+            stop; logs $n
+          }
+          # Cold launches onto Status and the Dashboard, twice each: when the window's bars were first found.
+          cold() {
+            local d=$1 x=$2 T i c t0 seen k
+            c=$(caches)
+            for T in 0 6; do for i in 1 2; do
+              rm -f "$c/back-at.txt"; t0=$(now); seen=""
+              xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -findBack YES -swipeLog YES -tab $T > /dev/null
+              for k in $(seq 1 60); do [ -f "$c/back-at.txt" ] && { seen=$(now); break; }; sleep 0.25; done
+              sleep 7; snap $d macpro-cold$x-tab$T-$i
+              echo "COLD $X$x tab$T #$i root=$([ -n "$seen" ] && echo "$seen - $t0" | bc || echo never)s"
+              xcrun simctl terminate "$DEVICE" $MAC || true
+              logs macpro-cold$x-tab$T-$i
+              sleep 1
+            done; done
+          }
+          posture() {
+            local d=$1 x=$2 sx=$3
+            shot tab0$x $d 8 -tab 0
+            shot scrolled$x $d 9 -tab 0 -pose scrolled
+            shot alerts$x $d 9 -tab 0 -pose alerts
+            shot needslook$x $d 8 -tab 0 -pose needslook
+            shot checking$x $d 8 -tab 0 -pose checking
+            shot unreachable$x $d 8 -tab 0 -pose unreachable
+            shot tab6$x $d 9 -tab 6
+            shot music$x $d 9 -tab 6 -pose music
+            shot music-lyrics$x $d 9 @ 9061 -tab 6 -pose music
+            shot dash-away$x $d 9 -tab 6 -pose unreachable
+            for T in 1 2 5; do shot tab$T$x $d 8 -tab $T; done
+            tabtaps $d $x
+            tour $d $x
+            fling dashfling$x $d $sx -tab 6
+            fling statusfling$x $d $sx -tab 0
+            pushfilm $d $x
+          }
+          date
+          posture 1 -folded 0.45
+          cold 1 -folded
+          date
+          $D "$DEVICE" rotate 3 || true; sleep 5
+          posture 1 -side 0.45
+          $D "$DEVICE" rotate 1 || true; sleep 5
+          date
+          $D "$DEVICE" pose open || true; sleep 5
+          $D "$DEVICE" rotate 1 || true; sleep 5
+          posture 3 -upright 0.5
+          cold 3 -upright
+          date
+          $D "$DEVICE" rotate 3 || true; sleep 5
+          posture 3 -flat 0.3
+          date
+          python3 ci/stall-names.py $P/MacPro.app dist/*-stalls.txt > dist/stalls-named.log 2>&1 || true
+          echo "== cold launches"; grep '^COLD' dist/sim.log
+          ls dist | wc -l; du -sh dist
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          X: ${{ matrix.rev }}
+        run: |
+          (cd dist && zip -qr ../shots-$X.zip . -i '*.png' || zip -q ../shots-$X.zip /dev/null)
+          (cd dist && zip -qr0 ../films-$X.zip . -i '*.mp4' || zip -q ../films-$X.zip /dev/null)
+          (cd dist && zip -qr ../logs-$X.zip . -i '*.log' '*.txt' || zip -q ../logs-$X.zip /dev/null)
+          echo "$GITHUB_SHA $X $(git rev-parse HEAD) ${{ job.status }}" > status-$X.txt
+          gh release view macpro-hero-shots >/dev/null 2>&1 || gh release create macpro-hero-shots --prerelease --title "Mac Pro hero and Dashboard check (macpro-hero-1128)" --notes "Branch macpro-hero-1128: the Status hero in every posture and the Dashboard pass, beside a base build (5808a70 with timing logs)."
+          for f in shots-$X.zip films-$X.zip logs-$X.zip status-$X.txt; do
+            for i in 1 2 3; do gh release upload macpro-hero-shots "$f" --clobber && break; sleep 15; done
+          done
