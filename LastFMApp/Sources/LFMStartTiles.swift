@@ -322,14 +322,13 @@ struct StartEditBar: View {
     @State private var open = false
     var body: some View {
         if layout.editing {
+            // Three buttons, so all fit the folded screen (six put "done" off its edge, run 98): resize steps through
+            // small, medium, wide, large as W8.1's resize did; unpin; done.
             AppBar(open: $open) {
-                ForEach(TileSize.allCases, id: \.self) { s in
-                    Button { layout.resize(s) } label: {
-                        AppBarIcon(icon: icon(s), label: s.rawValue, dim: layout.selected == nil || layout.selectedSize == s)
-                    }
-                    .buttonStyle(W8Press())
-                    .disabled(layout.selected == nil)
+                Button { layout.resize(next(layout.selectedSize)) } label: {
+                    AppBarIcon(icon: icon(next(layout.selectedSize)), label: "resize", dim: layout.selected == nil)
                 }
+                .buttonStyle(W8Press()).disabled(layout.selected == nil)
                 Button { layout.unpin() } label: { AppBarIcon(icon: "pin.slash", label: "unpin", dim: layout.selected == nil) }
                     .buttonStyle(W8Press()).disabled(layout.selected == nil)
                 Button { layout.end() } label: { AppBarIcon(icon: "checkmark", label: "done") }
@@ -337,6 +336,11 @@ struct StartEditBar: View {
             }
             .transition(.offset(y: 70).combined(with: .opacity))
         }
+    }
+    private func next(_ s: TileSize?) -> TileSize {
+        let all = TileSize.allCases
+        guard let s, let i = all.firstIndex(of: s) else { return .medium }
+        return all[(i + 1) % all.count]
     }
     private func icon(_ s: TileSize) -> String {
         switch s { case .small: return "square.grid.2x2"; case .medium: return "square"; case .wide: return "rectangle"; case .large: return "square.fill" }

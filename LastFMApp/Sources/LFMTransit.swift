@@ -282,6 +282,9 @@ struct W8Press: ButtonStyle {
             t.toValue = Self.turn(outAngle, width: still.bounds.width)
             let o = CABasicAnimation(keyPath: "opacity")
             o.fromValue = 1; o.toValue = 0
+            // Each part its own duration: inside a group a part left at 0 runs in no time (runs 84-98: the turn-out was
+            // never seen, the still gone in one frame and black for the rest).
+            t.duration = Self.outTime; o.duration = Self.outTime
             g.animations = [t, o]
             g.beginTime = t0
             g.duration = Self.outTime
@@ -304,6 +307,7 @@ struct W8Press: ButtonStyle {
             let o = CAKeyframeAnimation(keyPath: "opacity")
             o.values = [0, 1, 1]
             o.keyTimes = [0, 0.04, 1]
+            t.duration = Self.inTime; o.duration = Self.inTime
             g.animations = [t, o]
             g.beginTime = t0 + Self.outTime + Self.dark
             g.duration = Self.inTime
