@@ -1909,8 +1909,11 @@ struct RemoteTab: View {
         }
         // The Remote ignores the keyboard in every posture: the keyboard's height is read from its notice and moves the
         // field and keys with it (kb), rather than the system squeezing the page under the pieces mid-move.
+        // The Remote's foot, read inside the part that ignores the keyboard: read on the outside, the frame still ended at
+        // the keyboard's top (CI 89c96cd), so the keyboard's height came out 0 and the field sat under it. Read here it
+        // follows a fold or an unfold with the keyboard up as well.
+        .background { Color.clear.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { rootBottom = $0 } }
         .ignoresSafeArea(.keyboard)
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { rootBottom = $0 }
         // Always a line under the title, blank when there's nothing to say, so "Remote" never moves as a show starts or
         // ends (r33: 7 pt up and down with the subtitle).
         .navigationSubtitle(state.isEmpty ? "\u{00A0}" : state)

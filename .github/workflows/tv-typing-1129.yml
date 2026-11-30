@@ -101,20 +101,24 @@ jobs:
             # Folding with the keyboard up and opening again, from open upright: the open display filmed throughout, the
             # cover display shot and filmed while folded (its film's errors kept, since the last one never came).
             $D "$DEVICE" rotate 1 || true; sleep 5
-            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=3 --force dist/tv-typing-fold-open.mp4 > /dev/null 2>&1 & REC3=$!
+            # One recorder at a time (the simulator refuses a second: "A recording is already in progress").
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=3 --force dist/tv-typing-fold-1-open.mp4 > /dev/null 2>&1 & REC=$!
             sleep 3
             xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 -pose type -typeLog YES
             sleep 10
-            $D "$DEVICE" pose closed || true; sleep 4
-            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/tv-typing-fold-cover.mp4 > dist/rec-cover.log 2>&1 & REC1=$!
-            sleep 3
-            xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-typing-fold-cover.png > dist/shot-cover.log 2>&1
+            $D "$DEVICE" pose closed || true; sleep 2
+            kill -INT $REC; wait $REC
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/tv-typing-fold-2-cover.mp4 > dist/rec-cover.log 2>&1 & REC=$!
             sleep 6
-            kill -INT $REC1; wait $REC1
-            $D "$DEVICE" pose open || true; sleep 5
+            xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-typing-fold-cover.png > dist/shot-cover.log 2>&1
+            sleep 3
+            $D "$DEVICE" pose open || true; sleep 1
+            kill -INT $REC; wait $REC
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=3 --force dist/tv-typing-fold-3-reopen.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 1
             $D "$DEVICE" rotate 1 || true; sleep 8
             xcrun simctl io "$DEVICE" screenshot --display=3 dist/tv-typing-fold-reopen.png
-            kill -INT $REC3; wait $REC3
+            kill -INT $REC; wait $REC
             xcrun simctl spawn "$DEVICE" log show --last 50s --style compact --predicate 'category == "typing"' 2>/dev/null | grep -E 'typing (on|off)|keyboard|lay' > dist/log-fold.txt
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
           fi
