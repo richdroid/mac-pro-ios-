@@ -207,6 +207,8 @@ final class TVModel {
     var flickRetired = false
     // Which search or send box has the keyboard, if any: the tab bar steps aside for it (TypingHidesTabBar).
     var typingIn: String?
+    // The Remote's keyboard key is up (its type bar), for the page's name to step aside folded sideways.
+    var remoteTyping = false
     func retireFlick() {
         guard let id = flicking?.id else { return }
         var t = Transaction(); t.disablesAnimations = true

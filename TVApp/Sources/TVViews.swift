@@ -449,6 +449,7 @@ struct Page<C: View>: View {
     // 43 px at 3x (Status' words at 114 px against 71 px). Every attempt to measure it live (insets, an empty stack, the
     // heading's own frame) missed by 9 pt or more by posture, or chased its own move (gates of b01454f to bc5d7cd).
     @Environment(\.horizontalSizeClass) private var hSize
+    @Environment(\.verticalSizeClass) private var vSize
     // The tabs down the side strip (folded, open flat, folded on its side): Settings is the system's bar item there, at
     // the strip's top under the clock, as the Mac Pro app's gear (HIG, iPhone Duo: actions under the status area). Open
     // upright the lip is the page's top bar and keeps the gear at its right end.
@@ -477,7 +478,8 @@ struct Page<C: View>: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     // Searching folded with the keyboard up, the name steps aside so the results have the room (one result
                     // showed under "Search" and the field: the 2026-11-29 audit of TV 328). It comes back with the keyboard.
-                    if !alwaysInline && !(tab == 6 && hSize == .compact && model.typingIn != nil) {
+                    // The same for the Remote typing folded sideways, where the field and keys need the height.
+                    if !alwaysInline && !(tab == 6 && hSize == .compact && model.typingIn != nil) && !(tab == 0 && vSize == .compact && model.remoteTyping) {
                         MovingTitle(title: title, scrolled: scrolled, accessory: accessory)
                             .transition(.opacity)
                     }
@@ -1781,29 +1783,39 @@ struct RemoteTab: View {
     // the keyboard; where the keyboard leaves too little room there, they sit just above the fold instead.
     func typingPage(_ g: GeometryProxy, crease: CGRect?, beside: Bool = false) -> some View {
         let W = g.size.width, H = g.size.height
-        let bar: CGFloat = 50, inner: CGFloat = 12, foot: CGFloat = 12, top: CGFloat = 6
+        let bar: CGFloat = 50, inner: CGFloat = 12, foot: CGFloat = 12, top: CGFloat = 2, gap: CGFloat = 10
         func block(_ k: CGFloat) -> CGFloat { bar + inner + k }
-        var pic = CGRect.zero, keysAt = CGRect.zero, k: CGFloat = 64
+        // `row`: the field and the five keys side by side in one band, where the room over the keyboard is too short
+        // for the field over the keys.
+        var pic = CGRect.zero, keysAt = CGRect.zero, k: CGFloat = 64, row = false
         if let c = crease {
             // Open upright: the keys' column at the page's width (12 pt margins), as the Remote's own.
             let colW = min(W - 24, RemoteGrid.most)
             let below = H - c.maxY
             let kBelow = min(64, (below - 10 - foot - bar - inner).rounded(.down))
-            if kBelow >= 48 {
-                k = kBelow
-                keysAt = CGRect(x: (W - colW) / 2, y: H - foot - block(k), width: colW, height: block(k))
+            let kRow = min(64, (below - 10 - foot).rounded(.down))
+            if kBelow >= 48 || kRow >= 50 {
+                // Under the fold, above the keyboard: the picture has the whole pane above the fold.
+                row = kBelow < 48
+                k = row ? kRow : kBelow
+                let h = row ? k : block(k)
+                keysAt = CGRect(x: (W - colW) / 2, y: H - foot - h, width: colW, height: h)
                 pic = CGRect(x: 0, y: top, width: W, height: max(0, c.minY - 10 - top))
             } else {
                 keysAt = CGRect(x: (W - colW) / 2, y: max(top, c.minY - 10 - block(k)), width: colW, height: block(k))
-                pic = CGRect(x: 0, y: top, width: W, height: max(0, keysAt.minY - 14 - top))
+                pic = CGRect(x: 0, y: top, width: W, height: max(0, keysAt.minY - gap - top))
             }
         } else if beside {
-            // Folded sideways: one band, the picture as tall as the field and keys beside it.
-            k = max(44, min(64, (H - top - foot - bar - inner).rounded(.down)))
-            let h = block(k)
+            // Folded sideways: one band, the picture as tall as the field and keys beside it; where even that is too short,
+            // the picture, the field and the keys in one row.
+            let kCol = min(64, (H - top - foot - bar - inner).rounded(.down))
+            row = kCol < 44
+            k = row ? max(40, min(56, (H - top - foot).rounded(.down))) : kCol
+            let h = row ? k : block(k)
             let y = max(0, H - foot - h)
-            let picW = min(h * 16 / 9, max(0, W - 40 - 16 - 260))
-            let colW = min(W - 40 - 16 - picW, RemoteGrid.most)
+            let keysW = row ? 5 * k + 32 : 0
+            let picW = min(h * 16 / 9, max(0, W - 40 - 16 - (row ? keysW + 12 + 160 : 260)))
+            let colW = min(W - 40 - 16 - picW, row ? .infinity : RemoteGrid.most)
             let x0 = (W - (picW + 16 + colW)) / 2
             pic = CGRect(x: x0, y: y, width: picW, height: h)
             keysAt = CGRect(x: x0 + picW + 16, y: y, width: colW, height: h)
@@ -1811,22 +1823,33 @@ struct RemoteTab: View {
             // Folded: the column the Remote has (20 pt in, 14 pt from the side strip), the picture over it.
             let colW = min(W - 34, RemoteGrid.most)
             keysAt = CGRect(x: 20, y: max(top, H - foot - block(k)), width: colW, height: block(k))
-            pic = CGRect(x: 20, y: top, width: colW, height: max(0, keysAt.minY - 14 - top))
+            pic = CGRect(x: 20, y: top, width: colW, height: max(0, keysAt.minY - gap - top))
         }
-        let grid = RemoteGrid.keys(keysAt.width, maxKey: k)
+        let grid = RemoteGrid.keys(row ? min(keysAt.width, 5 * k + 32) : keysAt.width, maxKey: k)
         // The picture at 16:9 inside its room, centred across it; too small to read, it isn't drawn.
         let pw = min(pic.width, pic.height * 16 / 9), ph = pw * 9 / 16
-        TypingLog.note("page \(Int(W))x\(Int(H)) crease=\(crease.map { "\(Int($0.minY))-\(Int($0.maxY))" } ?? "-") keys=\(Int(keysAt.minY))+\(Int(keysAt.height)) k=\(Int(k)) pic=\(Int(pw))x\(Int(ph))")
+        TypingLog.note("page \(Int(W))x\(Int(H)) crease=\(crease.map { "\(Int($0.minY))-\(Int($0.maxY))" } ?? "-") keys=\(Int(keysAt.minY))+\(Int(keysAt.height)) k=\(Int(k)) row=\(row) pic=\(Int(pw))x\(Int(ph))")
         return ZStack(alignment: .topLeading) {
-            if pw >= 120 {
+            if pw >= 96 {
                 picture(closable: false).frame(width: pw, height: ph)
                     .position(x: pic.midX, y: pic.minY + ph / 2)
                     .transition(.opacity)
             }
-            // Anchored at its foot, so the field going ahead of the keyboard never moves the keys under it.
-            keysBlock(grid, transport: false).frame(width: grid.width).frame(width: keysAt.width, height: keysAt.height, alignment: .bottom)
-                .position(x: keysAt.midX, y: keysAt.midY)
-                .opacity(epPanel.open ? 0 : 1).allowsHitTesting(!epPanel.open)
+            Group {
+                if row {
+                    HStack(spacing: 12) {
+                        if typing { TypeBar(open: $typing).frame(maxWidth: .infinity).transition(.opacity) } else { Spacer(minLength: 0) }
+                        keys(grid, transport: false).frame(width: grid.width)
+                    }
+                    .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+                    .frame(width: keysAt.width, height: keysAt.height)
+                } else {
+                    // Anchored at its foot, so the field going ahead of the keyboard never moves the keys under it.
+                    keysBlock(grid, transport: false).frame(width: grid.width).frame(width: keysAt.width, height: keysAt.height, alignment: .bottom)
+                }
+            }
+            .position(x: keysAt.midX, y: keysAt.midY)
+            .opacity(epPanel.open ? 0 : 1).allowsHitTesting(!epPanel.open)
         }
         .frame(width: W, height: H)
     }
@@ -1946,6 +1969,8 @@ struct RemoteTab: View {
         // Started as the tab comes up, so the first live picture is there by the time it's looked at. It stays on, as
         // he left it, for the next visit.
         .onAppear { model.remoteBuilt = true }
+        // Folded sideways the room over the keyboard is short: the page's name steps aside while typing (Page).
+        .onChange(of: lay, initial: true) { _, l in if model.remoteTyping != l { withAnimation(.easeOut(duration: 0.25)) { model.remoteTyping = l } } }
         .onScreen { on in
             if on { model.warmMirror() }
             // Leaving the tab leaves the typing too, so coming back never finds the keyboard already up.
