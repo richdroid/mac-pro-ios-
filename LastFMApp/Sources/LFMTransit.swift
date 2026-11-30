@@ -93,6 +93,47 @@ extension Win {
     }
 }
 
+// MARK: - Windows 8's animation library
+
+// Richard, 11-29: "rotation animations r not at all like good compare to windows 8". Where the app is Windows 8 (the hub
+// and every page while the window is landscape: open flat, folded sideways) it moves by WinJS's own animation library,
+// read from its source (winjs/winjs, release/3.0.0, src/js/WinJS/Animations.js, the library Windows 8.1 apps ran on),
+// never by recalled values:
+// - enterPage: from 100 px right (flipped for right-to-left), transform 1000 ms and opacity 0→1 170 ms, both
+//   cubic-bezier(0.1, 0.9, 0.2, 1); elements 83 ms apart, at most 333 ms (staggerDelay(0, 83, 1, 333)).
+// - enterContent: from 40 px right, transform 550 ms, opacity 170 ms, the same curve.
+// - exitPage / exitContent: opacity to 0 in 117 ms, linear.
+// - pointerDown: scale(0.975) in 167 ms on the curve; pointerUp: back in 167 ms.
+// - crossFade: 167 ms linear each way. fadeIn 250 ms linear, fadeOut 167 ms linear.
+// - showPanel / hidePanel: 364 px, 550 ms on the curve.
+enum W8 {
+    static let enterPageOffset: CGFloat = 100
+    static let enterPageMove = 1.0, enterPageFade = 0.17
+    static let enterContentOffset: CGFloat = 40
+    static let enterContentMove = 0.55, enterContentFade = 0.17
+    static let exitPage = 0.117
+    static let crossFade = 0.167, fadeIn = 0.25, fadeOut = 0.167
+    static let press = 0.167
+    static let pressScale: CGFloat = 0.975
+    static let panelOffset: CGFloat = 364, panel = 0.55
+    static func stagger(_ i: Int) -> Double { min(0.333, Double(max(0, i)) * 0.083) }
+    static func decelerate(_ d: Double) -> Animation { .timingCurve(0.1, 0.9, 0.2, 1, duration: d) }
+    #if canImport(UIKit)
+    static var curve: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: 0.1, 0.9, 0.2, 1) }
+    #endif
+    // Windows 8 while the window is landscape (open flat, folded sideways); WP7/Zune upright and folded.
+    @MainActor static var on: Bool { let b = Win.bounds; return b.width > b.height }
+}
+
+// WinJS pointerDown / pointerUp: what's pressed sinks to 97.5 % and comes back, 167 ms each on the decelerate curve.
+struct W8Press: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? W8.pressScale : 1)
+            .animation(W8.decelerate(W8.press), value: configuration.isPressed)
+    }
+}
+
 // MARK: - The turnstile between pages
 
 // WP7's turnstile as one motion of the render server's (audit items 9-11). The push was a cut to black, ~0.45 s of black and
@@ -126,10 +167,14 @@ extension Win {
     private var waits = false
     private var readyAt: CFTimeInterval?
     private weak var found: UIViewController?
-    private var foundAt: CFTimeInterval = 0, last: CFTimeInterval = 0, onTime = 0
+    private var foundAt: CFTimeInterval = 0
     private var label = ""
     private var moved: CFTimeInterval = 0
-    nonisolated static let pushAfter = 0.16
+    private var outAngle: CGFloat = 50
+    // This move is Windows 8's (exitPage, then enterPage), not WP7's turnstile.
+    private var w8 = false
+    // WP7's dark moment between the turn-out and the turn-in (study: ~0.15 s measured; the audit's budget ≤ 0.15 s).
+    nonisolated static let dark = 0.1
 
     func forward(_ what: String, waitsForPage: Bool = false, _ move: @escaping () -> Void) { run(what, out: 50, in: -80, waits: waitsForPage, move) }
     func back(_ move: @escaping () -> Void) { run("back", out: -80, in: 50, waits: false, move) }
@@ -139,49 +184,35 @@ extension Win {
     private func run(_ what: String, out: CGFloat, in angle: CGFloat, waits: Bool, _ move: @escaping () -> Void) {
         guard Self.on, !busy,
               let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
-              let nav = TopBar.navigation(),
-              let snap = win.snapshotView(afterScreenUpdates: false) else { move(); return }
+              let nav = TopBar.navigation() else { move(); return }
+        // A still picture of the screen as it is (runs 93-95: a snapshotView of the window showed as an edge-on sliver from
+        // its first frame, a live mirror of the window it sat in). Drawn once, about 10-20 ms.
+        let f = UIGraphicsImageRendererFormat(for: win.traitCollection)
+        f.opaque = true
+        let image = UIGraphicsImageRenderer(bounds: win.bounds, format: f).image { _ in _ = win.drawHierarchy(in: win.bounds, afterScreenUpdates: false) }
         busy = true
         label = what
+        let still = UIImageView(image: image)
+        still.frame = win.bounds
+        still.isUserInteractionEnabled = true
         let sh = UIView(frame: win.bounds)
         sh.backgroundColor = .black
         sh.isUserInteractionEnabled = true
-        snap.frame = win.bounds
-        snap.isUserInteractionEnabled = false
-        win.addSubview(sh); win.addSubview(snap)
-        shade = sh; cover = snap
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let g = CAAnimationGroup()
-        let t = CABasicAnimation(keyPath: "transform")
-        t.fromValue = CATransform3DIdentity
-        t.toValue = Self.turn(out, width: win.bounds.width)
-        let o = CABasicAnimation(keyPath: "opacity")
-        o.fromValue = 1; o.toValue = 0
-        g.animations = [t, o]
-        g.duration = Self.outTime
-        // ExponentialEase(6) EaseIn, as a cubic.
-        g.timingFunction = CAMediaTimingFunction(controlPoints: 0.7, 0, 0.84, 0)
-        g.fillMode = .forwards
-        g.isRemovedOnCompletion = false
-        g.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        snap.layer.add(g, forKey: "out")
-        CATransaction.commit()
-        // Out to the render server before the push's stall begins.
+        win.addSubview(sh); win.addSubview(still)
+        shade = sh; cover = still
         CATransaction.flush()
         before = nav.topViewController
         started = CACurrentMediaTime()
-        inFrom = angle; self.waits = waits; readyAt = nil; found = nil; onTime = 0; last = 0
-        HitchLog.shared.note("turn \(what) out")
-        MotionProbe.shared.note("turn \(what) out")
-        // The push once the turn-out has had 0.16 s on a free main thread (run 93: pushed at once, the new page's first
-        // build stalled the main thread and the turn-out showed one frame of its swing), so its swing is seen; the rest of
-        // it runs in the render server through the page's build.
-        moved = 0
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pushAfter) { [weak self] in
-            self?.moved = CACurrentMediaTime()
-            move()
-        }
+        outAngle = out; inFrom = angle; self.waits = waits; readyAt = nil; found = nil
+        w8 = W8.on
+        HitchLog.shared.note("turn \(what) tap")
+        MotionProbe.shared.note("turn \(what) tap")
+        // Pushed at once under the still: the page's first build (0.3-0.75 s on CI) stalls the main thread behind a picture
+        // of the screen he tapped, and only then does anything move, all of it in the render server: the turn-out of the
+        // still (0.25 s), WP7's dark moment (0.1 s), the turn-in (0.35 s). Runs 93-95 turned out first and pushed during
+        // it: the stall ate the turn-out (an edge-on sliver) and left 0.5-1.1 s of black.
+        moved = CACurrentMediaTime()
+        DispatchQueue.main.async { move() }
         let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
         l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         l.add(to: .main, forMode: .common)
@@ -190,49 +221,104 @@ extension Win {
 
     @objc private func tick(_ l: CADisplayLink) {
         let now = CACurrentMediaTime()
-        guard let nav = TopBar.navigation() else { turnIn(nil, now); return }
-        // Never stuck: whatever is in front turns in, a second after the push at most.
-        if moved > 0, now - moved > 1.0 { turnIn(nav.topViewController, now); return }
-        guard moved > 0, let top = nav.topViewController, top !== before, top.view.window != nil, nav.transitionCoordinator == nil else { return }
-        // The first display frame after the page is in the stack: its first frame is committed (run 93: waiting for two
-        // on-time frames on a page still busy drawing held the black to the 1.2 s cap, tap-artist 22.4-23.5 s). The turn-in
-        // is the render server's from there, whatever the main thread does next.
+        guard let nav = TopBar.navigation() else { turn(nil, now); return }
+        // Never stuck: whatever is in front turns, a second after the push at most.
+        if now - moved > 1.0 { turn(nav.topViewController, now); return }
+        guard let top = nav.topViewController, top !== before, top.view.window != nil, nav.transitionCoordinator == nil else { return }
+        // The first display frame after the page is in the stack: its first frame is committed and the stall is over.
         if found !== top { found = top; foundAt = now; return }
         // A detail page: its own figures first (0.25 s at most), so it turns in whole.
         if waits, readyAt == nil, now - foundAt < 0.25 { return }
-        // Never before the turn-out has finished.
-        guard now - started >= Self.outTime else { return }
-        turnIn(top, now)
+        turn(top, now)
     }
 
-    private func turnIn(_ vc: UIViewController?, _ now: CFTimeInterval) {
+    // The still turns out and the page turns in after it, both committed at once to the render server: whatever the main
+    // thread does next, the black between them is WP7's 0.1 s.
+    private func turn(_ vc: UIViewController?, _ now: CFTimeInterval) {
         link?.invalidate(); link = nil
+        let still = cover, sh = shade
+        cover = nil; shade = nil
+        let t0 = CACurrentMediaTime() + 0.02
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        if w8 {
+            // WinJS exitPage on the still (117 ms fade, linear), then enterPage on the page: from 100 pt right (left for a
+            // Back), the move 1.0 s and the fade 0.17 s on the decelerate curve.
+            if let still {
+                let o = CABasicAnimation(keyPath: "opacity")
+                o.fromValue = 1; o.toValue = 0
+                o.beginTime = t0; o.duration = W8.exitPage
+                o.timingFunction = CAMediaTimingFunction(name: .linear)
+                o.fillMode = .both; o.isRemovedOnCompletion = false
+                still.layer.add(o, forKey: "out")
+            }
+            sh?.removeFromSuperview()
+            if let layer = vc?.view.layer {
+                let begin = t0 + W8.exitPage
+                let m = CABasicAnimation(keyPath: "transform.translation.x")
+                m.fromValue = (label == "back" ? -1 : 1) * W8.enterPageOffset; m.toValue = 0
+                m.beginTime = begin; m.duration = W8.enterPageMove
+                m.timingFunction = W8.curve; m.fillMode = .backwards
+                m.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+                let o = CABasicAnimation(keyPath: "opacity")
+                o.fromValue = 0; o.toValue = 1
+                o.beginTime = begin; o.duration = W8.enterPageFade
+                o.timingFunction = W8.curve; o.fillMode = .backwards
+                layer.add(m, forKey: "enterPageMove"); layer.add(o, forKey: "enterPageFade")
+            }
+            CATransaction.commit()
+            CATransaction.flush()
+            DispatchQueue.main.asyncAfter(deadline: .now() + W8.exitPage + 0.05) { still?.removeFromSuperview() }
+            let ms = (now - started) * 1000
+            HitchLog.shared.note(String(format: "turn %@ w8 moves at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
+            MotionProbe.shared.note(String(format: "turn %@ w8 moves %.0f", label, ms))
+            busy = false
+            return
+        }
+        if let still {
+            let g = CAAnimationGroup()
+            let t = CABasicAnimation(keyPath: "transform")
+            t.fromValue = CATransform3DIdentity
+            t.toValue = Self.turn(outAngle, width: still.bounds.width)
+            let o = CABasicAnimation(keyPath: "opacity")
+            o.fromValue = 1; o.toValue = 0
+            g.animations = [t, o]
+            g.beginTime = t0
+            g.duration = Self.outTime
+            // ExponentialEase(6) EaseIn, as a cubic; held at its first frame until it begins, gone at its end.
+            g.timingFunction = CAMediaTimingFunction(controlPoints: 0.7, 0, 0.84, 0)
+            g.fillMode = .both
+            g.isRemovedOnCompletion = false
+            g.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            still.layer.add(g, forKey: "out")
+        }
+        // The shade (black) only once the still has gone, so the bars and the page never show between.
+        sh?.removeFromSuperview()
         if let layer = vc?.view.layer {
             let w = max(layer.bounds.width, 1)
             let g = CAAnimationGroup()
             let t = CABasicAnimation(keyPath: "transform")
             t.fromValue = Self.turn(inFrom, width: w)
             t.toValue = CATransform3DIdentity
-            // WP7 cuts opacity in at once (0.01 s); here over the first frame, so the edge-on page never flashes.
+            // WP7 cuts opacity in at once; held hidden until it begins (fill backwards).
             let o = CAKeyframeAnimation(keyPath: "opacity")
             o.values = [0, 1, 1]
             o.keyTimes = [0, 0.04, 1]
             g.animations = [t, o]
+            g.beginTime = t0 + Self.outTime + Self.dark
             g.duration = Self.inTime
             // ExponentialEase(6) EaseOut, WP7's landing curve.
             g.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+            g.fillMode = .backwards
             g.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
             layer.add(g, forKey: "turnIn")
         }
-        shade?.removeFromSuperview(); cover?.removeFromSuperview()
-        shade = nil; cover = nil
         CATransaction.commit()
         CATransaction.flush()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.outTime + 0.05) { still?.removeFromSuperview() }
         let ms = (now - started) * 1000
-        HitchLog.shared.note(String(format: "turn %@ in at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
-        MotionProbe.shared.note(String(format: "turn %@ in %.0f", label, ms))
+        HitchLog.shared.note(String(format: "turn %@ moves at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
+        MotionProbe.shared.note(String(format: "turn %@ moves %.0f", label, ms))
         busy = false
     }
 

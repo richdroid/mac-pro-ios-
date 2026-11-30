@@ -209,6 +209,11 @@ struct Backdrop: View {
         ScreenBleed { g in
             ZStack(alignment: .topLeading) {
                 Color.black
+                // No picture at all (nothing played yet, Last.fm not answering): a dark wash of the accent rather than a
+                // pitch-black page (audit items 16 and 19, lfm-charts-down).
+                if ref == nil {
+                    LinearGradient(colors: [S.accent.opacity(0.22), S.accent.opacity(0.06), .black], startPoint: .topTrailing, endPoint: .bottomLeading)
+                }
                 if let ref {
                     let side = max(g.height, g.width) * 1.08
                     // Dim and desaturated, as WP7.5's artist pages set their photo behind the pivot.

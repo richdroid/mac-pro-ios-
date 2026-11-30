@@ -187,7 +187,7 @@ private struct MetroHub: View {
         .modifier(TurnstileOut(index: Home.order(key ?? "h-" + (name == "menu" ? "menu" : "start")), count: Home.count))
         .accessibilityAddTraits(.isHeader)
         return VStack(alignment: .leading, spacing: 0) {
-            if let o = opens, let key { Button { go(key, o.0, o.1) } label: { head.contentShape(Rectangle()) }.buttonStyle(Tilt()) }
+            if let o = opens, let key { Button { go(key, o.0, o.1) } label: { head.contentShape(Rectangle()) }.buttonStyle(W8Press()) }
             else { head }
             c().modifier(TurnstileOut(index: key.map { Home.order($0) } ?? -1, count: Home.count))
         }
@@ -196,7 +196,8 @@ private struct MetroHub: View {
 
     private func tile<C: View>(_ key: String, _ hub: Hub, _ panel: Int?, w: CGFloat, h: CGFloat, @ViewBuilder _ c: () -> C) -> some View {
         Button { go(key, hub, panel) } label: { c().frame(width: w, height: h) }
-            .buttonStyle(Tilt())
+            // Windows 8's press (WinJS pointerDown/pointerUp), not WP7's tilt: this is the W8 hub.
+            .buttonStyle(W8Press())
             .modifier(TurnstileOut(index: Home.order(key), count: Home.count))
     }
 
@@ -241,7 +242,7 @@ private struct MetroHub: View {
                     .frame(width: colW, height: t, alignment: .topLeading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(Tilt())
+                .buttonStyle(W8Press())
                 .modifier(TurnstileOut(index: Home.order("w-" + h.rawValue), count: Home.count))
                 .accessibilityLabel(h.word)
             }
@@ -283,15 +284,17 @@ private struct EnterPage: ViewModifier {
     @Environment(\.turnstileArrived) private var arrived
     func body(content: Content) -> some View {
         let on = shown || still || arrived
+        // WinJS enterPage (WinJS 3.0 Animations.js, Windows 8.1's library; W8 in LFMTransit.swift): from 100 px right, the
+        // move over 1.0 s and the fade over 0.17 s, both on cubic-bezier(0.1, 0.9, 0.2, 1), 83 ms apart (at most 333 ms).
         content
-            .offset(x: on ? 0 : 100 * u)
+            .offset(x: on ? 0 : W8.enterPageOffset)
+            .animation(on && !still ? W8.decelerate(W8.enterPageMove).delay(W8.stagger(index)) : nil, value: on)
             .opacity(on ? 1 : 0)
+            .animation(on && !still ? W8.decelerate(W8.enterPageFade).delay(W8.stagger(index)) : nil, value: on)
             .onAppear {
                 guard !on else { return }
-                let d = Double(index) * 0.083
-                let go = {
-                    withAnimation(.timingCurve(0.1, 0.9, 0.2, 1, duration: 0.8).delay(d)) { shown = true }
-                }
+                // Each move on its own curve and length, from the .animation modifiers above.
+                let go = { shown = true }
                 if FirstFrames.launching { go() } else { FirstFrames.shared.after(go) }
             }
     }
@@ -607,7 +610,8 @@ struct StartTiles: View {
     }
     private func tile<C: View>(_ key: String, _ hub: Hub, _ panel: Int?, w: CGFloat, h: CGFloat, @ViewBuilder _ c: () -> C) -> some View {
         Button { go(key, hub, panel) } label: { c().frame(width: w, height: h) }
-            .buttonStyle(Tilt())
+            // Windows 8's press (WinJS pointerDown/pointerUp), not WP7's tilt: this is the W8 hub.
+            .buttonStyle(W8Press())
             .modifier(TurnstileOut(index: Home.order(key), count: Home.count))
     }
 }

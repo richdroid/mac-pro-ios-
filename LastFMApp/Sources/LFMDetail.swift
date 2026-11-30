@@ -393,7 +393,9 @@ struct AlbumPage: View {
     @State private var apple: URL?
     var body: some View {
         let ref = ArtRef(artist: artist, album: album, url: image)
-        PageLayout(ref: ArtistPhotos.shared.photo(artist), photoOf: artist) { wide in
+        // No artist photo: the visit's ground (Ground.hubs, one per visit), never the page's own cover behind its cover and
+        // never pitch black (audit item 16).
+        PageLayout(ref: ArtistPhotos.shared.photo(artist) ?? Ground.hubs.pick?.ref, photoOf: artist) { wide in
             PageHead(title: album, ref: ref, wide: wide, story: story, noun: "albums", extra: [
                 // Their places held from the first frame ("–" until Last.fm answers), so the grid never grows under him
                 // (audit item 10: the page assembled in four steps).
@@ -495,7 +497,8 @@ struct TrackPage: View {
     @State private var similar: [Entry] = []
     @State private var apple: URL?
     var body: some View {
-        PageLayout(ref: ArtistPhotos.shared.photo(s.artist), photoOf: s.artist) { wide in
+        // As the album page: the artist's photo, else the visit's ground (audit item 16).
+        PageLayout(ref: ArtistPhotos.shared.photo(s.artist) ?? Ground.hubs.pick?.ref, photoOf: s.artist) { wide in
             PageHead(title: s.title, ref: s.art, wide: wide, story: story, noun: "tracks", extra: [
                 (info?.listeners.map(compact) ?? "–", "listeners"),
                 (info?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) } ?? "–", "length"),
