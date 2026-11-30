@@ -228,11 +228,9 @@ struct StartGrid: View {
         // W8.1's customise: the others dim and settle back a little; the chosen one stays whole.
         .opacity(editing && !chosen ? 0.6 : 1)
         .scaleEffect(editing && !chosen ? 0.94 : (dragging ? 1.04 : 1))
-        .offset(chosen ? layout.drag : .zero)
-        .zIndex(chosen ? 1 : 0)
-        .position(x: s.x + s.w / 2, y: s.y + s.h / 2)
-        .animation(W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)), value: s.x)
-        .animation(W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)), value: s.y)
+        // The press and the drag on the tile's own frame, before it is placed: after .position every cell spans the whole
+        // grid, and a hold on "today" chose the tile on top of the stack instead (run 100, start-edit).
+        .contentShape(Rectangle())
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
             if !layout.editing { layout.begin(t.id) } else { layout.choose(t.id) }
         })
@@ -240,10 +238,15 @@ struct StartGrid: View {
         .accessibilityLabel(t.kind == .pin ? (t.pin?.label ?? "pinned") : t.kind.name)
         .accessibilityAction(named: "Edit start") { layout.begin(t.id) }
         .modifier(TurnstileOut(index: Home.order(t.id), count: Home.count))
+        .offset(chosen ? layout.drag : .zero)
+        .zIndex(chosen ? 1 : 0)
+        .position(x: s.x + s.w / 2, y: s.y + s.h / 2)
+        .animation(W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)), value: s.x)
+        .animation(W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)), value: s.y)
     }
 
     private func dragGesture(_ t: StartTile, _ s: StartPlacement.Spot, _ place: StartPlacement) -> some Gesture {
-        DragGesture(minimumDistance: 6)
+        DragGesture(minimumDistance: 6, coordinateSpace: .global)
             .onChanged { v in layout.drag = v.translation }
             .onEnded { v in
                 // Dropped: the tile whose middle is nearest the dragged one's middle gives the place it moves to.

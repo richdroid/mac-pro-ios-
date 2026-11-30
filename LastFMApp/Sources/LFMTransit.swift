@@ -174,7 +174,9 @@ struct W8Press: ButtonStyle {
     // This move is Windows 8's (exitPage, then enterPage), not WP7's turnstile.
     private var w8 = false
     // WP7's dark moment between the turn-out and the turn-in (study: ~0.15 s measured; the audit's budget ≤ 0.15 s).
-    nonisolated static let dark = 0.1
+    // Run 100 measured 0.18-0.2 s of black with 0.1 here: the turn-out's ease-in fade leaves the still all but gone for its
+    // last ~0.1 s, so that tail is already the dark moment; 0.03 more brings it to ~0.13 s, WP7's measured ~0.15.
+    nonisolated static let dark = 0.03
 
     func forward(_ what: String, waitsForPage: Bool = false, _ move: @escaping () -> Void) { run(what, out: 50, in: -80, waits: waitsForPage, move) }
     func back(_ move: @escaping () -> Void) { run("back", out: -80, in: 50, waits: false, move) }
