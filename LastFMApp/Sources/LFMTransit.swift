@@ -192,14 +192,24 @@ struct W8Press: ButtonStyle {
         let image = UIGraphicsImageRenderer(bounds: win.bounds, format: f).image { _ in _ = win.drawHierarchy(in: win.bounds, afterScreenUpdates: false) }
         busy = true
         label = what
+        // The still hangs from its left edge inside a box that carries the perspective, so its turn is one number (the
+        // angle about that edge) and never a whole 3D matrix interpolated: the 0→50° matrix collapsed to an edge-on sliver
+        // from its first frame (runs 98, 99: home-tap 23.63-23.77 s), while −80→0° on the page looked right.
+        let box = UIView(frame: win.bounds)
+        box.isUserInteractionEnabled = true
+        var persp = CATransform3DIdentity
+        persp.m34 = -1 / (win.bounds.width * 2.2)
+        box.layer.sublayerTransform = persp
         let still = UIImageView(image: image)
-        still.frame = win.bounds
-        still.isUserInteractionEnabled = true
+        still.layer.anchorPoint = CGPoint(x: 0, y: 0.5)
+        still.frame = box.bounds
+        still.isUserInteractionEnabled = false
+        box.addSubview(still)
         let sh = UIView(frame: win.bounds)
         sh.backgroundColor = .black
         sh.isUserInteractionEnabled = true
-        win.addSubview(sh); win.addSubview(still)
-        shade = sh; cover = still
+        win.addSubview(sh); win.addSubview(box)
+        shade = sh; cover = box
         CATransaction.flush()
         before = nav.topViewController
         started = CACurrentMediaTime()
@@ -275,11 +285,11 @@ struct W8Press: ButtonStyle {
             busy = false
             return
         }
-        if let still {
+        if let box = still, let still = box.subviews.first {
             let g = CAAnimationGroup()
-            let t = CABasicAnimation(keyPath: "transform")
-            t.fromValue = CATransform3DIdentity
-            t.toValue = Self.turn(outAngle, width: still.bounds.width)
+            let t = CABasicAnimation(keyPath: "transform.rotation.y")
+            t.fromValue = 0
+            t.toValue = outAngle * .pi / 180
             let o = CABasicAnimation(keyPath: "opacity")
             o.fromValue = 1; o.toValue = 0
             // Each part its own duration: inside a group a part left at 0 runs in no time (runs 84-98: the turn-out was
