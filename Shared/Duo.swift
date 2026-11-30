@@ -14,12 +14,26 @@ extension EnvironmentValues { var paneOuter: CGFloat { get { self[PaneOuterKey.s
 struct PaneReader<C: View>: View {
     @Environment(\.horizontalSizeClass) private var size
     @State private var landscape = true
+    @State private var lastWidth: CGFloat = 0
+    @State private var keyboardUp = false
     @ViewBuilder let content: () -> C
     var body: some View {
         content()
             .environment(\.paneLayout, size == .regular && landscape)
-            // Measured behind the keyboard's reach, or typing in portrait would look like turning sideways.
-            .background { Color.clear.ignoresSafeArea().onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { landscape = $0 } }
+            // Measured behind the keyboard's reach, or typing in portrait would look like turning sideways. The window
+            // itself still loses the keyboard's height open upright (669 wide, 601 tall with it up: read as landscape, so
+            // the TV Remote went to two panes mid-typing and the page's name moved, gate on 96180c3). A keyboard only takes
+            // height, so while one is up only a change of width is a change of posture.
+            .background {
+                Color.clear.ignoresSafeArea().onGeometryChange(for: CGSize.self) { $0.size } action: { s in
+                    if !keyboardUp || abs(s.width - lastWidth) > 1 { landscape = s.width > s.height }
+                    lastWidth = s.width
+                }
+            }
+            #if canImport(UIKit)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in keyboardUp = false }
+            #endif
     }
 }
 
