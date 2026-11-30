@@ -1738,20 +1738,31 @@ struct RemoteTab: View {
             let ap = AppTiles.plan(width: w, apps: n, maxRows: 1, least: AppTiles.narrowest)
             var y0: CGFloat
             if let c = crease {
-                let picH = max(0, min(w * 9 / 16, c.minY - 10 - top)), picW = picH * 16 / 9
+                // Open upright the transport is under the picture, above the fold, so the pad has the pane under the fold
+                // with only the apps (the 11-14 trade, his "the buttons r so small" over the picture's size: CI 528c3f6
+                // had the pad at about 200 pt between the fold, the transport and the apps).
+                let picH = max(0, min(w * 9 / 16, c.minY - 10 - top - g - tp)), picW = picH * 16 / 9
                 f.pic = CGRect(x: cx + (w - picW) / 2, y: top, width: picW, height: picH)
+                f.transport = CGRect(x: cx + (w - f.grid.width) / 2, y: f.pic.maxY + g, width: f.grid.width, height: tp)
                 y0 = c.maxY + 10
+                let avail = H - foot - y0
+                let P = max(110, min(w - 2 * (k + 12), avail - g - ap.height))
+                let extra = max(0, avail - (P + g + ap.height)) / 2
+                f.pad = CGRect(x: cx + (w - P) / 2, y: y0 + extra, width: P, height: P)
+                f.apps = CGRect(x: cx, y: f.pad.maxY + g + extra, width: w, height: ap.height); f.appsWidth = w
             } else {
                 f.pic = CGRect(x: cx, y: top, width: w, height: w * 9 / 16)
                 y0 = f.pic.maxY + g
             }
-            let avail = H - foot - y0
-            let P = max(110, min(w - 2 * (k + 12), avail - g - tp - g - ap.height))
-            // What's over is shared out evenly: above the pad, under it, and under the transport.
-            let extra = max(0, avail - (P + g + tp + g + ap.height)) / 3
-            f.pad = CGRect(x: cx + (w - P) / 2, y: y0 + extra, width: P, height: P)
-            f.transport = CGRect(x: cx + (w - f.grid.width) / 2, y: f.pad.maxY + g + extra, width: f.grid.width, height: tp)
-            f.apps = CGRect(x: cx, y: f.transport.maxY + g + extra, width: w, height: ap.height); f.appsWidth = w
+            if crease == nil {
+                let avail = H - foot - y0
+                let P = max(110, min(w - 2 * (k + 12), avail - g - tp - g - ap.height))
+                // What's over is shared out evenly: above the pad, under it, and under the transport.
+                let extra = max(0, avail - (P + g + tp + g + ap.height)) / 3
+                f.pad = CGRect(x: cx + (w - P) / 2, y: y0 + extra, width: P, height: P)
+                f.transport = CGRect(x: cx + (w - f.grid.width) / 2, y: f.pad.maxY + g + extra, width: f.grid.width, height: tp)
+                f.apps = CGRect(x: cx, y: f.transport.maxY + g + extra, width: w, height: ap.height); f.appsWidth = w
+            }
         }
         let kl = f.pad.minX - 12 - k, kr = f.pad.maxX + 12
         f.keys = [CGRect(x: kl, y: f.pad.minY, width: k, height: k), CGRect(x: kr, y: f.pad.minY, width: k, height: k),
@@ -1774,7 +1785,8 @@ struct RemoteTab: View {
             else if below >= 50 { row = true; k = min(64, below) }
             if below >= 50 {
                 block = CGRect(x: x, y: H - foot - (row ? k : stack(k)), width: w, height: row ? k : stack(k))
-                room = rest.pic
+                // The whole pane above the fold: the transport under the picture steps aside while typing.
+                room = CGRect(x: x, y: top, width: w, height: max(0, c.minY - 10 - top))
             } else {
                 block = CGRect(x: x, y: max(top, c.minY - 10 - stack(k)), width: w, height: stack(k))
                 room = CGRect(x: x, y: top, width: w, height: max(0, block.minY - gap - top))
