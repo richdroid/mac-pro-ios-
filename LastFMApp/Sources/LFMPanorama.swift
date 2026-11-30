@@ -248,6 +248,8 @@ struct PanoramaStrip: UIViewControllerRepresentable {
 
     func gestureRecognizerShouldBegin(_ r: UIGestureRecognizer) -> Bool {
         guard r === pan else { return true }
+        // Start's edit state: a drag moves a tile, never the panorama.
+        if StartLayout.shared.editing { return false }
         let v = pan.velocity(in: view)
         return abs(v.x) > abs(v.y)
     }

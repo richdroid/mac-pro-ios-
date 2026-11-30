@@ -41,10 +41,14 @@ struct HomeView: View {
         // the hero (lastfm.md §30.6). Folded and upright the panorama draws its own picture.
         .background { (pane || short ? Color(white: 0.075) : Color.black).ignoresSafeArea() }
         .toolbarBackground(.hidden, for: .navigationBar)
+        // Start's edit state: W8's app bar at the foot (sizes, unpin, done).
+        .overlay(alignment: .bottom) { StartEditBar() }
+        .animation(W8.decelerate(StartGrid.reposition), value: StartLayout.shared.editing)
         .onAppear { TileClock.shared.start(); HomeSwipe.moving = false; TouchTravel.swiped = false }
         // Back on home finds it as it was: everything flat again (reset once the hub has covered it).
         .onDisappear {
             TileClock.shared.stop()
+            if StartLayout.shared.editing { StartLayout.shared.end() }
             var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { HomeLeave.shared.chosen = nil; HomeLeave.shared.cleared = false }
         }
         .task(id: store.shown?.id) { if let s = store.shown { NowStats.shared.load(s, full: false) } }
@@ -203,30 +207,10 @@ private struct MetroHub: View {
 
     // His live tiles in three rows, flowing right in columns (now playing is the hero before them).
     private func startTiles(_ t: CGFloat, _ gap: CGFloat) -> some View {
-        let wide = t * 2 + gap
-        return HStack(alignment: .top, spacing: gap) {
-            VStack(alignment: .leading, spacing: gap) {
-                HStack(spacing: gap) {
-                    tile("profile", .profile, 0, w: t, h: t) { ProfileLiveTile() }
-                    tile("today", .history, 0, w: t, h: t) { TodayLiveTile() }
-                }
-                tile("discover", .discover, 0, w: wide, h: t) { DiscoverLiveTile() }
-                HStack(spacing: gap) {
-                    tile("charts", .charts, nil, w: t, h: t) { ChartsLiveTile() }
-                    tile("library", .library, nil, w: t, h: t) { LibraryLiveTile() }
-                }
-            }
-            VStack(alignment: .leading, spacing: gap) {
-                tile("scrobbling", .scrobbling, nil, w: wide, h: t) { ScrobbleLiveTile() }
-                HStack(spacing: gap) {
-                    tile("rediscover", .discover, 2, w: t, h: t) { RediscoverLiveTile() }
-                    tile("history", .history, 1, w: t, h: t) { HistoryLiveTile() }
-                }
-            }
-        }
+        // His start (LFMStartTiles.swift) in the hub's three rows of tiles, W8's press; more tiles run on in blocks to the
+        // right, as Windows 8's start groups did.
+        StartGrid(medium: t, gap: gap, maxRows: 6, blockGap: gap * 2, w8: true, go: go)
     }
-
-    // The hubs' words, Zune HD's menu, in columns of three as tall as a tile row each.
     private func words(_ t: CGFloat, _ gap: CGFloat, _ u: CGFloat) -> some View {
         let size = min(64 * u, floor(t * 0.5))
         let colW = (Hub.menu.map { textWidth($0.word, size: size, tracking: -1.2, weight: -0.4, face: Z.lower()) }.max() ?? 200) + 40 * u
@@ -584,39 +568,15 @@ struct StartTiles: View {
     let width: CGFloat?
     let go: (String, Hub, Int?) -> Void
     @Environment(\.pageWidth) private var pageWidth
-    private var store: Store { Store.shared }
     var body: some View {
         let cw = width ?? max(200, pageWidth - S.margin * 2)
         let t = floor((cw - S.gap) / 2)
-        let wide = t * 2 + S.gap
-        VStack(alignment: .leading, spacing: S.gap) {
-            tile("now", .nowPlaying, nil, w: wide, h: t) { NowLiveTile() }
-            HStack(spacing: S.gap) {
-                tile("profile", .profile, 0, w: t, h: t) { ProfileLiveTile() }
-                tile("today", .history, 0, w: t, h: t) { TodayLiveTile() }
-            }
-            HStack(spacing: S.gap) {
-                tile("charts", .charts, nil, w: t, h: t) { ChartsLiveTile() }
-                tile("library", .library, nil, w: t, h: t) { LibraryLiveTile() }
-            }
-            tile("discover", .discover, 0, w: wide, h: t) { DiscoverLiveTile() }
-            HStack(spacing: S.gap) {
-                tile("rediscover", .discover, 2, w: t, h: t) { RediscoverLiveTile() }
-                tile("history", .history, 1, w: t, h: t) { HistoryLiveTile() }
-            }
-            tile("scrobbling", .scrobbling, nil, w: wide, h: floor(t * 0.5)) { ScrobbleLiveTile() }
-        }
-        .frame(width: cw, alignment: .leading)
-    }
-    private func tile<C: View>(_ key: String, _ hub: Hub, _ panel: Int?, w: CGFloat, h: CGFloat, @ViewBuilder _ c: () -> C) -> some View {
-        Button { go(key, hub, panel) } label: { c().frame(width: w, height: h) }
-            // Windows 8's press (WinJS pointerDown/pointerUp), not WP7's tilt: this is the W8 hub.
-            .buttonStyle(W8Press())
-            .modifier(TurnstileOut(index: Home.order(key), count: Home.count))
+        // His start, as he has laid it out (LFMStartTiles.swift): WP7's tiles and tilt here.
+        StartGrid(medium: t, gap: S.gap, go: go)
+            .frame(width: cw, alignment: .leading)
     }
 }
 
-// A tile's colour from the art it stands for (Zune's colour came from the covers), darkened until white reads on it.
 @MainActor func tileColor(_ ref: ArtRef?) -> Color {
     guard let ref else { return Z.magenta }
     let p = ArtStore.shared.palette(ref) ?? Palette.from(name: ref.artist + ref.album)
@@ -626,7 +586,7 @@ struct StartTiles: View {
 }
 
 // A tile's words over the accent: a figure large and light, a line under it (WP7's tile back).
-private struct TileWords: View {
+struct TileWords: View {
     let big: String
     let line: String
     var small: String? = nil
@@ -646,7 +606,7 @@ private struct TileWords: View {
     }
 }
 // A symbol in the tile's centre, white, as WP7's tile icons are.
-private struct TileIcon: View {
+struct TileIcon: View {
     let name: String
     var body: some View {
         Image(systemName: name).font(.system(size: 38, weight: .light)).foregroundStyle(.white)
@@ -655,7 +615,7 @@ private struct TileIcon: View {
     }
 }
 // A cover filling the tile (cropped to the tile's shape).
-private struct TileCover: View {
+struct TileCover: View {
     let ref: ArtRef
     var px = 400
     var body: some View {
@@ -722,7 +682,7 @@ private struct MetroHero: View {
     }
 }
 
-private struct NowLiveTile: View {
+struct NowLiveTile: View {
     private var store: Store { Store.shared }
     private var stats: NowStats { NowStats.shared }
     var body: some View {
@@ -747,7 +707,7 @@ private struct NowLiveTile: View {
     }
 }
 
-private struct ProfileLiveTile: View {
+struct ProfileLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let p = store.profile
@@ -759,7 +719,7 @@ private struct ProfileLiveTile: View {
     }
 }
 
-private struct TodayLiveTile: View {
+struct TodayLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let n = store.today.filter { !$0.nowPlaying }.count
@@ -771,7 +731,7 @@ private struct TodayLiveTile: View {
     }
 }
 
-private struct ChartsLiveTile: View {
+struct ChartsLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         if let a = store.insights.week.first {
@@ -786,7 +746,7 @@ private struct ChartsLiveTile: View {
     }
 }
 
-private struct LibraryLiveTile: View {
+struct LibraryLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let covers = Quickplay.albums(store.recent).prefix(4).map(\.art)
@@ -804,7 +764,7 @@ private struct LibraryLiveTile: View {
     }
 }
 
-private struct DiscoverLiveTile: View {
+struct DiscoverLiveTile: View {
     private var picks: [Rec] { DiscoverModel.shared.recs }
     var body: some View {
         if let r = picks.first {
@@ -830,7 +790,7 @@ private struct DiscoverLiveTile: View {
     }
 }
 
-private struct RediscoverLiveTile: View {
+struct RediscoverLiveTile: View {
     private var model: RediscoverModel { RediscoverModel.shared }
     var body: some View {
         if let e = model.r.albums.first ?? model.r.songs.first {
@@ -845,7 +805,7 @@ private struct RediscoverLiveTile: View {
     }
 }
 
-private struct HistoryLiveTile: View {
+struct HistoryLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let last = store.recent.first
@@ -857,7 +817,7 @@ private struct HistoryLiveTile: View {
     }
 }
 
-private struct ScrobbleLiveTile: View {
+struct ScrobbleLiveTile: View {
     private var account: LFMAccount { LFMAccount.shared }
     var body: some View {
         let on = account.signedIn

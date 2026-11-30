@@ -301,6 +301,7 @@ struct ArtistPage: View {
             MixView(artist: name, center: ref).padding(.horizontal, S.margin)
             Panorama(title: similar.count >= 3 ? "more like them" : "similar", items: similar.count >= 3 ? Array(similar.dropFirst(MixView.most)) : similar) { e in e.plays > 0 ? "You: \(plays(e.plays))" : "New to you" }
             WaysOut(apple: apple, lastfm: info?.url.flatMap(URL.init(string:))).padding(.horizontal, S.margin)
+            PinToStart(pin: PinRef(kind: .artist, artist: name, album: cover?.album ?? "", image: cover?.url)).padding(.horizontal, S.margin)
         }
         .task(id: name) { await load() }
         .task(id: name) { await ArtistPhotos.shared.prepare(name) }
@@ -414,6 +415,7 @@ struct AlbumPage: View {
                 .padding(.horizontal, S.margin)
             }
             WaysOut(apple: apple, lastfm: info?.url.flatMap(URL.init(string:))).padding(.horizontal, S.margin)
+            PinToStart(pin: PinRef(kind: .album, artist: artist, album: album, image: image)).padding(.horizontal, S.margin)
         }
         .task(id: album) { await load() }
     }
@@ -521,6 +523,7 @@ struct TrackPage: View {
                 .padding(.horizontal, S.margin)
             }
             WaysOut(apple: apple, lastfm: (info?.url ?? s.url).flatMap(URL.init(string:))).padding(.horizontal, S.margin)
+            PinToStart(pin: PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: s.image)).padding(.horizontal, S.margin)
         }
         .task(id: s.id) { await load() }
     }

@@ -271,6 +271,16 @@ final class MockLastFM: @unchecked Sendable {
             p["track_count"] = "\(Set(plays.map { $0.artist * 4096 + $0.album * 64 + $0.track }).count)"
             p["url"] = "https://www.last.fm/user/\(profileName)"
             return ["user": p]
+        case "user.getfriends":
+            // Six friends for the build's friends tile (his real account has 55).
+            let names = ["northwindow", "harbourlights", "tinmarlowe", "kestrelbloom", "lowtideclub", "papermoth"]
+            return ["friends": ["user": names.map { ["name": $0, "image": image("avatar")] }, "@attr": ["total": "\(names.count)"]]]
+        case "user.getrecenttracks" where params["user"] != nil && params["user"] != profileName:
+            // A friend's latest: one of his own plays, picked by the name, the first of them listening now.
+            let n = params["user"] ?? ""
+            let k = abs(n.unicodeScalars.reduce(7) { $0 &* 31 &+ Int($1.value) }) % max(1, plays.count)
+            let t = trackJSON(plays[plays.count - 1 - k % min(plays.count, 400)], now: n == "northwindow", extended: false)
+            return ["recenttracks": ["track": [t], "@attr": ["user": n, "page": "1", "perPage": "1", "total": "1", "totalPages": "1"]]]
         case "user.getrecenttracks":
             let from = Int(params["from"] ?? "") ?? 0, to = Int(params["to"] ?? "") ?? Int.max
             let range = span(from: from, to: to)
