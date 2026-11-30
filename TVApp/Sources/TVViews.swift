@@ -1799,7 +1799,10 @@ struct RemoteTab: View {
                 row = kBelow < 48
                 k = row ? kRow : kBelow
                 let h = row ? k : block(k)
-                keysAt = CGRect(x: (W - colW) / 2, y: H - foot - h, width: colW, height: h)
+                // One row takes the page's width on the resting column's 20 pt edges (uprightColumn), so the field beside
+                // the keys keeps "Type on the TV" whole (at the 520 pt column it was 156 pt, "Type on t…", CI a1335d5).
+                let rowW = row ? W - 40 : colW
+                keysAt = CGRect(x: (W - rowW) / 2, y: H - foot - h, width: rowW, height: h)
                 pic = CGRect(x: 0, y: top, width: W, height: max(0, c.minY - 10 - top))
             } else {
                 keysAt = CGRect(x: (W - colW) / 2, y: max(top, c.minY - 10 - block(k)), width: colW, height: block(k))
