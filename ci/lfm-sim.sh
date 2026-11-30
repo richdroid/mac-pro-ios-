@@ -162,6 +162,10 @@ film() {
       push) $D "$DEVICE" drag ${X:-0.5} 0.8 ${X:-0.5} 0.3 0.9 || echo "drag failed";;
       link) xcrun simctl openurl "$DEVICE" "$LINK" || echo "link failed";;
       edge) $D "$DEVICE" drag ${EX:-0.01} 0.5 0.9 0.5 0.8 || echo "drag failed";;
+      # A press held 0.9 s (Start's edit state).
+      hold) $D "$DEVICE" touch ${arg%,*} ${arg#*,} 0.9 || echo "hold failed";;
+      # A drag between two places given as x1,y1,x2,y2 (a tile moved in Start's edit state).
+      move) IFS=, read -r x1 y1 x2 y2 <<< "$arg"; $D "$DEVICE" drag $x1 $y1 $x2 $y2 1.0 || echo "move failed";;
       tap) if [ -n "$arg" ]; then $D "$DEVICE" touch ${arg%,*} ${arg#*,} 0.05 || echo "tap failed"; else $D "$DEVICE" touch ${TX:-0.3} ${TY:-0.3} 0.05 || echo "tap failed"; fi;;
       open|partial|closed) $D "$DEVICE" pose $cmd || echo "pose failed";;
       portrait) orient portrait $display;;
