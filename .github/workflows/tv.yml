@@ -60,11 +60,15 @@ jobs:
           # Everything that changed lately, in one posture (display, suffix).
           poses() {
             local d=$1 x=$2
-            for T in 0 3 2 6 1 5 9; do shot tab$T$x $d 7 $M -tab $T; done
-            for T in 1 2 3 5; do shot scroll-$T$x $d 9 $M -tab $T -scroll 30; done
-            for S in rmint rmintplain ryoutube ryoutubebare repisode; do shot playing-$S$x $d 8 $M/$S -tab 2; done
+            # Three tabs (Watch 3, Remote 0, Search 6); 5 and 9 are Status and Settings behind the gear. 1 and 2 (Apps,
+            # Playing) went in November and only shot the Remote again (the 2026-11-29 audit of TV 328).
+            for T in 0 3 6 5 9; do shot tab$T$x $d 7 $M -tab $T; done
+            for T in 3 5; do shot scroll-$T$x $d 9 $M -tab $T -scroll 30; done
+            # What plays is the Remote's since Playing went (11-24): each kind of what's on, there.
+            for S in rmint rmintplain ryoutube ryoutubebare repisode; do shot playing-$S$x $d 8 $M/$S -tab 0; done
             for S in ridle repisode rfilm ryoutube roffline; do shot remote-$S$x $d 8 $M/$S -tab 0; done
-            # Pages opened over a tab: Back is the side bar's (the bottom bar's first item, open in portrait).
+            # Pages opened over a tab: Back is the side bar's (the bottom bar's first item, open in portrait). browse is
+            # Mint's page (Remote → All apps), stremiorow a Watch shelf as its list, details a show's page on Watch.
             for P in browse streams; do shot $P$x $d 9 $M -tab 1 -pose $P; done
             shot stremiorow$x $d 12 $M -tab 1 -pose stremiorow
             # A title's details, pushed with the system's Back, its picture edge to edge under the strip, the key in the foot
@@ -303,7 +307,7 @@ jobs:
           swipefilm flingbrowse 1 0.5 0.8 0.25 $M -tab 1 -pose browse
           tourfilm tour 1
           # Folded, Apps fits the screen and can't be pulled; Playing can, and its player follows the song's playing and pausing.
-          swipefilm flinglive 1 0.5 0.8 0.25 $M/live -tab 2
+          swipefilm flinglive 1 0.5 0.8 0.25 $M/live -tab 0
           # And folded: the same pages swiped off by the outer display's left edge.
           backfilm back-details 1 13 $M -tab 1 -pose details
           backfilm back-browse 1 9 $M -tab 1 -pose browse

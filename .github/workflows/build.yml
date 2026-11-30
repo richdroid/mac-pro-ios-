@@ -563,7 +563,7 @@ jobs:
             # with no still showed Mint's Sample Song, the sample's own status).
             for S in rmint rmintplain ryoutube ryoutubebare repisode; do
               rm -f /tmp/tv-scene-status.log
-              xcrun simctl launch "$DEVICE" local.macpro.TV -address http://127.0.0.1:9002/$S -tab 2
+              xcrun simctl launch "$DEVICE" local.macpro.TV -address http://127.0.0.1:9002/$S -tab 0
               sleep 8
               xcrun simctl io "$DEVICE" screenshot --display=3 dist/tv-playing-$S-portrait.png
               xcrun simctl terminate "$DEVICE" local.macpro.TV || true
@@ -630,7 +630,7 @@ jobs:
             # and a stream with no picture to be had.
             # The Playing tab folded and open with a song, a video with and without its still.
             for S in rmint rmintplain ryoutube ryoutubebare; do
-              xcrun simctl launch "$DEVICE" local.macpro.TV -address http://127.0.0.1:9002/$S -tab 2
+              xcrun simctl launch "$DEVICE" local.macpro.TV -address http://127.0.0.1:9002/$S -tab 0
               sleep 8
               xcrun simctl io "$DEVICE" screenshot --display=$1 dist/tv-playing-$S$2.png
               xcrun simctl terminate "$DEVICE" local.macpro.TV || true
@@ -761,7 +761,7 @@ jobs:
             kill -INT $REC; wait $REC; echo "real remote video$2 exit $?"
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
             real
-            xcrun simctl launch "$DEVICE" local.macpro.TV -address http://127.0.0.1:9002/real -tab 2
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address http://127.0.0.1:9002/real -tab 0
             sleep 9; xcrun simctl io "$DEVICE" screenshot --display=$1 dist/tv-real-playing$2.png
             sleep 14; xcrun simctl io "$DEVICE" screenshot --display=$1 dist/tv-real-playing-length$2.png
             fi

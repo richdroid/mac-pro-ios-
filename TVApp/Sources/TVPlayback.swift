@@ -1055,7 +1055,10 @@ struct ShowEpisodes: View {
                 if pinsHeader {
                     VStack(alignment: .leading, spacing: 0) {
                         VStack(alignment: .leading, spacing: 12) {
-                            title
+                            // The name's row reaches past the foot of the panel's Close (12 pt down, about 50 tall), so the
+                            // season strip starts under the disc and its peeking next season is never behind it (gate
+                            // 2026-11-29: "Seaso" under Close).
+                            title.frame(minHeight: 50, alignment: .leading)
                             if let meta, let s = nextUp.series { picker(meta, s, .header) }
                         }
                         .padding(.horizontal, 20).padding(.bottom, 12)

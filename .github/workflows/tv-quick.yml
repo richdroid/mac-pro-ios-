@@ -75,7 +75,7 @@ jobs:
             # And the real one, where the simulator will show it: the app up on a show playing (its "island" pose lets
             # the card start against the build's stand-in Mac), then left for Settings (the small island), the island
             # held (opened), and the cover sheet pulled down (the Lock Screen's card).
-            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/real -tab 2 -pose island
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/real -tab 0 -pose island
             sleep 12
             xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-app.png
             xcrun simctl launch "$DEVICE" com.apple.mobilesafari
@@ -180,9 +180,9 @@ jobs:
             shot tab1-portrait 3 7 $M -tab 1
             shot tab3-portrait 3 7 $M -tab 3
             shot tab0-portrait 3 8 $M/repisode -tab 0
-            shot tab2-portrait 3 8 $M/repisode -tab 2
+            shot tab2-portrait 3 8 $M/repisode -tab 0
             # Mint playing a song: the Music player itself, not its idle page.
-            shot tab2-mint-portrait 3 8 $M/rmint -tab 2
+            shot tab2-mint-portrait 3 8 $M/rmint -tab 0
           fi
           if has rail; then
             # The tabs' rail in the postures the other modes miss: folded (the cover display, upright and on its side)
@@ -190,14 +190,14 @@ jobs:
             # with the keyboard up where the rail must step aside. Folded again first, if a mode before opened it.
             [ -n "$OPENED" ] && { $D "$DEVICE" pose closed || true; sleep 4; }
             tourfilm tour 1
-            shot music-mint 1 8 $M/rmint -tab 2
+            shot music-mint 1 8 $M/rmint -tab 0
             $D "$DEVICE" rotate 3 || true; sleep 4
-            shot music-mint-fland 1 8 $M/rmint -tab 2
+            shot music-mint-fland 1 8 $M/rmint -tab 0
             shot search-fland 1 12 $M -tab 6 -pose search
             $D "$DEVICE" rotate 1 || true; sleep 4
             $D "$DEVICE" pose open; sleep 5
             $D "$DEVICE" rotate 3; sleep 5
-            shot music-mint-open 3 8 $M/rmint -tab 2
+            shot music-mint-open 3 8 $M/rmint -tab 0
             shot search-open 3 12 $M -tab 6 -pose search
             tourfilm tour-open 3
             $D "$DEVICE" rotate 1 || true; sleep 5

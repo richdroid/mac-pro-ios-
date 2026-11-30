@@ -1,0 +1,113 @@
+name: TV typing check (tv-typing-1129)
+# Branch-only: the Remote typing on the TV (keyboard up) in every posture (folded, folded sideways, open upright, open
+# flat), with the typing page's own log of where it put things; typing in and out filmed (-typeCycle); the episodes panel,
+# the idle Remote (no bar track), and the 2026-11-29 audit's poses (details, browse, stremiorow, Search typing, the gear,
+# the apps rows). Published to the tv-typing-1129-shots release. Removed before the branch merges.
+on:
+  push:
+    branches: [tv-typing-1129]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: tv-typing-1129-shots
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          xcodebuild -project MacPro.xcodeproj -scheme TV -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
+      - name: Shots
+        continue-on-error: true
+        timeout-minutes: 55
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/TV.app
+          node ci/mock-chumby.js &
+          sleep 2
+          M=http://127.0.0.1:9002
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          open -a DeviceHub; sleep 10
+          shot() {
+            local name=$1 display=$2 wait=$3 address=$4; shift 4
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $address -typeLog YES "$@"
+            sleep $wait
+            xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name.png
+            xcrun simctl spawn "$DEVICE" log show --last $((wait + 3))s --style compact --predicate 'category == "typing"' 2>/dev/null | tail -40 > dist/log-$name.txt
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+          }
+          # Typing in and out every 5 s, filmed.
+          typefilm() {
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$2 --force dist/tv-$1.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 -typeCycle YES
+            sleep 24
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+          }
+          posture() {
+            local d=$1 p=$2
+            # The first keyboard of a posture can be slow to come up: thrown away and taken again.
+            shot type-warm-$p $d 10 $M/repisode -tab 0 -pose type
+            shot type-$p $d 10 $M/repisode -tab 0 -pose type
+            shot type-idle-$p $d 10 $M/ridle -tab 0 -pose type
+            shot idle-$p $d 9 $M/ridle -tab 0
+            shot episodes-$p $d 12 $M/repisode -tab 0 -pose episodes
+            typefilm typing-$p $d
+          }
+          audit() {
+            local d=$1 p=$2
+            shot details-$p $d 13 $M -tab 1 -pose details
+            shot browse-$p $d 10 $M -tab 1 -pose browse
+            shot stremiorow-$p $d 12 $M -tab 1 -pose stremiorow
+            shot search-warm-$p $d 12 $M -tab 1 -pose search
+            shot search-$p $d 12 $M -tab 1 -pose search
+            shot tab0-$p $d 8 $M -tab 0
+            shot tab3-$p $d 8 $M -tab 3
+          }
+          date
+          posture 1 folded
+          audit 1 folded
+          $D "$DEVICE" rotate 3 || true; sleep 4
+          posture 1 sideways
+          $D "$DEVICE" rotate 1 || true; sleep 4
+          $D "$DEVICE" pose open; sleep 5
+          $D "$DEVICE" rotate 1; sleep 5
+          posture 3 upright
+          audit 3 upright
+          $D "$DEVICE" rotate 3 || true; sleep 5
+          posture 3 flat
+          date
+          ls dist
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -f dist/tv-type-warm-* dist/tv-search-warm-* dist/log-type-warm-* dist/log-search-warm-*
+          (cd dist && zip -qr ../shots.zip . -i '*.png' '*.log' '*.txt' || zip -q ../shots.zip /dev/null)
+          (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          gh release view tv-typing-1129-shots >/dev/null 2>&1 || gh release create tv-typing-1129-shots --prerelease --title "TV typing check (tv-typing-1129)" --notes "Branch tv-typing-1129: the Remote typing in every posture."
+          for f in shots.zip films.zip status.txt; do
+            for i in 1 2 3; do gh release upload tv-typing-1129-shots "$f" --clobber && break; sleep 15; done
+          done
