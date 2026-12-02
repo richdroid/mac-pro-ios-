@@ -1469,8 +1469,8 @@ struct RemoteTab: View {
             HStack(spacing: 0) {
                 // While the big wake key is up in the pad's ring, these step back, dimmed in their places: one way to wake the
                 // TV on the page, and nothing lit that does nothing (tv-pass-1122).
+                // One order everywhere: Back, the keyboard key, Home, Menu (the board's row and the pad's corners).
                 GlassKey(icon: "chevron.left", label: "Back", key: "back", size: grid.key).sleepDim(wakeShown).slot()
-                GlassKey(icon: "house.fill", label: "Home", key: "home", size: grid.key).sleepDim(wakeShown).slot()
                 // Lit while the typing bar is up, and closes it again.
                 Button { model.tick(); typing.toggle() } label: {
                     Image(systemName: "keyboard").font(.system(size: grid.key * 0.35, weight: .medium)).foregroundStyle(typing ? AnyShapeStyle(TVLook.accent) : AnyShapeStyle(.primary))
@@ -1479,6 +1479,7 @@ struct RemoteTab: View {
                 .buttonStyle(.plain).keyGlass().accessibilityLabel(typing ? "Stop typing" : "Type on TV")
                 .sleepDim(wakeShown)
                 .slot()
+                GlassKey(icon: "house.fill", label: "Home", key: "home", size: grid.key).sleepDim(wakeShown).slot()
                 GlassKey(icon: "line.3.horizontal", label: "Menu", key: "menu", size: grid.key).sleepDim(wakeShown).slot()
             }
             // Typing takes the transport's room, in every posture: folded the keyboard sliced it in half, and upright it sat
@@ -1699,12 +1700,11 @@ struct RemoteTab: View {
             let ap = AppTiles.plan(width: w, apps: n, maxRows: 1, least: AppTiles.narrowest)
             var y0: CGFloat
             if let c = crease {
-                // Open upright the picture is as wide as the pane above the fold lets it be (Richard, 2026-11-29: one
-                // full-width picture; the fold, not the transport, is now its only limit), and the pad, the transport and
-                // the apps share the pane under the fold.
-                let picH = max(0, min(w * 9 / 16, c.minY - 10 - top)), picW = picH * 16 / 9
-                f.pic = CGRect(x: cx + (w - picW) / 2, y: top, width: picW, height: picH)
-                y0 = c.maxY + 10
+                // Open upright the picture goes edge to edge, the page's whole width, and the pad sits lower to make room
+                // (Richard, 2026-12-02: "edge to edge", "the pad may sit lower"). The pad, the transport and the keys start
+                // under the picture, and under the fold if the picture ends above it.
+                f.pic = CGRect(x: 0, y: top, width: W, height: W * 9 / 16)
+                y0 = max(f.pic.maxY + g, c.maxY + 10)
             } else {
                 f.pic = CGRect(x: cx, y: top, width: w, height: w * 9 / 16)
                 y0 = f.pic.maxY + g
@@ -1739,13 +1739,15 @@ struct RemoteTab: View {
         func stack(_ k: CGFloat) -> CGFloat { bar + inner + k }
         if let c = crease {
             let w = min(W - 40, 640), x = (W - w) / 2
-            let below = H - c.maxY - 10 - foot
+            // Under the picture or the fold, whichever is lower.
+            let below = H - max(c.maxY + 10, rest.pic.maxY + gap) - foot
             if below >= stack(48) { k = min(64, below - bar - inner) }
             else if below >= 50 { row = true; k = min(64, below) }
             if below >= 50 {
                 block = CGRect(x: x, y: H - foot - (row ? k : stack(k)), width: w, height: row ? k : stack(k))
-                // The whole pane above the fold: the transport under the picture steps aside while typing.
-                room = CGRect(x: x, y: top, width: w, height: max(0, c.minY - 10 - top))
+                // The picture stays exactly where it rests when the field and keys fit under it (one size per posture,
+                // gate on 0171f3b); else it gives up only the height it must.
+                room = rest.pic.maxY + gap <= block.minY ? rest.pic : CGRect(x: 0, y: top, width: W, height: max(0, block.minY - gap - top))
             } else {
                 block = CGRect(x: x, y: max(top, c.minY - 10 - stack(k)), width: w, height: stack(k))
                 room = CGRect(x: x, y: top, width: w, height: max(0, block.minY - gap - top))
@@ -1820,7 +1822,6 @@ struct RemoteTab: View {
         .allowsHitTesting(bar && session && !musicShown)
         .settledAnimation(.easeOut(duration: 0.25), value: named)
     }
-    @State private var restSize: CGSize = .zero
     func board(_ g: GeometryProxy, crease: CGRect?, beside: Bool = false) -> some View {
         // The board ignores the keyboard: its size is the screen's, and the keyboard's height (`kb`) is the one input that
         // moves, on the keyboard's own curve. Typing, the page's name steps aside and the board grows upward by `dy`; the
@@ -1829,12 +1830,11 @@ struct RemoteTab: View {
         // gone: worked out from the size last seen at rest, never from a size a keyboard on its way has touched (gate on
         // 772bdd7: for a frame or two the tiles jumped to the top and onto the picture before the move).
         let W = g.size.width, H = g.size.height
-        let frozen = (typing || lay || keyboardTop.isFinite) && restSize.height > 0 && abs(restSize.width - W) < 1
-        let restH = frozen ? restSize.height : H
-        let rest = restFrames(W, restH, crease: crease, beside: beside)
-        let t = typingFrames(W, max(0, min(H, restH) - kb), crease: crease, beside: beside, rest: rest)
+        let rest = restFrames(W, H, crease: crease, beside: beside)
+        let t = typingFrames(W, max(0, H - kb), crease: crease, beside: beside, rest: rest)
         let f = lay ? t : rest
-        if !lay { TypingLog.note("rest \(Int(W))x\(Int(restH)) pad=\(Int(rest.pad.width)) pic=\(Int(rest.pic.width))x\(Int(rest.pic.height)) key=\(Int(rest.keys[0].width))") }
+        TypingLog.note("frame lay=\(lay) typing=\(typing) \(Int(W))x\(Int(H)) kbTop=\(keyboardTop.isFinite ? Int(keyboardTop) : -1) kb=\(Int(kb)) pic=\(Int(f.pic.minX)),\(Int(f.pic.minY)) \(Int(f.pic.width))x\(Int(f.pic.height)) field=\(Int(t.field.minY)) key0=\(Int(f.keys[0].minX)),\(Int(f.keys[0].minY))")
+        if !lay { TypingLog.note("rest \(Int(W))x\(Int(H)) pad=\(Int(rest.pad.width)) pic=\(Int(rest.pic.width))x\(Int(rest.pic.height)) key=\(Int(rest.keys[0].width))") }
         return ZStack(alignment: .topLeading) {
             picture(closable: !lay)
                 .overlay { pictureWords(bar: true).opacity(lay ? 0 : 1) }
@@ -1867,7 +1867,6 @@ struct RemoteTab: View {
             .modifier(KeysArrive(gate: keysGate))
         }
         .frame(width: W, height: H)
-        .onChange(of: g.size, initial: true) { _, s in if !typing && !lay && !keyboardTop.isFinite { restSize = s } }
     }
     #if os(iOS)
     // The keyboard's own move: its duration, on the curve UIKit gives it (close to this cubic).
@@ -1930,7 +1929,15 @@ struct RemoteTab: View {
                 TypingLog.note("keyboard \(Int(r.minY))+\(Int(r.height)) root \(Int(rootBottom))")
                 // Typing's layout comes in with the keyboard, in one move on its own curve and time: where the keyboard's top
                 // is (so its height over the Remote) and the switch, together, so the field and keys rise with it.
-                if typing { withAnimation(Self.keyboardMove(n)) { keyboardTop = r.minY; lay = true } } else { keyboardTop = r.minY }
+                // Going off the screen is the keyboard going: back in the same one move (setting its top here without the
+                // animation snapped the field, keys and picture for 150–200 ms while it was still up, gate on 0171f3b).
+                if r.minY >= rootBottom - 1 {
+                    guard lay || keyboardTop.isFinite else { return }
+                    if typing { typing = false }
+                    withAnimation(Self.keyboardMove(n)) { keyboardTop = .infinity; lay = false }
+                } else if typing || lay {
+                    withAnimation(Self.keyboardMove(n)) { keyboardTop = r.minY; lay = true }
+                } else { keyboardTop = r.minY }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { n in
