@@ -363,11 +363,14 @@ struct ArtistPage: View {
         }
         await afterPush(opened)
         guard !Task.isCancelled else { return }
-        if cv.key != cover?.key { cover = cv }
+        // Faded in (WinJS fadeIn, 250 ms linear), never cut in (run 102 gate: lists and figures popped in together).
+        withAnimation(.linear(duration: W8.fadeIn)) {
+            if cv.key != cover?.key { cover = cv }
+            info = i
+            mineOnTheirs = mine
+            theirs = t
+        }
         Self.kept[name] = (cover, story)
-        info = i
-        mineOnTheirs = mine
-        theirs = t
         // Similar artists, his plays of each and their covers, shown together.
         let counts = await HistoryDB.reader.playsOf(artists: i.similar.map(\.name))
         var sim = i.similar.prefix(14).map { Entry(kind: .artists, artist: $0.name, album: "", track: "", plays: counts[$0.name.lowercased()] ?? 0) }
@@ -378,8 +381,7 @@ struct ArtistPage: View {
         }
         let link = await AppleMusic.shared.link(.artist, artist: name)
         guard !Task.isCancelled else { return }
-        similar = sim
-        apple = link
+        withAnimation(.linear(duration: W8.fadeIn)) { similar = sim; apple = link }
     }
 }
 
@@ -482,9 +484,11 @@ struct AlbumPage: View {
         if link == nil { link = await AppleMusic.shared.link(.album, artist: artist, title: album) }
         await afterPush(opened)
         guard !Task.isCancelled else { return }
-        info = i
-        if image == nil { image = i.image }
-        apple = link
+        withAnimation(.linear(duration: W8.fadeIn)) {
+            info = i
+            if image == nil { image = i.image }
+            apple = link
+        }
     }
 }
 
@@ -578,7 +582,7 @@ struct TrackPage: View {
         let info0 = await inf
         await afterPush(opened)
         guard !Task.isCancelled else { return }
-        info = info0
+        withAnimation(.linear(duration: W8.fadeIn)) { info = info0 }
         if let d = info0?.duration { await HistoryDB.shared.keepLengths([(s.artist, s.title, d)]) }
         var sim = await TrackInfo.similar(s)
         for k in sim.indices {
@@ -589,8 +593,7 @@ struct TrackPage: View {
         }
         let link = await AppleMusic.shared.link(.song, artist: s.artist, title: s.title)
         guard !Task.isCancelled else { return }
-        similar = Array(sim.prefix(8))
-        apple = link
+        withAnimation(.linear(duration: W8.fadeIn)) { similar = Array(sim.prefix(8)); apple = link }
     }
 }
 

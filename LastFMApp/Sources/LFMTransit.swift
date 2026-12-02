@@ -324,46 +324,66 @@ struct AfterTurn<C: View>: View {
             return
         }
         if let box = still, let still = box.subviews.first {
-            let g = CAAnimationGroup()
+            // The swing on WP7's ExponentialEase(6) in; the fade only over its last 30 % (run 102 gate: faded on the same
+            // curve, the still was dark before it had turned 10°, and the turn-out read as a dim-out).
             let t = CABasicAnimation(keyPath: "transform.rotation.y")
             t.fromValue = 0
             t.toValue = outAngle * .pi / 180
-            let o = CABasicAnimation(keyPath: "opacity")
-            o.fromValue = 1; o.toValue = 0
-            // Each part its own duration: inside a group a part left at 0 runs in no time (runs 84-98: the turn-out was
-            // never seen, the still gone in one frame and black for the rest).
-            t.duration = Self.outTime; o.duration = Self.outTime
-            g.animations = [t, o]
-            g.beginTime = t0
-            g.duration = Self.outTime
-            // ExponentialEase(6) EaseIn, as a cubic; held at its first frame until it begins, gone at its end.
-            g.timingFunction = CAMediaTimingFunction(controlPoints: 0.7, 0, 0.84, 0)
-            g.fillMode = .both
-            g.isRemovedOnCompletion = false
-            g.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-            still.layer.add(g, forKey: "out")
+            t.timingFunction = CAMediaTimingFunction(controlPoints: 0.7, 0, 0.84, 0)
+            let o = CAKeyframeAnimation(keyPath: "opacity")
+            o.values = [1, 1, 0]
+            o.keyTimes = [0, 0.7, 1]
+            for a in [t, o] as [CAAnimation] {
+                a.beginTime = t0; a.duration = Self.outTime
+                a.fillMode = .both; a.isRemovedOnCompletion = false
+                a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            }
+            still.layer.add(t, forKey: "outTurn"); still.layer.add(o, forKey: "outFade")
         }
         // The shade (black) only once the still has gone, so the bars and the page never show between.
         sh?.removeFromSuperview()
-        if let layer = vc?.view.layer {
-            let w = max(layer.bounds.width, 1)
-            let g = CAAnimationGroup()
-            let t = CABasicAnimation(keyPath: "transform")
-            t.fromValue = Self.turn(inFrom, width: w)
-            t.toValue = CATransform3DIdentity
-            // WP7 cuts opacity in at once; held hidden until it begins (fill backwards).
+        // The page turns in as a still of its first frame, the live page shown in its place as it lands (run 102 gate: the
+        // live page, still busy on the main thread, showed two or three held poses). One picture, drawn now (its first frame
+        // is on screen), then nothing of the page's own work can hold the turn.
+        if let v = vc?.view, let win = v.window {
+            let f = UIGraphicsImageRendererFormat(for: win.traitCollection)
+            f.opaque = false
+            let r = v.convert(v.bounds, to: win)
+            let shot = UIGraphicsImageRenderer(bounds: v.bounds, format: f).image { _ in _ = v.drawHierarchy(in: v.bounds, afterScreenUpdates: false) }
+            let inBox = UIView(frame: r)
+            inBox.isUserInteractionEnabled = false
+            var persp = CATransform3DIdentity
+            persp.m34 = -1 / (r.width * 2.2)
+            inBox.layer.sublayerTransform = persp
+            let pic = UIImageView(image: shot)
+            pic.layer.anchorPoint = CGPoint(x: 0, y: 0.5)
+            pic.frame = inBox.bounds
+            inBox.addSubview(pic)
+            if let c = still, c.superview === win { win.insertSubview(inBox, belowSubview: c) } else { win.addSubview(inBox) }
+            let begin = t0 + Self.outTime + Self.dark
+            let t = CABasicAnimation(keyPath: "transform.rotation.y")
+            t.fromValue = inFrom * .pi / 180
+            t.toValue = 0
+            // ExponentialEase(6) EaseOut, WP7's landing curve.
+            t.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
             let o = CAKeyframeAnimation(keyPath: "opacity")
             o.values = [0, 1, 1]
             o.keyTimes = [0, 0.04, 1]
-            t.duration = Self.inTime; o.duration = Self.inTime
-            g.animations = [t, o]
-            g.beginTime = t0 + Self.outTime + Self.dark
-            g.duration = Self.inTime
-            // ExponentialEase(6) EaseOut, WP7's landing curve.
-            g.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
-            g.fillMode = .backwards
-            g.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-            layer.add(g, forKey: "turnIn")
+            for a in [t, o] as [CAAnimation] {
+                a.beginTime = begin; a.duration = Self.inTime
+                a.fillMode = .both; a.isRemovedOnCompletion = false
+                a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            }
+            pic.layer.add(t, forKey: "inTurn"); pic.layer.add(o, forKey: "inFade")
+            // The live page hidden under its picture until the picture lands, then shown in its place.
+            v.layer.opacity = 0
+            let land = (begin - CACurrentMediaTime()) + Self.inTime
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) {
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                v.layer.opacity = 1
+                CATransaction.commit()
+                inBox.removeFromSuperview()
+            }
         }
         CATransaction.commit()
         CATransaction.flush()
