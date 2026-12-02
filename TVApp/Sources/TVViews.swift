@@ -1606,10 +1606,15 @@ struct RemoteTab: View {
             // over them rise with the keyboard (its height is `kb`, set on the keyboard's own move).
             let grid = RemoteGrid.fit(width: geo.size.width, height: geo.size.height, transport: false)
             VStack(spacing: 14) {
-                padRow(grid).frame(maxHeight: .infinity).opacity(lay ? 0 : 1).allowsHitTesting(!lay)
+                // Typing, the pad stays (it moves between the TV's boxes), scaled down from its top to fit above the type
+                // bar and the keys, which rise with the keyboard: no empty room over them (gate on 84f44cc).
+                let room = geo.size.height - 14 - grid.key - max(0, kb - 4) - 62 - 10
+                let d = min(grid.pad, grid.width)
+                padRow(grid).frame(maxHeight: .infinity, alignment: .top)
+                    .scaleEffect(lay ? max(0.3, min(1, room / max(1, d))) : 1, anchor: .top)
                 keys(grid, transport: false)
                     .overlay(alignment: .top) {
-                        if typing || lay { TypeBar(open: $typing).frame(width: grid.width).offset(y: -62).opacity(lay ? 1 : 0) }
+                        if typing || lay { TypeBar(open: $typing, refocus: typeBarFocus).frame(width: grid.width).offset(y: -62).opacity(lay ? 1 : 0) }
                     }
                     .offset(y: -max(0, kb - 4))
             }
@@ -1858,8 +1863,10 @@ struct RemoteTab: View {
                         .position(x: f.keys[i].midX, y: f.keys[i].midY)
                 }
                 if typing || lay {
-                    TypeBar(open: $typing).frame(width: t.field.width).position(x: t.field.midX, y: t.field.midY)
-                        .opacity(lay ? 1 : 0)
+                    // Gone with the key's press, never left half-faded where it was once the keyboard has gone (gate on
+                    // 84f44cc, sideways).
+                    TypeBar(open: $typing, refocus: typeBarFocus).frame(width: t.field.width).position(x: t.field.midX, y: t.field.midY)
+                        .opacity(lay && typing ? 1 : 0).animation(.easeOut(duration: 0.15), value: typing)
                 }
             }
             .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
@@ -1868,6 +1875,18 @@ struct RemoteTab: View {
         }
         .frame(width: W, height: H)
     }
+    // The keyboard went: typing ends, unless the phone was folded, unfolded or turned (the window's width changes within
+    // half a second), when it carries on in the new posture, the type bar taking the keyboard again (a posture change
+    // keeps what's on screen, gate rule 26).
+    func endTypingUnlessFolding() {
+        let w0 = windowWidth
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if abs(windowWidth - w0) < 1 { if typing { typing = false } }
+            else { TypingLog.note("posture changed while typing: typing kept"); typeBarFocus += 1 }
+        }
+    }
+    @State private var typeBarFocus = 0
     #if os(iOS)
     // The keyboard's own move: its duration, on the curve UIKit gives it (close to this cubic).
     static func keyboardMove(_ n: Notification) -> Animation {
@@ -1916,8 +1935,16 @@ struct RemoteTab: View {
         // The Remote's foot, read inside the part that ignores the keyboard: read on the outside, the frame still ended at
         // the keyboard's top (CI 89c96cd), so the keyboard's height came out 0 and the field sat under it. Read here it
         // follows a fold or an unfold with the keyboard up as well.
-        .background { Color.clear.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { rootBottom = $0 } }
+        .background {
+            Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { r in
+                rootBottom = r.maxY
+                TypingLog.note("remote at \(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))x\(Int(r.height))")
+            }
+        }
         .ignoresSafeArea(.keyboard)
+        // Pinned to the top of what holds it: for a frame as the keyboard comes, that room is shorter than the Remote, and
+        // centred in it the whole Remote sat about 61 pt lower (gate on 84f44cc, folded and sideways).
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // Always a line under the title, blank when there's nothing to say, so "Remote" never moves as a show starts or
         // ends (r33: 7 pt up and down with the subtitle).
         .navigationSubtitle(state.isEmpty ? "\u{00A0}" : state)
@@ -1933,8 +1960,8 @@ struct RemoteTab: View {
                 // animation snapped the field, keys and picture for 150–200 ms while it was still up, gate on 0171f3b).
                 if r.minY >= rootBottom - 1 {
                     guard lay || keyboardTop.isFinite else { return }
-                    if typing { typing = false }
                     withAnimation(Self.keyboardMove(n)) { keyboardTop = .infinity; lay = false }
+                    endTypingUnlessFolding()
                 } else if typing || lay {
                     withAnimation(Self.keyboardMove(n)) { keyboardTop = r.minY; lay = true }
                 } else { keyboardTop = r.minY }
@@ -1943,8 +1970,8 @@ struct RemoteTab: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { n in
             // And back in one move with the keyboard's going; the typing layout holds until then.
             guard lay else { keyboardTop = .infinity; return }
-            if typing { typing = false }
             withAnimation(Self.keyboardMove(n)) { keyboardTop = .infinity; lay = false }
+            endTypingUnlessFolding()
         }
         #endif
         .onChange(of: panes, initial: true) { _, p in
@@ -1958,8 +1985,10 @@ struct RemoteTab: View {
         }
         .onChange(of: typing) { _, t in
             TypingLog.note("typing \(t ? "on" : "off")")
-            // In with the keyboard (its notice above); if none comes (a hardware keyboard), after 0.6 s.
-            if t { Task { try? await Task.sleep(nanoseconds: 600_000_000); if typing && !lay { withAnimation(.easeOut(duration: 0.3)) { lay = true } } }; return }
+            // In with the keyboard (its notice above). Only if none comes at all (a hardware keyboard) does the field come up
+            // on its own, after 4 s: at 0.6 s it beat a launch's first keyboard (1.7–2.7 s in the simulator) and the field
+            // and keys sat at the foot, then jumped (gate on 84f44cc).
+            if t { Task { try? await Task.sleep(nanoseconds: 4_000_000_000); if typing && !lay && !keyboardTop.isFinite { withAnimation(.easeOut(duration: 0.3)) { lay = true } } }; return }
             // Back with the keyboard's going (its notice above), or straight away if it never came; never later than 0.8 s.
             if keyboardTop == .infinity { withAnimation(.easeOut(duration: 0.25)) { lay = false } }
             else { Task { try? await Task.sleep(nanoseconds: 800_000_000); if !typing && lay { withAnimation(.easeOut(duration: 0.25)) { keyboardTop = .infinity; lay = false } } } }
@@ -2159,6 +2188,8 @@ private struct KeysArrive: ViewModifier {
 struct TypeBar: View {
     @Environment(TVModel.self) var model
     @Binding var open: Bool
+    // Bumped to take the keyboard again (typing carried across a fold).
+    var refocus = 0
     @State private var text = ""
     // What the TV's box has been sent so far.
     @State private var sent = ""
@@ -2208,6 +2239,7 @@ struct TypeBar: View {
         .onAppear { focused = true }
         // Closed while it's still on screen (the Remote keeps it until the keyboard has gone): the keyboard goes now.
         .onChange(of: open) { _, o in if !o { focused = false } }
+        .onChange(of: refocus) { _, _ in if open { focused = true } }
         .onDisappear { sync() }
         // The build's long-text check ("-typeText …"): words in the bar as if typed, without sending them anywhere.
         .task { if let t = UserDefaults.standard.string(forKey: "typeText") { text = t; sent = TypeBar.clean(t) } }
