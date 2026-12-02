@@ -1618,13 +1618,16 @@ struct RemoteTab: View {
                 // Typing, the pad fades where it is (scaled to fit it was a 45 pt miniature, too small to press, gate on
                 // c6da256); the type bar and keys rise with the keyboard.
                 padRow(grid).frame(maxHeight: .infinity)
-                    .opacity(lay ? 0 : 1).allowsHitTesting(!lay)
-                    .animation(.easeOut(duration: 0.12 * Self.slow), value: lay)
+                    .opacity(typing || lay ? 0 : 1).allowsHitTesting(!typing && !lay)
+                    .animation(.easeOut(duration: 0.12 * Self.slow), value: typing || lay)
+                // Typing, the type bar's top is level with the picture's (the pane's top) and the keys under it: from the
+                // foot they left the pane's top half empty (gate on 04a1938).
+                let up = geo.size.height - grid.key - 62
                 keys(grid, transport: false)
                     .overlay(alignment: .top) {
-                        if typing || lay { TypeBar(open: $typing, refocus: typeBarFocus).frame(width: grid.width).offset(y: -62).opacity(lay ? 1 : 0).animation(.easeOut(duration: 0.1 * Self.slow), value: lay) }
+                        if typing || lay { TypeBar(open: $typing, refocus: typeBarFocus).frame(width: grid.width).offset(y: -62).opacity(typing || lay ? 1 : 0).animation(.easeOut(duration: 0.1 * Self.slow), value: typing || lay) }
                     }
-                    .offset(y: -max(0, kb - 4))
+                    .offset(y: lay ? -up : 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -1634,7 +1637,9 @@ struct RemoteTab: View {
     // Open upright: one column, picture above the fold and the keys under it, in every state, typing included.
     // Read as typing begins and kept while it lasts: the app's pane reading flipped to two panes as the keyboard took the
     // height, and the page went side by side (CI 1180364 and 5767dcc, type-portrait).
-    var stackedUpright: Bool { size == .regular && !(lay ? calmPanes : panes) }
+    // The posture as PaneReader reads it (a keyboard can't change that any more): the latch kept from before typing had
+    // kept the one-column upright board on an open-flat window after a fold (gate on 04a1938: a 60 pt picture).
+    var stackedUpright: Bool { size == .regular && !panes }
     // The pane reading as last seen with no keyboard up. The keyboard only ever turns one column into two (it takes
     // height), never two into one, so a change to one column is always taken and a change to two only while not typing
     // (CI d0327e7: going by the keyboard's own notice let the flip through, the notice coming after it).
@@ -1865,27 +1870,43 @@ struct RemoteTab: View {
                         .position(x: rest.apps.midX, y: rest.apps.midY)
                 }
             }
-            .opacity(lay || epPanel.open ? 0 : 1).allowsHitTesting(!lay && !epPanel.open)
+            .opacity(typing || lay || epPanel.open ? 0 : 1).allowsHitTesting(!typing && !lay && !epPanel.open)
             // They fade quickly where they are, gone before anything moves past them (the bright pause key had been seen
             // alone over the picture, the rest of its row already faded, gate on c6da256).
-            .animation(.easeOut(duration: 0.12 * Self.slow), value: lay)
+            .animation(.easeOut(duration: 0.12 * Self.slow), value: typing || lay)
             Group {
+                // The four keys fade where they are, at rest by the pad and in the row under the type bar, never flying
+                // across the page (gate on 04a1938: on the way out they flew through the pad and onto the transport). The
+                // row's keys ride the keyboard with the type bar.
                 ForEach(0..<4, id: \.self) { i in
-                    boardKey(i, f.keys[i].width).frame(width: f.keys[i].width, height: f.keys[i].height)
-                        .position(x: f.keys[i].midX, y: f.keys[i].midY)
+                    boardKey(i, rest.keys[i].width).frame(width: rest.keys[i].width, height: rest.keys[i].height)
+                        .position(x: rest.keys[i].midX, y: rest.keys[i].midY)
+                        .opacity(lay ? 0 : 1).allowsHitTesting(!lay)
+                        .animation(.easeOut(duration: 0.12 * Self.slow), value: lay)
+                    boardKey(i, t.keys[i].width).frame(width: t.keys[i].width, height: t.keys[i].height)
+                        .position(x: t.keys[i].midX, y: t.keys[i].midY)
+                        .opacity(lay ? 1 : 0).allowsHitTesting(lay)
+                        .animation(.easeOut(duration: 0.12 * Self.slow), value: lay)
                 }
                 if typing || lay {
                     // It rides the keyboard up and down (its place is worked out from the keyboard's top, set on the
                     // keyboard's own move) and fades in 0.1 s at either end, so it is never seen standing over the pad (gate
                     // on c5b8a1a: a ghost of the field over the D-pad).
+                    // Shown at the press, at the foot where the pad's pieces have just faded, so the finger is answered at once;
+                    // then up with the keyboard when it comes.
                     TypeBar(open: $typing, refocus: typeBarFocus).frame(width: t.field.width).position(x: t.field.midX, y: t.field.midY)
-                        .opacity(lay ? 1 : 0).animation(.easeOut(duration: 0.1 * Self.slow), value: lay)
+                        .opacity(typing || lay ? 1 : 0).animation(.easeOut(duration: 0.1 * Self.slow), value: typing || lay)
                 }
             }
             .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
             .opacity(epPanel.open ? 0 : 1).allowsHitTesting(!epPanel.open)
             .modifier(KeysArrive(gate: keysGate))
         }
+        #if os(iOS)
+        // The build's check of what is drawn while typing comes and goes: where this spot really is on screen, every frame,
+        // and any view above it in mid-move (TypingLog only).
+        .overlay(alignment: .topLeading) { if TypingLog.on { MotionProbe(token: (typing ? 1 : 0) + (lay ? 2 : 0)).frame(width: 1, height: 1) } }
+        #endif
         .frame(width: W, height: H, alignment: .top)
         .onChange(of: g.size, initial: true) { _, s in
             if abs(s.width - tallW) >= 1 { tallW = s.width; tallH = s.height } else { tallH = max(tallH, s.height) }
@@ -1989,7 +2010,7 @@ struct RemoteTab: View {
                 // The warming keyboard (KeyboardWarm) is nobody's typing.
                 if KeyboardWarm.warming && !typing { return }
                 Self.slowWindows()
-                TypingLog.note("keyboard \(Int(r.minY))+\(Int(r.height)) root \(Int(rootBottom)) after \(Int(Date().timeIntervalSince(pressedAt) * 1000)) ms")
+                TypingLog.note("keyboard \(Int(r.minY))+\(Int(r.height)) root \(Int(rootBottom)) after \(pressedAt == .distantPast ? -1 : Int(Date().timeIntervalSince(pressedAt) * 1000)) ms")
                 // Typing's layout comes in with the keyboard, in one move on its own curve and time: where the keyboard's top
                 // is (so its height over the Remote) and the switch, together, so the field and keys rise with it.
                 // Going off the screen is the keyboard going: back in the same one move (setting its top here without the
@@ -2011,6 +2032,9 @@ struct RemoteTab: View {
             keyboardWent("keyboard hidden")
         }
         #endif
+        // A posture change starts the size memories afresh (the tallest at a width, the lowest foot).
+        .onChange(of: panes) { _, _ in tallW = 0; footW = 0; rootBottom = .infinity }
+        .onChange(of: vSize) { _, _ in tallW = 0; footW = 0; rootBottom = .infinity }
         .onChange(of: panes, initial: true) { _, p in
             // A real change of posture (the window's width changes; a keyboard only takes height) is always taken
             // (Remote gate 4: unfolded with the keyboard up, the page stayed one narrow column across the hinge).
@@ -3870,3 +3894,38 @@ struct RemoteAppsKey: View {
         #endif
     }
 }
+
+#if os(iOS)
+// The build's motion check (TypingLog only): for 1.6 s after typing comes or goes, every display frame, where this spot is
+// drawn on screen and which views above it are in mid-move (their drawn place apart from their laid-out one).
+struct MotionProbe: UIViewRepresentable {
+    let token: Int
+    func makeUIView(context: Context) -> ProbeView { ProbeView() }
+    func updateUIView(_ v: ProbeView, context: Context) { if v.token != token { v.token = token; v.watch() } }
+    final class ProbeView: UIView {
+        var token = -1
+        private var link: CADisplayLink?
+        private var until = Date.distantPast
+        private var start = Date()
+        func watch() {
+            until = Date().addingTimeInterval(1.6); start = Date()
+            if link == nil { let l = CADisplayLink(target: self, selector: #selector(tick)); l.add(to: .main, forMode: .common); link = l }
+        }
+        @objc private func tick() {
+            if Date() > until { link?.invalidate(); link = nil; return }
+            var moving: [String] = []
+            var drawnY: CGFloat = 0
+            var v: UIView? = self
+            while let cur = v {
+                let m = cur.layer, p = m.presentation() ?? m
+                drawnY += p.frame.minY - p.bounds.minY
+                let dy = p.position.y - m.position.y, db = p.bounds.minY - m.bounds.minY
+                if abs(dy) > 0.5 || abs(db) > 0.5 { moving.append("\(type(of: cur))\(abs(dy) > 0.5 ? " dy=\(Int(dy))" : "")\(abs(db) > 0.5 ? " db=\(Int(db))" : "")") }
+                v = cur.superview
+            }
+            let laidY = convert(CGPoint.zero, to: nil).y
+            TypingLog.note("tick \(Int(Date().timeIntervalSince(start) * 1000)) laid=\(Int(laidY)) drawn=\(Int(drawnY)) \(moving.joined(separator: ","))")
+        }
+    }
+}
+#endif
