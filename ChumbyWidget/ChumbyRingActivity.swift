@@ -111,7 +111,9 @@ struct RingLockCard: View {
                     ViewThatFits(in: .horizontal) {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(state.title).font(RingCardLook.face(22)).foregroundStyle(.white).lineLimit(1).fixedSize()
-                            under
+                            // judged by the name alone: the line under it finds its own fullest form in the room there
+                            // (CI a40b22a: measured with it, a snoozed card lost its sound beside the countdown)
+                            under.frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
                         }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(state.title).font(RingCardLook.face(22)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
