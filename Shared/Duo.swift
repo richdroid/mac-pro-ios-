@@ -15,25 +15,24 @@ struct PaneReader<C: View>: View {
     @Environment(\.horizontalSizeClass) private var size
     @State private var landscape = true
     @State private var lastWidth: CGFloat = 0
-    @State private var keyboardUp = false
+    @State private var tallest: CGFloat = 0
     @ViewBuilder let content: () -> C
     var body: some View {
         content()
             .environment(\.paneLayout, size == .regular && landscape)
             // Measured behind the keyboard's reach, or typing in portrait would look like turning sideways. The window
             // itself still loses the keyboard's height open upright (669 wide, 601 tall with it up: read as landscape, so
-            // the TV Remote went to two panes mid-typing and the page's name moved, gate on 96180c3). A keyboard only takes
-            // height, so while one is up only a change of width is a change of posture.
+            // the TV Remote went to two panes mid-typing, gate on 96180c3). A keyboard only ever takes height, so the
+            // posture is the width against the tallest the window has been at that width; a new width (a fold, a turn)
+            // starts afresh. Waiting on the keyboard's notices instead left it stuck in two panes after typing (gate on
+            // 772bdd7: the notice came after the window had already shrunk).
             .background {
                 Color.clear.ignoresSafeArea().onGeometryChange(for: CGSize.self) { $0.size } action: { s in
-                    if !keyboardUp || abs(s.width - lastWidth) > 1 { landscape = s.width > s.height }
+                    if abs(s.width - lastWidth) > 1 { tallest = s.height } else { tallest = max(tallest, s.height) }
                     lastWidth = s.width
+                    landscape = s.width > tallest
                 }
             }
-            #if canImport(UIKit)
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in keyboardUp = false }
-            #endif
     }
 }
 

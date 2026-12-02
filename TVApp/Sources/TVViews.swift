@@ -482,8 +482,9 @@ struct Page<C: View>: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     // Searching folded with the keyboard up, the name steps aside so the results have the room (one result
                     // showed under "Search" and the field: the 2026-11-29 audit of TV 328). It comes back with the keyboard.
-                    // The same for the Remote typing folded, upright or sideways, so the picture keeps its size over the field.
-                    if !alwaysInline && !(tab == 6 && hSize == .compact && model.typingIn != nil) && !(tab == 0 && (vSize == .compact || hSize == .compact) && model.remoteTyping) {
+                    // Not the Remote's: its name stays put while typing, so nothing above the picture moves (gate on 772bdd7:
+                    // the name coming back drew over the picture as a ghost, a cut rather than a move).
+                    if !alwaysInline && !(tab == 6 && hSize == .compact && model.typingIn != nil) {
                         MovingTitle(title: title, scrolled: scrolled, accessory: accessory)
                             .transition(.opacity)
                     }
@@ -1693,28 +1694,22 @@ struct RemoteTab: View {
         } else {
             let x0: CGFloat = 20, right: CGFloat = crease == nil ? 14 : 20
             let w = min(W - x0 - right, 640), cx = x0 + (W - x0 - right - w) / 2
-            f.grid = RemoteGrid.keys(w, maxKey: 64); f.grid.play = min(f.grid.play, 76)
+            f.grid = RemoteGrid.keys(w, maxKey: 64); f.grid.play = min(f.grid.play, crease == nil ? 76 : 66)
             let tp = f.grid.play
             let ap = AppTiles.plan(width: w, apps: n, maxRows: 1, least: AppTiles.narrowest)
             var y0: CGFloat
             if let c = crease {
-                // Open upright the transport is under the picture, above the fold, so the pad has the pane under the fold
-                // with only the apps (the 11-14 trade, his "the buttons r so small" over the picture's size: CI 528c3f6
-                // had the pad at about 200 pt between the fold, the transport and the apps).
-                let picH = max(0, min(w * 9 / 16, c.minY - 10 - top - g - tp)), picW = picH * 16 / 9
+                // Open upright the picture is as wide as the pane above the fold lets it be (Richard, 2026-11-29: one
+                // full-width picture; the fold, not the transport, is now its only limit), and the pad, the transport and
+                // the apps share the pane under the fold.
+                let picH = max(0, min(w * 9 / 16, c.minY - 10 - top)), picW = picH * 16 / 9
                 f.pic = CGRect(x: cx + (w - picW) / 2, y: top, width: picW, height: picH)
-                f.transport = CGRect(x: cx + (w - f.grid.width) / 2, y: f.pic.maxY + g, width: f.grid.width, height: tp)
                 y0 = c.maxY + 10
-                let avail = H - foot - y0
-                let P = max(110, min(w - 2 * (k + 12), avail - g - ap.height))
-                let extra = max(0, avail - (P + g + ap.height)) / 2
-                f.pad = CGRect(x: cx + (w - P) / 2, y: y0 + extra, width: P, height: P)
-                f.apps = CGRect(x: cx, y: f.pad.maxY + g + extra, width: w, height: ap.height); f.appsWidth = w
             } else {
                 f.pic = CGRect(x: cx, y: top, width: w, height: w * 9 / 16)
                 y0 = f.pic.maxY + g
             }
-            if crease == nil {
+            do {
                 let avail = H - foot - y0
                 let P = max(110, min(w - 2 * (k + 12), avail - g - tp - g - ap.height))
                 // What's over is shared out evenly: above the pad, under it, and under the transport.
@@ -1778,7 +1773,7 @@ struct RemoteTab: View {
             let step = (block.width - k) / 3
             f.keys = BoardFrames.inRow((0..<4).map { CGRect(x: block.minX + CGFloat($0) * step, y: block.maxY - k, width: k, height: k) })
         }
-        TypingLog.note("typing \(Int(W))x\(Int(H)) crease=\(crease.map { "\(Int($0.minY))-\(Int($0.maxY))" } ?? "-") row=\(row) k=\(Int(k)) field=\(Int(f.field.minY))+\(Int(f.field.width)) pic=\(Int(pw))x\(Int(ph))")
+        TypingLog.note("typing \(Int(W))x\(Int(H)) kb=\(Int(kb)) crease=\(crease.map { "\(Int($0.minY))-\(Int($0.maxY))" } ?? "-") row=\(row) k=\(Int(k)) field=\(Int(f.field.minY))+\(Int(f.field.width)) pic=\(Int(pw))x\(Int(ph))")
         return f
     }
     // One of the four keys by the pad: Back, Home, the keyboard key (lit while typing), Menu.
@@ -1826,12 +1821,16 @@ struct RemoteTab: View {
         // The board ignores the keyboard: its size is the screen's, and the keyboard's height (`kb`) is the one input that
         // moves, on the keyboard's own curve. Typing, the page's name steps aside and the board grows upward by `dy`; the
         // pieces that only fade keep exactly their places on screen.
+        // The resting layout is frozen from the moment typing begins (the key, before any keyboard) until the keyboard has
+        // gone: worked out from the size last seen at rest, never from a size a keyboard on its way has touched (gate on
+        // 772bdd7: for a frame or two the tiles jumped to the top and onto the picture before the move).
         let W = g.size.width, H = g.size.height
-        let restH = lay && restSize.height > 0 ? restSize.height : H
-        let dy = H - restH
-        let rest = restFrames(W, restH, crease: crease.map { $0.offsetBy(dx: 0, dy: -dy) }, beside: beside).shifted(dy)
-        let t = typingFrames(W, max(0, H - kb), crease: crease, beside: beside, rest: rest)
+        let frozen = (typing || lay || keyboardTop.isFinite) && restSize.height > 0 && abs(restSize.width - W) < 1
+        let restH = frozen ? restSize.height : H
+        let rest = restFrames(W, restH, crease: crease, beside: beside)
+        let t = typingFrames(W, max(0, min(H, restH) - kb), crease: crease, beside: beside, rest: rest)
         let f = lay ? t : rest
+        if !lay { TypingLog.note("rest \(Int(W))x\(Int(restH)) pad=\(Int(rest.pad.width)) pic=\(Int(rest.pic.width))x\(Int(rest.pic.height)) key=\(Int(rest.keys[0].width))") }
         return ZStack(alignment: .topLeading) {
             picture(closable: !lay)
                 .overlay { pictureWords(bar: true).opacity(lay ? 0 : 1) }
@@ -1862,7 +1861,7 @@ struct RemoteTab: View {
             .modifier(KeysArrive(gate: keysGate))
         }
         .frame(width: W, height: H)
-        .onChange(of: g.size, initial: true) { _, s in if !lay { restSize = s } }
+        .onChange(of: g.size, initial: true) { _, s in if !typing && !lay && !keyboardTop.isFinite { restSize = s } }
     }
     #if os(iOS)
     // The keyboard's own move: its duration, on the curve UIKit gives it (close to this cubic).
@@ -1873,7 +1872,7 @@ struct RemoteTab: View {
     #endif
     // How far the keyboard reaches over the Remote (its height over the page's foot), 0 while it's down; and where the
     // Remote's foot is on screen, which the keyboard never moves (the page ignores it).
-    @State private var kb: CGFloat = 0
+    var kb: CGFloat { keyboardTop.isFinite && rootBottom.isFinite ? max(0, rootBottom - keyboardTop) : 0 }
     @State private var rootBottom: CGFloat = .infinity
     // Where the keyboard's top is on screen (infinity while it's down).
     @State private var keyboardTop: CGFloat = .infinity
@@ -1922,19 +1921,17 @@ struct RemoteTab: View {
             // Its top as it ends up, whatever screen it's on (the Duo's main screen isn't UIScreen.main's; checked against that, a
             // keyboard up read as down, CI f735bda). Put away, it's said by its own notice below.
             if let r = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, r.height > 0 {
-                keyboardTop = r.minY; TypingLog.note("keyboard \(Int(r.minY))+\(Int(r.height)) root \(Int(rootBottom))")
-                // Typing's layout comes in with the keyboard, in one move on its own curve and time: the keyboard's height
-                // over the Remote, the switch, and the page's name stepping aside, so the field and keys rise with it.
-                guard typing, rootBottom.isFinite, r.minY < rootBottom else { return }
-                withAnimation(Self.keyboardMove(n)) { kb = rootBottom - r.minY; lay = true; model.remoteTyping = true }
+                TypingLog.note("keyboard \(Int(r.minY))+\(Int(r.height)) root \(Int(rootBottom))")
+                // Typing's layout comes in with the keyboard, in one move on its own curve and time: where the keyboard's top
+                // is (so its height over the Remote) and the switch, together, so the field and keys rise with it.
+                if typing { withAnimation(Self.keyboardMove(n)) { keyboardTop = r.minY; lay = true } } else { keyboardTop = r.minY }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { n in
-            keyboardTop = .infinity
-            // And back in one move with the keyboard's going, the name with it; the typing layout holds until then.
-            guard lay || kb > 0 else { return }
+            // And back in one move with the keyboard's going; the typing layout holds until then.
+            guard lay else { keyboardTop = .infinity; return }
             if typing { typing = false }
-            withAnimation(Self.keyboardMove(n)) { kb = 0; lay = false; model.remoteTyping = false }
+            withAnimation(Self.keyboardMove(n)) { keyboardTop = .infinity; lay = false }
         }
         #endif
         .onChange(of: panes, initial: true) { _, p in
@@ -1949,10 +1946,10 @@ struct RemoteTab: View {
         .onChange(of: typing) { _, t in
             TypingLog.note("typing \(t ? "on" : "off")")
             // In with the keyboard (its notice above); if none comes (a hardware keyboard), after 0.6 s.
-            if t { Task { try? await Task.sleep(nanoseconds: 600_000_000); if typing && !lay { withAnimation(.easeOut(duration: 0.3)) { lay = true; model.remoteTyping = true } } }; return }
+            if t { Task { try? await Task.sleep(nanoseconds: 600_000_000); if typing && !lay { withAnimation(.easeOut(duration: 0.3)) { lay = true } } }; return }
             // Back with the keyboard's going (its notice above), or straight away if it never came; never later than 0.8 s.
-            if keyboardTop == .infinity { withAnimation(.easeOut(duration: 0.25)) { kb = 0; lay = false; model.remoteTyping = false } }
-            else { Task { try? await Task.sleep(nanoseconds: 800_000_000); if !typing && lay { withAnimation(.easeOut(duration: 0.25)) { kb = 0; lay = false; model.remoteTyping = false } } } }
+            if keyboardTop == .infinity { withAnimation(.easeOut(duration: 0.25)) { lay = false } }
+            else { Task { try? await Task.sleep(nanoseconds: 800_000_000); if !typing && lay { withAnimation(.easeOut(duration: 0.25)) { keyboardTop = .infinity; lay = false } } } }
         }
         // The build's typing film ("-typeCycle YES"): the keyboard comes and goes every 5 s, as the keyboard key would
         // have it, so typing in and out is filmed in every posture without a tap (Remote gate 3).
@@ -1967,7 +1964,7 @@ struct RemoteTab: View {
         // he left it, for the next visit.
         .onAppear { model.remoteBuilt = true }
         // Folded sideways the room over the keyboard is short: the page's name steps aside while typing (Page).
-        .onChange(of: lay, initial: true) { _, l in TypingLog.note("lay \(l) kb \(Int(kb))"); if model.remoteTyping != l { model.remoteTyping = l } }
+        .onChange(of: lay, initial: true) { _, l in TypingLog.note("lay \(l) kb \(Int(kb))") }
         .onScreen { on in
             if on { model.warmMirror() }
             // Leaving the tab leaves the typing too, so coming back never finds the keyboard already up.
