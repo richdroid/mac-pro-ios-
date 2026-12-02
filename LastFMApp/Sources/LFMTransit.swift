@@ -134,6 +134,39 @@ struct W8Press: ButtonStyle {
     }
 }
 
+// MARK: - Quiet while a page turns
+
+// Off from a tap until the page has turned in (run 101 gate: the upright push hung 1.65 s after the page was ready, the
+// turn-in froze half-way and snapped, the folded turn-out stopped at 15°: all of it the new page's later work on the main
+// thread while it turned: its lists below the fold, Last.fm's figures, the pivot's other pages). While it's off a page
+// draws only what its turn shows; the rest waits for it (AfterTurn, afterPush, the Pager's builds, Later).
+@MainActor @Observable final class TurnState {
+    static let shared = TurnState()
+    private(set) var quiet = true
+    @ObservationIgnored private var serial = 0
+    func busy() { serial += 1; if quiet { quiet = false } }
+    // Quiet again once this long has passed (the turn's own remaining time), unless another turn began meanwhile.
+    func quiet(after s: Double) {
+        let id = serial
+        DispatchQueue.main.asyncAfter(deadline: .now() + s) { [weak self] in
+            MainActor.assumeIsolated { if let self, self.serial == id, !self.quiet { self.quiet = true } }
+        }
+    }
+    // Waits until no page is turning (polled: callers are a page's tasks, never a frame).
+    static func settled() async { while !(await MainActor.run { TurnState.shared.quiet }) { try? await Task.sleep(nanoseconds: 50_000_000) } }
+}
+// What a page doesn't need for its turn-in, drawn once the turn has landed (and kept from then on).
+struct AfterTurn<C: View>: View {
+    @ViewBuilder let content: () -> C
+    @State private var seen = false
+    var body: some View {
+        let on = seen || TurnState.shared.quiet
+        Group { if on { content().transition(.opacity) } }
+            .onChange(of: on, initial: true) { _, v in if v, !seen { seen = true } }
+            .animation(W8.decelerate(W8.fadeIn), value: on)
+    }
+}
+
 // MARK: - The turnstile between pages
 
 // WP7's turnstile as one motion of the render server's (audit items 9-11). The push was a cut to black, ~0.45 s of black and
@@ -193,6 +226,7 @@ struct W8Press: ButtonStyle {
         f.opaque = true
         let image = UIGraphicsImageRenderer(bounds: win.bounds, format: f).image { _ in _ = win.drawHierarchy(in: win.bounds, afterScreenUpdates: false) }
         busy = true
+        TurnState.shared.busy()
         label = what
         // The still hangs from its left edge inside a box that carries the perspective, so its turn is one number (the
         // angle about that edge) and never a whole 3D matrix interpolated: the 0→50° matrix collapsed to an edge-on sliver
@@ -281,6 +315,8 @@ struct W8Press: ButtonStyle {
             CATransaction.commit()
             CATransaction.flush()
             DispatchQueue.main.asyncAfter(deadline: .now() + W8.exitPage + 0.05) { still?.removeFromSuperview() }
+            // Quiet once the page has faded in and covered most of its slide (the decelerate curve's last half is slight).
+            TurnState.shared.quiet(after: W8.exitPage + 0.45)
             let ms = (now - started) * 1000
             HitchLog.shared.note(String(format: "turn %@ w8 moves at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
             MotionProbe.shared.note(String(format: "turn %@ w8 moves %.0f", label, ms))
@@ -332,6 +368,7 @@ struct W8Press: ButtonStyle {
         CATransaction.commit()
         CATransaction.flush()
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.outTime + 0.05) { still?.removeFromSuperview() }
+        TurnState.shared.quiet(after: 0.02 + Self.outTime + Self.dark + Self.inTime + 0.05)
         let ms = (now - started) * 1000
         HitchLog.shared.note(String(format: "turn %@ moves at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
         MotionProbe.shared.note(String(format: "turn %@ moves %.0f", label, ms))

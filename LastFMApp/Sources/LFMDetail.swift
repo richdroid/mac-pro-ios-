@@ -49,7 +49,7 @@ struct PageLayout<Head: View, Rest: View>: View {
                 FoldSplit {
                     Page(scrolled: $scrolled) { head(false).padding(.top, S.head - 8) }
                 } right: {
-                    Page(scrolled: $scrolled) { VStack(alignment: .leading, spacing: S.section) { rest() }.padding(.top, S.section) }
+                    Page(scrolled: $scrolled) { AfterTurn { VStack(alignment: .leading, spacing: S.section) { rest() }.padding(.top, S.section) } }
                 }
             } else {
                 // Open upright the small capitals start on Back's row, as a hub's (capsRow); else 8 pt higher than a plain
@@ -58,7 +58,7 @@ struct PageLayout<Head: View, Rest: View>: View {
                     // Lazy: what's below the first screen is laid out as he scrolls, not in the push's first frames.
                     // Less the 8 pt the scroll's stack puts after its top marker: the small capitals sat 8 pt lower than on every
                     // hub (caption top 70 px on hubs, 93 px here; audit item 16).
-                    LazyVStack(alignment: .leading, spacing: S.section) { head(wide); rest() }.padding(.top, (TopBar.across() != nil ? 0 : S.head - 8) - 8)
+                    LazyVStack(alignment: .leading, spacing: S.section) { head(wide); AfterTurn { rest() } }.padding(.top, (TopBar.across() != nil ? 0 : S.head - 8) - 8)
                 }
             }
         }
@@ -599,6 +599,8 @@ struct TrackPage: View {
 func afterPush(_ opened: Date, _ length: TimeInterval = 0.55) async {
     let left = length - Date().timeIntervalSince(opened)
     if left > 0 { try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000)) }
+    // And never while the page is still turning in (run 101 gate: Last.fm's figures landing mid-turn froze it).
+    await TurnState.settled()
 }
 
 // Words that grow in place: three lines, and "More" only when there's more than three lines of them.

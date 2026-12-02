@@ -313,7 +313,7 @@ struct Pager: View {
                     let missing = order.indices.filter { !ready.contains(order[$0].key) }.sorted { abs($0 - mid) < abs($1 - mid) }
                     for s in missing where !Task.isCancelled {
                         // Never round again once the hub has gone: a cancelled sleep throws at once.
-                        while (phase != .idle || motion.lander.active), !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
+                        while (phase != .idle || motion.lander.active || !TurnState.shared.quiet), !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
                         guard !Task.isCancelled, order.indices.contains(s) else { return }
                         ready.insert(order[s].key)
                         try? await Task.sleep(nanoseconds: 80_000_000)

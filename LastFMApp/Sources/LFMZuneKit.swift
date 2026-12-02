@@ -88,7 +88,7 @@ struct Later<C: View>: View {
     @State private var on = false
     var body: some View {
         Group { if on { content() } }
-            .task { if !on { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)); on = true } }
+            .task { if !on { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)); await TurnState.settled(); on = true } }
     }
 }
 
