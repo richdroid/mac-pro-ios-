@@ -287,6 +287,10 @@ struct RootView: View {
             }
             // Where iOS put its bars, for the gear: a bar item in the side strip, the lip's key open upright (Page, Lip).
             .readsSideStrip()
+            // On the Remote the keyboard is never the app's to make room for, from the root down: the page under the
+            // Remote kept taking its height (644 → 374 pt folded) and, mid-move, the Remote was drawn 50 to 80 pt off
+            // its place (gate on 624cef2). Every other tab keeps the system's room for its fields.
+            .ignoresSafeArea(model.tab == 0 ? .keyboard : [], edges: .bottom)
             .onChange(of: model.tab) { was, t in
                 #if os(iOS)
                 HitchLog.shared.note("tab \(was)→\(t)")
@@ -1618,7 +1622,7 @@ struct RemoteTab: View {
                     .animation(.easeOut(duration: 0.12 * Self.slow), value: lay)
                 keys(grid, transport: false)
                     .overlay(alignment: .top) {
-                        if typing || lay { TypeBar(open: $typing, refocus: typeBarFocus).frame(width: grid.width).offset(y: -62).opacity(lay ? 1 : 0) }
+                        if typing || lay { TypeBar(open: $typing, refocus: typeBarFocus, focusDelay: 0.38 * Self.slow).frame(width: grid.width).offset(y: -62).opacity(lay ? 1 : 0) }
                     }
                     .offset(y: -max(0, kb - 4))
             }
@@ -1872,7 +1876,7 @@ struct RemoteTab: View {
                 if typing || lay {
                     // Gone with the key's press, never left half-faded where it was once the keyboard has gone (gate on
                     // 84f44cc, sideways).
-                    TypeBar(open: $typing, refocus: typeBarFocus).frame(width: t.field.width).position(x: t.field.midX, y: t.field.midY)
+                    TypeBar(open: $typing, refocus: typeBarFocus, focusDelay: 0.38 * Self.slow).frame(width: t.field.width).position(x: t.field.midX, y: t.field.midY)
                         .opacity(lay && typing ? 1 : 0).animation(.easeOut(duration: 0.15 * Self.slow), value: typing)
                 }
             }
@@ -2248,6 +2252,8 @@ struct TypeBar: View {
     @Binding var open: Bool
     // Bumped to take the keyboard again (typing carried across a fold).
     var refocus = 0
+    // How long after appearing it takes the keyboard (the Remote's board: once its move is done).
+    var focusDelay: Double = 0
     @State private var text = ""
     // What the TV's box has been sent so far.
     @State private var sent = ""
@@ -2294,7 +2300,13 @@ struct TypeBar: View {
         .onDisappear { sync() }
         .frame(height: 50)
         .glassEffect(.regular, in: Capsule())
-        .onAppear { focused = true }
+        // The keyboard is asked for once the Remote has moved into its typing places (its 0.35 s): asked at once, the
+        // keyboard's loading held the main thread and the move was only drawn after the keyboard was up (gate on
+        // 624cef2: up to half a second of keyboard over the old layout). Elsewhere (no delay given) at once.
+        .task {
+            if focusDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(focusDelay * 1_000_000_000)) }
+            focused = true
+        }
         // Closed while it's still on screen (the Remote keeps it until the keyboard has gone): the keyboard goes now.
         .onChange(of: open) { _, o in if !o { focused = false } }
         .onChange(of: refocus) { _, _ in if open { focused = true } }

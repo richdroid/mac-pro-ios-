@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [a, b]
+        part: [a, b, c]
     runs-on: xcode-27
     timeout-minutes: 80
     steps:
@@ -104,9 +104,11 @@ jobs:
             $D "$DEVICE" rotate 1 || true; sleep 4
             $D "$DEVICE" pose open; sleep 5
             $D "$DEVICE" rotate 1; sleep 5
-            posture 3 upright
-            $D "$DEVICE" rotate 3 || true; sleep 5
-            posture 3 flat
+            if [ "$PART" = b ]; then
+              posture 3 upright
+            else
+              $D "$DEVICE" rotate 3 || true; sleep 5
+              posture 3 flat
             # Folding with the keyboard up and opening again, from open upright: the open display filmed throughout, the
             # cover display shot and filmed while folded (its film's errors kept, since the last one never came).
             $D "$DEVICE" rotate 1 || true; sleep 5
@@ -132,6 +134,7 @@ jobs:
             xcrun simctl io "$DEVICE" screenshot --display=3 dist/tv-typing-fold-reopen.png
             kill -INT $REC; wait $REC
             xcrun simctl spawn "$DEVICE" log show --last 60s --style compact --predicate 'category == "typing"' 2>/dev/null | grep -E "typing|keyboard|lay |posture|remote at" > dist/log-fold.txt
+            fi
             # The open display's films are written upside down: turned the right way up here (gate on 0171f3b).
             cat > /tmp/rot.swift <<'SW'
           import AVFoundation
