@@ -48,7 +48,7 @@ jobs:
           xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/GalleryChumby.app
           node ci/mock-chumby.js &
           sleep 2
-          for P in 4 5 6; do
+          for P in 4 7 5 6; do
             xcrun simctl launch "$DEVICE" local.macpro.GalleryChumby -page $P
             sleep 6
             xcrun simctl io "$DEVICE" screenshot --display=1 dist/gallery-Chumby-$P.png

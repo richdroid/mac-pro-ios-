@@ -31,8 +31,10 @@ extension View { func flattened() -> some View { self.colorMultiply(.black).colo
     var playing: ChumbyEntry { var s = ChumbyProvider.sample; s.playing = true; return s }
     var lost: ChumbyEntry { var s = ChumbyEntry(date: Date()); s.lastSeen = Date().addingTimeInterval(-25 * 60); return s }
     func ringCard(_ s: ChumbyRingAttributes.ContentState, stale: Bool = false) -> some View {
-        RingLockCard(state: s, stale: stale).frame(width: 370)
+        // At its true height (never squeezed by the page: gate, 12-02), with iOS's 160 pt drawn beside it.
+        RingLockCard(state: s, stale: stale).frame(width: 370).fixedSize(horizontal: false, vertical: true)
             .background(RingCardLook.sea.opacity(0.82), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(alignment: .topTrailing) { Rectangle().fill(Color.red.opacity(0.8)).frame(width: 3, height: 160).offset(x: 8) }
     }
     func island(_ s: ChumbyRingAttributes.ContentState) -> some View {
         VStack(spacing: 10) {
@@ -97,6 +99,9 @@ extension View { func flattened() -> some View { self.colorMultiply(.black).colo
                 ringCard(.init(name: "Work", sound: "Pandora: Today’s Hits", at: Date().timeIntervalSince1970 - 40, snoozed: false))
                 ringCard(.init(name: "Work", sound: "Pandora: Today’s Hits", at: Date().timeIntervalSince1970 - 120, snoozed: true, until: Date().timeIntervalSince1970 + 431))
                 ringCard(.init(name: "Work", sound: "Pandora: Today’s Hits", at: Date().timeIntervalSince1970 - 40, snoozed: false, problem: "Didn’t stop. Try again."))
+            case 7:
+                // The rest of page 4, so every card is whole on screen: a long name ringing and snoozed, no name, and stale.
+                ringCard(.init(name: "Morning shift at the shop", sound: "Pandora: Today’s Hits Radio", at: Date().timeIntervalSince1970 - 40, snoozed: false))
                 ringCard(.init(name: "Morning shift at the shop", sound: "Pandora: Today’s Hits Radio", at: Date().timeIntervalSince1970 - 120, snoozed: true, until: Date().timeIntervalSince1970 + 431))
                 ringCard(.init(name: "", sound: "Beep", at: Date().timeIntervalSince1970 - 40, snoozed: false))
                 ringCard(.init(name: "Work", sound: "Pandora: Today’s Hits", at: Date().timeIntervalSince1970 - 2400, snoozed: false), stale: true)

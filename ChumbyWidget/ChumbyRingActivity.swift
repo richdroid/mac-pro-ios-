@@ -106,18 +106,24 @@ struct RingLockCard: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(RingCardLook.headline(state, stale: stale)).font(RingCardLook.face(14))
                         .foregroundStyle(state.snoozed || stale ? RingCardLook.soft : ChumbyPalette.hex(0xffb38f))
-                    // The name whole: smaller before a second line, never an ellipsis.
-                    Text(state.title).font(RingCardLook.face(22)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
-                    RingDetail(forms: RingCardLook.details(state, stale: stale)).font(RingCardLook.face(14, bold: false)).foregroundStyle(RingCardLook.soft)
+                    // The name whole, never an ellipsis, inside the card's 160 pt (gate, 12-02): on one line with the line
+                    // under it; a name that needs two lines takes the room of the line under it.
+                    ViewThatFits(in: .horizontal) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(state.title).font(RingCardLook.face(22)).foregroundStyle(.white).lineLimit(1).fixedSize()
+                            under
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(state.title).font(RingCardLook.face(22)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
+                            // a press that didn't land is never dropped for room
+                            if state.problem != nil, !stale { under }
+                        }
+                    }
                 }
                 Spacer(minLength: 4)
                 if state.snoozed, !stale, let again = state.again {
                     RingCountdown(until: again).font(RingCardLook.face(22)).foregroundStyle(.white).frame(maxWidth: 76)
                 }
-            }
-            if let p = state.problem, !stale {
-                Label(p, systemImage: "exclamationmark.circle.fill").font(RingCardLook.face(14, bold: false))
-                    .foregroundStyle(ChumbyPalette.warn(true)).fixedSize(horizontal: false, vertical: true)
             }
             // A card nothing has reached in half an hour can't say what the Chumby is doing: no keys that may do nothing.
             if !stale { RingKeys(snoozed: state.snoozed, working: state.working != nil) }
@@ -127,6 +133,18 @@ struct RingLockCard: View {
         // Under everything, the whole card: a touch that misses the keys does nothing (ChumbyRingCardIntent), where iOS
         // would open the app and ask for Face ID.
         .background { RingCardCatch() }
+    }
+}
+extension RingLockCard {
+    // Under the name: a press that didn't land, in the warn colour, in place of the time and sound while it stands (so
+    // the card stays inside 160 pt: gate, 12-02); else the time and what it plays.
+    @ViewBuilder var under: some View {
+        if let p = state.problem, !stale {
+            Label(p, systemImage: "exclamationmark.circle.fill").font(RingCardLook.face(14, bold: false))
+                .foregroundStyle(ChumbyPalette.warn(true)).lineLimit(1).minimumScaleFactor(0.8)
+        } else {
+            RingDetail(forms: RingCardLook.details(state, stale: stale)).font(RingCardLook.face(14, bold: false)).foregroundStyle(RingCardLook.soft)
+        }
     }
 }
 struct RingCardCatch: View {
