@@ -59,6 +59,20 @@ enum DiskCache {
 
 enum LFMError: Error { case noKey, http(Int), api(Int, String), shape }
 
+// Which calls go first (study 2026-12-02, item 5: one queue in arrival order put his tap's call ten slots, 2.2 s, behind
+// the history read and the length fill). Interactive: the screen in front, a tap, a refresh: out within one slot.
+// Background: the history pages, lengths, discover's seeds, friends: only in slots the interactive lane leaves free, and
+// never within a second of a touch.
+enum Lane: Sendable { case interactive, background }
+// When a finger last came down (MotionProbe's watcher), for the background lane.
+final class TouchClock: @unchecked Sendable {
+    static let shared = TouchClock()
+    private let lock = NSLock()
+    private var last = Date.distantPast
+    func touched() { lock.lock(); last = Date(); lock.unlock() }
+    var lastTouch: Date { lock.lock(); defer { lock.unlock() }; return last }
+}
+
 // The Last.fm API, gently: one request at a time no closer than 0.22 s apart (its limit is about 5 a second), each reply
 // kept on disk for as long as it can't have changed.
 actor LastFM {
@@ -93,24 +107,40 @@ actor LastFM {
 
     // A fresh reply, unless the kept one is younger than `fresh` seconds. Calls already on their way are shared.
     // `keep: false` for replies that go straight into the history database (a thousand pages need no second copy).
-    func call(_ method: String, _ params: [String: String] = [:], fresh: TimeInterval = 0, keep: Bool = true) async throws -> J {
+    func call(_ method: String, _ params: [String: String] = [:], fresh: TimeInterval = 0, keep: Bool = true, lane: Lane = .interactive) async throws -> J {
         let ck = cacheKey(method, params)
         // (-mockDown YES: nothing kept either, so the build can shoot each screen's note for Last.fm gone.)
         if fresh > 0, !UserDefaults.standard.bool(forKey: "mockDown"), let (d, when) = DiskCache.read(ck), Date().timeIntervalSince(when) < fresh, let o = try? JSONSerialization.jsonObject(with: d) { return J(o) }
         if let t = inFlight[ck] { return try await t.value }
-        let t = Task { try await self.fetch(method, params, keep ? ck : nil) }
+        let t = Task { try await self.fetch(method, params, keep ? ck : nil, lane: lane) }
         inFlight[ck] = t
         defer { inFlight[ck] = nil }
         return try await t.value
     }
 
-    private func slot() -> Date {
-        let s = max(Date(), nextSlot)
-        nextSlot = s.addingTimeInterval(0.22)
-        return s
+    private var waitingInteractive = 0
+    // Waits for this call's slot in its lane: an interactive call takes the next 0.22 s slot at once; a background call
+    // waits while any interactive one waits, for the slot after the last one sent, and for a second after a touch.
+    private func wait(_ lane: Lane) async {
+        switch lane {
+        case .interactive:
+            waitingInteractive += 1
+            let s = max(Date(), nextSlot)
+            nextSlot = s.addingTimeInterval(0.22)
+            let w = s.timeIntervalSinceNow
+            if w > 0 { try? await Task.sleep(nanoseconds: UInt64(w * 1_000_000_000)) }
+            waitingInteractive -= 1
+        case .background:
+            while true {
+                let now = Date()
+                let free = max(nextSlot, TouchClock.shared.lastTouch.addingTimeInterval(1.0))
+                if waitingInteractive == 0, now >= free { nextSlot = now.addingTimeInterval(0.22); return }
+                try? await Task.sleep(nanoseconds: UInt64(max(0.05, free.timeIntervalSince(now)) * 1_000_000_000))
+            }
+        }
     }
 
-    private func fetch(_ method: String, _ params: [String: String], _ ck: String?, retry: Bool = true) async throws -> J {
+    private func fetch(_ method: String, _ params: [String: String], _ ck: String?, retry: Bool = true, lane: Lane = .interactive) async throws -> J {
         if mock {
             // About a real reply's wait, or a slow one (-mockSyncSlow YES) so the build can film the history arriving: slow
             // enough that the read lasts the whole film (at 90 ms the reading card was gone by the first frame, run 32).
@@ -125,9 +155,13 @@ actor LastFM {
         // What's on now and his newest plays go straight out: they waited in the one queue behind every other call (a
         // hub's burst of info and chart calls, the history read's pages), so new plays showed late ("updating is too
         // slow", Richard 11-27). One every 12 s beside a queue paced at 4.5 a second stays under Last.fm's 5.
-        let urgent = method == "user.getrecenttracks" && params["page"] == nil && params["from"] == nil
-        let wait = urgent ? 0 : slot().timeIntervalSinceNow
-        if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+        let urgent = method == "user.getrecenttracks" && params["page"] == nil && params["from"] == nil && params["user"] == nil
+        let asked = Date()
+        if !urgent { await wait(lane) }
+        if lane == .interactive, !urgent {
+            let ms = Date().timeIntervalSince(asked) * 1000
+            Task { @MainActor in Fresh.note("queue", ms, ["method": method]) }
+        }
         var c = URLComponents(string: "https://ws.audioscrobbler.com/2.0/")!
         var q = [URLQueryItem(name: "method", value: method), URLQueryItem(name: "api_key", value: key), URLQueryItem(name: "format", value: "json")]
         // His own numbers ride along: plays on a user.* call, his play count and love on an info call.
@@ -146,7 +180,7 @@ actor LastFM {
         let j = J(o)
         if let e = j["error"].int {
             // 29: too many requests. Once more after a breath.
-            if e == 29 && retry { try await Task.sleep(nanoseconds: 1_200_000_000); return try await fetch(method, params, ck, retry: false) }
+            if e == 29 && retry { try await Task.sleep(nanoseconds: 1_200_000_000); return try await fetch(method, params, ck, retry: false, lane: lane) }
             throw LFMError.api(e, j["message"].text)
         }
         guard code == 200, o != nil else { throw LFMError.http(code) }

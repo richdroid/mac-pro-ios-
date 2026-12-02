@@ -353,7 +353,7 @@ extension Entry {
             let batch = await db.albumsToFill(limit: 400)
             do {
                 for (artist, album) in batch {
-                    if let j = try? await LastFM.shared.call("album.getinfo", ["artist": artist, "album": album, "autocorrect": "0"], keep: false) {
+                    if let j = try? await LastFM.shared.call("album.getinfo", ["artist": artist, "album": album, "autocorrect": "0"], keep: false, lane: .background) {
                         let list = j["album"]["tracks"]["track"].array.compactMap { t -> (String, String, Int)? in
                             guard let s = t["duration"].int, s > 0 else { return nil }
                             return (artist, t["name"].text, s)

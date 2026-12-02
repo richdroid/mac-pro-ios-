@@ -353,3 +353,41 @@ struct W8Press: ButtonStyle {
     func pageReady() {}
     #endif
 }
+
+// MARK: - Freshness telemetry (study 2026-12-02, item 6)
+
+// How fresh what he sees is, beside the motion episodes in motion.jsonl (kind "fresh"): `launch` (process start → first
+// poll answered, ms), `resume` (back in front → first answer), `local` (the phone's own song on screen, ms of our work after
+// the system said it changed), `new` (a new scrobble on screen, ms after Last.fm's own time for it), `queue` (an interactive
+// call's wait for its slot), `poll` (the gap the adaptive poll chose, s). Budgets to hold builds to: cold launch to fresh
+// now playing ≤ 1.5 s, resume ≤ 1.0 s, local ≤ 100 ms, queue p95 ≤ 250 ms.
+@MainActor enum Fresh {
+    // Queue waits are many (every interactive call): pooled and sent as one line a minute (count, p50, p95, max), so the
+    // probe's file isn't written on the main thread for each call.
+    private static var waits: [Double] = []
+    private static var since = Date()
+    static func note(_ what: String, _ ms: Double, _ extra: [String: Any] = [:]) {
+        if what == "queue" {
+            waits.append(ms)
+            guard Date().timeIntervalSince(since) > 60 || waits.count >= 100 else { return }
+            let w = waits.sorted(); waits = []; since = Date()
+            func q(_ p: Double) -> Double { w[min(w.count - 1, Int(Double(w.count) * p))] }
+            emit("queue", q(0.5), ["n": w.count, "p95_ms": (q(0.95) * 10).rounded() / 10, "max_ms": (w.last! * 10).rounded() / 10])
+            return
+        }
+        emit(what, ms, extra)
+    }
+    private static func emit(_ what: String, _ ms: Double, _ extra: [String: Any]) {
+        #if canImport(UIKit)
+        guard MotionProbe.shared.on else { return }
+        var line: [String: Any] = [
+            "kind": "fresh", "what": what, "ms": (ms * 10).rounded() / 10,
+            "at": ISO8601DateFormatter().string(from: Date()),
+            "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?",
+            "posture": MotionProbe.posture(Win.bounds.size),
+        ]
+        for (k, v) in extra { line[k] = v }
+        MotionProbe.shared.add(line)
+        #endif
+    }
+}

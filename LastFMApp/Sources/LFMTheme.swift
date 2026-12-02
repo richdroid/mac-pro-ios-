@@ -520,7 +520,7 @@ enum Pose {
 // came, to Caches/launch-log.txt, so a slow first frame is found in numbers.
 enum LaunchLog {
     static let on = UserDefaults.standard.bool(forKey: "launchLog")
-    private static let start: Date = {
+    static let start: Date = {
         var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
         guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return Date() }

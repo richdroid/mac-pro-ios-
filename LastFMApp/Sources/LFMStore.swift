@@ -66,8 +66,51 @@ struct Profile: Sendable, Equatable {
     // note could stay away however long Last.fm was gone.
     var failingSince: Date?
     private(set) var trouble = false
-    // The song the hero shows: the one on now, else the last one played.
-    var hero: Scrobble? { nowPlaying ?? recent.first }
+    // The song the hero shows: the phone's own song the moment it starts (study 2026-12-02, item 1), else the one Last.fm
+    // says is on (unless he paused it here), else the last one played.
+    var hero: Scrobble? {
+        if let l = localNow { return l }
+        if let n = nowPlaying, pausedKey != Self.key(n.artist, n.title) { return n }
+        return recent.first
+    }
+    // The song playing on this phone, from the media player, on screen within one frame of the system saying it changed,
+    // before any round trip to Last.fm (which waited 4-12 s for the poll). Last.fm's own answer takes over once it agrees
+    // (its cover and figures), or after it has disagreed three polls running (scrobbling off, another device took over).
+    private(set) var localNow: Scrobble?
+    // When the phone's song should end (its start plus its length): one poll just after it.
+    @ObservationIgnored private(set) var localEnd: Date?
+    @ObservationIgnored private var localDisagree = 0
+    // A song paused here: Last.fm goes on calling it "now playing" for minutes; the screens show it paused at once.
+    @ObservationIgnored private var pausedKey: String?
+    // When something was last playing (here or by Last.fm), for the poll's pace.
+    @ObservationIgnored private var lastPlaying = Date()
+    @ObservationIgnored private var resumedAt: Date?
+    @ObservationIgnored private var launchNoted = false
+    nonisolated static func key(_ artist: String, _ title: String) -> String { (artist + "\u{1}" + title).lowercased() }
+
+    // Nothing in the player any more.
+    func clearLocal() { if localNow != nil { localNow = nil }; localEnd = nil; pausedKey = nil; showHero() }
+    func local(artist: String, title: String, album: String, playing: Bool, started: Date, duration: TimeInterval) {
+        let t0 = Date()
+        let k = Self.key(artist, title)
+        if playing {
+            // The library's own cover is a picture, not an address: the address Last.fm gave this album before, if any.
+            let img = latest.first { $0.artist.lowercased() == artist.lowercased() && $0.album.lowercased() == album.lowercased() && $0.image != nil }?.image
+                ?? (nowPlaying.flatMap { Self.key($0.artist, $0.title) == k ? $0.image : nil })
+            let s = Scrobble(id: "local|" + k, title: title, artist: artist, album: album, image: img, date: nil, nowPlaying: true, loved: false, url: nil)
+            if localNow != s { localNow = s }
+            localEnd = duration > 0 ? started.addingTimeInterval(duration) : nil
+            pausedKey = nil
+            lastPlaying = Date()
+        } else {
+            if localNow != nil { localNow = nil }
+            localEnd = nil
+            pausedKey = k
+        }
+        localDisagree = 0
+        showHero()
+        Fresh.note("local", Date().timeIntervalSince(t0) * 1000, ["playing": playing])
+    }
     // The song the screens show (the hero, the strip, the ground behind every tab). It follows `hero`, but moves to a
     // song with a new cover only once that cover and its backdrop are ready, so cover, ground and words change together
     // in one crossfade (run 39: the ground cut to black for half a second and the cover showed its stand-in).
@@ -137,6 +180,7 @@ struct Profile: Sendable, Equatable {
         // Back from the background (hours, maybe), the first look is a full page again: thirty would leave today's
         // figures and the day counting only the last thirty plays until he scrolled.
         polled = false
+        resumedAt = Date()
         // Back after a while: what was on then isn't shown as on now while the first answer is awaited.
         if Date().timeIntervalSince(answered) > Self.nowLasts, nowPlaying != nil { nowPlaying = nil; missedNow = 0; showHero() }
         polling?.cancel()
@@ -147,13 +191,25 @@ struct Profile: Sendable, Equatable {
             while !Task.isCancelled {
                 // (-pollEvery N on the build's mock: polls N seconds apart, for the film of a poll under a moving finger.)
                 let every = LastFM.shared.mock ? max(UserDefaults.standard.double(forKey: "pollEvery"), 0) : 0
-                try? await Task.sleep(nanoseconds: UInt64((every > 0 ? every : 12) * 1_000_000_000))
+                let gap = every > 0 ? every : pollGap()
+                try? await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
                 if Task.isCancelled { break }
                 await refresh()
             }
         }
     }
     func stop() { polling?.cancel(); polling = nil }
+
+    // How long until the next poll (study 2026-12-02, item 3; Last.fm allows about 5 calls a second, one every 4 s is 5 % of
+    // that): a song on (here or by Last.fm) or a scrobble in the last 10 min, 4 s; just after the phone's song should end,
+    // one poll then; nothing for 10 min, 12 s; for an hour, 30 s. Never in the background (stop() ends the loop).
+    private func pollGap() -> TimeInterval {
+        let now = Date()
+        if let end = localEnd, end > now, end.timeIntervalSince(now) < 4 { return max(0.5, end.timeIntervalSince(now) + 2) }
+        if localNow != nil || (nowPlaying != nil && pausedKey == nil) { lastPlaying = now; return 4 }
+        if let d = recent.first?.date, now.timeIntervalSince(d) < 600 { return 4 }
+        return now.timeIntervalSince(lastPlaying) > 3600 ? 30 : 12
+    }
 
     private func loadProfile(fresh: TimeInterval = 600) async {
         if let j = try? await LastFM.shared.call("user.getinfo", fresh: fresh), let p = Profile.parse(j), p != profile { profile = p }
@@ -165,8 +221,13 @@ struct Profile: Sendable, Equatable {
             let j = try await LastFM.shared.call("user.getrecenttracks", ["limit": polled ? "30" : "200", "extended": "1"], keep: !polled)
             polled = true
             answered = Date()
+            if !launchNoted { launchNoted = true; Fresh.note("launch", Date().timeIntervalSince(LaunchLog.start) * 1000) }
+            else if let r = resumedAt { Fresh.note("resume", Date().timeIntervalSince(r) * 1000) }
+            resumedAt = nil
             let before = latest.first?.id, playingBefore = nowPlaying?.id
             apply(j)
+            // A new scrobble on screen: how long after Last.fm's own time for it.
+            if let f = latest.first, f.id != before, before != nil, let d = f.date { Fresh.note("new", Date().timeIntervalSince(d) * 1000) }
             failingSince = nil
             if trouble { withAnimation(.smooth) { trouble = false } }
             if latest.first?.id != before || nowPlaying?.id != playingBefore {
@@ -198,6 +259,15 @@ struct Profile: Sendable, Equatable {
             missedNow = 0
         }
         if now != nowPlaying { nowPlaying = now }
+        // The phone's own song against Last.fm's answer: agreed, Last.fm's (cover, figures) takes over; disagreeing three
+        // polls running, Last.fm wins. A pause here stands until Last.fm calls something else on.
+        if let l = localNow {
+            let lk = Self.key(l.artist, l.title)
+            if let n = now, Self.key(n.artist, n.title) == lk { localNow = nil; localDisagree = 0 }
+            else { localDisagree += 1; if localDisagree > 2 { localNow = nil; localDisagree = 0 } }
+        }
+        if let p = pausedKey, let n = now, Self.key(n.artist, n.title) != p { pausedKey = nil }
+        if now != nil { lastPlaying = Date() }
         // New plays go on top; older pages already loaded stay below.
         let next: [Scrobble]
         let had = latest
@@ -219,6 +289,8 @@ struct Profile: Sendable, Equatable {
         guard h != shown else { return }
         // Same cover (the song scrobbled, a flag changed), or nothing to wait for: at once.
         guard let h, let s = shown, h.art.key != s.art.key else { shown = h; preparing = nil; return }
+        // The phone's own song with no cover address yet: on screen at once (its cover follows with Last.fm's answer).
+        if h.id.hasPrefix("local|"), h.image == nil || ArtStore.shared.cached(h.art, px: 156) != nil { shown = h; preparing = nil; return }
         preparing = h.id
         let ref = h.art
         // Never held back for long: a cover that won't come (no network, a slow store) lets the song through after 4 s,

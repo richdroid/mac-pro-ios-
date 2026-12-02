@@ -348,13 +348,15 @@ struct PendingScrobble: Codable, Hashable {
                                   kind: .tooShort, how: "live", detail: l.duration <= 30 ? "Under 30 seconds" : "Skipped before half way"))
             }
         }
-        guard let it = p.nowPlayingItem, let title = it.title, let artist = it.artist ?? it.albumArtist else { live = nil; handOff(); return }
+        guard let it = p.nowPlayingItem, let title = it.title, let artist = it.artist ?? it.albumArtist else { live = nil; handOff(); Store.shared.clearLocal(); return }
         let playing = p.playbackState == .playing
         live = Live(item: it.persistentID, artist: artist, title: title, album: it.albumTitle ?? "", albumArtist: it.albumArtist ?? "",
                     duration: it.playbackDuration, started: Date().addingTimeInterval(-max(0, p.currentPlaybackTime)),
                     since: playing ? Date() : nil, position: p.currentPlaybackTime)
         if playing { nowPlaying() }
         handOff(item: it)
+        // On screen now, before any round trip (study 2026-12-02, item 1).
+        if let l = live { Store.shared.local(artist: l.artist, title: l.title, album: l.album, playing: playing, started: l.started, duration: l.duration) }
     }
     private func stateChanged() {
         guard let p = player, var l = live else { return }
@@ -367,6 +369,7 @@ struct PendingScrobble: Codable, Hashable {
             live = l
         }
         handOff(item: p.nowPlayingItem)
+        Store.shared.local(artist: l.artist, title: l.title, album: l.album, playing: p.playbackState == .playing, started: l.started, duration: l.duration)
     }
     private func tick() {
         guard let p = player, var l = live else { return }

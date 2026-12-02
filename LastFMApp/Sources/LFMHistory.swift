@@ -266,7 +266,7 @@ actor HistoryDB {
             var first: J?
             var tries = 0
             while first == nil {
-                if let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "1", "to": "\(pin)"], keep: false) { first = j; break }
+                if let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "1", "to": "\(pin)"], keep: false, lane: .background) { first = j; break }
                 tries += 1
                 stuck()
                 try? await Task.sleep(nanoseconds: UInt64(min(30, pow(2, Double(tries)))) * 1_000_000_000)
@@ -296,7 +296,7 @@ actor HistoryDB {
                     while let p = self.claim() {
                         var tries = 0
                         while true {
-                            if let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "\(p)", "to": "\(self.pin)"], keep: false) {
+                            if let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "\(p)", "to": "\(self.pin)"], keep: false, lane: .background) {
                                 await self.take(p, self.parse(j)); self.stuckSince = nil; break
                             }
                             tries += 1
@@ -350,7 +350,7 @@ actor HistoryDB {
         guard let newest = await db.newest() else { caughtUp = true; return }
         var page = 1
         while page < 50 {
-            guard let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "\(page)", "from": "\(newest + 1)"], keep: false) else { return }
+            guard let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "\(page)", "from": "\(newest + 1)"], keep: false, lane: .background) else { return }
             let rows = parse(j)
             read += await db.insert(rows)
             let pages = j["recenttracks"]["@attr"]["totalPages"].int ?? 1

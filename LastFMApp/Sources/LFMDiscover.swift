@@ -45,7 +45,7 @@ struct Rec: Codable, Hashable, Identifiable, Sendable {
         var score: [String: (name: String, s: Double, because: [(String, Double)])] = [:]
         let seedNames = Set(seeds.map { $0.artist.lowercased() })
         for seed in seeds {
-            guard let j = try? await LastFM.shared.call("artist.getsimilar", ["artist": seed.artist, "limit": "30", "autocorrect": "1"], fresh: 86400) else { continue }
+            guard let j = try? await LastFM.shared.call("artist.getsimilar", ["artist": seed.artist, "limit": "30", "autocorrect": "1"], fresh: 86400, lane: .background) else { continue }
             let w = sqrt(Double(seed.plays))
             for a in j["similarartists"]["artist"].array {
                 let name = a["name"].text, m = Double(a["match"].text) ?? 0
@@ -70,7 +70,7 @@ struct Rec: Codable, Hashable, Identifiable, Sendable {
         for i in list.indices {
             let r = await ArtistArt.ref(list[i].name)
             list[i].album = r.album; list[i].image = r.url
-            if let j = try? await LastFM.shared.call("artist.gettoptracks", ["artist": list[i].name, "limit": "3", "autocorrect": "1"], fresh: 86400) {
+            if let j = try? await LastFM.shared.call("artist.gettoptracks", ["artist": list[i].name, "limit": "3", "autocorrect": "1"], fresh: 86400, lane: .background) {
                 let tracks = j["toptracks"]["track"].array
                 let mine = await db.playsOf(artist: list[i].name, tracks: tracks.map { $0["name"].text })
                 if let t = tracks.first(where: { (mine[$0["name"].text.lowercased()] ?? 0) == 0 }) ?? tracks.first {

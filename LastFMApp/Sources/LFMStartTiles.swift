@@ -481,11 +481,11 @@ struct LovedLiveTile: View {
     func load() async {
         guard Date().timeIntervalSince(asked) > 900 else { return }
         asked = Date()
-        guard let j = try? await LastFM.shared.call("user.getfriends", ["user": LastFM.shared.user, "limit": "50"], fresh: 3600) else { return }
+        guard let j = try? await LastFM.shared.call("user.getfriends", ["user": LastFM.shared.user, "limit": "50"], fresh: 3600, lane: .background) else { return }
         let names = j["friends"]["user"].array.compactMap { $0["name"].string }.prefix(6)
         var out: [Heard] = []
         for n in names {
-            guard let r = try? await LastFM.shared.call("user.getrecenttracks", ["user": n, "limit": "1"], fresh: 600),
+            guard let r = try? await LastFM.shared.call("user.getrecenttracks", ["user": n, "limit": "1"], fresh: 600, lane: .background),
                   let t = r["recenttracks"]["track"].array.first else { continue }
             let img = t["image"].array.last?["#text"].string
             out.append(Heard(name: n, track: t["name"].string ?? "", artist: t["artist"]["#text"].string ?? t["artist"]["name"].string ?? "",

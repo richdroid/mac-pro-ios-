@@ -124,6 +124,7 @@ import MetricKit
     }
 
     fileprivate func touchBegan(at p: CGPoint) {
+        TouchClock.shared.touched()
         let now = CACurrentMediaTime()
         if let e = ep {
             // A second touch inside an episode's tail (a flick then a flick): the old one ends, a new one begins.
