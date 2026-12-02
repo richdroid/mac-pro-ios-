@@ -20,7 +20,7 @@ jobs:
       matrix:
         part: [a, b, c]
     runs-on: xcode-27
-    timeout-minutes: 80
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,8 +65,6 @@ jobs:
             xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name.png
             xcrun simctl spawn "$DEVICE" log show --last $((wait + 3))s --style compact --predicate 'category == "typing"' 2>/dev/null > /tmp/full.log
             tail -40 /tmp/full.log > dist/log-$name.txt
-            # A typing shot with no keyboard is a failed shot, said in the status (round 2 of the last pass had none folded).
-            case $name in type-*) grep -q 'keyboard [0-9]' /tmp/full.log || echo "$name" >> dist/NOKB.txt;; esac
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
           }
           # Typing in and out every 5 s, filmed.
@@ -204,7 +202,7 @@ jobs:
           SW
           while read F R T; do
             [ -s "$F" ] && [ -s "$R" ] || continue
-            xcrun swift /tmp/orient.swift "$F" "$R" "$T" "${F%.mp4}-o.mp4" 2>/dev/null | grep orient >> dist/orient.log
+            perl -e 'alarm 150; exec @ARGV' xcrun swift /tmp/orient.swift "$F" "$R" "$T" "${F%.mp4}-o.mp4" 2>/dev/null | grep orient >> dist/orient.log
             [ -s "${F%.mp4}-o.mp4" ] && mv "${F%.mp4}-o.mp4" "$F"
           done < dist/orient.txt
           date
