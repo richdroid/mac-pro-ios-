@@ -2481,6 +2481,17 @@ struct UpgradeTab: View {
                 if i > 0 { Divider().padding(.horizontal, 20) }
                 LabeledContent(row.0, value: row.1).padding(.horizontal, 20).padding(.vertical, 12)
             }
+            // A given-up install is started again on the Upgrade page (its room, patcher and install steps): the line
+            // above says "until you start it", so the way to start it is here (gate on macpro-polish-1202).
+            if s.upgrade.installed, let b = blocked {
+                Divider().padding(.horizontal, 20)
+                Button { model.tab = 5; model.macPage = .upgrade } label: {
+                    HStack { Text("Start \(b.version) again").foregroundStyle(macBlue); Spacer(minLength: 8); RowChevron() }
+                        .padding(.horizontal, 20).padding(.vertical, 12).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("macos.startagain")
+            }
             if s.upgrade.installed {
                 Divider().padding(.horizontal, 20)
                 Button { confirmRun = true } label: {
