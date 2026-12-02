@@ -45,7 +45,7 @@ extension View { func flattened() -> some View { self.colorMultiply(.black).colo
                 .frame(maxWidth: .infinity)
                 if s.snoozed, let again = s.again { RingCountdown(until: again).font(RingCardLook.face(17)).foregroundStyle(.white).frame(width: 60) } else { Color.clear.frame(width: 40) }
             }
-            RingKeys(snoozed: s.snoozed, height: 42)
+            RingKeys(snoozed: s.snoozed, height: 42, size: 17)
         }
         .padding(.horizontal, 18).padding(.vertical, 16).frame(width: 370)
         .background(.black, in: RoundedRectangle(cornerRadius: 44, style: .continuous))

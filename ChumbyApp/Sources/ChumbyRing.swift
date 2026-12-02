@@ -44,11 +44,52 @@ enum RingLink {
         for a in Activity<ChumbyRingAttributes>.activities { listen(a) }
     }
     @MainActor static func listen(_ a: Activity<ChumbyRingAttributes>) {
-        guard a.activityState == .active || a.activityState == .stale, heard.insert(a.id).inserted else { return }
+        guard a.activityState == .active || a.activityState == .stale || a.activityState == .pending, heard.insert(a.id).inserted else { return }
+        let planned = isPlanned(a)
         Task {
-            // One ring, one card: a newer card takes the place of any before it.
-            for old in Activity<ChumbyRingAttributes>.activities where old.id != a.id && heard.contains(old.id) { await old.end(nil, dismissalPolicy: .immediate) }
-            for await t in a.pushTokenUpdates { await ChumbyNotify.shared.tellMac(["kind": "ring-activity", "id": a.id, "token": hex(t)]) }
+            // One ring, one card: a newer card takes the place of any before it. A card scheduled for a ring to come is
+            // neither ended by one nor ends one.
+            if a.activityState != .pending {
+                for old in Activity<ChumbyRingAttributes>.activities where old.id != a.id && heard.contains(old.id) && old.activityState != .pending { await old.end(nil, dismissalPolicy: .immediate) }
+            }
+            // A scheduled card's token goes as its own kind with its ring's second, so the Mac keeps it for that ring
+            // rather than ending it as a card left over (and a Mac too old to know the kind leaves it alone).
+            for await t in a.pushTokenUpdates {
+                if planned { await ChumbyNotify.shared.tellMac(["kind": "ring-card-planned", "id": a.id, "token": hex(t), "at": Int(a.content.state.at)]) }
+                else { await ChumbyNotify.shared.tellMac(["kind": "ring-activity", "id": a.id, "token": hex(t)]) }
+            }
+        }
+    }
+    // One to one (Richard, 11-30): the next ring's card, scheduled by the phone to come up at the Chumby's own second
+    // with its alert and its locked Stop and Snooze, instead of 1 to 4 s later from the Mac. Only one is ever waiting (iOS
+    // counts a scheduled card against the app's cards). The one waiting is kept while it is still the next ring's, and
+    // ended otherwise (skipped, moved, deleted). A new one can only be asked for with the app in front.
+    static let planPrefix = "plan-"
+    static func isPlanned(_ a: Activity<ChumbyRingAttributes>) -> Bool { a.attributes.id.hasPrefix(planPrefix) }
+    static func planID(_ s: RingSchedule.Slot) -> String { planPrefix + String(Int(s.at.timeIntervalSince1970)) }
+    @MainActor static var waiting: [Activity<ChumbyRingAttributes>] { Activity<ChumbyRingAttributes>.activities.filter { $0.activityState == .pending } }
+    // The second of the card waiting now, if any.
+    @MainActor static var waitingAt: Date? { waiting.first.map { Date(timeIntervalSince1970: $0.content.state.at) } }
+    // The card for `slot` (nil: none wanted), and its id when one is waiting for it.
+    @MainActor static func schedule(_ slot: RingSchedule.Slot?, front: Bool) async -> String? {
+        var kept: Activity<ChumbyRingAttributes>?
+        for a in waiting {
+            if let slot, kept == nil, a.attributes.id == planID(slot), a.content.state.name == BackupPlan.shown(slot.name), a.content.state.sound == slot.sound { kept = a }
+            else { await a.end(nil, dismissalPolicy: .immediate) }
+        }
+        if let kept { return kept.id }
+        guard let slot, front, slot.at > Date().addingTimeInterval(RingSchedule.lead), ActivityAuthorizationInfo().areActivitiesEnabled else { return nil }
+        let state = ChumbyRingAttributes.ContentState(name: BackupPlan.shown(slot.name), sound: slot.sound, at: slot.at.timeIntervalSince1970, snoozed: false)
+        let w = RingSchedule.words(slot)
+        let alert = AlertConfiguration(title: LocalizedStringResource(stringLiteral: w.title), body: LocalizedStringResource(stringLiteral: w.body), sound: .default)
+        do {
+            let a = try Activity.request(attributes: ChumbyRingAttributes(id: planID(slot)), content: ActivityContent(state: state, staleDate: slot.at.addingTimeInterval(31 * 60)),
+                                         pushType: .token, style: .standard, alertConfiguration: alert, start: slot.at)
+            listen(a)
+            return a.id
+        } catch {
+            await ChumbyRingCard.diag(["from": "plan", "press": "card for \(w.title)", "outcome": "refused: \(error.localizedDescription)", "ms": 0])
+            return nil
         }
     }
     // The app in front through a ring with no card (the Mac's push never came, or cards were only just allowed): the app
@@ -61,6 +102,8 @@ enum RingLink {
     #else
     @MainActor static func start() {}
     @MainActor static func ensure(_ s: ChumbyRingAttributes.ContentState) {}
+    @MainActor static var waitingAt: Date? { nil }
+    @MainActor static func schedule(_ slot: RingSchedule.Slot?, front: Bool) async -> String? { nil }
     #endif
 }
 

@@ -744,6 +744,37 @@ do {
     expect(kit.isEmpty || kit.values.allSatisfy { $0.ring > day(7, 0) }, "nothing left armed for the week gone by")
 }
 
+section("one to one: the phone's own ring notices (RingSchedule)")
+do {
+    let work = alarm("Work", "daily", "660"), dentist = once("Dentist", at(2026, 11, 11, 13))
+    let twin = alarm("Twin", "daily", "660")
+    let s = state([work, dentist, twin, alarm("Off", "daily", "600", on: false)])
+    let plan = RingSchedule.plan(BackupPlan.rings(in: s, now: now), now: now, cards: true)
+    expect(plan.map(\.at) == [at(2026, 11, 11, 11), at(2026, 11, 11, 13)], "a day ahead (tomorrow's 11:00 is 26 h off), one per minute (two alarms at 11:00 are one ring), off alarms none: \(plan.map(\.at))")
+    expect(plan.map(\.id) == plan.map { "chumby-ring-\(Int($0.at.timeIntervalSince1970 / 60))" }, "each id is its ring's minute, as the Mac's collapse id")
+    expect(plan.map(\.card) == [true, false], "only the soonest has a card")
+    expect(RingSchedule.plan(BackupPlan.rings(in: s, now: now), now: now, cards: false).allSatisfy { !$0.card }, "no cards when they can't be scheduled")
+    guard plan.count == 2 else { fatalError("plan: \(plan)") }
+    let cal = RingSchedule.Slot(id: "x", at: plan[1].at, name: "Calendar: Dentist", sound: "Beep", card: false)
+    expect(RingSchedule.words(cal).body == "Dentist · Beep" && RingSchedule.words(cal).title.hasPrefix("Alarm ringing · "), "said as the Mac says it")
+    // Skipped on the Chumby: that ring leaves the plan, and its pending notice is the one to take away.
+    var k = s; k.skipped = SkippedAlarm(name: "Work", at: at(2026, 11, 11, 11).timeIntervalSince1970, when: "daily")
+    let after = RingSchedule.plan(BackupPlan.rings(in: k, now: now), now: now, cards: true)
+    expect(after.first?.at == at(2026, 11, 11, 11) && after.first?.name == "Twin", "a skip of one alarm leaves the other in its minute")
+    var k2 = state([work, dentist]); k2.skipped = SkippedAlarm(name: "Work", at: at(2026, 11, 11, 11).timeIntervalSince1970, when: "daily")
+    let p2 = RingSchedule.plan(BackupPlan.rings(in: k2, now: now), now: now, cards: true)
+    expect(RingSchedule.stale(pending: plan.map(\.id) + ["chumby-skip", "chumby-ring"], plan: p2) == [plan[0].id], "only our own stale ids go: the skipped ring's")
+    expect(p2.first?.card == true && p2.first?.at == at(2026, 11, 11, 13), "the card moves to the next ring")
+    // A ring about to begin is left to the Mac; one already begun is not planned.
+    let late = RingSchedule.plan(BackupPlan.rings(in: s, now: at(2026, 11, 11, 11).addingTimeInterval(-1)), now: at(2026, 11, 11, 11).addingTimeInterval(-1), cards: true)
+    expect(late.first?.at == at(2026, 11, 11, 13), "a ring a second away is not planned")
+    let n = RingSchedule.note(plan, cardID: "A1")
+    expect((n["rings"] as? [Int]) == plan.map { Int($0.at.timeIntervalSince1970) } && ((n["cards"] as? [[String: Any]])?.first?["id"] as? String) == "A1", "the Mac is told every second and the card")
+    expect(RingSchedule.note(plan, cardID: nil)["cards"] == nil, "no card id, no card")
+    expect(RingSchedule.isOurs("chumby-ring-29400000") && !RingSchedule.isOurs("chumby-ring") && !RingSchedule.isOurs("chumby-ring-state"), "ids told apart")
+    expect(RingSchedule.plan(BackupPlan.rings(in: state((0..<20).map { alarm("A\($0)", "daily", String(600 + $0)) }), now: now), now: now, cards: true).count == RingSchedule.limit, "never more than the limit")
+}
+
 section("what the Chumby plays (a=state music)")
 do {
     func music(_ j: String) -> MusicReport? {

@@ -1,0 +1,83 @@
+name: Chumby ring check (chumby-ring-1202)
+# Branch-only: the Chumby app and its ring card built for the simulator (the scheduled card is iOS-only code the Mac can't
+# typecheck), then the Lock Screen card as iOS frames it (gallery pages 4 to 6: ringing, snoozed, a press on its way) and
+# the Dynamic Island, shot and filmed. Published to the chumby-ring-1202-shots release. Removed before the branch merges.
+on:
+  push:
+    branches: [chumby-ring-1202]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: chumby-ring-1202-shots
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Draw the Chumby launch sea and wordmark
+        run: swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          for APP in Chumby GalleryChumby; do
+            xcodebuild -project MacPro.xcodeproj -scheme $APP -configuration Debug -sdk iphonesimulator \
+              -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
+          done
+          grep -E "error:|warning: .*(Ring|Activity|RingPlanner|RingSchedule)" dist/build.log | sort -u | head -40 > dist/build-notes.txt || true
+      - name: Shots and films
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/Chumby.app
+          xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/GalleryChumby.app
+          node ci/mock-chumby.js &
+          sleep 2
+          for P in 4 5 6; do
+            xcrun simctl launch "$DEVICE" local.macpro.GalleryChumby -page $P
+            sleep 6
+            xcrun simctl io "$DEVICE" screenshot --display=1 dist/gallery-Chumby-$P.png
+            xcrun simctl terminate "$DEVICE" local.macpro.GalleryChumby
+          done
+          # The card as it stands on the Lock Screen, filmed (the snooze's countdown moving, the keys still).
+          xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/gallery-Chumby-4.mp4 > /dev/null 2>&1 & REC=$!
+          sleep 2
+          xcrun simctl launch "$DEVICE" local.macpro.GalleryChumby -page 4
+          sleep 8
+          kill -INT $REC; wait $REC
+          xcrun simctl terminate "$DEVICE" local.macpro.GalleryChumby
+          # The app itself still opens on Alarms and Tinker with the ring planner in it (staged: it plans nothing).
+          for T in 0 2 3; do
+            xcrun simctl launch "$DEVICE" local.macpro.Chumby -address http://127.0.0.1:9000 -tab $T
+            sleep 8
+            xcrun simctl io "$DEVICE" screenshot --display=1 dist/chumby-$T.png
+            xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+          done
+          ls dist
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && zip -qr ../shots.zip . -i '*.png' '*.log' '*.txt' || zip -q ../shots.zip /dev/null)
+          (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          gh release view chumby-ring-1202-shots >/dev/null 2>&1 || gh release create chumby-ring-1202-shots --prerelease --title "Chumby ring check (chumby-ring-1202)" --notes "Branch chumby-ring-1202: the ring card's keys and the scheduled card."
+          for f in shots.zip films.zip status.txt; do
+            for i in 1 2 3; do gh release upload chumby-ring-1202-shots "$f" --clobber && break; sleep 15; done
+          done
