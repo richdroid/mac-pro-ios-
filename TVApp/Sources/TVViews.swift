@@ -264,7 +264,7 @@ struct RootView: View {
     @ViewBuilder private func tabPage(_ t: Int) -> some View {
         switch t {
         case 3: Page(title: "Watch", tab: 3, accessory: AnyView(WatchFilterKey()), retaps: resets[3, default: 0]) { FilmsTab() }
-        case 0: Page(title: "Remote", tab: 0, accessory: AnyView(HStack(spacing: 10) { EpisodesKey(); SpeakerKey(); RemotePowerKey() }), retaps: resets[0, default: 0]) { RemoteTab() }
+        case 0: Page(title: "Remote", tab: 0, accessory: AnyView(HStack(spacing: 10) { EpisodesKey(); SpeakerKey(); RemoteAppsKey(); RemotePowerKey() }), retaps: resets[0, default: 0]) { RemoteTab() }
         default: Page(title: "Search", tab: 6, retaps: resets[6, default: 0]) { SearchPage() }
         }
     }
@@ -1710,13 +1710,17 @@ struct RemoteTab: View {
                 y0 = f.pic.maxY + g
             }
             do {
+                // No row of apps in one column (folded, open upright): its 58 pt went to the pad (Richard, 2026-11-29: a
+                // much bigger pad; CI 690464f measured the folded pad at 151 pt with the row). The apps are one key by the
+                // page's name (RemoteAppsKey).
+                _ = ap
                 let avail = H - foot - y0
-                let P = max(110, min(w - 2 * (k + 12), avail - g - tp - g - ap.height))
-                // What's over is shared out evenly: above the pad, under it, and under the transport.
-                let extra = max(0, avail - (P + g + tp + g + ap.height)) / 3
+                let P = max(110, min(w - 2 * (k + 12), avail - g - tp))
+                // What's over is shared out evenly: above the pad, between it and the transport, and under the transport.
+                let extra = max(0, avail - (P + g + tp)) / 3
                 f.pad = CGRect(x: cx + (w - P) / 2, y: y0 + extra, width: P, height: P)
                 f.transport = CGRect(x: cx + (w - f.grid.width) / 2, y: f.pad.maxY + g + extra, width: f.grid.width, height: tp)
-                f.apps = CGRect(x: cx, y: f.transport.maxY + g + extra, width: w, height: ap.height); f.appsWidth = w
+                f.apps = CGRect(x: cx, y: f.transport.maxY, width: w, height: 0); f.appsWidth = w; f.appsRows = 0
             }
         }
         let kl = f.pad.minX - 12 - k, kr = f.pad.maxX + 12
@@ -1840,10 +1844,12 @@ struct RemoteTab: View {
                 pad.frame(width: rest.pad.width, height: rest.pad.height).position(x: rest.pad.midX, y: rest.pad.midY)
                 transportRow(rest.grid)
                 .position(x: rest.transport.midX, y: rest.transport.midY)
-                AppTiles(maxRows: rest.appsRows, least: AppTiles.narrowest, width: rest.appsWidth)
-                    .frame(width: rest.apps.width)
-                    .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
-                    .position(x: rest.apps.midX, y: rest.apps.midY)
+                if rest.appsRows > 0 {
+                    AppTiles(maxRows: rest.appsRows, least: AppTiles.narrowest, width: rest.appsWidth)
+                        .frame(width: rest.apps.width)
+                        .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+                        .position(x: rest.apps.midX, y: rest.apps.midY)
+                }
             }
             .opacity(lay || epPanel.open ? 0 : 1).allowsHitTesting(!lay && !epPanel.open)
             Group {
@@ -3730,6 +3736,25 @@ struct RemotePowerKey: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(asleep ? "Wake the TV" : "Put the TV to sleep")
+        }
+    }
+}
+
+// Every app on the TV, beside the Remote's name where the Remote is one column (folded, open upright): the row of apps
+// there went to the pad (Richard, 2026-11-29). Beside the pad (folded sideways, open flat) the tiles are still on the page.
+struct RemoteAppsKey: View {
+    @Environment(TVModel.self) private var model
+    @Environment(\.pagePush) private var pagePush
+    @Environment(\.paneLayout) private var panes
+    @Environment(\.verticalSizeClass) private var vSize
+    var body: some View {
+        if !panes && vSize != .compact {
+            Button { model.tick(); pagePush.push(AppsRoute.all) } label: {
+                Image(systemName: "square.grid.2x2").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 44, height: 44).background(.white.opacity(0.12), in: Circle()).contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("All apps")
         }
     }
 }
