@@ -384,6 +384,8 @@ jobs:
           # Home back at its start after every size change: each posture film's last still against its first.
           python3 -m pip install --quiet --break-system-packages pillow numpy 2>/dev/null || python3 -m pip install --quiet pillow numpy 2>/dev/null || true
           python3 ci/home-offset.py dist posture-home posture-home-inner posture-unfold-home || true
+          # What filled each stall, the app's frames named against the build (LFMStalls.swift, ci/lfm-stall-stacks.py).
+          ls dist/stalls-*.txt >/dev/null 2>&1 && python3 ci/lfm-stall-stacks.py sim-app/LastFM.app dist/stalls-*.txt > dist/stalls-read.txt 2>&1 || true
           [ -f dist/home-offset.txt ] && cat dist/home-offset.txt >> films.txt
-          (cd dist && zip -q ../films-logs.zip films.log publish.log hitches-*.txt home-offset.txt 2>/dev/null || zip -q ../films-logs.zip /dev/null)
+          (cd dist && zip -q ../films-logs.zip films.log publish.log hitches-*.txt home-offset.txt stalls-*.txt stalls-read.txt 2>/dev/null || zip -q ../films-logs.zip /dev/null)
           upload films.txt hitches.txt films-logs.zip

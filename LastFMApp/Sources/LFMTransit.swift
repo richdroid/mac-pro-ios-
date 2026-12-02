@@ -149,7 +149,8 @@ struct W8Press: ButtonStyle {
     func quiet(after s: Double) {
         let id = serial
         DispatchQueue.main.asyncAfter(deadline: .now() + s) { [weak self] in
-            MainActor.assumeIsolated { if let self, self.serial == id, !self.quiet { self.quiet = true } }
+            // Inside an animation (WinJS fadeIn, 250 ms linear), so what waited fades in rather than cutting in (run 103 gate).
+            MainActor.assumeIsolated { if let self, self.serial == id, !self.quiet { withAnimation(.linear(duration: W8.fadeIn)) { self.quiet = true } } }
         }
     }
     // Waits until no page is turning (polled: callers are a page's tasks, never a frame).
@@ -161,7 +162,7 @@ struct AfterTurn<C: View>: View {
     @State private var seen = false
     var body: some View {
         let on = seen || TurnState.shared.quiet
-        Group { if on { content().transition(.opacity) } }
+        Group { if on { content().transition(.opacity.animation(.linear(duration: W8.fadeIn))) } }
             .onChange(of: on, initial: true) { _, v in if v, !seen { seen = true } }
             .animation(W8.decelerate(W8.fadeIn), value: on)
     }
@@ -316,7 +317,7 @@ struct AfterTurn<C: View>: View {
             CATransaction.flush()
             DispatchQueue.main.asyncAfter(deadline: .now() + W8.exitPage + 0.05) { still?.removeFromSuperview() }
             // Quiet once the page has faded in and covered most of its slide (the decelerate curve's last half is slight).
-            TurnState.shared.quiet(after: W8.exitPage + 0.45)
+            TurnState.shared.quiet(after: W8.exitPage + 0.25)
             let ms = (now - started) * 1000
             HitchLog.shared.note(String(format: "turn %@ w8 moves at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
             MotionProbe.shared.note(String(format: "turn %@ w8 moves %.0f", label, ms))
@@ -331,8 +332,10 @@ struct AfterTurn<C: View>: View {
             t.toValue = outAngle * .pi / 180
             t.timingFunction = CAMediaTimingFunction(controlPoints: 0.7, 0, 0.84, 0)
             let o = CAKeyframeAnimation(keyPath: "opacity")
+            // The fade only over the swing's last frame or so (run 103 gate: over the last 30 % it hid exactly where this
+            // curve does its swing, and only 10-15° was seen).
             o.values = [1, 1, 0]
-            o.keyTimes = [0, 0.7, 1]
+            o.keyTimes = [0, 0.92, 1]
             for a in [t, o] as [CAAnimation] {
                 a.beginTime = t0; a.duration = Self.outTime
                 a.fillMode = .both; a.isRemovedOnCompletion = false
@@ -366,15 +369,13 @@ struct AfterTurn<C: View>: View {
             t.toValue = 0
             // ExponentialEase(6) EaseOut, WP7's landing curve.
             t.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
-            let o = CAKeyframeAnimation(keyPath: "opacity")
-            o.values = [0, 1, 1]
-            o.keyTimes = [0, 0.04, 1]
-            for a in [t, o] as [CAAnimation] {
-                a.beginTime = begin; a.duration = Self.inTime
-                a.fillMode = .both; a.isRemovedOnCompletion = false
-                a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-            }
-            pic.layer.add(t, forKey: "inTurn"); pic.layer.add(o, forKey: "inFade")
+            // Full opacity from its first frame, held at −80° until it begins (run 103 gate: the curve's −60…−19° frames were
+            // never seen: an opacity ramp and a picture first drawn at its begin time).
+            pic.layer.transform = CATransform3DMakeRotation(inFrom * .pi / 180, 0, 1, 0)
+            t.beginTime = begin; t.duration = Self.inTime
+            t.fillMode = .both; t.isRemovedOnCompletion = false
+            t.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            pic.layer.add(t, forKey: "inTurn")
             // The live page hidden under its picture until the picture lands, then shown in its place.
             v.layer.opacity = 0
             let land = (begin - CACurrentMediaTime()) + Self.inTime
