@@ -36,6 +36,8 @@ enum BackupPlan {
         var at: Date; var name: String
         // to the Chumby's loud beep: on this ring, and on a ring after a snooze
         var lead: TimeInterval = 0, leadAgain: TimeInterval = 0
+        // what it plays, for the phone's own "Alarm ringing" at its second (RingSchedule)
+        var sound = ""
     }
     // One backup kept for one ring: `fireAt` is when the phone rings (the Chumby's loud beep plus the delay, or a snooze's
     // end, its beep and the delay). `again`: seconds from a snooze's end to the beep (nil in one saved before 11-19: 60).
@@ -58,7 +60,7 @@ enum BackupPlan {
             var from = now
             for _ in 0..<16 {
                 guard let d = s.ring(of: a, after: from), d <= now.addingTimeInterval(horizon) else { break }
-                out.append(Ring(at: d, name: a.name, lead: lead.first, leadAgain: lead.again))
+                out.append(Ring(at: d, name: a.name, lead: lead.first, leadAgain: lead.again, sound: a.soundText))
                 from = d.addingTimeInterval(60)
             }
         }
@@ -221,5 +223,51 @@ enum BackupPlan {
         if let u = (r["until"] as? NSNumber)?.doubleValue, u > 0 { return .snoozed(name: name, until: Date(timeIntervalSince1970: u)) }
         let minutes = (r["snooze"] as? NSNumber)?.doubleValue ?? Double(r["snooze"] as? String ?? "") ?? 9
         return .snoozed(name: name, until: now.addingTimeInterval(minutes * 60))
+    }
+}
+
+// One to one (Richard, 11-30: "can u get one to one"): the phone says "Alarm ringing" at the Chumby's own second, from its
+// own list of the rings coming (BackupPlan.rings), instead of 1 to 4 s later when the Mac has seen the ring. Each ring's
+// notice is "chumby-ring-<its minute since 1970>", and the Mac sends its own for that ring under the same id
+// (apns-collapse-id), so the Mac's replaces the phone's in place and there is only ever one. The next ring alone may also
+// have its Lock Screen card scheduled to start at that second (iOS counts scheduled cards against its limit of cards).
+enum RingSchedule {
+    static let prefix = "chumby-ring-"
+    // A day ahead: iOS keeps 64 pending notifications for the whole app, and the list is planned again at every read.
+    static let window: TimeInterval = 24 * 3600, limit = 12
+    // Too close to plan: it would arrive after the ring had begun.
+    static let lead: TimeInterval = 2
+    static func minute(_ at: Date) -> Int { Int((at.timeIntervalSince1970 / 60).rounded(.down)) }
+    static func id(_ at: Date) -> String { prefix + String(minute(at)) }
+    static func isOurs(_ id: String) -> Bool { id.hasPrefix(prefix) && Int(id.dropFirst(prefix.count)) != nil }
+
+    struct Slot: Equatable { var id: String; var at: Date; var name: String; var sound: String; var card: Bool }
+    // The rings within the window, one per minute (two alarms in one minute are one ring on the Chumby), soonest first.
+    // `cards`: whether the soonest may have a card scheduled (Live Activities on, the app in front, or one already there).
+    static func plan(_ rings: [BackupPlan.Ring], now: Date, cards: Bool, window: TimeInterval = RingSchedule.window, limit: Int = RingSchedule.limit) -> [Slot] {
+        var out: [Slot] = [], seen = Set<Int>()
+        for r in rings.sorted(by: { $0.at < $1.at }) where r.at > now.addingTimeInterval(lead) && r.at <= now.addingTimeInterval(window) {
+            guard seen.insert(minute(r.at)).inserted else { continue }
+            out.append(Slot(id: id(r.at), at: r.at, name: r.name, sound: r.sound, card: cards && out.isEmpty))
+            if out.count == limit { break }
+        }
+        return out
+    }
+    // Of the phone's pending ring notices, those no longer in the plan (skipped, moved, deleted, switched off).
+    static func stale(pending: [String], plan: [Slot]) -> [String] {
+        let keep = Set(plan.map(\.id))
+        return pending.filter { isOurs($0) && !keep.contains($0) }
+    }
+    // The words, as the Mac's push says them ("Alarm ringing · 7:30 AM", "Work · Pandora: Today's Hits"), so its
+    // replacement reads the same.
+    static func words(_ s: Slot) -> (title: String, body: String) {
+        let body = [BackupPlan.shown(s.name), s.sound].filter { !$0.isEmpty }.joined(separator: " · ")
+        return ("Alarm ringing · \(s.at.formatted(date: .omitted, time: .shortened))", body.isEmpty ? "On the Chumby" : body)
+    }
+    // What the Mac is told: every second planned, and the card's id for the one that has a card.
+    static func note(_ plan: [Slot], cardID: String?) -> [String: Any] {
+        var d: [String: Any] = ["kind": "ring-plan", "rings": plan.map { Int($0.at.timeIntervalSince1970) }]
+        if let c = plan.first(where: \.card), let cardID { d["cards"] = [["at": Int(c.at.timeIntervalSince1970), "id": cardID]] }
+        return d
     }
 }

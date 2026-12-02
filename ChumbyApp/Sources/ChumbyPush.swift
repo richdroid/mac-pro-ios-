@@ -40,6 +40,21 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         center.setNotificationCategories([UNNotificationCategory(identifier: Self.ringCategory, actions: [snooze, stop], intentIdentifiers: [], options: [])])
         guard !staged else { return }
         if enabled, !UserDefaults.standard.bool(forKey: Self.askedKey) { Task { await ask() } }
+        Task { await reportSettings() }
+    }
+    // Once a day, to the Mac's log: whether this phone shows the notifications' content (and so their Stop and Snooze)
+    // while locked. "When Unlocked", iOS's default, puts both behind Face ID before any code here runs (plan, 11-30);
+    // the card's keys never are.
+    private static let settingsToldKey = "notifySettingsTold"
+    func reportSettings() async {
+        let day = Date().formatted(.iso8601.year().month().day())
+        guard UserDefaults.standard.string(forKey: Self.settingsToldKey) != day else { return }
+        let s = await center.notificationSettings()
+        let previews: String
+        switch s.showPreviewsSetting { case .always: previews = "always"; case .whenAuthenticated: previews = "when unlocked"; case .never: previews = "never"; @unknown default: previews = "unknown" }
+        let ts = s.timeSensitiveSetting == .enabled ? "on" : "off"
+        await ChumbyRingCard.diag(["from": "settings", "press": "show previews", "outcome": "\(previews), time sensitive \(ts)", "ms": 0])
+        UserDefaults.standard.set(day, forKey: Self.settingsToldKey)
     }
     @discardableResult func ask() async -> Bool {
         UserDefaults.standard.set(true, forKey: Self.askedKey)
@@ -185,6 +200,110 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     }
 }
 
+// MARK: - One to one (Richard, 11-30: "can u get one to one")
+// The phone puts each ring's "Alarm ringing" on its own Lock Screen at the Chumby's own second (RingSchedule), and the
+// next ring's card with it when it can, planned again after every read of the Chumby's list, so a skip, an edit, a
+// deletion or a calendar change takes its notice away. The Mac is told what was planned ("ring-plan"): it sends its own
+// for that ring under the same id, which takes the phone's place, starts no second card, and says "Didn't ring" in its
+// place should the Chumby not ring after all. The backup order is untouched: this is a notice and a card, never an alarm.
+@MainActor enum RingPlanner {
+    private static var rings: [BackupPlan.Ring]?
+    private static var placed = "", told = "", toldAt = Date.distantPast
+    private static var tail: Task<Void, Never>?
+    // The Chumby's clock at the reading the rings came from (a=state "now").
+    private static var readAt: Double = 0
+    static func sync(state s: ChumbyState) {
+        guard !ChumbyNotify.shared.staged else { return }
+        rings = BackupPlan.rings(in: s, now: Date(), horizon: RingSchedule.window + 3600)
+        readAt = s.now ?? 0
+        replan()
+    }
+    // The Mac saw the Chumby's own list drop a planned ring (skipped or switched off on its panel, a calendar change made
+    // away from the phone) and woke the app to say so: its notice and card go now, and stay gone until a reading of the
+    // Chumby newer than that says it rings after all (an undo). A skipped alarm must never say "Alarm ringing".
+    private static let droppedKey = "ringDropped"
+    private static var dropped: [String: Double] {
+        get { (UserDefaults.standard.dictionary(forKey: droppedKey) as? [String: Double]) ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: droppedKey) }
+    }
+    static func drop(_ seconds: [Double]) async {
+        let now = Date().timeIntervalSince1970
+        var d = dropped.filter { (Double($0.key) ?? 0) * 60 > now - 3600 }
+        for x in seconds { d[String(RingSchedule.minute(Date(timeIntervalSince1970: x)))] = now }
+        dropped = d
+        let ids = seconds.map { RingSchedule.id(Date(timeIntervalSince1970: $0)) }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+        await RingLink.endWaiting(at: seconds)
+        placed = ""
+        await ChumbyRingCard.diag(["from": "plan", "press": "dropped by the Mac", "outcome": "\(ids.count) taken away", "ms": 0])
+        replan()
+        await tail?.value
+    }
+    // Again from the rings last read (the switch in Tinker, a Stop or Snooze taken).
+    static func replan() {
+        guard let rings, !ChumbyNotify.shared.staged else { return }
+        let before = tail
+        tail = Task { await before?.value; await apply(rings) }
+    }
+    private static var inFront: Bool {
+        #if canImport(UIKit)
+        UIApplication.shared.applicationState == .active
+        #else
+        false
+        #endif
+    }
+    private static func apply(_ rings: [BackupPlan.Ring]) async {
+        let c = UNUserNotificationCenter.current(), now = Date()
+        let auth = await c.notificationSettings().authorizationStatus
+        let on = ChumbyNotify.shared.enabled && (auth == .authorized || auth == .provisional)
+        let front = inFront, waitingAt = RingLink.waitingAt
+        // Dropped by the Mac, unless the reading these rings came from is newer than its word.
+        let gone = dropped, read = readAt
+        let live = rings.filter { r in gone[String(RingSchedule.minute(r.at))].map { read > $0 } ?? true }
+        var plan = on ? RingSchedule.plan(live, now: now, cards: true) : []
+        // A card is only asked for with the app in front; away from it, the one already waiting is kept if it's still the
+        // next ring's, and the notice stands alone otherwise.
+        if let first = plan.first, first.card, !front, waitingAt != first.at { plan[0].card = false }
+        let cardID = await RingLink.schedule(plan.first(where: \.card), front: front)
+        if cardID == nil, plan.first?.card == true { plan[0].card = false }
+        let sig = plan.map { "\($0.id)|\($0.name)|\($0.sound)|\($0.card)" }.joined(separator: ",")
+        if sig != placed {
+            let pending = await c.pendingNotificationRequests().map(\.identifier)
+            c.removePendingNotificationRequests(withIdentifiers: RingSchedule.stale(pending: pending, plan: plan))
+            var ok = true
+            for slot in plan {
+                do { try await c.add(request(slot)) } catch { ok = false }
+            }
+            if ok { placed = sig }
+        }
+        // The Mac, whenever the plan changes, and twice a day besides (a restarted bridge keeps it, but costs nothing).
+        let note = sig + "|" + (cardID ?? "")
+        if note != told || now.timeIntervalSince(toldAt) > 12 * 3600 {
+            if await ChumbyNotify.shared.tellMac(RingSchedule.note(plan, cardID: cardID)) { told = note; toldAt = now }
+        }
+    }
+    private static func request(_ slot: RingSchedule.Slot) -> UNNotificationRequest {
+        let w = RingSchedule.words(slot)
+        let content = UNMutableNotificationContent()
+        content.title = w.title
+        content.body = w.body
+        content.threadIdentifier = "chumby"
+        // As the Mac's: a tap opens the ringing page, and the ring is known by its second.
+        content.userInfo = ["alert": ChumbyRingActions.noticeID, "ring": ["name": BackupPlan.shown(slot.name), "sound": slot.sound, "at": Int(slot.at.timeIntervalSince1970), "planned": true]]
+        if slot.card {
+            // The card comes up at the same second with the sound and the keys that work locked: this one waits quietly
+            // in Notification Center (two alerts for one ring: Richard, 11-22).
+            content.interruptionLevel = .passive
+        } else {
+            content.interruptionLevel = .timeSensitive
+            content.sound = .default
+            content.categoryIdentifier = ChumbyNotify.ringCategory
+        }
+        let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: slot.at)
+        return UNNotificationRequest(identifier: slot.id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false))
+    }
+}
+
 // Tinker's "Notifications": one switch, as the Mac Pro app has.
 struct NotifySettings: View {
     @Environment(\.colorScheme) private var scheme
@@ -205,6 +324,7 @@ struct NotifySettings: View {
                 .onChange(of: enabled) { _, on in
                     if on { Task { denied = !(await ChumbyNotify.shared.ask()) } }
                     ChumbyNotify.shared.share()
+                    RingPlanner.replan()
                 }
                 .soloCard(on: !askSettings)
             #if canImport(UIKit)
@@ -230,6 +350,11 @@ final class ChumbyPushDelegate: NSObject, UIApplicationDelegate {
     // The Mac's quiet word that the ring changed (snoozed, ringing again, over): the card and the notification are put
     // right here, for when the card's own push hasn't a token yet.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        // a ring the phone planned that the Chumby's own list no longer has (push.js ringPlanCheck)
+        if let drop = (userInfo["ringPlan"] as? [String: Any])?["drop"] as? [NSNumber], !drop.isEmpty {
+            await RingPlanner.drop(drop.map(\.doubleValue))
+            return .newData
+        }
         guard userInfo["ring"] != nil else { return .noData }
         // a snooze moves the phone's backup alarm; an end cancels it only after a Stop pressed here (ChumbyBackupAlarm.push),
         // done before iOS suspends the app again
