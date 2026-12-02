@@ -103,8 +103,14 @@ struct MacSettings: View {
             Toggle("Mac follows this iPhone", isOn: $macFollows)
             // The Console's animations are the Mac's: read from the Console and set on it, greyed while it isn't running.
             // (Boards take turns is a switch on the Dashboard's remote, 2026-11-21.)
-            Picker("Animations on the Mac", selection: Binding(get: { console.state?.animations ?? "full" }, set: { console.send(model, "animations", "animations", $0) })) {
+            Picker(selection: Binding(get: { console.state?.animations ?? "full" }, set: { console.send(model, "animations", "animations", $0) })) {
                 Text("Full").tag("full"); Text("Gentle").tag("gentle"); Text("Off").tag("off")
+            } label: {
+                // Greyed while the dashboard isn't running, and saying so (it was greyed with no reason, audit 2026-12-02).
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Animations on the Mac")
+                    if console.state?.running != true { Text("While the dashboard runs").font(.footnote).foregroundStyle(.secondary) }
+                }
             }
             .disabled(console.state?.running != true)
             .task { await console.refresh(model) }

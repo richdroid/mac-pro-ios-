@@ -144,6 +144,13 @@ final class ConsoleRemote: ObservableObject {
         default: return "Done"
         }
     }
+    // A board or page put up while the Mac's display is off is up, but not seen: the answer says so, rather than a green
+    // "The machine is on the Mac" over a dark screen (audit 2026-12-02, the Mac as it was: display asleep, a page up).
+    static func said(_ text: String, _ cmd: String, _ st: ConsoleState?) -> String {
+        guard ["board", "page"].contains(cmd), st?.display == "asleep", !text.lowercased().contains("display") else { return text }
+        let name = st.map { ConsolePlace.name($0).0 } ?? "It"
+        return "\(name) is up · the display is off"
+    }
     // Counted when the Console's answer comes: the Dashboard's done and warn haptics (manifesto, haptic vocabulary).
     @Published var answered = 0
     @Published var refused = 0
@@ -190,7 +197,7 @@ final class ConsoleRemote: ObservableObject {
                 }
                 withAnimation(Motion.quick) {
                     busy = nil; answered += 1
-                    defer { confirm(cmd == "display" && arg == "on" ? "The display stays on until you turn it off." : Self.done(cmd, arg, state)) }
+                    defer { confirm(cmd == "display" && arg == "on" ? "The display stays on until you turn it off." : Self.said(Self.done(cmd, arg, state), cmd, state)) }
                     switch cmd {
                     case "show": state = ConsoleState(running: true, frontmost: true, fullscreen: true, page: state?.page ?? "home", board: state?.board, rotate: state?.rotate ?? false, animations: state?.animations ?? "full", display: "awake", glance: state?.glance ?? false)
                     case "hide": state?.frontmost = false
@@ -219,7 +226,7 @@ final class ConsoleRemote: ObservableObject {
             withAnimation(Motion.quick) {
                 if let st { state = st }
                 busy = nil
-                if let e { fail = (key, e); refused += 1 } else { answered += 1; confirm(say ?? Self.done(cmd, arg, st)) }
+                if let e { fail = (key, e); refused += 1 } else { answered += 1; confirm(Self.said(say ?? Self.done(cmd, arg, st), cmd, state)) }
             }
             // A refusal stays until his next press (which clears it): gone by itself after a few seconds, it could be
             // missed, and the card then read as if the press had worked (designer gate 1, 2026-11-21).

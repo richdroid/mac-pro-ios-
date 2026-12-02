@@ -1948,7 +1948,9 @@ struct ClaudeTab: View {
             .task(id: s.claude.sessions.compactMap(\.key)) { await TermCache.warm(model.api, s.claude.sessions.compactMap(\.key)) }
         }
         if side != .left { UsageDetail(s: s) }
-        if side != .right {
+        // Open flat, under the figures on the right: the right pane was one chart card over black (audit 2026-12-02,
+        // tab2-open; Richard 2026-11-12: "unfolded ... feel barren"). Folded and upright, last, as before.
+        if side != .left {
             Section("Claude Code") {
                 StateRow(label: "Claude remote sessions", good: s.claude.remoteControl, value: s.claude.remoteControl ? "Running" : "Stopped")
                 StateRow(label: "Restarts by itself", good: s.claude.keepAlive, value: s.claude.keepAlive ? "On" : "Off").place("cc-restart")
@@ -2327,6 +2329,15 @@ struct UpgradeTab: View {
         return (sentenceCase(t), at, step)
     }
     static let stamp: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm:ss"; return f }()
+    // The nightly install given up on: "BLOCKED: macOS Tahoe 26.7.3-25G342 failed 4 times" said only "Blocked" on Status's
+    // row and as the page's headline, the reason dropped (audit 2026-12-02). The version and the count, from that line.
+    var blocked: (version: String, times: Int)? {
+        let t = s.upgrade.status
+        guard let r = t.range(of: #"macOS \S+ [0-9.]+-\w+ failed \d+ times?"#, options: .regularExpression) else { return nil }
+        let w = t[r].split(separator: " ")
+        guard w.count >= 5, let v = w[2].split(separator: "-").first, let n = Int(w[4]) else { return nil }
+        return (String(v), n)
+    }
     // A check in progress says so: "Running" over Details' "Running 26.7.2" said two things with one word (designer, 2026-11-11).
     var checking: Bool { statusParts.word.lowercased() == "running" }
     // Status's macOS row: the version running and, in a word or two, where its updates stand ("26.7.2 · Up to date").
@@ -2335,6 +2346,7 @@ struct UpgradeTab: View {
         let word: String
         if !s.upgrade.installed { word = "Not set up" }
         else if t.checking { word = "Checking" }
+        else if let b = t.blocked { word = "\(b.version) failed" }
         else if t.seal.1 == .orange || t.seal.1 == macBlue { word = s.upgrade.status.isEmpty ? "Starting" : t.statusParts.word }
         else if let held = t.held { word = "\(held.split(separator: " ").first ?? "") waiting" }
         else { word = "Up to date" }
@@ -2342,6 +2354,7 @@ struct UpgradeTab: View {
     }
     var headline: String {
         if s.upgrade.installed, checking { return "Checking for updates" }
+        if s.upgrade.installed, let b = blocked { return "\(b.version) failed to install \(b.times) times" }
         return s.upgrade.installed ? (s.upgrade.status.isEmpty ? "Starting…" : statusParts.word) : onTahoe ? "On Tahoe" : "Waiting for your password to start"
     }
     // The log's newest line without its time, for the step a running check is on.
@@ -2410,7 +2423,7 @@ struct UpgradeTab: View {
         // Running: the step it's on, from the log's newest line. Failed: which step, as the Mac names it after its word
         // ("FAILED: root patch" → "Root patch").
         // While it checks the heading says so; a second "Checking for a newer macOS" under it said it twice.
-        let step = checking ? lastStep.flatMap { $0.hasPrefix("Checking") ? nil : $0 } : statusParts.step.map(sentenceCase)
+        let step = checking ? lastStep.flatMap { $0.hasPrefix("Checking") ? nil : $0 } : blocked != nil ? "Not tried again until you start it" : statusParts.step.map(sentenceCase)
         let line = [step, checked].compactMap { $0 }.joined(separator: " · ")
         return line.isEmpty ? nil : line.prefix(1).uppercased() + line.dropFirst()
     }

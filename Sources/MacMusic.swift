@@ -367,14 +367,23 @@ struct MacMusicSection: View {
         if store.available {
             Section {
                 header
-                progress
-                transport
-                volume
+                // With nothing playing, only what can be used: the speaker and Lyrics. The song's time, the keys, the volume,
+                // Continue and End came dimmed with only the header's line to say why, a wall of greyed controls in his
+                // usual state (audit 2026-12-02; HIG: a control that can't be used now says why or isn't shown). They come
+                // in with the session.
+                if session {
+                    progress
+                    transport
+                    volume
+                }
                 lyricsSwitch
                 speakerSwitch
-                continueRow
-                endRow
+                if session {
+                    continueRow
+                    endRow
+                }
             } header: { Text("Music") }
+            .animation(.easeInOut(duration: 0.25), value: session)
             .disabled(model.stale)
             .haptic(.done, trigger: store.answered)
             .haptic(.warn, trigger: store.refused)
