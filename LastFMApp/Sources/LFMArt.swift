@@ -3,6 +3,9 @@ import SwiftUI
 import ImageIO
 import CoreImage
 import CryptoKit
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // A cover to show: Last.fm's picture when it has a real one, else the album found on Apple's store by name.
 struct ArtRef: Hashable, Sendable {
@@ -54,7 +57,18 @@ final class ArtStore: @unchecked Sendable {
     private init() {
         dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("art", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        images.countLimit = 400
+        // Capped by bytes, not by count (study 2026-12-02, item 2): 400 pictures at up to 1000 px was over 1.5 GB at worst,
+        // and build 95 peaked at 476 MB with six memory-pressure exits a day (MetricKit). 60 MB of decoded pictures; the
+        // rest come back from the disk cache when asked.
+        images.totalCostLimit = 60 * 1024 * 1024
+        images.countLimit = 0
+        #if canImport(UIKit)
+        // Emptied when iOS asks for memory and when the app goes behind others (target: under 50 MB suspended): what's on
+        // screen keeps its own picture; the rest is decoded again from disk.
+        for n in [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification] {
+            NotificationCenter.default.addObserver(forName: n, object: nil, queue: nil) { [weak self] _ in self?.images.removeAllObjects() }
+        }
+        #endif
         if let d = try? Data(contentsOf: dir.appendingPathComponent("palettes.json")), let p = try? JSONDecoder().decode([String: Palette].self, from: d) { palettes = p }
         if let d = try? Data(contentsOf: dir.appendingPathComponent("itunes.json")), let p = try? JSONDecoder().decode([String: [String]].self, from: d) {
             for (k, v) in p where v.count == 2 { itunes[k] = v[0]; links[k] = v[1].isEmpty ? nil : v[1] }
@@ -98,7 +112,7 @@ final class ArtStore: @unchecked Sendable {
         // The backdrop as it was blurred last time, from the disk: no Core Image before the first frame.
         if let d = try? Data(contentsOf: file("backdrop2:" + ref.key)), let src = CGImageSourceCreateWithData(d as CFData, nil),
            let b = CGImageSourceCreateImageAtIndex(src, 0, nil).map(Self.ready) {
-            images.setObject(CGImageBox(b), forKey: "\(ref.key)@backdrop2" as NSString)
+            images.setObject(CGImageBox(b), forKey: "\(ref.key)@backdrop2" as NSString, cost: b.bytesPerRow * b.height)
         }
     }
 
@@ -123,7 +137,7 @@ final class ArtStore: @unchecked Sendable {
               let raw = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: px,
                                                                     kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { return nil }
         let img = Self.ready(raw)
-        images.setObject(CGImageBox(img), forKey: "\(ref.key)@\(px)" as NSString)
+        images.setObject(CGImageBox(img), forKey: "\(ref.key)@\(px)" as NSString, cost: img.bytesPerRow * img.height)
         if palette(ref) == nil, let p = Self.extract(img) {
             let all = lock.withLock { palettes[ref.key] = p; return palettes }
             if let d = try? JSONEncoder().encode(all) { try? d.write(to: dir.appendingPathComponent("palettes.json"), options: .atomic) }
@@ -242,7 +256,7 @@ final class ArtStore: @unchecked Sendable {
         // run 38: 1.3 : 1). The backdrop's average brightness is capped, keeping its hue, so white always reads.
         let capped = lock.withLock { Self.capped(blurred, context: context) }
         guard let out = lock.withLock({ context.createCGImage(capped, from: capped.extent) }).map(Self.ready) else { return nil }
-        images.setObject(CGImageBox(out), forKey: key)
+        images.setObject(CGImageBox(out), forKey: key, cost: out.bytesPerRow * out.height)
         // Kept small on disk for warm() on the next launch.
         let m = NSMutableData()
         if let dest = CGImageDestinationCreateWithData(m, "public.jpeg" as CFString, 1, nil) {
@@ -272,7 +286,7 @@ final class ArtStore: @unchecked Sendable {
         let disk = file("treat-\(t.tag):" + ref.key)
         if let d = try? Data(contentsOf: disk), let src = CGImageSourceCreateWithData(d as CFData, nil),
            let img = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1000] as CFDictionary).map(Self.ready) {
-            images.setObject(CGImageBox(img), forKey: "\(ref.key)@\(t.tag)" as NSString)
+            images.setObject(CGImageBox(img), forKey: "\(ref.key)@\(t.tag)" as NSString, cost: img.bytesPerRow * img.height)
             return img
         }
         guard let big = await image(ref, px: 1000) else { return nil }
@@ -290,7 +304,7 @@ final class ArtStore: @unchecked Sendable {
                     "inputBVector": CIVector(x: 0, y: 0, z: c.b, w: 0)])
         }
         guard let out = lock.withLock({ context.createCGImage(ci, from: ci.extent) }).map(Self.ready) else { return nil }
-        images.setObject(CGImageBox(out), forKey: "\(ref.key)@\(t.tag)" as NSString)
+        images.setObject(CGImageBox(out), forKey: "\(ref.key)@\(t.tag)" as NSString, cost: out.bytesPerRow * out.height)
         let m = NSMutableData()
         if let dest = CGImageDestinationCreateWithData(m, "public.jpeg" as CFString, 1, nil) {
             CGImageDestinationAddImage(dest, out, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
