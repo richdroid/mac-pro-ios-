@@ -80,39 +80,25 @@ jobs:
             logs macpro-$n
             xcrun simctl terminate "$DEVICE" $MAC || true
           }
-          # One press, then a second while the first waits on the Console (its stand-in answers after 0.6 s; 1.5 s for Start).
-          twopress() {
-            local n=$1 d=$2 a=$3 b=$4; shift 4
-            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/macpro-$n.mp4 > /dev/null 2>&1 & REC=$!
-            sleep 3
-            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -frameLog YES "$@" > /dev/null
-            sleep 8
-            $D "$DEVICE" tap "$a" & sleep 0.25
-            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-busy.png > /dev/null 2>&1
-            $D "$DEVICE" tap "$b" || echo "second tap failed"
-            wait
-            sleep 4
-            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-end.png > /dev/null 2>&1
-            kill -INT $REC; wait $REC
-            logs macpro-$n
-            xcrun simctl terminate "$DEVICE" $MAC || true
-          }
           posture() {
             local d=$1 x=$2 sx=$3
             date; echo "posture $x"
             for T in 0 1 2 5 6; do shot tab$T$x $d 8 -tab $T; done
             # The Dashboard's remote in each of the Console's states (consoleasleep is closest to his Mac today).
             for P in consoleboard consoleoff consoleasleep consolebehind consoleglance consolefail consolebed; do shot dash-$P$x $d 8 -tab 6 -pose $P; done
-            # Music: nothing playing (his usual state), scrolled to it; then a song playing on the other stand-in.
+            # Music (ci/mock-macpower.js): nothing playing (his usual state), a song playing with lyrics (9061), just ended
+            # (9067), each scrolled to the Music card.
             film dash-music-idle$x $d 2 "drag $sx 0.85 $sx 0.15 0.4;drag $sx 0.85 $sx 0.15 0.4" -tab 6 -pose consoleboard
-            PORT=9072 film dash-music-playing$x $d 2 "drag $sx 0.85 $sx 0.15 0.4;drag $sx 0.85 $sx 0.15 0.4" -tab 6 -pose consoleboard
+            PORT=9061 film dash-music-playing$x $d 2 "drag $sx 0.85 $sx 0.15 0.4;drag $sx 0.85 $sx 0.15 0.4" -tab 6 -pose consoleboard
+            PORT=9067 film dash-music-ended$x $d 2 "drag $sx 0.85 $sx 0.15 0.4;drag $sx 0.85 $sx 0.15 0.4" -tab 6 -pose consoleboard
             # The update given up on: Status's macOS row (scrolled to it) and the macOS page.
-            film status-blocked$x $d 2 "drag $sx 0.85 $sx 0.15 0.4;drag $sx 0.85 $sx 0.15 0.4" -tab 0 -pose upgrade-blocked
-            shot macos-blocked$x $d 9 -tab 4 -pose upgrade-blocked
+            film status-blocked$x $d 2 "drag $sx 0.85 $sx 0.15 0.4;drag $sx 0.85 $sx 0.15 0.4" -tab 0 -pose upgradeblocked
+            shot macos-blocked$x $d 9 -tab 4 -pose upgradeblocked
             shot settings$x $d 9 -tab 9
             # Presses: Start, then running; a board, and a second board pressed while the first waits; a switch.
             film dash-start$x $d 4 'tap "remote.Start the dashboard"' -tab 6 -pose consoleoff
-            twopress dash-twopress$x $d board.media board.work -tab 6 -pose consoleboard
+            # A Console that takes 4 s to answer: Playing pressed, then Work 2.5 s later while Playing still waits.
+            film dash-twopress$x $d 5 "tap board.media;tap board.work" -tab 6 -pose consoleslow
             film dash-asleep-board$x $d 4 'tap board.machine' -tab 6 -pose consoleasleep
             film dash-switch$x $d 4 'drag 0.5 0.85 0.5 0.3 0.4;tap switch.rotate' -tab 6 -pose consoleboard
             # A fling down the Dashboard and back.
@@ -129,6 +115,8 @@ jobs:
           $D "$DEVICE" pose open || true; sleep 5
           $D "$DEVICE" rotate 1 || true; sleep 5
           posture 3 -portrait 0.5
+          # A whole Music session in about a minute (9069): connecting, lyrics, ending, ended; the card's keys come and go.
+          PORT=9069 film dash-music-session-portrait 3 62 "drag 0.5 0.85 0.5 0.15 0.4;drag 0.5 0.85 0.5 0.15 0.4" -tab 6 -pose consoleboard
           $D "$DEVICE" rotate 3 || true; sleep 5
           posture 3 -open 0.25
           # Claude open flat: limits and sessions left, the figures and Claude Code right.

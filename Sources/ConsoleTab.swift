@@ -189,7 +189,8 @@ final class ConsoleRemote: ObservableObject {
         Task {
             if Self.posed(model.pose) != nil {
                 // As the stand-in Mac answers: the Console's ack after a moment (Start takes longer), and its state after.
-                try? await Task.sleep(nanoseconds: cmd == "show" ? 1_500_000_000 : 600_000_000)
+                // "consoleslow": a Console that takes 4 s, so a second press is seen landing while the first waits.
+                try? await Task.sleep(nanoseconds: model.pose == "consoleslow" ? 4_000_000_000 : cmd == "show" ? 1_500_000_000 : 600_000_000)
                 // The build's shot of a refusal: the Console didn't answer in time, said under the keys, then gone.
                 if model.pose == "consolefail" {
                     withAnimation(Motion.quick) { busy = nil; fail = (key, "The Console didn’t answer."); refused += 1 }
@@ -237,7 +238,7 @@ final class ConsoleRemote: ObservableObject {
     static func posed(_ pose: String) -> ConsoleState? {
         switch pose {
         case "console", "glancefilm": return ConsoleState(running: true, frontmost: true, fullscreen: true, page: "temps", board: nil, rotate: false, animations: "full", display: "awake")
-        case "consoleboard": return ConsoleState(running: true, frontmost: true, fullscreen: true, page: "boards", board: "machine", rotate: true, animations: "gentle", display: "awake", glance: false, keepOn: true, text: "desk", rotateSecs: 45, mode: "desk", rotating: ["machine", "media", "home", "work", "tonight"])
+        case "consoleboard", "consoleslow": return ConsoleState(running: true, frontmost: true, fullscreen: true, page: "boards", board: "machine", rotate: true, animations: "gentle", display: "awake", glance: false, keepOn: true, text: "desk", rotateSecs: 45, mode: "desk", rotating: ["machine", "media", "home", "work", "tonight"])
         // From bed: Tonight up, the display held on, desk text (as the live Mac was on 2026-11-22: bed mode is not large text).
         case "consolebed": return ConsoleState(running: true, frontmost: true, fullscreen: true, page: "boards", board: "tonight", rotate: true, animations: "gentle", display: "awake", glance: false, keepOn: true, text: "desk", rotateSecs: 45, mode: "bed", rotating: ["media", "home", "tonight"])
         // Glance on the Mac's screen, the display awake.

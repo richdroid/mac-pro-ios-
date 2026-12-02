@@ -94,10 +94,12 @@ struct DashboardTab: View {
         guard ready, running, let st else { return nil }
         let bed = ConsolePlace.fromBed(st, pose: model.pose)
         let name = bed ? "From bed" : "At the desk", symbol = bed ? "bed.double" : "desktopcomputer"
-        if st.glance == true { return (name, symbol, "Glance is on: big, dim figures over the boards. Turn it off to step through them.") }
+        // The card's title already says Glance; the line says why Previous and Next are dimmed, whole in two lines folded (it
+        // ended "Turn it off to step th…" there, round 1 of macpro-polish-1202).
+        if st.glance == true { return (name, symbol, "Turn Glance off to step through the boards") }
         // A page up: it stays until a board is picked, and then the boards take turns if Take turns is on (the line said
         // only "Stays up" beside a lit Take turns switch, audit 2026-12-02).
-        guard st.board != nil else { return (name, symbol, st.rotate == true ? "Stays until you pick a board, then they take turns every \(secs) s" : "Stays up until you pick a board") }
+        guard st.board != nil else { return (name, symbol, st.rotate == true ? "Boards take turns every \(secs) s once you pick one" : "Stays up until you pick a board") }
         let large = st.text == "room" ? ", in large text" : ""
         guard st.rotate == true else { return (name, symbol, "Staying on this board\(large)") }
         // The boards the Console says are taking turns, and its own pace (an older bridge: the phone's reckoning).
