@@ -210,10 +210,34 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     private static var rings: [BackupPlan.Ring]?
     private static var placed = "", told = "", toldAt = Date.distantPast
     private static var tail: Task<Void, Never>?
+    // The Chumby's clock at the reading the rings came from (a=state "now").
+    private static var readAt: Double = 0
     static func sync(state s: ChumbyState) {
         guard !ChumbyNotify.shared.staged else { return }
         rings = BackupPlan.rings(in: s, now: Date(), horizon: RingSchedule.window + 3600)
+        readAt = s.now ?? 0
         replan()
+    }
+    // The Mac saw the Chumby's own list drop a planned ring (skipped or switched off on its panel, a calendar change made
+    // away from the phone) and woke the app to say so: its notice and card go now, and stay gone until a reading of the
+    // Chumby newer than that says it rings after all (an undo). A skipped alarm must never say "Alarm ringing".
+    private static let droppedKey = "ringDropped"
+    private static var dropped: [String: Double] {
+        get { (UserDefaults.standard.dictionary(forKey: droppedKey) as? [String: Double]) ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: droppedKey) }
+    }
+    static func drop(_ seconds: [Double]) async {
+        let now = Date().timeIntervalSince1970
+        var d = dropped.filter { (Double($0.key) ?? 0) * 60 > now - 3600 }
+        for x in seconds { d[String(RingSchedule.minute(Date(timeIntervalSince1970: x)))] = now }
+        dropped = d
+        let ids = seconds.map { RingSchedule.id(Date(timeIntervalSince1970: $0)) }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+        await RingLink.endWaiting(at: seconds)
+        placed = ""
+        await ChumbyRingCard.diag(["from": "plan", "press": "dropped by the Mac", "outcome": "\(ids.count) taken away", "ms": 0])
+        replan()
+        await tail?.value
     }
     // Again from the rings last read (the switch in Tinker, a Stop or Snooze taken).
     static func replan() {
@@ -233,7 +257,10 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         let auth = await c.notificationSettings().authorizationStatus
         let on = ChumbyNotify.shared.enabled && (auth == .authorized || auth == .provisional)
         let front = inFront, waitingAt = RingLink.waitingAt
-        var plan = on ? RingSchedule.plan(rings, now: now, cards: true) : []
+        // Dropped by the Mac, unless the reading these rings came from is newer than its word.
+        let gone = dropped, read = readAt
+        let live = rings.filter { r in gone[String(RingSchedule.minute(r.at))].map { read > $0 } ?? true }
+        var plan = on ? RingSchedule.plan(live, now: now, cards: true) : []
         // A card is only asked for with the app in front; away from it, the one already waiting is kept if it's still the
         // next ring's, and the notice stands alone otherwise.
         if let first = plan.first, first.card, !front, waitingAt != first.at { plan[0].card = false }
@@ -323,6 +350,11 @@ final class ChumbyPushDelegate: NSObject, UIApplicationDelegate {
     // The Mac's quiet word that the ring changed (snoozed, ringing again, over): the card and the notification are put
     // right here, for when the card's own push hasn't a token yet.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        // a ring the phone planned that the Chumby's own list no longer has (push.js ringPlanCheck)
+        if let drop = (userInfo["ringPlan"] as? [String: Any])?["drop"] as? [NSNumber], !drop.isEmpty {
+            await RingPlanner.drop(drop.map(\.doubleValue))
+            return .newData
+        }
         guard userInfo["ring"] != nil else { return .noData }
         // a snooze moves the phone's backup alarm; an end cancels it only after a Stop pressed here (ChumbyBackupAlarm.push),
         // done before iOS suspends the app again

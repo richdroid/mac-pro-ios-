@@ -70,6 +70,11 @@ enum RingLink {
     @MainActor static var waiting: [Activity<ChumbyRingAttributes>] { Activity<ChumbyRingAttributes>.activities.filter { $0.activityState == .pending } }
     // The second of the card waiting now, if any.
     @MainActor static var waitingAt: Date? { waiting.first.map { Date(timeIntervalSince1970: $0.content.state.at) } }
+    // The waiting card of a ring the Chumby won't make after all (RingPlanner.drop).
+    @MainActor static func endWaiting(at seconds: [Double]) async {
+        let minutes = Set(seconds.map { Int($0 / 60) })
+        for a in waiting where minutes.contains(Int(a.content.state.at / 60)) { await a.end(nil, dismissalPolicy: .immediate) }
+    }
     // The card for `slot` (nil: none wanted), and its id when one is waiting for it.
     @MainActor static func schedule(_ slot: RingSchedule.Slot?, front: Bool) async -> String? {
         var kept: Activity<ChumbyRingAttributes>?
@@ -103,6 +108,7 @@ enum RingLink {
     @MainActor static func start() {}
     @MainActor static func ensure(_ s: ChumbyRingAttributes.ContentState) {}
     @MainActor static var waitingAt: Date? { nil }
+    @MainActor static func endWaiting(at seconds: [Double]) async {}
     @MainActor static func schedule(_ slot: RingSchedule.Slot?, front: Bool) async -> String? { nil }
     #endif
 }
