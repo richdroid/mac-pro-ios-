@@ -64,7 +64,7 @@ jobs:
             sleep $wait
             xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name.png
             xcrun simctl spawn "$DEVICE" log show --last $((wait + 3))s --style compact --predicate 'category == "typing"' 2>/dev/null > /tmp/full.log
-            grep -vE 'tick [0-9]+ laid=[0-9-]+ drawn=[0-9-]+ *$' /tmp/full.log | tail -80 > dist/log-$name.txt
+            grep -vE 'tick [0-9]+ laid=[0-9-]+ drawn=[0-9-]+ *$' /tmp/full.log | tail -300 > dist/log-$name.txt
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
           }
           # Typing in and out every 5 s, filmed.

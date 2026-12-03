@@ -1913,17 +1913,15 @@ struct RemoteTab: View {
     var fieldTop: Bool { !stackedUpright && size != .regular && vSize == .compact }
     func typeHost(_ a: Anchor<CGRect>?) -> some View {
         GeometryReader { g in
-            // Kept in place, unseen, while not typing: typing then only takes focus, with no field to build first (gate on
-            // 4b26cb8: first keyboards 589-1083 ms).
-            if let a {
+            // Built only while typing: kept alive unseen between typings (round 3), the system gave the hidden field the
+            // keyboard back about 650 ms after typing ended, and it stayed up.
+            if typing, let a {
                 let r = g[a], top = fieldTop
                 TypeBar(open: $typing, refocus: typeBarFocus)
                     .padding(.horizontal, 6)
                     .frame(width: r.width)
                     .position(x: r.midX, y: top ? r.minY + 30 : r.maxY - 30)
-                    .opacity(typing ? 1 : 0).allowsHitTesting(typing)
-                    .accessibilityHidden(!typing)
-                    .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
+                    .transition(.opacity.animation(.easeOut(duration: 0.12 * Self.slow)))
             }
         }
     }
@@ -2358,9 +2356,10 @@ struct TypeBar: View {
         .onDisappear { sync() }
         .frame(height: 48)
         .glassEffect(.regular, in: Capsule())
-        // The field lives on, unseen, between typings: focus follows `open` (asked for at the key's touch-down).
-        .onAppear { if open { focused = true } }
-        .onChange(of: open) { _, o in focused = o }
+        // Built as typing begins (at the keyboard key's touch-down): it takes the keyboard at once; closed while still on
+        // screen, the keyboard goes now.
+        .onAppear { focused = true }
+        .onChange(of: open) { _, o in if !o { focused = false } }
         // Taken again after the system put the keyboard away: focus let go and asked for on the next turn, since setting
         // it to what it already is asks for nothing.
         .onChange(of: refocus) { _, _ in if open { focused = false; DispatchQueue.main.async { if open { focused = true } } } }
