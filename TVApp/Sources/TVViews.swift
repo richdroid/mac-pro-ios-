@@ -1589,7 +1589,7 @@ struct RemoteTab: View {
     func side(apps: Bool) -> some View {
         PictureColumn(spacing: 14, lines: nil, leading: panes) {
             picture(closable: true)
-                .overlay { pictureWords(bar: true).opacity(typing ? 0 : 1).animation(.easeOut(duration: 0.12 * Self.slow), value: typing) }
+                .overlay { pictureWords(bar: true) }
                 .anchorPreference(key: TypePicKey.self, value: .bounds) { $0 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flatPic = $0; logFlat("pic") }
                 .columnRole(.picture)
@@ -1794,11 +1794,17 @@ struct RemoteTab: View {
                 .padding(.horizontal, 14).padding(.top, 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(alignment: .top) { LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom).frame(height: 64) }
+                // Typing, only what the field covers fades: the title when the field is on the picture's top edge.
+                .opacity(typing && fieldTop ? 0 : 1)
+                .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
             }
             if bar && session && !musicShown {
                 progress.padding(.horizontal, 14)
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .background(alignment: .bottom) { LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).frame(height: 70) }
+                    // ... and the bar with its times when the field is on its foot (gate on 4b26cb8: the title went too).
+                    .opacity(typing && !fieldTop ? 0 : 1)
+                    .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: TVLook.card, style: .continuous))
@@ -1822,7 +1828,12 @@ struct RemoteTab: View {
             // picture's foot, inside it; the system's keyboard comes up by its own move and covers the pad and transport
             // (the Remote ignores its room); the keys still wanted ride on the keyboard's own toolbar (TypeBar).
             picture(closable: true)
-                .overlay { pictureWords(bar: true).opacity(typing ? 0 : 1).animation(.easeOut(duration: 0.12 * Self.slow), value: typing) }
+                .overlay { pictureWords(bar: true) }
+                // 2. Folded sideways the keyboard and its toolbar reach well over the picture (a 466 pt screen, the page's
+                // title above it until step 6): the picture fades under them while typing, so the toolbar never sits on a
+                // live picture (gate on 4b26cb8, 11-11 "control bar overlapping"). The field on its top edge stays.
+                .opacity(typing && beside ? 0 : 1)
+                .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
                 .frame(width: f.pic.width, height: f.pic.height)
                 // Where the field goes: hosted once at the Remote's root (typeHost), so a fold never rebuilds it.
                 .anchorPreference(key: TypePicKey.self, value: .bounds) { $0 }
@@ -1875,17 +1886,19 @@ struct RemoteTab: View {
     // typing about 4 s later before, gate on c5b8a1a).
     func keyboardWent(_ why: String) {
         guard typing else { TypingLog.note("\(why): typing was off"); return }
-        guard Date().timeIntervalSince(lastRefocus) > 1 else { TypingLog.note("\(why): typing kept, not asked again yet"); return }
-        lastRefocus = Date()
+        // One ask, 150 ms after the last hide of a burst (a turn hides it two or three times): a hide inside the old
+        // one-second guard was dropped and the keyboard stayed away 1.3 s (gate on 4b26cb8).
+        refocusGen += 1
+        let gen = refocusGen
         TypingLog.note("\(why): typing kept, keyboard asked again")
         // Asked again as soon as the new display has settled: at 600 ms the keyboard was gone about half a second at each
         // fold and unfold (gate on 6cdebd4; the system itself puts it away when the window changes display).
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 150_000_000)
-            if typing { typeBarFocus += 1 }
+            if typing, gen == refocusGen { typeBarFocus += 1 }
         }
     }
-    @State private var lastRefocus = Date.distantPast
+    @State private var refocusGen = 0
     @State private var pressedAt = Date.distantPast
     @State private var typeBarFocus = 0
     @State private var onScreenNow = false
@@ -1900,13 +1913,17 @@ struct RemoteTab: View {
     var fieldTop: Bool { !stackedUpright && size != .regular && vSize == .compact }
     func typeHost(_ a: Anchor<CGRect>?) -> some View {
         GeometryReader { g in
-            if typing, let a {
+            // Kept in place, unseen, while not typing: typing then only takes focus, with no field to build first (gate on
+            // 4b26cb8: first keyboards 589-1083 ms).
+            if let a {
                 let r = g[a], top = fieldTop
                 TypeBar(open: $typing, refocus: typeBarFocus)
                     .padding(.horizontal, 6)
                     .frame(width: r.width)
                     .position(x: r.midX, y: top ? r.minY + 30 : r.maxY - 30)
-                    .transition(.opacity.animation(.easeOut(duration: 0.12 * Self.slow)))
+                    .opacity(typing ? 1 : 0).allowsHitTesting(typing)
+                    .accessibilityHidden(!typing)
+                    .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
             }
         }
     }
@@ -2341,13 +2358,12 @@ struct TypeBar: View {
         .onDisappear { sync() }
         .frame(height: 48)
         .glassEffect(.regular, in: Capsule())
-        // The keyboard is asked for at the press; the Remote moves when it says it's coming, on its own move (asked later,
-        // the Remote sat over an empty hole for up to 2 s, gate on c5b8a1a). The keyboard is warmed when the Remote first
-        // shows (KeyboardWarm), so it answers quickly.
-        .onAppear { focused = true }
-        // Closed while it's still on screen (the Remote keeps it until the keyboard has gone): the keyboard goes now.
-        .onChange(of: open) { _, o in if !o { focused = false } }
-        .onChange(of: refocus) { _, _ in if open { focused = true } }
+        // The field lives on, unseen, between typings: focus follows `open` (asked for at the key's touch-down).
+        .onAppear { if open { focused = true } }
+        .onChange(of: open) { _, o in focused = o }
+        // Taken again after the system put the keyboard away: focus let go and asked for on the next turn, since setting
+        // it to what it already is asks for nothing.
+        .onChange(of: refocus) { _, _ in if open { focused = false; DispatchQueue.main.async { if open { focused = true } } } }
         .onDisappear { sync() }
         // The build's long-text check ("-typeText …"): words in the bar as if typed, without sending them anywhere.
         .task { if let t = UserDefaults.standard.string(forKey: "typeText") { text = t; sent = TypeBar.clean(t) } }
