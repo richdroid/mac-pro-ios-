@@ -374,6 +374,25 @@ function tvRoute(q, s) {
     const u = new URL(q.url, 'http://x'), term = (u.searchParams.get('q') || '').trim().toLowerCase();
     if (!term) return s.end(tvStremio);
     const series = u.searchParams.get('type') === 'series', seen = new Set();
+    // A long-running show with films of its own name (Richard, 12-03: "if I'm looking up SpongeBob obviously I'm trying
+    // to look up the TV show"): the catalogue answers both kinds, the films first in their own list as the real one does.
+    if ('spongebob'.startsWith(term) || term.startsWith('sponge')) {
+      const art = id => `https://images.metahub.space/poster/medium/${id}/img`;
+      const films = [{ title: 'The SpongeBob SquarePants Movie', subtitle: '2004 · ★ 7.1', art: art('tt0345950'), id: 'tt0345950', kind: 'movie' },
+                     { title: 'The SpongeBob Movie: Sponge Out of Water', subtitle: '2015 · ★ 6.0', art: art('tt2279373'), id: 'tt2279373', kind: 'movie' }];
+      const shows = [{ title: 'SpongeBob SquarePants', subtitle: '1999 · ★ 8.2', art: art('tt0206512'), id: 'tt0206512', kind: 'series' }];
+      return s.end(JSON.stringify({ rows: [{ title: 'Results', items: series ? shows : films }] }));
+    }
+    // A little-known show named exactly as a film (the real catalogue has "Heat" the series, second among shows): the
+    // film must still lead.
+    // A tie with nothing of his in it: a film first among films, a show of the same name second among shows. The film
+    // must lead (the catalogue's order before the kind: gate on ab9deca).
+    if (term === 'fargo' || 'fargo'.startsWith(term) && term.length >= 3) return s.end(JSON.stringify({ rows: [{ title: 'Results', items: series
+      ? [{ title: 'Fargo Nights', subtitle: '2021 · ★ 6.4', art: '', id: 'tt9900011', kind: 'series' }, { title: 'Fargo', subtitle: '2014 · ★ 8.9', art: '', id: 'tt2802850', kind: 'series' }]
+      : [{ title: 'Fargo', subtitle: '1996 · ★ 8.1', art: '', id: 'tt0116282', kind: 'movie' }] }] }));
+    if (term === 'heat' && series) return s.end(JSON.stringify({ rows: [{ title: 'Results', items: [
+      { title: 'Heat Wave', subtitle: '2022 · ★ 6.1', art: '', id: 'tt9900001', kind: 'series' },
+      { title: 'Heat', subtitle: '2010 · ★ 5.2', art: '', id: 'tt9900002', kind: 'series' }] }] }));
     const hits = JSON.parse(tvStremio).rows.flatMap(r => r.items).filter(i => (i.kind === 'series') === series && i.kind !== 'youtube' && i.title.toLowerCase().includes(term) && !seen.has(i.title) && seen.add(i.title));
     return s.end(JSON.stringify({ rows: hits.length ? [{ title: 'Results', items: hits }] : [] }));
   }

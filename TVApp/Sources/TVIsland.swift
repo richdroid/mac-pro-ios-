@@ -316,9 +316,12 @@ enum TVIsland {
     }
 }
 
+// The card's keys work on a locked phone, as the system's own Now Playing card does (Richard, 12-03: it "asks me to
+// touch ID to get into control of the media"). Nothing they do is private: a play key and a skip.
 struct TVIslandPlayPause: LiveActivityIntent {
     static var title: LocalizedStringResource = "Play or pause the TV"
     static var isDiscoverable = false
+    static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
     func perform() async throws -> some IntentResult {
         // The button changes at once; the TV's own answer follows.
         let current = TVIsland.live, before = current?.content.state
@@ -359,6 +362,7 @@ struct TVIslandPlayPause: LiveActivityIntent {
 struct TVIslandSkip: LiveActivityIntent {
     static var title: LocalizedStringResource = "Skip on the TV"
     static var isDiscoverable = false
+    static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
     @Parameter(title: "Forward") var forward: Bool
     init() {}
     init(forward: Bool) { self.forward = forward }
@@ -387,5 +391,14 @@ struct TVIslandSkip: LiveActivityIntent {
         if let s = await TVBridge.status() { await TVIsland.sync(s, art: TVIsland.art(s)) }
         return .result()
     }
+}
+// A touch on the Lock Screen card that misses its keys: it lands here and does nothing. Left to iOS it opened the app,
+// which on a locked phone asks for Face ID first, so a thumb a little off the play key got the unlock screen instead
+// (as Chumby's ChumbyRingCardIntent). Unlocked, the island still opens the app.
+struct TVIslandCardIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "What's on the TV"
+    static var isDiscoverable = false
+    static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
+    func perform() async throws -> some IntentResult { .result() }
 }
 #endif

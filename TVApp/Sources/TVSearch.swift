@@ -113,12 +113,31 @@ struct SearchHit: Identifiable, Hashable {
     var episode: Int?
     var id: String { kind.rawValue + ":" + (item.stremioRef?.imdb ?? item.id) }
     var source: MediaSource { kind == .music ? .mint : .stremio }
-    // Exact first, then strong matches with his own first, then everything else.
-    // On a tie, an app named exactly, then a show or film, then a video, then music.
+    // Exact first, then strong matches with his own first, then how well the match reads, then the closest title.
+    // Then, on a tie, the kind: an app named exactly, then a show, then a film, then a video, then music; a film first
+    // only when the words ask for one ("movie", "film"). Never films first by default (Richard, 12-03: "if I'm looking up
+    // SpongeBob obviously I'm trying to look up the TV show, but it always defaults to films. It's not a smart
+    // interface"). The closest title is the one with the fewest letters past the words: "SpongeBob SquarePants" (the
+    // show) is nearer "spongebob" than "The SpongeBob SquarePants Movie", which matched as well once "The" was dropped.
     var rank: (Int, Int, Int, Int, Int, Int) {
-        let pref = kind == .app ? 3 : kind == .show || kind == .film ? 2 : kind == .video ? 1 : 0
-        return (match >= 98 ? 1 : 0, match >= 72 ? 2 : match >= 60 ? 1 : 0, mine, match, pref, -order)
+        let pref: Int
+        switch kind {
+        case .app: pref = 4
+        case .show: pref = filmAsked ? 2 : 3
+        case .film: pref = filmAsked ? 3 : 2
+        case .video: pref = 1
+        case .music: pref = 0
+        }
+        // The match, then the closeness inside it (0-10 under each point of match); then an app named exactly; then where
+        // the catalogue put it (its own order is by popularity), and only then the kind: a film named exactly "Heat" (first
+        // among films) leads a little-known show of the same name (second among shows), as the show leads its films for
+        // "spongebob", where closeness already decided (gate on ab9deca).
+        return (match >= 98 ? 1 : 0, match >= 72 ? 2 : match >= 60 ? 1 : 0, mine, match * 20 + closeness + 10, kind == .app ? 1 : 0, -order * 10 + pref)
     }
+    // Letters past the words, in steps of four, as a negative: nearer titles higher.
+    var closeness: Int = 0
+    // The words named a film ("spongebob movie").
+    var filmAsked = false
     static func better(_ a: SearchHit, _ b: SearchHit) -> Bool { a.rank > b.rank }
     // What one tap does, said on the top result.
     var action: String {
@@ -326,6 +345,7 @@ final class SearchStore: ObservableObject {
             return (near.lazy.compactMap(get).first ?? [], nil)
         }
         let mine = Mine.now()
+        let filmAsked = q.split(separator: " ").contains { ["movie", "movies", "film", "films"].contains(String($0)) }
         var seen = Set<String>()
         var hits: [SearchHit] = []
         func add(_ item: MediaItem, _ kind: SearchHit.Kind, order: Int, haystack: String? = nil) {
@@ -344,6 +364,8 @@ final class SearchStore: ObservableObject {
             if query.season != nil, kind != .show { m -= 30 }
             seen.insert(k)
             var h = SearchHit(kind: kind, item: item, match: m, mine: mine.weight(item, kind), order: order)
+            h.closeness = -min(10, max(0, SearchMatch.fold(item.title).count - q.count) / 4)
+            h.filmAsked = filmAsked
             if kind == .show, let s = query.season { h.season = s; h.episode = query.episode }
             hits.append(h)
         }
@@ -368,7 +390,7 @@ final class SearchStore: ObservableObject {
         }
         // Words of one letter only find what's his or what starts with it.
         if q.count < 2 { hits.removeAll { $0.match < 90 && $0.mine == 0 } }
-        // Stable, so on a full tie a film (asked first) leads a show of the same name.
+        // Stable: on a full tie the order the sources gave.
         hits = hits.enumerated().sorted { a, b in a.element.rank != b.element.rank ? a.element.rank > b.element.rank : a.offset < b.offset }.map(\.element)
         // The one he most likely means, when it's clear enough: an exact or strong match, or one of his own.
         // A slip of a key on one of his own titles still makes it the one.

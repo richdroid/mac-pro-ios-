@@ -190,11 +190,14 @@ struct IslandNext: View {
 struct IslandKeys: View {
     let state: TVIslandAttributes.ContentState
     var play: CGFloat = 24
+    // The Lock Screen card leaves the next-episode key out: it opens the app (a link), which a locked phone puts behind
+    // Face ID. The card's keys are the ones that work locked; the island keeps it.
+    var locked = false
     var body: some View {
         // Three centred; with next episode, four spaced evenly across the row (as an overlay at the end it stood 15 pt
         // nearer its neighbour than the others stood to theirs).
         Group {
-            if state.next == true {
+            if state.next == true && !locked {
                 HStack(spacing: 0) {
                     IslandSkip(app: state.app, forward: false, size: 22, wide: true).frame(maxWidth: .infinity)
                     IslandPlay(playing: state.playing, size: play).frame(maxWidth: .infinity)
@@ -287,7 +290,7 @@ struct IslandLockCard: View {
                     }
                     .frame(height: 14)
                 }
-                IslandKeys(state: state, play: 28)
+                IslandKeys(state: state, play: 28, locked: true)
             }
         }
         .opacity(stale ? 0.55 : 1)
@@ -325,15 +328,28 @@ struct IslandCompactTrailing: View {
     }
 }
 
+// The Lock Screen card's body: catches a touch that misses the keys so iOS doesn't open the app behind Face ID.
+struct IslandCardCatch: View {
+    #if GALLERY
+    var body: some View { Color.clear }
+    #else
+    var body: some View {
+        Button(intent: TVIslandCardIntent()) { Color.clear.contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
+    }
+    #endif
+}
 struct TVIslandWidget: Widget {
     static let opens = URL(string: "tvremoteapp://tab/2")
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: TVIslandAttributes.self) { context in
             IslandLockCard(state: context.state, stale: context.isStale)
+                // A touch beside the keys does nothing (no app to open behind Face ID); the keys are the controls.
+                .background { IslandCardCatch() }
                 // The system's own dark glass, the wallpaper soft through it, as its Now Playing card has.
                 .activityBackgroundTint(Color.black.opacity(0.45))
                 .activitySystemActionForegroundColor(.white)
-                .widgetURL(Self.opens)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) { IslandOpenLeading() }
