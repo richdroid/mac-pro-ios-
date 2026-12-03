@@ -181,26 +181,47 @@ struct TVSettingsPage: View {
 // (what=NAME&x=&y=) so a real touch through Device Hub can land on it. Nothing happens without the matching pose.
 private struct ShotSpot: ViewModifier {
     let what: String, pose: String
+    @State private var probe = SpotProbe()
     func body(content: Content) -> some View {
         if !what.isEmpty, UserDefaults.standard.string(forKey: "pose") == pose {
-            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { r in
-                #if os(iOS)
-                // Fractions of the window the view is drawn in (its global frame's own space), which is what the display's
-                // screenshot shows: the scene's screen bounds were another display's on the folded phone, and the folded
-                // sideways card read y=1.507, the finger landing off the card (flick CI on 02d0d86).
-                let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive } ?? UIApplication.shared.connectedScenes.first { $0 is UIWindowScene } as? UIWindowScene
-                guard let screen = scene?.keyWindow?.bounds ?? scene?.screen.bounds, screen.width > 0, r.width > 0 else { return }
-                let x = r.midX / screen.width, y = r.midY / screen.height
-                Task { _ = await TVBridge.data(TVBridge.url(String(format: "/api/tv/applied?what=%@&x=%.3f&y=%.3f", what, x, y)), timeout: 3) }
-                // The system's Back for a page pushed from here: in the side strip, where this item sits; in the top bar
-                // (open upright), at its leading end on this item's line.
-                if what == "gear" {
-                    let bx = r.minY < screen.height * 0.12 && r.midX > screen.width / 2 ? 43 / screen.width : x
-                    Task { _ = await TVBridge.data(TVBridge.url(String(format: "/api/tv/applied?what=back&x=%.3f&y=%.3f", bx, y)), timeout: 3) }
-                }
-                #endif
-            }
+            #if os(iOS)
+            // Measured against the UIKit window the view is really drawn in, as fractions of it, which is what that
+            // display's screenshot shows: the scene's screen, and then its key window, were the other display's when
+            // folded, and the sideways card read y=1.5, the finger landing off the card (flick CI rounds 2 and 3).
+            content
+                .background(SpotProbe.Host(probe: probe).allowsHitTesting(false))
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { _ in probe.tell(what) }
+            #else
+            content
+            #endif
         } else { content }
     }
 }
+#if os(iOS)
+@MainActor final class SpotProbe {
+    weak var view: UIView?
+    func tell(_ what: String) {
+        Task { @MainActor in
+            await Task.yield()
+            guard let v = view, let w = v.window, w.bounds.width > 0, v.bounds.width > 0 else { return }
+            let r = v.convert(v.bounds, to: w), screen = w.bounds
+            let x = r.midX / screen.width, y = r.midY / screen.height
+            _ = await TVBridge.data(TVBridge.url(String(format: "/api/tv/applied?what=%@&x=%.3f&y=%.3f", what, x, y)), timeout: 3)
+            // The system's Back for a page pushed from here: in the side strip, where this item sits; in the top bar
+            // (open upright), at its leading end on this item's line.
+            if what == "gear" {
+                let bx = r.minY < screen.height * 0.12 && r.midX > screen.width / 2 ? 43 / screen.width : x
+                _ = await TVBridge.data(TVBridge.url(String(format: "/api/tv/applied?what=back&x=%.3f&y=%.3f", bx, y)), timeout: 3)
+            }
+        }
+    }
+    struct Host: UIViewRepresentable {
+        let probe: SpotProbe
+        func makeUIView(context: Context) -> UIView { let v = UIView(); v.isUserInteractionEnabled = false; probe.view = v; return v }
+        func updateUIView(_ v: UIView, context: Context) { probe.view = v }
+    }
+}
+#else
+final class SpotProbe {}
+#endif
 extension View { func shotSpot(_ what: String, pose: String) -> some View { modifier(ShotSpot(what: what, pose: pose)) } }

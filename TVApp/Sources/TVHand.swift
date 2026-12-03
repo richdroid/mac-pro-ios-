@@ -21,6 +21,7 @@ enum ThrowRules {
     // carried up slowly is a page's scroll that met the lift, and a scroll must never send a film (gate on 02d0d86: a
     // 0.25 s rest then a slow scroll sent at 127 pt/s). In the lip, any release throws.
     static let leastThrow: CGFloat = 350
+    static let farShare: CGFloat = 0.6
     // The commit line: this share of the screen's height above the card's rest, but never more than this share of the
     // way to the lip, so a card resting low on the page can still reach it (the line sat at or above the lip for them).
     // 0.24: at 0.3 the line sat 250 pt over a card resting low open upright, and a carry 13 pt short was put back (gate on
@@ -215,6 +216,10 @@ enum ThrowRules {
         // Let go with the card in the lip is a throw, however slowly it got there.
         let lip = Hand.shared.lipFrame
         if lip.height > 0, lip.contains(CGPoint(x: restCenter.x + offset.width, y: y)) { return .thrown }
+        // Carried most of the way to the lip and let go there, not pulled back down: his throw, at any speed (round 3's
+        // CI: a flick that reached 72 % ended at 323 pt/s and was put back). A page's scroll that met the lift stops
+        // well short of that (45 % in round 2's rest-then-scroll film).
+        if progress(offset.height) >= ThrowRules.farShare && v.height < ThrowRules.downCancel { return .thrown }
         guard up, v.height <= -ThrowRules.leastThrow else { return .back }
         if v.height <= -ThrowRules.throwSpeed { return .thrown }
         if projectedY < commitY || above { return .thrown }
