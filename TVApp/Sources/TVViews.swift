@@ -3080,7 +3080,7 @@ struct FilmCard: View {
                 }
                 .frame(width: 118, alignment: .leading)
             }
-        }.buttonStyle(PressCard()).modifier(RowFlick(item: film.media, source: .stremio, width: 118, place: place)).accessibilityLabel(film.title)
+        }.buttonStyle(PressCard(lifts: true)).modifier(RowFlick(item: film.media, source: .stremio, width: 118, place: place)).accessibilityLabel(film.title)
     }
 }
 struct FilmRow: View {
