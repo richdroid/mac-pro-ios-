@@ -658,12 +658,14 @@ struct MacHealthView: View {
         let flat = side != .all || roomy
         return ScrollViewReader { proxy in
             List {
-                // 4 pt lower than the list puts it: it sat 4 pt above every other pushed page's title (CI eb0450b: 51 against 55).
-                Section { PaneHeading(title: title, shown: side != .right, roomAbove: false).padding(.top, 4) }
+                // No longer 4 pt lower than the list puts it (CI eb0450b: 51 against 55): that matched the other pages' titles
+                // when their rows centred them; with every title row clear of its corners (headingRow) they sit on the list's
+                // line, and so does this one (status-smooth-1202).
+                Section { PaneHeading(title: title, shown: side != .right, roomAbove: false) }
                     .headingRow()
                     // The page's usual room under its name (the list's 16 pt put the hero 20 pt under it against 43 elsewhere),
-                    // less the room the title row keeps clear of its corner (headingRow).
-                    .listSectionSpacing(.custom(33 - PaneHeading.cornerRoom))
+                    // less the room the title row keeps clear of its corner (headingRow), plus the 4 pt it no longer sits lower.
+                    .listSectionSpacing(.custom(33 - PaneHeading.cornerRoom + 4))
                 if side != .right {
                     if !heroEmpty(side) {
                         Section { hero(side) }
