@@ -3,7 +3,9 @@ name: Mac Pro Status smoothness and page titles (status-smooth-1202)
 # at rest with readings changing every second (the stand-in Mac on 9021), Debug and Release, unfilmed so the recorder
 # doesn't load the runner (swipe log, frame log, stall samples); one film a posture of Status at rest and flung, for the
 # gate; and every page whose title is its List's first row, and every tab's title, at the default text size and XXL.
-# Removed before the branch merges.
+# Round 2 rerun: this branch only, open upright and open flat (the first run's posture tool never opened the phone for
+# this branch's job: its inner display stayed black; main's job and this branch's folded runs stand). Removed before the
+# branch merges.
 on:
   push:
     branches: [status-smooth-1202]
@@ -18,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rev: [base, head]
+        rev: [head]
     runs-on: xcode-27
     timeout-minutes: 140
     steps:
@@ -90,7 +92,7 @@ jobs:
             xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9021 -swipeLog YES -frameLog YES -tab 0 "$@" > /dev/null
             sleep 30
             xcrun simctl io "$DEVICE" screenshot --display=3 dist/$n.png > /dev/null 2>&1
-            xcrun simctl terminate "$DEVICE" $MAC || true
+            xcrun simctl terminate "$DEVICE" $MAC || true; sleep 2; xcrun simctl terminate "$DEVICE" $MAC > /dev/null 2>&1 || true
             logs $n
             sleep 1
           }
@@ -109,13 +111,24 @@ jobs:
             done
             xcrun simctl ui "$DEVICE" content_size large
           }
+          # The phone open, its inner display showing something (a black screenshot is a closed phone): pose open again if not.
+          opened() {
+            local i sz
+            for i in 1 2 3 4; do
+              xcrun simctl io "$DEVICE" screenshot --display=3 /tmp/op.png > /dev/null 2>&1
+              sz=$(stat -f %z /tmp/op.png 2>/dev/null || echo 0); echo "opened? $sz bytes"
+              [ "$sz" -gt 150000 ] && return 0
+              $D "$DEVICE" pose open || true; sleep 8
+            done
+            echo "::warning::the phone did not open"
+          }
           # Status left at rest, unfilmed: 8 s to launch, 22 s more. name, display, then the app's own arguments.
           rest() {
             local n=macpro-rest-$1 d=$2; shift 2
             xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9021 -swipeLog YES -frameLog YES -tab 0 "$@" > /dev/null
             sleep 30
             xcrun simctl io "$DEVICE" screenshot --display=$d dist/$n.png > /dev/null 2>&1
-            xcrun simctl terminate "$DEVICE" $MAC || true
+            xcrun simctl terminate "$DEVICE" $MAC || true; sleep 2; xcrun simctl terminate "$DEVICE" $MAC > /dev/null 2>&1 || true
             logs $n
             sleep 1
           }
@@ -144,15 +157,18 @@ jobs:
           $D "$DEVICE" pose closed || true; sleep 5
           $D "$DEVICE" rotate 1 || true; sleep 5
           $D "$DEVICE" rotate 3 || true; sleep 5
-          date
-          posture -folded 1 0.45
-          $D "$DEVICE" pose open || true; sleep 5
+          xcrun simctl install "$DEVICE" $DBG
+          xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 0 > /dev/null; sleep 6
+          $D "$DEVICE" pose open || true; sleep 8
           $D "$DEVICE" rotate 1 || true; sleep 5
+          opened
+          xcrun simctl terminate "$DEVICE" $MAC || true
           orient portrait
           date
           posture -upright 3 0.5
           $D "$DEVICE" rotate 3 || true; sleep 5
           orient land
+          opened
           date
           posture -flat 3 0.25
           date
