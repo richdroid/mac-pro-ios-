@@ -81,8 +81,8 @@ jobs:
             c=$(caches) && [ -f "$c/regions.txt" ] && grep -E "pencil|zoom to|^plan" "$c/regions.txt" > dist/macpro-$n-screen.log
             xcrun simctl terminate "$DEVICE" $MAC || true
           }
-          # The app button opened with a real tap, Zoom In, opened again, Whole Screen, then Hide Everything Else.
-          FLOW='tap screen.app;tap "panel.Zoom In";tap screen.app;tap "panel.Whole Screen";tap screen.app;tap panel.hide'
+          # The app button opened with real taps: Zoom In, Hide Everything Else, Show All.
+          FLOW='tap screen.app;tap "panel.Zoom In";tap screen.app;tap panel.hide;tap screen.app;tap panel.showall'
           posture() {
             local d=$1 x=$2
             date; echo "posture $x"

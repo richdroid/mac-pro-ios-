@@ -40,6 +40,16 @@ struct MacWindows: Decodable, Equatable {
 // nothing changed, so the Screen isn't rebuilt by a reading that says the same.
 @MainActor final class MacFront: ObservableObject {
     @Published private(set) var now: MacWindows?
+    // Terminal's windows, hidden ones too, read when the panel opens with Terminal in front.
+    struct TermWin: Decodable, Equatable, Identifiable { var id: Int; var name: String; var visible: Bool }
+    @Published private(set) var terminal: [TermWin] = []
+    func loadTerminal(_ api: API) {
+        Task { [weak self] in
+            struct Answer: Decodable { var windows: [TermWin] }
+            guard let d = try? await api.data("/api/mac/terminal-windows"), let a = try? JSONDecoder().decode(Answer.self, from: d) else { return }
+            if a.windows != self?.terminal { self?.terminal = a.windows }
+        }
+    }
     private var loop: Task<Void, Never>?
     func start(_ api: API) {
         guard loop == nil else { return }
@@ -111,78 +121,104 @@ struct PanelAnchorKey: PreferenceKey {
 // button, big targets (Richard, 2026-12-02: "optimized for touch").
 struct ScreenPanel: View {
     enum Action: Equatable {
-        case zoomWindow, wholeScreen, newWindow, minimise, fullScreen, closeWindow, hideRest
+        case zoomWindow, newWindow, minimise, fullScreen, closeWindow, hideRest, showAll
         case activate(MacWindows.App)
-        case spotlight, missionControl, desktop, signIn
+        case showTerminal(Int)
+        case missionControl, desktop, signIn
     }
     let snapshot: MacWindows?
-    let zoomed: Bool
+    var terminal: [MacFront.TermWin] = []
     let act: (Action) -> Void
     var frontName: String { snapshot?.front?.name ?? "The Mac" }
+    var terminalInFront: Bool { snapshot?.front?.bundle == "com.apple.Terminal" }
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 12) {
-                    Image(systemName: AppsTab.symbol(frontName)).font(.title2.weight(.semibold)).frame(width: 34)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(frontName).font(.headline).lineLimit(1)
-                        Text(snapshot?.frontWindow == nil ? "In front, no window open" : "In front").font(.footnote).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(systemName: AppsTab.symbol(frontName)).font(.title2.weight(.semibold)).frame(width: 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(frontName).font(.headline).lineLimit(1)
+                    Text(snapshot?.frontWindow == nil ? "In front, no window open" : "In front").font(.footnote).foregroundStyle(.secondary)
                 }
-                HStack(spacing: 8) {
-                    if zoomed { tile("Whole Screen", "arrow.down.right.and.arrow.up.left") { act(.wholeScreen) } }
-                    else { tile("Zoom In", "plus.magnifyingglass") { act(.zoomWindow) }.disabled(snapshot?.frontWindow == nil) }
-                    tile("New", "plus.rectangle.on.rectangle") { act(.newWindow) }
-                    tile("Minimise", "minus.rectangle") { act(.minimise) }.disabled(snapshot?.frontWindow == nil)
-                    tile("Full Screen", "arrow.up.left.and.arrow.down.right") { act(.fullScreen) }.disabled(snapshot?.frontWindow == nil)
-                    tile("Close", "xmark.rectangle") { act(.closeWindow) }.disabled(snapshot?.frontWindow == nil)
-                }
-                Button { act(.hideRest) } label: {
-                    Label("Hide Everything Else", systemImage: "rectangle.on.rectangle.slash")
-                        .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.bordered).buttonBorderShape(.capsule)
-                .accessibilityIdentifier("panel.hide")
-                if let apps = snapshot?.switchable, !apps.isEmpty {
-                    Text("Open on the Mac").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 12) {
-                        ForEach(apps) { a in
-                            Button { act(.activate(a)) } label: {
-                                VStack(spacing: 5) {
-                                    Image(systemName: AppsTab.symbol(a.name)).font(.system(size: 20, weight: .semibold))
-                                        .frame(width: 52, height: 52)
-                                        .background(Color.primary.opacity(a.front ? 0.16 : 0.07), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                                        .overlay { if a.front { RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 2) } }
-                                    Text(a.name).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
-                                }
-                                .frame(maxWidth: .infinity).contentShape(Rectangle())
+                Spacer(minLength: 0)
+            }
+            // The window's actions. Zoom In fits the picture to the window (again, after a pan); Fit, on the dock, is
+            // the way out, so there's one door each.
+            HStack(alignment: .top, spacing: 8) {
+                tile("Zoom In", "plus.magnifyingglass") { act(.zoomWindow) }.disabled(snapshot?.frontWindow == nil)
+                tile("New", "plus.rectangle.on.rectangle") { act(.newWindow) }
+                tile("Minimise", "minus.rectangle") { act(.minimise) }.disabled(snapshot?.frontWindow == nil)
+                tile("Full Screen", "arrow.up.left.and.arrow.down.right") { act(.fullScreen) }.disabled(snapshot?.frontWindow == nil)
+                tile("Close", "xmark.rectangle") { act(.closeWindow) }.disabled(snapshot?.frontWindow == nil)
+            }
+            // The clutter away, and the way back.
+            HStack(spacing: 8) {
+                capsule("Hide Everything Else", "rectangle.on.rectangle.slash", id: "panel.hide") { act(.hideRest) }
+                capsule("Show All", "rectangle.on.rectangle", id: "panel.showall") { act(.showAll) }
+            }
+            // Terminal's windows, hidden ones too: a session hidden by a new window or by Hide is one tap from coming back.
+            if terminalInFront, !terminal.isEmpty {
+                Text("Terminal windows").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                VStack(spacing: 0) {
+                    ForEach(terminal.prefix(8)) { w in
+                        Button { act(.showTerminal(w.id)) } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: w.visible ? "macwindow" : "eye.slash").font(.subheadline).frame(width: 22)
+                                Text(w.name.isEmpty ? "Window" : w.name).font(.subheadline).lineLimit(1).truncationMode(.middle)
+                                Spacer(minLength: 0)
+                                if !w.visible { Text("Hidden").font(.caption).foregroundStyle(.secondary) }
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(a.front ? "\(a.name), in front" : a.name)
-                            .accessibilityIdentifier("panel.app.\(a.name)")
+                            .frame(minHeight: 44).contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("panel.term.\(w.id)")
                     }
-                }
-                Text("The Mac").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                HStack(spacing: 8) {
-                    tile("Spotlight", "magnifyingglass") { act(.spotlight) }
-                    tile("Mission Control", "rectangle.3.group") { act(.missionControl) }
-                    tile("Desktop", "menubar.dock.rectangle") { act(.desktop) }
-                    tile("Sign In", "key.fill") { act(.signIn) }
                 }
             }
-            .padding(16)
+            if let apps = snapshot?.switchable, !apps.isEmpty {
+                Text("Open on the Mac").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 12) {
+                    ForEach(apps) { a in
+                        Button { act(.activate(a)) } label: {
+                            VStack(spacing: 5) {
+                                Image(systemName: AppsTab.symbol(a.name)).font(.system(size: 20, weight: .semibold))
+                                    .frame(width: 52, height: 52)
+                                    .background(Color.primary.opacity(a.front ? 0.16 : 0.07), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                    .overlay { if a.front { RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 2) } }
+                                Text(a.name).font(.caption2.weight(.medium)).lineLimit(1).truncationMode(.tail)
+                            }
+                            .frame(maxWidth: .infinity).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(a.front ? "\(a.name), in front" : a.name)
+                        .accessibilityIdentifier("panel.app.\(a.name)")
+                    }
+                }
+            }
+            Text("The Mac").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            HStack(alignment: .top, spacing: 8) {
+                tile("Mission Control", "rectangle.3.group") { act(.missionControl) }
+                tile("Desktop", "menubar.dock.rectangle") { act(.desktop) }
+                tile("Sign In", "key.fill") { act(.signIn) }
+            }
         }
+        .padding(16)
         .frame(width: 356)
-        .frame(maxHeight: 560)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    func capsule(_ label: String, _ icon: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(label, systemImage: icon).font(.footnote.weight(.semibold)).lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.bordered).buttonBorderShape(.capsule)
+        .accessibilityIdentifier(id)
     }
     func tile(_ label: String, _ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 5) {
                 Image(systemName: icon).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 44)
                     .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                Text(label).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+                Text(label).font(.caption2.weight(.medium)).lineLimit(2).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
             .contentShape(Rectangle())
         }

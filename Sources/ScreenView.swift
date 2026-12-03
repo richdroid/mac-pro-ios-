@@ -114,6 +114,8 @@ struct RemoteScreenView: View {
     @State private var followed = CGRect.zero
     // The Pencil: once one has touched the Screen, the dock offers Write (Scribble types into the Mac's focused field).
     @AppStorage("screenPencilSeen") private var pencilSeen = false
+    @AppStorage("screenLastFront") private var lastFront = ""
+
     @State private var writing = false
 
     enum ClipState: Equatable {
@@ -181,7 +183,13 @@ struct RemoteScreenView: View {
             // The app's panel open over its button, the switcher filled from the stand-in Mac.
             case "screenpanel":
                 screen.showSample()
-                Task { try? await Task.sleep(nanoseconds: 3_000_000_000); showPanel = true }
+                Task {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    for _ in 0..<24 where !settled || front.now == nil { try? await Task.sleep(nanoseconds: 250_000_000) }
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    front.loadTerminal(model.api)
+                    showPanel = true
+                }
             // Zoom In on the window in front, then followed as the Mac reports it.
             case "screensmart":
                 screen.showSample()
@@ -678,7 +686,7 @@ struct RemoteScreenView: View {
         HStack(spacing: tight ? 3 : 5) {
             ForEach([ScreenTool.app, .terminal, .key1, .key2, .key3], id: \.self) { tool($0, tight: tight, anchored: anchored) }
             Spacer(minLength: tight ? 2 : 6)
-            ForEach([ScreenTool.keyboard, .copy, .paste, .tidy, .fit, .done], id: \.self) { tool($0, below: atTop) }
+            ForEach([ScreenTool.keyboard, .copy, .paste, .aux, .fit, .done], id: \.self) { tool($0, below: atTop) }
         }
     }
     var showsFit: Bool { zoomed || fillZoom > 1.01 }
@@ -695,7 +703,9 @@ struct RemoteScreenView: View {
         case .keyboard: toolButton(typing ? "keyboard.chevron.compact.down" : "keyboard", typing ? "Hide keyboard" : "Dictate or type", on: typing, compact: true) { typing.toggle() }
         case .copy: clipButton(paste: false, compact: true, below: below)
         case .paste: clipButton(paste: true, compact: true, below: below)
-        case .tidy: toolButton("rectangle.on.rectangle.slash", "Hide everything else", compact: true) { hideRest() }
+        case .aux:
+            if pencilSeen { toolButton("pencil.and.scribble", writing ? "Stop writing" : "Write with Pencil", on: writing, compact: true) { writing.toggle() } }
+            else { toolButton("magnifyingglass", "Spotlight", compact: true) { keys.tap(MacKey.space, with: [MacKey.command]) } }
         case .fit: if showsFit { toolButton(fitIcon, fitLabel, compact: true) { fitScreen() } }
         case .done: toolButton("xmark", "Done", on: true, compact: true) { model.screenOpen = false }
         }
@@ -1346,7 +1356,7 @@ struct RemoteScreenView: View {
         }
     }
     // Right of the fold: ⌫ ⏎, Tab (Fit while there's something to fit), the keyboard, then Write once a Pencil has been
-    // used or else Hide everything else, the clipboard, ⌄ and Done. `spread`: the hide key and Done keep to the far end of
+    // used or else Spotlight, the clipboard, ⌄ and Done. `spread`: the hide key and Done keep to the far end of
     // their capsule, which is as wide as the keys' one, whatever is between.
     @ViewBuilder func dockTools(compact: Bool = false, spread: Bool = false) -> some View {
         let k = Self.dockKey
@@ -1359,14 +1369,14 @@ struct RemoteScreenView: View {
             }
             toolButton(typing ? "keyboard.chevron.compact.down" : "keyboard", typing ? "Hide keyboard" : "Show keyboard", on: typing, side: k) { typing.toggle() }
             if pencilSeen { toolButton("pencil.and.scribble", writing ? "Stop writing" : "Write with Pencil", on: writing, side: k) { writing.toggle() } }
-            else { toolButton("rectangle.on.rectangle.slash", "Hide everything else", side: k) { hideRest() } }
+            else { toolButton("magnifyingglass", "Spotlight", side: k) { keys.tap(MacKey.space, with: [MacKey.command]) } }
             if compact {
                 Menu {
                     if showsFit { Button { fitScreen() } label: { Label(fitLabel, systemImage: fitIcon) } }
                     Button { copyToPhone() } label: { Label("Copy from the Mac", systemImage: "doc.on.doc") }
                     Button { pasteFromPhone() } label: { Label("Paste on the Mac", systemImage: "doc.on.clipboard") }.disabled(!phoneHasText)
                 } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).frame(width: k, height: k)
+                    Image(systemName: "doc.on.clipboard").font(.system(size: 15, weight: .semibold)).frame(width: k, height: k)
                         .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous)).contentShape(Rectangle())
                 }
                 .foregroundStyle(.white).accessibilityLabel("Clipboard")
@@ -1437,13 +1447,18 @@ struct RemoteScreenView: View {
 
 // MARK: - What's on the Mac (Richard, 2026-12-02: "it should be optimized for touch but smart")
 extension RemoteScreenView {
-    var context: ScreenContext { ScreenContext(bundle: front.now?.front?.bundle) }
+    // The last app seen in front, so the keys are right from the first frame rather than swapping a second in.
+    var context: ScreenContext { ScreenContext(bundle: front.now?.front?.bundle ?? (lastFront.isEmpty ? nil : lastFront)) }
     // The app in front, as the button that opens its panel: the app's own glyph with the pop-up mark, so the dock says
     // which app it's in and that the key opens something. Only the button on show (`anchored`) is where the panel hangs:
     // the parts of other postures are in the view at no size, and a popover on each of them presented none.
     func appButton(side: CGFloat?, tight: Bool = false, anchored: Bool = false) -> some View {
         let name = front.now?.front?.name ?? ""
-        return Button { tick(.light); showPanel = true } label: {
+        return Button {
+            tick(.light)
+            if context == .terminal { front.loadTerminal(model.api) }
+            showPanel = true
+        } label: {
             HStack(spacing: 2) {
                 Image(systemName: name.isEmpty ? "macwindow" : AppsTab.symbol(name)).font(.system(size: side == nil ? 13 : 15, weight: .semibold))
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 7, weight: .bold)).opacity(0.75)
@@ -1466,7 +1481,7 @@ extension RemoteScreenView {
                 .position(x: r.midX, y: r.midY)
                 .allowsHitTesting(false)
                 .popover(isPresented: $showPanel) {
-                    ScreenPanel(snapshot: front.now, zoomed: zoomed) { a in
+                    ScreenPanel(snapshot: front.now, terminal: front.terminal) { a in
                         showPanel = false
                         panelAction(a)
                     }
@@ -1478,7 +1493,6 @@ extension RemoteScreenView {
         tick(.light)
         switch a {
         case .zoomWindow: if let w = front.now?.frontWindow { followWindow = true; zoomTo(w) }
-        case .wholeScreen: followWindow = false; withAnimation(Motion.quick) { filling = false; zoom = 1; pan = .zero }
         // Terminal's new window comes from the Mac (the old ones hidden, never a pile); elsewhere ⌘N.
         case .newWindow:
             if context == .terminal { openTerminal() } else { keys.tap(0x6e, with: [MacKey.command]); followSoon(front.now?.front?.bundle) }
@@ -1486,11 +1500,17 @@ extension RemoteScreenView {
         case .fullScreen: keys.tap(0x66, with: [MacKey.command, MacKey.control]); followSoon(front.now?.front?.bundle)
         case .closeWindow: keys.tap(0x77, with: [MacKey.command]); front.soon(model.api)
         case .hideRest: hideRest()
+        case .showAll:
+            let api = model.api
+            Task { try? await api.action("show-all"); front.soon(api) }
+        case .showTerminal(let id):
+            let api = model.api
+            followSoon("com.apple.Terminal")
+            Task { try? await api.action("terminal-show", ["id": id]) }
         case .activate(let app):
             let api = model.api
             followSoon(app.bundle)
             Task { try? await api.action("app-activate", ["bundle": app.bundle]) }
-        case .spotlight: keys.tap(MacKey.space, with: [MacKey.command])
         case .missionControl: keys.tap(MacKey.up, with: [MacKey.control])
         case .desktop: keys.tap(MacKey.f11)
         case .signIn: signingIn = true
@@ -1529,6 +1549,7 @@ extension RemoteScreenView {
         if padLayout, !r.contains(screen.cursor) { screen.move(to: CGPoint(x: r.midX, y: r.midY)) }
     }
     func frontChanged(_ now: MacWindows?) {
+        if let b = now?.front?.bundle, b != lastFront { lastFront = b }
         guard let now, let w = now.frontWindow else { return }
         if let want = followWant, now.front?.bundle == want {
             followWant = nil; followWindow = true; zoomTo(w)
@@ -1624,9 +1645,9 @@ struct ScreenPlan: Equatable {
 // The function row's tools, in the order they go down the side column folded: Done first, at the top, then this
 // screen's own tools, then the Mac's shortcuts. Fill/Fit last, since it's there only when the picture can change.
 // The app button (`app`) holds what the Mac's own shortcuts were (Spotlight, Mission Control, signing in) with the app
-// switcher and the window's actions; `key1`…`key3` are the keys of the app in front (ScreenContext); `tidy` hides
-// everything but the app in front (Richard, 2026-12-02: "it should be optimized for touch but smart").
-enum ScreenTool: CaseIterable { case done, keyboard, copy, paste, tidy, key1, key2, terminal, key3, app, fit }
+// switcher and the window's actions; `key1`…`key3` are the keys of the app in front (ScreenContext); `aux` is Write
+// once a Pencil has been used (Scribble), Spotlight before (Richard, 2026-12-02: "it should be optimized for touch but smart").
+enum ScreenTool: CaseIterable { case done, keyboard, copy, paste, aux, key1, key2, terminal, key3, app, fit }
 
 // The window's own insets (the camera at the top, the home bar at the foot), which the screen's plan keeps clear of
 // itself, since the view runs edge to edge.
@@ -2737,13 +2758,16 @@ struct TouchSurface: UIViewRepresentable {
         static let pencilSlop: CGFloat = 4, pencilHold: TimeInterval = 0.5
         func pencilTouches(_ phase: Raw, _ ts: Set<UITouch>, _ event: UIEvent?, in v: UIView) {
             guard let t = ts.first else { return }
-            let at = t.location(in: v)
+            pencilEvent(phase, at: t.location(in: v), t: t.timestamp, samples: (event?.coalescedTouches(for: t) ?? [t]).map { $0.location(in: v) })
+        }
+        // A Pencil touch, told apart as a tap, a drag or a hold. The build's Pencil comes through here too.
+        func pencilEvent(_ phase: Raw, at: CGPoint, t: TimeInterval, samples: [CGPoint]) {
             // Writing, the strokes are Scribble's; only a tap (to put the caret in a field) reaches the Mac.
             if parent.writing {
                 switch phase {
-                case .began: pencilStart = (at, t.timestamp)
+                case .began: pencilStart = (at, t)
                 case .ended:
-                    if let s = pencilStart, hypot(at.x - s.at.x, at.y - s.at.y) < 8, t.timestamp - s.t < 0.35 {
+                    if let s = pencilStart, hypot(at.x - s.at.x, at.y - s.at.y) < 8, t - s.t < 0.35 {
                         parent.onPencilMove?(s.at); parent.onPencil?(.began, s.at); parent.onPencil?(.ended, s.at)
                     }
                     pencilStart = nil
@@ -2755,7 +2779,7 @@ struct TouchSurface: UIViewRepresentable {
             switch phase {
             case .began:
                 // The pointer goes where the tip lands at once; the button waits to see a tap, a drag or a hold.
-                pencilStart = (at, t.timestamp); pencilDown = false; pencilLong = false
+                pencilStart = (at, t); pencilDown = false; pencilLong = false
                 parent.onPencilMove?(at)
                 pencilTimer?.invalidate()
                 pencilTimer = Timer.scheduledTimer(withTimeInterval: Self.pencilHold, repeats: false) { [weak self] _ in
@@ -2773,7 +2797,7 @@ struct TouchSurface: UIViewRepresentable {
                     pencilDown = true
                     parent.onPencil?(.began, s.at)
                 }
-                for c in event?.coalescedTouches(for: t) ?? [t] { parent.onPencil?(.changed, c.location(in: v)) }
+                for c in samples { parent.onPencil?(.changed, c) }
             case .ended, .cancelled:
                 pencilTimer?.invalidate()
                 if pencilDown { parent.onPencil?(.ended, at) }
@@ -2791,23 +2815,30 @@ struct TouchSurface: UIViewRepresentable {
                 if field.isFirstResponder { field.resignFirstResponder() }
             }
         }
-        // The build's Pencil (pose "screenpencil"): the same calls a real one makes, through pencilTouches' own rules:
-        // a tap, a press and drag, a long press.
+        // The build's Pencil (pose "screenpencil"), through pencilEvent's own rules and timer: a tap, a press and drag,
+        // a long press (the hold's timer decides it, as with a real tip).
         @objc func demo() {
             guard let v = view, v.bounds.width > 1, let w = v.window,
                   w.hitTest(v.convert(CGPoint(x: v.bounds.midX, y: v.bounds.midY), to: w), with: nil) === v else { return }
             let b = v.bounds
             func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: b.width * x, y: b.height * y) }
+            func now() -> TimeInterval { CACurrentMediaTime() }
             Task { @MainActor in
-                parent.onPencilMove?(at(0.3, 0.35)); parent.onPencil?(.began, at(0.3, 0.35)); try? await Task.sleep(nanoseconds: 80_000_000); parent.onPencil?(.ended, at(0.3, 0.35))
+                pencilEvent(.began, at: at(0.3, 0.35), t: now(), samples: [])
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                pencilEvent(.ended, at: at(0.3, 0.35), t: now(), samples: [])
                 try? await Task.sleep(nanoseconds: 900_000_000)
-                parent.onPencilMove?(at(0.4, 0.4)); parent.onPencil?(.began, at(0.4, 0.4))
-                for i in 1...30 { parent.onPencil?(.changed, at(0.4 + 0.2 * CGFloat(i) / 30, 0.4 + 0.15 * CGFloat(i) / 30)); try? await Task.sleep(nanoseconds: 33_000_000) }
-                parent.onPencil?(.ended, at(0.6, 0.55))
+                pencilEvent(.began, at: at(0.4, 0.4), t: now(), samples: [])
+                for i in 1...30 {
+                    let p = at(0.4 + 0.2 * CGFloat(i) / 30, 0.4 + 0.15 * CGFloat(i) / 30)
+                    pencilEvent(.moved, at: p, t: now(), samples: [p])
+                    try? await Task.sleep(nanoseconds: 33_000_000)
+                }
+                pencilEvent(.ended, at: at(0.6, 0.55), t: now(), samples: [])
                 try? await Task.sleep(nanoseconds: 900_000_000)
-                parent.onPencilMove?(at(0.55, 0.3))
-                try? await Task.sleep(nanoseconds: UInt64(Self.pencilHold * 1e9))
-                parent.onPencilSecondary?(at(0.55, 0.3))
+                pencilEvent(.began, at: at(0.55, 0.3), t: now(), samples: [])
+                try? await Task.sleep(nanoseconds: UInt64((Self.pencilHold + 0.3) * 1e9))
+                pencilEvent(.ended, at: at(0.55, 0.3), t: now(), samples: [])
             }
         }
 
