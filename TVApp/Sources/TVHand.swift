@@ -17,6 +17,10 @@ enum ThrowRules {
     static let projection: CGFloat = 0.2
     // Above the commit line, a release moving down faster than this is put back.
     static let downCancel: CGFloat = 200
+    // Out of the lip, a release must be moving up at least this fast to throw: a card lifted by a resting finger and
+    // carried up slowly is a page's scroll that met the lift, and a scroll must never send a film (gate on 02d0d86: a
+    // 0.25 s rest then a slow scroll sent at 127 pt/s). In the lip, any release throws.
+    static let leastThrow: CGFloat = 350
     // The commit line: this share of the screen's height above the card's rest, but never more than this share of the
     // way to the lip, so a card resting low on the page can still reach it (the line sat at or above the lip for them).
     // 0.24: at 0.3 the line sat 250 pt over a card resting low open upright, and a carry 13 pt short was put back (gate on
@@ -211,9 +215,9 @@ enum ThrowRules {
         // Let go with the card in the lip is a throw, however slowly it got there.
         let lip = Hand.shared.lipFrame
         if lip.height > 0, lip.contains(CGPoint(x: restCenter.x + offset.width, y: y)) { return .thrown }
-        if up && v.height <= -ThrowRules.throwSpeed { return .thrown }
-        if up && projectedY < commitY { return .thrown }
-        if above && v.height < ThrowRules.downCancel { return .thrown }
+        guard up, v.height <= -ThrowRules.leastThrow else { return .back }
+        if v.height <= -ThrowRules.throwSpeed { return .thrown }
+        if projectedY < commitY || above { return .thrown }
         return .back
     }
     // Let go and not thrown: home on a spring that starts at his release speed. Nothing is sent and nothing is said.
@@ -655,9 +659,10 @@ struct Liftable: ViewModifier {
             if vanish {
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 60_000_000)
-                    HandLog.note("vanish: the card's picture removed and the tab changed mid-flight")
+                    let tab = UserDefaults.standard.bool(forKey: "flickVanishTab")
+                    HandLog.note("vanish: the card's picture removed\(tab ? " and the tab changed" : "") mid-flight")
                     var t = Transaction(); t.disablesAnimations = true
-                    withTransaction(t) { Hand.shared.lifted = nil; model.tab = 0 }
+                    withTransaction(t) { Hand.shared.lifted = nil; if tab { model.tab = 0 } }
                 }
             }
         } else {

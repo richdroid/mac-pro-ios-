@@ -60,11 +60,12 @@ final class TVModel {
     func takeOff() {
         if airborne == nil { airborne = [] }
         airSerial += 1
-        let mine = airSerial
+        let mine = airSerial, at = Date()
+        HandLog.note("take-off: the start's state waits for the landing")
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 300_000_000)
             guard self.airSerial == mine, self.airborne != nil else { return }
-            HandLog.note("landing timer: state applied without the landing")
+            HandLog.note(String(format: "landing timer: state applied without the landing, %.0f ms after take-off", Date().timeIntervalSince(at) * 1000))
             self.touchedDown()
         }
     }

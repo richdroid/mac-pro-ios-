@@ -83,6 +83,7 @@ jobs:
           shelffilm() {
             local name=$1 how=$2 x=0.15 y=0.33 at extra=""
             [ "$how" = vanish ] && extra="-flickVanish YES"
+            [ "$how" = vanishtab ] && extra="-flickVanish YES -flickVanishTab YES"
             curl -s $M/fnormal/reset > /dev/null
             rm -f /tmp/tv-home-applied.log /tmp/tv-hitches.log
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$FD --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
@@ -93,7 +94,7 @@ jobs:
             if [ -n "$at" ]; then x=${at#*x=}; x=${x%%&*}; y=${at##*y=}; else echo "no card position for $name"; fi
             case $how in
               # Rests 0.25 s (the swell from 0.08 s, the lift at 0.2 s), then a quick flick up a quarter of the screen.
-              throw|vanish) $D "$DEVICE" path $x $y 0.25 $x $(echo "$y - 0.25" | bc -l) 0.12 0 || echo "path failed" ;;
+              throw|vanish|vanishtab) $D "$DEVICE" path $x $y 0.25 $x $(echo "$y - 0.25" | bc -l) 0.12 0 || echo "path failed" ;;
               # Rests 0.25 s, carried sideways and let go: back, nothing sent.
               back) $D "$DEVICE" path $x $y 0.25 $(echo "$x + 0.2" | bc -l) $y 0.4 0 || echo "path failed" ;;
               # Rests 0.25 s, a slow carry into the lip, a rest there, let go: a throw at any speed.
@@ -113,7 +114,7 @@ jobs:
           flicks() {
             posefilm flick$1 flick-starting 1
             posefilm flicklink$1 flick-link 0
-            for H in throw back carry quickup restscroll vanish; do shelffilm shelf-$H$1 $H; done
+            for H in throw back carry quickup restscroll vanish vanishtab; do shelffilm shelf-$H$1 $H; done
           }
           # The posture checked from the display's own screenshot, turned again until it is the shape wanted.
           ensure_turn() {
@@ -150,7 +151,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          (cd dist && zip -qr ../flick.zip . -i '*.png' '*.log' '*.mp4' || zip -q ../flick.zip /dev/null)
+          (cd dist && zip -qr ../flick.zip . -i '*.png' '*.log' '*.mp4' '*.txt' || zip -q ../flick.zip /dev/null)
           echo "$GITHUB_SHA ${{ job.status }}" > status.txt
           gh release view tv-flick-1202 >/dev/null 2>&1 || gh release create tv-flick-1202 --prerelease --title "TV flick repair (tv-flick-1202)" --notes "Branch check: flick films and logs."
           for f in flick.zip status.txt; do
