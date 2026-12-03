@@ -184,13 +184,20 @@ enum FlickReceipt {
         Task { _ = try? await TVBridge.post("flick-cancel", ["id": id], timeout: 8) }
     }
     @MainActor static func thrown(_ id: String) { if id == lifted { lifted = "" } }
+    // A throw that never went out (no stream, already on): the TV lets the lift go.
+    @MainActor static func drop(_ id: String) { if id == lifted { lifted = "" }; Task { _ = try? await TVBridge.post("flick-cancel", ["id": id], timeout: 8) } }
 }
 // Which file of a title was last started from this phone, by title and episode: so its row can say "Playing", and a pick
 // of another row is known to be another stream.
+// Kept across launches: a shelf throw plays the stream he last used for a title (Richard, 12-02), not only within one run.
 @MainActor enum PlayedStream {
-    private static var files: [String: String] = [:]
+    private static var files: [String: String] = UserDefaults.standard.dictionary(forKey: "playedStreams") as? [String: String] ?? [:]
     static func file(_ key: String) -> String? { files[key] }
-    static func set(_ key: String, _ file: String) { if files.count > 40 { files.removeAll() }; files[key] = file }
+    static func set(_ key: String, _ file: String) {
+        if files.count > 200 { files.removeAll() }
+        files[key] = file
+        UserDefaults.standard.set(files, forKey: "playedStreams")
+    }
 }
 // Whether the Mac had begun to answer a send, kept by the send itself: it runs on after the flick screen has closed.
 @MainActor final class HeardBox { var yes = false }
@@ -391,9 +398,11 @@ private struct Breathing: ViewModifier {
 struct PressCard: ButtonStyle {
     // The moment a finger lands, before it's a tap: time enough to start asking for what the tap will need.
     var onPress: (() -> Void)? = nil
+    // A card that lifts into the hand: it swells toward the lift instead (Hand.swelling), so it never shrinks first.
+    var lifts = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.965 : 1)
+            .scaleEffect(configuration.isPressed && !lifts ? 0.965 : 1)
             .brightness(configuration.isPressed ? -0.04 : 0)
             .animation(configuration.isPressed ? .easeOut(duration: 0.18).delay(0.06) : .spring(response: 0.3, dampingFraction: 0.7), value: configuration.isPressed)
             .onChange(of: configuration.isPressed) { _, down in if down { onPress?() } }
@@ -474,7 +483,12 @@ struct AppBrowse: View {
 struct HiddenInHand<Content: View>: View {
     let id: String
     @ViewBuilder var content: Content
-    var body: some View { let l = Hand.shared.lifted?.id; content.opacity(!id.isEmpty && (l == id || l == id + "#w") ? 0 : 1) }
+    var body: some View {
+        let l = Hand.shared.lifted?.id, w = Hand.shared.swelling
+        content
+            .scaleEffect(!id.isEmpty && (w == id || w == id + "#w") ? Hand.swellScale : 1)
+            .opacity(!id.isEmpty && (l == id || l == id + "#w") ? 0 : 1)
+    }
 }
 struct ShelfFlick: ViewModifier {
     let item: MediaItem
