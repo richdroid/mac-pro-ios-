@@ -160,7 +160,7 @@ struct MacSettings: View {
         }
         // The title's room under a side status bar is the list's margin, as on every pushed page (designer gate, 2026-11-14:
         // Settings sat 10 pt high folded and 30 pt low upright against Connections).
-        .contentMargins(.top, 4 + PaneHeading.roomAbove(statusBarTop), for: .scrollContent)
+        .contentMargins(.top, 4 + PaneHeading.roomAbove(statusBarTop) - PaneHeading.topRoom(statusBarTop), for: .scrollContent)
         .scrollsUnder(side == .right ? 1 : 0)
     }
     // Behind the gear on Status since the Console took a tab (Richard, 2026-11-13: "consolidate or move settings if need

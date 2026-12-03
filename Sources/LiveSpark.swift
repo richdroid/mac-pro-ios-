@@ -17,8 +17,13 @@ struct LiveSpark: UIViewRepresentable {
     // As SparkLine's: a reading that adds samples at the right end slides the line along by them over this long; nil, drawn
     // as it comes (mid-slide, on arriving).
     var slide: TimeInterval?
+    // How long a reading's slide takes: a short glide that eases out with the figure's roll, then the line rests until the
+    // next reading. It slid for the whole second, linearly, so open upright the charts under the tab bar's glass never
+    // stopped moving and the glass was composited again every frame: 0.36 to 0.51 s of late frames a second at rest on
+    // the runner, against 0.02 to 0.12 with the charts still (status-smooth-1202, round 1; Debug and Release alike).
+    static let glide: TimeInterval = 0.45
     func makeUIView(context: Context) -> LiveSparkView { LiveSparkView() }
-    func updateUIView(_ v: LiveSparkView, context: Context) { v.set(values, top: top, color: UIColor(color), slide: Diag.noSlide ? nil : slide) }
+    func updateUIView(_ v: LiveSparkView, context: Context) { v.set(values, top: top, color: UIColor(color), slide: slide) }
 }
 
 final class LiveSparkView: UIView {
@@ -71,7 +76,7 @@ final class LiveSparkView: UIView {
             a.fromValue = CGFloat(k) * step
             a.toValue = 0
             a.duration = slide
-            a.timingFunction = CAMediaTimingFunction(name: .linear)
+            a.timingFunction = CAMediaTimingFunction(name: .easeOut)
             strip.add(a, forKey: "slide")
         } else {
             drawn = new; lead = 0
@@ -133,6 +138,7 @@ struct LiveSpark: View {
     var top: Double?
     var color: Color = macBlue
     var slide: TimeInterval?
+    static let glide: TimeInterval = 0.45
     var body: some View { SparkLine(values: values, top: top, color: color, slide: slide) }
 }
 #endif

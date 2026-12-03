@@ -606,7 +606,7 @@ struct RootView: View {
             TabView(selection: tabBinding) {
                 ForEach(Self.railItems) { it in
                     Tab(value: it.value) {
-                        screen(it.value).environment(\.duoTabFront, model.tab == it.value).diagNoBar()
+                        screen(it.value).environment(\.duoTabFront, model.tab == it.value)
                     } label: { it.label }
                         // The updates waiting, as a number on the Apps tab, the App Store's way.
                         .badge(badge(it.value))
@@ -680,6 +680,11 @@ struct PaneHeading: View {
     // foot lost the corner of its first letter to it, the E of Everything open flat at a larger text size (Richard,
     // 2026-12-02: "also look at how the text is cut off"). Every page's title row keeps this clear (headingRow).
     static let cornerRoom: CGFloat = 8
+    // And above it where the clock is across the top (open upright), where the row's top corner cut into a first letter
+    // with a corner of its own (the V of Version History, the E of Everything; CI c0c8b37 at 2x). The list's top margin
+    // gives the same back, so the title stays on the tabs' title line. Where the clock is on the side the title already
+    // has room above it (roomAbove).
+    static func topRoom(_ statusBarTop: CGFloat) -> CGFloat { statusBarTop < 20 ? 0 : 8 }
     var body: some View {
         HStack(alignment: .center) {
             Text(title).font(.largeTitle.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8)
@@ -1198,7 +1203,7 @@ struct WebTile: View {
                 // Only a picture here: a touch on it belongs to the page's scrolling or opens the full history.
                 // Sliding along by each second's sample, as the figure rolls (never mid-slide or on arriving). Drawn and slid
                 // by Core Animation (LiveSpark), never by SwiftUI frame by frame.
-                LiveSpark(values: spark, top: top, slide: NavTransit.shared.active || AppModel.justArrived ? nil : min(MacPrefs.liveEvery, 2))
+                LiveSpark(values: spark, top: top, slide: NavTransit.shared.active || AppModel.justArrived ? nil : LiveSpark.glide)
                     .frame(height: 42).padding(.top, 8)
             }
         }
@@ -3001,8 +3006,9 @@ struct SignInView: View {
         if let note { Section { FailText(note) } }
     }
     func heading(shown: Bool) -> some View {
+        // Bottom room only: its Form keeps the system's top margin, and its C clears the row's top corner anyway.
         Section { PaneHeading(title: "Connection", shown: shown) }
-            .headingRow()
+            .headingRow(top: false)
     }
     var body: some View {
         NavigationStack {
@@ -3359,29 +3365,6 @@ struct ShareSheet: View { let url: URL; var body: some View { Text(url.lastPathC
 struct StatusBarFade: ViewModifier {
     @State private var top: CGFloat = 0
     func body(content: Content) -> some View {
-        if Diag.mask { masked(content) } else { faded(content) }
-    }
-    // Drawn over the page in its own background colour, not as a mask: a mask renders everything under it offscreen
-    // again on every frame anything in it changes, the whole display's worth, each second's figures and the charts'
-    // slide with them (status-smooth-1202: open upright and open flat, where the page is largest, ran 27 to 59 % late
-    // at rest). The page's background is behind the fade either way, so it looks the same: content fading into it.
-    func faded(_ content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
-            .overlay {
-                if top > 20 {
-                    VStack(spacing: 0) {
-                        groupedBackground.frame(height: top - 12)
-                        LinearGradient(colors: [groupedBackground, groupedBackground.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 14)
-                        Spacer(minLength: 0)
-                    }
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                }
-            }
-    }
-    func masked(_ content: Content) -> some View {
         content
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
             .mask {
@@ -3402,26 +3385,6 @@ struct StatusBarFade: ViewModifier {
 struct TabBarFade: ViewModifier {
     @State private var foot: CGFloat = 0
     func body(content: Content) -> some View {
-        if Diag.mask { masked(content) } else { faded(content) }
-    }
-    // An overlay in the page's background colour, as StatusBarFade's: the same fade, with no offscreen pass.
-    func faded(_ content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { foot = $0 }
-            .overlay {
-                if foot > 40 {
-                    VStack(spacing: 0) {
-                        Spacer(minLength: 0)
-                        LinearGradient(colors: [groupedBackground.opacity(0), groupedBackground], startPoint: .top, endPoint: .bottom).frame(height: 18)
-                        groupedBackground.frame(height: foot)
-                    }
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                }
-            }
-    }
-    func masked(_ content: Content) -> some View {
         content
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { foot = $0 }
             .mask {
@@ -3439,23 +3402,20 @@ struct TabBarFade: ViewModifier {
     }
 }
 
-extension View {
-    // status-smooth-1202's profiling only (Diag.noBar): no tab bar, so no glass over the page.
-    @ViewBuilder func diagNoBar() -> some View {
-        #if os(iOS)
-        if Diag.noBar { self.toolbarVisibility(.hidden, for: .tabBar) } else { self }
-        #else
-        self
-        #endif
-    }
-}
 
 extension View {
     // A page's title as its List's first row (PaneHeading): no card behind it, no separator, at the cards' edge, with room
     // under it so the row's rounded corner never cuts into its first letter.
-    func headingRow() -> some View {
-        listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: PaneHeading.cornerRoom, trailing: 0))
+    func headingRow(top: Bool = true) -> some View { modifier(HeadingRow(top: top)) }
+}
+
+struct HeadingRow: ViewModifier {
+    @Environment(\.statusBarTop) private var statusBarTop
+    var top = true
+    func body(content: Content) -> some View {
+        content
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: top ? PaneHeading.topRoom(statusBarTop) : 0, leading: 0, bottom: PaneHeading.cornerRoom, trailing: 0))
             .listRowSeparator(.hidden)
     }
 }

@@ -41,6 +41,7 @@ struct AppPage: View {
 }
 
 struct AppInfoView: View {
+    @Environment(\.statusBarTop) private var statusBarTop
     let model: AppModel
     @ObservedObject private var seeds: SeedStore
     let file: String
@@ -130,7 +131,7 @@ struct AppInfoView: View {
                 }
             }
         }
-        .contentMargins(.top, 4, for: .scrollContent)
+        .contentMargins(.top, 4 - PaneHeading.topRoom(statusBarTop), for: .scrollContent)
         .contentMargins(.bottom, 24, for: .scrollContent)
         .scrollsUnder()
         .keepsPlace("appinfo-\(file)-\(side)", proxy)

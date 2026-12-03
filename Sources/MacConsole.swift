@@ -376,7 +376,7 @@ struct ConsolePage<Left: View, Right: View>: View {
             }
             // The title's room under a side status bar is the list's margin, not the row's: inside the row it pushed the
             // title down into the row's rounded corner, which notched the F of Fans and the M of Mac (CI d9c229c).
-            .contentMargins(.top, 4 + PaneHeading.roomAbove(statusBarTop), for: .scrollContent)
+            .contentMargins(.top, 4 + PaneHeading.roomAbove(statusBarTop) - PaneHeading.topRoom(statusBarTop), for: .scrollContent)
             .scrollsUnder(side == .right ? 1 : 0)
             .keepsPlace(place, proxy)
             .task(id: startAt) {

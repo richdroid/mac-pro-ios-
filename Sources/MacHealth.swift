@@ -690,7 +690,7 @@ struct MacHealthView: View {
             .environment(\.defaultMinListRowHeight, 40)
             .onGeometryChange(for: Bool.self) { $0.size.height > 820 } action: { if side == .all { roomy = $0 } }
             .listSectionSpacing(16)
-            .contentMargins(.top, 4 + PaneHeading.roomAbove(statusBarTop), for: .scrollContent)
+            .contentMargins(.top, 4 + PaneHeading.roomAbove(statusBarTop) - PaneHeading.topRoom(statusBarTop), for: .scrollContent)
             .scrollsUnder(side == .right ? 1 : 0)
             .keepsPlace("machealth", proxy)
             // The build's shot of the Memory row, the last part, wherever the posture puts it.
@@ -879,7 +879,7 @@ struct MacRestartView: View {
                     }
                 }
             }
-            .contentMargins(.top, 4 + PaneHeading.roomAbove(statusBarTop), for: .scrollContent)
+            .contentMargins(.top, 4 + PaneHeading.roomAbove(statusBarTop) - PaneHeading.topRoom(statusBarTop), for: .scrollContent)
             .scrollsUnder(side == .right ? 1 : 0)
             .keepsPlace("macrestart", proxy)
         }

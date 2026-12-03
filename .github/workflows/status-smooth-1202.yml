@@ -1,9 +1,9 @@
-name: Mac Pro Status at rest on the big displays (status-smooth-1202)
-# Branch-only profiling: Status at rest with readings changing every second (the stand-in Mac on 9021), open upright and
-# open flat, in Debug and Release, each suspect turned off in turn (Sources/Diag.swift): the old full-page masks
-# (-diagMask YES, main as it is), the charts' slide, the tab bar's glass, the live readings. Every run has its swipe log
-# (late frames, every landing) and stall samples; no films, so the recorder doesn't load the runner. Removed before the
-# branch merges.
+name: Mac Pro Status smoothness and page titles (status-smooth-1202)
+# Branch-only, round 2: this branch beside main 17b6781, each in its own job, folded, open upright and open flat. Status
+# at rest with readings changing every second (the stand-in Mac on 9021), Debug and Release, unfilmed so the recorder
+# doesn't load the runner (swipe log, frame log, stall samples); one film a posture of Status at rest and flung, for the
+# gate; and every page whose title is its List's first row, and every tab's title, at the default text size and XXL.
+# Removed before the branch merges.
 on:
   push:
     branches: [status-smooth-1202]
@@ -15,12 +15,20 @@ concurrency:
   cancel-in-progress: true
 jobs:
   shots:
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [base, head]
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 140
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check out the base (main 17b6781)
+        if: matrix.rev == 'base'
+        run: git checkout -q 17b6781
       - name: Draw the launch art
         run: swift ci/launch-glow.swift Assets.xcassets/LaunchHero.imageset
       - name: Generate Xcode project
@@ -36,9 +44,9 @@ jobs:
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
           xcodebuild -project MacPro.xcodeproj -scheme MacPro -configuration Release -sdk iphonesimulator \
             -derivedDataPath build-rel CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build-rel.log | tail -1 || echo "::warning::Release build failed"
-      - name: Status at rest
+      - name: Shots and films
         continue-on-error: true
-        timeout-minutes: 70
+        timeout-minutes: 85
         run: |
           set +e
           exec > >(tee dist/sim.log) 2>&1
@@ -86,64 +94,82 @@ jobs:
             logs $n
             sleep 1
           }
-          # Every page whose title is its List's first row, at the default text size and at XXL (larger sizes put the
-          # title's first letter into the row's corner: Richard's Everything, open flat). name suffix, display.
+          # Every page whose title is its List's first row, and every tab, at the default text size and XXL. suffix, display.
           titles() {
-            local x=$1 z P
+            local x=$1 d=$2 z P
             for z in default XXL; do
               if [ $z = XXL ]; then xcrun simctl ui "$DEVICE" content_size extra-extra-large; else xcrun simctl ui "$DEVICE" content_size large; fi
-              for P in "health -tab 5 -pose health" "restart -tab 5 -pose restart" "versions -tab 1 -pose versions" "processes -tab 0 -openProcesses cpu" "settings -tab 9"; do
+              for P in "health -tab 5 -pose health" "restart -tab 5 -pose restart" "versions -tab 1 -pose versions" "processes -tab 0 -openProcesses cpu" "settings -tab 9" "connection -tab 0 -pose signin" "tab0 -tab 0" "tab1 -tab 1" "tab2 -tab 2" "tab5 -tab 5" "tab6 -tab 6"; do
                 set -- $P; local n=$1; shift
                 xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 "$@" > /dev/null
                 sleep 9
-                xcrun simctl io "$DEVICE" screenshot --display=3 dist/macpro-title-$n-$z$x.png > /dev/null 2>&1
+                xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-title-$n-$z$x.png > /dev/null 2>&1
                 xcrun simctl terminate "$DEVICE" $MAC || true
               done
             done
             xcrun simctl ui "$DEVICE" content_size large
           }
-          variants() {
-            local x=$1
-            rest overlay$x
-            rest mask$x -diagMask YES
-            rest mask-noslide$x -diagMask YES -diagSlide NO
-            rest overlay-nobar$x -diagBar NO
-            rest overlay-noslide$x -diagSlide NO
-            rest overlay-nolive$x -diagLive NO
+          # Status left at rest, unfilmed: 8 s to launch, 22 s more. name, display, then the app's own arguments.
+          rest() {
+            local n=macpro-rest-$1 d=$2; shift 2
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9021 -swipeLog YES -frameLog YES -tab 0 "$@" > /dev/null
+            sleep 30
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/$n.png > /dev/null 2>&1
+            xcrun simctl terminate "$DEVICE" $MAC || true
+            logs $n
+            sleep 1
+          }
+          # Status filmed at rest and flung, for the gate: 18 s at rest, two flings down and back. name, display, x.
+          film() {
+            local n=macpro-film-$1 d=$2 x=$3 i
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$n.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9021 -swipeLog YES -frameLog YES -tab 0 > /dev/null
+            sleep 18
+            for i in 1 2; do $D "$DEVICE" drag $x 0.8 $x 0.3 0.15 || echo "drag failed"; sleep 1.5; done
+            for i in 1 2; do $D "$DEVICE" drag $x 0.3 $x 0.8 0.15 || true; sleep 1.5; done
+            sleep 6
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" $MAC || true
+            logs $n
+          }
+          posture() {
+            local x=$1 d=$2 fx=$3
+            xcrun simctl install "$DEVICE" $DBG
+            titles $x $d
+            rest debug$x $d
+            film status$x $d $fx
+            [ -d $REL ] && { xcrun simctl install "$DEVICE" $REL; rest release$x $d; }
           }
           $D "$DEVICE" pose closed || true; sleep 5
           $D "$DEVICE" rotate 1 || true; sleep 5
           $D "$DEVICE" rotate 3 || true; sleep 5
+          date
+          posture -folded 1 0.45
           $D "$DEVICE" pose open || true; sleep 5
           $D "$DEVICE" rotate 1 || true; sleep 5
           orient portrait
           date
-          xcrun simctl install "$DEVICE" $DBG
-          titles -upright
-          variants -upright-debug
-          rest overlay-full1-upright-debug -fullEvery 1
-          rest mask-full1-upright-debug -diagMask YES -fullEvery 1
-          [ -d $REL ] && { xcrun simctl install "$DEVICE" $REL; variants -upright-release; }
-          date
+          posture -upright 3 0.5
           $D "$DEVICE" rotate 3 || true; sleep 5
           orient land
-          xcrun simctl install "$DEVICE" $DBG
-          titles -flat
-          variants -flat-debug
-          [ -d $REL ] && { xcrun simctl install "$DEVICE" $REL; variants -flat-release; }
+          date
+          posture -flat 3 0.25
           date
           python3 ci/stall-names.py $DBG $(ls dist/*-stalls.txt | grep -v release) > dist/stalls-named-debug.log 2>&1 || true
-          [ -d $REL ] && python3 ci/stall-names.py $REL dist/*-release-stalls.txt > dist/stalls-named-release.log 2>&1 || true
+          [ -d $REL ] && python3 ci/stall-names.py $REL dist/*release*-stalls.txt > dist/stalls-named-release.log 2>&1 || true
           ls dist | wc -l; du -sh dist
       - name: Publish
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          X: ${{ matrix.rev }}
         run: |
-          (cd dist && zip -qr ../shots.zip . -i '*.png' || zip -q ../shots.zip /dev/null)
-          (cd dist && zip -qr ../logs.zip . -i '*.log' '*.txt' || zip -q ../logs.zip /dev/null)
-          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
-          gh release view status-smooth-1202-shots >/dev/null 2>&1 || gh release create status-smooth-1202-shots --prerelease --title "Mac Pro Status at rest (status-smooth-1202)" --notes "Branch status-smooth-1202: Status at rest on the big displays, profiled."
-          for f in shots.zip logs.zip status.txt; do
+          (cd dist && zip -qr ../shots-$X.zip . -i '*.png' || zip -q ../shots-$X.zip /dev/null)
+          (cd dist && zip -qr0 ../films-$X.zip . -i '*.mp4' || zip -q ../films-$X.zip /dev/null)
+          (cd dist && zip -qr ../logs-$X.zip . -i '*.log' '*.txt' || zip -q ../logs-$X.zip /dev/null)
+          echo "$GITHUB_SHA $X $(git rev-parse HEAD) ${{ job.status }}" > status-$X.txt
+          gh release view status-smooth-1202-shots >/dev/null 2>&1 || gh release create status-smooth-1202-shots --prerelease --title "Mac Pro Status at rest (status-smooth-1202)" --notes "Branch status-smooth-1202: Status at rest and page titles, beside main 17b6781."
+          for f in shots-$X.zip films-$X.zip logs-$X.zip status-$X.txt; do
             for i in 1 2 3; do gh release upload status-smooth-1202-shots "$f" --clobber && break; sleep 15; done
           done

@@ -505,6 +505,7 @@ struct BuildNotes: Codable, Identifiable, Equatable {
 // Every finished build that changed the app, newest first: its number, when, and what changed, the one on this iPhone
 // marked. Pushed on the Apps tab's stack, with the system's own Back (the Duo's way, 2026-11-08 ruling).
 struct VersionHistoryView: View {
+    @Environment(\.statusBarTop) private var statusBarTop
     // Held, not watched: the page redraws for its own app's entry (seeds) and the installer, never for a reading.
     let model: AppModel
     @ObservedObject private var seeds: SeedStore
@@ -637,7 +638,7 @@ struct VersionHistoryView: View {
             }
             }
         }
-        .contentMargins(.top, 4, for: .scrollContent)
+        .contentMargins(.top, 4 - PaneHeading.topRoom(statusBarTop), for: .scrollContent)
         // At the end of the list the card's foot rests clear of the fade above the tab bar, ending on its rounded corners
         // as Apps does, not dissolving into it (CI ac93e14's film, open upright).
         .contentMargins(.bottom, 24, for: .scrollContent)

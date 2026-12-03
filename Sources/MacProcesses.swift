@@ -18,6 +18,7 @@ enum ProcessSort: String, Identifiable, Hashable, CaseIterable {
 }
 
 struct ProcessesView: View {
+    @Environment(\.statusBarTop) private var statusBarTop
     // Held, not watched: nothing here comes from the status, so a reading never redraws the list.
     let model: AppModel
     @Environment(\.paneLayout) private var panes
@@ -91,7 +92,7 @@ struct ProcessesView: View {
             if notes, let note { Section { FailText(note) } }
             if chooser { Section { rowsBody(by) } } else { Section(by.title) { rowsBody(by) } }
         }
-        .contentMargins(.top, 4, for: .scrollContent)
+        .contentMargins(.top, 4 - PaneHeading.topRoom(statusBarTop), for: .scrollContent)
         .scrollsUnder(by == .memory && !chooser ? 1 : 0)
         .keepsPlace("processes", proxy)
         .refreshable { await load() }
