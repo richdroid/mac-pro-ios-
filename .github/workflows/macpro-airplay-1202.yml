@@ -68,9 +68,9 @@ jobs:
             # The card scrolled to by the link a tapped music notification carries (cold launch each time).
             PORT=9061 film music-airplay$x $d 7 "" -tab 6 -pose consoleboard -openLink macproapp://music
             PORT=9068 film music-otherdevice$x $d 8 "" -tab 6 -pose consoleboard -openLink macproapp://music
-            PORT=9062 film music-connecting$x $d 3 "" -tab 6 -pose consoleboard -openLink macproapp://music
-            PORT=9067 film music-ended$x $d 3 "" -tab 6 -pose consoleboard -openLink macproapp://music
-            film music-idle$x $d 3 "" -tab 6 -pose consoleboard -openLink macproapp://music
+            PORT=9062 film music-connecting$x $d 8 "" -tab 6 -pose consoleboard -openLink macproapp://music
+            PORT=9067 film music-ended$x $d 8 "" -tab 6 -pose consoleboard -openLink macproapp://music
+            film music-idle$x $d 8 "" -tab 6 -pose consoleboard -openLink macproapp://music
             # Next and Pause pressed in the session (the Mac sends them to the phone's remote).
             # The keys pressed once the link has landed on the card (round 3 pressed while it was still scrolling).
             PRE=16 PORT=9061 film music-press$x $d 4 "tap music.next;tap music.playpause" -tab 6 -pose consoleboard -openLink macproapp://music
