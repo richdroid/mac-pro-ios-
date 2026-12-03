@@ -185,7 +185,12 @@ struct RemoteScreenView: View {
             // Zoom In on the window in front, then followed as the Mac reports it.
             case "screensmart":
                 screen.showSample()
-                Task { try? await Task.sleep(nanoseconds: 3_000_000_000); if let w = front.now?.frontWindow { followWindow = true; zoomTo(w) } }
+                Task {
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    for _ in 0..<40 where front.now?.frontWindow == nil { try? await Task.sleep(nanoseconds: 250_000_000) }
+                    RegionLog.note("pose screensmart: front window \(front.now?.frontWindow.map { "\($0.app)" } ?? "none")")
+                    if let w = front.now?.frontWindow { followWindow = true; zoomTo(w) }
+                }
             // A Pencil's path, through the same calls a real one makes (TouchSurface's pencil handling): tap, press and
             // drag, long press. The simulator has no Pencil; the log says what reached the Mac.
             case "screenpencil":
@@ -613,15 +618,15 @@ struct RemoteScreenView: View {
                 // The first-use card sits over the picture's touch surface, so its Got it can be pressed: under it, the picture
                 // took the tap as a click on the Mac and the card could never be put away.
                 if showHint, screen.hasPicture { place(gestureHint, p.picture) }
-                place(functionRow(tight: p.fnRow.width > 0 && p.fnRow.width < 400, atTop: p.fnRow.minY < p.picture.minY), p.fnRow)
+                place(functionRow(tight: p.fnRow.width > 0 && p.fnRow.width < 400, atTop: p.fnRow.minY < p.picture.minY, anchored: p.fnRow.width > 1), p.fnRow)
                 // Folded beside the camera, the same tools down the side, each in its own place.
                 ForEach(Array(zip(ScreenTool.allCases, p.tools)), id: \.0) { t, r in
-                    tool(t).frame(width: r.width, height: r.height).position(x: r.midX, y: r.midY)
+                    tool(t, anchored: true).frame(width: r.width, height: r.height).position(x: r.midX, y: r.midY)
                 }
                 place(MacKeyboardView(keys: keys), p.keyboard)
                 place(modifierRow, p.modRow)
                 place(trackpad, p.trackpad)
-                place(dock(area.width, crease: p.crease), p.dock)
+                place(dock(area.width, crease: p.crease, anchored: p.dock.width > 1), p.dock)
             }
             .opacity(placed ? 1 : 0)
             // The one field the system keyboard types into, wherever its button is.
@@ -629,6 +634,7 @@ struct RemoteScreenView: View {
                 .frame(width: 1, height: 1).opacity(0.01)
         }
         .frame(width: area.width, height: area.height, alignment: .topLeading)
+        .overlayPreferenceValue(PanelAnchorKey.self) { panelHost($0) }
         // Not while the Screen is opening: its first layout is of an empty display (0 × 0, then the real size a moment
         // later, then the camera's and hinge's regions), and moving from that one to the real one grew every part out of
         // the top-left corner. The parts are simply put in place until the display has been its real size for a moment.
@@ -668,20 +674,20 @@ struct RemoteScreenView: View {
     // Where a MacBook's function keys are: the Mac's own shortcuts on the left, this screen's tools and Done on the right.
     // `tight`: beside the cover's camera the row is 370 pt, not 446, so its gaps and its keys' least width come in a little.
     // `atTop`: the row is above the picture, so what a tool says (the clipboard's message) goes under it, not off the display.
-    func functionRow(tight: Bool, atTop: Bool = false) -> some View {
+    func functionRow(tight: Bool, atTop: Bool = false, anchored: Bool = false) -> some View {
         HStack(spacing: tight ? 3 : 5) {
-            ForEach([ScreenTool.app, .terminal, .key1, .key2, .key3], id: \.self) { tool($0, tight: tight) }
+            ForEach([ScreenTool.app, .terminal, .key1, .key2, .key3], id: \.self) { tool($0, tight: tight, anchored: anchored) }
             Spacer(minLength: tight ? 2 : 6)
             ForEach([ScreenTool.keyboard, .copy, .paste, .tidy, .fit, .done], id: \.self) { tool($0, below: atTop) }
         }
     }
     var showsFit: Bool { zoomed || fillZoom > 1.01 }
-    @ViewBuilder func tool(_ t: ScreenTool, tight: Bool = false, below: Bool = false) -> some View {
+    @ViewBuilder func tool(_ t: ScreenTool, tight: Bool = false, below: Bool = false, anchored: Bool = false) -> some View {
         switch t {
         case .key1, .key2, .key3:
             let k = context.keys[t == .key1 ? 0 : t == .key2 ? 1 : 2]
             fnKey(k.label, k.icon, k.a11y, tight: tight) { keys.tap(k.sym, with: k.mods) }
-        case .app: appButton(side: nil, tight: tight)
+        case .app: appButton(side: nil, tight: tight, anchored: anchored)
         // Terminal, opened on the Mac. A window glyph here sent App Exposé, which he read as Terminal and got every window
         // instead (Richard, 2026-11-07: "terminal button works like show all windows button"). App Exposé is still
         // three fingers down.
@@ -749,6 +755,8 @@ struct RemoteScreenView: View {
     }
     // Filled again whenever the space or the Mac's picture changes size, with the pointer kept in view.
     func applyFill() {
+        // Zoomed to a window, the window decides the zoom (zoomTo), not the fill.
+        if followWindow { pan = clampedPan(pan); return }
         guard filling else { pan = clampedPan(pan); return }
         if abs(zoom - fillZoom) > 0.001 { zoom = fillZoom }
         pan = clampedPan(pan)
@@ -1278,7 +1286,7 @@ struct RemoteScreenView: View {
     static let dockKey: CGFloat = 40, dockGap: CGFloat = 4
     // Nine places: the left half's nine keys, and the right half's eight things plus Fit when it shows.
     static let dockHalf: CGFloat = dockKey * 9 + dockGap * 8
-    @ViewBuilder func dock(_ width: CGFloat, crease: CGRect?) -> some View {
+    @ViewBuilder func dock(_ width: CGFloat, crease: CGRect?, anchored: Bool = false) -> some View {
         if let crease, crease.minX > 0, crease.maxX < width {
             // Half the fold, never under 20 pt, plus a little air.
             let half = max(20, crease.width / 2) + 6
@@ -1291,7 +1299,7 @@ struct RemoteScreenView: View {
                 // to the far left (Richard's screenshots, 2026-11-25, "the bottom controls are broken").
                 ZStack(alignment: .trailing) {
                     Color.clear.frame(height: 1)
-                    if dockOpen { capsule { HStack(spacing: Self.dockGap) { dockKeys(compact: each < Self.dockHalf) }.frame(width: each, alignment: .leading) } }
+                    if dockOpen { capsule { HStack(spacing: Self.dockGap) { dockKeys(compact: each < Self.dockHalf, anchored: anchored) }.frame(width: each, alignment: .leading) } }
                 }
                 .frame(width: max(0, crease.midX - half))
                 Color.clear.frame(width: half * 2, height: 1)
@@ -1309,9 +1317,9 @@ struct RemoteScreenView: View {
             // sideways (about 680 pt): it ran off both edges, Done included. The clipboard and sign-in fold into one
             // menu first; if it still doesn't fit, the row scrolls rather than cuts anything off.
             ViewThatFits(in: .horizontal) {
-                capsule { if dockOpen { dockKeys() }; dockTools() }
-                capsule { if dockOpen { dockKeys(compact: true) }; dockTools(compact: true) }
-                ScrollView(.horizontal, showsIndicators: false) { capsule { if dockOpen { dockKeys(compact: true) }; dockTools(compact: true) } }
+                capsule { if dockOpen { dockKeys(anchored: anchored) }; dockTools() }
+                capsule { if dockOpen { dockKeys(compact: true, anchored: anchored) }; dockTools(compact: true) }
+                ScrollView(.horizontal, showsIndicators: false) { capsule { if dockOpen { dockKeys(compact: true, anchored: anchored) }; dockTools(compact: true) } }
                     .frame(width: width)
             }
             .frame(width: width)
@@ -1326,9 +1334,9 @@ struct RemoteScreenView: View {
     // the arrows. The generic shortcuts that were here (Spotlight, Mission Control, the ⌘-Tab key) are in the app's panel,
     // so every key in the dock does something for the app he's in (Richard, 2026-12-02, of the old row: "this still looks
     // retarded").
-    @ViewBuilder func dockKeys(compact: Bool = false) -> some View {
+    @ViewBuilder func dockKeys(compact: Bool = false, anchored: Bool = false) -> some View {
         let k = Self.dockKey
-        appButton(side: k)
+        appButton(side: k, anchored: anchored)
         ForEach(Array(context.keys.prefix(compact ? 2 : 3).enumerated()), id: \.offset) { _, c in
             keyButton(c.label, icon: c.icon, c.a11y) { keys.tap(c.sym, with: c.mods) }.frame(width: k, height: k)
         }
@@ -1430,24 +1438,40 @@ struct RemoteScreenView: View {
 // MARK: - What's on the Mac (Richard, 2026-12-02: "it should be optimized for touch but smart")
 extension RemoteScreenView {
     var context: ScreenContext { ScreenContext(bundle: front.now?.front?.bundle) }
-    // The app in front, as the button that opens its panel: the app's own glyph, so the dock says which app it's in.
-    func appButton(side: CGFloat?, tight: Bool = false) -> some View {
+    // The app in front, as the button that opens its panel: the app's own glyph with the pop-up mark, so the dock says
+    // which app it's in and that the key opens something. Only the button on show (`anchored`) is where the panel hangs:
+    // the parts of other postures are in the view at no size, and a popover on each of them presented none.
+    func appButton(side: CGFloat?, tight: Bool = false, anchored: Bool = false) -> some View {
         let name = front.now?.front?.name ?? ""
         return Button { tick(.light); showPanel = true } label: {
-            Image(systemName: name.isEmpty ? "macwindow" : AppsTab.symbol(name)).font(.system(size: side == nil ? 13 : 15, weight: .semibold))
-                .frame(width: side, height: side)
-                .frame(minWidth: side == nil ? (tight ? 27 : 30) : nil, maxWidth: side == nil ? 44 : nil, minHeight: side == nil ? 32 : nil)
-                .contentShape(Rectangle())
+            HStack(spacing: 2) {
+                Image(systemName: name.isEmpty ? "macwindow" : AppsTab.symbol(name)).font(.system(size: side == nil ? 13 : 15, weight: .semibold))
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 7, weight: .bold)).opacity(0.75)
+            }
+            .frame(width: side, height: side)
+            .frame(minWidth: side == nil ? (tight ? 34 : 38) : nil, maxWidth: side == nil ? 48 : nil, minHeight: side == nil ? 32 : nil)
+            .contentShape(Rectangle())
         }
         .buttonStyle(ToolPlateStyle(on: showPanel)).foregroundStyle(.white)
         .accessibilityLabel(name.isEmpty ? "Apps and windows" : "\(name): apps and windows")
-        .accessibilityIdentifier("screen.app")
-        .popover(isPresented: $showPanel) {
-            ScreenPanel(snapshot: front.now, zoomed: zoomed) { a in
-                showPanel = false
-                panelAction(a)
-            }
-            .presentationCompactAdaptation(.popover)
+        .accessibilityIdentifier(anchored ? "screen.app" : "screen.app.hidden")
+        .anchorPreference(key: PanelAnchorKey.self, value: .bounds) { anchored ? $0 : nil }
+    }
+    // The panel, hung once from wherever the app button is showing.
+    func panelHost(_ a: Anchor<CGRect>?) -> some View {
+        GeometryReader { g in
+            let r = a.map { g[$0] } ?? CGRect(x: g.size.width / 2, y: g.size.height - 40, width: 1, height: 1)
+            Color.clear
+                .frame(width: max(r.width, 1), height: max(r.height, 1))
+                .position(x: r.midX, y: r.midY)
+                .allowsHitTesting(false)
+                .popover(isPresented: $showPanel) {
+                    ScreenPanel(snapshot: front.now, zoomed: zoomed) { a in
+                        showPanel = false
+                        panelAction(a)
+                    }
+                    .presentationCompactAdaptation(.popover)
+                }
         }
     }
     func panelAction(_ a: ScreenPanel.Action) {

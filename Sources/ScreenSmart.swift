@@ -27,6 +27,8 @@ struct MacWindows: Decodable, Equatable {
         front = try? c.decodeIfPresent(Front.self, forKey: .front)
         windows = (try? c.decodeIfPresent([Win].self, forKey: .windows)) ?? []
         apps = (try? c.decodeIfPresent([App].self, forKey: .apps)) ?? []
+        // The login window (the Mac locked or its display asleep) and other faceless processes aren't an app he's in.
+        if let f = front, !apps.isEmpty, !apps.contains(where: { $0.pid == f.pid }) { front = nil }
     }
     // The front app's frontmost window.
     var frontWindow: Win? { front.flatMap { f in windows.first { $0.pid == f.pid } } }
@@ -60,7 +62,7 @@ struct MacWindows: Decodable, Equatable {
     }
     private func read(_ api: API, fresh: Bool = false) async {
         guard let d = try? await api.data("/api/mac/windows" + (fresh ? "?fresh=1" : "")),
-              let w = try? JSONDecoder().decode(MacWindows.self, from: d), w.front != nil else { return }
+              let w = try? JSONDecoder().decode(MacWindows.self, from: d), w.front != nil || !w.apps.isEmpty else { return }
         if w != now { now = w }
     }
 }
@@ -96,6 +98,12 @@ enum ScreenContext: Equatable {
                       Key(label: "", icon: "text.magnifyingglass", a11y: "Find", sym: 0x66, mods: [MacKey.command])]
         }
     }
+}
+
+// Where the app button is on show, for the one popover the Screen hangs its panel from.
+struct PanelAnchorKey: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
 }
 
 // The app button's panel: the app in front and what can be done to its window, every open app one tap away, and the
