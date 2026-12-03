@@ -40,6 +40,9 @@ struct PageLayout<Head: View, Rest: View>: View {
     @ViewBuilder let rest: () -> Rest
     @Environment(\.paneLayout) private var pane
     @State private var scrolled = false
+    // The ground the page opened on, kept while it's open (WP7: one picture per visit; run 108, upright: the visit's ground
+    // then the cover half a second after the turn, two grounds in one settle).
+    @State private var ground: ArtRef?
     var body: some View {
         // The width read in the pass that lays the page out: it was measured after, so the first frame of a page (and
         // of a turn) was the narrow layout (run 39 review, fault 1).
@@ -64,7 +67,9 @@ struct PageLayout<Head: View, Rest: View>: View {
         }
         .modifier(BarFade(on: scrolled))
         // Behind the fade, not under it: the page's colour runs to every edge.
-        .background { Backdrop(ref: ref, moving: false, dim: 0.12) }
+        .background { Backdrop(ref: ground ?? ref, moving: false, dim: 0.12) }
+        .onAppear { if ground == nil { ground = ref } }
+        .onChange(of: ref?.key) { _, _ in if ground == nil { ground = ref } }
         .task(id: photoOf) { if let a = photoOf { await ArtistPhotos.shared.prepare(a) } }
     }
 }
