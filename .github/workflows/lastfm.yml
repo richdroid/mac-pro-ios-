@@ -295,10 +295,10 @@ jobs:
           # Folded on Start (home's panorama), turned sideways and back (11-27: "when I fold in app").
           STEPS="shot:4 landscape:6 shot:2 portrait:6 shot:2" film posture-home 1 24 -hub home
           # Start, his own (11-30): held to edit, "today" dragged to where "profile" is, made wide, then done.
-          STEPS="shot:5 hold=0.53,0.68:1 shot:2 move=0.53,0.68,0.2,0.68:1 shot:2 tap=0.34,0.92:2 shot:2 tap=0.68,0.92:2 shot:2" film start-edit 1 26 -hub home
-          # Adding a tile (12-02: "ability to add tiles is paramount"): All apps opened (-pose addtiles), the first artist pinned,
-          # closed, Start scrolled to its end where the tile landed, then relaunched: it is still there.
-          STEPS="shot:5 tap=0.5,0.26:2 shot:2 tap=0.88,0.07:2 shot:2 fling:2 fling:1 shot:2 relaunch:3 shot:4" film add-tiles 1 34 -hub home -pose addtiles
+          STEPS="shot:5 hold=0.53,0.68:1 shot:2 move=0.53,0.68,0.2,0.68:1 shot:2 tap=0.22,0.92:2 shot:2 tap=0.77,0.92:2 shot:3" film start-edit 1 28 -hub home
+          # Adding a tile (12-02: "ability to add tiles is paramount"): Start scrolled to its end, its "add tiles" arrow tapped,
+          # the first artist pinned, Done (clear of the status cluster), the tile at Start's end; relaunched: still there.
+          STEPS="shot:5 fling:1 fling:1 fling:1 shot:2 tap=0.15,0.905:2 shot:2 tap=0.5,0.26:2 shot:2 tap=0.72,0.065:2 shot:3 relaunch:3 fling:2 fling:1 fling:1 shot:3" film add-tiles 1 44 -hub home
           # Opened upright on Charts and scrolled, turned flat, half folded, flat again, upright: the inner display filmed
           # from open (recording it folded gives an empty film).
           upright

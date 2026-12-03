@@ -111,7 +111,11 @@ struct StoryFigures: View {
             .accessibilityElement(children: .combine)
     }
     @ViewBuilder private func grid(_ st: Story?) -> some View {
-            if let st, st.plays > 0 {
+            if st == nil {
+                // His figures' places held from the first frame ("–"), the same slots the story fills (run 107 gate: the
+                // grid appeared in one frame ~0.3 s after every push).
+                FigureGrid(items: [("–", "of your \(noun)"), ("–", "first played"), ("–", "last played"), ("–", "listening")] + extra)
+            } else if let st, st.plays > 0 {
                 FigureGrid(items: [
                     // "of 1,071 artists": "of your …" was the longest label and set one column folded (run 88's artist page).
                     st.rank.map { ("#\(number($0))", "of \(number(st.of)) \(noun)") },
@@ -281,7 +285,9 @@ struct ArtistPage: View {
         // page: "this doesn't work either"; WP backgrounds ruling: the artist's photo, never the foreground art again).
         // No photo (Deezer has none for many of his artists): their cover, muted, as the ground, never a pitch-black page
         // (audit item 16; the artist page has no cover in front, so the cover is never behind itself).
-        PageLayout(ref: ArtistPhotos.shared.photo(name) ?? cover) { wide in
+        // ...and until the cover is known, the visit's ground: upright it went grey wash → black → purple as they landed
+        // (run 107 gate, tap-artist-portrait 23.75-24.00 s).
+        PageLayout(ref: ArtistPhotos.shared.photo(name) ?? cover ?? Ground.hubs.pick?.ref) { wide in
             // Richard, 11-27: "the artist page looks off". WP7/Zune's artist page: the name as the title (cut at the strip),
             // the photo as the ground, his own figures first (his plays, rank, first and last listened, time), then his
             // history with them, the songs, the albums, about, and who's related, as plain lists on the 12/24 grid.

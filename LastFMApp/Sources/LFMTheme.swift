@@ -145,7 +145,9 @@ struct Figure: View {
     var size: CGFloat = 30
     var body: some View {
         VStack(alignment: .leading, spacing: S.pair) {
+            // A value that lands later cross-fades in its place (run 107 gate: figures popped in one frame after a push).
             Text(value).font(.zune(size: size, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+                .contentTransition(.opacity)
                 // One height whatever the shrink, so labels in a row of figures share a line.
                 .frame(height: ceil(size * 1.2), alignment: .bottom)
             // What it counts, as Zune labels a figure: small bold capitals.
@@ -226,7 +228,9 @@ struct Backdrop: View {
                         // black strip down the left behind ROTATION).
                         .offset(x: min(0, g.width - side * 0.82), y: -side * 0.06)
                         .id(ref.key)
-                        .transition(.opacity)
+                        // The new picture fades in over the old, which stays whole until it has (both fading at once showed
+                        // the black under them: run 107, upright).
+                        .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: 0.05).delay(Ground.fade))))
                     // Darkest across the top, where the small capitals and names sit over the cover's own lettering.
                     // The top tenth nearly black: a cover's own title, cropped by the screen's top edge, read as stray
                     // letters over the capitals ("…rizons", run 63 gate).

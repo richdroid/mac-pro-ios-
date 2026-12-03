@@ -116,7 +116,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         #endif
     }
-    func end() { withAnimation(W8.decelerate(W8.press)) { editing = false; selected = nil; drag = .zero } }
+    func end() { withAnimation(W8.decelerate(W8.press)) { editing = false; selected = nil; drag = .zero }; swallowNextTap = false }
     func choose(_ id: String) { withAnimation(W8.decelerate(W8.press)) { selected = selected == id ? nil : id } }
     func resize(_ s: TileSize) {
         guard let id = selected, let i = tiles.firstIndex(where: { $0.id == id }) else { return }
@@ -221,21 +221,26 @@ struct StartGrid: View {
         let editing = layout.editing
         let chosen = layout.selected == t.id
         let dragging = chosen && layout.drag != .zero
-        Button { tap(t) } label: {
-            StartTileFace(tile: t).frame(width: s.w, height: s.h)
+        Group {
+            if editing {
+                // In the edit state a tile is no button (run 107 gate: the Button took the drag as a tap and the tile was
+                // let go instead of moved): a tap chooses it, and any tile is dragged straight away, as W8.1's customise
+                // did; dragging one chooses it.
+                StartTileFace(tile: t).frame(width: s.w, height: s.h)
+                    .contentShape(Rectangle())
+                    .onTapGesture { layout.choose(t.id) }
+                    .highPriorityGesture(dragGesture(t, s, place))
+            } else {
+                Button { tap(t) } label: { StartTileFace(tile: t).frame(width: s.w, height: s.h) }
+                    .modifier(TilePress(w8: w8))
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in layout.begin(t.id) })
+            }
         }
-        .modifier(TilePress(w8: w8))
         .overlay(alignment: .topTrailing) { if chosen { CheckCorner() } }
         // W8.1's customise: the others dim and settle back a little; the chosen one stays whole.
         .opacity(editing && !chosen ? 0.6 : 1)
         .scaleEffect(editing && !chosen ? 0.94 : (dragging ? 1.04 : 1))
-        // The press and the drag on the tile's own frame, before it is placed: after .position every cell spans the whole
-        // grid, and a hold on "today" chose the tile on top of the stack instead (run 100, start-edit).
-        .contentShape(Rectangle())
-        .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-            if !layout.editing { layout.begin(t.id) } else { layout.choose(t.id) }
-        })
-        .highPriorityGesture(dragGesture(t, s, place), including: editing && chosen ? .all : .subviews)
         .accessibilityLabel(t.kind == .pin ? (t.pin?.label ?? "pinned") : t.kind.name)
         .accessibilityAction(named: "Edit start") { layout.begin(t.id) }
         .modifier(TurnstileOut(index: Home.order(t.id), count: Home.count))
@@ -248,7 +253,10 @@ struct StartGrid: View {
 
     private func dragGesture(_ t: StartTile, _ s: StartPlacement.Spot, _ place: StartPlacement) -> some Gesture {
         DragGesture(minimumDistance: 6, coordinateSpace: .global)
-            .onChanged { v in layout.drag = v.translation }
+            .onChanged { v in
+                if layout.selected != t.id { layout.selected = t.id }
+                layout.drag = v.translation
+            }
             .onEnded { v in
                 // Dropped: the tile whose middle is nearest the dragged one's middle gives the place it moves to.
                 let cx = s.x + s.w / 2 + v.translation.width, cy = s.y + s.h / 2 + v.translation.height
