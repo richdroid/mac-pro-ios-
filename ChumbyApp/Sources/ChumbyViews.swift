@@ -2962,7 +2962,9 @@ struct SoundsTab: View {
                 let t = step == 0 ? (model.pandoraStations.map { "pandora:" + $0.id }.last { $0 != cur } ?? "beep:Beep")
                                   : "beep:" + (model.state.tones.first ?? "Beep")
                 SwipeLog.note("pose: pick \(t)")
-                Haptic.fire(.tick); chooseSound(now, t, mark: now.key); choosing = nil
+                // As the list's row does: the pick written, then back on the next beat.
+                Haptic.fire(.tick); chooseSound(now, t, mark: now.key)
+                try? await Task.sleep(nanoseconds: 150_000_000); choosing = nil
             }
             }
         }

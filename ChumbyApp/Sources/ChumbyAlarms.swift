@@ -774,8 +774,18 @@ struct WokeUpTo: View {
         return out
     }
     // Every ring and its songs as they stand now. What's drawn follows it in steps (sync), never in one go.
-    var target: [Waking] {
+    var full: [Waking] {
         Self.wakings(model.songs, model.state.alarms, model.rings, ends: model.ringEnds + model.state.ends, length: { art.length($0) })
+    }
+    // What may be drawn: each ring's songs up to the first whose cover hasn't been looked up yet, so a tile never shows as
+    // a blank box (gate on 52109a8: the first fill's 2.5 s cap faded in six empty squares); a song joins once its cover
+    // is in, through the same steps as any arrival.
+    var target: [Waking] {
+        full.compactMap { w in
+            var w = w
+            w.songs = Array(w.songs.prefix { art.found[SongArt.key($0)] != nil })
+            return w.songs.isEmpty ? nil : w
+        }
     }
     // Arrivals and departures, driven from state, never from a delay in the view (11-13 ruling: a List insert overrides
     // those; gate on a85fcd9: a new ring printed over the old one open flat, and a header widened before its neighbours had
@@ -800,9 +810,9 @@ struct WokeUpTo: View {
         driving?.cancel()
         if want.isEmpty { settle([]); ready = false; return }
         // Opening with every cover kept: the strip is whole in the first frame, nothing moves.
-        if !ready, !opened, covered(want) { settle(want); ready = true; return }
+        if !ready, !opened, covered(full) { settle(want); ready = true; return }
         driving = Task { @MainActor in
-            for _ in 0..<Int(Self.coverWait * 10) where !covered(want) {
+            for _ in 0..<Int(Self.coverWait * 10) where !ready && !covered(full) {
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 if Task.isCancelled { return }
             }
@@ -813,7 +823,8 @@ struct WokeUpTo: View {
                 if Task.isCancelled { return }
             }
             if !ready {
-                // The first fill: laid out at its final size unseen, then one fade.
+                // The first fill: laid out at its final size unseen, then one fade; the songs whose covers are in by then.
+                let want = target
                 settle(want)
                 guard !want.isEmpty else { return }
                 SwipeLog.note("woke strip in")
@@ -848,7 +859,7 @@ struct WokeUpTo: View {
     var body: some View {
         let want = target
         // Before the first fill: the rings as they stand (laid out unseen, or whole when every cover is kept).
-        let warm = !ready && !opened && covered(want)
+        let warm = !ready && !opened && covered(full)
         let list = ready ? laid : want
         if !list.isEmpty {
             // One strip, every song a tile, grouped by ring with its time and alarm over the group (designer, 11-12: the

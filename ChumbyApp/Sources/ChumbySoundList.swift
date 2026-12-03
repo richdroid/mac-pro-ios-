@@ -29,6 +29,7 @@ struct SoundListPage: View {
     let pick: (String) -> Void
     let done: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @State private var chosen: String?
 
     var body: some View {
         List { content }.pushedPage("soundlist", title: name)
@@ -52,12 +53,19 @@ struct SoundListPage: View {
     }
     private func row(_ o: PickOption) -> some View {
         HStack(spacing: 0) {
-            Button { Haptic.fire(.tick); pick(o.tag); done() } label: {
+            // The tick moves to the row at once and the pick is written; the page goes back on the next beat, so the
+            // redraw the pick causes under the page is done before the slide starts, never inside it (gate on 52109a8:
+            // three identical mid-pop frames, then a snap). As iOS's own lists do: tick, then back.
+            Button {
+                guard chosen == nil else { return }
+                Haptic.fire(.tick); chosen = o.tag; pick(o.tag)
+                Task { @MainActor in try? await Task.sleep(nanoseconds: 150_000_000); done() }
+            } label: {
                 HStack(spacing: 12) {
                     Text(o.label).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)
-                        .opacity(o.tag == current ? 1 : 0).frame(width: 22)
+                        .opacity(o.tag == (chosen ?? current) ? 1 : 0).frame(width: 22)
                 }
                 .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).contentShape(Rectangle())
             }
