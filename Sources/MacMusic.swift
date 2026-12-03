@@ -151,7 +151,12 @@ final class MacMusicStore: ObservableObject {
             // Each set only when it changes: every set redraws the Music section, and this runs every 2 to 10 s.
             if !available { available = true; UserDefaults.standard.set(true, forKey: "macMusic.available") }
             // When this reading of the song was taken, for its place between reads: kept while the song is as it was.
-            if got != s { s = got; readAt = Date() }
+            // A session starting or ending is animated here, where it's published: the card's rows come and go with it
+            // (an .animation on the Section did nothing, and the rows went in one cut, gate on macpro-polish-1202).
+            if got != s {
+                if got.on != (s?.on == true), s != nil { withAnimation(.easeInOut(duration: 0.3)) { s = got } } else { s = got }
+                readAt = Date()
+            }
             if legacy != old { legacy = old }
             let path = got.on ? got.song?.cover : nil
             if path != coverPath { coverPath = path; await loadCover(model, path) }
@@ -367,13 +372,21 @@ struct MacMusicSection: View {
         if store.available {
             Section {
                 header
-                progress
-                transport
-                volume
+                // With nothing playing, only what can be used: the speaker and Lyrics. The song's time, the keys, the volume,
+                // Continue and End came dimmed with only the header's line to say why, a wall of greyed controls in his
+                // usual state (audit 2026-12-02; HIG: a control that can't be used now says why or isn't shown). They come
+                // in with the session.
+                if session {
+                    progress
+                    transport
+                    volume
+                }
                 lyricsSwitch
                 speakerSwitch
-                continueRow
-                endRow
+                if session {
+                    continueRow
+                    endRow
+                }
             } header: { Text("Music") }
             .disabled(model.stale)
             .haptic(.done, trigger: store.answered)

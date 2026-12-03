@@ -53,7 +53,7 @@ const feeds = {
 // The Console on the Mac as the bridge relays it (API.md "Console remote"): a command is acked after 0.7 s, and changes
 // the state that GET /api/mac/console reports.
 const consoleState = { running: true, frontmost: true, fullscreen: true, page: 'temps', board: null, rotate: false, rotateSecs: 45, mode: 'desk', rotating: ['machine', 'media', 'home', 'work', 'tonight'], animations: 'full', display: 'awake', glance: false, at: Date.now() };
-let filmAt = 0, filmAsked = 0;
+let filmAt = 0, filmAsked = 0, cycleAt = 0, cycleAsked = 0;
 module.exports = (q, s) => {
   const u = new URL(q.url, 'http://x');
   // Music on the Mac (the Dashboard's Music section), one state per port (ci/mock-chumby.js listens on each):
@@ -85,6 +85,13 @@ module.exports = (q, s) => {
   }[mp] || { on: false, phase: 'idle' };
   // 9069: a whole session in about a minute, for the film: connecting 0–8 s, finding the song 8–12, lyrics 12–55,
   // ending 55–59, ended after.
+  // 9070: nothing playing for 15 s, a session with lyrics 15–40 s, then nothing again: the Dashboard's Music rows come
+  // in and go, for the Mac Pro film (gate on macpro-polish-1202).
+  if (u.pathname === '/api/mac/music/session' && q.method === 'GET' && mp === 9070) {
+    if (!cycleAt || Date.now() - cycleAsked > 60000) cycleAt = Date.now(); cycleAsked = Date.now();
+    const t = (Date.now() - cycleAt) / 1000;
+    s.end(JSON.stringify(t >= 15 && t < 40 ? on({ phase: 'lyrics', elapsed: Math.round(t - 15), song: { ...song, position: t - 15 } }) : { on: false, phase: 'idle' })); return true;
+  }
   if (u.pathname === '/api/mac/music/session' && q.method === 'GET' && mp === 9069) {
     if (!filmAt || Date.now() - filmAsked > 40000) filmAt = Date.now(); filmAsked = Date.now();
     const t = (Date.now() - filmAt) / 1000;

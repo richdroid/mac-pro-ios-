@@ -60,10 +60,12 @@ struct RingDetail: View {
     }
 }
 
-// Snooze and Stop, each a whole capsule: Stop in the app's orange and the wider of the two, alone once it's snoozed.
+// Snooze and Stop, each a whole capsule: Stop in the app's orange, alone once it's snoozed. On the Lock Screen they are
+// 54 pt tall across the card's width (12-02: a thumb half asleep, on a locked phone, must land on one).
 struct RingKeys: View {
     let snoozed: Bool
-    var height: CGFloat = 46
+    var height: CGFloat = 54
+    var size: CGFloat = 19
     // A key pressed and not yet answered: both dim, so the press is seen to have landed. They stay pressable: a second
     // press joins the first (RingDesk), and a card whose app was ended mid-press must never be left with dead keys.
     var working = false
@@ -78,14 +80,14 @@ struct RingKeys: View {
         HStack(spacing: 10) {
             if !snoozed {
                 key(ChumbyRingSnoozeIntent()) {
-                    Label("Snooze", systemImage: "water.waves").font(RingCardLook.face(17)).foregroundStyle(.white)
+                    Label("Snooze", systemImage: "water.waves").font(RingCardLook.face(size)).foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: height)
                         .background(Color.white.opacity(0.2), in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
             key(ChumbyRingStopIntent()) {
-                Label("Stop", systemImage: "stop.fill").font(RingCardLook.face(17)).foregroundStyle(.white)
+                Label("Stop", systemImage: "stop.fill").font(RingCardLook.face(size)).foregroundStyle(.white)
                     .frame(maxWidth: .infinity, minHeight: height)
                     .background(ChumbyPalette.orange, in: Capsule())
             }
@@ -98,30 +100,65 @@ struct RingLockCard: View {
     let state: ChumbyRingAttributes.ContentState
     let stale: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 RingOctopus(snoozed: state.snoozed || stale).frame(width: 44)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(RingCardLook.headline(state, stale: stale)).font(RingCardLook.face(14))
                         .foregroundStyle(state.snoozed || stale ? RingCardLook.soft : ChumbyPalette.hex(0xffb38f))
-                    // The name whole: smaller before a second line, never an ellipsis.
-                    Text(state.title).font(RingCardLook.face(22)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
-                    RingDetail(forms: RingCardLook.details(state, stale: stale)).font(RingCardLook.face(14, bold: false)).foregroundStyle(RingCardLook.soft)
+                    // The name whole, never an ellipsis, inside the card's 160 pt (gate, 12-02): on one line with the line
+                    // under it; a name that needs two lines takes the room of the line under it.
+                    ViewThatFits(in: .horizontal) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(state.title).font(RingCardLook.face(22)).foregroundStyle(.white).lineLimit(1).fixedSize()
+                            // judged by the name alone: the line under it finds its own fullest form in the room there
+                            // (CI a40b22a: measured with it, a snoozed card lost its sound beside the countdown)
+                            under.frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(state.title).font(RingCardLook.face(22)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
+                            // a press that didn't land is never dropped for room
+                            if state.problem != nil, !stale { under }
+                        }
+                    }
                 }
                 Spacer(minLength: 4)
                 if state.snoozed, !stale, let again = state.again {
                     RingCountdown(until: again).font(RingCardLook.face(22)).foregroundStyle(.white).frame(maxWidth: 76)
                 }
             }
-            if let p = state.problem, !stale {
-                Label(p, systemImage: "exclamationmark.circle.fill").font(RingCardLook.face(14, bold: false))
-                    .foregroundStyle(ChumbyPalette.warn(true)).fixedSize(horizontal: false, vertical: true)
-            }
             // A card nothing has reached in half an hour can't say what the Chumby is doing: no keys that may do nothing.
             if !stale { RingKeys(snoozed: state.snoozed, working: state.working != nil) }
         }
-        .padding(16)
+        // The card's 160 pt: the taller keys take the room from the edges.
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        // Under everything, the whole card: a touch that misses the keys does nothing (ChumbyRingCardIntent), where iOS
+        // would open the app and ask for Face ID.
+        .background { RingCardCatch() }
     }
+}
+extension RingLockCard {
+    // Under the name: a press that didn't land, in the warn colour, in place of the time and sound while it stands (so
+    // the card stays inside 160 pt: gate, 12-02); else the time and what it plays.
+    @ViewBuilder var under: some View {
+        if let p = state.problem, !stale {
+            Label(p, systemImage: "exclamationmark.circle.fill").font(RingCardLook.face(14, bold: false))
+                .foregroundStyle(ChumbyPalette.warn(true)).lineLimit(1).minimumScaleFactor(0.8)
+        } else {
+            RingDetail(forms: RingCardLook.details(state, stale: stale)).font(RingCardLook.face(14, bold: false)).foregroundStyle(RingCardLook.soft)
+        }
+    }
+}
+struct RingCardCatch: View {
+    #if GALLERY
+    var body: some View { Color.clear }
+    #else
+    var body: some View {
+        Button(intent: ChumbyRingCardIntent()) { Color.clear.contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
+    }
+    #endif
 }
 
 #if os(iOS)
@@ -129,10 +166,10 @@ struct ChumbyRingActivityWidget: Widget {
     static let opens = URL(string: "chumbyapp://ring")
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ChumbyRingAttributes.self) { context in
+            // No link on the Lock Screen card (12-02): its keys work locked, and any other touch is caught by RingCardCatch.
             RingLockCard(state: context.state, stale: context.isStale)
                 .activityBackgroundTint(RingCardLook.sea.opacity(0.82))
                 .activitySystemActionForegroundColor(.white)
-                .widgetURL(Self.opens)
         } dynamicIsland: { context in
             let s = context.state, quiet = s.snoozed || context.isStale
             return DynamicIsland {
@@ -156,7 +193,7 @@ struct ChumbyRingActivityWidget: Widget {
                         if let p = s.problem, !context.isStale {
                             Text(p).font(RingCardLook.face(13, bold: false)).foregroundStyle(ChumbyPalette.warn(true)).fixedSize(horizontal: false, vertical: true)
                         }
-                        if !context.isStale { RingKeys(snoozed: s.snoozed, height: 42, working: s.working != nil) }
+                        if !context.isStale { RingKeys(snoozed: s.snoozed, height: 42, size: 17, working: s.working != nil) }
                     }
                     .padding(.top, 4)
                 }

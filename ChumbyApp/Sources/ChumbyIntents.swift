@@ -334,7 +334,8 @@ enum ChumbyRingCard {
     static var snooze: Int? { all.first?.content.state.snooze }
     static var all: [Activity<ChumbyRingAttributes>] { Activity<ChumbyRingAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale } }
     static func over() async {
-        for a in Activity<ChumbyRingAttributes>.activities { await a.end(nil, dismissalPolicy: .immediate) }
+        // a card scheduled for a ring still to come isn't this ring's (RingLink.schedule)
+        for a in Activity<ChumbyRingAttributes>.activities where a.activityState != .pending { await a.end(nil, dismissalPolicy: .immediate) }
         await clearNotice()
     }
     // What it shows now; out of date half an hour on (an alarm's usual length), or that long after a snooze ends, should
@@ -365,7 +366,8 @@ enum ChumbyRingCard {
     // The ring's notification, by what the Mac marked it with (its identifier is Apple's to choose).
     static func clearNotice() async {
         let c = UNUserNotificationCenter.current()
-        let ids = await c.deliveredNotifications().filter { ($0.request.content.userInfo["alert"] as? String) == ChumbyRingActions.noticeID || $0.request.identifier == ChumbyRingActions.noticeID }.map(\.request.identifier)
+        // (each ring's own id since 12-02, "chumby-ring-<minute>": the phone's notice at the ring's second and the Mac's in its place)
+        let ids = await c.deliveredNotifications().filter { ($0.request.content.userInfo["alert"] as? String) == ChumbyRingActions.noticeID || $0.request.identifier == ChumbyRingActions.noticeID || $0.request.identifier.hasPrefix(ChumbyRingActions.noticeID + "-") }.map(\.request.identifier)
         c.removeDeliveredNotifications(withIdentifiers: ids + [ChumbyRingActions.noticeID])
     }
     // The Chumby, read at `asOf`, says nothing is ringing: whatever is left of a ring from before then goes. A ring is
@@ -373,7 +375,7 @@ enum ChumbyRingCard {
     // a reading older than that could be a copy from before the ring, and ends nothing.
     static func sweep(asOf: Date) async {
         let cut = asOf.timeIntervalSince1970 - 30
-        for a in Activity<ChumbyRingAttributes>.activities where a.content.state.at < cut && (a.content.state.until ?? 0) < cut { await a.end(nil, dismissalPolicy: .immediate) }
+        for a in Activity<ChumbyRingAttributes>.activities where a.activityState != .pending && a.content.state.at < cut && (a.content.state.until ?? 0) < cut { await a.end(nil, dismissalPolicy: .immediate) }
         let c = UNUserNotificationCenter.current()
         let old = await c.deliveredNotifications().filter { n in
             let info = n.request.content.userInfo
@@ -634,6 +636,17 @@ struct ChumbyRingStopIntent: ChumbyRingKey {
     static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
     static var supportedModes: IntentModes { .background }
     func perform() async throws -> some IntentResult { await ChumbyRingActions.stop(); return .result() }
+}
+// A touch on the Lock Screen card that misses both keys (Richard, 11-30: "have it so i dont need to unlock my phone to take
+// action on the alarm"): it lands here and does nothing. Left to iOS, it opened the app, which on a locked phone asks for
+// Face ID first, so a thumb a little off Stop got the unlock screen instead.
+struct ChumbyRingCardIntent: ChumbyRingKey {
+    static var title: LocalizedStringResource = "The ringing alarm"
+    static var description = IntentDescription("Nothing: Stop and Snooze are the card’s keys.")
+    static var isDiscoverable = false
+    static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
+    static var supportedModes: IntentModes { .background }
+    func perform() async throws -> some IntentResult { .result() }
 }
 struct ChumbyRingSnoozeIntent: ChumbyRingKey {
     static var title: LocalizedStringResource = "Snooze the alarm"
