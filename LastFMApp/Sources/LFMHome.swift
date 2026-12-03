@@ -209,7 +209,10 @@ private struct MetroHub: View {
     private func startTiles(_ t: CGFloat, _ gap: CGFloat) -> some View {
         // His start (LFMStartTiles.swift) in the hub's three rows of tiles, W8's press; more tiles run on in blocks to the
         // right, as Windows 8's start groups did.
-        StartGrid(medium: t, gap: gap, maxRows: 6, blockGap: gap * 2, w8: true, go: go)
+        HStack(alignment: .bottom, spacing: gap * 2) {
+            StartGrid(medium: t, gap: gap, maxRows: 6, blockGap: gap * 2, w8: true, go: go)
+            AllTilesArrow()
+        }
     }
     private func words(_ t: CGFloat, _ gap: CGFloat, _ u: CGFloat) -> some View {
         let size = min(64 * u, floor(t * 0.5))
@@ -572,8 +575,11 @@ struct StartTiles: View {
         let cw = width ?? max(200, pageWidth - S.margin * 2)
         let t = floor((cw - S.gap) / 2)
         // His start, as he has laid it out (LFMStartTiles.swift): WP7's tiles and tilt here.
-        StartGrid(medium: t, gap: S.gap, go: go)
-            .frame(width: cw, alignment: .leading)
+        VStack(alignment: .leading, spacing: S.gap) {
+            StartGrid(medium: t, gap: S.gap, go: go)
+            AllTilesArrow()
+        }
+        .frame(width: cw, alignment: .leading)
     }
 }
 
