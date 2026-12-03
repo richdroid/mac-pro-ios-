@@ -1521,6 +1521,9 @@ extension RemoteScreenView {
         var r: CGRect
         if p.kind == .laptop {
             r = p.picture.insetBy(dx: m, dy: m)
+        } else if p.kind == .book, let c = p.crease {
+            // The book's whole left page, the picture's page, whichever side the button is on.
+            return CGRect(x: m, y: max(top, 0) + m, width: max(c.minX - m * 2, 40), height: max(area.height - max(top, 0) - m * 2, 40))
         } else {
             let below = button.midY > area.height / 2
             let y0 = below ? max(top, 0) + m : button.maxY + 8

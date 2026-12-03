@@ -155,7 +155,7 @@ struct ScreenPanel: View {
         guard contentHeight > 0 else { return maxHeight }
         guard contentHeight > maxHeight else { return contentHeight }
         var h = maxHeight
-        for y in headings.sorted(by: >) where y < h && h < y + 62 { h = y - 4 }
+        for y in headings.sorted(by: >) where y < h && h < y + 92 { h = y - 4 }
         return max(160, h)
     }
     var scrolls: Bool { contentHeight > shownHeight + 1 }
