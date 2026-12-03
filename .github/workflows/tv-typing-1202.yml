@@ -182,7 +182,12 @@ jobs:
               try: lines = open(f).read().splitlines()
               except Exception: continue
               seen = collections.defaultdict(set); ticks = moving = 0
+              # Judged from the first typing on: the layout settling at launch is not typing's.
+              started = False
               for l in lines:
+                  if not started:
+                      if 'typing on' in l or 'frame typing=true' in l: started = True
+                      else: continue
                   m = re.search(r'frame typing=(\w+) (\d+x\d+) kbTop=\S+ (pic=\S+ \S+ pad=\S+ key0=\S+)', l)
                   if m: seen[m.group(2)].add(m.group(3))
                   t = re.search(r'tick \d+ laid=\S+ drawn=\S+ ?(.*)$', l)

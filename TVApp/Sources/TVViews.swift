@@ -1608,6 +1608,7 @@ struct RemoteTab: View {
             }
         }
         .padding(.horizontal, 20).padding(.bottom, 16)
+        .ignoresSafeArea(.keyboard)
     }
     // The pad and the keys, the second column wherever the Remote has two.
     // Its width is the Remote's column: a remote's width at most (380 pt), and open upright, where the picture's pane
@@ -1638,6 +1639,8 @@ struct RemoteTab: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(.horizontal, 6).padding(.bottom, 16)
+        // Open flat the pane's container slid up to 49 pt for the keyboard's room (round 2's probe): it ignores it.
+        .ignoresSafeArea(.keyboard)
         .modifier(KeysArrive(gate: keysGate))
     }
     // Open upright: one column, picture above the fold and the keys under it, in every state, typing included.
@@ -1653,6 +1656,7 @@ struct RemoteTab: View {
     @State private var calmSet = false
     @State private var calmWidth: CGFloat = 0
     @State private var windowWidth: CGFloat = 0
+    @State private var windowHeight: CGFloat = 0
     // Where the fold runs across this view open upright, in its own space: the hinge's own region when the system reports
     // it, otherwise the middle of the screen, 40 pt wide (about the crease's width).
     static func crease(in g: GeometryProxy) -> CGRect {
@@ -1874,8 +1878,10 @@ struct RemoteTab: View {
         guard Date().timeIntervalSince(lastRefocus) > 1 else { TypingLog.note("\(why): typing kept, not asked again yet"); return }
         lastRefocus = Date()
         TypingLog.note("\(why): typing kept, keyboard asked again")
+        // Asked again as soon as the new display has settled: at 600 ms the keyboard was gone about half a second at each
+        // fold and unfold (gate on 6cdebd4; the system itself puts it away when the window changes display).
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 600_000_000)
+            try? await Task.sleep(nanoseconds: 150_000_000)
             if typing { typeBarFocus += 1 }
         }
     }
@@ -1909,7 +1915,7 @@ struct RemoteTab: View {
     @State private var flatPad = CGRect.zero
     func logFlat(_ why: String) {
         guard TypingLog.on, size == .regular, !stackedUpright else { return }
-        TypingLog.note("frame typing=\(typing) \(Int(windowWidth))x0 kbTop=\(keyboardTop.isFinite ? Int(keyboardTop) : -1) pic=\(Int(flatPic.minX)),\(Int(flatPic.minY)) \(Int(flatPic.width))x\(Int(flatPic.height)) pad=\(Int(flatPad.minX)),\(Int(flatPad.minY)) key0=\(Int(flatPad.width)),\(Int(flatPad.height)) (\(why))")
+        TypingLog.note("frame typing=\(typing) \(Int(windowWidth))x\(Int(windowHeight)) kbTop=\(keyboardTop.isFinite ? Int(keyboardTop) : -1) pic=\(Int(flatPic.minX)),\(Int(flatPic.minY)) \(Int(flatPic.width))x\(Int(flatPic.height)) pad=\(Int(flatPad.minX)),\(Int(flatPad.minY)) key0=\(Int(flatPad.width)),\(Int(flatPad.height)) (\(why))")
     }
     // The build's slow films ("-slowMo YES"): every move four times slower, the keyboard's too (its windows' layers), so
     // a recorder at 6 to 30 fps still catches each step of typing in and out. Never set otherwise.
@@ -2007,6 +2013,7 @@ struct RemoteTab: View {
             // (Remote gate 4: unfolded with the keyboard up, the page stayed one narrow column across the hinge).
             if !calmSet || !lay || !p || abs(windowWidth - calmWidth) > 1 { calmPanes = p; calmSet = true; calmWidth = windowWidth }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { windowHeight = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
             windowWidth = w
             if abs(w - calmWidth) > 1 { calmPanes = panes; calmWidth = w }
