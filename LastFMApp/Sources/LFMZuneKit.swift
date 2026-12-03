@@ -72,7 +72,10 @@ struct HubPivot: View {
                 }
                 .turnstile(0)
             } right: {
-                Pager(.pivot, title: " ", page: Binding(get: { max(page, panels[1].id) }, set: { page = $0 }), top: 0, panels: Array(panels.dropFirst()))
+                // Built once the page has turned in (run 105: open flat the push waited 1.16 s for both panes' first build).
+                AfterTurn {
+                    Pager(.pivot, title: " ", page: Binding(get: { max(page, panels[1].id) }, set: { page = $0 }), top: 0, panels: Array(panels.dropFirst()))
+                }
             }
         } else {
             Pager(.pivot, title: title, page: $page, top: 0, panels: panels)

@@ -161,7 +161,10 @@ struct W8Press: ButtonStyle {
         let id = serial
         DispatchQueue.main.asyncAfter(deadline: .now() + s) { [weak self] in
             // Inside an animation (WinJS fadeIn, 250 ms linear), so what waited fades in rather than cutting in (run 103 gate).
-            MainActor.assumeIsolated { if let self, self.serial == id, !self.quiet { withAnimation(.linear(duration: W8.fadeIn)) { self.quiet = true } } }
+            // Not inside an animation: that made every change in the same update animate, and a whole page dimmed and came
+            // back as its lists arrived (run 105, tap-artist-portrait 25.60-25.80 s). AfterTurn's own transition fades in what
+            // waited.
+            MainActor.assumeIsolated { if let self, self.serial == id, !self.quiet { self.quiet = true } }
         }
     }
     // Waits until no page is turning (polled: callers are a page's tasks, never a frame).
@@ -175,7 +178,6 @@ struct AfterTurn<C: View>: View {
         let on = seen || TurnState.shared.quiet
         Group { if on { content().transition(.opacity.animation(.linear(duration: W8.fadeIn))) } }
             .onChange(of: on, initial: true) { _, v in if v, !seen { seen = true } }
-            .animation(W8.decelerate(W8.fadeIn), value: on)
     }
 }
 
