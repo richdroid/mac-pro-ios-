@@ -95,7 +95,7 @@ struct RootView: View {
             return
         }
         if pose.hasPrefix("searchtype") {
-            let words = pose == "searchtype-show" ? "alien s1e2" : pose == "searchtype-slip" ? "haet" : pose == "searchtype-sponge" ? "spongebob" : "heat"
+            let words = pose == "searchtype-show" ? "alien s1e2" : pose == "searchtype-slip" ? "haet" : pose == "searchtype-sponge" ? "spongebob" : pose == "searchtype-fargo" ? "fargo" : "heat"
             Task {
                 SearchStore.show(model, text: "")
                 try? await Task.sleep(nanoseconds: 3_500_000_000)

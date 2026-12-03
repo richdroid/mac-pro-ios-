@@ -384,6 +384,11 @@ function tvRoute(q, s) {
     }
     // A little-known show named exactly as a film (the real catalogue has "Heat" the series, second among shows): the
     // film must still lead.
+    // A tie with nothing of his in it: a film first among films, a show of the same name second among shows. The film
+    // must lead (the catalogue's order before the kind: gate on ab9deca).
+    if (term === 'fargo' || 'fargo'.startsWith(term) && term.length >= 3) return s.end(JSON.stringify({ rows: [{ title: 'Results', items: series
+      ? [{ title: 'Fargo Nights', subtitle: '2021 · ★ 6.4', art: '', id: 'tt9900011', kind: 'series' }, { title: 'Fargo', subtitle: '2014 · ★ 8.9', art: '', id: 'tt2802850', kind: 'series' }]
+      : [{ title: 'Fargo', subtitle: '1996 · ★ 8.1', art: '', id: 'tt0116282', kind: 'movie' }] }] }));
     if (term === 'heat' && series) return s.end(JSON.stringify({ rows: [{ title: 'Results', items: [
       { title: 'Heat Wave', subtitle: '2022 · ★ 6.1', art: '', id: 'tt9900001', kind: 'series' },
       { title: 'Heat', subtitle: '2010 · ★ 5.2', art: '', id: 'tt9900002', kind: 'series' }] }] }));

@@ -91,7 +91,11 @@ jobs:
             xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-lock.png
             # The simulator's one-time "Allow Live Activities?" answered, so the card itself shows (gate on ab9deca).
             $D "$DEVICE" touch 0.6 0.844 0.08 || echo "allow tap failed"
-            sleep 4
+            sleep 3
+            # The cover sheet pulled down again, so the card is shot where it now sits (gate on 500aacd: lock2 was empty).
+            $D "$DEVICE" drag 0.2 0.002 0.2 0.8 0.5 || echo "cover sheet drag 2 failed"
+            sleep 3
+            xcrun simctl spawn "$DEVICE" log show --last 20s --style compact --predicate 'subsystem == "com.apple.activitykit" OR process == "TV"' 2>/dev/null | grep -iE 'activity|ended|dismiss' | tail -20 > dist/island-after-allow.log
             xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-lock2.png
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
             xcrun simctl terminate "$DEVICE" com.apple.mobilesafari || true
@@ -177,6 +181,7 @@ jobs:
             shot search 1 12 $M -tab 1 -pose search
             shot search 1 12 $M -tab 1 -pose search
             shot searchsponge 1 14 $M -tab 1 -pose searchtype-sponge
+            shot searchfargo 1 14 $M -tab 1 -pose searchtype-fargo
             shot watchsearch 1 10 $M -tab 3 -pose watchsearch
             [ -z "$OPENED" ] && { $D "$DEVICE" pose open; sleep 5; $D "$DEVICE" rotate 1; sleep 5; }
             OPENED=1
