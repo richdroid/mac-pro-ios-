@@ -1,0 +1,131 @@
+name: Mac Pro Status at rest on the big displays (status-smooth-1202)
+# Branch-only profiling: Status at rest with readings changing every second (the stand-in Mac on 9021), open upright and
+# open flat, in Debug and Release, each suspect turned off in turn (Sources/Diag.swift): the old full-page masks
+# (-diagMask YES, main as it is), the charts' slide, the tab bar's glass, the live readings. Every run has its swipe log
+# (late frames, every landing) and stall samples; no films, so the recorder doesn't load the runner. Removed before the
+# branch merges.
+on:
+  push:
+    branches: [status-smooth-1202]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: status-smooth-1202-shots
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Draw the launch art
+        run: swift ci/launch-glow.swift Assets.xcassets/LaunchHero.imageset
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator, Debug and Release
+        timeout-minutes: 40
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          xcodebuild -project MacPro.xcodeproj -scheme MacPro -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
+          xcodebuild -project MacPro.xcodeproj -scheme MacPro -configuration Release -sdk iphonesimulator \
+            -derivedDataPath build-rel CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build-rel.log | tail -1 || echo "::warning::Release build failed"
+      - name: Status at rest
+        continue-on-error: true
+        timeout-minutes: 70
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          DBG=build-sim/Build/Products/Debug-iphonesimulator/MacPro.app
+          REL=build-rel/Build/Products/Release-iphonesimulator/MacPro.app
+          node ci/mock-chumby.js &
+          sleep 2
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          open -a DeviceHub; sleep 10
+          MAC=local.macpro.MacPro
+          caches() { local c; c=$(xcrun simctl get_app_container "$DEVICE" $MAC data 2>/dev/null) && echo "$c/Library/Caches"; }
+          logs() {
+            local c; c=$(caches) || return 0
+            [ -f "$c/swipe-log.txt" ] && mv "$c/swipe-log.txt" dist/$1-swipe.log
+            [ -f "$c/frame-log.txt" ] && mv "$c/frame-log.txt" dist/$1-frames.log
+            [ -f "$c/stalls.txt" ] && mv "$c/stalls.txt" dist/$1-stalls.txt
+          }
+          # The inner display turned until a screenshot says it is the shape wanted (portrait or land): the tool's turns
+          # don't always take (round 3 of status-smooth-1129 filmed "open flat" upright).
+          orient() {
+            local want=$1 i w h
+            for i in 1 2 3 4; do
+              xcrun simctl io "$DEVICE" screenshot --display=3 /tmp/o.png > /dev/null 2>&1
+              w=$(sips -g pixelWidth /tmp/o.png | awk '/pixelWidth/{print $2}'); h=$(sips -g pixelHeight /tmp/o.png | awk '/pixelHeight/{print $2}')
+              echo "orient $want: ${w}x${h}"
+              if [ "$want" = portrait ] && [ "${w:-0}" -lt "${h:-0}" ]; then return 0; fi
+              if [ "$want" = land ] && [ "${w:-0}" -gt "${h:-0}" ]; then return 0; fi
+              if [ "$want" = portrait ]; then $D "$DEVICE" rotate 1 || true; else $D "$DEVICE" rotate 3 || true; fi
+              sleep 5
+            done
+            echo "::warning::could not turn to $want"
+          }
+          # Status left at rest: 8 s to launch, 22 s more. name, then the app's own arguments.
+          rest() {
+            local n=macpro-rest-$1; shift
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9021 -swipeLog YES -frameLog YES -tab 0 "$@" > /dev/null
+            sleep 30
+            xcrun simctl io "$DEVICE" screenshot --display=3 dist/$n.png > /dev/null 2>&1
+            xcrun simctl terminate "$DEVICE" $MAC || true
+            logs $n
+            sleep 1
+          }
+          variants() {
+            local x=$1
+            rest overlay$x
+            rest mask$x -diagMask YES
+            rest mask-noslide$x -diagMask YES -diagSlide NO
+            rest overlay-nobar$x -diagBar NO
+            rest overlay-noslide$x -diagSlide NO
+            rest overlay-nolive$x -diagLive NO
+          }
+          $D "$DEVICE" pose closed || true; sleep 5
+          $D "$DEVICE" rotate 1 || true; sleep 5
+          $D "$DEVICE" rotate 3 || true; sleep 5
+          $D "$DEVICE" pose open || true; sleep 5
+          $D "$DEVICE" rotate 1 || true; sleep 5
+          orient portrait
+          date
+          xcrun simctl install "$DEVICE" $DBG
+          variants -upright-debug
+          rest overlay-full1-upright-debug -fullEvery 1
+          rest mask-full1-upright-debug -diagMask YES -fullEvery 1
+          [ -d $REL ] && { xcrun simctl install "$DEVICE" $REL; variants -upright-release; }
+          date
+          $D "$DEVICE" rotate 3 || true; sleep 5
+          orient land
+          xcrun simctl install "$DEVICE" $DBG
+          variants -flat-debug
+          [ -d $REL ] && { xcrun simctl install "$DEVICE" $REL; variants -flat-release; }
+          date
+          python3 ci/stall-names.py $DBG $(ls dist/*-stalls.txt | grep -v release) > dist/stalls-named-debug.log 2>&1 || true
+          [ -d $REL ] && python3 ci/stall-names.py $REL dist/*-release-stalls.txt > dist/stalls-named-release.log 2>&1 || true
+          ls dist | wc -l; du -sh dist
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && zip -qr ../shots.zip . -i '*.png' || zip -q ../shots.zip /dev/null)
+          (cd dist && zip -qr ../logs.zip . -i '*.log' '*.txt' || zip -q ../logs.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          gh release view status-smooth-1202-shots >/dev/null 2>&1 || gh release create status-smooth-1202-shots --prerelease --title "Mac Pro Status at rest (status-smooth-1202)" --notes "Branch status-smooth-1202: Status at rest on the big displays, profiled."
+          for f in shots.zip logs.zip status.txt; do
+            for i in 1 2 3; do gh release upload status-smooth-1202-shots "$f" --clobber && break; sleep 15; done
+          done

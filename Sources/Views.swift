@@ -606,7 +606,7 @@ struct RootView: View {
             TabView(selection: tabBinding) {
                 ForEach(Self.railItems) { it in
                     Tab(value: it.value) {
-                        screen(it.value).environment(\.duoTabFront, model.tab == it.value)
+                        screen(it.value).environment(\.duoTabFront, model.tab == it.value).diagNoBar()
                     } label: { it.label }
                         // The updates waiting, as a number on the Apps tab, the App Store's way.
                         .badge(badge(it.value))
@@ -3354,6 +3354,29 @@ struct ShareSheet: View { let url: URL; var body: some View { Text(url.lastPathC
 struct StatusBarFade: ViewModifier {
     @State private var top: CGFloat = 0
     func body(content: Content) -> some View {
+        if Diag.mask { masked(content) } else { faded(content) }
+    }
+    // Drawn over the page in its own background colour, not as a mask: a mask renders everything under it offscreen
+    // again on every frame anything in it changes, the whole display's worth, each second's figures and the charts'
+    // slide with them (status-smooth-1202: open upright and open flat, where the page is largest, ran 27 to 59 % late
+    // at rest). The page's background is behind the fade either way, so it looks the same: content fading into it.
+    func faded(_ content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
+            .overlay {
+                if top > 20 {
+                    VStack(spacing: 0) {
+                        groupedBackground.frame(height: top - 12)
+                        LinearGradient(colors: [groupedBackground, groupedBackground.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                        Spacer(minLength: 0)
+                    }
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+    }
+    func masked(_ content: Content) -> some View {
         content
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
             .mask {
@@ -3374,6 +3397,26 @@ struct StatusBarFade: ViewModifier {
 struct TabBarFade: ViewModifier {
     @State private var foot: CGFloat = 0
     func body(content: Content) -> some View {
+        if Diag.mask { masked(content) } else { faded(content) }
+    }
+    // An overlay in the page's background colour, as StatusBarFade's: the same fade, with no offscreen pass.
+    func faded(_ content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { foot = $0 }
+            .overlay {
+                if foot > 40 {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        LinearGradient(colors: [groupedBackground.opacity(0), groupedBackground], startPoint: .top, endPoint: .bottom).frame(height: 18)
+                        groupedBackground.frame(height: foot)
+                    }
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+    }
+    func masked(_ content: Content) -> some View {
         content
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { foot = $0 }
             .mask {
@@ -3388,5 +3431,16 @@ struct TabBarFade: ViewModifier {
                     Color.black.ignoresSafeArea()
                 }
             }
+    }
+}
+
+extension View {
+    // status-smooth-1202's profiling only (Diag.noBar): no tab bar, so no glass over the page.
+    @ViewBuilder func diagNoBar() -> some View {
+        #if os(iOS)
+        if Diag.noBar { self.toolbarVisibility(.hidden, for: .tabBar) } else { self }
+        #else
+        self
+        #endif
     }
 }

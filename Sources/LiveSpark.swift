@@ -18,7 +18,7 @@ struct LiveSpark: UIViewRepresentable {
     // as it comes (mid-slide, on arriving).
     var slide: TimeInterval?
     func makeUIView(context: Context) -> LiveSparkView { LiveSparkView() }
-    func updateUIView(_ v: LiveSparkView, context: Context) { v.set(values, top: top, color: UIColor(color), slide: slide) }
+    func updateUIView(_ v: LiveSparkView, context: Context) { v.set(values, top: top, color: UIColor(color), slide: Diag.noSlide ? nil : slide) }
 }
 
 final class LiveSparkView: UIView {
