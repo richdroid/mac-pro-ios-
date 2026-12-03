@@ -3,7 +3,7 @@ name: Mac Pro Status smoothness and page titles (status-smooth-1202)
 # at rest with readings changing every second (the stand-in Mac on 9021), Debug and Release, unfilmed so the recorder
 # doesn't load the runner (swipe log, frame log, stall samples); one film a posture of Status at rest and flung, for the
 # gate; and every page whose title is its List's first row, and every tab's title, at the default text size and XXL.
-# Round 2 rerun: this branch only, open upright and open flat (the first run's posture tool never opened the phone for
+# Round 2 rerun: this branch only, open upright and open flat (and folded titles) (the first run's posture tool never opened the phone for
 # this branch's job: its inner display stayed black; main's job and this branch's folded runs stand). Removed before the
 # branch merges.
 on:
@@ -158,6 +158,7 @@ jobs:
           $D "$DEVICE" rotate 1 || true; sleep 5
           $D "$DEVICE" rotate 3 || true; sleep 5
           xcrun simctl install "$DEVICE" $DBG
+          titles -folded 1
           xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 0 > /dev/null; sleep 6
           $D "$DEVICE" pose open || true; sleep 8
           $D "$DEVICE" rotate 1 || true; sleep 5

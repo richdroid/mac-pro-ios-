@@ -680,11 +680,10 @@ struct PaneHeading: View {
     // foot lost the corner of its first letter to it, the E of Everything open flat at a larger text size (Richard,
     // 2026-12-02: "also look at how the text is cut off"). Every page's title row keeps this clear (headingRow).
     static let cornerRoom: CGFloat = 8
-    // And above it where the clock is across the top (open upright), where the row's top corner cut into a first letter
-    // with a corner of its own (the V of Version History, the E of Everything; CI c0c8b37 at 2x). The list's top margin
-    // gives the same back, so the title stays on the tabs' title line. Where the clock is on the side the title already
-    // has room above it (roomAbove).
-    static func topRoom(_ statusBarTop: CGFloat) -> CGFloat { statusBarTop < 20 ? 0 : 8 }
+    // And above it, in every posture: the row's top corner cut into a first letter with a corner of its own (the V of
+    // Version History open upright, CI c0c8b37; the R of Restart folded once the row no longer centred it, CI bfcbe8c, both
+    // at 2x). The list's top margin gives the same back, so the title stays on the tabs' title line.
+    static func topRoom(_ statusBarTop: CGFloat) -> CGFloat { 8 }
     var body: some View {
         HStack(alignment: .center) {
             Text(title).font(.largeTitle.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8)
