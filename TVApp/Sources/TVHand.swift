@@ -221,6 +221,9 @@ enum ThrowRules {
         // well short of that (45 % in round 2's rest-then-scroll film).
         if progress(offset.height) >= ThrowRules.farShare && v.height < ThrowRules.downCancel { return .thrown }
         guard up, v.height <= -ThrowRules.leastThrow else { return .back }
+        // A title page's own card is a flick target and nothing else (no scroll under it): any quick flick up sends it
+        // (Richard, 12-03: "i want to press a show and a stream if prompted and flick it to my tv").
+        if !lifted { return .thrown }
         if v.height <= -ThrowRules.throwSpeed { return .thrown }
         if projectedY < commitY || above { return .thrown }
         return .back

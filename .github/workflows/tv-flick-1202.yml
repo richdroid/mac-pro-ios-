@@ -114,7 +114,36 @@ jobs:
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
             handlog $name
           }
+          # Richard's flow (12-03): "i want to press a show and a stream if prompted and flick it to my tv". The page's card
+          # flicked with no rest: up a fifth of the screen in 0.1 s and let go moving. On a film's page, on a show's page
+          # (its next episode rides along), and after a stream other than the first is tapped.
+          pageflick() {
+            local name=$1 pose=$2 tab=$3 pick=$4 at x y sx sy
+            curl -s $M/fnormal/reset > /dev/null
+            rm -f /tmp/tv-home-applied.log /tmp/tv-hitches.log
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$FD --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 4
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/fnormal -tab $tab -pose $pose
+            sleep 10
+            if [ -n "$pick" ]; then
+              at=$(grep -o 'what=stream&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
+              if [ -n "$at" ]; then sx=${at#*x=}; sx=${sx%%&*}; sy=${at##*y=}; $D "$DEVICE" touch $sx $sy 0.08 || echo "stream tap failed"; sleep 2; else echo "no stream position for $name"; fi
+            fi
+            at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
+            if [ -n "$at" ]; then
+              x=${at#*x=}; x=${x%%&*}; y=${at##*y=}
+              $D "$DEVICE" path $x $y 0.02 $x $(echo "$y - 0.2" | bc -l) 0.1 0 || echo "path failed"
+            else echo "no card position for $name"; fi
+            sleep 8
+            xcrun simctl io "$DEVICE" screenshot --display=$FD dist/tv-$name-end.png
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+            handlog $name
+          }
           flicks() {
+            pageflick pagequick$1 flick-starting 1
+            pageflick pageshow$1 showpage 1
+            pageflick pagepick$1 flick-pick 1 pick
             posefilm flick$1 flick-starting 1
             posefilm flicklink$1 flick-link 0
             for H in throw cold back carry quickup restscroll vanish vanishtab; do shelffilm shelf-$H$1 $H; done

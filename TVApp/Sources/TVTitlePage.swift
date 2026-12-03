@@ -369,15 +369,23 @@ struct TitlePage: View {
         let m = model
         var send: (@MainActor () -> Void)?
         if st.ref != nil {
-            guard let s = st.stream else {
+            if let s = st.stream {
+                st.sentToken = s.token; st.sentAt = Date()
+                let item = st.cardItem, list = st.streams, avoid = st.failed, over = st.startOver
+                send = { Thrower.sendStream(m, item: item, stream: s, list: list, velocity: v, avoid: avoid, startOver: over) }
+            } else if st.noStreams || (st.isSeries && st.meta == nil && st.episodesFailed) {
                 FlickAttempt.released("refused", v: v)
                 carry.springHome(v)
-                st.say(st.isSeries && st.meta == nil ? (st.episodesFailed ? "Couldn’t get the episodes" : "Still finding episodes") : st.noStreams ? "No streams to play" : "Still finding streams")
+                st.say(st.noStreams ? "No streams to play" : "Couldn’t get the episodes")
                 return
+            } else {
+                // Thrown before the list came: it goes now and the Mac picks the stream (the last used, else the best),
+                // rather than the card bouncing back with "Still finding streams". A show whose episodes haven't come goes
+                // at its next episode, found on the way.
+                let item = st.isSeries && st.meta == nil ? st.item : st.cardItem
+                st.sentToken = ""; st.sentAt = Date()
+                send = { Thrower.sendBest(m, item: item, velocity: v) }
             }
-            st.sentToken = s.token; st.sentAt = Date()
-            let item = st.cardItem, list = st.streams, avoid = st.failed, over = st.startOver
-            send = { Thrower.sendStream(m, item: item, stream: s, list: list, velocity: v, avoid: avoid, startOver: over) }
         } else {
             let target = st.target
             send = { Thrower.sendPlain(m, target: target) }
@@ -512,6 +520,8 @@ struct TitlePage: View {
                         var t = Transaction(); t.disablesAnimations = true
                         withTransaction(t) { st.chosen = s.token }
                     }
+                    // For the build's page films: where the second stream is, so a finger can pick it, then flick the card.
+                    .shotSpot(s == shown.dropFirst().first ? "stream" : "", pose: UserDefaults.standard.string(forKey: "pose") ?? "-")
                 }
                 if all.count > 5 && !st.showsAllStreams {
                     Button { model.tick(); withAnimation(.easeOut(duration: 0.2)) { st.showsAllStreams = true } } label: {
