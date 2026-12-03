@@ -84,6 +84,8 @@ jobs:
             local name=$1 how=$2 x=0.15 y=0.33 at extra=""
             [ "$how" = vanish ] && extra="-flickVanish YES"
             [ "$how" = vanishtab ] && extra="-flickVanish YES -flickVanishTab YES"
+            # A throw whose list isn't in hand: the request leaves at the release with the title, and the Mac picks.
+            [ "$how" = cold ] && extra="-coldThrow YES"
             curl -s $M/fnormal/reset > /dev/null
             rm -f /tmp/tv-home-applied.log /tmp/tv-hitches.log
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$FD --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
@@ -94,7 +96,7 @@ jobs:
             if [ -n "$at" ]; then x=${at#*x=}; x=${x%%&*}; y=${at##*y=}; else echo "no card position for $name"; fi
             case $how in
               # Rests 0.25 s (the swell from 0.08 s, the lift at 0.2 s), then a quick flick up a quarter of the screen.
-              throw|vanish|vanishtab) $D "$DEVICE" path $x $y 0.25 $x $(echo "$y - 0.25" | bc -l) 0.12 0 || echo "path failed" ;;
+              throw|cold|vanish|vanishtab) $D "$DEVICE" path $x $y 0.25 $x $(echo "$y - 0.25" | bc -l) 0.12 0 || echo "path failed" ;;
               # Rests 0.25 s, carried sideways and let go: back, nothing sent.
               back) $D "$DEVICE" path $x $y 0.25 $(echo "$x + 0.2" | bc -l) $y 0.4 0 || echo "path failed" ;;
               # Rests 0.25 s, a slow carry into the lip, a rest there, let go: a throw at any speed.
@@ -114,7 +116,7 @@ jobs:
           flicks() {
             posefilm flick$1 flick-starting 1
             posefilm flicklink$1 flick-link 0
-            for H in throw back carry quickup restscroll vanish vanishtab; do shelffilm shelf-$H$1 $H; done
+            for H in throw cold back carry quickup restscroll vanish vanishtab; do shelffilm shelf-$H$1 $H; done
           }
           # The posture checked from the display's own screenshot, turned again until it is the shape wanted.
           ensure_turn() {

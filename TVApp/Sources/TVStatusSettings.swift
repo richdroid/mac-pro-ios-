@@ -185,8 +185,11 @@ private struct ShotSpot: ViewModifier {
         if !what.isEmpty, UserDefaults.standard.string(forKey: "pose") == pose {
             content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { r in
                 #if os(iOS)
-                guard let screen = (UIApplication.shared.connectedScenes.first { $0 is UIWindowScene } as? UIWindowScene)?.screen.bounds,
-                      screen.width > 0, r.width > 0 else { return }
+                // Fractions of the window the view is drawn in (its global frame's own space), which is what the display's
+                // screenshot shows: the scene's screen bounds were another display's on the folded phone, and the folded
+                // sideways card read y=1.507, the finger landing off the card (flick CI on 02d0d86).
+                let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive } ?? UIApplication.shared.connectedScenes.first { $0 is UIWindowScene } as? UIWindowScene
+                guard let screen = scene?.keyWindow?.bounds ?? scene?.screen.bounds, screen.width > 0, r.width > 0 else { return }
                 let x = r.midX / screen.width, y = r.midY / screen.height
                 Task { _ = await TVBridge.data(TVBridge.url(String(format: "/api/tv/applied?what=%@&x=%.3f&y=%.3f", what, x, y)), timeout: 3) }
                 // The system's Back for a page pushed from here: in the side strip, where this item sits; in the top bar

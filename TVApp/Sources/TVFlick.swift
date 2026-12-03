@@ -70,6 +70,9 @@ struct StremioStream: Decodable, Identifiable, Hashable {
     var dubbed: Bool?
     var stalled: Bool?
     var id: String { token }
+    // Not a stream yet: the Mac picks it from the title (play-stream `pick`), for a throw whose list wasn't in hand.
+    static let pick: StremioStream = try! JSONDecoder().decode(StremioStream.self, from: Data(#"{"token":"","addon":"","name":"","description":""}"#.utf8))
+    var isPick: Bool { token.isEmpty }
     // "2.1 GB · Ready now". Where it came from is added only to tell apart two rows that would otherwise read the same.
     var size: String? { gb.flatMap { $0 > 0 ? ($0 < 1 ? "\(Int($0 * 1024)) MB" : String(format: "%.1f GB", $0)) : nil } }
     func details(withSource: Bool = false, size withSize: Bool = true) -> String {
@@ -555,6 +558,10 @@ struct ShelfFlick: ViewModifier {
     static func body(_ item: MediaItem, _ stream: StremioStream, _ list: [StremioStream], avoid: Set<String>) -> [String: Any] {
         guard let r = item.stremioRef else { return ["token": stream.token] }
         var b: [String: Any] = ["token": stream.token, "imdb": r.imdb]
+        if stream.isPick {
+            b = ["pick": true, "type": r.type, "imdb": r.imdb]
+            if let f = PlayedStream.file(r.imdb + "/" + (r.type == "series" ? r.video ?? "" : "")) { b["prefer"] = f }
+        }
         if r.type == "series", let v = r.video { b["video"] = v }
         // Start over chosen on the title page's card: from the top, whatever Continue watching says.
         if restart == r.imdb + "/" + (r.video ?? "") { restart = nil; b["restart"] = true }
@@ -609,7 +616,9 @@ extension TVModel {
                         if j["joined"] as? Bool == true { clock.mark("joined") }
                         if let t = j["token"] as? String, t != stream.token, let played = list.first(where: { $0.token == t }) { stream = played }
                     }
-                    PlayedStream.set(r.imdb + "/" + (r.type == "series" ? r.video ?? "" : ""), stream.description)
+                    // A stream the Mac picked says which file it was.
+                    let file = stream.isPick ? ((try? JSONSerialization.jsonObject(with: answer) as? [String: Any])?["description"] as? String ?? "") : stream.description
+                    if !file.isEmpty { PlayedStream.set(r.imdb + "/" + (r.type == "series" ? r.video ?? "" : ""), file) }
                     RecentFlicks.shared.add(RecentFlick(title: item.title, art: item.art, imdb: r.imdb, type: r.type, video: r.type == "series" ? r.video : nil,
                                                         episode: ShelfSend.episodeLine(item), at: Date()))
                     NextUp.shared.forget()

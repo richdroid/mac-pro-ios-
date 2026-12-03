@@ -413,6 +413,15 @@ struct VelocityTrack {
         let receipt = FlickAttempt.takeReceipt()
         guard let ref = item.stremioRef else { sendPlain(model, target: FlickTarget(item: item, source: .stremio), receipt: .some(receipt)); return }
         let clock = FlickClock.current
+        // The film or episode is known and its list isn't in hand yet: the request leaves now, in the release, with the
+        // title alone, and the Mac picks the stream (the one he used last for it, else its best). Waiting for the list
+        // here held a cold throw's request 50 ms to 1.5 s after his release (gate on 02d0d86).
+        if let v = ref.type == "series" ? ref.video : ref.imdb, (StreamCache.shared.inHand(type: ref.type, imdb: ref.imdb, video: v) ?? []).isEmpty || UserDefaults.standard.bool(forKey: "coldThrow") {
+            if model.isOnTV(item, .stremio) { HandLog.note("send already-on"); if let id = receipt?["id"] as? String { FlickReceipt.drop(id) }; return }
+            clock.mark("pick-by-mac")
+            sendStream(model, item: item, stream: .pick, list: [], velocity: velocity, receipt: .some(receipt))
+            return
+        }
         // The lip has the title from the release on, while the stream is looked for: never the TV's old state first.
         // Straight to "Starting…": "Finding the stream…" showed for a frame (gate on b9269a7).
         model.beginStart(.init(title: item.title, art: item.art, line: nil), target: FlickTarget(item: item, source: .stremio))
