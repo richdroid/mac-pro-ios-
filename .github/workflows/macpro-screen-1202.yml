@@ -1,0 +1,151 @@
+name: Mac Pro Screen check (macpro-screen-1202)
+# Temporary, branch-only: the Screen made touch-first and smart (Richard, 2026-12-02: "it should be optimized for touch but
+# smart"): the app button's panel, keys for the app in front, zoom to the window, the Apple Pencil, in every posture.
+on:
+  push:
+    branches: [macpro-screen-1202]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: macpro-screen-1202
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Draw the launch art
+        run: swift ci/launch-glow.swift Assets.xcassets/LaunchHero.imageset
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          xcodebuild -project MacPro.xcodeproj -scheme MacPro -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
+      - name: Shots and films
+        continue-on-error: true
+        timeout-minutes: 85
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          P=build-sim/Build/Products/Debug-iphonesimulator
+          xcrun simctl install "$DEVICE" $P/MacPro.app
+          node ci/mock-chumby.js &
+          sleep 2
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          open -a DeviceHub; sleep 10
+          MAC=local.macpro.MacPro
+          PORT=9001
+          caches() { local c; c=$(xcrun simctl get_app_container "$DEVICE" $MAC data 2>/dev/null) && echo "$c/Library/Caches"; }
+          logs() {
+            local c; c=$(caches) || return 0
+            [ -f "$c/swipe-log.txt" ] && mv "$c/swipe-log.txt" dist/$1-swipe.log
+            [ -f "$c/frame-log.txt" ] && mv "$c/frame-log.txt" dist/$1-frames.log
+            true
+          }
+          # A still: name, display, wait, app args (PORT picks the stand-in Mac).
+          shot() {
+            local n=$1 d=$2 wait=$3; shift 3
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT "$@" > /dev/null
+            sleep $wait
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n.png > /dev/null 2>&1
+            xcrun simctl terminate "$DEVICE" $MAC || true
+          }
+          # A film with scripted touches (devicehubctl lines, ; between): name, display, tail, touches, app args.
+          film() {
+            local n=$1 d=$2 tail=$3 touches=$4; shift 4
+            local c; c=$(caches) && rm -f "$c/regions.txt"
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/macpro-$n.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            echo "$n launched at $(date -u +%T.%N | cut -c1-11) UTC"
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -frameLog YES "$@" > /dev/null
+            sleep 8
+            ( IFS=';'; for t in $touches; do eval "$D \"$DEVICE\" $t" || echo "touch failed: $t"; sleep 2.5; done )
+            sleep $tail
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-end.png > /dev/null 2>&1
+            kill -INT $REC; wait $REC
+            logs macpro-$n
+            c=$(caches) && [ -f "$c/regions.txt" ] && grep -E "pencil|zoom to|plan |action |after |shown|picture" "$c/regions.txt" > dist/macpro-$n-screen.log
+            xcrun simctl terminate "$DEVICE" $MAC || true
+          }
+          # The app button opened with real taps: Zoom In, Show All (Terminal's hidden windows back), Hide Others.
+          FLOW='tap screen.app;tap "panel.Zoom In";tap screen.app;tap panel.showall;tap screen.app;tap panel.hide'
+          posture() {
+            local d=$1 x=$2
+            date; echo "posture $x"
+            shot screen$x $d 8 -tab 0 -pose screen -openScreen YES
+            shot screen-panel$x $d 9 -tab 0 -pose screenpanel -openScreen YES
+            shot screen-smart$x $d 9 -tab 0 -pose screensmart -openScreen YES
+            shot screen-typing$x $d 8 -tab 0 -pose screentyping -openScreen YES
+            film screen-flow$x $d 3 "$FLOW" -tab 0 -pose screen -openScreen YES
+          }
+          # Folded first, then folded on its side, open upright (and half open, the laptop), open flat (and the book).
+          $D "$DEVICE" pose closed || true; sleep 5
+          posture 1 ""
+          $D "$DEVICE" rotate 1 || true; sleep 5
+          posture 1 -land
+          $D "$DEVICE" rotate 3 || true; sleep 5
+          $D "$DEVICE" pose open || true; sleep 5
+          $D "$DEVICE" rotate 1 || true; sleep 5
+          posture 3 -portrait
+          shot screen-laptop-portrait 3 8 -tab 0 -pose screen -openScreen YES -screenPosture laptop
+          # Write in the function row once a Pencil has been used.
+          shot screen-write-portrait 3 8 -tab 0 -pose screenwrite -openScreen YES
+          shot screen-panel-laptop-portrait 3 9 -tab 0 -pose screenpanel -openScreen YES -screenPosture laptop
+          film screen-flow-laptop-portrait 3 3 "$FLOW" -tab 0 -pose screen -openScreen YES -screenPosture laptop
+          $D "$DEVICE" rotate 3 || true; sleep 5
+          posture 3 -open
+          shot screen-panel-book-open 3 9 -tab 0 -pose screenpanel -openScreen YES -screenPosture book
+          # Open flat as a tablet with the Apple Pencil (USB-C): tap, press and drag, long press, with what reached the Mac
+          # in the log; and Write on (Scribble types into the Mac's field).
+          film screen-pencil-open 3 6 "" -tab 0 -pose screenpencil -openScreen YES
+          shot screen-write-open 3 8 -tab 0 -pose screenwrite -openScreen YES
+          # The keys of each kind of app in front: Safari, Finder, any other.
+          shot screen-keys-safari-open 3 8 -tab 0 -pose screen -openScreen YES -screenFakeFront com.apple.Safari
+          shot screen-keys-finder-open 3 8 -tab 0 -pose screen -openScreen YES -screenFakeFront com.apple.finder
+          shot screen-keys-other-open 3 8 -tab 0 -pose screen -openScreen YES -screenFakeFront com.apple.TextEdit
+          # Zoomed to the window in front through every posture change, both displays: open flat, upright, flat, half
+          # open, closed.
+          for pass in "3 inner" "1 outer"; do
+            set -- $pass
+            $D "$DEVICE" pose open || true; $D "$DEVICE" rotate 3 || true; sleep 5
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$1 --force dist/macpro-screen-postures-$2.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -tab 0 -pose screensmart -openScreen YES > /dev/null
+            sleep 8
+            $D "$DEVICE" rotate 1 || true; sleep 5
+            $D "$DEVICE" rotate 3 || true; sleep 5
+            $D "$DEVICE" pose partial || true; sleep 5
+            $D "$DEVICE" pose closed || true; sleep 5
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" $MAC || true
+          done
+          date
+          ls dist | wc -l; du -sh dist
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && zip -qr ../shots.zip . -i '*.png' || zip -q ../shots.zip /dev/null)
+          (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
+          (cd dist && zip -qr ../logs.zip . -i '*.log' || zip -q ../logs.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          gh release view macpro-screen-1202 >/dev/null 2>&1 || gh release create macpro-screen-1202 --prerelease --title "Mac Pro Screen check (macpro-screen-1202)" --notes "Temporary shots for the macpro-screen-1202 branch."
+          for f in shots.zip films.zip logs.zip status.txt; do
+            for i in 1 2 3; do gh release upload macpro-screen-1202 "$f" --clobber && break; sleep 15; done
+          done
