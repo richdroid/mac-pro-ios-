@@ -1594,13 +1594,14 @@ struct RemoteTab: View {
         PictureColumn(spacing: 14, lines: nil, leading: panes) {
             picture(closable: true)
                 .overlay { pictureWords(bar: true).opacity(typing ? 0 : 1).animation(.easeOut(duration: 0.12 * Self.slow), value: typing) }
-                .overlay(alignment: .bottom) { typeField }
+                .overlay(alignment: .bottom) { typeField(top: false) }
                 .columnRole(.picture)
             Spacer(minLength: 0)
             GeometryReader { g in
                 transportRow(upperGrid(g.size.width)).frame(width: g.size.width, height: Self.upperPlay)
             }
-            .frame(height: Self.upperPlay).opacity(lay ? 0 : 1).allowsHitTesting(!lay).columnRole(.aligned)
+            .frame(height: Self.upperPlay).opacity(typing ? 0 : 1).allowsHitTesting(!typing)
+            .animation(.easeOut(duration: 0.12 * Self.slow), value: typing).columnRole(.aligned)
             Spacer(minLength: 0)
             if apps, model.status?.apps?.isEmpty == false {
                 AppTiles(maxRows: 2, least: AppTiles.widest)
@@ -1626,8 +1627,12 @@ struct RemoteTab: View {
                 // c6da256); the type bar and keys rise with the keyboard.
                 // Typing in place: the pad and keys stay where they are and the keyboard covers what it covers; the field is
                 // on the picture's foot in the other pane (side).
-                padRow(grid).frame(maxHeight: .infinity)
-                keys(grid, transport: false)
+                Group {
+                    padRow(grid).frame(maxHeight: .infinity)
+                    keys(grid, transport: false)
+                }
+                .opacity(typing ? 0 : 1).allowsHitTesting(!typing)
+                .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -1804,7 +1809,8 @@ struct RemoteTab: View {
             // (the Remote ignores its room); the keys still wanted ride on the keyboard's own toolbar (TypeBar).
             picture(closable: true)
                 .overlay { pictureWords(bar: true).opacity(typing ? 0 : 1).animation(.easeOut(duration: 0.12 * Self.slow), value: typing) }
-                .overlay(alignment: .bottom) { typeField }
+                // Folded sideways the keyboard and its toolbar reach over the picture's foot: the field sits on its top edge.
+                .overlay(alignment: beside ? .top : .bottom) { typeField(top: beside) }
                 .frame(width: f.pic.width, height: f.pic.height)
                 .position(x: f.pic.midX, y: f.pic.midY)
             Group {
@@ -1818,13 +1824,19 @@ struct RemoteTab: View {
                         .position(x: rest.apps.midX, y: rest.apps.midY)
                 }
             }
-            .opacity(epPanel.open ? 0 : 1).allowsHitTesting(!epPanel.open)
+            .opacity(epPanel.open || typing ? 0 : 1).allowsHitTesting(!epPanel.open && !typing)
+            .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
             Group {
                 ForEach(0..<4, id: \.self) { i in
                     boardKey(i, rest.keys[i].width).frame(width: rest.keys[i].width, height: rest.keys[i].height)
                         .position(x: rest.keys[i].midX, y: rest.keys[i].midY)
                 }
             }
+            // Typing, the controls under the keyboard fade where they are (opacity only, frames unchanged): iOS's toolbar
+            // floats in separate glass groups, and the pad's arrow, Home and pause showed through its gaps as if they were
+            // its keys (gate on 6cdebd4).
+            .opacity(typing ? 0 : 1).allowsHitTesting(!typing)
+            .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
             .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
             .opacity(epPanel.open ? 0 : 1).allowsHitTesting(!epPanel.open)
             .modifier(KeysArrive(gate: keysGate))
@@ -1863,10 +1875,10 @@ struct RemoteTab: View {
     @State private var fakeWants = false
     var wantsText: Bool { model.status?.text == true || fakeWants }
     // The field, on the picture's foot: in with a 120 ms fade, out the same way. Never moves anything else.
-    @ViewBuilder var typeField: some View {
+    @ViewBuilder func typeField(top: Bool) -> some View {
         if typing {
             TypeBar(open: $typing, refocus: typeBarFocus)
-                .padding(.horizontal, 6).padding(.bottom, 6)
+                .padding(.horizontal, 6).padding(top ? .top : .bottom, 6)
                 .transition(.opacity.animation(.easeOut(duration: 0.12 * Self.slow)))
         }
     }
@@ -1981,8 +1993,12 @@ struct RemoteTab: View {
         // The build's stand-in for the TV's own field taking focus ("-tvWantsText YES"): wanted at 4 s, let go at 12 s.
         .task {
             guard UserDefaults.standard.bool(forKey: "tvWantsText") else { return }
-            try? await Task.sleep(nanoseconds: 4_000_000_000); fakeWants = true
-            try? await Task.sleep(nanoseconds: 8_000_000_000); fakeWants = false
+            // A cancelled sleep returns at once: a Remote rebuilt at launch had it wanted and let go in the same moment
+            // (gate on 6cdebd4: no keyboard folded).
+            do { try await Task.sleep(nanoseconds: 4_000_000_000) } catch { return }
+            fakeWants = true
+            do { try await Task.sleep(nanoseconds: 8_000_000_000) } catch { return }
+            fakeWants = false
         }
         .task {
             guard UserDefaults.standard.bool(forKey: "typeCycle") else { return }
