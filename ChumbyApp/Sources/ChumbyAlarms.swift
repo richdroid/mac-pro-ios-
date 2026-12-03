@@ -1048,7 +1048,10 @@ struct AlarmsTab: View {
             try? await Task.sleep(nanoseconds: 500_000_000)
             for _ in 0..<20 where ScrollHold.holding || NavTransit.shared.active { try? await Task.sleep(nanoseconds: 250_000_000) }
             guard !AlarmsNav.shared.page, model.tab == 2, UIApplication.shared.applicationState == .active else { return }
-            PageWarm.run("settings", [AnyView(CalendarWakeSettings().environmentObject(model))])
+            // And the alarm editor, whose first open froze 1.6 to 2 s on the build's films (12-03, "changing the station of
+            // an alarm is glitchy").
+            PageWarm.run("settings", [AnyView(CalendarWakeSettings().environmentObject(model)),
+                                      AnyView(AlarmEditor(original: mine.first, warm: true).environmentObject(model))])
         }
         #endif
     }
@@ -1780,7 +1783,9 @@ struct AlarmEditor: View {
     // The nap: a one-off named "Nap", so the Chumby treats it as its nap (never counted by newest_wins, never pinned). Its
     // name stays "Nap" for that reason, so there's no label; it has no repeat; its time is also set as a length from now.
     var nap = false
-    init(original: Alarm? = nil, calendarTemplate: Bool = false, nap: Bool = false) { self.original = original; self.calendarTemplate = calendarTemplate; self.nap = nap }
+    // `warm`: a copy made ahead and never seen (PageWarm), which must never act: the build's poses stay off in it.
+    var warm = false
+    init(original: Alarm? = nil, calendarTemplate: Bool = false, nap: Bool = false, warm: Bool = false) { self.original = original; self.calendarTemplate = calendarTemplate; self.nap = nap; self.warm = warm }
     var title: String { nap ? "Nap" : calendarTemplate ? "How they ring" : original != nil ? "Edit alarm" : "Add alarm" }
     @AppStorage("napLength") private var napLength = 0
     static let napLengths = [10, 20, 30, 45, 60, 90]
@@ -1888,7 +1893,7 @@ struct AlarmEditor: View {
     }
     // For the shot: the sheet, and in it Set with the Chumby's one skip already on another alarm.
     func posedJustOnce() {
-        guard ChumbyModel.pose == "reskip", original != nil else { return }
+        guard !warm, ChumbyModel.pose == "reskip", original != nil else { return }
         Task { try? await Task.sleep(nanoseconds: 1_200_000_000); justOnce = true }
     }
     func finish() { stopTest(); dismiss() }
@@ -2071,10 +2076,10 @@ struct AlarmEditor: View {
         } else if let original { alarm = original }
         // The build's shot of a new alarm being set for a new time, so "Saving turns off …" can be seen.
         if original == nil && !calendarTemplate && ["editornew", "newalarmdemo"].contains(ChumbyModel.pose) { alarm.time = "330"; alarm.when = "weekday" }
-        if original == nil && !calendarTemplate && !nap && ChumbyModel.pose == "newalarmdemo" { Task { try? await Task.sleep(nanoseconds: 3_500_000_000); save() } }
+        if !warm && original == nil && !calendarTemplate && !nap && ChumbyModel.pose == "newalarmdemo" { Task { try? await Task.sleep(nanoseconds: 3_500_000_000); save() } }
         // For the build's film (12-03, "changing the station of an alarm is glitchy"): another station chosen in the open
         // editor, then Save, and the Alarms page it goes back to.
-        if original != nil && !calendarTemplate && !nap && ChumbyModel.pose == "editorpick" {
+        if !warm && original != nil && !calendarTemplate && !nap && ChumbyModel.pose == "editorpick" {
             Task {
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
                 let other = stations.map(\.id).last { $0 != sound.pandoraID } ?? ""

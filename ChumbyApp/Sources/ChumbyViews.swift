@@ -2677,6 +2677,28 @@ struct SoundsTab: View {
         }
     }
     static let fades = [(-1, "Chumby default"), (0, "Off"), (5, "5 seconds"), (15, "15 seconds"), (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"), (300, "5 minutes")]
+    // The value list's views made once ahead of his tap (PageWarm), half a second after Sounds shows, so its first push
+    // costs what every later one does: on the build's films the first push froze 5.9 s open upright and 7.6 s open flat
+    // (Debug) against 0.5 s for the second, the runtime looking up the page's types (12-03, "glitchy, stuff like jumps").
+    func prewarmList() {
+        #if canImport(UIKit)
+        guard !PageWarm.asked("soundlist") else { return }
+        let model = self.model
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            for _ in 0..<20 where ScrollHold.holding || NavTransit.shared.active { try? await Task.sleep(nanoseconds: 250_000_000) }
+            guard model.tab == 3, choosing == nil, UIApplication.shared.applicationState == .active else { return }
+            let page: AnyView
+            if let a = mine.first {
+                let tag = a.soundTag(streams: model.state.streams)
+                page = AnyView(SoundListPage(name: "\(a.clock) \(a.meridiem)", sections: soundSections(a, tag: tag), current: tag, pick: { _ in }, done: {}))
+            } else {
+                page = AnyView(SoundListPage(name: "Fade in", sections: [PickSection(title: nil, options: Self.fades.map { PickOption(tag: "\($0.0)", label: $0.1) })], current: "", pick: { _ in }, done: {}))
+            }
+            PageWarm.run("soundlist", [AnyView(NavigationStack { page }.environmentObject(model))])
+        }
+        #endif
+    }
     // The alarm (his own, or the calendar's) a chooser was opened for.
     func alarm(for id: String) -> Alarm? { mine.first { $0.key == id } ?? calendarSound.flatMap { $0.key == id ? $0 : nil } }
     // The page a value opens: Tones, Radio, Pandora, Silent, a check on the current one.
@@ -2917,6 +2939,8 @@ struct SoundsTab: View {
         }
         .seaList()
         .refreshable { await model.loadSys(); await model.loadState(); await model.loadSongs(force: true) }
+        .onAppear { prewarmList() }
+        .onChange(of: model.tab) { _, t in if t == 3 { prewarmList() } }
         // For the build's film (Richard, 12-03: "changing the station of an alarm is glitchy, stuff like jumps"): the first
         // alarm's list opened, another station picked, back; then a tone (a shorter one), back.
         .task {
