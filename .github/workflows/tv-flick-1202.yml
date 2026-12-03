@@ -88,7 +88,8 @@ jobs:
             [ "$how" = cold ] && extra="-coldThrow YES"
             curl -s $M/fnormal/reset > /dev/null
             rm -f /tmp/tv-home-applied.log /tmp/tv-hitches.log
-            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$FD --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
+            # NOREC: no recorder, so the slow-frame log is the app's own load alone (gate on 0a3bef5).
+            if [ -z "$NOREC" ]; then xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$FD --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!; else REC=; fi
             sleep 3
             xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/fnormal -tab 3 -pose shelf $extra
             sleep 10
@@ -109,7 +110,7 @@ jobs:
             esac
             sleep 12
             xcrun simctl io "$DEVICE" screenshot --display=$FD dist/tv-$name-end.png
-            kill -INT $REC; wait $REC
+            [ -n "$REC" ] && { kill -INT $REC; wait $REC; }
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
             handlog $name
           }
@@ -117,6 +118,7 @@ jobs:
             posefilm flick$1 flick-starting 1
             posefilm flicklink$1 flick-link 0
             for H in throw cold back carry quickup restscroll vanish vanishtab; do shelffilm shelf-$H$1 $H; done
+            for H in throw cold; do NOREC=1 shelffilm shelf-$H-norec$1 $H; done
           }
           # The posture checked from the display's own screenshot, turned again until it is the shape wanted.
           ensure_turn() {

@@ -597,6 +597,7 @@ extension TVModel {
             clock.mark("request")
             while true {
                 if Task.isCancelled { return }
+                let built = CACurrentMediaTime()
                 var body = ShelfSend.body(item, stream, list, avoid: avoid)
                 // Stamped with the throw's lean and speed once already when it was taken (FlickAttempt.takeReceipt).
                 if let receipt { body["receipt"] = receipt["vy"] != nil ? receipt : FlickReceipt.thrown(receipt, velocity: velocity) }
@@ -604,12 +605,16 @@ extension TVModel {
                 // starting, or answers again if it ended; whether or not a byte came back first, nothing starts twice.
                 if dropped > 0, !plainOnce { body["again"] = true }
                 do {
-                    let answer = try await TVBridge.playStream(body, opened: { _ in heard.yes = true; clock.mark("first-byte") }, phase: { p in
+                    HandLog.note(String(format: "request built on the main thread in %.1f ms", (CACurrentMediaTime() - built) * 1000))
+                    // Started off the main thread, so nothing of the request's setup lands in the flight's frames.
+                    // Still ended with this start: a newer one (or one called off) cancels it through to the line.
+                    let line = Task.detached(priority: .userInitiated) { try await TVBridge.playStream(body, opened: { _ in heard.yes = true; clock.mark("first-byte") }, phase: { p in
                         clock.mark("phase-" + p)
                         guard owns() else { return }
                         self.startPhase(p)
                         if p == "playing" { clock.mark("playing"); self.startPlayed() }
-                    })
+                    }) }
+                    let answer = try await withTaskCancellationHandler { try await line.value } onCancel: { line.cancel() }
                     if Task.isCancelled { return }
                     if let j = try? JSONSerialization.jsonObject(with: answer) as? [String: Any] {
                         if j["alreadyOn"] as? Bool == true { clock.mark("already-on") }
@@ -685,6 +690,15 @@ extension TVModel {
     private var drag = (frames: 0, late: 0, longest: 0.0)
     private var air = (frames: 0, late: 0, longest: 0.0)
     private var trace: [(t: Double, r: CGRect)] = []
+    // The card in his hand as it is really drawn: a probe view inside HandOverlay's card, read every display frame (the
+    // meter had no flight to read since the render flight went, and every feel line said grow=-1: gate on 02d0d86).
+    weak var probe: UIView?
+    private var lastHand = CGRect.zero
+    private func drawn() -> CGRect? { guard let v = probe, let w = v.window, v.bounds.width > 0 else { return nil }; return v.convert(v.bounds, to: w) }
+    struct Probe: UIViewRepresentable {
+        func makeUIView(context: Context) -> UIView { let v = UIView(); v.isUserInteractionEnabled = false; MainActor.assumeIsolated { FlickMeter.shared.probe = v }; return v }
+        func updateUIView(_ v: UIView, context: Context) { MainActor.assumeIsolated { FlickMeter.shared.probe = v } }
+    }
     private var serial = 0
     // In the hand. `hold`: seconds from the touch to the lift, by the finger's own clock.
     func lifted(_ kind: String, hold: Double?) {
@@ -692,7 +706,7 @@ extension TVModel {
         serial += 1
         self.kind = kind; self.hold = hold ?? -1
         phase = .drag; last = 0; liftAt = CACurrentMediaTime()
-        drag = (0, 0, 0); air = (0, 0, 0); trace = []
+        drag = (0, 0, 0); air = (0, 0, 0); trace = []; lastHand = .zero
         if link == nil {
             let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
             l.add(to: .main, forMode: .common)
@@ -702,7 +716,7 @@ extension TVModel {
     // Let go. `hand`: the thing as it was drawn under the finger (window points); `speed`: the finger's, points a second.
     func released(_ outcome: String, speed: Double, hand: CGRect, note: String = "") {
         guard Self.on, phase == .drag else { return }
-        self.outcome = outcome; self.hand = hand; finger = speed; self.note = note
+        self.outcome = outcome; self.hand = lastHand.width > 1 ? lastHand : hand; finger = speed; self.note = note
         releaseAt = CACurrentMediaTime()
         guard outcome == "thrown" else { report(landed: false); return }
         phase = .flight
@@ -718,8 +732,8 @@ extension TVModel {
         guard phase != .idle else { return }
         guard last > 0 else { return }
         let gap = (l.timestamp - last) * 1000, due = max(4, (l.targetTimestamp - l.timestamp) * 1000)
-        if phase == .drag { drag.frames += 1; if gap > due * 1.5 { drag.late += 1 }; drag.longest = max(drag.longest, gap) }
-        else { air.frames += 1; if gap > due * 1.5 { air.late += 1 }; air.longest = max(air.longest, gap) }
+        if phase == .drag { drag.frames += 1; if gap > due * 1.5 { drag.late += 1 }; drag.longest = max(drag.longest, gap); if let r = drawn() { lastHand = r } }
+        else { air.frames += 1; if gap > due * 1.5 { air.late += 1 }; air.longest = max(air.longest, gap); if let r = drawn() { trace.append((l.timestamp - releaseAt, r)) } }
     }
     private func report(landed: Bool) {
         let now = CACurrentMediaTime()

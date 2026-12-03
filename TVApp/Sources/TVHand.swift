@@ -662,13 +662,17 @@ struct Liftable: ViewModifier {
             // flight's completion, a card whose view went mid-flight, a tab change or an interrupted animation sent
             // nothing and said nothing). What the start shows waits for the landing (TVModel.takeOff), so the flight is
             // still the only thing drawn: sent with its redraw, it froze 8 frames open upright (gate on eb040c7).
-            FlickMeter.shared.released("thrown", speed: Double(hypot(v.width, v.height)), hand: c.rest)
+            // Each piece of the release timed, for the build's log: a 40-86 ms frame 30-60 ms after every throw's release
+            // (gate on 0a3bef5) is found by name, not guessed.
+            var t0 = CACurrentMediaTime(), steps: [String] = []
+            func step(_ n: String) { let t = CACurrentMediaTime(); steps.append(String(format: "%@ %.1f", n, (t - t0) * 1000)); t0 = t }
+            FlickMeter.shared.released("thrown", speed: Double(hypot(v.width, v.height)), hand: c.rest); step("meter")
             FlickAttempt.lastV = v
-            FlickAttempt.released("thrown", v: v)
-            model.takeOff()
-            send(v)
+            FlickAttempt.released("thrown", v: v); step("attempt")
+            model.takeOff(); step("takeoff")
+            send(v); step("send")
             FlickClock.current.mark("sent-in-release")
-            let tint = ImageStore.shared.cachedBand(URL(string: item.art))
+            let tint = ImageStore.shared.cachedBand(URL(string: item.art)); step("tint")
             // The build's proof of B-02 ("-flickVanish YES"): the landing never reported (as when the card's view goes
             // mid-flight), the card's picture taken away and the tab changed under it. The send above has already gone,
             // and the 300 ms timer must apply the start's state on its own ("landing timer" in the hand log).
@@ -677,6 +681,8 @@ struct Liftable: ViewModifier {
                 if vanish { HandLog.note("vanish: landing callback withheld"); return }
                 Hand.shared.land(title: item.title, art: item.art, tint: tint); down(); model.touchedDown(); FlickMeter.shared.landed()
             }
+            step("fly")
+            HandLog.note("release work ms: " + steps.joined(separator: ", "))
             if vanish {
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 60_000_000)
@@ -912,6 +918,9 @@ struct HandOverlay: View {
                 let c = l.carry ?? hand.liftCarry
                 Art(url: URL(string: l.art)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() }
                     .frame(width: l.rect.width, height: l.rect.height)
+                    #if os(iOS)
+                    .background { if FlickMeter.on { FlickMeter.Probe() } }
+                    #endif
                     .clipShape(RoundedRectangle(cornerRadius: l.radius ?? (l.wide ? 10 : 8), style: .continuous))
                     .shadow(color: .black.opacity(c.phase == .flying || c.phase == .gone ? 0 : 0.5), radius: 18, y: 10)
                     .scaleEffect(c.scale)
