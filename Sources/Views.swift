@@ -834,6 +834,8 @@ struct Screen<Content: View>: View {
             .listSectionSpacing(tab == 0 ? .custom(28) : .default)
             .scrollsUnder(side == .right ? 1 : 0)
             .keepsPlace("tab\(tab)", proxy)
+            // His own scroll ends a pending music link (above).
+            .onScrollPhaseChange { _, p in if p == .interacting, tab == 6, model.musicShown < model.musicAsked { model.musicShown = model.musicAsked } }
             // No pull to refresh: every figure follows the Mac by itself (each second on Status, every 10 seconds
             // otherwise, and at once on opening a tab), so pulling only ever showed what was already there (Richard,
             // 2026-11-07: the display key "should self update not requiring refresh which u can take the function out").
@@ -855,11 +857,21 @@ struct Screen<Content: View>: View {
                 guard tab == 6, side != .left, model.musicAsked > model.musicShown else { return }
                 // Kept until the card is there (gate on f4a4099: a 13 s cold start used the ask up on a page without the
                 // card, and the Dashboard stayed at its top). Two minutes at most; a tab change cancels it.
-                for _ in 0..<480 where !MacMusicStore.shared.available || (shown ?? model.status) == nil { try? await Task.sleep(nanoseconds: 250_000_000) }
-                guard !Task.isCancelled, MacMusicStore.shared.available else { return }
+                // Dropped the moment he scrolls the page himself or leaves the tab (gate on 031c831: two minutes later it
+                // would have scrolled the page under his finger), and landed without animation: on a cold start the page
+                // and the card arrive together, and an animated scroll stalled and jumped there.
+                let ask = model.musicAsked
+                defer { if model.musicShown < ask { model.musicShown = ask } }
+                for _ in 0..<480 where !MacMusicStore.shared.available || (shown ?? model.status) == nil {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    if Task.isCancelled || model.musicShown >= ask { return }
+                }
+                guard !Task.isCancelled, model.musicShown < ask, MacMusicStore.shared.available else { return }
                 try? await Task.sleep(nanoseconds: 300_000_000)
-                model.musicShown = model.musicAsked
-                withAnimation(Motion.quick) { proxy.scrollTo("mac-music", anchor: .top) }
+                guard !Task.isCancelled, model.musicShown < ask else { return }
+                model.musicShown = ask
+                var still = Transaction(); still.disablesAnimations = true
+                withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
             }
             // The This Mac card's readings (MacConsole.swift, ConsoleSummary), from the Control tab's list itself: hung off a
             // card down the page, a List never drew it until scrolled to, so the card came in late and the shots scrolled

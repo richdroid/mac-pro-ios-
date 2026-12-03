@@ -447,7 +447,7 @@ struct MacMusicSection: View {
                     // The system's route picker, under the tile's fill: its glyph drew faintly mid-row when it hung off the
                     // row's background (gate on f4a4099).
                     AirPlayPicker(open: store.pickRoute).frame(width: 1, height: 1).allowsHitTesting(false)
-                    Color.black
+                    Color(white: 0.11)   // the card's own fill under the tint, so the tile keeps its colour (gate on 031c831)
                     RoundedRectangle(cornerRadius: 12, style: .continuous).fill(macBlue.opacity(0.16))
                     if let c = store.cover, session { c.resizable().aspectRatio(contentMode: .fill) }
                     else {
