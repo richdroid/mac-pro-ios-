@@ -489,7 +489,14 @@ http.createServer(tvRoute).listen(9002, "127.0.0.1");
   const old = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 9, 7, 15).getTime() / 1000;
   rings.push({ t: old, name: 'Early shift' });
   play(old + 11, 'Pagan Poetry', 'Björk', 'Vespertine');
-  data.hist = { ok: true, songs: songs.sort((x, y) => y.t - x.t), rings: rings.sort((x, y) => y.t - x.t) };
+  // A test alarm someone rang on the Chumby an hour after the Shift ring (12-02): never one of his, never shown.
+  rings.push({ t: cal + 3600, name: 'chtest radio' });
+  play(cal + 3610, 'Test Track', 'Nobody', 'Not His');
+  // How each ring ended, as the Chumby logs it (12-02): Woke up to bounds each ring by these first.
+  const ends = [{ t: w1 + 1290, kind: 'stop', name: 'Weekend', until: 0 },
+    { t: cal + 100, kind: 'snooze', name: 'Calendar: Shift', until: cal + 640 }, { t: cal + 1040, kind: 'stop', name: 'Calendar: Shift', until: 0 },
+    { t: cal + 3640, kind: 'stop', name: 'chtest radio', until: 0 }];
+  data.hist = { ok: true, songs: songs.sort((x, y) => y.t - x.t), rings: rings.sort((x, y) => y.t - x.t), ends: ends.sort((x, y) => y.t - x.t) };
 }
 // The live scenes keep what's saved and what's ringing, for the films of Snooze, Stop and a nap set and cancelled.
 const chumbyLive = { live: { sys: { ...data.sys, ring: '' }, state: JSON.parse(JSON.stringify(data.state)) },

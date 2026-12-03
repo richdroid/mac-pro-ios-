@@ -793,5 +793,26 @@ do {
     expect(old?.musicPlaying == true && old?.music?.pandoraStation == nil, "an older Chumby's bare playing still reads as playing")
 }
 
+section("woke up to: a ring's spans from the Chumby's ends (12-02)")
+do {
+    // His 12-02 3:25 PM shift ring as the Chumby logged it: snoozed at +131 s until 3:36:10, stopped at 3:36:46.
+    let t0 = 1_796_243_100.0, name = "Calendar: CR Shift: Screener"
+    let ring = Ring(t: t0, name: name)
+    let ends = [RingEnd(t: t0 + 706, kind: "stop", name: name), RingEnd(t: t0 + 131, kind: "snooze", name: name, until: t0 + 670),
+                RingEnd(t: t0 + 2000, kind: "stop", name: "chtest radio3"), RingEnd(t: t0 - 86400, kind: "stop", name: name)]
+    let sp = RingEnd.spans(of: ring, before: .infinity, in: ends)
+    expect(sp == [t0...(t0 + 131), (t0 + 670)...(t0 + 706)], "the first ring to its snooze, the re-ring to its Stop")
+    expect(RingEnd.spans(of: ring, before: .infinity, in: ends + ends) == sp, "a row read twice (hist and state) counts once")
+    expect(RingEnd.spans(of: ring, before: .infinity, in: [ends[1]]) == nil, "still snoozing: not settled, the phone's own view decides")
+    expect(RingEnd.spans(of: ring, before: .infinity, in: []) == nil, "no rows (a ring cut off by a restart): not settled")
+    expect(RingEnd.spans(of: ring, before: t0 + 600, in: ends) == nil, "never a row past the next ring")
+    let played = [RingEnd(t: t0 + 1800, kind: "played", name: name), RingEnd(t: t0 + 1820, kind: "stop", name: name)]
+    expect(RingEnd.spans(of: ring, before: .infinity, in: played) == [t0...(t0 + 1800)], "played out: ends where its length ran out")
+    let early = [RingEnd(t: t0 + 60, kind: "snooze", name: name, until: t0 + 600), RingEnd(t: t0 + 300, kind: "stop", name: name)]
+    expect(RingEnd.spans(of: ring, before: .infinity, in: early) == [t0...(t0 + 60)], "stopped during a snooze: no re-ring")
+    expect(Ring(t: 0, name: "chtest radio2").isTest && Ring(t: 0, name: "CHTEST wake").isTest, "test rings are known")
+    expect(!Ring(t: 0, name: name).isTest && !Ring(t: 0, name: "").isTest, "his own and unnamed rings are his")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

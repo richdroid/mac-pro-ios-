@@ -64,6 +64,8 @@ final class ChumbyModel: ObservableObject {
     @Published var songs: [Song] = [] { didSet { if songs != oldValue { SongArt.shared.prefetch(songs, state.alarms, rings) } } }
     // Every alarm that started ringing, newest first, from the Chumby's own log: what "Woke up to" pairs songs with.
     @Published var rings: [Ring] = [] { didSet { if rings != oldValue { SongArt.shared.prefetch(songs, state.alarms, rings) } } }
+    // How those rings ended, newest first (a=hist "ends"): where each ring's songs stop, snoozes and all.
+    @Published var ringEnds: [RingEnd] = []
     @Published var homePoke: Date?
     // A tap on Add alarm from elsewhere.
     @Published var addAlarm: Date?
@@ -181,6 +183,7 @@ final class ChumbyModel: ObservableObject {
             if let d = try? Data(contentsOf: Self.cache("shot")) { shot = PlatformImage(data: d) }
             if let d = try? Data(contentsOf: Self.cache("hist")), let v = try? JSONDecoder().decode([Song].self, from: d) { songs = v }
             if let d = try? Data(contentsOf: Self.cache("rings")), let v = try? JSONDecoder().decode([Ring].self, from: d) { rings = v }
+            if let d = try? Data(contentsOf: Self.cache("ends")), let v = try? JSONDecoder().decode([RingEnd].self, from: d) { ringEnds = v }
         } else { lastHeard = nil }
         CalendarWake.shared.saved = { [weak self] s in self?.adopt(s) }
         ScrollHold.onRelease = { [weak self] in self?.releaseHeld() }
@@ -206,7 +209,7 @@ final class ChumbyModel: ObservableObject {
     private var heldState: (data: Data, state: ChumbyState, recent: Bool)?
     private var heldChannels: (data: Data, list: ChannelList)?
     private var heldSongs: History?
-    private struct History: Decodable { let songs: [Song]; let rings: [Ring]? }
+    private struct History: Decodable { let songs: [Song]; let rings: [Ring]?; let ends: [RingEnd]? }
     // Only a settled page with something already on it is worth protecting: never before a recent reading has
     // confirmed what's shown (a List reports a settling phase as it opens, which parked the Mac Pro app's first reading;
     // Home's channel name and Playing card wait on stateConfirmed), and never while Calendar settings, a day or an
@@ -564,6 +567,10 @@ final class ChumbyModel: ObservableObject {
         if let rr = h.rings, rr != rings {
             rings = rr
             try? JSONEncoder().encode(rr).write(to: Self.cache("rings"), options: .atomic)
+        }
+        if let ee = h.ends, ee != ringEnds {
+            ringEnds = ee
+            try? JSONEncoder().encode(ee).write(to: Self.cache("ends"), options: .atomic)
         }
         if h.songs != songs {
             songs = h.songs

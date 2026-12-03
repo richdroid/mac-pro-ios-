@@ -307,11 +307,31 @@ struct MusicReport: Decodable, Hashable {
 struct Song: Codable, Identifiable, Hashable { let t: Double; let title: String; let artist: String; let album: String; var id: String { "\(t)\(title)" } }
 // An alarm that started ringing, as the Chumby logs it (a=hist "rings", a=state "rang"): when, and the alarm's name. A
 // once-only calendar alarm leaves the alarm list after it fires, so "Woke up to" pairs songs with these, not the list.
-struct Ring: Codable, Hashable { let t: Double; let name: String }
+struct Ring: Codable, Hashable {
+    let t: Double; let name: String
+    // A test alarm set by the people working on the Chumby ("chtest …"), never one of his: left out of "Woke up to".
+    var isTest: Bool { name.lowercased().hasPrefix("chtest") }
+}
 // How a ring ended, as the panel hook logs it (a=hist and a=state "ends"): "stop" (the alarm screen put away: his Stop on
 // the Chumby or the phone, or the auto dismiss), "snooze" (`until`: when it rings again), "played" (its length ran out),
 // "replaced". A ring cut off by a restart has no row.
-struct RingEnd: Codable, Hashable { let t: Double; let kind: String; let name: String; var until: Double? = nil }
+struct RingEnd: Codable, Hashable {
+    let t: Double; let kind: String; let name: String; var until: Double? = nil
+    // When a ring sounded, from the Chumby's own record of how it ended: from its start to its first snooze, from each
+    // re-ring to the next snooze, and on to its Stop (or its length running out). Nil until a row ends the ring for good
+    // (still ringing or snoozing, or a ring cut off by a restart), when "Woke up to" falls back to what the phone saw.
+    // 12-02, Richard: "its only showing things played on first ring not shuffle or subsequent things".
+    static func spans(of ring: Ring, before next: Double, in ends: [RingEnd]) -> [ClosedRange<Double>]? {
+        let mine = Set(ends).filter { $0.name == ring.name && $0.t > ring.t && $0.t < next }.sorted { $0.t < $1.t }
+        var out: [ClosedRange<Double>] = [], from = ring.t
+        for e in mine {
+            if e.t >= from { out.append(from...e.t) }
+            guard e.kind == "snooze", let u = e.until, u > e.t else { return out }
+            from = u
+        }
+        return nil
+    }
+}
 
 struct RingReport: Decodable, Equatable {
     var state: String

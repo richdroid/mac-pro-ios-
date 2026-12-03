@@ -674,9 +674,12 @@ struct WokeUpTo: View {
     // leaves the alarm list once it fires: 2026-11-06, "woke up to doesnt work"); the list is the fallback for a Chumby
     // too old to log rings.
     struct Waking: Identifiable, Equatable { let t: Double; let alarm: String; var songs: [Song]; var id: Double { t } }
-    static func wakings(_ songs: [Song], _ alarms: [Alarm], _ rings: [Ring], marks: [RingSeen.Mark]? = nil,
+    // 12-02: the Chumby's own record of how each ring ended ("ends": its snoozes and its Stop) bounds a ring first, so
+    // every song of the first ring, of each re-ring after a snooze and of the songs Pandora moved on to is counted, and
+    // none from the snooze's quiet or after the Stop. Test rings ("chtest …") are never his.
+    static func wakings(_ songs: [Song], _ alarms: [Alarm], _ rings: [Ring], ends: [RingEnd] = [], marks: [RingSeen.Mark]? = nil,
                         length: (Song) -> Double? = { _ in nil }, now: Double = Date().timeIntervalSince1970) -> [Waking] {
-        let rs = (rings.isEmpty ? listRings(songs, alarms) : rings).sorted { $0.t < $1.t }
+        let rs = (rings.isEmpty ? listRings(songs, alarms) : rings).filter { !$0.isTest }.sorted { $0.t < $1.t }
         let marks = marks ?? RingSeen.marks
         let byTime = songs.sorted { $0.t < $1.t }
         var out: [Waking] = []
@@ -685,8 +688,10 @@ struct WokeUpTo: View {
             let a = alarms.first { $0.name == r.name }
             let plays = min(Double(a?.duration ?? "").flatMap { $0 > 0 ? $0 : nil } ?? 30, 240) * 60
             let snooze = (Double(a?.snooze ?? "").flatMap { $0 > 0 ? $0 : nil } ?? 9) * 60
-            let mine = session(byTime, from: r.t, next: min(next, now + 60), plays: plays, snooze: snooze,
-                               marks: marks.filter { $0.t >= r.t - 30 && $0.t < next }, length: length)
+            let mine = RingEnd.spans(of: r, before: next, in: ends).map { spans in
+                dedupe(byTime.filter { s in spans.contains { s.t >= $0.lowerBound - 5 && s.t <= $0.upperBound + 5 } })
+            } ?? session(byTime, from: r.t, next: min(next, now + 60), plays: plays, snooze: snooze,
+                         marks: marks.filter { $0.t >= r.t - 30 && $0.t < next }, length: length)
             guard !mine.isEmpty else { continue }
             let name = r.name.hasPrefix(Alarm.calendarPrefix) ? String(r.name.dropFirst(Alarm.calendarPrefix.count)) : r.name
             out.append(Waking(t: r.t, alarm: name, songs: mine))
@@ -771,7 +776,7 @@ struct WokeUpTo: View {
     // art, never as a blank tile, and a ring only once its first song has. (A song's length comes with its cover, so
     // what joins a ring after it is settled by then.)
     var shown: [Waking] {
-        Self.wakings(model.songs, model.state.alarms, model.rings, length: { art.length($0) }).compactMap { w in
+        Self.wakings(model.songs, model.state.alarms, model.rings, ends: model.ringEnds + model.state.ends, length: { art.length($0) }).compactMap { w in
             var w = w
             w.songs = Array(w.songs.prefix { art.found[SongArt.key($0)] != nil })
             return w.songs.isEmpty ? nil : w

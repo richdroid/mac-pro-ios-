@@ -2780,6 +2780,9 @@ struct SoundsTab: View {
                     .task { await MacMusicPose.sounds(model) { openPicker() } }
                 }
             } header: { SectionHead(icon: "speaker.wave.2.fill", text: "Now") }
+            // What each alarm woke him to, straight under Now (Richard, 12-02: "reorder the music tab in chumby i want
+            // woke up to farther up"); it sat under every Pandora station.
+            WokeUpTo()
             // His Pandora stations, each played now with a tap (11-25); the Now card above shows it starting, playing, and
             // its Stop. The stations themselves are kept under Stations, beside the alarms that play them.
             if !model.state.pandora.isEmpty {
@@ -2793,7 +2796,6 @@ struct SoundsTab: View {
                 } header: { SectionHead(icon: "radio", text: "Pandora") }
                     .task { await PandoraPose.run(model) }
             }
-            WokeUpTo()
         } right: {
             Section {
                 // A row arriving with a fresher reading slides into its place rather than reshuffling the list in a frame.
