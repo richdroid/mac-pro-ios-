@@ -388,11 +388,13 @@ struct AfterTurn<C: View>: View {
             // The live page hidden under its picture until the picture lands, then shown in its place.
             v.layer.opacity = 0
             let land = (begin - CACurrentMediaTime()) + Self.inTime
+            // Landed: the live page shown under its picture and the picture faded out over 200 ms (run 109 gate: swapped in one
+            // frame, the figures and Back the live page had by then cut in all at once).
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) {
                 CATransaction.begin(); CATransaction.setDisableActions(true)
                 v.layer.opacity = 1
                 CATransaction.commit()
-                inBox.removeFromSuperview()
+                UIView.animate(withDuration: 0.2, delay: 0, options: [.curveLinear, .allowUserInteraction]) { inBox.alpha = 0 } completion: { _ in inBox.removeFromSuperview() }
             }
         }
         CATransaction.commit()
@@ -458,3 +460,11 @@ struct AfterTurn<C: View>: View {
         #endif
     }
 }
+
+#if canImport(UIKit)
+// A back item whose long-press menu is always empty (run 109 gate: a slightly long press on Back raised the system's
+// history menu, empty, a grey blob, and nothing went back). Set as each page's back item, so Back only ever goes back.
+final class NoMenuBackItem: UIBarButtonItem {
+    override var menu: UIMenu? { get { nil } set {} }
+}
+#endif

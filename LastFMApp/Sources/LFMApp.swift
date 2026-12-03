@@ -179,6 +179,11 @@ struct RootView: View {
         Task { @MainActor in
             for wait in [0.05, 0.45, 1.2] {
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
+                guard let nav0 = TopBar.navigation() else { continue }
+                // Every page's back item without the long-press history menu (Back only ever goes back).
+                for vc in nav0.viewControllers where !(vc.navigationItem.backBarButtonItem is NoMenuBackItem) {
+                    vc.navigationItem.backBarButtonItem = NoMenuBackItem(title: "", style: .plain, target: nil, action: nil)
+                }
                 guard PushTurn.on, let nav = TopBar.navigation(), nav.viewControllers.count > 1, let top = nav.topViewController else { continue }
                 if top.navigationItem.backAction != nil { continue }
                 top.navigationItem.backAction = UIAction { _ in
