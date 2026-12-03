@@ -676,6 +676,10 @@ struct PaneHeading: View {
     var nudge: CGFloat = 0
     var nudgeSide: CGFloat = 0
     static func roomAbove(_ statusBarTop: CGFloat) -> CGFloat { statusBarTop < 20 ? 14 : 0 }
+    // Room under the title inside its List row: the row rounds its corners like a card, and a title sitting on the row's
+    // foot lost the corner of its first letter to it, the E of Everything open flat at a larger text size (Richard,
+    // 2026-12-02: "also look at how the text is cut off"). Every page's title row keeps this clear (headingRow).
+    static let cornerRoom: CGFloat = 8
     var body: some View {
         HStack(alignment: .center) {
             Text(title).font(.largeTitle.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8)
@@ -1073,7 +1077,8 @@ struct RunOnMacSection: View {
             Button(role: .destructive) { model.macPage = .restart } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "arrow.clockwise").frame(width: 28)
-                    Text("Restart the Mac…")
+                    // No "…": it read as cut off; the chevron says it opens a page (Richard, 2026-12-02).
+                    Text("Restart the Mac")
                     Spacer(minLength: 8)
                     RowChevron()
                 }
@@ -2997,7 +3002,7 @@ struct SignInView: View {
     }
     func heading(shown: Bool) -> some View {
         Section { PaneHeading(title: "Connection", shown: shown) }
-            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)).listRowSeparator(.hidden)
+            .headingRow()
     }
     var body: some View {
         NavigationStack {
@@ -3442,5 +3447,15 @@ extension View {
         #else
         self
         #endif
+    }
+}
+
+extension View {
+    // A page's title as its List's first row (PaneHeading): no card behind it, no separator, at the cards' edge, with room
+    // under it so the row's rounded corner never cuts into its first letter.
+    func headingRow() -> some View {
+        listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: PaneHeading.cornerRoom, trailing: 0))
+            .listRowSeparator(.hidden)
     }
 }

@@ -552,9 +552,10 @@ struct MacHealthView: View {
             if shown { actions(g) }
         }
     }
-    // The one way to a restart, in one look wherever it is: red, bordered.
+    // The one way to a restart, in one look wherever it is: red, bordered. No "…" after it: open flat it read as the label
+    // cut off (Richard, 2026-12-02: "also look at how the text is cut off"); the page it opens asks before anything restarts.
     var restartAction: some View {
-        Button(role: .destructive) { model.macPage = .restart } label: { Text("Restart the Mac…") }
+        Button(role: .destructive) { model.macPage = .restart } label: { Text("Restart the Mac").multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true) }
             .buttonStyle(.bordered).tint(.red).controlSize(.regular)
     }
     // One line a part: its sign, its name, a small dot. Tapped, what it is and how it stands (folded and upright under it;
@@ -569,7 +570,8 @@ struct MacHealthView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 12) {
                     Image(systemName: g.symbol).font(.body).foregroundStyle(.secondary).frame(width: 26)
-                    Text(g.name).foregroundStyle(.primary).lineLimit(1)
+                    // Whole at any text size: on a second line rather than cut short (Richard, 2026-12-02).
+                    Text(g.name).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     Circle().fill(dot(g)).frame(width: 8, height: 8)
                     if !flat {
@@ -605,7 +607,7 @@ struct MacHealthView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
                     Image(systemName: g.symbol).font(.title3).foregroundStyle(.secondary).frame(width: 26)
-                    Text(g.name).font(.title3.weight(.semibold))
+                    Text(g.name).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     Circle().fill(dot(g)).frame(width: 10, height: 10)
                 }
@@ -633,7 +635,7 @@ struct MacHealthView: View {
                         ForEach(ls) { l in
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(alignment: .firstTextBaseline) {
-                                    Text(l.name).font(.subheadline)
+                                    Text(l.name).font(.subheadline).fixedSize(horizontal: false, vertical: true)
                                     Spacer(minLength: 8)
                                     Text(lastKnown ? (l.up ? "Was up" : l.down ? "Was down" : l.state == "off" ? "Was off" : "Was starting") : (l.up ? "Up" : l.down ? "Down" : l.state == "off" ? "Off" : "Starting")).font(.footnote).foregroundStyle(.secondary)
                                 }
@@ -658,9 +660,10 @@ struct MacHealthView: View {
             List {
                 // 4 pt lower than the list puts it: it sat 4 pt above every other pushed page's title (CI eb0450b: 51 against 55).
                 Section { PaneHeading(title: title, shown: side != .right, roomAbove: false).padding(.top, 4) }
-                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)).listRowSeparator(.hidden)
-                    // The page's usual room under its name (the list's 16 pt put the hero 20 pt under it against 43 elsewhere).
-                    .listSectionSpacing(.custom(33))
+                    .headingRow()
+                    // The page's usual room under its name (the list's 16 pt put the hero 20 pt under it against 43 elsewhere),
+                    // less the room the title row keeps clear of its corner (headingRow).
+                    .listSectionSpacing(.custom(33 - PaneHeading.cornerRoom))
                 if side != .right {
                     if !heroEmpty(side) {
                         Section { hero(side) }
@@ -836,7 +839,7 @@ struct MacRestartView: View {
         ScrollViewReader { proxy in
             List {
                 Section { PaneHeading(title: "Restart the Mac", shown: side != .right, roomAbove: false) }
-                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)).listRowSeparator(.hidden)
+                    .headingRow()
                 if side != .right {
                     Section {
                         ForEach(MacParts.checks, id: \.self) { id in

@@ -365,7 +365,7 @@ struct ConsolePage<Left: View, Right: View>: View {
         ScrollViewReader { proxy in
             List {
                 Section { PaneHeading(title: title, shown: side != .right, roomAbove: false) }
-                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)).listRowSeparator(.hidden)
+                    .headingRow()
                 if away, side != .right { Section { StaleLine(lastRead: lastRead) } }
                 Group {
                     if side != .right { left() }

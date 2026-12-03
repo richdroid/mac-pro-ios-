@@ -86,6 +86,22 @@ jobs:
             logs $n
             sleep 1
           }
+          # Every page whose title is its List's first row, at the default text size and at XXL (larger sizes put the
+          # title's first letter into the row's corner: Richard's Everything, open flat). name suffix, display.
+          titles() {
+            local x=$1 z P
+            for z in default XXL; do
+              if [ $z = XXL ]; then xcrun simctl ui "$DEVICE" content_size extra-extra-large; else xcrun simctl ui "$DEVICE" content_size large; fi
+              for P in "health -tab 5 -pose health" "restart -tab 5 -pose restart" "versions -tab 1 -pose versions" "processes -tab 0 -openProcesses cpu" "settings -tab 9"; do
+                set -- $P; local n=$1; shift
+                xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 "$@" > /dev/null
+                sleep 9
+                xcrun simctl io "$DEVICE" screenshot --display=3 dist/macpro-title-$n-$z$x.png > /dev/null 2>&1
+                xcrun simctl terminate "$DEVICE" $MAC || true
+              done
+            done
+            xcrun simctl ui "$DEVICE" content_size large
+          }
           variants() {
             local x=$1
             rest overlay$x
@@ -103,6 +119,7 @@ jobs:
           orient portrait
           date
           xcrun simctl install "$DEVICE" $DBG
+          titles -upright
           variants -upright-debug
           rest overlay-full1-upright-debug -fullEvery 1
           rest mask-full1-upright-debug -diagMask YES -fullEvery 1
@@ -111,6 +128,7 @@ jobs:
           $D "$DEVICE" rotate 3 || true; sleep 5
           orient land
           xcrun simctl install "$DEVICE" $DBG
+          titles -flat
           variants -flat-debug
           [ -d $REL ] && { xcrun simctl install "$DEVICE" $REL; variants -flat-release; }
           date
