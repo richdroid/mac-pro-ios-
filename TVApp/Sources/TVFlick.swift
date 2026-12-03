@@ -733,7 +733,7 @@ extension TVModel {
         guard last > 0 else { return }
         let gap = (l.timestamp - last) * 1000, due = max(4, (l.targetTimestamp - l.timestamp) * 1000)
         if phase == .drag { drag.frames += 1; if gap > due * 1.5 { drag.late += 1 }; drag.longest = max(drag.longest, gap); if let r = drawn() { lastHand = r } }
-        else { air.frames += 1; if gap > due * 1.5 { air.late += 1 }; air.longest = max(air.longest, gap); if let r = drawn() { trace.append((l.timestamp - releaseAt, r)) } }
+        else { air.frames += 1; if gap > due * 1.5 { air.late += 1 }; air.longest = max(air.longest, gap); if let r = drawn() { trace.append((l.targetTimestamp - releaseAt, r)) } }
     }
     private func report(landed: Bool) {
         let now = CACurrentMediaTime()

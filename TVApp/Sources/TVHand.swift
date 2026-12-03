@@ -249,8 +249,16 @@ enum ThrowRules {
     // it lands.
     func fly(_ v: CGSize, landed: @escaping () -> Void) {
         phase = .flying
-        Hand.shared.carrying = false
-        if over { over = false; Hand.shared.committed = false }
+        // The lip is not told the hand is empty until the card has landed (below): changed in the release's turn, the
+        // lip's redraw went into the flight's first frame and the card stood 33-52 ms where he let go, a 34-66 ms frame
+        // in every throw (flick CI round 5, the release's own work under 6 ms).
+        let wasOver = over
+        over = false
+        // And told anyway if the landing never comes (the card's view gone mid-flight).
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            if Hand.shared.carrying, Hand.shared.lifted == nil || self.phase != .held { Hand.shared.carrying = false; if wasOver { Hand.shared.committed = false } }
+        }
         let sp = sqrt(v.width * v.width + v.height * v.height)
         let center = CGPoint(x: restCenter.x + offset.width, y: restCenter.y + offset.height)
         let lip = Hand.shared.lipFrame
@@ -271,11 +279,12 @@ enum ThrowRules {
         let dur = min(Double(dist / speed), ThrowRules.flightMax)
         let small = rest.width > 0 && rest.height > 0 ? min(ThrowRules.lipPicture.width / rest.width, ThrowRules.lipPicture.height / rest.height) : ThrowRules.lipScale
         HandLog.note(String(format: "release thrown v=%.0f,%.0f y=%.0f projectedY=%.0f commitY=%.0f speed=%.0f flight=%.0fpt %.3fs to lip %.0f,%.0f", v.width, v.height, center.y, projectedY, commitY, sp, dist, dur, x, lipY))
-        withAnimation(.easeOut(duration: 0.15)) { Hand.shared.glow = 1 }
         withAnimation(.easeOut(duration: dur)) {
             offset = to; scale = small; tilt = 0
         } completion: { [weak self] in
             guard let self else { return }
+            Hand.shared.carrying = false
+            if wasOver { Hand.shared.committed = false }
             // Into the lip's picture with a short fade, not cut out in one frame (gate on 339958b).
             self.phase = .gone
             withAnimation(.easeOut(duration: 0.12)) { self.opacity = 0 }
@@ -922,7 +931,8 @@ struct HandOverlay: View {
                     .background { if FlickMeter.on { FlickMeter.Probe() } }
                     #endif
                     .clipShape(RoundedRectangle(cornerRadius: l.radius ?? (l.wide ? 10 : 8), style: .continuous))
-                    .shadow(color: .black.opacity(c.phase == .flying || c.phase == .gone ? 0 : 0.5), radius: 18, y: 10)
+                    // Kept through the flight (taken off at the release, the render of it went into the flight's first frame).
+                    .shadow(color: .black.opacity(c.phase == .gone ? 0 : 0.5), radius: 18, y: 10)
                     .scaleEffect(c.scale)
                     .rotationEffect(.degrees(c.tilt))
                     .opacity(c.opacity)
