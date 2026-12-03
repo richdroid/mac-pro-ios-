@@ -1,0 +1,206 @@
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+// The Screen knows what's on the Mac (Richard, 2026-12-02: "it should be optimized for touch but smart"): which app is in
+// front, its windows' frames and the apps that are open, from the bridge's /api/mac/windows (src/mac-windows.swift). With
+// it the keys change with the app in front, the app switcher lists what's really open, and the picture can zoom to a
+// window and follow it.
+struct MacWindows: Decodable, Equatable {
+    struct Size: Decodable, Equatable { var w: Double; var h: Double }
+    struct Front: Decodable, Equatable { var name: String; var pid: Int; var bundle: String }
+    struct Win: Decodable, Equatable { var pid: Int; var app: String; var x: Double; var y: Double; var w: Double; var h: Double }
+    struct App: Decodable, Equatable, Identifiable {
+        var name: String; var pid: Int; var bundle: String; var hidden: Bool; var front: Bool
+        var id: Int { pid }
+    }
+    var display: Size?
+    var front: Front?
+    var windows: [Win] = []
+    var apps: [App] = []
+    enum CodingKeys: String, CodingKey { case display, front, windows, apps }
+    init(display: Size?, front: Front?, windows: [Win], apps: [App]) { self.display = display; self.front = front; self.windows = windows; self.apps = apps }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        display = try? c.decodeIfPresent(Size.self, forKey: .display)
+        front = try? c.decodeIfPresent(Front.self, forKey: .front)
+        windows = (try? c.decodeIfPresent([Win].self, forKey: .windows)) ?? []
+        apps = (try? c.decodeIfPresent([App].self, forKey: .apps)) ?? []
+    }
+    // The front app's frontmost window.
+    var frontWindow: Win? { front.flatMap { f in windows.first { $0.pid == f.pid } } }
+    // Apps the switcher offers: the Mac's own dashboard (it sits behind everything) is left out.
+    var switchable: [App] { apps.filter { !$0.name.isEmpty && $0.bundle != "local.macpro.console" && $0.name != "MacPro Console" } }
+}
+
+// Asked every 2 s while the Screen is open and the app is in front, and at once after a switch; nothing published when
+// nothing changed, so the Screen isn't rebuilt by a reading that says the same.
+@MainActor final class MacFront: ObservableObject {
+    @Published private(set) var now: MacWindows?
+    private var loop: Task<Void, Never>?
+    func start(_ api: API) {
+        guard loop == nil else { return }
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.read(api)
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
+    }
+    func stop() { loop?.cancel(); loop = nil }
+    // Soon after something that changes what's in front: twice, as a new window takes a moment to appear.
+    func soon(_ api: API) {
+        Task { [weak self] in
+            for wait in [450_000_000, 900_000_000] as [UInt64] {
+                try? await Task.sleep(nanoseconds: wait)
+                await self?.read(api, fresh: true)
+            }
+        }
+    }
+    private func read(_ api: API, fresh: Bool = false) async {
+        guard let d = try? await api.data("/api/mac/windows" + (fresh ? "?fresh=1" : "")),
+              let w = try? JSONDecoder().decode(MacWindows.self, from: d), w.front != nil else { return }
+        if w != now { now = w }
+    }
+}
+
+// The keys that matter in the app in front, three of them, where the generic ones were: a terminal stops and clears, a
+// browser goes back, reloads and takes an address, Finder goes back, up and looks.
+enum ScreenContext: Equatable {
+    case terminal, browser, finder, other
+    init(bundle: String?) {
+        switch bundle ?? "" {
+        case "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.mitchellh.ghostty": self = .terminal
+        case "com.apple.Safari", "com.google.Chrome", "org.mozilla.firefox", "company.thebrowser.Browser", "com.brave.Browser", "com.microsoft.edgemac": self = .browser
+        case "com.apple.finder": self = .finder
+        default: self = .other
+        }
+    }
+    struct Key: Equatable {
+        var label: String; var icon: String?; var a11y: String; var sym: UInt32; var mods: [UInt32] = []
+    }
+    var keys: [Key] {
+        switch self {
+        case .terminal: [Key(label: "⌃C", a11y: "Control-C", sym: 0x63, mods: [MacKey.control]),
+                         Key(label: "esc", a11y: "Escape", sym: MacKey.esc),
+                         Key(label: "clear", a11y: "Clear the window", sym: 0x6b, mods: [MacKey.command])]
+        case .browser: [Key(label: "", icon: "chevron.left", a11y: "Back", sym: 0x5b, mods: [MacKey.command]),
+                        Key(label: "", icon: "arrow.clockwise", a11y: "Reload", sym: 0x72, mods: [MacKey.command]),
+                        Key(label: "", icon: "character.cursor.ibeam", a11y: "Address bar", sym: 0x6c, mods: [MacKey.command])]
+        case .finder: [Key(label: "", icon: "chevron.left", a11y: "Back", sym: 0x5b, mods: [MacKey.command]),
+                       Key(label: "", icon: "arrow.turn.left.up", a11y: "Enclosing folder", sym: MacKey.up, mods: [MacKey.command]),
+                       Key(label: "", icon: "eye", a11y: "Quick Look", sym: MacKey.space)]
+        case .other: [Key(label: "esc", a11y: "Escape", sym: MacKey.esc),
+                      Key(label: "", icon: "arrow.uturn.backward", a11y: "Undo", sym: 0x7a, mods: [MacKey.command]),
+                      Key(label: "", icon: "text.magnifyingglass", a11y: "Find", sym: 0x66, mods: [MacKey.command])]
+        }
+    }
+}
+
+// The app button's panel: the app in front and what can be done to its window, every open app one tap away, and the
+// Mac's own places (Spotlight, Mission Control, the desktop, signing in). One door for all of it, a system popover over the
+// button, big targets (Richard, 2026-12-02: "optimized for touch").
+struct ScreenPanel: View {
+    enum Action: Equatable {
+        case zoomWindow, wholeScreen, newWindow, minimise, fullScreen, closeWindow, hideRest
+        case activate(MacWindows.App)
+        case spotlight, missionControl, desktop, signIn
+    }
+    let snapshot: MacWindows?
+    let zoomed: Bool
+    let act: (Action) -> Void
+    var frontName: String { snapshot?.front?.name ?? "The Mac" }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    Image(systemName: AppsTab.symbol(frontName)).font(.title2.weight(.semibold)).frame(width: 34)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(frontName).font(.headline).lineLimit(1)
+                        Text(snapshot?.frontWindow == nil ? "In front, no window open" : "In front").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 8) {
+                    if zoomed { tile("Whole Screen", "arrow.down.right.and.arrow.up.left") { act(.wholeScreen) } }
+                    else { tile("Zoom In", "plus.magnifyingglass") { act(.zoomWindow) }.disabled(snapshot?.frontWindow == nil) }
+                    tile("New", "plus.rectangle.on.rectangle") { act(.newWindow) }
+                    tile("Minimise", "minus.rectangle") { act(.minimise) }.disabled(snapshot?.frontWindow == nil)
+                    tile("Full Screen", "arrow.up.left.and.arrow.down.right") { act(.fullScreen) }.disabled(snapshot?.frontWindow == nil)
+                    tile("Close", "xmark.rectangle") { act(.closeWindow) }.disabled(snapshot?.frontWindow == nil)
+                }
+                Button { act(.hideRest) } label: {
+                    Label("Hide Everything Else", systemImage: "rectangle.on.rectangle.slash")
+                        .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                .accessibilityIdentifier("panel.hide")
+                if let apps = snapshot?.switchable, !apps.isEmpty {
+                    Text("Open on the Mac").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 12) {
+                        ForEach(apps) { a in
+                            Button { act(.activate(a)) } label: {
+                                VStack(spacing: 5) {
+                                    Image(systemName: AppsTab.symbol(a.name)).font(.system(size: 20, weight: .semibold))
+                                        .frame(width: 52, height: 52)
+                                        .background(Color.primary.opacity(a.front ? 0.16 : 0.07), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                        .overlay { if a.front { RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 2) } }
+                                    Text(a.name).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+                                }
+                                .frame(maxWidth: .infinity).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(a.front ? "\(a.name), in front" : a.name)
+                            .accessibilityIdentifier("panel.app.\(a.name)")
+                        }
+                    }
+                }
+                Text("The Mac").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    tile("Spotlight", "magnifyingglass") { act(.spotlight) }
+                    tile("Mission Control", "rectangle.3.group") { act(.missionControl) }
+                    tile("Desktop", "menubar.dock.rectangle") { act(.desktop) }
+                    tile("Sign In", "key.fill") { act(.signIn) }
+                }
+            }
+            .padding(16)
+        }
+        .frame(width: 356)
+        .frame(maxHeight: 560)
+    }
+    func tile(_ label: String, _ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Text(label).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("panel.\(label)")
+    }
+}
+
+#if canImport(UIKit)
+// The field Scribble writes into while the Pencil writes on the Mac (the Write key): each word goes to the Mac as typed
+// keys and the field is emptied, so what's on the Mac is the only copy. No keyboard comes up for it.
+final class ScribbleField: UITextField {
+    var onText: ((String) -> Void)?
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        inputView = UIView(frame: .zero)
+        autocorrectionType = .no; autocapitalizationType = .none; spellCheckingType = .no; smartQuotesType = .no
+        inputAssistantItem.leadingBarButtonGroups = []; inputAssistantItem.trailingBarButtonGroups = []
+        addTarget(self, action: #selector(changed), for: .editingChanged)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    @objc private func changed() {
+        guard markedTextRange == nil, let t = text, !t.isEmpty else { return }
+        onText?(t)
+        text = ""
+    }
+}
+#endif
