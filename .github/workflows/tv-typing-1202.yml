@@ -78,7 +78,7 @@ jobs:
             xcrun simctl io "$DEVICE" screenshot --display=$display dist/ref-$name.png > /dev/null 2>&1
             kill -INT $REC; wait $REC
             echo "dist/tv-$name.mp4 dist/ref-$name.png -1" >> dist/orient.txt
-            xcrun simctl spawn "$DEVICE" log show --last 34s --style compact --predicate 'category == "typing"' 2>/dev/null | grep -E 'typing|keyboard|wants text|remote at|page at|frame typing|warmed|tick ' > dist/log-typing-$name.txt
+            xcrun simctl spawn "$DEVICE" log show --last 34s --style compact --predicate 'category == "typing"' 2>/dev/null | grep -E 'typing|keyboard|wants text|remote at|page at|frame typing|warmed|tick |letter|pose:' > dist/log-typing-$name.txt
             grep -q 'typing on' dist/log-typing-$name.txt && ! grep -q 'keyboard [0-9]' dist/log-typing-$name.txt && echo "typing-$name" >> dist/NOKB.txt
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
           }
@@ -111,6 +111,11 @@ jobs:
             shot episodes-$p $d 12 $M/repisode -tab 0 -pose episodes
             # The TV's own field takes focus 4 s in: the phone's keyboard opens by itself (Richard, 12-02).
             shot tvfield-$p $d 11 $M/repisode -tab 0 -tvWantsText YES
+            # Typing over a film playing; typing then leaving the tab (the keyboard must go); a word a letter at a time,
+            # each letter's send timed ("letter sent N ms after it was typed").
+            shot type-film-$p $d 10 $M/rfilm -tab 0 -pose type
+            shot typeleave-$p $d 9 $M/repisode -tab 0 -pose typeleave
+            shot typeletters-$p $d 9 $M/repisode -tab 0 -pose typeletters
             typefilm typing-$p $d
           }
           date
@@ -144,7 +149,7 @@ jobs:
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=3 --force dist/tv-typing-fold-1-open.mp4 > /dev/null 2>&1 & REC=$!
             sleep 3
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
-            xcrun simctl launch --terminate-running-process "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 -pose type -typeLog YES
+            xcrun simctl launch --terminate-running-process "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 -pose type -typeLog YES -typeText "the grand budapest hotel"
             sleep 14
             # Proof the keyboard is up before folding (the last fold film had none).
             xcrun simctl io "$DEVICE" screenshot --display=3 dist/tv-typing-fold-before.png
@@ -164,7 +169,7 @@ jobs:
             xcrun simctl io "$DEVICE" screenshot --display=3 dist/tv-typing-fold-reopen.png
             echo "dist/tv-typing-fold-3-reopen.mp4 dist/tv-typing-fold-reopen.png -1" >> dist/orient.txt
             kill -INT $REC; wait $REC
-            xcrun simctl spawn "$DEVICE" log show --last 60s --style compact --predicate 'category == "typing"' 2>/dev/null | grep -E "typing|keyboard|lay |posture|remote at" > dist/log-fold.txt
+            xcrun simctl spawn "$DEVICE" log show --last 60s --style compact --predicate 'category == "typing"' 2>/dev/null | grep -E "typing|keyboard|frame typing|posture|remote at|letter" > dist/log-fold.txt
             fi
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
           fi

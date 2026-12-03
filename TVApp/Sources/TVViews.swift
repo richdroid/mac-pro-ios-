@@ -1484,12 +1484,8 @@ struct RemoteTab: View {
                 // TV on the page, and nothing lit that does nothing (tv-pass-1122).
                 // One order everywhere: Back, the keyboard key, Home, Menu (the board's row and the pad's corners).
                 GlassKey(icon: "chevron.left", label: "Back", key: "back", size: grid.key).sleepDim(wakeShown).slot()
-                // Lit while the typing bar is up, and closes it again.
-                Button { model.tick(); typing.toggle() } label: {
-                    Image(systemName: "keyboard").font(.system(size: grid.key * 0.35, weight: .medium)).foregroundStyle(typing || wantsText ? AnyShapeStyle(TVLook.accent) : AnyShapeStyle(.primary))
-                        .frame(width: grid.key, height: grid.key).contentShape(Circle())
-                }
-                .buttonStyle(.plain).keyGlass().accessibilityLabel(typing ? "Stop typing" : "Type on TV")
+                // Lit while typing; typing begins at its touch-down.
+                keyboardKey(grid.key)
                 .sleepDim(wakeShown)
                 .slot()
                 GlassKey(icon: "house.fill", label: "Home", key: "home", size: grid.key).sleepDim(wakeShown).slot()
@@ -1594,7 +1590,8 @@ struct RemoteTab: View {
         PictureColumn(spacing: 14, lines: nil, leading: panes) {
             picture(closable: true)
                 .overlay { pictureWords(bar: true).opacity(typing ? 0 : 1).animation(.easeOut(duration: 0.12 * Self.slow), value: typing) }
-                .overlay(alignment: .bottom) { typeField(top: false) }
+                .anchorPreference(key: TypePicKey.self, value: .bounds) { $0 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flatPic = $0; logFlat("pic") }
                 .columnRole(.picture)
             Spacer(minLength: 0)
             GeometryReader { g in
@@ -1631,6 +1628,10 @@ struct RemoteTab: View {
                     padRow(grid).frame(maxHeight: .infinity)
                     keys(grid, transport: false)
                 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flatPad = $0; logFlat("pad") }
+                #if os(iOS)
+                .overlay(alignment: .topLeading) { if TypingLog.on { MotionProbe(token: typing ? 1 : 0).frame(width: 1, height: 1) } }
+                #endif
                 .opacity(typing ? 0 : 1).allowsHitTesting(!typing)
                 .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
             }
@@ -1751,17 +1752,26 @@ struct RemoteTab: View {
                   CGRect(x: kl, y: f.pad.maxY - k, width: k, height: k), CGRect(x: kr, y: f.pad.maxY - k, width: k, height: k)]
         return f
     }
+    // The keyboard key: typing begins at the touch-down, so the keyboard is asked for a press-length sooner (gate on 6cdebd4:
+    // 9 of 11 keyboards over 400 ms). Lit while typing or while the TV wants text.
+    func keyboardKey(_ size: CGFloat) -> some View {
+        Image(systemName: "keyboard").font(.system(size: size * 0.35, weight: .medium)).foregroundStyle(typing || wantsText ? AnyShapeStyle(TVLook.accent) : AnyShapeStyle(.primary))
+            .frame(width: size, height: size).contentShape(Circle())
+            .onLongPressGesture(minimumDuration: 0, maximumDistance: 40, perform: {}, onPressingChanged: { down in
+                if down && !typing { model.tick(); typing = true }
+            })
+            .keyGlass()
+            .accessibilityElement().accessibilityAddTraits(.isButton)
+            .accessibilityLabel(typing ? "Stop typing" : "Type on TV")
+            .accessibilityAction { typing.toggle() }
+    }
     // One of the four keys by the pad: Back, Home, the keyboard key (lit while typing), Menu.
     @ViewBuilder func boardKey(_ i: Int, _ size: CGFloat) -> some View {
         switch i {
         case 0: GlassKey(icon: "chevron.left", label: "Back", key: "back", size: size).sleepDim(wakeShown)
         case 1: GlassKey(icon: "house.fill", label: "Home", key: "home", size: size).sleepDim(wakeShown)
         case 2:
-            Button { model.tick(); typing.toggle() } label: {
-                Image(systemName: "keyboard").font(.system(size: size * 0.35, weight: .medium)).foregroundStyle(typing || wantsText ? AnyShapeStyle(TVLook.accent) : AnyShapeStyle(.primary))
-                    .frame(width: size, height: size).contentShape(Circle())
-            }
-            .buttonStyle(.plain).keyGlass().accessibilityLabel(typing ? "Stop typing" : "Type on TV")
+            keyboardKey(size)
             .sleepDim(wakeShown)
         default: GlassKey(icon: "line.3.horizontal", label: "Menu", key: "menu", size: size).sleepDim(wakeShown)
         }
@@ -1809,9 +1819,9 @@ struct RemoteTab: View {
             // (the Remote ignores its room); the keys still wanted ride on the keyboard's own toolbar (TypeBar).
             picture(closable: true)
                 .overlay { pictureWords(bar: true).opacity(typing ? 0 : 1).animation(.easeOut(duration: 0.12 * Self.slow), value: typing) }
-                // Folded sideways the keyboard and its toolbar reach over the picture's foot: the field sits on its top edge.
-                .overlay(alignment: beside ? .top : .bottom) { typeField(top: beside) }
                 .frame(width: f.pic.width, height: f.pic.height)
+                // Where the field goes: hosted once at the Remote's root (typeHost), so a fold never rebuilds it.
+                .anchorPreference(key: TypePicKey.self, value: .bounds) { $0 }
                 .position(x: f.pic.midX, y: f.pic.midY)
             Group {
                 pad.frame(width: rest.pad.width, height: rest.pad.height).position(x: rest.pad.midX, y: rest.pad.midY)
@@ -1848,7 +1858,9 @@ struct RemoteTab: View {
         #endif
         .frame(width: W, height: H, alignment: .top)
         .onChange(of: g.size, initial: true) { _, s in
-            if abs(s.width - tallW) >= 1 { tallW = s.width; tallH = s.height } else { tallH = max(tallH, s.height) }
+            // While typing the height at this width is held: after a fold and an unfold with the keyboard up it grew 14 pt
+            // and the pad and keys moved (gate on 6cdebd4). A new width (the fold itself) is always taken.
+            if abs(s.width - tallW) >= 1 { tallW = s.width; tallH = s.height } else if !typing { tallH = max(tallH, s.height) }
         }
     }
     @State private var tallW: CGFloat = 0
@@ -1875,12 +1887,29 @@ struct RemoteTab: View {
     @State private var fakeWants = false
     var wantsText: Bool { model.status?.text == true || fakeWants }
     // The field, on the picture's foot: in with a 120 ms fade, out the same way. Never moves anything else.
-    @ViewBuilder func typeField(top: Bool) -> some View {
-        if typing {
-            TypeBar(open: $typing, refocus: typeBarFocus)
-                .padding(.horizontal, 6).padding(top ? .top : .bottom, 6)
-                .transition(.opacity.animation(.easeOut(duration: 0.12 * Self.slow)))
+    // The field, on the picture's foot (its top edge folded sideways, where the keyboard's toolbar reaches over the foot):
+    // in with a 120 ms fade, out the same way. Never moves anything else. One field for every posture, hosted at the
+    // Remote's root and placed by the picture's anchor, so a fold or a turn keeps it, its text and the keyboard (the
+    // gate on 6cdebd4 saw the keyboard dropped and asked again at each fold while each posture built its own).
+    var fieldTop: Bool { !stackedUpright && size != .regular && vSize == .compact }
+    func typeHost(_ a: Anchor<CGRect>?) -> some View {
+        GeometryReader { g in
+            if typing, let a {
+                let r = g[a], top = fieldTop
+                TypeBar(open: $typing, refocus: typeBarFocus)
+                    .padding(.horizontal, 6)
+                    .frame(width: r.width)
+                    .position(x: r.midX, y: top ? r.minY + 30 : r.maxY - 30)
+                    .transition(.opacity.animation(.easeOut(duration: 0.12 * Self.slow)))
+            }
         }
+    }
+    // Open flat's frame log line, in the board's form, so MOTION.txt reads it too.
+    @State private var flatPic = CGRect.zero
+    @State private var flatPad = CGRect.zero
+    func logFlat(_ why: String) {
+        guard TypingLog.on, size == .regular, !stackedUpright else { return }
+        TypingLog.note("frame typing=\(typing) \(Int(windowWidth))x0 kbTop=\(keyboardTop.isFinite ? Int(keyboardTop) : -1) pic=\(Int(flatPic.minX)),\(Int(flatPic.minY)) \(Int(flatPic.width))x\(Int(flatPic.height)) pad=\(Int(flatPad.minX)),\(Int(flatPad.minY)) key0=\(Int(flatPad.width)),\(Int(flatPad.height)) (\(why))")
     }
     // The build's slow films ("-slowMo YES"): every move four times slower, the keyboard's too (its windows' layers), so
     // a recorder at 6 to 30 fps still catches each step of typing in and out. Never set otherwise.
@@ -1933,6 +1962,7 @@ struct RemoteTab: View {
                 GeometryReader { g in board(g, crease: nil) }.overlay { episodesPanel() }
             }
         }
+        .overlayPreferenceValue(TypePicKey.self) { a in typeHost(a) }
         // The Remote ignores the keyboard in every posture: the keyboard's height is read from its notice and moves the
         // field and keys with it (kb), rather than the system squeezing the page under the pieces mid-move.
         // The Remote's foot, read inside the part that ignores the keyboard: read on the outside, the frame still ended at
@@ -1999,6 +2029,25 @@ struct RemoteTab: View {
             fakeWants = true
             do { try await Task.sleep(nanoseconds: 8_000_000_000) } catch { return }
             fakeWants = false
+        }
+        // The build's typing poses: "typeleave" types, then leaves the tab at 6 s (the keyboard must go with it, F-TV-13);
+        // "typeletters" types a word a letter at a time, each letter's send timed in the log (a letter in 100 ms).
+        .task {
+            let pose = UserDefaults.standard.string(forKey: "pose") ?? ""
+            guard pose == "typeleave" || pose == "typeletters" else { return }
+            do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+            typing = true
+            if pose == "typeleave" {
+                do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+                TypingLog.note("pose: leaving the tab while typing")
+                model.tab = 3
+            } else {
+                do { try await Task.sleep(nanoseconds: 1_500_000_000) } catch { return }
+                for ch in "heat" {
+                    TypeDraft.shared.text.append(ch)
+                    do { try await Task.sleep(nanoseconds: 400_000_000) } catch { return }
+                }
+            }
         }
         .task {
             guard UserDefaults.standard.bool(forKey: "typeCycle") else { return }
@@ -2204,12 +2253,19 @@ private struct KeysArrive: ViewModifier {
 
 // Typing into whatever box is focused on the TV. Each change sends only what's different: new letters as text, and as
 // many deletes as letters went. Return is the TV's Enter, and starts afresh for the next box.
+// The picture's bounds, wherever the posture puts it: the one typing field is placed on it from the Remote's root.
+struct TypePicKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
 // What is being typed, kept outside the field so a fold or a turn (which builds the Remote afresh) keeps the text.
 @MainActor @Observable final class TypeDraft {
     static let shared = TypeDraft()
     var text = ""
     // What the TV's box has been sent so far.
     var sent = ""
+    // When the oldest letter not yet sent was typed (the build's letter timing).
+    @ObservationIgnored var changedAt: Date?
 }
 struct TypeBar: View {
     @Environment(TVModel.self) var model
@@ -2230,6 +2286,8 @@ struct TypeBar: View {
         soon?.cancel(); soon = nil
         let now = Self.clean(text)
         guard now != sent else { return }
+        if let t = TypeDraft.shared.changedAt { TypingLog.note(String(format: "letter sent %.0f ms after it was typed", Date().timeIntervalSince(t) * 1000)) }
+        TypeDraft.shared.changedAt = nil
         let same = zip(sent, now).prefix { $0 == $1 }.count
         model.type(deleting: sent.count - same, adding: String(now.dropFirst(same)))
         sent = now
@@ -2242,6 +2300,7 @@ struct TypeBar: View {
                 // A short wait gathers fast typing into one send; short enough that a letter reaches the TV within about
                 // 100 ms (rework spec 1202, 3.5).
                 .onChange(of: text) { _, _ in
+                    if TypeDraft.shared.changedAt == nil { TypeDraft.shared.changedAt = Date() }
                     soon?.cancel()
                     soon = Task { try? await Task.sleep(nanoseconds: 50_000_000); if !Task.isCancelled { sync() } }
                 }
