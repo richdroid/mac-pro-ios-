@@ -54,8 +54,12 @@ struct MacWindows: Decodable, Equatable {
     func start(_ api: API) {
         guard loop == nil else { return }
         loop = Task { [weak self] in
+            var n = 0
             while !Task.isCancelled {
                 await self?.read(api)
+                // Terminal's windows every third reading while it's in front, so the panel's rows are there when it opens.
+                if n % 3 == 0, self?.now?.front?.bundle == "com.apple.Terminal" { self?.loadTerminal(api) }
+                n += 1
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
         }
@@ -124,13 +128,16 @@ struct ScreenPanel: View {
         case zoomWindow, newWindow, minimise, fullScreen, closeWindow, hideRest, showAll
         case activate(MacWindows.App)
         case showTerminal(Int)
-        case missionControl, desktop, signIn
+        case spotlight, missionControl, desktop, signIn
     }
     let snapshot: MacWindows?
     var terminal: [MacFront.TermWin] = []
     // The display's height less the popover's margins: taller content scrolls inside, so the panel never runs off the
     // display or over the dock (CI e093311: clipped open flat and folded).
+    var width: CGFloat = 356
     var maxHeight: CGFloat = 560
+    // Once a Pencil has been used the dock's Spotlight key is Write, so Spotlight comes here: one door in each state.
+    var pencil = false
     let act: (Action) -> Void
     @State private var contentHeight: CGFloat = 0
     var frontName: String { snapshot?.front?.name ?? "The Mac" }
@@ -141,7 +148,7 @@ struct ScreenPanel: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(width: 356, height: max(160, min(contentHeight > 0 ? contentHeight : maxHeight, maxHeight)))
+        .frame(width: width, height: max(160, min(contentHeight > 0 ? contentHeight : maxHeight, maxHeight)))
     }
     var content: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -171,11 +178,11 @@ struct ScreenPanel: View {
             if terminalInFront, !terminal.isEmpty {
                 Text("Terminal windows").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                 VStack(spacing: 0) {
-                    ForEach(terminal.prefix(8)) { w in
+                    ForEach(terminal) { w in
                         Button { act(.showTerminal(w.id)) } label: {
                             HStack(spacing: 10) {
-                                Image(systemName: w.visible ? "macwindow" : "eye.slash").font(.subheadline).frame(width: 22)
-                                Text(w.name.isEmpty ? "Window" : w.name).font(.subheadline).lineLimit(1).truncationMode(.middle)
+                                Image(systemName: "apple.terminal").font(.subheadline).frame(width: 22)
+                                Text(Self.title(w.name)).font(.subheadline).lineLimit(1).truncationMode(.tail)
                                 Spacer(minLength: 0)
                                 if !w.visible { Text("Hidden").font(.caption).foregroundStyle(.secondary) }
                             }
@@ -208,13 +215,28 @@ struct ScreenPanel: View {
             }
             Text("The Mac").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
             HStack(alignment: .top, spacing: 8) {
+                if pencil { tile("Spotlight", "magnifyingglass") { act(.spotlight) } }
                 tile("Mission Control", "rectangle.3.group") { act(.missionControl) }
                 tile("Desktop", "menubar.dock.rectangle") { act(.desktop) }
                 tile("Sign In", "key.fill") { act(.signIn) }
             }
         }
         .padding(16)
-        .frame(width: 356)
+        .frame(width: width)
+    }
+    // A Terminal title in his words: the session first, then its title; never the user name or the grid size
+    // ("dot — Check Mac system and Tailscale | dot — codex — 112×36" reads "codex · Check Mac system and Tailscale").
+    static func title(_ raw: String) -> String {
+        var pieces = raw.components(separatedBy: " | ").map { piece -> String in
+            var parts = piece.components(separatedBy: " — ")
+            if parts.count > 1 { parts.removeFirst() }
+            if let last = parts.last, last.range(of: #"^\d+×\d+$"#, options: .regularExpression) != nil { parts.removeLast() }
+            return parts.joined(separator: " — ").trimmingCharacters(in: .whitespaces)
+        }.filter { !$0.isEmpty }
+        pieces = pieces.map { $0.hasPrefix("-") ? String($0.dropFirst()) : $0 }
+        guard let process = pieces.last else { return "Window" }
+        let rest = pieces.dropLast().joined(separator: " · ")
+        return rest.isEmpty ? process : "\(process) · \(rest)"
     }
     func capsule(_ label: String, _ icon: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -229,7 +251,8 @@ struct ScreenPanel: View {
             VStack(spacing: 5) {
                 Image(systemName: icon).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 44)
                     .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                Text(label).font(.caption2.weight(.medium)).lineLimit(2).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                Text(label).font(.caption2.weight(.medium)).lineLimit(2).multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, minHeight: 26, alignment: .top)
             }
             .contentShape(Rectangle())
         }

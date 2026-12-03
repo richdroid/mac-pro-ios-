@@ -152,6 +152,7 @@ struct RemoteScreenView: View {
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .onAppear {
+            RegionLog.note("screen shown, pose \(model.pose)")
             shownAt = Date()
             screen.heldModifiers = []
             showPadTip()
@@ -642,7 +643,7 @@ struct RemoteScreenView: View {
                 .frame(width: 1, height: 1).opacity(0.01)
         }
         .frame(width: area.width, height: area.height, alignment: .topLeading)
-        .overlayPreferenceValue(PanelAnchorKey.self) { panelHost($0) }
+        .overlayPreferenceValue(PanelAnchorKey.self) { panelHost($0, plan: p) }
         // Not while the Screen is opening: its first layout is of an empty display (0 × 0, then the real size a moment
         // later, then the camera's and hinge's regions), and moving from that one to the real one grew every part out of
         // the top-left corner. The parts are simply put in place until the display has been its real size for a moment.
@@ -1448,7 +1449,11 @@ struct RemoteScreenView: View {
 // MARK: - What's on the Mac (Richard, 2026-12-02: "it should be optimized for touch but smart")
 extension RemoteScreenView {
     // The last app seen in front, so the keys are right from the first frame rather than swapping a second in.
-    var context: ScreenContext { ScreenContext(bundle: front.now?.front?.bundle ?? (lastFront.isEmpty ? nil : lastFront)) }
+    var context: ScreenContext {
+        // The build's stills of each app's keys (launch argument screenFakeFront, only with a pose).
+        if !model.pose.isEmpty, let fake = UserDefaults.standard.string(forKey: "screenFakeFront") { return ScreenContext(bundle: fake) }
+        return ScreenContext(bundle: front.now?.front?.bundle ?? (lastFront.isEmpty ? nil : lastFront))
+    }
     // The app in front, as the button that opens its panel: the app's own glyph with the pop-up mark, so the dock says
     // which app it's in and that the key opens something. Only the button on show (`anchored`) is where the panel hangs:
     // the parts of other postures are in the view at no size, and a popover on each of them presented none.
@@ -1457,7 +1462,7 @@ extension RemoteScreenView {
         return Button {
             tick(.light)
             if context == .terminal { front.loadTerminal(model.api) }
-            showPanel = true
+            withAnimation(Motion.quick) { showPanel = true }
         } label: {
             HStack(spacing: 2) {
                 Image(systemName: name.isEmpty ? "macwindow" : AppsTab.symbol(name)).font(.system(size: side == nil ? 13 : 15, weight: .semibold))
@@ -1472,25 +1477,53 @@ extension RemoteScreenView {
         .accessibilityIdentifier(anchored ? "screen.app" : "screen.app.hidden")
         .anchorPreference(key: PanelAnchorKey.self, value: .bounds) { anchored ? $0 : nil }
     }
-    // The panel, hung once from wherever the app button is showing.
-    func panelHost(_ a: Anchor<CGRect>?) -> some View {
+    // The panel, a glass card inside the picture's own pane, at the app button's side of it: never across the fold,
+    // never over the keys or its own button (designer gate, round 3: the system popover crossed the fold upright, half
+    // open and in the book, and ran off the display open flat). A tap outside it puts it away.
+    func panelHost(_ a: Anchor<CGRect>?, plan p: ScreenPlan) -> some View {
         GeometryReader { g in
-            let r = a.map { g[$0] } ?? CGRect(x: g.size.width / 2, y: g.size.height - 40, width: 1, height: 1)
-            Color.clear
-                .frame(width: max(r.width, 1), height: max(r.height, 1))
-                .position(x: r.midX, y: r.midY)
-                .allowsHitTesting(false)
-                .popover(isPresented: $showPanel) {
-                    ScreenPanel(snapshot: front.now, terminal: front.terminal, maxHeight: max(200, min(560, g.size.height - 110))) { a in
-                        showPanel = false
-                        panelAction(a)
+            let button = a.map { g[$0] } ?? CGRect(x: 20, y: g.size.height - 40, width: 1, height: 1)
+            let region = Self.panelRegion(picture: p.picture, crease: p.crease, button: button)
+            let below = button.minY >= region.maxY - 1
+            let width = min(356, region.width)
+            let x = min(max(button.minX, region.minX), region.maxX - width) - region.minX
+            ZStack(alignment: below ? .bottomLeading : .topLeading) {
+                if showPanel {
+                    Color.black.opacity(0.28)
+                        .frame(width: g.size.width, height: g.size.height)
+                        .position(x: g.size.width / 2, y: g.size.height / 2)
+                        .contentShape(Rectangle())
+                        .onTapGesture { withAnimation(Motion.quick) { showPanel = false } }
+                        .accessibilityLabel("Close the panel")
+                        .transition(.opacity)
+                    ScreenPanel(snapshot: front.now, terminal: front.terminal, width: width, maxHeight: region.height,
+                                pencil: pencilSeen) { act in
+                        withAnimation(Motion.quick) { showPanel = false }
+                        panelAction(act)
                     }
-                    .presentationCompactAdaptation(.popover)
+                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .environment(\.colorScheme, .dark)
+                    .padding(.leading, x)
+                    .frame(width: region.width, height: region.height, alignment: below ? .bottomLeading : .topLeading)
+                    .position(x: region.midX, y: region.midY)
+                    .transition(.scale(scale: 0.92, anchor: below ? .bottomLeading : .topLeading).combined(with: .opacity))
                 }
+            }
+            .frame(width: g.size.width, height: g.size.height)
         }
+    }
+    // The pane the panel lives in: the picture, less a margin, and only the side of the fold the button is on.
+    static func panelRegion(picture: CGRect, crease: CGRect?, button: CGRect) -> CGRect {
+        var r = picture.insetBy(dx: 10, dy: 10)
+        if let c = crease, c.height > c.width, c.minX > r.minX, c.maxX < r.maxX {
+            if button.midX < c.midX { r = CGRect(x: r.minX, y: r.minY, width: c.minX - 10 - r.minX, height: r.height) }
+            else { r = CGRect(x: c.maxX + 10, y: r.minY, width: r.maxX - c.maxX - 10, height: r.height) }
+        }
+        return r.width > 40 && r.height > 40 ? r : picture
     }
     func panelAction(_ a: ScreenPanel.Action) {
         tick(.light)
+        logAfter("\(a)")
         switch a {
         case .zoomWindow: if let w = front.now?.frontWindow { followWindow = true; zoomTo(w) }
         // Terminal's new window comes from the Mac (the old ones hidden, never a pile); elsewhere ⌘N.
@@ -1511,9 +1544,21 @@ extension RemoteScreenView {
             let api = model.api
             followSoon(app.bundle)
             Task { try? await api.action("app-activate", ["bundle": app.bundle]) }
+        case .spotlight: keys.tap(MacKey.space, with: [MacKey.command])
         case .missionControl: keys.tap(MacKey.up, with: [MacKey.control])
         case .desktop: keys.tap(MacKey.f11)
         case .signIn: signingIn = true
+        }
+    }
+    // What the Mac did, in the pose log: the action, then what the bridge reports a moment later.
+    func logAfter(_ what: String) {
+        RegionLog.note("action \(what): before front \(front.now?.front?.bundle ?? "none"), windows \(front.now?.windows.count ?? 0), terminal hidden \(front.terminal.filter { !$0.visible }.count)")
+        let api = model.api
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            front.loadTerminal(api)
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            RegionLog.note("after \(what): front \(front.now?.front?.bundle ?? "none"), windows \(front.now?.windows.count ?? 0), terminal hidden \(front.terminal.filter { !$0.visible }.count) of \(front.terminal.count)")
         }
     }
     // Every other app hidden, and Terminal's other windows: the clutter goes, nothing is closed.
@@ -3125,7 +3170,9 @@ struct EdgeClamped<Content: View>: View {
         guard line != last, !(UserDefaults.standard.string(forKey: "pose") ?? "").isEmpty else { return }
         last = line
         let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("regions.txt")
-        let data = Data((line + "\n").utf8)
+        // The wall clock, so a film's waits can be read against the build's own launch times (sim.log).
+        let t = Date().timeIntervalSince1970
+        let data = Data((String(format: "%02d:%02d:%05.2f ", Int(t / 3600) % 24, Int(t / 60) % 60, t.truncatingRemainder(dividingBy: 60)) + line + "\n").utf8)
         if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() } else { try? data.write(to: url) }
     }
 }

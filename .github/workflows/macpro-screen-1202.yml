@@ -71,6 +71,7 @@ jobs:
             local c; c=$(caches) && rm -f "$c/regions.txt"
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/macpro-$n.mp4 > /dev/null 2>&1 & REC=$!
             sleep 3
+            echo "$n launched at $(date -u +%T.%N | cut -c1-11) UTC"
             xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -frameLog YES "$@" > /dev/null
             sleep 8
             ( IFS=';'; for t in $touches; do eval "$D \"$DEVICE\" $t" || echo "touch failed: $t"; sleep 2.5; done )
@@ -78,11 +79,11 @@ jobs:
             xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-end.png > /dev/null 2>&1
             kill -INT $REC; wait $REC
             logs macpro-$n
-            c=$(caches) && [ -f "$c/regions.txt" ] && grep -E "pencil|zoom to|^plan" "$c/regions.txt" > dist/macpro-$n-screen.log
+            c=$(caches) && [ -f "$c/regions.txt" ] && grep -E "pencil|zoom to|plan |action |after |shown|picture" "$c/regions.txt" > dist/macpro-$n-screen.log
             xcrun simctl terminate "$DEVICE" $MAC || true
           }
-          # The app button opened with real taps: Zoom In, Hide Everything Else, Show All.
-          FLOW='tap screen.app;tap "panel.Zoom In";tap screen.app;tap panel.hide;tap screen.app;tap panel.showall'
+          # The app button opened with real taps: Zoom In, Show All (Terminal's hidden windows back), Hide Others.
+          FLOW='tap screen.app;tap "panel.Zoom In";tap screen.app;tap panel.showall;tap screen.app;tap panel.hide'
           posture() {
             local d=$1 x=$2
             date; echo "posture $x"
@@ -102,6 +103,8 @@ jobs:
           $D "$DEVICE" rotate 1 || true; sleep 5
           posture 3 -portrait
           shot screen-laptop-portrait 3 8 -tab 0 -pose screen -openScreen YES -screenPosture laptop
+          # Write in the function row once a Pencil has been used.
+          shot screen-write-portrait 3 8 -tab 0 -pose screenwrite -openScreen YES
           shot screen-panel-laptop-portrait 3 9 -tab 0 -pose screenpanel -openScreen YES -screenPosture laptop
           film screen-flow-laptop-portrait 3 3 "$FLOW" -tab 0 -pose screen -openScreen YES -screenPosture laptop
           $D "$DEVICE" rotate 3 || true; sleep 5
@@ -111,6 +114,10 @@ jobs:
           # in the log; and Write on (Scribble types into the Mac's field).
           film screen-pencil-open 3 6 "" -tab 0 -pose screenpencil -openScreen YES
           shot screen-write-open 3 8 -tab 0 -pose screenwrite -openScreen YES
+          # The keys of each kind of app in front: Safari, Finder, any other.
+          shot screen-keys-safari-open 3 8 -tab 0 -pose screen -openScreen YES -screenFakeFront com.apple.Safari
+          shot screen-keys-finder-open 3 8 -tab 0 -pose screen -openScreen YES -screenFakeFront com.apple.finder
+          shot screen-keys-other-open 3 8 -tab 0 -pose screen -openScreen YES -screenFakeFront com.apple.TextEdit
           # Zoomed to the window in front through every posture change, both displays: open flat, upright, flat, half
           # open, closed.
           for pass in "3 inner" "1 outer"; do
