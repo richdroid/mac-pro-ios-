@@ -220,6 +220,10 @@ enum ThrowRules {
         // CI: a flick that reached 72 % ended at 323 pt/s and was put back). A page's scroll that met the lift stops
         // well short of that (45 % in round 2's rest-then-scroll film).
         if progress(offset.height) >= ThrowRules.farShare && v.height < ThrowRules.downCancel { return .thrown }
+        // The title page's card, flicked: moved a quarter of the way to the lip within 0.45 s of the touch and let go still
+        // going up. A quick flick's last-moment speed reads low (round 7: 130-190 pt in 0.14-0.27 s read 97-341 pt/s, and
+        // four of twelve page flicks were put back).
+        if !lifted, v.height < 0, progress(offset.height) >= 0.25, Date().timeIntervalSince(downAt) < 0.45 { return .thrown }
         guard up, v.height <= -ThrowRules.leastThrow else { return .back }
         // A title page's own card is a flick target and nothing else (no scroll under it): any quick flick up sends it
         // (Richard, 12-03: "i want to press a show and a stream if prompted and flick it to my tv").
