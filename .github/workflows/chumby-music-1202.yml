@@ -52,7 +52,8 @@ jobs:
             xcrun simctl io "$DEVICE" screenshot --display=$d dist/$f.png
             xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
           }
-          film() { # display, file, scene, seconds
+          film() { # display, file, scene, seconds (a fresh install, so nothing kept from the last scene shows first)
+            xcrun simctl uninstall "$DEVICE" local.macpro.Chumby; xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/Chumby.app
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$1 --force dist/$2.mp4 > /dev/null 2>&1 & REC=$!
             sleep 4
             xcrun simctl launch "$DEVICE" local.macpro.Chumby -address http://127.0.0.1:9000/$3 -tab 3 -pose $3
@@ -63,7 +64,7 @@ jobs:
           xcrun simctl ui "$DEVICE" appearance light
           shot 1 sounds-many-folded soundsmany
           shot 1 sounds-real-folded soundsreal
-          film 1 sounds-songchange-folded songchange 16
+          film 1 sounds-songchange-folded songchange 26
           git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
           D=/tmp/dh/.build/release/devicehubctl
           open -a DeviceHub; sleep 10
@@ -76,10 +77,10 @@ jobs:
           done
           xcrun simctl ui "$DEVICE" appearance light
           film 3 sounds-open-portrait soundsmany 12
-          film 3 sounds-songchange-portrait songchange 16
+          film 3 sounds-songchange-portrait songchange 26
           $D "$DEVICE" rotate 3 || true; sleep 5
           shot 3 sounds-many-open soundsmany
-          film 3 sounds-songchange-open songchange 16
+          film 3 sounds-songchange-open songchange 26
           ls dist
       - name: Publish
         if: always()

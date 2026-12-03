@@ -676,14 +676,15 @@ struct WokeUpTo: View {
     struct Waking: Identifiable, Equatable { let t: Double; let alarm: String; var songs: [Song]; var id: Double { t } }
     // 12-02: the Chumby's own record of how each ring ended ("ends": its snoozes and its Stop) bounds a ring first, so
     // every song of the first ring, of each re-ring after a snooze and of the songs Pandora moved on to is counted, and
-    // none from the snooze's quiet or after the Stop. Test rings ("chtest …") are never his.
+    // none from the snooze's quiet or after the Stop. Test rings ("chtest …") are never his: not shown, but they still
+    // end the ring before them.
     static func wakings(_ songs: [Song], _ alarms: [Alarm], _ rings: [Ring], ends: [RingEnd] = [], marks: [RingSeen.Mark]? = nil,
                         length: (Song) -> Double? = { _ in nil }, now: Double = Date().timeIntervalSince1970) -> [Waking] {
-        let rs = (rings.isEmpty ? listRings(songs, alarms) : rings).filter { !$0.isTest }.sorted { $0.t < $1.t }
+        let rs = (rings.isEmpty ? listRings(songs, alarms) : rings).sorted { $0.t < $1.t }
         let marks = marks ?? RingSeen.marks
         let byTime = songs.sorted { $0.t < $1.t }
         var out: [Waking] = []
-        for (i, r) in rs.enumerated() {
+        for (i, r) in rs.enumerated() where !r.isTest {
             let next = i + 1 < rs.count ? rs[i + 1].t : .infinity
             let a = alarms.first { $0.name == r.name }
             let plays = min(Double(a?.duration ?? "").flatMap { $0 > 0 ? $0 : nil } ?? 30, 240) * 60
@@ -801,7 +802,7 @@ struct WokeUpTo: View {
                     // Not lazy: the card is as tall as its tallest tile always, not the leading group's (a one-song ring
                     // arriving shrank it and cut the captions under its edge, gate 11-12). At most 8 rings.
                     HStack(alignment: .top, spacing: Self.groupGap) {
-                        ForEach(list) { w in group(w, side: side).transition(.opacity.combined(with: .scale(scale: 0.92))) }
+                        ForEach(list) { w in group(w, side: side).transition(Self.arrive) }
                     }
                     .onGeometryChange(for: Ends.self) { g in
                         let f = g.frame(in: .named(Self.space))
@@ -834,6 +835,11 @@ struct WokeUpTo: View {
         }
     }
     struct Ends: Equatable { var start = true, end = true }
+    // A ring or song arriving waits for the tiles already there to slide out of its place, then fades in: two captions never
+    // share a spot (gate on be0cb72: a new morning's header and titles printed over the old ones for 0.3 s mid-slide).
+    static let arrive: AnyTransition = .asymmetric(
+        insertion: .opacity.combined(with: .scale(scale: 0.92)).animation(.easeOut(duration: 0.25).delay(0.32)),
+        removal: .opacity.animation(.easeOut(duration: 0.15)))
     static let space = "wokeStrip"
     @State private var ends = Ends()
     // One spacing system with the rows and headings around it: the card's 20 pt inset on both sides and 16 pt above and
@@ -880,7 +886,7 @@ struct WokeUpTo: View {
             .accessibilityLabel(w.alarm.isEmpty ? when : "\(w.alarm), \(when)")
             HStack(alignment: .top, spacing: Self.gap) {
                 ForEach(Array(w.songs.enumerated()), id: \.element.id) { i, s in
-                    tile(s, side: side, time: i > 0).transition(.opacity.combined(with: .scale(scale: 0.92)))
+                    tile(s, side: side, time: i > 0).transition(Self.arrive)
                 }
             }
         }

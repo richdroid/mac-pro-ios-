@@ -779,8 +779,11 @@ function chumbyScene(q, s) {
   // second, as Pandora moves on, so "Woke up to" (Sounds) gains a new group, then a second tile in it, live. The ring is
   // in the state's "rang" as the real one gives it, and in the history once its songs are.
   if (scene === 'songchange' && (a === 'state' || a === 'hist')) {
-    songScene.at ||= Date.now();
-    const now = Date.now() / 1000, fire = Math.floor(now / 60) - 10, since = Date.now() - songScene.at;
+    // Each launch starts the scene afresh (a gap of 20 s between reads is a new launch), and its ring keeps one minute,
+    // so a minute ticking over mid-film never moves the ring and its songs (gate on be0cb72: a tile seemed to vanish).
+    if (Date.now() - (songScene.last || 0) > 20000) { songScene.at = Date.now(); songScene.fire = Math.floor(Date.now() / 60000) - 10; }
+    songScene.last = Date.now();
+    const fire = songScene.fire, since = Date.now() - songScene.at;
     const wake = alarm({ name: 'Wake', time: String(fire), when: 'once', type: 'audio', arg: 'pandora', param: '1', param_description: 'Morning Mix' });
     const live = [{ t: fire * 60 + 12, title: 'Naima', artist: 'John Coltrane', album: 'Giant Steps' }, { t: fire * 60 + 280, title: 'Take Five', artist: 'Dave Brubeck', album: "Dave Brubeck's Greatest Hits" }]
       .filter((x, i) => since > (i ? 16000 : 8000));
