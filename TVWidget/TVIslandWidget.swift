@@ -325,15 +325,28 @@ struct IslandCompactTrailing: View {
     }
 }
 
+// The Lock Screen card's body: catches a touch that misses the keys so iOS doesn't open the app behind Face ID.
+struct IslandCardCatch: View {
+    #if GALLERY
+    var body: some View { Color.clear }
+    #else
+    var body: some View {
+        Button(intent: TVIslandCardIntent()) { Color.clear.contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
+    }
+    #endif
+}
 struct TVIslandWidget: Widget {
     static let opens = URL(string: "tvremoteapp://tab/2")
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: TVIslandAttributes.self) { context in
             IslandLockCard(state: context.state, stale: context.isStale)
+                // A touch beside the keys does nothing (no app to open behind Face ID); the keys are the controls.
+                .background { IslandCardCatch() }
                 // The system's own dark glass, the wallpaper soft through it, as its Now Playing card has.
                 .activityBackgroundTint(Color.black.opacity(0.45))
                 .activitySystemActionForegroundColor(.white)
-                .widgetURL(Self.opens)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) { IslandOpenLeading() }
