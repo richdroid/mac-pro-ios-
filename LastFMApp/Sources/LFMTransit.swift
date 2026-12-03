@@ -34,9 +34,20 @@ extension EdgeInsets {
 struct RestsWhileMoving: ViewModifier {
     let name: String
     private var transit = NavTransit.shared
+    // Held on for 0.35 s after the move ends (run 104, edge-back-open: let go the moment the move reported done, every page
+    // that reads the sides was rebuilt on the main thread (530-785 ms) right while UIKit finished the slide, so the page
+    // vanished in one frame, and the hub took the not-yet-settled insets for six frames, its title 45 pt off, then snapped).
+    @State private var grace = false
     init(name: String) { self.name = name }
     func body(content: Content) -> some View {
-        content.environment(\.restSide, transit.active && transit.underFinger ? Win.insets : nil)
+        let held = transit.active && transit.underFinger
+        content
+            .environment(\.restSide, held || grace ? Win.insets : nil)
+            .onChange(of: held) { _, h in
+                guard !h else { return }
+                grace = true
+                Task { @MainActor in try? await Task.sleep(nanoseconds: 350_000_000); grace = false }
+            }
     }
 }
 @MainActor final class RestInsets {
@@ -221,11 +232,10 @@ struct AfterTurn<C: View>: View {
         guard Self.on, !busy,
               let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
               let nav = TopBar.navigation() else { move(); return }
-        // A still picture of the screen as it is (runs 93-95: a snapshotView of the window showed as an edge-on sliver from
-        // its first frame, a live mirror of the window it sat in). Drawn once, about 10-20 ms.
-        let f = UIGraphicsImageRendererFormat(for: win.traitCollection)
-        f.opaque = true
-        let image = UIGraphicsImageRenderer(bounds: win.bounds, format: f).image { _ in _ = win.drawHierarchy(in: win.bounds, afterScreenUpdates: false) }
+        // The screen as it is, as the render server's own snapshot (run 104: drawn on the main thread at 3x it cost 735 ms
+        // open upright on CI at the tap; the sliver of runs 93-95 was the 3D matrix's interpolation, not the snapshot, which
+        // stays as taken after the push).
+        guard let snapshot = win.snapshotView(afterScreenUpdates: false) else { move(); return }
         busy = true
         TurnState.shared.busy()
         label = what
@@ -237,7 +247,7 @@ struct AfterTurn<C: View>: View {
         var persp = CATransform3DIdentity
         persp.m34 = -1 / (win.bounds.width * 2.2)
         box.layer.sublayerTransform = persp
-        let still = UIImageView(image: image)
+        let still = snapshot
         still.layer.anchorPoint = CGPoint(x: 0, y: 0.5)
         still.frame = box.bounds
         still.isUserInteractionEnabled = false
@@ -348,17 +358,14 @@ struct AfterTurn<C: View>: View {
         // The page turns in as a still of its first frame, the live page shown in its place as it lands (run 102 gate: the
         // live page, still busy on the main thread, showed two or three held poses). One picture, drawn now (its first frame
         // is on screen), then nothing of the page's own work can hold the turn.
-        if let v = vc?.view, let win = v.window {
-            let f = UIGraphicsImageRendererFormat(for: win.traitCollection)
-            f.opaque = false
+        // As the render server's snapshot (run 104: drawing it on the main thread cost 793 ms open upright, at the turn).
+        if let v = vc?.view, let win = v.window, let pic = v.snapshotView(afterScreenUpdates: false) {
             let r = v.convert(v.bounds, to: win)
-            let shot = UIGraphicsImageRenderer(bounds: v.bounds, format: f).image { _ in _ = v.drawHierarchy(in: v.bounds, afterScreenUpdates: false) }
             let inBox = UIView(frame: r)
             inBox.isUserInteractionEnabled = false
             var persp = CATransform3DIdentity
             persp.m34 = -1 / (r.width * 2.2)
             inBox.layer.sublayerTransform = persp
-            let pic = UIImageView(image: shot)
             pic.layer.anchorPoint = CGPoint(x: 0, y: 0.5)
             pic.frame = inBox.bounds
             inBox.addSubview(pic)
