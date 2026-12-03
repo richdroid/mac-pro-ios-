@@ -128,10 +128,22 @@ struct ScreenPanel: View {
     }
     let snapshot: MacWindows?
     var terminal: [MacFront.TermWin] = []
+    // The display's height less the popover's margins: taller content scrolls inside, so the panel never runs off the
+    // display or over the dock (CI e093311: clipped open flat and folded).
+    var maxHeight: CGFloat = 560
     let act: (Action) -> Void
+    @State private var contentHeight: CGFloat = 0
     var frontName: String { snapshot?.front?.name ?? "The Mac" }
     var terminalInFront: Bool { snapshot?.front?.bundle == "com.apple.Terminal" }
     var body: some View {
+        ScrollView {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: 356, height: max(160, min(contentHeight > 0 ? contentHeight : maxHeight, maxHeight)))
+    }
+    var content: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Image(systemName: AppsTab.symbol(frontName)).font(.title2.weight(.semibold)).frame(width: 34)
@@ -152,7 +164,7 @@ struct ScreenPanel: View {
             }
             // The clutter away, and the way back.
             HStack(spacing: 8) {
-                capsule("Hide Everything Else", "rectangle.on.rectangle.slash", id: "panel.hide") { act(.hideRest) }
+                capsule("Hide Others", "rectangle.on.rectangle.slash", id: "panel.hide") { act(.hideRest) }
                 capsule("Show All", "rectangle.on.rectangle", id: "panel.showall") { act(.showAll) }
             }
             // Terminal's windows, hidden ones too: a session hidden by a new window or by Hide is one tap from coming back.
@@ -203,7 +215,6 @@ struct ScreenPanel: View {
         }
         .padding(16)
         .frame(width: 356)
-        .fixedSize(horizontal: false, vertical: true)
     }
     func capsule(_ label: String, _ icon: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {

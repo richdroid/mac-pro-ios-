@@ -1481,7 +1481,7 @@ extension RemoteScreenView {
                 .position(x: r.midX, y: r.midY)
                 .allowsHitTesting(false)
                 .popover(isPresented: $showPanel) {
-                    ScreenPanel(snapshot: front.now, terminal: front.terminal) { a in
+                    ScreenPanel(snapshot: front.now, terminal: front.terminal, maxHeight: max(200, min(560, g.size.height - 110))) { a in
                         showPanel = false
                         panelAction(a)
                     }
