@@ -1483,8 +1483,8 @@ extension RemoteScreenView {
     func panelHost(_ a: Anchor<CGRect>?, plan p: ScreenPlan) -> some View {
         GeometryReader { g in
             let button = a.map { g[$0] } ?? CGRect(x: 20, y: g.size.height - 40, width: 1, height: 1)
-            let region = Self.panelRegion(picture: p.picture, crease: p.crease, button: button)
-            let below = button.minY >= region.maxY - 1
+            let region = Self.panelRegion(plan: p, area: g.size, top: ScreenInsets.current.top, button: button)
+            let below = button.minY >= region.maxY - 1 - 8
             let width = min(356, region.width)
             let x = min(max(button.minX, region.minX), region.maxX - width) - region.minX
             ZStack(alignment: below ? .bottomLeading : .topLeading) {
@@ -1512,14 +1512,26 @@ extension RemoteScreenView {
             .frame(width: g.size.width, height: g.size.height)
         }
     }
-    // The pane the panel lives in: the picture, less a margin, and only the side of the fold the button is on.
-    static func panelRegion(picture: CGRect, crease: CGRect?, button: CGRect) -> CGRect {
-        var r = picture.insetBy(dx: 10, dy: 10)
-        if let c = crease, c.height > c.width, c.minX > r.minX, c.maxX < r.maxX {
-            if button.midX < c.midX { r = CGRect(x: r.minX, y: r.minY, width: c.minX - 10 - r.minX, height: r.height) }
-            else { r = CGRect(x: c.maxX + 10, y: r.minY, width: r.maxX - c.maxX - 10, height: r.height) }
+    // The pane the panel lives in (coordinator's ruling on the round-4 regate): from the app button's edge to the far edge
+    // of the display, on the button's side of the fold, so it is as tall as the posture allows: folded and folded sideways
+    // the whole height past the button, the book's whole left page, open flat the left pane down to the dock's top.
+    // Half open (the laptop) it stays in the picture above the fold.
+    static func panelRegion(plan p: ScreenPlan, area: CGSize, top: CGFloat, button: CGRect) -> CGRect {
+        let m: CGFloat = 10
+        var r: CGRect
+        if p.kind == .laptop {
+            r = p.picture.insetBy(dx: m, dy: m)
+        } else {
+            let below = button.midY > area.height / 2
+            let y0 = below ? max(top, 0) + m : button.maxY + 8
+            let y1 = below ? button.minY - 8 : area.height - m
+            r = CGRect(x: m, y: y0, width: area.width - m * 2, height: max(y1 - y0, 0))
         }
-        return r.width > 40 && r.height > 40 ? r : picture
+        if let c = p.crease, c.height > c.width, c.minX > r.minX, c.maxX < r.maxX {
+            if button.midX < c.midX { r = CGRect(x: r.minX, y: r.minY, width: c.minX - m - r.minX, height: r.height) }
+            else { r = CGRect(x: c.maxX + m, y: r.minY, width: r.maxX - c.maxX - m, height: r.height) }
+        }
+        return r.width > 40 && r.height > 40 ? r : p.picture
     }
     func panelAction(_ a: ScreenPanel.Action) {
         tick(.light)

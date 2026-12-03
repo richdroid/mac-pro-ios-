@@ -109,7 +109,7 @@ enum ScreenContext: Equatable {
                        Key(label: "", icon: "eye", a11y: "Quick Look", sym: MacKey.space)]
         case .other: [Key(label: "esc", a11y: "Escape", sym: MacKey.esc),
                       Key(label: "", icon: "arrow.uturn.backward", a11y: "Undo", sym: 0x7a, mods: [MacKey.command]),
-                      Key(label: "", icon: "text.magnifyingglass", a11y: "Find", sym: 0x66, mods: [MacKey.command])]
+                      Key(label: "find", a11y: "Find", sym: 0x66, mods: [MacKey.command])]
         }
     }
 }
@@ -118,6 +118,11 @@ enum ScreenContext: Equatable {
 struct PanelAnchorKey: PreferenceKey {
     static let defaultValue: Anchor<CGRect>? = nil
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
+
+struct PanelHeadingKey: PreferenceKey {
+    static let defaultValue: [CGFloat] = []
+    static func reduce(value: inout [CGFloat], nextValue: () -> [CGFloat]) { value += nextValue() }
 }
 
 // The app button's panel: the app in front and what can be done to its window, every open app one tap away, and the
@@ -140,18 +145,43 @@ struct ScreenPanel: View {
     var pencil = false
     let act: (Action) -> Void
     @State private var contentHeight: CGFloat = 0
+    // Where each section's heading starts, so the visible part never ends on a heading with nothing under it.
+    @State private var headings: [CGFloat] = []
     var frontName: String { snapshot?.front?.name ?? "The Mac" }
     var terminalInFront: Bool { snapshot?.front?.bundle == "com.apple.Terminal" }
+    // The height shown: all of it when it fits; otherwise the room there is, pulled up above a heading that would
+    // otherwise be the last thing seen (a heading and less than a row under it).
+    var shownHeight: CGFloat {
+        guard contentHeight > 0 else { return maxHeight }
+        guard contentHeight > maxHeight else { return contentHeight }
+        var h = maxHeight
+        for y in headings.sorted(by: >) where y < h && h < y + 62 { h = y - 4 }
+        return max(160, h)
+    }
+    var scrolls: Bool { contentHeight > shownHeight + 1 }
     var body: some View {
         ScrollView {
             content
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                .onPreferenceChange(PanelHeadingKey.self) { headings = $0 }
+                .coordinateSpace(name: "panel")
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(width: width, height: max(160, min(contentHeight > 0 ? contentHeight : maxHeight, maxHeight)))
+        .frame(width: width, height: shownHeight)
+        // Where it scrolls, the foot fades, so it reads as more below rather than cut off.
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .black.opacity(scrolls ? 0 : 1)], startPoint: .top, endPoint: .bottom).frame(height: 36)
+            }
+        }
+    }
+    func heading(_ t: String) -> some View {
+        Text(t).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            .background(GeometryReader { g in Color.clear.preference(key: PanelHeadingKey.self, value: [g.frame(in: .named("panel")).minY]) })
     }
     var content: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 Image(systemName: AppsTab.symbol(frontName)).font(.title2.weight(.semibold)).frame(width: 34)
                 VStack(alignment: .leading, spacing: 1) {
@@ -176,7 +206,7 @@ struct ScreenPanel: View {
             }
             // Terminal's windows, hidden ones too: a session hidden by a new window or by Hide is one tap from coming back.
             if terminalInFront, !terminal.isEmpty {
-                Text("Terminal windows").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                heading("Terminal windows")
                 VStack(spacing: 0) {
                     ForEach(terminal) { w in
                         Button { act(.showTerminal(w.id)) } label: {
@@ -186,7 +216,7 @@ struct ScreenPanel: View {
                                 Spacer(minLength: 0)
                                 if !w.visible { Text("Hidden").font(.caption).foregroundStyle(.secondary) }
                             }
-                            .frame(minHeight: 44).contentShape(Rectangle())
+                            .frame(minHeight: 40).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("panel.term.\(w.id)")
@@ -194,7 +224,7 @@ struct ScreenPanel: View {
                 }
             }
             if let apps = snapshot?.switchable, !apps.isEmpty {
-                Text("Open on the Mac").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                heading("Open on the Mac")
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 12) {
                     ForEach(apps) { a in
                         Button { act(.activate(a)) } label: {
@@ -213,7 +243,7 @@ struct ScreenPanel: View {
                     }
                 }
             }
-            Text("The Mac").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            heading("The Mac")
             HStack(alignment: .top, spacing: 8) {
                 if pencil { tile("Spotlight", "magnifyingglass") { act(.spotlight) } }
                 tile("Mission Control", "rectangle.3.group") { act(.missionControl) }
