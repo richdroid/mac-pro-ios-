@@ -773,18 +773,77 @@ struct WokeUpTo: View {
         }
         return out
     }
-    // What's shown: each ring's songs up to the first whose cover hasn't been looked up yet, so a song arrives with its
-    // art, never as a blank tile, and a ring only once its first song has. (A song's length comes with its cover, so
-    // what joins a ring after it is settled by then.)
-    var shown: [Waking] {
-        Self.wakings(model.songs, model.state.alarms, model.rings, ends: model.ringEnds + model.state.ends, length: { art.length($0) }).compactMap { w in
-            var w = w
-            w.songs = Array(w.songs.prefix { art.found[SongArt.key($0)] != nil })
-            return w.songs.isEmpty ? nil : w
+    // Every ring and its songs as they stand now. What's drawn follows it in steps (sync), never in one go.
+    var target: [Waking] {
+        Self.wakings(model.songs, model.state.alarms, model.rings, ends: model.ringEnds + model.state.ends, length: { art.length($0) })
+    }
+    // Arrivals and departures, driven from state, never from a delay in the view (11-13 ruling: a List insert overrides
+    // those; gate on a85fcd9: a new ring printed over the old one open flat, and a header widened before its neighbours had
+    // moved). `laid`: what takes room in the strip. `lit`: the songs drawn in it. `heads`: the song count each ring's header
+    // is sized by. A song arriving first takes its room unseen while the tiles beside it slide over, then fades in, and
+    // only then does its ring's header take its wider form; one leaving fades out, then its room closes.
+    // The strip itself waits for its covers (at most 2.5 s), then fades in once: never a lone tile, then a blank card.
+    @State private var laid: [Waking] = []
+    @State private var lit: Set<String> = []
+    @State private var heads: [Double: Int] = [:]
+    @State private var ready = false
+    @State private var opened = false
+    @State private var driving: Task<Void, Never>?
+    static let roomTime = 0.36, coverWait = 2.5
+    func covered(_ list: [Waking]) -> Bool { list.allSatisfy { $0.songs.allSatisfy { art.found[SongArt.key($0)] != nil } } }
+    static func ids(_ list: [Waking]) -> [String] { list.flatMap { w in ["#\(w.t)"] + w.songs.map(\.id) } }
+    private func settle(_ list: [Waking]) {
+        laid = list; lit = Set(list.flatMap { $0.songs.map(\.id) })
+        heads = Dictionary(list.map { ($0.id, $0.songs.count) }, uniquingKeysWith: { a, _ in a })
+    }
+    private func sync(_ want: [Waking]) {
+        driving?.cancel()
+        if want.isEmpty { settle([]); ready = false; return }
+        // Opening with every cover kept: the strip is whole in the first frame, nothing moves.
+        if !ready, !opened, covered(want) { settle(want); ready = true; return }
+        driving = Task { @MainActor in
+            for _ in 0..<Int(Self.coverWait * 10) where !covered(want) {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                if Task.isCancelled { return }
+            }
+            if !ready {
+                // The first fill: laid out at its final size unseen, then one fade.
+                settle(want)
+                guard !want.isEmpty else { return }
+                SwipeLog.note("woke strip in")
+                withAnimation(.easeOut(duration: 0.3)) { ready = true }
+                return
+            }
+            let keep = Set(want.flatMap { $0.songs.map(\.id) })
+            let gone = Set(laid.flatMap { $0.songs.map(\.id) }).subtracting(keep)
+            if !gone.isEmpty {
+                withAnimation(.easeOut(duration: 0.15)) { lit.subtract(gone) }
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                if Task.isCancelled { return }
+            }
+            let arriving = keep.subtracting(lit)
+            // Room first: the strip takes its new shape with the newcomers unseen and every header still sized as it was.
+            var sized = heads
+            for w in want where sized[w.id] == nil || !w.songs.contains(where: { lit.contains($0.id) }) { sized[w.id] = w.songs.count }
+            if Self.ids(want) != Self.ids(laid) {
+                SwipeLog.note("woke room \(arriving.count) in, \(gone.count) out")
+                withAnimation(.snappy(duration: 0.32)) { laid = want; heads = sized }
+                try? await Task.sleep(nanoseconds: UInt64(Self.roomTime * 1e9))
+                if Task.isCancelled { return }
+            } else { laid = want }
+            // Then the newcomers, and the headers' full forms.
+            SwipeLog.note("woke shown \(arriving.count)")
+            withAnimation(.easeOut(duration: 0.25)) {
+                lit.formUnion(arriving)
+                heads = Dictionary(want.map { ($0.id, $0.songs.count) }, uniquingKeysWith: { a, _ in a })
+            }
         }
     }
     var body: some View {
-        let list = shown
+        let want = target
+        // Before the first fill: the rings as they stand (laid out unseen, or whole when every cover is kept).
+        let warm = !ready && !opened && covered(want)
+        let list = ready ? laid : want
         if !list.isEmpty {
             // One strip, every song a tile, grouped by ring with its time and alarm over the group (designer, 11-12: the
             // song he wants later is usually the second or third of the morning, so none is hidden behind a tap).
@@ -802,15 +861,14 @@ struct WokeUpTo: View {
                     // Not lazy: the card is as tall as its tallest tile always, not the leading group's (a one-song ring
                     // arriving shrank it and cut the captions under its edge, gate 11-12). At most 8 rings.
                     HStack(alignment: .top, spacing: Self.groupGap) {
-                        ForEach(list) { w in group(w, side: side).transition(Self.arrive) }
+                        ForEach(list) { w in group(w, side: side, settled: ready || warm).transition(.identity) }
                     }
                     .onGeometryChange(for: Ends.self) { g in
                         let f = g.frame(in: .named(Self.space))
                         return Ends(start: f.minX >= Self.inset - 1, end: f.maxX <= width - Self.inset + 1)
                     } action: { e in withAnimation(.easeOut(duration: 0.15)) { ends = e } }
                     .padding(.vertical, Self.vertical)
-                    .animation(.snappy, value: list.map { $0.songs.map(\.id) })
-                    .animation(.snappy, value: side)
+                    .opacity(ready || warm ? 1 : 0)
                 }
                 .contentMargins(.horizontal, Self.inset, for: .scrollContent)
                 .scrollDisabled(fits)
@@ -832,14 +890,11 @@ struct WokeUpTo: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                 .listRowInsets(EdgeInsets())
             } header: { SectionHead(icon: "sunrise.fill", text: "Woke up to") }
+            .onAppear { sync(want); opened = true }
+            .onChange(of: Self.ids(want)) { sync(target) }
         }
     }
     struct Ends: Equatable { var start = true, end = true }
-    // A ring or song arriving waits for the tiles already there to slide out of its place, then fades in: two captions never
-    // share a spot (gate on be0cb72: a new morning's header and titles printed over the old ones for 0.3 s mid-slide).
-    static let arrive: AnyTransition = .asymmetric(
-        insertion: .opacity.combined(with: .scale(scale: 0.92)).animation(.easeOut(duration: 0.25).delay(0.32)),
-        removal: .opacity.animation(.easeOut(duration: 0.15)))
     static let space = "wokeStrip"
     @State private var ends = Ends()
     // One spacing system with the rows and headings around it: the card's 20 pt inset on both sides and 16 pt above and
@@ -867,14 +922,17 @@ struct WokeUpTo: View {
     }
     // A ring: when it rang and which alarm, over its songs in the order they played. One cover wide, the alarm's name
     // gives way so the time is never clipped.
-    func group(_ w: Waking, side: CGFloat) -> some View {
+    func group(_ w: Waking, side: CGFloat, settled: Bool) -> some View {
         // A week or more back, the date too, so two Saturdays never read alike. An unnamed ring is its time alone.
         // Each shorter in turn, so one cover wide the header still says the day whole: "Sat, Nov 7" (gate 11-12).
         let at = Date(timeIntervalSince1970: w.t)
         let dated = Date().timeIntervalSince(at) >= 6 * 86400
         let day = at.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
         let when = dated ? day + " · " + at.formatted(.dateTime.hour().minute()) : at.formatted(.dateTime.weekday(.abbreviated).hour().minute())
-        let wide = CGFloat(w.songs.count) * side + CGFloat(w.songs.count - 1) * Self.gap
+        // Sized by the songs it is settled at, so its words take a wider form only once the tiles beside it have moved.
+        let count = CGFloat(ready ? max(1, min(heads[w.id] ?? w.songs.count, w.songs.count)) : w.songs.count)
+        let wide = count * side + (count - 1) * Self.gap
+        let shows = { (s: Song) in !ready ? settled : lit.contains(s.id) }
         return VStack(alignment: .leading, spacing: 8) {
             ViewThatFits(in: .horizontal) {
                 if !w.alarm.isEmpty { Text("\(when) · \(w.alarm)").lineLimit(1) }
@@ -883,10 +941,11 @@ struct WokeUpTo: View {
             }
             .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
             .frame(width: wide, alignment: .leading)
+            .opacity(w.songs.contains(where: shows) ? 1 : 0)
             .accessibilityLabel(w.alarm.isEmpty ? when : "\(w.alarm), \(when)")
             HStack(alignment: .top, spacing: Self.gap) {
                 ForEach(Array(w.songs.enumerated()), id: \.element.id) { i, s in
-                    tile(s, side: side, time: i > 0).transition(Self.arrive)
+                    tile(s, side: side, time: i > 0).opacity(shows(s) ? 1 : 0).transition(.identity)
                 }
             }
         }

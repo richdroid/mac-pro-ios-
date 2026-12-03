@@ -775,7 +775,7 @@ function chumbyScene(q, s) {
   if (scene === 'snoozed' && a === 'state') return json({ ...stateNow(data.state), ringing: { state: 'snoozing', name: 'Work', sound: 'Beep', until: 0 } });
   // A Pandora wake-up 5 minutes ago with no song logged yet; 8 s into the scene the Chumby's state names the first song,
   // so "Woke up to" (Sounds) must gain its tile live.
-  // A wake-up 10 minutes ago, still playing: 8 s into the scene the Chumby's state names its first song and 16 s in its
+  // A wake-up 10 minutes ago, still playing: 12 s into the scene the Chumby's state names its first song and 24 s in its
   // second, as Pandora moves on, so "Woke up to" (Sounds) gains a new group, then a second tile in it, live. The ring is
   // in the state's "rang" as the real one gives it, and in the history once its songs are.
   if (scene === 'songchange' && (a === 'state' || a === 'hist')) {
@@ -786,7 +786,7 @@ function chumbyScene(q, s) {
     const fire = songScene.fire, since = Date.now() - songScene.at;
     const wake = alarm({ name: 'Wake', time: String(fire), when: 'once', type: 'audio', arg: 'pandora', param: '1', param_description: 'Morning Mix' });
     const live = [{ t: fire * 60 + 12, title: 'Naima', artist: 'John Coltrane', album: 'Giant Steps' }, { t: fire * 60 + 280, title: 'Take Five', artist: 'Dave Brubeck', album: "Dave Brubeck's Greatest Hits" }]
-      .filter((x, i) => since > (i ? 16000 : 8000));
+      .filter((x, i) => since > (i ? 24000 : 12000));
     const rang = { t: fire * 60, name: 'Wake' };
     if (a === 'hist') return json({ ok: true, songs: [...live.slice().reverse(), ...data.hist.songs], rings: [rang, ...data.hist.rings] });
     // The wake-up's music is still playing, so Now and Woke up to tell the same story.
