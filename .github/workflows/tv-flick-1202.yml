@@ -34,7 +34,7 @@ jobs:
           done
       - name: Flick films
         continue-on-error: true
-        timeout-minutes: 35
+        timeout-minutes: 70
         run: |
           set +e
           exec > >(tee dist/sim.log) 2>&1
@@ -100,8 +100,9 @@ jobs:
               carry) $D "$DEVICE" path $x $y 0.25 $x 0.12 1.5 0 $x 0.12 0.4 0 || echo "path failed" ;;
               # No rest: straight up. The page's scroll; never lifts, never sends; the attempt's line says why.
               quickup) $D "$DEVICE" path $x $y 0.02 $x $(echo "$y - 0.3" | bc -l) 0.25 0 || echo "path failed" ;;
-              # A rest too short for the lift (0.12 s), then up: never lifts.
-              short) $D "$DEVICE" path $x $y 0.12 $x $(echo "$y - 0.25" | bc -l) 0.12 0 || echo "path failed" ;;
+              # Rests 0.25 s (past the lift), then moves up slowly, as a scroll of the page would: the swell and lift show
+              # before anything can go (rework gate on 9908bc8: what a rest then a scroll does).
+              restscroll) $D "$DEVICE" path $x $y 0.25 $x $(echo "$y - 0.3" | bc -l) 0.5 0 || echo "path failed" ;;
             esac
             sleep 12
             xcrun simctl io "$DEVICE" screenshot --display=$FD dist/tv-$name-end.png
@@ -112,13 +113,37 @@ jobs:
           flicks() {
             posefilm flick$1 flick-starting 1
             posefilm flicklink$1 flick-link 0
-            for H in throw back carry quickup short vanish; do shelffilm shelf-$H$1 $H; done
+            for H in throw back carry quickup restscroll vanish; do shelffilm shelf-$H$1 $H; done
           }
-          # Open upright first (his main posture), then folded.
+          # The posture checked from the display's own screenshot, turned again until it is the shape wanted.
+          ensure_turn() {
+            local d=$1 want=$2 i w h
+            for i in 1 2 3 4; do
+              xcrun simctl io "$DEVICE" screenshot --display=$d /tmp/turn.png > /dev/null 2>&1
+              w=$(sips -g pixelWidth /tmp/turn.png | awk '/pixelWidth/{print $2}'); h=$(sips -g pixelHeight /tmp/turn.png | awk '/pixelHeight/{print $2}')
+              if [ "$want" = portrait ] && [ "$w" -lt "$h" ]; then echo "turn ok $d $want"; return; fi
+              if [ "$want" = landscape ] && [ "$w" -gt "$h" ]; then echo "turn ok $d $want"; return; fi
+              $D "$DEVICE" rotate 1 || true; sleep 4
+            done
+            echo "turn FAILED $d $want" | tee -a dist/TURN.txt
+          }
+          turn_to() {
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/fnormal -tab 3 > /dev/null 2>&1; sleep 6
+            ensure_turn "$@"
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+          }
+          # Folded first, as the phone boots (the folded set from after the open ones put the finger 190 pt off the card),
+          # then folded sideways, then open upright, then open flat.
+          FD=1; turn_to 1 portrait; flicks -folded
+          $D "$DEVICE" rotate 3 || true; sleep 4; turn_to 1 landscape; flicks -sideways
+          $D "$DEVICE" rotate 1 || true; sleep 4
           $D "$DEVICE" pose open; sleep 5; $D "$DEVICE" rotate 1; sleep 5
-          FD=3; flicks -portrait
-          $D "$DEVICE" pose closed || true; sleep 5
-          FD=1; flicks ""
+          FD=3; turn_to 3 portrait; flicks -upright
+          $D "$DEVICE" rotate 3 || true; sleep 5; turn_to 3 landscape; flicks -flat
+          # What each film did, in one table: lift, release, sends, the landing timer.
+          for f in dist/tv-*-hand.log; do n=${f%-hand.log}; n=${n#dist/tv-}
+            printf "%-26s %s | %s\n" "$n" "$(grep -oE 'swell|lift press began|release (thrown|back)|lift failed: moved before the hold|landing timer|vanish: landing' $f | sort | uniq -c | tr '\n' ' ' | tr -s ' ')" "$(grep -oE '"what":"[a-z-]+"' dist/tv-$n-sends.log 2>/dev/null | sort | uniq -c | tr '\n' ' ' | tr -s ' ')"
+          done > dist/SUMMARY.txt; cat dist/SUMMARY.txt
           ls dist
       - name: Publish
         if: always()

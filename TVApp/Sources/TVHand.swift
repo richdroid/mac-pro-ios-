@@ -457,6 +457,8 @@ struct VelocityTrack {
     private static var touchAt = 0.0
     private static var receipt: [String: Any]?
     private static func ms() -> Int { Int((CACurrentMediaTime() - touchAt) * 1000) }
+    // Seconds since the finger came down, for the feel line's hold.
+    static var sinceTouch: Double { CACurrentMediaTime() - touchAt }
     // A finger came down on something that can be thrown. `how`: shelf, row, page.
     static func touched(_ title: String, how: String) {
         touchAt = CACurrentMediaTime()
@@ -608,7 +610,7 @@ struct Liftable: ViewModifier {
         c.down(from: swollen ? Hand.swellScale : 1)
         HandLog.note("touch owner=lift \(item.title)")
         FlickAttempt.lifted(receipt: FlickAttempt.receiptFor(item, source, wide: wide || item.isYouTube, art: art), lands: source == .mint ? "mint" : nil)
-        FlickMeter.shared.lifted(wide ? "row" : "shelf", hold: nil)
+        FlickMeter.shared.lifted(wide ? "row" : "shelf", hold: FlickAttempt.sinceTouch)
         // The proof the card starts under the finger: both in the window's space, the overlay's (HandOverlay ignores the
         // safe area and draws in the window's frame).
         HandLog.note(String(format: "pickup finger=%.1f,%.1f card=%.1f,%.1f", finger.x, finger.y, r.midX, r.midY))
@@ -642,14 +644,20 @@ struct Liftable: ViewModifier {
             send(v)
             FlickClock.current.mark("sent-in-release")
             let tint = ImageStore.shared.cachedBand(URL(string: item.art))
-            c.fly(v) { [self, model] in Hand.shared.land(title: item.title, art: item.art, tint: tint); down(); model.touchedDown(); FlickMeter.shared.landed() }
-            // The build's proof of B-02: the card's picture taken away mid-flight; the send above has already gone.
-            if UserDefaults.standard.bool(forKey: "flickVanish") {
+            // The build's proof of B-02 ("-flickVanish YES"): the landing never reported (as when the card's view goes
+            // mid-flight), the card's picture taken away and the tab changed under it. The send above has already gone,
+            // and the 300 ms timer must apply the start's state on its own ("landing timer" in the hand log).
+            let vanish = UserDefaults.standard.bool(forKey: "flickVanish")
+            c.fly(v) { [self, model] in
+                if vanish { HandLog.note("vanish: landing callback withheld"); return }
+                Hand.shared.land(title: item.title, art: item.art, tint: tint); down(); model.touchedDown(); FlickMeter.shared.landed()
+            }
+            if vanish {
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 60_000_000)
-                    HandLog.note("vanish: the card's picture removed mid-flight")
+                    HandLog.note("vanish: the card's picture removed and the tab changed mid-flight")
                     var t = Transaction(); t.disablesAnimations = true
-                    withTransaction(t) { Hand.shared.lifted = nil }
+                    withTransaction(t) { Hand.shared.lifted = nil; model.tab = 0 }
                 }
             }
         } else {
