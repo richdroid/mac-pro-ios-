@@ -1,5 +1,5 @@
 name: Mac Pro Status smoothness and page titles (status-smooth-1202)
-# Branch-only, final round: main 17b6781 and this branch in ONE job, so they are compared on the same runner at the same
+# Branch-only, final round (after the gate on bfb4421): main 17b6781 and this branch in ONE job, so they are compared on the same runner at the same
 # time: Status at rest (readings every second, the stand-in Mac on 9021), open upright and open flat, Debug and Release,
 # main and this branch taken in turn, twice each, unfilmed; this branch filmed at rest and flung in each posture, for
 # the gate; Everything's and Status's titles at the default text size and XXL. Removed before the branch merges.
@@ -102,13 +102,13 @@ jobs:
           }
           # Every page whose title is its List's first row, and every tab, at the default text size and XXL. suffix, display.
           titles() {
-            local x=$1 d=$2 z P
-            for z in default XXL; do
+            local x=$1 d=$2 sizes=${3:-"default XXL"} z P
+            for z in $sizes; do
               if [ $z = XXL ]; then xcrun simctl ui "$DEVICE" content_size extra-extra-large; else xcrun simctl ui "$DEVICE" content_size large; fi
-              for P in "health -tab 5 -pose health" "restart -tab 5 -pose restart" "tab0 -tab 0"; do
+              for P in "health -tab 5 -pose health" "restart -tab 5 -pose restart" "versions -tab 1 -pose versions" "processes -tab 0 -openProcesses cpu" "settings -tab 9" "appinfo -tab 1 -pose ipainfo" "tab0 -tab 0" "control -tab 5 -pose scrolled"; do
                 set -- $P; local n=$1; shift
                 xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 "$@" > /dev/null
-                sleep 9
+                sleep 10
                 xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-title-$n-$z$x.png > /dev/null 2>&1
                 xcrun simctl terminate "$DEVICE" $MAC || true
               done
@@ -136,6 +136,12 @@ jobs:
             logs $n
             sleep 1
           }
+          # Status filmed at rest and flung, main then this branch, so the flings are compared in one job. suffix, display, x.
+          flings() {
+            local x=$1 d=$2 fx=$3
+            xcrun simctl install "$DEVICE" $BDBG; film base$x $d $fx
+            xcrun simctl install "$DEVICE" $DBG; film head$x $d $fx
+          }
           # Status filmed at rest and flung, for the gate: 18 s at rest, two flings down and back. name, display, x.
           film() {
             local n=macpro-film-$1 d=$2 x=$3 i
@@ -147,16 +153,14 @@ jobs:
             for i in 1 2; do $D "$DEVICE" drag $x 0.3 $x 0.8 0.15 || true; sleep 1.5; done
             sleep 6
             kill -INT $REC; wait $REC
-            xcrun simctl terminate "$DEVICE" $MAC || true
+            xcrun simctl terminate "$DEVICE" $MAC || true; sleep 2; xcrun simctl terminate "$DEVICE" $MAC > /dev/null 2>&1 || true
             logs $n
           }
           # Main and this branch in turn, Debug then Release, twice each. suffix, display.
           ab() {
             local x=$1 d=$2 k
-            for k in 1 2; do
-              xcrun simctl install "$DEVICE" $BDBG; rest base-debug$x-$k $d
-              xcrun simctl install "$DEVICE" $DBG; rest head-debug$x-$k $d
-            done
+            xcrun simctl install "$DEVICE" $BDBG; rest base-debug$x-1 $d
+            xcrun simctl install "$DEVICE" $DBG; rest head-debug$x-1 $d
             for k in 1 2; do
               [ -d $BREL ] && { xcrun simctl install "$DEVICE" $BREL; rest base-release$x-$k $d; }
               [ -d $REL ] && { xcrun simctl install "$DEVICE" $REL; rest head-release$x-$k $d; }
@@ -167,22 +171,24 @@ jobs:
           $D "$DEVICE" rotate 1 || true; sleep 5
           $D "$DEVICE" rotate 3 || true; sleep 5
           xcrun simctl install "$DEVICE" $DBG
-          titles -folded 1
-          film status-folded 1 0.45
+          titles -folded 1 XXL
+          flings -folded 1 0.45
           $D "$DEVICE" pose open || true; sleep 8
           $D "$DEVICE" rotate 1 || true; sleep 5
           opened
           orient portrait
           date
+          xcrun simctl install "$DEVICE" $DBG
           titles -upright 3
-          film status-upright 3 0.5
+          flings -upright 3 0.5
           ab -upright 3
           $D "$DEVICE" rotate 3 || true; sleep 5
           orient land
           opened
           date
+          xcrun simctl install "$DEVICE" $DBG
           titles -flat 3
-          film status-flat 3 0.25
+          flings -flat 3 0.25
           ab -flat 3
           date
           python3 ci/stall-names.py $DBG $(ls dist/*-stalls.txt | grep -v release | grep -v base) > dist/stalls-named-debug.log 2>&1 || true

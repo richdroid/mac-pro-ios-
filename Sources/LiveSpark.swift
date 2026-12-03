@@ -66,8 +66,11 @@ final class LiveSparkView: UIView {
         guard new != values || top != self.top else { return }
         let old = values
         values = new; self.top = top
-        // Slid only when the reading is the last one moved along (SparkLine.added), and there's a width to slide across.
-        if let slide, slide > 0, let k = SparkLine.added(old, new), bounds.width > 0 {
+        // Slid only when the reading is the last one moved along (SparkLine.added), and there's a width to slide across,
+        // and only where it can be seen: a chart wholly behind the tab bar's fade (open upright, Download and Upload at the
+        // top of Status) is drawn as it comes. Its glide was all of what moved under the bar's glass, and the glass was
+        // composited again for every frame of it (gate on bfb4421: four late frames a glide), for a line no one could see.
+        if let slide, slide > 0, let k = SparkLine.added(old, new), bounds.width > 0, !behindBar {
             drawn = Array(old.prefix(k)) + new; lead = k
             redraw()
             // Drawn where the old line was (the new samples past the right edge), then slid left by them: the line's
@@ -83,6 +86,13 @@ final class LiveSparkView: UIView {
             strip.removeAnimation(forKey: "slide")
             redraw()
         }
+    }
+
+    // Wholly inside the fade over a tab bar along the foot (TabBarFade: 18 pt above the bar, clear behind it).
+    private var behindBar: Bool {
+        guard let w = window, w.safeAreaInsets.bottom > 40 else { return false }
+        let top = convert(bounds, to: w).minY
+        return top >= w.bounds.height - w.safeAreaInsets.bottom - 18
     }
 
     // The distance between two samples: the chart's width over the reading's own samples (the lead ones are off the left).

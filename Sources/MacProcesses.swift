@@ -81,7 +81,7 @@ struct ProcessesView: View {
                     if stale { StaleLine(lastRead: lastRead).opacity(!panes || by == .cpu ? 1 : 0).accessibilityHidden(panes && by != .cpu) }
                 }
             }
-                .headingRow()
+                .headingRow(ownRoom: true)
             if chooser {
                 Section {
                     Picker("Sort by", selection: $sort) { ForEach(ProcessSort.allCases) { Text($0.title).tag($0) } }

@@ -3405,16 +3405,24 @@ struct TabBarFade: ViewModifier {
 extension View {
     // A page's title as its List's first row (PaneHeading): no card behind it, no separator, at the cards' edge, with room
     // under it so the row's rounded corner never cuts into its first letter.
-    func headingRow(top: Bool = true) -> some View { modifier(HeadingRow(top: top)) }
+    // `ownRoom`: the title carries its own room above it where the clock is on the side (PaneHeading's roomAbove), so the
+    // row adds only 4 pt there: the full 8 on top of those 14 left Version History and Processes 5 pt under every other
+    // title, folded and open flat (gate on bfb4421).
+    func headingRow(top: Bool = true, ownRoom: Bool = false) -> some View { modifier(HeadingRow(top: top, ownRoom: ownRoom)) }
 }
 
 struct HeadingRow: ViewModifier {
     @Environment(\.statusBarTop) private var statusBarTop
     var top = true
+    var ownRoom = false
+    var above: CGFloat {
+        guard top else { return 0 }
+        return ownRoom && PaneHeading.roomAbove(statusBarTop) > 0 ? 4 : PaneHeading.topRoom(statusBarTop)
+    }
     func body(content: Content) -> some View {
         content
             .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: top ? PaneHeading.topRoom(statusBarTop) : 0, leading: 0, bottom: PaneHeading.cornerRoom, trailing: 0))
+            .listRowInsets(EdgeInsets(top: above, leading: 0, bottom: PaneHeading.cornerRoom, trailing: 0))
             .listRowSeparator(.hidden)
     }
 }
