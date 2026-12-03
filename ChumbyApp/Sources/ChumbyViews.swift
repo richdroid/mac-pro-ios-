@@ -2911,6 +2911,25 @@ struct SoundsTab: View {
         }
         .seaList()
         .refreshable { await model.loadSys(); await model.loadState(); await model.loadSongs(force: true) }
+        // For the build's film (Richard, 12-03: "changing the station of an alarm is glitchy, stuff like jumps"): the first
+        // alarm's list opened, another station picked, back; then a tone (a shorter one), back.
+        .task {
+            guard ChumbyModel.pose == "soundpick" else { return }
+            for _ in 0..<60 where mine.isEmpty || model.pandoraStations.count < 2 { try? await Task.sleep(nanoseconds: 100_000_000) }
+            for step in 0..<2 {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard let a = mine.first else { return }
+                SwipeLog.note("pose: open \(a.key)")
+                choosing = SoundChooser(id: a.key, title: "\(a.clock) \(a.meridiem)")
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                guard let now = alarm(for: a.key) else { return }
+                let cur = now.soundTag(streams: model.state.streams)
+                let t = step == 0 ? (model.pandoraStations.map { "pandora:" + $0.id }.last { $0 != cur } ?? "beep:Beep")
+                                  : "beep:" + (model.state.tones.first ?? "Beep")
+                SwipeLog.note("pose: pick \(t)")
+                Haptic.fire(.tick); chooseSound(now, t, mark: now.key); choosing = nil
+            }
+        }
         // A value's list is pushed (the system's Back and edge swipe) in every posture.
         .navigationDestination(isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } })) {
             if let c = choosing { chooserPage(c).environmentObject(model).holdsWhileMoving("chooser") }

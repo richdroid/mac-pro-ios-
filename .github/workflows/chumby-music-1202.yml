@@ -14,7 +14,7 @@ concurrency:
 jobs:
   shots:
     runs-on: xcode-27
-    timeout-minutes: 75
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,7 +34,7 @@ jobs:
           grep -E "error:" dist/build.log | sort -u | head -40 > dist/build-notes.txt || true
       - name: Shots and films
         continue-on-error: true
-        timeout-minutes: 55
+        timeout-minutes: 75
         run: |
           set +e
           exec > >(tee dist/sim.log) 2>&1
@@ -68,6 +68,26 @@ jobs:
             xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
             logs $2
           }
+          # Choosing an alarm's station (Richard, 12-03: "changing the station of an alarm is glitchy, stuff like jumps"):
+          # Sounds' value list pushed, a station picked, back, then a tone (soundpick); and the alarm's editor with another
+          # station and Save, back on Alarms (editorpick). Fresh installs, smoothness logs beside.
+          pfilm() { # display, file, scene, pose, tab, seconds
+            xcrun simctl uninstall "$DEVICE" local.macpro.Chumby; xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/Chumby.app
+            xcrun simctl launch "$DEVICE" local.macpro.Chumby -address http://127.0.0.1:9000/$3 -tab $5
+            sleep 14
+            xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$1 --force dist/$2.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" local.macpro.Chumby -address http://127.0.0.1:9000/$3 -tab $5 -pose $4 -swipeLog YES
+            sleep $6
+            kill -INT $REC; wait $REC; echo "film $2 exit $?"
+            xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+            logs $2
+          }
+          picks() { # display, suffix
+            pfilm $1 station-sounds$2 soundsreal soundpick 3 24
+            pfilm $1 station-editor$2 soundsreal editorpick 2 24
+          }
           # The same scene opened a second time, covers and readings kept, as he opens Sounds on an ordinary day.
           warm() { # display, file, scene
             xcrun simctl launch "$DEVICE" local.macpro.Chumby -address http://127.0.0.1:9000/$3 -tab 3
@@ -86,6 +106,7 @@ jobs:
           shot 1 sounds-many-folded soundsmany
           shot 1 sounds-real-folded soundsreal
           film 1 sounds-songchange-folded songchange 42
+          picks 1 -folded
           xcrun simctl ui "$DEVICE" appearance dark
           shot 1 sounds-many-dark-folded soundsmany
           xcrun simctl ui "$DEVICE" appearance light
@@ -102,6 +123,7 @@ jobs:
           xcrun simctl ui "$DEVICE" appearance light
           film 3 sounds-open-portrait soundsmany 16
           warm 3 sounds-warm-open-portrait soundsmany
+          picks 3 -portrait
           film 3 sounds-songchange-portrait songchange 42
           # The strip dragged to its end and held there, then back to its start (open portrait): the trailing fade, the
           # last ring whole, and the weekend's Feeling Good (put on after the Stop) never in it.
@@ -125,6 +147,7 @@ jobs:
           xcrun simctl ui "$DEVICE" appearance light
           film 3 sounds-songchange-open songchange 42
           warm 3 sounds-warm-open-flat soundsmany
+          picks 3 -open
           ls dist
       - name: Publish
         if: always()

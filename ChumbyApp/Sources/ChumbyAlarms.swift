@@ -806,6 +806,12 @@ struct WokeUpTo: View {
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 if Task.isCancelled { return }
             }
+            // A reading lands with a redraw of the whole page (both panes open flat): the strip moves only once that has
+            // settled, never in the same frames (CI 82c7319, open flat: the room step ran inside the landing's stalls).
+            if ready {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                if Task.isCancelled { return }
+            }
             if !ready {
                 // The first fill: laid out at its final size unseen, then one fade.
                 settle(want)
@@ -1163,6 +1169,7 @@ struct AlarmsTab: View {
             // A calendar day moved for that day alone by "just this once": its own time, 25 minutes later than usual.
             case "calonce": if let w = wake.plan.first { wake.rules.dayEdits[w.key] = DayEdit(wakeAt: w.wake.addingTimeInterval(25 * 60).timeIntervalSince1970) }
             case "editor": edit(mine.first ?? Alarm())
+            case "editorpick": Task { try? await Task.sleep(nanoseconds: 2_500_000_000); if let a = mine.first { edit(a) } }
             case "editornew": edit(nil)
             // For the build's film: a new alarm made and saved (the editor saves it itself), the list taking it in.
             case "newalarmdemo": Task { try? await Task.sleep(nanoseconds: 2_500_000_000); edit(nil) }
@@ -2065,6 +2072,18 @@ struct AlarmEditor: View {
         // The build's shot of a new alarm being set for a new time, so "Saving turns off …" can be seen.
         if original == nil && !calendarTemplate && ["editornew", "newalarmdemo"].contains(ChumbyModel.pose) { alarm.time = "330"; alarm.when = "weekday" }
         if original == nil && !calendarTemplate && !nap && ChumbyModel.pose == "newalarmdemo" { Task { try? await Task.sleep(nanoseconds: 3_500_000_000); save() } }
+        // For the build's film (12-03, "changing the station of an alarm is glitchy"): another station chosen in the open
+        // editor, then Save, and the Alarms page it goes back to.
+        if original != nil && !calendarTemplate && !nap && ChumbyModel.pose == "editorpick" {
+            Task {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                let other = stations.map(\.id).last { $0 != sound.pandoraID } ?? ""
+                SwipeLog.note("pose: station \(other)")
+                sound.kind = "pandora"; sound.pandoraID = other
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                SwipeLog.note("pose: save"); save()
+            }
+        }
         let m = alarm.localMinutes
         time = Calendar.current.date(bySettingHour: m / 60 % 24, minute: m % 60, second: 0, of: Date()) ?? Date()
         if let d = Alarm.dayKeys.firstIndex(of: alarm.when) { day = d; repeatMode = "day" } else { repeatMode = alarm.when }
