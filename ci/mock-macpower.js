@@ -75,13 +75,15 @@ module.exports = (q, s) => {
   const song = { title: 'Sample Song', artist: 'Sample Artist', position: 74, duration: 212, playing: true, from: 'airplay' };
   const on = (o) => ({ on: true, phase: 'lyrics', elapsed: 754, speaker: 'HK Invoke_C20142', speakerConnected: true, speakerState: 'connected', music: 'playing', lyrics: true, lyricsOff: false, song, volume: { level: 62, of: 'music' }, airplay: false, sender: null, endsIn: null, ...o });
   const sessionNow = {
-    9061: on({}),
+    // 12-02: as the bridge answers now for AirPlay from his iPhone: the Console's own lyrics (phase "airplay"), the
+    // phone's remote offered (play/pause and skips reach it), the Mac's volume set by the phone's.
+    9061: on({ phase: 'airplay', music: 'airplay', lyrics: false, airplay: true, remote: true, sender: 'richard’s iPhone', volume: { level: 50, of: 'mac' } }),
     9062: on({ phase: 'connecting', elapsed: 4, speakerConnected: false, speakerState: 'connecting', music: null, lyrics: false, song: { ...song, position: 3 } }),
     9063: on({ phase: 'lyrics', speakerConnected: false, speakerState: 'off', speakerSay: 'Couldn’t reach HK Invoke_C20142: it’s off, out of range or playing for another device.' }),
     9064: on({ song: { ...song, title: 'Everything Now (Continued) [Live at Madison Square Garden, New York, 2018] – 2024 Remaster', artist: 'Arcade Fire' } }),
     9065: on({ song: { ...song, playing: false }, phase: 'lyrics' }),
     9067: { on: false, phase: 'ended', ended: { why: 'the AirPlay session closed', speaker: 'HK Invoke_C20142', speakerFree: true, ago: 3 } },
-    9068: on({ airplay: true, sender: 'Living Room iPad' }),
+    9068: on({ phase: 'airplay', music: 'airplay', lyrics: false, airplay: true, remote: false, sender: 'Living Room iPad', volume: { level: 50, of: 'mac' } }),
   }[mp] || { on: false, phase: 'idle' };
   // 9069: a whole session in about a minute, for the film: connecting 0–8 s, finding the song 8–12, lyrics 12–55,
   // ending 55–59, ended after.

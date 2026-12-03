@@ -30,6 +30,7 @@ struct MacProApp: App {
                 .onAppear {
                     model.start(); openScreenIfAsked(); AlertWatch.shared.askOnce(); tour()
                     if let id = AlertWatch.pending { openAlert(id) }
+                    if let u = AlertWatch.pendingLink { AlertWatch.pendingLink = nil; _ = MacDeepLink.open(u, model) }
                     // The build's shots of a link from the Console landing (-openLink macproapp://…), without the system's
                     // "Open in Mac Pro?" question that simctl openurl leaves over every later shot.
                     if let l = UserDefaults.standard.string(forKey: "openLink"), let u = URL(string: l) {
@@ -41,6 +42,10 @@ struct MacProApp: App {
                     #endif
                 }
                 .onReceive(NotificationCenter.default.publisher(for: AlertWatch.openAlert)) { n in openAlert(n.object as? String ?? "") }
+                .onReceive(NotificationCenter.default.publisher(for: AlertWatch.openLink)) { n in
+                    guard let u = n.object as? URL else { return }
+                    AlertWatch.pendingLink = nil; _ = MacDeepLink.open(u, model)
+                }
                 .onReceive(NotificationCenter.default.publisher(for: ScreenRequest.notification)) { _ in openScreenIfAsked() }
                 // macproapp://tab/<n>, and the places the Console names (MacHandoff.swift).
                 .onOpenURL { _ = MacDeepLink.open($0, model) }
@@ -844,6 +849,14 @@ struct Screen<Content: View>: View {
                 try? await Task.sleep(nanoseconds: 400_000_000)
                 model.usageShown = model.usageAsked
                 withAnimation(Motion.quick) { proxy.scrollTo("usage", anchor: .top) }
+            }
+            // The music controls (a music notification tapped): to the Music section once it is there, once per ask.
+            .task(id: model.musicAsked) {
+                guard tab == 6, side != .left, model.musicAsked > model.musicShown else { return }
+                for _ in 0..<40 where !MacMusicStore.shared.available || (shown ?? model.status) == nil { try? await Task.sleep(nanoseconds: 250_000_000) }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                model.musicShown = model.musicAsked
+                withAnimation(Motion.quick) { proxy.scrollTo("mac-music", anchor: .top) }
             }
             // The This Mac card's readings (MacConsole.swift, ConsoleSummary), from the Control tab's list itself: hung off a
             // card down the page, a List never drew it until scrolled to, so the card came in late and the shots scrolled
