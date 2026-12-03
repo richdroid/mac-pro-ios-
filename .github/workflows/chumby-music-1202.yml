@@ -156,8 +156,10 @@ jobs:
         run: |
           (cd dist && zip -qr ../shots.zip . -i '*.png' '*.log' '*.txt' || zip -q ../shots.zip /dev/null)
           (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
+          # The app's debug dylib, so the stall stacks' "@Chumby.debug.dylib+0x…" offsets can be named with atos.
+          (cd build-sim/Build/Products/Debug-iphonesimulator/Chumby.app && zip -q ../../../../../symbols.zip Chumby.debug.dylib) || zip -q symbols.zip /dev/null
           echo "$GITHUB_SHA ${{ job.status }}" > status.txt
           gh release view chumby-music-1202-shots >/dev/null 2>&1 || gh release create chumby-music-1202-shots --prerelease --title "Chumby Sounds check (chumby-music-1202)" --notes "Branch chumby-music-1202: Woke up to under Now, every song of each ring."
-          for f in shots.zip films.zip status.txt; do
+          for f in shots.zip films.zip symbols.zip status.txt; do
             for i in 1 2 3; do gh release upload chumby-music-1202-shots "$f" --clobber && break; sleep 15; done
           done
