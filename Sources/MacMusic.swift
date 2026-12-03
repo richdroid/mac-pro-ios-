@@ -30,6 +30,8 @@ struct MacSession: Decodable, Equatable {
     var song: Song?
     var volume: Volume?
     var airplay: Bool?; var sender: String?
+    // The AirPlaying device offers its remote (12-02): play/pause and skips here reach it, in whatever app plays.
+    var remote: Bool?
     var ended: Ended?
     var endsIn: Int?
 }
@@ -236,8 +238,10 @@ final class MacMusicStore: ObservableObject {
         return n(a) == n(b) || n(a).hasPrefix(n(b)) || n(b).hasPrefix(n(a))
     }
     func transport(_ model: AppModel, _ cmd: String) async {
-        // AirPlay from this phone: its own Music is asked (once) and driven; the Mac follows what the phone does.
-        if s?.airplay == true, await PhoneMusic.authorize(), phoneHasSong {
+        // AirPlay from this phone: its own Music is asked (once) and driven; the Mac follows what the phone does. Not when
+        // the Mac reaches the sender's remote (12-02): that works in any app with no Apple Music question first (the gate
+        // saw "Allow Mac Pro to access your music…" come up over the card at the first press of Next).
+        if s?.airplay == true, s?.remote != true, await PhoneMusic.authorize(), phoneHasSong {
             switch cmd {
             case "next": PhoneMusic.next()
             case "previous": PhoneMusic.previous()
@@ -247,6 +251,12 @@ final class MacMusicStore: ObservableObject {
             try? await Task.sleep(for: .seconds(1.2)); await read(model); return
         }
         await act(model, cmd, "/api/mac/music/control", ["cmd": cmd])
+        // The sender's remote didn't take it, and this iPhone is the one AirPlaying: its own Music does it instead.
+        if s?.airplay == true, s?.remote == true, say != nil, sayFor == cmd, PhoneRoute.toMac, await PhoneMusic.authorize(), phoneHasSong {
+            switch cmd { case "next": PhoneMusic.next(); case "previous": PhoneMusic.previous(); default: PhoneMusic.playPause() }
+            say = nil; answered += 1
+            try? await Task.sleep(for: .seconds(1.2)); await read(model)
+        }
     }
 
     // MARK: Continue on iPhone
@@ -280,6 +290,22 @@ final class MacMusicStore: ObservableObject {
 
 // The system's AirPlay picker: shown as a button where AirPlay starts, and opened for Continue on iPhone.
 #if os(iOS)
+// This iPhone is the one AirPlaying to the Mac (12-02): its own volume is the Mac's (the bridge sets the HK Invoke to the
+// phone's AirPlay volume), so the card's slider is the system's, the same as Control Center's and the buttons'.
+enum PhoneRoute {
+    static var toMac: Bool {
+        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay && $0.portName.localizedCaseInsensitiveContains("Mac Pro") }
+    }
+}
+struct SystemVolume: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView {
+        let v = MPVolumeView(frame: .zero)
+        v.tintColor = UIColor(macBlue)
+        v.showsRouteButton = false   // the route is chosen in the header's picker; a second AirPlay glyph beside the slider
+        return v
+    }
+    func updateUIView(_ v: MPVolumeView, context: Context) {}
+}
 struct AirPlayPicker: UIViewRepresentable {
     var open: Int = 0
     func makeUIView(context: Context) -> AVRoutePickerView {
@@ -297,6 +323,8 @@ struct AirPlayPicker: UIViewRepresentable {
     final class Box { var opened = 0 }
 }
 #else
+enum PhoneRoute { static var toMac: Bool { false } }
+struct SystemVolume: View { var body: some View { EmptyView() } }
 struct AirPlayPicker: View { var open: Int = 0; var body: some View { Image(systemName: "airplay.audio") } }
 #endif
 
@@ -361,9 +389,11 @@ struct MacMusicSection: View {
         case "idle": return ("Nothing playing. Tap to choose Mac Pro.", false)
         default:
             if let e = s?.endsIn { return ("AirPlay stopped · ends in \(e) s unless it comes back", false) }
-            var t = s?.song?.playing == false ? "Paused" : store.phase == "airplay" ? "Playing the AirPlay sound directly" : s?.lyricsOff == true ? "Playing · lyrics off" : "Lyrics on the Mac"
+            // "airplay" is every AirPlay session since 11-30 (Music is never started for it): the Console shows its own
+            // lyrics, so it reads as any other: "Lyrics on the Mac" (it said "Playing the AirPlay sound directly").
+            var t = s?.song?.playing == false ? "Paused" : s?.lyricsOff == true ? "Playing · lyrics off" : "Lyrics on the Mac"
             if s?.speakerState == "off" || s?.speakerState == "released" { t += " · on the Mac’s speakers" }
-            if s?.airplay == true, !store.phoneHasSong, let who = s?.sender { t += " · skip on \(who)" }
+            if s?.airplay == true, s?.remote != true, !store.phoneHasSong, let who = s?.sender { t += " · skip on \(who)" }
             return (t + ran, false)
         }
     }
@@ -414,6 +444,10 @@ struct MacMusicSection: View {
         Button { if !session && !ended { store.pickRoute += 1 } } label: {
             HStack(alignment: .center, spacing: 12) {
                 ZStack {
+                    // The system's route picker, under the tile's fill: its glyph drew faintly mid-row when it hung off the
+                    // row's background (gate on f4a4099).
+                    AirPlayPicker(open: store.pickRoute).frame(width: 1, height: 1).allowsHitTesting(false)
+                    Color(white: 0.11)   // the card's own fill under the tint, so the tile keeps its colour (gate on 031c831)
                     RoundedRectangle(cornerRadius: 12, style: .continuous).fill(macBlue.opacity(0.16))
                     if let c = store.cover, session { c.resizable().aspectRatio(contentMode: .fill) }
                     else {
@@ -439,7 +473,6 @@ struct MacMusicSection: View {
             .padding(.vertical, 4)
         }
         .buttonStyle(.plain)
-        .background { AirPlayPicker(open: store.pickRoute).frame(width: 1, height: 1).opacity(0.01).allowsHitTesting(false) }
         .accessibilityHint(session ? "" : "Opens the AirPlay picker")
         .id("mac-music")
         .animation(.easeInOut(duration: 0.25), value: store.phase)
@@ -464,7 +497,9 @@ struct MacMusicSection: View {
 
     private var transport: some View {
         let playing = s?.song?.playing == true
-        let skips = session && (s?.airplay != true || store.phoneHasSong || PhoneMusic.undecided)
+        // Another device AirPlaying without a remote: dimmed, the line says where to skip (gate: live keys under "skip on
+        // Living Room iPad", and a press would have asked for Apple Music to steer an iPad).
+        let skips = session && (s?.airplay != true || s?.remote == true || store.phoneHasSong || (PhoneRoute.toMac && PhoneMusic.undecided))
         return HStack(spacing: Space.gap) {
             key("backward.fill", "Previous", "previous", enabled: skips)
             key(playing ? "pause.fill" : "play.fill", playing ? "Pause" : "Play", "playpause", big: true, enabled: session)
@@ -490,7 +525,18 @@ struct MacMusicSection: View {
         .disabled(!enabled || store.busy != nil)
     }
 
-    private var volume: some View {
+    @ViewBuilder private var volume: some View {
+        if s?.airplay == true, PhoneRoute.toMac {
+            HStack(spacing: 10) {
+                Image(systemName: "speaker.fill").foregroundStyle(.secondary).font(.footnote)
+                SystemVolume().frame(height: 34)
+                Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary).font(.footnote)
+            }
+            .padding(.vertical, 4)
+            .accessibilityLabel("Volume on \(speakerName)")
+        } else { macVolume }
+    }
+    private var macVolume: some View {
         let v = s?.volume
         return HStack(spacing: 10) {
             Image(systemName: "speaker.fill").foregroundStyle(.secondary).font(.footnote)
@@ -509,7 +555,7 @@ struct MacMusicSection: View {
     private var lyricsSwitch: some View {
         let on = session ? (s?.lyricsOff != true) : false
         let note = store.busy == "lyrics" ? "Asking the Mac…"
-            : session ? (s?.lyricsOff == true ? "Off · the music plays on" : s?.lyrics == true ? "Full screen on the Mac" : "Coming up on the Mac")
+            : session ? (s?.lyricsOff == true ? "Off · the music plays on" : s?.lyrics == true || store.phase == "airplay" ? "Full screen on the Mac" : "Coming up on the Mac")
             : "For what the Mac plays now"
         return Toggle(isOn: Binding(get: { store.asked["lyrics"] ?? on }, set: { w in Task { await store.lyrics(model, w) } })) {
             row("Lyrics", note, "quote.bubble")

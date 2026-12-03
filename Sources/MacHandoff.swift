@@ -54,8 +54,10 @@ enum MacDeepLink {
             model.showMacOS()
         case "settings":
             model.tab = 0; model.history = nil; model.processes = nil; model.nav.settingsTab = 0; model.nav.settingsOpen = true
-        case "console", "music":
+        case "console":
             model.tab = 6
+        case "music":
+            model.tab = 6; model.musicAsked += 1
         default:
             return false
         }

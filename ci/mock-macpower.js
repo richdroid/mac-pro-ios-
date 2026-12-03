@@ -54,6 +54,7 @@ const feeds = {
 // the state that GET /api/mac/console reports.
 const consoleState = { running: true, frontmost: true, fullscreen: true, page: 'temps', board: null, rotate: false, rotateSecs: 45, mode: 'desk', rotating: ['machine', 'media', 'home', 'work', 'tonight'], animations: 'full', display: 'awake', glance: false, at: Date.now() };
 let filmAt = 0, filmAsked = 0, cycleAt = 0, cycleAsked = 0;
+let pressed9061 = { n: 0, playing: true }, last9061 = 0;   // back to the first song after 8 s without a read (a new film)
 module.exports = (q, s) => {
   const u = new URL(q.url, 'http://x');
   // Music on the Mac (the Dashboard's Music section), one state per port (ci/mock-chumby.js listens on each):
@@ -61,6 +62,7 @@ module.exports = (q, s) => {
   // 9064 lyrics on, a long real song title, and a press the Mac takes 40 s to answer ("Asking the Mac…");
   // 9065 lyrics off, and a press the Mac refuses (its answer in the footer); 9066 below. Any other port: lyrics off.
   const mp = q.socket.localPort;
+  if (mp === 9061 && u.pathname === '/api/mac/music/session') { if (Date.now() - last9061 > 8000) pressed9061 = { n: 0, playing: true }; last9061 = Date.now(); }
   const lyricsOn = mp >= 9061 && mp <= 9064;
   const musicNow = {
     9061: { state: 'playing', title: 'Sample Song', artist: 'Sample Artist', session: { on: true, speaker: 'HK Invoke_C20142', speakerConnected: true } },
@@ -75,13 +77,15 @@ module.exports = (q, s) => {
   const song = { title: 'Sample Song', artist: 'Sample Artist', position: 74, duration: 212, playing: true, from: 'airplay' };
   const on = (o) => ({ on: true, phase: 'lyrics', elapsed: 754, speaker: 'HK Invoke_C20142', speakerConnected: true, speakerState: 'connected', music: 'playing', lyrics: true, lyricsOff: false, song, volume: { level: 62, of: 'music' }, airplay: false, sender: null, endsIn: null, ...o });
   const sessionNow = {
-    9061: on({}),
+    // 12-02: as the bridge answers now for AirPlay from his iPhone: the Console's own lyrics (phase "airplay"), the
+    // phone's remote offered (play/pause and skips reach it), the Mac's volume set by the phone's.
+    9061: on({ song: { ...song, title: pressed9061.n ? 'Second Song' : song.title, position: pressed9061.n ? 2 : song.position, playing: pressed9061.playing }, phase: 'airplay', music: 'airplay', lyrics: false, airplay: true, remote: true, sender: 'richard’s iPhone', volume: { level: 50, of: 'mac' } }),
     9062: on({ phase: 'connecting', elapsed: 4, speakerConnected: false, speakerState: 'connecting', music: null, lyrics: false, song: { ...song, position: 3 } }),
     9063: on({ phase: 'lyrics', speakerConnected: false, speakerState: 'off', speakerSay: 'Couldn’t reach HK Invoke_C20142: it’s off, out of range or playing for another device.' }),
     9064: on({ song: { ...song, title: 'Everything Now (Continued) [Live at Madison Square Garden, New York, 2018] – 2024 Remaster', artist: 'Arcade Fire' } }),
     9065: on({ song: { ...song, playing: false }, phase: 'lyrics' }),
     9067: { on: false, phase: 'ended', ended: { why: 'the AirPlay session closed', speaker: 'HK Invoke_C20142', speakerFree: true, ago: 3 } },
-    9068: on({ airplay: true, sender: 'Living Room iPad' }),
+    9068: on({ phase: 'airplay', music: 'airplay', lyrics: false, airplay: true, remote: false, sender: 'Living Room iPad', volume: { level: 50, of: 'mac' } }),
   }[mp] || { on: false, phase: 'idle' };
   // 9069: a whole session in about a minute, for the film: connecting 0–8 s, finding the song 8–12, lyrics 12–55,
   // ending 55–59, ended after.
@@ -103,6 +107,13 @@ module.exports = (q, s) => {
     s.end(JSON.stringify(st)); return true;
   }
   if (u.pathname === '/api/mac/music/session' && q.method === 'GET') { if (mp === 9066) { setTimeout(() => s.end(JSON.stringify(sessionNow)), 8000); return true; } s.end(JSON.stringify(sessionNow)); return true; }
+  // 9061's keys change what the session says, as the sender's remote does (12-02): Next moves to a second song, Pause pauses.
+  if (q.method === 'POST' && u.pathname === '/api/mac/music/control' && mp === 9061) {
+    let b = ''; q.on('data', c => b += c); q.on('end', () => { let cmd = ''; try { cmd = JSON.parse(b).cmd; } catch {}
+      if (cmd === 'next') { pressed9061.n++; pressed9061.playing = true; } else if (cmd === 'playpause') pressed9061.playing = !pressed9061.playing;
+      setTimeout(() => s.end(JSON.stringify({ ok: true, via: 'sender' })), 400); });
+    return true;
+  }
   if (q.method === 'POST' && ['/api/mac/music/lyrics', '/api/mac/music/speaker', '/api/mac/music/volume', '/api/mac/music/control', '/api/mac/music/continue'].includes(u.pathname)) {
     if (mp === 9064) { setTimeout(() => s.end(JSON.stringify({ ok: true })), 40000); return true; }
     if (mp === 9065) { s.end(JSON.stringify({ ok: false, say: 'Music on the Mac didn’t answer. Try again in a moment.' })); return true; }

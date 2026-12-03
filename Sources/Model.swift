@@ -167,6 +167,10 @@ final class AppModel: ObservableObject {
     // Counts each ask for the usage, which lives on the Claude tab: the Claude tab scrolls to it.
     @Published var usageAsked = AppModel.firstTab == 3 ? 1 : 0
     var usageShown = 0
+    // The music controls asked for (12-02: a "Playing on HK Invoke" notification tapped, macproapp://music): the Dashboard
+    // opens scrolled to its Music section, from a cold launch too.
+    @Published var musicAsked = 0
+    var musicShown = 0
     // Left a moment ago (under 30 minutes) and started afresh by iOS, the app opens where he left it, whatever "Open on"
     // says: that setting is for a new visit, and a relaunch behind his back read as the app jumping to another tab
     // (Richard, 2026-11-21: "everytime i go back to the app it inexplicably goes to another tab").

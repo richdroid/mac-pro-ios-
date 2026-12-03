@@ -177,6 +177,8 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
     // Carries the tapped notification's identifier, so the app can open where it points.
     static let openAlert = Notification.Name("macproOpenAlert")
     static var pending: String?
+    static let openLink = Notification.Name("macproOpenLink")
+    static var pendingLink: URL?
     private static let ledgerKey = "alertLedger", askedKey = "alertsAsked"
     private static let quietFor: TimeInterval = 12 * 3600
     private let center = UNUserNotificationCenter.current()
@@ -282,10 +284,11 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
         // The Mac's notifications carry the alert's id; one made here is named by it.
         let id = response.notification.request.content.userInfo["alert"] as? String ?? response.notification.request.identifier
         // Handoff from the Mac's Console: the page it names, opened as its link would be.
+        // 12-02: kept as pending and posted, as an alert is: a tap that launched the app opens it once the app is up (the
+        // system's open after a guessed 0.8 s could land before the window, or ask "Open in Mac Pro?").
         if let l = response.notification.request.content.userInfo["link"] as? String, let u = URL(string: l), u.scheme == "macproapp" {
-            #if canImport(UIKit)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { UIApplication.shared.open(u) }
-            #endif
+            Self.pendingLink = u
+            DispatchQueue.main.async { NotificationCenter.default.post(name: Self.openLink, object: u) }
             done(); return
         }
         AlertDismissals.restore(id: id)

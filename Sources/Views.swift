@@ -30,6 +30,7 @@ struct MacProApp: App {
                 .onAppear {
                     model.start(); openScreenIfAsked(); AlertWatch.shared.askOnce(); tour()
                     if let id = AlertWatch.pending { openAlert(id) }
+                    if let u = AlertWatch.pendingLink { AlertWatch.pendingLink = nil; _ = MacDeepLink.open(u, model) }
                     // The build's shots of a link from the Console landing (-openLink macproapp://…), without the system's
                     // "Open in Mac Pro?" question that simctl openurl leaves over every later shot.
                     if let l = UserDefaults.standard.string(forKey: "openLink"), let u = URL(string: l) {
@@ -41,6 +42,10 @@ struct MacProApp: App {
                     #endif
                 }
                 .onReceive(NotificationCenter.default.publisher(for: AlertWatch.openAlert)) { n in openAlert(n.object as? String ?? "") }
+                .onReceive(NotificationCenter.default.publisher(for: AlertWatch.openLink)) { n in
+                    guard let u = n.object as? URL else { return }
+                    AlertWatch.pendingLink = nil; _ = MacDeepLink.open(u, model)
+                }
                 .onReceive(NotificationCenter.default.publisher(for: ScreenRequest.notification)) { _ in openScreenIfAsked() }
                 // macproapp://tab/<n>, and the places the Console names (MacHandoff.swift).
                 .onOpenURL { _ = MacDeepLink.open($0, model) }
@@ -829,6 +834,8 @@ struct Screen<Content: View>: View {
             .listSectionSpacing(tab == 0 ? .custom(28) : .default)
             .scrollsUnder(side == .right ? 1 : 0)
             .keepsPlace("tab\(tab)", proxy)
+            // His own scroll ends a pending music link (above).
+            .onScrollPhaseChange { _, p in if p == .interacting, tab == 6, model.musicShown < model.musicAsked { model.musicShown = model.musicAsked } }
             // No pull to refresh: every figure follows the Mac by itself (each second on Status, every 10 seconds
             // otherwise, and at once on opening a tab), so pulling only ever showed what was already there (Richard,
             // 2026-11-07: the display key "should self update not requiring refresh which u can take the function out").
@@ -844,6 +851,35 @@ struct Screen<Content: View>: View {
                 try? await Task.sleep(nanoseconds: 400_000_000)
                 model.usageShown = model.usageAsked
                 withAnimation(Motion.quick) { proxy.scrollTo("usage", anchor: .top) }
+            }
+            // The music controls (a music notification tapped): to the Music section once it is there, once per ask.
+            .task(id: model.musicAsked) {
+                guard tab == 6, side != .left, model.musicAsked > model.musicShown else { return }
+                // Kept until the card is there (gate on f4a4099: a 13 s cold start used the ask up on a page without the
+                // card, and the Dashboard stayed at its top). Two minutes at most; a tab change cancels it.
+                // Dropped the moment he scrolls the page himself or leaves the tab (gate on 031c831: two minutes later it
+                // would have scrolled the page under his finger), and landed without animation: on a cold start the page
+                // and the card arrive together, and an animated scroll stalled and jumped there.
+                // Used up only by his own scroll, by leaving the Dashboard, or by landing; a task cancelled as the page
+                // rebuilds leaves it for the next run (gate on bd3da2f: folded, the other-device film never landed).
+                let ask = model.musicAsked
+                for _ in 0..<480 where !MacMusicStore.shared.available || (shown ?? model.status) == nil {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    if Task.isCancelled || model.musicShown >= ask { return }
+                    if model.tab != 6 { model.musicShown = ask; return }
+                }
+                guard !Task.isCancelled, model.musicShown < ask, MacMusicStore.shared.available else { return }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled, model.musicShown < ask else { return }
+                model.musicShown = ask
+                // Twice: the first jump lands on the list's estimated row heights (folded, the card stopped half way
+                // down, gate on bd3da2f); the second, once those rows are laid out, puts the card's top at the page top.
+                var still = Transaction(); still.disablesAnimations = true
+                withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
             }
             // The This Mac card's readings (MacConsole.swift, ConsoleSummary), from the Control tab's list itself: hung off a
             // card down the page, a List never drew it until scrolled to, so the card came in late and the shots scrolled
