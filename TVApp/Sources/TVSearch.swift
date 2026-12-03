@@ -128,8 +128,11 @@ struct SearchHit: Identifiable, Hashable {
         case .video: pref = 1
         case .music: pref = 0
         }
-        // The match, then the closeness inside it (0-10 under each point of match).
-        return (match >= 98 ? 1 : 0, match >= 72 ? 2 : match >= 60 ? 1 : 0, mine, match * 20 + closeness + 10, pref, -order)
+        // The match, then the closeness inside it (0-10 under each point of match); then an app named exactly; then where
+        // the catalogue put it (its own order is by popularity), and only then the kind: a film named exactly "Heat" (first
+        // among films) leads a little-known show of the same name (second among shows), as the show leads its films for
+        // "spongebob", where closeness already decided (gate on ab9deca).
+        return (match >= 98 ? 1 : 0, match >= 72 ? 2 : match >= 60 ? 1 : 0, mine, match * 20 + closeness + 10, kind == .app ? 1 : 0, -order * 10 + pref)
     }
     // Letters past the words, in steps of four, as a negative: nearer titles higher.
     var closeness: Int = 0

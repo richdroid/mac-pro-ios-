@@ -89,6 +89,10 @@ jobs:
             $D "$DEVICE" drag 0.2 0.002 0.2 0.8 0.5 || echo "cover sheet drag failed"
             sleep 3
             xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-lock.png
+            # The simulator's one-time "Allow Live Activities?" answered, so the card itself shows (gate on ab9deca).
+            $D "$DEVICE" touch 0.6 0.844 0.08 || echo "allow tap failed"
+            sleep 4
+            xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-lock2.png
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
             xcrun simctl terminate "$DEVICE" com.apple.mobilesafari || true
             date

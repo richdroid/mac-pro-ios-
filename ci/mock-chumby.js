@@ -382,6 +382,11 @@ function tvRoute(q, s) {
       const shows = [{ title: 'SpongeBob SquarePants', subtitle: '1999 · ★ 8.2', art: art('tt0206512'), id: 'tt0206512', kind: 'series' }];
       return s.end(JSON.stringify({ rows: [{ title: 'Results', items: series ? shows : films }] }));
     }
+    // A little-known show named exactly as a film (the real catalogue has "Heat" the series, second among shows): the
+    // film must still lead.
+    if (term === 'heat' && series) return s.end(JSON.stringify({ rows: [{ title: 'Results', items: [
+      { title: 'Heat Wave', subtitle: '2022 · ★ 6.1', art: '', id: 'tt9900001', kind: 'series' },
+      { title: 'Heat', subtitle: '2010 · ★ 5.2', art: '', id: 'tt9900002', kind: 'series' }] }] }));
     const hits = JSON.parse(tvStremio).rows.flatMap(r => r.items).filter(i => (i.kind === 'series') === series && i.kind !== 'youtube' && i.title.toLowerCase().includes(term) && !seen.has(i.title) && seen.add(i.title));
     return s.end(JSON.stringify({ rows: hits.length ? [{ title: 'Results', items: hits }] : [] }));
   }
