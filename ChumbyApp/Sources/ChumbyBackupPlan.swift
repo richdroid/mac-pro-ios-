@@ -237,18 +237,34 @@ enum RingSchedule {
     static let window: TimeInterval = 24 * 3600, limit = 12
     // Too close to plan: it would arrive after the ring had begun.
     static let lead: TimeInterval = 2
+    // Never before the Chumby (12-03, Richard: "the alarm notif came like a few seconds before the start then cancelled
+    // itself"). The Chumby starts a ring 0 to 3 s after its minute: its own note of each ring (a=hist "rings", whole
+    // seconds) read +1, 0, +2, +2, +1, +2, +1, 0 s over the last eight, and the Mac first sees it 1.4 to 2.7 s in. So the
+    // phone's notice and card come up this long after the minute, by the Chumby's clock (`skew`), a second or two late
+    // rather than early; the Mac's notice for the ring follows and takes their place silently.
+    static let late: TimeInterval = 3
+    // Seconds after the ring's minute the phone's own notice and card come up, with the Chumby's clock `skew` seconds
+    // ahead of the phone's (ChumbyClock.skew), in whole seconds as a notification's time has, rounded later. The skew is
+    // never read as more than it is (ChumbyClock), so a Chumby running ahead is never met early either.
+    static func lateBy(skew: TimeInterval) -> TimeInterval { (late - skew).rounded(.up) }
     static func minute(_ at: Date) -> Int { Int((at.timeIntervalSince1970 / 60).rounded(.down)) }
     static func id(_ at: Date) -> String { prefix + String(minute(at)) }
     static func isOurs(_ id: String) -> Bool { id.hasPrefix(prefix) && Int(id.dropFirst(prefix.count)) != nil }
 
-    struct Slot: Equatable { var id: String; var at: Date; var name: String; var sound: String; var card: Bool }
+    // `at` is the ring's minute (its id, its words, what the Mac matches); `fire` is the phone's second for it.
+    struct Slot: Equatable {
+        var id: String; var at: Date; var name: String; var sound: String; var card: Bool
+        var lateBy: TimeInterval = 0
+        var fire: Date { at.addingTimeInterval(lateBy) }
+    }
     // The rings within the window, one per minute (two alarms in one minute are one ring on the Chumby), soonest first.
     // `cards`: whether the soonest may have a card scheduled (Live Activities on, the app in front, or one already there).
-    static func plan(_ rings: [BackupPlan.Ring], now: Date, cards: Bool, window: TimeInterval = RingSchedule.window, limit: Int = RingSchedule.limit) -> [Slot] {
+    static func plan(_ rings: [BackupPlan.Ring], now: Date, cards: Bool, skew: TimeInterval = 0, window: TimeInterval = RingSchedule.window, limit: Int = RingSchedule.limit) -> [Slot] {
         var out: [Slot] = [], seen = Set<Int>()
+        let by = lateBy(skew: skew)
         for r in rings.sorted(by: { $0.at < $1.at }) where r.at > now.addingTimeInterval(lead) && r.at <= now.addingTimeInterval(window) {
             guard seen.insert(minute(r.at)).inserted else { continue }
-            out.append(Slot(id: id(r.at), at: r.at, name: r.name, sound: r.sound, card: cards && out.isEmpty))
+            out.append(Slot(id: id(r.at), at: r.at, name: r.name, sound: r.sound, card: cards && out.isEmpty, lateBy: by))
             if out.count == limit { break }
         }
         return out
@@ -267,6 +283,8 @@ enum RingSchedule {
     // What the Mac is told: every second planned, and the card's id for the one that has a card.
     static func note(_ plan: [Slot], cardID: String?) -> [String: Any] {
         var d: [String: Any] = ["kind": "ring-plan", "rings": plan.map { Int($0.at.timeIntervalSince1970) }]
+        // How many seconds after each minute the phone's own notice and card come up: the Mac's notice waits for them.
+        if let by = plan.first?.lateBy, by > 0 { d["late"] = Int(by) }
         if let c = plan.first(where: \.card), let cardID { d["cards"] = [["at": Int(c.at.timeIntervalSince1970), "id": cardID]] }
         return d
     }

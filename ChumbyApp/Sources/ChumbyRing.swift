@@ -46,19 +46,41 @@ enum RingLink {
     @MainActor static func listen(_ a: Activity<ChumbyRingAttributes>) {
         guard a.activityState == .active || a.activityState == .stale || a.activityState == .pending, heard.insert(a.id).inserted else { return }
         let planned = isPlanned(a)
+        arrived.append(a.id)
         Task {
-            // One ring, one card: a newer card takes the place of any before it. A card scheduled for a ring to come is
-            // neither ended by one nor ends one.
-            if a.activityState != .pending {
-                for old in Activity<ChumbyRingAttributes>.activities where old.id != a.id && heard.contains(old.id) && old.activityState != .pending { await old.end(nil, dismissalPolicy: .immediate) }
+            // One ring, one card (tidy). A card the Mac started beside the phone's own planned one waits a moment first, for
+            // the planned card's token to reach the Mac, so the one he saw come up at the second is the one that stays.
+            // (The planned card itself is tidied once its token has gone, below.)
+            if a.activityState != .pending, !planned {
+                if live.contains(where: { isPlanned($0) && !reported.contains($0.id) }) { try? await Task.sleep(nanoseconds: 3_000_000_000) }
+                await tidy()
             }
             // A scheduled card's token goes as its own kind with its ring's second, so the Mac keeps it for that ring
-            // rather than ending it as a card left over (and a Mac too old to know the kind leaves it alone).
+            // rather than ending it as a card left over (and a Mac too old to know the kind leaves it alone). iOS hands a
+            // scheduled card its token only once it has come up (12-03: none reached the Mac while it waited).
             for await t in a.pushTokenUpdates {
-                if planned { await ChumbyNotify.shared.tellMac(["kind": "ring-card-planned", "id": a.id, "token": hex(t), "at": Int(a.content.state.at)]) }
-                else { await ChumbyNotify.shared.tellMac(["kind": "ring-activity", "id": a.id, "token": hex(t)]) }
+                if planned {
+                    if await ChumbyNotify.shared.tellMac(["kind": "ring-card-planned", "id": a.id, "token": hex(t), "at": Int(a.content.state.at)]) { reported.insert(a.id) }
+                    if a.activityState != .pending { await tidy() }
+                } else { await ChumbyNotify.shared.tellMac(["kind": "ring-activity", "id": a.id, "token": hex(t)]) }
             }
         }
+    }
+    // The cards showing (a scheduled one still waiting isn't).
+    @MainActor static var live: [Activity<ChumbyRingAttributes>] { Activity<ChumbyRingAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale } }
+    // The order cards reached this app, and the planned cards whose token the Mac has.
+    @MainActor private static var arrived: [String] = []
+    @MainActor private static var reported = Set<String>()
+    // One ring, one card, decided once for all of them: the phone's planned card for this ring when the Mac can reach it
+    // (its token went), else the newest card. Before 12-03 each new card ended every other, so a phone woken with two
+    // (its planned card and the Mac's) ended both, and a card came and went as the alarm began.
+    @MainActor static func tidy() async {
+        let cards = live.filter { heard.contains($0.id) }
+        guard cards.count > 1 else { return }
+        let order = { (x: Activity<ChumbyRingAttributes>) in arrived.lastIndex(of: x.id) ?? -1 }
+        guard let newest = cards.max(by: { order($0) < order($1) }) else { return }
+        let keep = cards.filter { isPlanned($0) && reported.contains($0.id) && abs($0.content.state.at - newest.content.state.at) < 120 }.max(by: { order($0) < order($1) }) ?? newest
+        for x in cards where x.id != keep.id { await x.end(nil, dismissalPolicy: .immediate) }
     }
     // One to one (Richard, 11-30): the next ring's card, scheduled by the phone to come up at the Chumby's own second
     // with its alert and its locked Stop and Snooze, instead of 1 to 4 s later from the Mac. Only one is ever waiting (iOS
@@ -66,7 +88,16 @@ enum RingLink {
     // ended otherwise (skipped, moved, deleted). A new one can only be asked for with the app in front.
     static let planPrefix = "plan-"
     static func isPlanned(_ a: Activity<ChumbyRingAttributes>) -> Bool { a.attributes.id.hasPrefix(planPrefix) }
-    static func planID(_ s: RingSchedule.Slot) -> String { planPrefix + String(Int(s.at.timeIntervalSince1970)) }
+    // "plan-<the ring's minute>-<the second it comes up>": a card can't be moved once asked for, so its second is in its name.
+    static func planID(_ s: RingSchedule.Slot) -> String { planPrefix + String(Int(s.at.timeIntervalSince1970)) + "-" + String(Int(s.fire.timeIntervalSince1970)) }
+    // The waiting card is still right for `s`: the same ring, coming up within two seconds of its second (the Chumby's clock
+    // read a little differently since is no reason to end a card the app may not be able to ask for again).
+    static func fits(_ a: Activity<ChumbyRingAttributes>, _ s: RingSchedule.Slot) -> Bool {
+        let p = a.attributes.id.dropFirst(planPrefix.count).split(separator: "-").compactMap { Double($0) }
+        guard let ring = p.first, Int(ring) == Int(s.at.timeIntervalSince1970) else { return false }
+        // a card planned before 12-03 came up on the minute itself
+        return abs((p.count > 1 ? p[1] : ring) - s.fire.timeIntervalSince1970) <= 2
+    }
     @MainActor static var waiting: [Activity<ChumbyRingAttributes>] { Activity<ChumbyRingAttributes>.activities.filter { $0.activityState == .pending } }
     // The second of the card waiting now, if any.
     @MainActor static var waitingAt: Date? { waiting.first.map { Date(timeIntervalSince1970: $0.content.state.at) } }
@@ -79,17 +110,17 @@ enum RingLink {
     @MainActor static func schedule(_ slot: RingSchedule.Slot?, front: Bool) async -> String? {
         var kept: Activity<ChumbyRingAttributes>?
         for a in waiting {
-            if let slot, kept == nil, a.attributes.id == planID(slot), a.content.state.name == BackupPlan.shown(slot.name), a.content.state.sound == slot.sound { kept = a }
+            if let slot, kept == nil, fits(a, slot), a.content.state.name == BackupPlan.shown(slot.name), a.content.state.sound == slot.sound { kept = a }
             else { await a.end(nil, dismissalPolicy: .immediate) }
         }
         if let kept { return kept.id }
-        guard let slot, front, slot.at > Date().addingTimeInterval(RingSchedule.lead), ActivityAuthorizationInfo().areActivitiesEnabled else { return nil }
+        guard let slot, front, slot.fire > Date().addingTimeInterval(RingSchedule.lead), ActivityAuthorizationInfo().areActivitiesEnabled else { return nil }
         let state = ChumbyRingAttributes.ContentState(name: BackupPlan.shown(slot.name), sound: slot.sound, at: slot.at.timeIntervalSince1970, snoozed: false)
         let w = RingSchedule.words(slot)
         let alert = AlertConfiguration(title: LocalizedStringResource(stringLiteral: w.title), body: LocalizedStringResource(stringLiteral: w.body), sound: .default)
         do {
             let a = try Activity.request(attributes: ChumbyRingAttributes(id: planID(slot)), content: ActivityContent(state: state, staleDate: slot.at.addingTimeInterval(31 * 60)),
-                                         pushType: .token, style: .standard, alertConfiguration: alert, start: slot.at)
+                                         pushType: .token, style: .standard, alertConfiguration: alert, start: slot.fire)
             listen(a)
             return a.id
         } catch {
@@ -196,6 +227,12 @@ struct RingScreen: View {
         guard let s = shown else { return "Reaching the Chumby…" }
         if s.snoozed { return s.until.map { "Snoozed until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Snoozed" }
         return "Ringing"
+    }
+    // Through a snooze with time left, when it rings again: the status line counts it down to the second (12-03, Richard:
+    // only the minute showed until the snooze lapsed), with the clock time it ends after it.
+    var again: Date? {
+        guard !nothing, !stopping, model.ringWorking == nil, !away, let s = shown, s.snoozed, let u = s.until, u > Date() else { return nil }
+        return u
     }
     var title: String {
         guard let s = shown else { return "" }
@@ -334,7 +371,7 @@ struct RingScreen: View {
                 } else {
                     // The word cross-fades in place: the new one is on its way up as the old one goes, so the line is
                     // never blank (gate, 11-20: it stood empty for two frames as a Snooze was confirmed).
-                    Text(status).id(status)
+                    statusLine.id(status)
                         .font(.custom("Trebuchet MS", size: 20).weight(.bold))
                         .foregroundStyle(quiet || stopping || shown == nil ? ChumbyPalette.sub(dark) : ChumbyPalette.warn(dark))
                         .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)), removal: .opacity.animation(.easeOut(duration: 0.14))))
@@ -375,29 +412,50 @@ struct RingScreen: View {
         .geometryGroup()
     }
 
+    // "Snoozed · rings again in 4:32" ticking, then "until 3:34 PM" when it fits; else the status in words. The time left is
+    // in the line's own text, on its baseline, in the ink colour so it reads first.
+    @ViewBuilder var statusLine: some View {
+        if let u = again {
+            let left = Text(timerInterval: Date()...max(u, Date()), countsDown: true, showsHours: false).foregroundStyle(ChumbyPalette.ink(dark))
+            let until = u.formatted(date: .omitted, time: .shortened)
+            ViewThatFits(in: .horizontal) {
+                (Text("Snoozed · rings again in ") + left + Text(" · \(until)")).monospacedDigit().lineLimit(1).fixedSize()
+                (Text("Snoozed · rings again in ") + left).monospacedDigit().lineLimit(1).fixedSize()
+                (Text("Rings again in ") + left).monospacedDigit().lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            Text(status)
+        }
+    }
+
     @ViewBuilder var keys: some View {
         let snoozed = shown?.snoozed == true
         VStack(spacing: 14) {
             if !snoozed && !nothing && !away {
                 Button { snooze() } label: {
-                    // The symbol and the word are one piece: when the snooze's length arrives beside them they move over
+                    // The mark and the word are one piece: when the snooze's length arrives beside them they move over
                     // together (as a Label, the word jumped and the symbol slid across it; film, 11-20).
                     HStack(spacing: 8) {
-                        HStack(spacing: 8) { Image(systemName: "water.waves"); Text("Snooze") }.geometryGroup()
+                        // Snooze is the octopus's nap: him asleep with his "z" rising, as on Home's Skip slab, on the
+                        // same gel as Stop in the octopus's blue (12-03, Richard: "not whimsical or anything").
+                        HStack(spacing: 6) { SleepyOctopus(asleep: true, tint: .white).scaleEffect(0.62).frame(width: 38, height: 34); Text("Snooze") }.geometryGroup()
                         // Its room is kept while the first reading is on its way, as the card's lines are.
                         if let m = snoozeLength ?? (model.sys.ringing == nil ? "9 min" : nil) {
-                            Text(m).fontWeight(.regular).foregroundStyle(ChumbyPalette.sub(dark)).opacity(snoozeLength == nil ? 0 : 1).transition(.opacity)
+                            Text(m).fontWeight(.regular).foregroundStyle(.white.opacity(0.8)).opacity(snoozeLength == nil ? 0 : 1).transition(.opacity)
                         }
                     }
                     .geometryGroup()
                     .animation(ChumbyModel.ringSpring, value: snoozeLength)
                     .accessibilityElement(children: .combine)
                     .font(.custom("Trebuchet MS", size: 22).weight(.bold))
+                    .foregroundStyle(.white)
+                    .shadow(color: ChumbyPalette.hex(ChumbyGel.snooze.rim).opacity(0.5), radius: 1, y: 1)
                     .frame(maxWidth: .infinity, minHeight: 68)
+                    .background { ChumbyGel(colors: ChumbyGel.snooze.colors, rim: ChumbyGel.snooze.rim) }
                     .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                    .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(GelPress(enabled: !(snoozing || stopping)))
                 .disabled(snoozing || stopping)
                 .opacity(model.ringWorking == "Snoozing…" ? 0.45 : 1)
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
@@ -449,7 +507,7 @@ struct SlideToStop: View {
             // the key across all the same: the bar never says "Slide to stop" under a card that says "Stopping…".
             let k = landed || busy ? 1 : max(min(max(pull / run, 0), 1), from)
             ZStack(alignment: .leading) {
-                ChumbyGel(colors: [0xff8f5e, 0xfc5825, 0xdc4410], rim: 0x9c2c08)
+                ChumbyGel(colors: ChumbyGel.stop.colors, rim: ChumbyGel.stop.rim)
                 Text("Slide to stop").font(.custom("Trebuchet MS", size: 20).weight(.bold)).foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.18), radius: 1, y: 1)
                     .lineLimit(1).minimumScaleFactor(0.75)
@@ -508,5 +566,26 @@ final class OctoRattle {
         amp += ((on ? 1 : 0) - amp) * (1 - exp(-dt / 0.25))
         if !on, amp < 0.001 { amp = 0 }
         return (phase, amp)
+    }
+}
+
+// For the build's films (12-03): real cards in the simulator's own Dynamic Island, which the gallery can only draw. With
+// "-pose ringislandfilm" a ringing card comes up 8 s after launch and a snoozed one 22 s after, each scheduled with its
+// alert as the planned card is, so the island opens by itself (expanded) and then settles (compact, and with two cards
+// one of them minimal), while the CI has the app in the background. Nothing reaches a Mac or a Chumby: a pose is staged.
+@MainActor enum RingIslandPose {
+    static func run() {
+        #if os(iOS)
+        guard ChumbyModel.pose == "ringislandfilm", ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let now = Date()
+        let name = "CR Shift: Screener", sound = "Here’s Where The Story Ends Radio"
+        let ringing = ChumbyRingAttributes.ContentState(name: name, sound: sound, at: now.timeIntervalSince1970 + 8, snoozed: false)
+        let snoozed = ChumbyRingAttributes.ContentState(name: name, sound: sound, at: now.timeIntervalSince1970 - 60, snoozed: true, until: now.timeIntervalSince1970 + 22 + 531)
+        for (i, (s, wait)) in [(ringing, 8.0), (snoozed, 22.0)].enumerated() {
+            let alert = AlertConfiguration(title: s.snoozed ? "Snoozed" : "Alarm ringing", body: LocalizedStringResource(stringLiteral: name), sound: .default)
+            _ = try? Activity.request(attributes: ChumbyRingAttributes(id: "pose-\(i)"), content: ActivityContent(state: s, staleDate: nil),
+                                      pushType: nil, style: .standard, alertConfiguration: alert, start: now.addingTimeInterval(wait))
+        }
+        #endif
     }
 }

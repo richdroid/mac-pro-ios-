@@ -69,7 +69,22 @@ enum ChumbyClock {
         let here = TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: now))
         lock.lock(); offset = off == here || abs(off) > 14 * 3600 ? nil : off; lock.unlock()
     }
-    static func reset() { lock.lock(); offset = nil; lock.unlock() }
+    static func reset() { lock.lock(); offset = nil; samples = []; lock.unlock() }
+    // How far the Chumby's clock runs ahead of the phone's, in seconds (12-03), so the phone's own "Alarm ringing" comes
+    // by the Chumby's clock (RingSchedule.lateBy). Each state gives one reading: its "now" (whole seconds, taken as the
+    // Chumby answered) less the phone's clock as it arrives. A reading can only come out low (the seconds cut off, the
+    // trip, the Mac's copy of an older answer), so the highest of the last half hour is the best; one more than two
+    // minutes out is an old copy or a made-up clock, and says nothing. Unknown is 0.
+    private static var samples: [(at: Double, skew: Double)] = []
+    static func note(chumbyNow now: Double?, here: Double = Date().timeIntervalSince1970) {
+        guard let now, abs(now - here) < 120 else { return }
+        lock.lock(); samples = Array((samples.filter { here - $0.at < 1800 } + [(here, now - here)]).suffix(48)); lock.unlock()
+    }
+    static var skew: TimeInterval {
+        lock.lock(); let best = samples.map(\.skew).max(); lock.unlock()
+        guard let best, abs(best) <= 30 else { return 0 }
+        return best
+    }
     // The calendar alarms ring by.
     static var calendar: Calendar {
         lock.lock(); let off = offset; lock.unlock()
@@ -231,6 +246,7 @@ struct ChumbyState: Decodable {
         let c = try d.container(keyedBy: Key.self)
         now = (try? c.decodeIfPresent(Double.self, forKey: .now)) ?? nil
         ChumbyClock.note(local: (try? c.decodeIfPresent(String.self, forKey: .local)) ?? nil, now: now)
+        ChumbyClock.note(chumbyNow: now)
         // Unknown stays unknown (-1) and is never sent, so a save can't set his alarm volume to a default 100.
         volume = (try? c.decodeIfPresent(Int.self, forKey: .volume)) ?? -1
         fade = try c.decodeIfPresent(Int.self, forKey: .fade) ?? -1

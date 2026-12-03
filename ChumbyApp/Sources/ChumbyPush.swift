@@ -260,13 +260,14 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         // Dropped by the Mac, unless the reading these rings came from is newer than its word.
         let gone = dropped, read = readAt
         let live = rings.filter { r in gone[String(RingSchedule.minute(r.at))].map { read > $0 } ?? true }
-        var plan = on ? RingSchedule.plan(live, now: now, cards: true) : []
+        // By the Chumby's clock: its rings come up on the phone a second or two after the Chumby starts them, never before.
+        var plan = on ? RingSchedule.plan(live, now: now, cards: true, skew: ChumbyClock.skew) : []
         // A card is only asked for with the app in front; away from it, the one already waiting is kept if it's still the
         // next ring's, and the notice stands alone otherwise.
         if let first = plan.first, first.card, !front, waitingAt != first.at { plan[0].card = false }
         let cardID = await RingLink.schedule(plan.first(where: \.card), front: front)
         if cardID == nil, plan.first?.card == true { plan[0].card = false }
-        let sig = plan.map { "\($0.id)|\($0.name)|\($0.sound)|\($0.card)" }.joined(separator: ",")
+        let sig = plan.map { "\($0.id)|\($0.name)|\($0.sound)|\($0.card)|\(Int($0.lateBy))" }.joined(separator: ",")
         if sig != placed {
             let pending = await c.pendingNotificationRequests().map(\.identifier)
             c.removePendingNotificationRequests(withIdentifiers: RingSchedule.stale(pending: pending, plan: plan))
@@ -299,7 +300,8 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
             content.sound = .default
             content.categoryIdentifier = ChumbyNotify.ringCategory
         }
-        let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: slot.at)
+        // At the phone's second for the ring (a little after the Chumby's minute), not on the minute itself.
+        let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: slot.fire)
         return UNNotificationRequest(identifier: slot.id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false))
     }
 }

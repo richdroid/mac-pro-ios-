@@ -771,6 +771,23 @@ do {
     let n = RingSchedule.note(plan, cardID: "A1")
     expect((n["rings"] as? [Int]) == plan.map { Int($0.at.timeIntervalSince1970) } && ((n["cards"] as? [[String: Any]])?.first?["id"] as? String) == "A1", "the Mac is told every second and the card")
     expect(RingSchedule.note(plan, cardID: nil)["cards"] == nil, "no card id, no card")
+    // Never before the Chumby (12-03): the phone's own second is a few seconds after the minute, by the Chumby's clock.
+    expect(plan.allSatisfy { $0.lateBy == RingSchedule.late && $0.fire == $0.at.addingTimeInterval(RingSchedule.late) }, "3 s after the minute with the clocks agreeing")
+    expect(RingSchedule.lateBy(skew: -0.3) == 4 && RingSchedule.lateBy(skew: 0) == 3 && RingSchedule.lateBy(skew: 0.4) == 3 && RingSchedule.lateBy(skew: -2) == 5, "by the Chumby's clock, in whole seconds, rounded later")
+    let skewed = RingSchedule.plan(BackupPlan.rings(in: s, now: now), now: now, cards: true, skew: -1.4)
+    expect(skewed.map(\.at) == plan.map(\.at) && skewed.allSatisfy { $0.lateBy == 5 } && skewed.map(\.id) == plan.map(\.id), "a Chumby behind: later, under the same ids and minutes")
+    expect((n["late"] as? Int) == 3, "the Mac is told how many seconds after the minute")
+    ChumbyClock.reset()
+    let here = Date().timeIntervalSince1970
+    expect(ChumbyClock.skew == 0, "no reading: the clocks taken as one")
+    ChumbyClock.note(chumbyNow: (here - 40).rounded(.down), here: here)
+    ChumbyClock.note(chumbyNow: here - 0.25, here: here)
+    ChumbyClock.note(chumbyNow: here - 400, here: here)
+    ChumbyClock.note(chumbyNow: nil, here: here)
+    expect(abs(ChumbyClock.skew + 0.25) < 0.001, "the best reading of the half hour counts, an old copy and a made-up clock don't: \(ChumbyClock.skew)")
+    ChumbyClock.note(chumbyNow: here + 2000 + 1, here: here + 2000)
+    expect(abs(ChumbyClock.skew - 1) < 0.001, "and readings older than half an hour are let go")
+    ChumbyClock.reset()
     expect(RingSchedule.isOurs("chumby-ring-29400000") && !RingSchedule.isOurs("chumby-ring") && !RingSchedule.isOurs("chumby-ring-state"), "ids told apart")
     expect(RingSchedule.plan(BackupPlan.rings(in: state((0..<20).map { alarm("A\($0)", "daily", String(600 + $0)) }), now: now), now: now, cards: true).count == RingSchedule.limit, "never more than the limit")
 }
