@@ -2107,7 +2107,22 @@ struct AlarmEditor: View {
             } else if let change { run(change) }
         }
     }
+    // Only how it sounds changed (its sound, length or snooze): nothing else is switched off and nothing the Chumby could
+    // refuse for timing, so it goes the way Sounds sends a pick: shown at once, saved behind, its row's own note saying so if
+    // the Chumby doesn't take it (12-03, "changing the station of an alarm is glitchy, stuff like jumps": the editor sat on
+    // "Reaching the Chumby…" for the round trip, then the list redrew as it slid away).
+    static func soundOnly(_ a: Alarm, _ b: Alarm) -> Bool {
+        var x = b
+        x.type = a.type; x.arg = a.arg; x.param = a.param; x.param_description = a.param_description
+        x.duration = a.duration; x.snooze = a.snooze; x.auto_dismiss = a.auto_dismiss
+        return x.same(a) && !b.same(a)
+    }
     func run(_ c: AlarmChange) {
+        if case .replace(let a, let b) = c, !nap, !ringingNow, switchedOffAlarms.isEmpty, Self.soundOnly(a, b) {
+            SwipeLog.note("editor: sound saved behind")
+            withAnimation(.snappy) { model.change(c) }
+            finish(); return
+        }
         saving = true; problem = nil
         // What the note above Save said this turns off: shown before Save, so saving is the user's own say-so for those.
         var shownOff = Set(switchedOffAlarms.map(\.key))

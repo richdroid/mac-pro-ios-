@@ -697,18 +697,18 @@ struct RootView: View {
         return moved
     }
     // The film's setup: each list a good way down.
-    static func scrollDown(_ tab: Int) {
+    static func scrollDown(_ tab: Int, to: CGFloat = 600) {
         guard let page = tabPage(tab) else { return }
         lists(in: page) { s in
             let bottom = s.contentSize.height + s.adjustedContentInset.bottom - s.bounds.height
-            s.setContentOffset(CGPoint(x: s.contentOffset.x, y: max(-s.adjustedContentInset.top, min(bottom, 600))), animated: true)
+            s.setContentOffset(CGPoint(x: s.contentOffset.x, y: max(-s.adjustedContentInset.top, min(bottom, to))), animated: true)
         }
     }
 }
 #else
 @MainActor enum TabTop {
     struct Marker: View { let tab: Int; var body: some View { Color.clear } }
-    static func scroll(_ tab: Int) -> Bool { false }; static func scrollDown(_ tab: Int) {}
+    static func scroll(_ tab: Int) -> Bool { false }; static func scrollDown(_ tab: Int, to: CGFloat = 600) {}
 }
 #endif
 // "Can’t reach the Mac · last seen 7:12" (or "Not answering") as a row under a page's title, never floating over the list; a tap says what to do.
@@ -2586,6 +2586,7 @@ struct VolumeSlider<Lead: View>: View {
 }
 
 struct SoundsTab: View {
+    @MainActor static var posed = false
     @EnvironmentObject var model: ChumbyModel
     @ObservedObject private var wake = CalendarWake.shared
     @Environment(\.colorScheme) private var scheme
@@ -2710,8 +2711,13 @@ struct SoundsTab: View {
         guard t != a.soundTag(streams: model.state.streams) else { return }
         var b = a; b.setSound(t, streams: model.state.streams, stations: model.pandoraStations)
         picked[a.key] = b.soundText
+        // The pick is drawn at once; the save starts only once the page has gone back (12-03, "changing the station of an
+        // alarm is glitchy, stuff like jumps": at a fixed 0.45 s it landed mid-pop and the whole tab redrew under the
+        // slide). The Chumby's answer then changes nothing seen: the value already says it.
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 450_000_000)
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            for _ in 0..<40 where NavTransit.shared.inFlight { try? await Task.sleep(nanoseconds: 50_000_000) }
+            try? await Task.sleep(nanoseconds: 120_000_000)
             withAnimation(.snappy) {
                 if mark != nil { model.change(.replace(a, b)); release(a.key) { alarm(for: a.key)?.soundText == b.soundText } }
                 else { commitCalendar(b, key: a.key) }
@@ -2914,8 +2920,13 @@ struct SoundsTab: View {
         // For the build's film (Richard, 12-03: "changing the station of an alarm is glitchy, stuff like jumps"): the first
         // alarm's list opened, another station picked, back; then a tone (a shorter one), back.
         .task {
-            guard ChumbyModel.pose == "soundpick" else { return }
+            guard ChumbyModel.pose == "soundpick", !SoundsTab.posed else { return }
+            SoundsTab.posed = true
+            // Unstructured: the push of the list takes this page off screen, which would cancel the tab's own task.
+            Task { @MainActor in
             for _ in 0..<60 where mine.isEmpty || model.pandoraStations.count < 2 { try? await Task.sleep(nanoseconds: 100_000_000) }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            TabTop.scrollDown(3, to: 900)
             for step in 0..<2 {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 guard let a = mine.first else { return }
@@ -2928,6 +2939,7 @@ struct SoundsTab: View {
                                   : "beep:" + (model.state.tones.first ?? "Beep")
                 SwipeLog.note("pose: pick \(t)")
                 Haptic.fire(.tick); chooseSound(now, t, mark: now.key); choosing = nil
+            }
             }
         }
         // A value's list is pushed (the system's Back and edge swipe) in every posture.
