@@ -67,7 +67,7 @@ jobs:
             date; echo "posture $x"
             # The card scrolled to by the link a tapped music notification carries (cold launch each time).
             PORT=9061 film music-airplay$x $d 7 "" -tab 6 -pose consoleboard -openLink macproapp://music
-            PORT=9068 film music-otherdevice$x $d 3 "" -tab 6 -pose consoleboard -openLink macproapp://music
+            PORT=9068 film music-otherdevice$x $d 8 "" -tab 6 -pose consoleboard -openLink macproapp://music
             PORT=9062 film music-connecting$x $d 3 "" -tab 6 -pose consoleboard -openLink macproapp://music
             PORT=9067 film music-ended$x $d 3 "" -tab 6 -pose consoleboard -openLink macproapp://music
             film music-idle$x $d 3 "" -tab 6 -pose consoleboard -openLink macproapp://music

@@ -860,17 +860,25 @@ struct Screen<Content: View>: View {
                 // Dropped the moment he scrolls the page himself or leaves the tab (gate on 031c831: two minutes later it
                 // would have scrolled the page under his finger), and landed without animation: on a cold start the page
                 // and the card arrive together, and an animated scroll stalled and jumped there.
+                // Used up only by his own scroll, by leaving the Dashboard, or by landing; a task cancelled as the page
+                // rebuilds leaves it for the next run (gate on bd3da2f: folded, the other-device film never landed).
                 let ask = model.musicAsked
-                defer { if model.musicShown < ask { model.musicShown = ask } }
                 for _ in 0..<480 where !MacMusicStore.shared.available || (shown ?? model.status) == nil {
                     try? await Task.sleep(nanoseconds: 250_000_000)
                     if Task.isCancelled || model.musicShown >= ask { return }
+                    if model.tab != 6 { model.musicShown = ask; return }
                 }
                 guard !Task.isCancelled, model.musicShown < ask, MacMusicStore.shared.available else { return }
                 try? await Task.sleep(nanoseconds: 300_000_000)
                 guard !Task.isCancelled, model.musicShown < ask else { return }
                 model.musicShown = ask
+                // Twice: the first jump lands on the list's estimated row heights (folded, the card stopped half way
+                // down, gate on bd3da2f); the second, once those rows are laid out, puts the card's top at the page top.
                 var still = Transaction(); still.disablesAnimations = true
+                withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
+                try? await Task.sleep(nanoseconds: 250_000_000)
                 withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
             }
             // The This Mac card's readings (MacConsole.swift, ConsoleSummary), from the Control tab's list itself: hung off a
