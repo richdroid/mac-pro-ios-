@@ -853,7 +853,10 @@ struct Screen<Content: View>: View {
             // The music controls (a music notification tapped): to the Music section once it is there, once per ask.
             .task(id: model.musicAsked) {
                 guard tab == 6, side != .left, model.musicAsked > model.musicShown else { return }
-                for _ in 0..<40 where !MacMusicStore.shared.available || (shown ?? model.status) == nil { try? await Task.sleep(nanoseconds: 250_000_000) }
+                // Kept until the card is there (gate on f4a4099: a 13 s cold start used the ask up on a page without the
+                // card, and the Dashboard stayed at its top). Two minutes at most; a tab change cancels it.
+                for _ in 0..<480 where !MacMusicStore.shared.available || (shown ?? model.status) == nil { try? await Task.sleep(nanoseconds: 250_000_000) }
+                guard !Task.isCancelled, MacMusicStore.shared.available else { return }
                 try? await Task.sleep(nanoseconds: 300_000_000)
                 model.musicShown = model.musicAsked
                 withAnimation(Motion.quick) { proxy.scrollTo("mac-music", anchor: .top) }

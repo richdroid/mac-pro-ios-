@@ -251,6 +251,12 @@ final class MacMusicStore: ObservableObject {
             try? await Task.sleep(for: .seconds(1.2)); await read(model); return
         }
         await act(model, cmd, "/api/mac/music/control", ["cmd": cmd])
+        // The sender's remote didn't take it, and this iPhone is the one AirPlaying: its own Music does it instead.
+        if s?.airplay == true, s?.remote == true, say != nil, sayFor == cmd, PhoneRoute.toMac, await PhoneMusic.authorize(), phoneHasSong {
+            switch cmd { case "next": PhoneMusic.next(); case "previous": PhoneMusic.previous(); default: PhoneMusic.playPause() }
+            say = nil; answered += 1
+            try? await Task.sleep(for: .seconds(1.2)); await read(model)
+        }
     }
 
     // MARK: Continue on iPhone
@@ -295,6 +301,7 @@ struct SystemVolume: UIViewRepresentable {
     func makeUIView(context: Context) -> MPVolumeView {
         let v = MPVolumeView(frame: .zero)
         v.tintColor = UIColor(macBlue)
+        v.showsRouteButton = false   // the route is chosen in the header's picker; a second AirPlay glyph beside the slider
         return v
     }
     func updateUIView(_ v: MPVolumeView, context: Context) {}
@@ -437,6 +444,10 @@ struct MacMusicSection: View {
         Button { if !session && !ended { store.pickRoute += 1 } } label: {
             HStack(alignment: .center, spacing: 12) {
                 ZStack {
+                    // The system's route picker, under the tile's fill: its glyph drew faintly mid-row when it hung off the
+                    // row's background (gate on f4a4099).
+                    AirPlayPicker(open: store.pickRoute).frame(width: 1, height: 1).allowsHitTesting(false)
+                    Color.black
                     RoundedRectangle(cornerRadius: 12, style: .continuous).fill(macBlue.opacity(0.16))
                     if let c = store.cover, session { c.resizable().aspectRatio(contentMode: .fill) }
                     else {
@@ -462,7 +473,6 @@ struct MacMusicSection: View {
             .padding(.vertical, 4)
         }
         .buttonStyle(.plain)
-        .background { AirPlayPicker(open: store.pickRoute).frame(width: 1, height: 1).opacity(0.01).allowsHitTesting(false) }
         .accessibilityHint(session ? "" : "Opens the AirPlay picker")
         .id("mac-music")
         .animation(.easeInOut(duration: 0.25), value: store.phase)
@@ -487,7 +497,9 @@ struct MacMusicSection: View {
 
     private var transport: some View {
         let playing = s?.song?.playing == true
-        let skips = session && (s?.airplay != true || s?.remote == true || store.phoneHasSong || PhoneMusic.undecided)
+        // Another device AirPlaying without a remote: dimmed, the line says where to skip (gate: live keys under "skip on
+        // Living Room iPad", and a press would have asked for Apple Music to steer an iPad).
+        let skips = session && (s?.airplay != true || s?.remote == true || store.phoneHasSong || (PhoneRoute.toMac && PhoneMusic.undecided))
         return HStack(spacing: Space.gap) {
             key("backward.fill", "Previous", "previous", enabled: skips)
             key(playing ? "pause.fill" : "play.fill", playing ? "Pause" : "Play", "playpause", big: true, enabled: session)
