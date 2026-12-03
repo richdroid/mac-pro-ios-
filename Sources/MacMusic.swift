@@ -238,8 +238,10 @@ final class MacMusicStore: ObservableObject {
         return n(a) == n(b) || n(a).hasPrefix(n(b)) || n(b).hasPrefix(n(a))
     }
     func transport(_ model: AppModel, _ cmd: String) async {
-        // AirPlay from this phone: its own Music is asked (once) and driven; the Mac follows what the phone does.
-        if s?.airplay == true, await PhoneMusic.authorize(), phoneHasSong {
+        // AirPlay from this phone: its own Music is asked (once) and driven; the Mac follows what the phone does. Not when
+        // the Mac reaches the sender's remote (12-02): that works in any app with no Apple Music question first (the gate
+        // saw "Allow Mac Pro to access your music…" come up over the card at the first press of Next).
+        if s?.airplay == true, s?.remote != true, await PhoneMusic.authorize(), phoneHasSong {
             switch cmd {
             case "next": PhoneMusic.next()
             case "previous": PhoneMusic.previous()
