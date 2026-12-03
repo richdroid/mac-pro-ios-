@@ -121,6 +121,7 @@ final class FlickClock {
     }
     // Let go toward the TV: the attempt's own line (what, lift, release) opens this flick's clock.
     static func released(_ attempt: [String: Any]) {
+        watchBackground()
         start(attempt)
         opened = (current, now())
     }
@@ -139,8 +140,20 @@ final class FlickClock {
     }
     private var attempt: [String: Any]?
     func mark(_ name: String) { events.append((name, Self.now())) }
-    // The answer, or the failure: sent once the Remote's landing is in too (it may come either side).
-    func finished(onStage: Bool = false) { answered = true; if landed || onStage { flush() } }
+    // The answer, or the failure: the line goes now. It waited for the Remote's landing, which nothing reports any more
+    // since the flick screen went, so a throw's line sat 25 s and was lost if the app went to the back (gate on 9908bc8).
+    func finished(onStage: Bool = false) { answered = true; flush() }
+    // The app going to the back sends what this flick has so far, rather than losing it.
+    private static var watching = false
+    static func watchBackground() {
+        #if canImport(UIKit)
+        guard !watching else { return }
+        watching = true
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { current.flush() }
+        }
+        #endif
+    }
     func remoteLanded() { mark("remote"); landed = true; FlickMeter.shared.landed(); if answered { flush() } }
     func flush() {
         guard !sent, !events.isEmpty else { return }

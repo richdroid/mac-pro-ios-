@@ -591,7 +591,8 @@ extension TVModel {
             while true {
                 if Task.isCancelled { return }
                 var body = ShelfSend.body(item, stream, list, avoid: avoid)
-                if let receipt { body["receipt"] = FlickReceipt.thrown(receipt, velocity: velocity) }
+                // Stamped with the throw's lean and speed once already when it was taken (FlickAttempt.takeReceipt).
+                if let receipt { body["receipt"] = receipt["vy"] != nil ? receipt : FlickReceipt.thrown(receipt, velocity: velocity) }
                 // Every send after a dropped line asks how the first went (`again`): the Mac joins it if it's still
                 // starting, or answers again if it ended; whether or not a byte came back first, nothing starts twice.
                 if dropped > 0, !plainOnce { body["again"] = true }
