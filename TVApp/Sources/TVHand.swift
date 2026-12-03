@@ -446,8 +446,15 @@ struct VelocityTrack {
                 it = MediaItem(title: item.title, subtitle: "S\(e.season) E\(e.episode)", art: item.art, id: NextUp.link(ref.imdb, e.id), kind: "series", progress: item.progress)
             }
             guard let v = video else { if ours() { model.failStart("Nothing to play") }; clock.mark("failed-nothing"); clock.finished(); return }
-            var list = StreamCache.shared.inHand(type: ref.type, imdb: ref.imdb, video: v) ?? []
-            if list.isEmpty { clock.mark("lookup"); list = await StreamCache.shared.streams(type: ref.type, imdb: ref.imdb, video: v) ?? [] }
+            let list = UserDefaults.standard.bool(forKey: "coldThrow") ? [] : StreamCache.shared.inHand(type: ref.type, imdb: ref.imdb, video: v) ?? []
+            // The episode found, its list not in hand: no lookup here either; the Mac picks (play-stream `pick`).
+            if list.isEmpty {
+                guard ours() else { clock.mark("called-off"); clock.finished(); return }
+                if model.isOnTV(it, .stremio) { model.clearStart(); return }
+                clock.mark("pick-by-mac")
+                sendStream(model, item: it, stream: .pick, list: [], velocity: velocity, receipt: .some(receipt))
+                return
+            }
             guard ours() else { clock.mark("called-off"); clock.finished(); return }
             // The stream he used last for this title, else the best for the screen: played at once (Richard, 12-02: "a
             // flick off a shelf plays the best (last-used) stream at once").
