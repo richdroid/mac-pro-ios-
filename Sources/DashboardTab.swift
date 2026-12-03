@@ -94,8 +94,12 @@ struct DashboardTab: View {
         guard ready, running, let st else { return nil }
         let bed = ConsolePlace.fromBed(st, pose: model.pose)
         let name = bed ? "From bed" : "At the desk", symbol = bed ? "bed.double" : "desktopcomputer"
-        if st.glance == true { return (name, symbol, "Glance is on: big, dim figures over the boards. Turn it off to step through them.") }
-        guard st.board != nil else { return (name, symbol, "Stays up until you pick a board") }
+        // The card's title already says Glance; the line says why Previous and Next are dimmed, whole in two lines folded (it
+        // ended "Turn it off to step th…" there, round 1 of macpro-polish-1202).
+        if st.glance == true { return (name, symbol, "Turn Glance off to step through the boards") }
+        // A page up: it stays until a board is picked, and then the boards take turns if Take turns is on (the line said
+        // only "Stays up" beside a lit Take turns switch, audit 2026-12-02).
+        guard st.board != nil else { return (name, symbol, st.rotate == true ? "Boards take turns every \(secs) s once you pick one" : "Stays up until you pick a board") }
         let large = st.text == "room" ? ", in large text" : ""
         guard st.rotate == true else { return (name, symbol, "Staying on this board\(large)") }
         // The boards the Console says are taking turns, and its own pace (an older bridge: the phone's reckoning).
@@ -181,19 +185,22 @@ struct DashboardTab: View {
             .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         }
     }
+    // Another press is waiting for the Console's answer: every other key and switch is dimmed until it comes (a press
+    // then did nothing for up to 15 s, at full strength; audit 2026-12-02). The card's line says "Asking the Mac…".
+    func waiting(_ key: String) -> Bool { remote.busy != nil && remote.busy != key }
     // Previous and Next while the dashboard can be seen; while it can't, the one thing that brings it back.
     @ViewBuilder var keys: some View {
         HStack(spacing: Space.gap) {
             switch seen {
             case .off:
-                BigKey("Start the dashboard", "play.fill", busy: remote.busy == "show", filled: true) { remote.send(model, "show", "show") }
+                BigKey("Start the dashboard", "play.fill", busy: remote.busy == "show", filled: true) { remote.send(model, "show", "show") }.disabled(waiting("show"))
             case .asleep:
-                BigKey("Turn the display on", "sun.max.fill", busy: remote.busy == "display", filled: true) { remote.send(model, "display", "display", "on") }
+                BigKey("Turn the display on", "sun.max.fill", busy: remote.busy == "display", filled: true) { remote.send(model, "display", "display", "on") }.disabled(waiting("display"))
             case .behind, .aside:
-                BigKey("Bring it to the front", "macwindow", busy: remote.busy == "show", filled: true) { remote.send(model, "show", "show") }
+                BigKey("Bring it to the front", "macwindow", busy: remote.busy == "show", filled: true) { remote.send(model, "show", "show") }.disabled(waiting("show"))
             default:
-                BigKey("Previous", "chevron.left", busy: remote.busy == "previous", filled: false) { step(-1) }
-                BigKey("Next", "chevron.right", busy: remote.busy == "next", filled: false, trailingIcon: true) { step(1) }
+                BigKey("Previous", "chevron.left", busy: remote.busy == "previous", filled: false) { step(-1) }.disabled(waiting("previous"))
+                BigKey("Next", "chevron.right", busy: remote.busy == "next", filled: false, trailingIcon: true) { step(1) }.disabled(waiting("next"))
             }
         }
         .disabled(!ready || (seen == .on && st?.glance == true) || seen == .lyrics)
@@ -255,6 +262,8 @@ struct DashboardTab: View {
         guard running, let st, st.glance != true, st.board == nil else { return nil }
         return ConsolePlace.pages.first { $0.id == st.page }
     }
+    // The six can be pressed (each still waits its turn behind a press in flight).
+    var boardsOn: Bool { ready && running && seen != .lyrics }
     var boards: some View {
         Section {
             // Two across folded and in a pane, three where there's room: six keys, so no row ends in a hole.
@@ -263,6 +272,8 @@ struct DashboardTab: View {
                     let on = running && st?.glance != true && st?.board == b.id
                     Button { remote.send(model, "board:" + b.id, "board", b.id) } label: { cell(b.name, b.symbol, on: on, busy: remote.busy == "board:" + b.id) }
                         .buttonStyle(PressStyle())
+                        .disabled(waiting("board:" + b.id))
+                        .opacity(boardsOn && waiting("board:" + b.id) ? 0.4 : 1)
                         .accessibilityLabel(b.name).accessibilityHint(b.about)
                         .accessibilityIdentifier("board." + b.id)
                         .accessibilityAddTraits(on ? .isSelected : [])
@@ -273,12 +284,14 @@ struct DashboardTab: View {
                         Button { remote.send(model, "page", "page", p.id) } label: { Label(p.name, systemImage: page?.id == p.id ? "checkmark" : p.symbol) }
                     }
                 } label: { cell(page?.name ?? "Pages", page?.symbol ?? "square.grid.2x2", on: page != nil, busy: remote.busy == "page", menu: true) }
+                .disabled(waiting("page"))
+                .opacity(boardsOn && waiting("page") ? 0.4 : 1)
                 .accessibilityIdentifier("board.pages")
             }
             // Apple Music's lyrics cover the Mac's screen: a board put up now would sit behind them, so the six wait,
             // dimmed, until Lyrics is off (designer gate on mac-appliance-1125).
-            .disabled(!ready || !running || seen == .lyrics)
-            .opacity(ready && running && seen != .lyrics ? 1 : 0.4)
+            .disabled(!boardsOn)
+            .opacity(boardsOn ? 1 : 0.4)
             .animation(.easeOut(duration: 0.2), value: seen == .lyrics)
             // Why the six are dimmed, said over them, so it takes no room: as a footer it held two lines under the keys
             // even with nothing to say (and then restated the lit key), which moved the switches down and cut the
@@ -316,29 +329,35 @@ struct DashboardTab: View {
                 asked["show"] = want
                 remote.send(model, "show", want ? "show" : "hide")
             })) { row("On screen", "Over other apps", "rectangle.inset.filled") }
+                .disabled(!ready || waiting("show"))
                 .accessibilityIdentifier("switch.show")
             Toggle(isOn: flag("display", st?.keepOn == true, "display")) { row("Display on", "Until you turn it off", "sun.max") }
+                .disabled(!ready || waiting("display"))
                 .accessibilityIdentifier("switch.display")
             Group {
                 Toggle(isOn: flag("rotate", st?.rotate == true, "rotate")) { row("Take turns", "Every \(secs) s", "arrow.triangle.2.circlepath") }
+                    .disabled(waiting("rotate"))
                     .accessibilityIdentifier("switch.rotate")
                 Toggle(isOn: flag("text", st?.text == "room", "text", on: "room", off: "desk")) { row("Large text", "Across the room", "textformat.size") }
+                    .disabled(waiting("text"))
                     .accessibilityIdentifier("switch.text")
                 // Glance in plain words, one switch (Richard, 2026-11-21: "glance is so confusing"): its one line says what it does; the name stays the Mac's own ("Glance from Bed" in its menu).
                 Toggle(isOn: flag("glance", st?.glance == true, "glance")) { row("Glance", "Time, alarm and TV in big, dim figures", "eye") }
+                    .disabled(waiting("glance"))
                     .accessibilityIdentifier("switch.glance")
             }
-            .disabled(!running)
-            // The Mac's real display, to see for himself.
+            .disabled(!ready || !running)
+            // The Mac's real display, to see for himself: the Screen, not the Console, so it never waits on the Console
+            // being askable (it sat inside the section's dim with no reason given, audit 2026-12-02).
             Button { model.openScreen() } label: {
                 HStack { Label("See the Mac’s screen", systemImage: "macwindow"); Spacer(minLength: 8); RowChevron() }.contentShape(Rectangle())
             }
             .accessibilityIdentifier("dash.screen")
         } header: { Text("Switches") } footer: {
-            if !ready, remote.read { Text("These work once the Mac answers.") }
+            if remote.unsupported { Text("The switches need the dashboard on the Mac, which needs an update first.") }
+            else if !ready, remote.read { Text("These work once the Mac answers.") }
             else if ready && !running { Text("Take turns, Large text and Glance change the dashboard, so they work while it runs. Turn On screen on to start it.") }
         }
-        .disabled(!ready)
     }
 }
 

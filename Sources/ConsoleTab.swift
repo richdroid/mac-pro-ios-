@@ -144,6 +144,15 @@ final class ConsoleRemote: ObservableObject {
         default: return "Done"
         }
     }
+    // A board or page put up while the Mac's display is off is up, but not seen: the answer says so, rather than a green
+    // "The machine is on the Mac" over a dark screen (audit 2026-12-02, the Mac as it was: display asleep, a page up).
+    static func said(_ text: String, _ cmd: String, _ arg: String, _ st: ConsoleState?) -> String {
+        guard ["board", "page"].contains(cmd), st?.display == "asleep", !text.lowercased().contains("display") else { return text }
+        // The pressed board's or page's own name: the Console's (ConsolePlace.name) is "Glance" while Glance is on (gate).
+        let id = cmd == "board" && (arg == "next" || arg == "previous") ? st?.board : arg
+        let name = cmd == "page" ? ConsolePlace.pages.first { $0.id == id }?.name : ConsolePlace.boards.first { $0.id == id }?.name
+        return "\(name ?? "It") is up · the display is off"
+    }
     // Counted when the Console's answer comes: the Dashboard's done and warn haptics (manifesto, haptic vocabulary).
     @Published var answered = 0
     @Published var refused = 0
@@ -182,7 +191,8 @@ final class ConsoleRemote: ObservableObject {
         Task {
             if Self.posed(model.pose) != nil {
                 // As the stand-in Mac answers: the Console's ack after a moment (Start takes longer), and its state after.
-                try? await Task.sleep(nanoseconds: cmd == "show" ? 1_500_000_000 : 600_000_000)
+                // "consoleslow": a Console that takes 4 s, so a second press is seen landing while the first waits.
+                try? await Task.sleep(nanoseconds: model.pose == "consoleslow" ? 4_000_000_000 : cmd == "show" ? 1_500_000_000 : 600_000_000)
                 // The build's shot of a refusal: the Console didn't answer in time, said under the keys, then gone.
                 if model.pose == "consolefail" {
                     withAnimation(Motion.quick) { busy = nil; fail = (key, "The Console didn’t answer."); refused += 1 }
@@ -190,7 +200,7 @@ final class ConsoleRemote: ObservableObject {
                 }
                 withAnimation(Motion.quick) {
                     busy = nil; answered += 1
-                    defer { confirm(cmd == "display" && arg == "on" ? "The display stays on until you turn it off." : Self.done(cmd, arg, state)) }
+                    defer { confirm(cmd == "display" && arg == "on" ? "The display stays on until you turn it off." : Self.said(Self.done(cmd, arg, state), cmd, arg, state)) }
                     switch cmd {
                     case "show": state = ConsoleState(running: true, frontmost: true, fullscreen: true, page: state?.page ?? "home", board: state?.board, rotate: state?.rotate ?? false, animations: state?.animations ?? "full", display: "awake", glance: state?.glance ?? false)
                     case "hide": state?.frontmost = false
@@ -219,7 +229,7 @@ final class ConsoleRemote: ObservableObject {
             withAnimation(Motion.quick) {
                 if let st { state = st }
                 busy = nil
-                if let e { fail = (key, e); refused += 1 } else { answered += 1; confirm(say ?? Self.done(cmd, arg, st)) }
+                if let e { fail = (key, e); refused += 1 } else { answered += 1; confirm(Self.said(say ?? Self.done(cmd, arg, st), cmd, arg, state)) }
             }
             // A refusal stays until his next press (which clears it): gone by itself after a few seconds, it could be
             // missed, and the card then read as if the press had worked (designer gate 1, 2026-11-21).
@@ -230,7 +240,7 @@ final class ConsoleRemote: ObservableObject {
     static func posed(_ pose: String) -> ConsoleState? {
         switch pose {
         case "console", "glancefilm": return ConsoleState(running: true, frontmost: true, fullscreen: true, page: "temps", board: nil, rotate: false, animations: "full", display: "awake")
-        case "consoleboard": return ConsoleState(running: true, frontmost: true, fullscreen: true, page: "boards", board: "machine", rotate: true, animations: "gentle", display: "awake", glance: false, keepOn: true, text: "desk", rotateSecs: 45, mode: "desk", rotating: ["machine", "media", "home", "work", "tonight"])
+        case "consoleboard", "consoleslow": return ConsoleState(running: true, frontmost: true, fullscreen: true, page: "boards", board: "machine", rotate: true, animations: "gentle", display: "awake", glance: false, keepOn: true, text: "desk", rotateSecs: 45, mode: "desk", rotating: ["machine", "media", "home", "work", "tonight"])
         // From bed: Tonight up, the display held on, desk text (as the live Mac was on 2026-11-22: bed mode is not large text).
         case "consolebed": return ConsoleState(running: true, frontmost: true, fullscreen: true, page: "boards", board: "tonight", rotate: true, animations: "gentle", display: "awake", glance: false, keepOn: true, text: "desk", rotateSecs: 45, mode: "bed", rotating: ["media", "home", "tonight"])
         // Glance on the Mac's screen, the display awake.
