@@ -891,6 +891,8 @@ do {
     var rec = state([one]); rec.rang = Ring(t: rangAt, name: "Up early"); rec.ends = [RingEnd(t: rangAt + 60, kind: "stop", name: "Up early"), RingEnd(t: rangAt, kind: "stop", name: "Calendar: Shift")]
     rec.missed = [ChumbyState.Missed(at: 1, rang: true, name: "Nap")]
     expect(DayPrecedence.ringTimes(rec) == [rangAt, rangAt + 60], "ring records: his own rings and ends, never a calendar alarm's or a nap's")
+    var mute = state([omg] + held); mute.rang = Ring(t: rangAt, name: "Up early"); mute.missed = [ChumbyState.Missed(at: rangAt - 2, rang: true, silent: true, name: "Up early")]
+    expect(DayPrecedence.ringTimes(mute).isEmpty && decide(mute.alarms, clock: after, rings: DayPrecedence.ringTimes(mute)).isEmpty, "his 1 PM rang with no sound: not a wake-up, so 3:20 comes back")
     // Skipping it from a widget, Siri or Shortcuts is refused (chumbySetSkip): the Chumby can't bring the wake back.
     expect(state([omg] + held + [one]).takesTheDay(at(2026, 11, 11, 13)) && !state([omg, calOn, one]).takesTheDay(at(2026, 11, 11, 13)), "the ring that took the day is known as such")
     expect(decide([omg, calOn], clock: after).isEmpty, "but a wake never held aside isn't skipped after the fact")

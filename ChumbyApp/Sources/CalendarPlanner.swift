@@ -278,8 +278,11 @@ enum DayPrecedence {
     // (regate 12-04: his 1 PM skipped from the widget or the Chumby left no alarm for the shift).
     static func ringTimes(_ s: ChumbyState) -> [Double] {
         var out: [Double] = []
-        if let r = s.rang, !r.name.hasPrefix(Alarm.calendarPrefix), r.name != "Nap" { out.append(r.t) }
-        // A ring with no sound heard isn't a wake-up he had: when in doubt, ring (regate 12-04).
+        // A ring with no sound heard isn't a wake-up he had, wherever it's recorded (the newest ring is the same ring the
+        // missed list marks silent): when in doubt, ring (regate 12-04). A Stop within the hour still counts: he was there.
+        let mute = s.missed.filter { $0.silent == true }.map(\.at)
+        func heard(_ t: Double) -> Bool { !mute.contains { abs($0 - t) < 120 } }
+        if let r = s.rang, heard(r.t), !r.name.hasPrefix(Alarm.calendarPrefix), r.name != "Nap" { out.append(r.t) }
         out += s.missed.filter { $0.rang && $0.silent != true && !$0.name.hasPrefix(Alarm.calendarPrefix) && $0.name != "Nap" }.map(\.at)
         out += s.ends.filter { !$0.name.hasPrefix(Alarm.calendarPrefix) && $0.name != "Nap" }.map(\.t)
         return out

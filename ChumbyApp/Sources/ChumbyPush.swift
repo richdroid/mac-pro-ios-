@@ -144,6 +144,11 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     // Every one of them is about an alarm: a tap opens Alarms, and the one about an alarm not set tries again at once.
     // The ringing alarm's is its own case: Snooze and Stop are pressed on the Chumby from here, behind the Lock Screen, and
     // a tap on it opens the ringing page over whichever tab was showing.
+    // With the app in front, only the refused-skip notice shows (Control Center pulled over the app, 12-04); every other
+    // notice stays as before: not presented while the app is open.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done(n.request.identifier == "chumby-skip-refused" ? [.banner, .list] : [])
+    }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
         let id = info["alert"] as? String ?? response.notification.request.identifier

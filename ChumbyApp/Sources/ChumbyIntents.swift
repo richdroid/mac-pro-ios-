@@ -63,7 +63,7 @@ func chumbySetSkip(_ on: Bool, tell: Bool = false) async throws -> String {
                 // The alarm that took a shift day (ruling 12-04): skipped from here, the shift's own alarm, held off on
                 // the Chumby, wouldn't come back by itself. The app's own Skip puts it back; from here, nothing changes.
                 if s.takesTheDay(n.at) {
-                    said = "\(when(n.at)) is that day’s wake-up, so it wasn’t skipped. Open Chumby to change it."
+                    said = "\(when(n.at)) is that day’s wake-up. Open Chumby to change it."
                     // The widget's button and Control Center show no answer, so there it's said as a notification.
                     if tell { await chumbyTellRefused(said) }
                     return
