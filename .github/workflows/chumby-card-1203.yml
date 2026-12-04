@@ -1,0 +1,114 @@
+name: Chumby card check (chumby-card-1203)
+# Branch-only: the Chumby app and its ring card built for the simulator, then the Lock Screen card as iOS frames it
+# (gallery pages 4, 7, 6), the Dynamic Island in every state (page 5: expanded, compact, on its side, minimal; ringing
+# and snoozed), the ringing page (ringing, snoozed with its countdown, and a film of snooze then stop), and the real
+# island of the simulator with two posed cards (expanded by their alerts, then compact and minimal). Shot and filmed,
+# published to the chumby-card-1203-shots release. Removed before the branch merges.
+on:
+  push:
+    branches: [chumby-card-1203]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: chumby-card-1203-shots
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Draw the Chumby launch sea and wordmark
+        run: swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          for APP in Chumby GalleryChumby; do
+            xcodebuild -project MacPro.xcodeproj -scheme $APP -configuration Debug -sdk iphonesimulator \
+              -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
+          done
+          grep -E "error:|warning: .*(Ring|Activity|RingPlanner|RingSchedule|Gel)" dist/build.log | sort -u | head -40 > dist/build-notes.txt || true
+      - name: Shots and films
+        continue-on-error: true
+        timeout-minutes: 35
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/Chumby.app
+          xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/GalleryChumby.app
+          xcrun simctl ui "$DEVICE" appearance dark
+          node ci/mock-chumby.js &
+          sleep 2
+          for P in 4 7 5 6; do
+            xcrun simctl launch "$DEVICE" local.macpro.GalleryChumby -page $P
+            sleep 6
+            xcrun simctl io "$DEVICE" screenshot --display=1 dist/gallery-Chumby-$P.png
+            xcrun simctl terminate "$DEVICE" local.macpro.GalleryChumby
+          done
+          # The card and the island, filmed: the snooze's countdown moving to the second, the keys still.
+          for P in 4 5; do
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/gallery-Chumby-$P.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 2
+            xcrun simctl launch "$DEVICE" local.macpro.GalleryChumby -page $P
+            sleep 8
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" local.macpro.GalleryChumby
+          done
+          # The ringing page: ringing, and snoozed with "Snoozed · rings again in m:ss" ticking (light and dark).
+          for A in dark light; do
+            xcrun simctl ui "$DEVICE" appearance $A
+            for S in ringing snoozed; do
+              xcrun simctl launch "$DEVICE" local.macpro.Chumby -address http://127.0.0.1:9000/$S -tab 0 -pose ringscreen
+              sleep 9
+              xcrun simctl io "$DEVICE" screenshot --display=1 dist/chumby-ringpage-$S-$A.png
+              sleep 2
+              xcrun simctl io "$DEVICE" screenshot --display=1 dist/chumby-ringpage-$S-$A-2s.png
+              xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+            done
+          done
+          xcrun simctl ui "$DEVICE" appearance dark
+          # Film: the page rings, the gel Snooze is pressed (the countdown starts), then Stop is slid.
+          xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/chumby-ringpagedemo.mp4 > /dev/null 2>&1 & REC=$!
+          sleep 3
+          xcrun simctl launch "$DEVICE" local.macpro.Chumby -address http://127.0.0.1:9000/liveringing -tab 0 -pose ringpagedemo
+          sleep 16
+          kill -INT $REC; wait $REC
+          xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+          # The simulator's real Dynamic Island: a ringing card at once, its alert at 10 s, a snoozed one at 20 s and its alert at 26 s,
+          # each alert opening it (expanded), then settling (compact; with two, one minimal). The app is put behind Settings.
+          xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/chumby-island-real.mp4 > /dev/null 2>&1 & REC=$!
+          sleep 2
+          xcrun simctl launch "$DEVICE" local.macpro.Chumby -address http://127.0.0.1:9000 -tab 0 -pose ringislandfilm
+          sleep 3
+          xcrun simctl launch "$DEVICE" com.apple.Preferences
+          for T in 6 9 12 15 18 21 24 27 30 33 36; do
+            sleep 3
+            xcrun simctl io "$DEVICE" screenshot --display=1 dist/chumby-island-real-$T.png
+          done
+          sleep 4
+          kill -INT $REC; wait $REC
+          ls dist
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && zip -qr ../shots.zip . -i '*.png' '*.log' '*.txt' || zip -q ../shots.zip /dev/null)
+          (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          gh release view chumby-card-1203-shots >/dev/null 2>&1 || gh release create chumby-card-1203-shots --prerelease --title "Chumby card check (chumby-card-1203)" --notes "Branch chumby-card-1203: live seconds through a snooze, the island's countdown, the gel Snooze, ring timing."
+          for f in shots.zip films.zip status.txt; do
+            for i in 1 2 3; do gh release upload chumby-card-1203-shots "$f" --clobber && break; sleep 15; done
+          done

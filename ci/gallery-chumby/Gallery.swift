@@ -36,31 +36,45 @@ extension View { func flattened() -> some View { self.colorMultiply(.black).colo
             .background(RingCardLook.sea.opacity(0.82), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
             .overlay(alignment: .topTrailing) { Rectangle().fill(Color.red.opacity(0.8)).frame(width: 3, height: 160).offset(x: 8) }
     }
+    // The Dynamic Island, from the widget's own region views (RingIslandCenter, RingCompactTrailing, ...), laid out as iOS
+    // lays them: expanded, compact (across the top, and on its side as the Duo shows it open upright, where the trailing
+    // region is about 26 pt wide: Richard's 12-03 screenshot, "8:…"), and minimal.
     func island(_ s: ChumbyRingAttributes.ContentState) -> some View {
         VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                RingOctopus(snoozed: s.snoozed).frame(width: 40)
-                VStack(spacing: 1) {
-                    Text(RingCardLook.headline(s, stale: false)).font(RingCardLook.face(13)).foregroundStyle(s.snoozed ? RingCardLook.soft : ChumbyPalette.hex(0xffb38f))
-                    Text(s.title).font(RingCardLook.face(18)).foregroundStyle(.white).lineLimit(2)
-                }
-                .frame(maxWidth: .infinity)
-                if s.snoozed, let again = s.again { RingCountdown(until: again).font(RingCardLook.face(17)).foregroundStyle(.white).frame(width: 60) } else { Color.clear.frame(width: 40) }
+            HStack(alignment: .top, spacing: 10) {
+                RingOctopus(snoozed: s.snoozed).frame(width: 40).padding(.leading, 4)
+                RingIslandCenter(state: s, stale: false).frame(maxWidth: .infinity)
+                Color.clear.frame(width: 44, height: 1)
             }
-            RingKeys(snoozed: s.snoozed, height: 42, size: 17)
+            RingIslandBottom(state: s, stale: false)
         }
         .padding(.horizontal, 18).padding(.vertical, 16).frame(width: 370)
         .background(.black, in: RoundedRectangle(cornerRadius: 44, style: .continuous))
     }
     func compact(_ s: ChumbyRingAttributes.ContentState) -> some View {
-        HStack {
-            RingOctopus(snoozed: s.snoozed, color: s.snoozed ? .white : ChumbyPalette.orange).frame(width: 24, height: 22)
+        HStack(spacing: 0) {
+            RingCompactLeading(quiet: s.snoozed)
             Spacer(minLength: 126)
-            if s.snoozed, let again = s.again { RingCountdown(until: again).font(RingCardLook.face(14)).foregroundStyle(.white).frame(maxWidth: 44) }
-            else { Image(systemName: "alarm.waves.left.and.right.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(ChumbyPalette.orange) }
+            RingCompactTrailing(state: s, stale: false).fixedSize()
         }
         .padding(.horizontal, 12).frame(height: 37).fixedSize()
         .background(.black, in: Capsule())
+    }
+    // On its side: 37 pt across, the leading region over the trailing one, each in the room the island gives it.
+    func side(_ s: ChumbyRingAttributes.ContentState) -> some View {
+        VStack(spacing: 0) {
+            RingCompactLeading(quiet: s.snoozed).frame(height: 30)
+            Spacer(minLength: 44)
+            RingCompactTrailing(state: s, stale: false).frame(width: 26, height: 22).clipped()
+        }
+        .padding(.vertical, 12).frame(width: 37).fixedSize(horizontal: true, vertical: true)
+        .background(.black, in: Capsule())
+    }
+    func minimal(_ s: ChumbyRingAttributes.ContentState) -> some View {
+        HStack(spacing: 8) {
+            Capsule().fill(.black).frame(width: 126, height: 37)
+            RingMinimal(quiet: s.snoozed).frame(width: 37, height: 37).background(.black, in: Circle())
+        }
     }
     var page: Int { UserDefaults.standard.integer(forKey: "page") }
     var body: some Scene { WindowGroup {
@@ -106,13 +120,16 @@ extension View { func flattened() -> some View { self.colorMultiply(.black).colo
                 ringCard(.init(name: "", sound: "Beep", at: Date().timeIntervalSince1970 - 40, snoozed: false))
                 ringCard(.init(name: "Work", sound: "Pandora: Today’s Hits", at: Date().timeIntervalSince1970 - 2400, snoozed: false), stale: true)
             case 5:
-                // The Dynamic Island, drawn from the card's own pieces as iOS lays them out (a plain app can't show the
-                // real one): expanded ringing and snoozed, then compact and minimal.
-                island(.init(name: "Work", sound: "Pandora: Today’s Hits", at: Date().timeIntervalSince1970 - 40, snoozed: false))
-                island(.init(name: "Work", sound: "Pandora: Today’s Hits", at: Date().timeIntervalSince1970 - 120, snoozed: true, until: Date().timeIntervalSince1970 + 431))
-                compact(.init(name: "Work", sound: "Beep", at: Date().timeIntervalSince1970 - 40, snoozed: false))
-                compact(.init(name: "Work", sound: "Beep", at: Date().timeIntervalSince1970 - 40, snoozed: true, until: Date().timeIntervalSince1970 + 431))
-                HStack { Capsule().fill(.black).frame(width: 126, height: 37); RingOctopus(snoozed: false, color: ChumbyPalette.orange).frame(width: 22, height: 20).frame(width: 37, height: 37).background(.black, in: Circle()) }
+                // The Dynamic Island in every state, ringing and snoozed: expanded, compact, on its side, minimal.
+                let ringing = ChumbyRingAttributes.ContentState(name: "CR Shift: Screener", sound: "Here’s Where The Story Ends Radio", at: Date().timeIntervalSince1970 - 40, snoozed: false)
+                let snoozed = ChumbyRingAttributes.ContentState(name: "CR Shift: Screener", sound: "Here’s Where The Story Ends Radio", at: Date().timeIntervalSince1970 - 120, snoozed: true, until: Date().timeIntervalSince1970 + 531)
+                let long = ChumbyRingAttributes.ContentState(name: "Work", sound: "Beep", at: Date().timeIntervalSince1970 - 120, snoozed: true, until: Date().timeIntervalSince1970 + 14 * 60 + 5)
+                island(ringing)
+                island(snoozed)
+                HStack(alignment: .top, spacing: 18) {
+                    VStack(spacing: 12) { compact(ringing); compact(snoozed); compact(long); minimal(ringing); minimal(snoozed) }
+                    side(ringing); side(snoozed); side(long)
+                }
             case 6:
                 // A press on its way and its answers (RingDesk, 11-18): Stopping… and Snoozing… with the keys dimmed but live,
                 // a press the Chumby hasn't confirmed, and the snooze by the Chumby's own time.

@@ -41,6 +41,7 @@ struct ChumbyApp: App {
                     SongArt.shared.prefetch(model.songs, model.state.alarms, model.rings)
                     Task { await model.loadSongs(); SongArt.shared.prefetch(model.songs, model.state.alarms, model.rings) }
                     TabTour.run([0, 1, 2, 3, 4]) { model.tab = $0 }
+                    RingIslandPose.run()
                 }
                 .onOpenURL {
                     if $0.host == "tab", let t = Int($0.lastPathComponent) { model.tab = t }
@@ -3716,27 +3717,6 @@ struct StrikeLine: View, Animatable {
                 .stroke(.white.opacity(0.8), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
         }
         .allowsHitTesting(false)
-    }
-}
-
-// The Chumby's own button: a rounded slab of colour with a glossy cap and a darker rim, like its control panel's. In the
-// logo's own blue family, so it reads as kin to the wordmark and octopus above it.
-struct ChumbyGel: View {
-    let colors: [UInt32]
-    var rim: UInt32
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
-        shape.fill(LinearGradient(colors: colors.map(ChumbyPalette.hex), startPoint: .top, endPoint: .bottom))
-            .overlay(alignment: .top) {
-                // The gloss: a soft sheen that ends at the big digits' cap line, as on the panel's own buttons, so it never
-                // cuts through a number or a strikethrough.
-                shape.fill(LinearGradient(colors: [.white.opacity(0.38), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom))
-                    .padding(3)
-                    .mask(LinearGradient(stops: [.init(color: .white, location: 0), .init(color: .white, location: 0.30), .init(color: .clear, location: 0.40)], startPoint: .top, endPoint: .bottom))
-            }
-            .overlay(shape.strokeBorder(.white.opacity(0.35), lineWidth: 1))
-            .overlay(shape.inset(by: 0.5).stroke(LinearGradient(colors: [.clear, ChumbyPalette.hex(rim)], startPoint: .center, endPoint: .bottom), lineWidth: 1.5))
-            .shadow(color: ChumbyPalette.hex(rim).opacity(0.35), radius: 10, y: 5)
     }
 }
 

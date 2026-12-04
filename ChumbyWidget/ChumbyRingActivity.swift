@@ -8,17 +8,21 @@ import WidgetKit
 // the deep sea under white words, the orange of the app's Stop.
 enum RingCardLook {
     static let sea = ChumbyPalette.hex(0x061a3f), navy = ChumbyPalette.hex(0x1f2f5c)
-    static let soft = Color.white.opacity(0.72)
+    static let soft = Color.white.opacity(0.72), peach = ChumbyPalette.hex(0xffb38f)
     static func face(_ size: CGFloat, bold: Bool = true) -> Font { .custom("Trebuchet MS", size: size).weight(bold ? .bold : .regular) }
     static func time(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
-    // "Ringing", "Snoozed until 2:49 PM", and for a card nothing has reached in a long while, only what is known.
-    // Each time is said once: a snooze's end is the countdown beside it, and a stale card's time is its headline.
+    // "Ringing", "Snoozed", and for a card nothing has reached in a long while, only what is known. A snooze with time
+    // left says how long, live, in its own line (RingHeadline): "Snoozed · rings again in 4:32".
     static func headline(_ s: ChumbyRingAttributes.ContentState, stale: Bool) -> String {
         if stale { return "Rang at \(time(s.rang))" }
         if let w = s.working { return w }
-        // The countdown beside it is a length, never a clock time: "Snoozed" over a bare "7:02" read as 7:02 (gate, 11-17).
-        if s.snoozed { return s.until.map { Date(timeIntervalSince1970: $0) > Date() } == true ? "Snoozed, rings in" : "Snoozed" }
+        if s.snoozed { return "Snoozed" }
         return "Ringing"
+    }
+    // A snooze still counting down: when it rings again (nil once that time has come, or with no word of it).
+    static func again(_ s: ChumbyRingAttributes.ContentState, stale: Bool) -> Date? {
+        guard s.snoozed, !stale, s.working == nil, let a = s.again, a > Date() else { return nil }
+        return a
     }
     // Under the name, whole or not at all (never cut short): the time it's for and what it plays, then the sound alone.
     static func details(_ s: ChumbyRingAttributes.ContentState, stale: Bool) -> [String] {
@@ -36,15 +40,51 @@ struct RingOctopus: View {
     var body: some View { OctopusMark(color: color, eyes: RingCardLook.navy, blink: snoozed ? 0.08 : 1) }
 }
 
-// How long until a snooze rings again, counting down by itself.
+// How long until a snooze rings again, counting down by itself, in minutes and seconds (never hours: "0:08:51" was cut to
+// "8:…" in the island, 12-03). `width` holds it to the room of its longest form, so it never truncates and never jiggles.
 struct RingCountdown: View {
     let until: Date
+    var width: CGFloat? = nil
+    static func text(_ until: Date) -> Text { Text(timerInterval: Date()...max(until, Date()), countsDown: true, showsHours: false) }
     var body: some View {
         // Drawn only while there is time left. (A card can't redraw itself at the end: if the Mac's word that it rings
         // again is late, the clock rests at 0:00 until it comes.)
         if until > Date() {
-            Text(timerInterval: Date()...until, countsDown: true).monospacedDigit().multilineTextAlignment(.trailing)
+            // Its own room when there is room for it; offered less (the island on its side), it shrinks rather than cut.
+            Self.text(until).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75).multilineTextAlignment(.center)
+                .frame(minWidth: 0, idealWidth: width, maxWidth: width)
         }
+    }
+    // The room "0:00" (or "00:00" for a snooze of ten minutes or more) takes in Trebuchet MS Bold at `size`, measured
+    // (its figures are all one width: 25.5 pt and 32.5 pt at 12 pt), with a point spare.
+    static func room(_ until: Date, size: CGFloat) -> CGFloat {
+        ((until.timeIntervalSinceNow >= 600 ? 2.71 : 2.125) * size + 1).rounded(.up)
+    }
+}
+// The line over the name: what it is doing, and through a snooze the time left on the same line and baseline as its words
+// (12-03: the countdown off to the side sat higher than its label, and its seconds were cut).
+struct RingHeadline: View {
+    let state: ChumbyRingAttributes.ContentState
+    let stale: Bool
+    var size: CGFloat = 14
+    // Ringing's colour: the card's peach, the island's blue.
+    var accent: Color = RingCardLook.peach
+    var quiet: Bool { state.snoozed || stale }
+    var body: some View {
+        if let a = RingCardLook.again(state, stale: stale) {
+            ViewThatFits(in: .horizontal) {
+                line("Snoozed · rings again in ", a)
+                line("Rings again in ", a)
+                RingCountdown(until: a).font(RingCardLook.face(size)).foregroundStyle(.white)
+            }
+        } else {
+            Text(RingCardLook.headline(state, stale: stale)).font(RingCardLook.face(size))
+                .foregroundStyle(quiet ? RingCardLook.soft : accent).lineLimit(1)
+        }
+    }
+    func line(_ words: String, _ a: Date) -> some View {
+        (Text(words).foregroundStyle(RingCardLook.soft) + RingCountdown.text(a).foregroundStyle(.white))
+            .font(RingCardLook.face(size)).monospacedDigit().lineLimit(1).fixedSize()
     }
 }
 // The line under the name: the fullest form that fits whole.
@@ -60,7 +100,25 @@ struct RingDetail: View {
     }
 }
 
-// Snooze and Stop, each a whole capsule: Stop in the app's orange, alone once it's snoozed. On the Lock Screen they are
+// One key's face: the words in white on the app's gel (12-03, Richard: Snooze "isn't in line with aesthetics, not
+// whimsical"). Snooze and Stop are one family: the same slab, gloss and rim, Snooze in the octopus's blue, Stop in orange.
+struct RingKeyFace<Label: View>: View {
+    let gel: (colors: [UInt32], rim: UInt32)
+    let height: CGFloat
+    let size: CGFloat
+    @ViewBuilder let label: () -> Label
+    var body: some View {
+        HStack(spacing: 8) { label() }
+            .font(RingCardLook.face(size)).foregroundStyle(.white)
+            .shadow(color: ChumbyPalette.hex(gel.rim).opacity(0.55), radius: 0.5, y: 1)
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+            .background { ChumbyGel(colors: gel.colors, rim: gel.rim, shadow: 3) }
+            .contentShape(Capsule())
+    }
+}
+
+// Snooze and Stop, each a whole gel key: Stop in the app's orange, alone once it's snoozed. On the Lock Screen they are
 // 54 pt tall across the card's width (12-02: a thumb half asleep, on a locked phone, must land on one).
 struct RingKeys: View {
     let snoozed: Bool
@@ -80,16 +138,18 @@ struct RingKeys: View {
         HStack(spacing: 10) {
             if !snoozed {
                 key(ChumbyRingSnoozeIntent()) {
-                    Label("Snooze", systemImage: "water.waves").font(RingCardLook.face(size)).foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: height)
-                        .background(Color.white.opacity(0.2), in: Capsule())
+                    RingKeyFace(gel: ChumbyGel.snooze, height: height, size: size) {
+                        RingSnoozeMark(size: size * 1.05)
+                        Text("Snooze")
+                    }
                 }
                 .buttonStyle(.plain)
             }
             key(ChumbyRingStopIntent()) {
-                Label("Stop", systemImage: "stop.fill").font(RingCardLook.face(size)).foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: height)
-                    .background(ChumbyPalette.orange, in: Capsule())
+                RingKeyFace(gel: ChumbyGel.stop, height: height, size: size) {
+                    Image(systemName: "stop.fill").font(.system(size: size * 0.8, weight: .bold))
+                    Text("Stop")
+                }
             }
             .buttonStyle(.plain)
         }
@@ -104,8 +164,8 @@ struct RingLockCard: View {
             HStack(spacing: 12) {
                 RingOctopus(snoozed: state.snoozed || stale).frame(width: 44)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(RingCardLook.headline(state, stale: stale)).font(RingCardLook.face(14))
-                        .foregroundStyle(state.snoozed || stale ? RingCardLook.soft : ChumbyPalette.hex(0xffb38f))
+                    // Through a snooze, the time left on this line, live to the second (12-03).
+                    RingHeadline(state: state, stale: stale, size: 14)
                     // The name whole, never an ellipsis, inside the card's 160 pt (gate, 12-02): on one line with the line
                     // under it; a name that needs two lines takes the room of the line under it.
                     ViewThatFits(in: .horizontal) {
@@ -123,9 +183,6 @@ struct RingLockCard: View {
                     }
                 }
                 Spacer(minLength: 4)
-                if state.snoozed, !stale, let again = state.again {
-                    RingCountdown(until: again).font(RingCardLook.face(22)).foregroundStyle(.white).frame(maxWidth: 76)
-                }
             }
             // A card nothing has reached in half an hour can't say what the Chumby is doing: no keys that may do nothing.
             if !stale { RingKeys(snoozed: state.snoozed, working: state.working != nil) }
@@ -161,6 +218,55 @@ struct RingCardCatch: View {
     #endif
 }
 
+// The Dynamic Island's pieces, one view each, so the CI gallery films these very views (it can't show the real island).
+// The whole island is the octopus's blue (11-22); the Stop key keeps its orange.
+struct RingIslandCenter: View {
+    let state: ChumbyRingAttributes.ContentState
+    let stale: Bool
+    var body: some View {
+        VStack(spacing: 2) {
+            RingHeadline(state: state, stale: stale, size: 13, accent: ChumbyPalette.ring)
+            Text(state.title).font(RingCardLook.face(18)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.center)
+        }
+    }
+}
+struct RingIslandBottom: View {
+    let state: ChumbyRingAttributes.ContentState
+    let stale: Bool
+    var body: some View {
+        VStack(spacing: 8) {
+            if let p = state.problem, !stale {
+                Text(p).font(RingCardLook.face(13, bold: false)).foregroundStyle(ChumbyPalette.warn(true)).fixedSize(horizontal: false, vertical: true)
+            }
+            if !stale { RingKeys(snoozed: state.snoozed, height: 42, size: 17, working: state.working != nil) }
+        }
+        .padding(.top, 4)
+    }
+}
+struct RingCompactLeading: View {
+    let quiet: Bool
+    var body: some View { RingOctopus(snoozed: quiet, color: quiet ? .white : ChumbyPalette.ring).frame(width: 24, height: 22) }
+}
+// Through a snooze, the time left in minutes and seconds, in a box made for "0:00" (12 pt fits the island on its side, as
+// the Duo shows it open upright, where 14 pt in a loose frame was cut to "8:…"); ringing, the alarm's waves.
+struct RingCompactTrailing: View {
+    let state: ChumbyRingAttributes.ContentState
+    let stale: Bool
+    static let size: CGFloat = 12
+    var body: some View {
+        if let a = RingCardLook.again(state, stale: stale) {
+            RingCountdown(until: a, width: RingCountdown.room(a, size: Self.size)).font(RingCardLook.face(Self.size)).foregroundStyle(.white)
+        } else {
+            Image(systemName: "alarm.waves.left.and.right.fill").font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(state.snoozed || stale ? RingCardLook.soft : ChumbyPalette.ring)
+        }
+    }
+}
+struct RingMinimal: View {
+    let quiet: Bool
+    var body: some View { RingOctopus(snoozed: quiet, color: quiet ? .white : ChumbyPalette.ring).frame(width: 22, height: 20) }
+}
+
 #if os(iOS)
 struct ChumbyRingActivityWidget: Widget {
     static let opens = URL(string: "chumbyapp://ring")
@@ -171,43 +277,20 @@ struct ChumbyRingActivityWidget: Widget {
                 .activityBackgroundTint(RingCardLook.sea.opacity(0.82))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
-            let s = context.state, quiet = s.snoozed || context.isStale
+            let s = context.state, stale = context.isStale, quiet = s.snoozed || stale
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     RingOctopus(snoozed: quiet).frame(width: 40).padding(.leading, 4)
                 }
-                DynamicIslandExpandedRegion(.center) {
-                    VStack(spacing: 1) {
-                        Text(RingCardLook.headline(s, stale: context.isStale)).font(RingCardLook.face(13))
-                            .foregroundStyle(quiet ? RingCardLook.soft : ChumbyPalette.hex(0xffb38f)).lineLimit(1)
-                        Text(s.title).font(RingCardLook.face(18)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.center)
-                    }
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    if s.snoozed, !context.isStale, let again = s.again {
-                        RingCountdown(until: again).font(RingCardLook.face(17)).foregroundStyle(.white).frame(maxWidth: 60).padding(.trailing, 4)
-                    }
-                }
-                DynamicIslandExpandedRegion(.bottom) {
-                    VStack(spacing: 8) {
-                        if let p = s.problem, !context.isStale {
-                            Text(p).font(RingCardLook.face(13, bold: false)).foregroundStyle(ChumbyPalette.warn(true)).fixedSize(horizontal: false, vertical: true)
-                        }
-                        if !context.isStale { RingKeys(snoozed: s.snoozed, height: 42, size: 17, working: s.working != nil) }
-                    }
-                    .padding(.top, 4)
-                }
+                // The time left sits in the line over the name, on its baseline (12-03): nothing off to the trailing side.
+                DynamicIslandExpandedRegion(.center) { RingIslandCenter(state: s, stale: stale) }
+                DynamicIslandExpandedRegion(.bottom) { RingIslandBottom(state: s, stale: stale) }
             } compactLeading: {
-                RingOctopus(snoozed: quiet, color: quiet ? .white : ChumbyPalette.ring).frame(width: 24, height: 22)
+                RingCompactLeading(quiet: quiet)
             } compactTrailing: {
-                if s.snoozed, !context.isStale, let again = s.again {
-                    RingCountdown(until: again).font(RingCardLook.face(14)).foregroundStyle(.white).frame(maxWidth: 44)
-                } else {
-                    Image(systemName: "alarm.waves.left.and.right.fill").font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(quiet ? RingCardLook.soft : ChumbyPalette.ring)
-                }
+                RingCompactTrailing(state: s, stale: stale)
             } minimal: {
-                RingOctopus(snoozed: quiet, color: quiet ? .white : ChumbyPalette.ring).frame(width: 22, height: 20)
+                RingMinimal(quiet: quiet)
             }
             .keylineTint(ChumbyPalette.ring)
             .widgetURL(Self.opens)

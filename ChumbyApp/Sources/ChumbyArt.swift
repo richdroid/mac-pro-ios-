@@ -117,3 +117,46 @@ struct StillSea: View {
         }
     }
 }
+
+// The Chumby's own button: a rounded slab of colour with a glossy cap and a darker rim, like its control panel's. In the
+// logo's own blue family, so it reads as kin to the wordmark and octopus above it. Shared with the ring card and the
+// Dynamic Island (12-03), so their Snooze and Stop are the app's own gel, not plain system capsules.
+struct ChumbyGel: View {
+    let colors: [UInt32]
+    var rim: UInt32
+    // The glow under it: smaller where a card's edge would cut it off (the Lock Screen card, the island).
+    var shadow: CGFloat = 10
+    // The ring keys' two: Snooze in Home's Skip blue (the octopus's sea), Stop in the ringing page's orange.
+    static let snooze: (colors: [UInt32], rim: UInt32) = ([0x6a96e2, 0x3a69bd, 0x2b5cad], 0x1f4589)
+    static let stop: (colors: [UInt32], rim: UInt32) = ([0xff8f5e, 0xfc5825, 0xdc4410], 0x9c2c08)
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        shape.fill(LinearGradient(colors: colors.map(ChumbyPalette.hex), startPoint: .top, endPoint: .bottom))
+            .overlay(alignment: .top) {
+                // The gloss: a soft sheen that ends at the big digits' cap line, as on the panel's own buttons, so it never
+                // cuts through a number or a strikethrough.
+                shape.fill(LinearGradient(colors: [.white.opacity(0.38), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom))
+                    .padding(3)
+                    .mask(LinearGradient(stops: [.init(color: .white, location: 0), .init(color: .white, location: 0.30), .init(color: .clear, location: 0.40)], startPoint: .top, endPoint: .bottom))
+            }
+            .overlay(shape.strokeBorder(.white.opacity(0.35), lineWidth: 1))
+            .overlay(shape.inset(by: 0.5).stroke(LinearGradient(colors: [.clear, ChumbyPalette.hex(rim)], startPoint: .center, endPoint: .bottom), lineWidth: 1.5))
+            .shadow(color: ChumbyPalette.hex(rim).opacity(0.35), radius: shadow, y: shadow / 2)
+    }
+}
+
+// The octopus asleep with a "z" over him: Snooze's mark, his nap, as Home's Skip slab shows a skipped alarm. One drawing
+// for the card, the island and the ringing page's key (gate, 12-03: the page's "z" sat over his head, the card's beside it).
+struct RingSnoozeMark: View {
+    var size: CGFloat
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            OctopusMark(color: .white, eyes: ChumbyPalette.hex(0x1f2f5c), blink: 0.08).frame(width: size * 1.2, height: size)
+            Text("z").font(.custom("Trebuchet MS", size: size * 0.62).weight(.bold)).foregroundStyle(.white)
+                .shadow(color: ChumbyPalette.hex(0x1f2f5c), radius: 0.5)
+                .offset(x: size * 0.32, y: -size * 0.42)
+        }
+        .padding(.trailing, size * 0.2)
+        .accessibilityHidden(true)
+    }
+}
