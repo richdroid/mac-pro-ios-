@@ -1078,8 +1078,10 @@ struct AlarmsTab: View {
             // The day's row brought on screen; on film, its switch flipped on (the wake rings too) and back off.
             case "calaside", "calasidefilm":
                 Task {
-                    try? await Task.sleep(nanoseconds: 1_500_000_000)
-                    if let k = wake.plan.first?.key { scrollTo = "cal-" + k }
+                    // By the row's own ForEach identity (its key): an .id inside a List row isn't found by scrollTo.
+                    for _ in 0..<40 where wake.plan.first?.standsAside == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+                    try? await Task.sleep(nanoseconds: 800_000_000)
+                    if let k = wake.plan.first?.key { scrollTo = k }
                     guard ChumbyModel.pose == "calasidefilm" else { return }
                     try? await Task.sleep(nanoseconds: 3_000_000_000)
                     if let w = wake.plan.first { withAnimation { wake.setRings(w, true, in: model.state) } }
@@ -1458,7 +1460,6 @@ struct AlarmsTab: View {
                         if status == .stillOn && !wake.running && !wake.queued { RowNote(icon: "exclamationmark.circle.fill", text: "Still on the Chumby; it’ll ring") }
                     }
                     .zoomSource(item.key, in: editNS)
-                    .id("cal-" + item.key)
                 }
             } else if wake.rules.enabled {
                 Text("Chumby can’t see your calendar, so these can’t follow it.").foregroundStyle(.secondary)
