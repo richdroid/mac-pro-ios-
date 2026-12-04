@@ -277,6 +277,14 @@ struct ArtistPage: View {
         _story = State(initialValue: Self.kept[name]?.story)
     }
     @MainActor static var kept: [String: (cover: ArtRef?, story: Story?)] = [:]
+    // His story with the artist asked for at the tap (run 114 gate: open upright it came after the page was pictured,
+    // which turned in as dashes); the page takes it if it's in by its first frame or awaits the same answer.
+    @MainActor static var early: [String: Task<Story, Never>] = [:]
+    @MainActor static func prefetch(_ name: String) {
+        guard kept[name]?.story == nil, early[name] == nil else { return }
+        let median = LengthFill.shared.median
+        early[name] = Task.detached(priority: .userInitiated) { await HistoryDB.reader.story(artist: name, median: median) }
+    }
     @State private var apple: URL?
     @State private var similar: [Entry] = []
     @State private var theirs: [Entry] = []
@@ -353,7 +361,8 @@ struct ArtistPage: View {
     private func load() async {
         let opened = Date()
         let median = LengthFill.shared.median
-        async let st = HistoryDB.reader.story(artist: name, median: median)
+        let pre = Self.early.removeValue(forKey: name)
+        async let st = pre?.value ?? HistoryDB.reader.story(artist: name, median: median)
         async let c = ArtistArt.ref(name)
         async let inf = ArtistInfo.load(name)
         // His own story (the phone's history, quick) before the page turns in: it turns in whole (PushTurn waits for this,

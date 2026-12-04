@@ -370,6 +370,8 @@ struct StartEditBar: View {
                     .buttonStyle(W8Press())
             }
             .cover(isPresented: $adding) { PaneReader { AddTilesView { adding = false } } }
+            // Every size's glyph loaded as the bar appears (run 114 gate: resize froze 1.22 s paging in the swapped symbol).
+            .background { HStack { ForEach(TileSize.allCases, id: \.self) { Image(systemName: icon($0)) } }.opacity(0.001).allowsHitTesting(false).accessibilityHidden(true) }
             .transition(.offset(y: 70).combined(with: .opacity))
         }
     }

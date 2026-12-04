@@ -94,6 +94,7 @@ struct RootView: View {
         // waits (0.35 s at most) for its own figures, so it turns in whole rather than assembling in steps.
         opener.go = { g in
             guard !PushTurn.shared.busy else { return }
+            if case .artist(let a) = g.route { ArtistPage.prefetch(a) }
             PushTurn.shared.forward("page", waitsForPage: true) {
                 var t = Transaction(); t.disablesAnimations = true
                 withTransaction(t) { stack.wrappedValue.append(.page(g)) }

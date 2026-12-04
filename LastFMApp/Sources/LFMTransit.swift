@@ -287,8 +287,13 @@ struct AfterTurn<C: View>: View {
         guard let top = nav.topViewController, top !== before, top.view.window != nil, nav.transitionCoordinator == nil else { return }
         // The page in the stack, then two frames on time (0.15 s at most): its first frame drawn and the main thread free, so
         // the turn-out's swing isn't spent on frames that never show (run 109 gate: home → hub showed one turning frame).
-        // (A wait for two on-time frames here cost the home tap 0.19 s for one more turn-out frame, run 113: taken out.)
-        if found !== top { found = top; foundAt = now; return }
+        // Two on-time frames before the turn, 80 ms at most (run 113: up to 150 ms cost the home tap 0.19 s; run 114: with
+        // none the home turn-out showed one frame and Back froze mid-turn on a still-busy main thread).
+        if found !== top { found = top; foundAt = now; lastTick = now; onTime = 0; return }
+        let period = max(l.targetTimestamp - l.timestamp, 1.0 / 120)
+        onTime = now - lastTick < period * 1.6 ? onTime + 1 : 0
+        lastTick = now
+        if onTime < 2, now - foundAt < 0.08 { return }
         // A detail page: its own figures first (0.25 s at most), so it turns in whole.
         // 0.35 s at most (open upright his figures came after 0.25 s and the picture showed dashes, run 113).
         if waits, readyAt == nil, now - foundAt < 0.35 { return }
