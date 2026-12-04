@@ -987,6 +987,15 @@ enum SavedAddress {
 
 // How long the octopus's line stays up (Richard, 12-04: "the octopus messages disappear too quickly"): long enough to read,
 // 1.5 s plus 60 ms a word, never under 3 s. A tap puts it away sooner; a finger on it keeps it.
+extension ChumbyState {
+    // Whether the ring at `at` is the alarm that took its shift day (12-04): a calendar one-off held switched off at that
+    // very minute. Skipping it from a widget, Siri or Shortcuts would leave the shift with no alarm, so they don't.
+    func takesTheDay(_ at: Date) -> Bool {
+        let m = String(Int((at.timeIntervalSince1970 / 60).rounded()))
+        return alarms.contains { $0.isCalendar && $0.when == "once" && !$0.isOn && $0.time == m }
+    }
+}
+
 enum OctoSay {
     static func onScreen(_ text: String) -> TimeInterval {
         let words = text.split { $0 == " " || $0 == "\n" }.count

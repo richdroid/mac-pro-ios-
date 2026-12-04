@@ -797,7 +797,7 @@ function chumbyScene(q, s) {
   // the minute his one-off rang, 30 minutes ago; the one-off itself has left the list.
   if (scene === 'precedencepast' && a === 'state') {
     const m = String(Math.floor(Date.now() / 60000) - 30);
-    return json({ ...stateNow(data.state), skipped: null, alarms: [alarm({ name: 'Work', time: '405', enabled: '0' }), alarm({ name: 'omg', when: 'daily', time: '660' }),
+    return json({ ...stateNow(data.state), skipped: null, rang: { t: +m * 60 + 2, name: 'Up early' }, alarms: [alarm({ name: 'Work', time: '405', enabled: '0' }), alarm({ name: 'omg', when: 'daily', time: '660' }),
       alarm({ name: 'Calendar: Shift', when: 'once', time: m, enabled: '0' })] });
   }
   if (scene === 'orphan' && a === 'state') {

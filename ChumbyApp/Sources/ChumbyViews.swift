@@ -955,6 +955,7 @@ struct HomeTab: View {
         squishedAt = Date()
         line += 1
         let text = Self.lines[OctoDeck.next(count: Self.lines.count)]
+        holding = false     // a new line never inherits a finger that was on the old one
         withAnimation(.spring(duration: 0.4, bounce: 0.35)) { say = text }
         puff(7)
         hideSay(after: OctoSay.onScreen(text), line: line)

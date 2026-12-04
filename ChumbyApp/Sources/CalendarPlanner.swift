@@ -273,17 +273,29 @@ enum DayPrecedence {
     }
     // The days that stand aside, by PlannedWake key. `skipped` is the Chumby's one skip (an alarm of his he skipped doesn't
     // take the day), `defaults` the no-work defaults (NoWorkDefault.id), `now` the Chumby's clock.
+    // When the Chumby says alarms of his began ringing or ended (seconds): its newest ring, the missed list's rung ones and
+    // its ring ends. A day held aside stays so after his alarm's minute only if one of these shows that alarm rang
+    // (regate 12-04: his 1 PM skipped from the widget or the Chumby left no alarm for the shift).
+    static func ringTimes(_ s: ChumbyState) -> [Double] {
+        var out: [Double] = []
+        if let r = s.rang, !r.name.hasPrefix(Alarm.calendarPrefix), r.name != "Nap" { out.append(r.t) }
+        out += s.missed.filter { $0.rang && !$0.name.hasPrefix(Alarm.calendarPrefix) && $0.name != "Nap" }.map(\.at)
+        out += s.ends.filter { !$0.name.hasPrefix(Alarm.calendarPrefix) && $0.name != "Nap" }.map(\.t)
+        return out
+    }
     static func decide(_ plan: [PlannedWake], alarms: [Alarm], skipped: SkippedAlarm?, rules: WakeRules, defaults: Set<String>,
-                       now: Date, calendar cal: Calendar) -> [String: StandAside] {
+                       now: Date, calendar cal: Calendar, rings: [Double] = []) -> [String: StandAside] {
         var out: [String: StandAside] = [:]
         for w in plan where !w.skipped && !rules.ringAnyway.contains(w.key) && w.wake > now {
             let start = dayStart(w.wake, hour: rules.dayStartHour, cal)
             let name = WakePlanner.alarmName(w)
-            // Already held aside on the Chumby, at a minute now behind: that alarm has rung (and a one-off may have left
-            // the list since), so the day stays as it was set, never flipping back under him.
+            // Already held aside on the Chumby, at a minute now behind: if the Chumby shows his alarm rang then (began, or
+            // ended within the hour), the day stays as set, even after a one-off has left the list. With no such record
+            // (skipped from the widget, Siri or the Chumby's own SKIP) the wake comes back: when in doubt, ring.
             if let held = alarms.first(where: { $0.isCalendar && $0.when == "once" && !$0.isOn && $0.name == name }),
                let m = Double(held.time), case let t = Date(timeIntervalSince1970: m * 60), t >= start, t < w.wake, t <= now {
-                out[w.key] = StandAside(name: "", at: t); continue
+                if rings.contains(where: { $0 >= m * 60 - 5 && $0 <= m * 60 + 3600 }) { out[w.key] = StandAside(name: "", at: t) }
+                continue
             }
             var best: StandAside?
             for a in alarms where a.isOn && isHis(a) && forTheDay(a, defaults: defaults) {

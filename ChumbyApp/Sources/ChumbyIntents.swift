@@ -59,6 +59,9 @@ func chumbySetSkip(_ on: Bool) async throws -> String {
                 let s = try AlarmWriter.strict(await api.fresh("state"))
                 if let k = s.skipped, k.date > Date() { said = "The \(when(k.date)) alarm is already skipped. Nothing was changed."; return }
                 guard let n = s.nextRing() else { return }
+                // The alarm that took a shift day (ruling 12-04): skipped from here, the shift's own alarm, held off on
+                // the Chumby, wouldn't come back by itself. The app's own Skip puts it back; from here, nothing changes.
+                if s.takesTheDay(n.at) { said = "\(n.at.formatted(date: .omitted, time: .shortened)) is today’s wake-up, so it wasn’t skipped. Open Chumby to change it."; return }
                 confirmed = took(try await api.post("skip", extra: "&name=" + ChumbyAPI.enc(n.alarm.name) + "&at=\(Int((n.at.timeIntervalSince1970 / 60).rounded()))"))
                 said = "Skipped \(when(n.at))." + (s.ring(of: n.alarm, after: n.at.addingTimeInterval(60)).map { " It rings again \(when($0))." } ?? "")
                 asked = true

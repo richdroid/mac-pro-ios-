@@ -156,7 +156,7 @@ final class CalendarWake: ObservableObject {
     func aside(in s: ChumbyState) -> [String: StandAside] {
         guard rules.enabled else { return [:] }
         return DayPrecedence.decide(plan, alarms: s.alarms, skipped: s.skipped, rules: rules, defaults: defaults,
-                                    now: s.chumbyNow ?? Date(), calendar: ChumbyClock.calendar)
+                                    now: s.chumbyNow ?? Date(), calendar: ChumbyClock.calendar, rings: DayPrecedence.ringTimes(s))
     }
     private func markAside() {
         guard let s = lastState, !Self.sample || Self.asidePose else { return }
@@ -183,7 +183,7 @@ final class CalendarWake: ObservableObject {
         var r = rules; r.ringAnyway.remove(item.key)
         var w = item; w.skipped = false
         return DayPrecedence.decide([w], alarms: s.alarms, skipped: s.skipped, rules: r, defaults: defaults,
-                                    now: s.chumbyNow ?? Date(), calendar: ChumbyClock.calendar)[item.key]
+                                    now: s.chumbyNow ?? Date(), calendar: ChumbyClock.calendar, rings: DayPrecedence.ringTimes(s))[item.key]
     }
     // The alarm that would take the day had he not brought the calendar wake back (for the note under the row).
     func wouldTake(_ item: PlannedWake, in s: ChumbyState) -> StandAside? {
@@ -282,7 +282,7 @@ final class CalendarWake: ObservableObject {
         let rulesNow = rules, storedMarks = UserDefaults.standard.stringArray(forKey: Self.defaultsKey)
         let decide: (ChumbyState) -> [String: StandAside] = { s in
             on ? DayPrecedence.decide(wanted, alarms: s.alarms, skipped: s.skipped, rules: rulesNow, defaults: NoWorkDefault.marks(stored: storedMarks, alarms: s.alarms),
-                                      now: s.chumbyNow ?? Date(), calendar: ChumbyClock.calendar) : [:]
+                                      now: s.chumbyNow ?? Date(), calendar: ChumbyClock.calendar, rings: DayPrecedence.ringTimes(s)) : [:]
         }
         // Whether a rule was changed by hand since the last update that went through (see CalendarKeep).
         let signature = WakePlanner.signature(rules)
@@ -705,7 +705,7 @@ struct CalendarDaySheet: View {
                         }
                     }
                 } else {
-                    LeadPicker(title: "Wake", note: item.standsAside != nil && !item.skipped ? "\(shortTime(item.wake)) skipped" : "Rings at \(item.wake.formatted(date: .omitted, time: .shortened))", suffix: "",
+                    LeadPicker(title: "Wake", note: item.skipped ? "\(shortTime(item.wake)) off" : item.standsAside != nil ? "\(shortTime(item.wake)) skipped" : "Rings at \(item.wake.formatted(date: .omitted, time: .shortened))", suffix: "",
                                keep: item.ruleLead > 0 ? [item.ruleLead] : [], usual: item.ruleLead > 0 ? item.ruleLead : nil,
                                value: Binding(get: { item.lead }, set: { wake.rules.leadOverrides[key] = ($0 == item.ruleLead && item.ruleLead > 0) ? nil : $0 }))
                 }

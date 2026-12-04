@@ -805,8 +805,8 @@ do {
     let omg = alarm("omg", "daily", "660")                                     // the no-work default, kept for ages
     let calOn = once(name, w.wake)
     let one = once("Up early", at(2026, 11, 11, 13))
-    func decide(_ alarms: [Alarm], rules: WakeRules = r, plan p: [PlannedWake] = plan, defaults: Set<String> = [NoWorkDefault.id(alarm("omg", "daily", "660"))], skipped: SkippedAlarm? = nil, clock: Date = now) -> [String: StandAside] {
-        DayPrecedence.decide(p, alarms: alarms, skipped: skipped, rules: rules, defaults: defaults, now: clock, calendar: ny)
+    func decide(_ alarms: [Alarm], rules: WakeRules = r, plan p: [PlannedWake] = plan, defaults: Set<String> = [NoWorkDefault.id(alarm("omg", "daily", "660"))], skipped: SkippedAlarm? = nil, clock: Date = now, rings: [Double] = []) -> [String: StandAside] {
+        DayPrecedence.decide(p, alarms: alarms, skipped: skipped, rules: rules, defaults: defaults, now: clock, calendar: ny, rings: rings)
     }
     // A one-off at 1 PM, before the 3:20 wake: it takes the day.
     let d = decide([omg, calOn, one])
@@ -879,7 +879,20 @@ do {
     expect(state([calOn, wed]).ring(of: wed, after: now) == at(2026, 11, 18, 12, 30), "without a stand-aside, a calendar day keeps it quiet as before")
     // Once his alarm's minute has gone by, the day stays as set, even after the one-off has left the list.
     let after = at(2026, 11, 11, 14)
-    expect(decide([omg] + held, clock: after)[w.key]?.at == at(2026, 11, 11, 13), "his alarm rang: the wake stays skipped, never flipping back")
+    let rangAt = at(2026, 11, 11, 13).timeIntervalSince1970 + 2
+    expect(decide([omg] + held, clock: after, rings: [rangAt])[w.key]?.at == at(2026, 11, 11, 13), "his alarm rang (the Chumby's record): the wake stays skipped, never flipping back")
+    expect(decide([omg] + held, clock: after, rings: [rangAt + 9 * 60])[w.key] != nil, "or its ring ended within the hour (a Stop at 1:09)")
+    // Regate 12-04, alarm safety: his 1 PM skipped from the widget, Siri or the Chumby's SKIP leaves no ring record.
+    expect(decide([omg] + held + [once("Up early", at(2026, 11, 11, 13), on: false)], clock: after).isEmpty, "his 1 PM skipped, opened at 2 PM: no ring on record, so 3:20 rings again")
+    var skippedDay = state([omg] + held); skippedDay.now = after.timeIntervalSince1970
+    _ = skippedDay.applyCalendar(plan, keep: CalendarKeep(plan: plan, events: [shift]), aside: decide(skippedDay.alarms, clock: after))
+    expect(skippedDay.alarms.contains { $0.isCalendar && $0.isOn && $0.time == mins(w.wake) }, "and the Chumby gets the 3:20 wake back on")
+    expect(decide([omg] + held, clock: after, rings: [at(2026, 11, 11, 11).timeIntervalSince1970]).isEmpty, "a ring at another hour proves nothing")
+    var rec = state([one]); rec.rang = Ring(t: rangAt, name: "Up early"); rec.ends = [RingEnd(t: rangAt + 60, kind: "stop", name: "Up early"), RingEnd(t: rangAt, kind: "stop", name: "Calendar: Shift")]
+    rec.missed = [ChumbyState.Missed(at: 1, rang: true, name: "Nap")]
+    expect(DayPrecedence.ringTimes(rec) == [rangAt, rangAt + 60], "ring records: his own rings and ends, never a calendar alarm's or a nap's")
+    // Skipping it from a widget, Siri or Shortcuts is refused (chumbySetSkip): the Chumby can't bring the wake back.
+    expect(state([omg] + held + [one]).takesTheDay(at(2026, 11, 11, 13)) && !state([omg, calOn, one]).takesTheDay(at(2026, 11, 11, 13)), "the ring that took the day is known as such")
     expect(decide([omg, calOn], clock: after).isEmpty, "but a wake never held aside isn't skipped after the fact")
     // Two calendar events in a day: the plan wakes for the first, and only an alarm before that wake takes the day.
     let dentist = event("d1", "Dentist", at(2026, 11, 12, 12), hours: 1)
