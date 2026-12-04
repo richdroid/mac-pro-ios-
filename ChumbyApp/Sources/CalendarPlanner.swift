@@ -197,6 +197,7 @@ enum NoWorkDefault {
 struct StandAside: Equatable {
     var name: String            // the alarm that took the day ("" once that has rung and left the list)
     var at: Date                // when it rings: the minute the calendar alarm is held at, switched off
+    var repeats = false         // a repeating alarm: quiet again if he brings the calendar wake back (calendar day)
 }
 enum DayPrecedence {
     // "Set for that day": a one-off, or any repeating alarm of his except the no-work default (omg, daily 11 AM), which he marks in its editor (NoWorkDefault) and which stays quiet on calendar days.
@@ -222,24 +223,26 @@ enum DayPrecedence {
     // What rings that day and why, in plain words (Richard, 12-04: "always intuitive"), for the day's page. `aside` is the
     // day's stand-aside, `wouldTake` the alarm that would take it had he not brought the wake back, `alarms` the Chumby's
     // list, `defaults` the no-work defaults.
-    static func summary(_ w: PlannedWake, aside: StandAside?, wouldTake: StandAside?, alarms: [Alarm], defaults: Set<String>, calendar cal: Calendar = .current) -> [String] {
+    static func summary(_ w: PlannedWake, aside: StandAside?, wouldTake: StandAside?, alarms: [Alarm], defaults: Set<String>,
+                        now: Date = Date(), calendar cal: Calendar = .current) -> [String] {
         func t(_ d: Date) -> String { short(d, cal) }
-        func named(_ n: String) -> String { n.isEmpty ? "" : " (“\(n)”)" }
-        if w.skipped { return ["Nothing rings for \(w.shown): you switched this day off."] }
         var out: [String] = []
-        if let a = aside {
-            out.append("You’re up at \(t(a.at))\(named(a.name)): an alarm you set comes first, so \(t(w.wake)) doesn’t ring.")
+        if w.skipped {
+            out.append("\(t(w.wake)) is off: you switched this day off.")
+        } else if let a = aside {
+            out.append(a.at <= now ? "You were up at \(t(a.at)), so \(t(w.wake)) is skipped." : "You’re up at \(t(a.at)), so \(t(w.wake)) is skipped.")
         } else if let a = wouldTake {
-            out.append("\(t(a.at)) rings\(named(a.name)), then \(t(w.wake)) for \(w.shown), as you asked.")
+            // Brought back: a one-off rings as well; a repeating alarm is quiet on a calendar day, as every repeating one is.
+            out.append(a.repeats ? "\(t(w.wake)) rings. Your \(t(a.at)) alarm stays quiet that day." : "\(t(a.at)) rings, then \(t(w.wake)).")
         } else {
-            out.append("\(t(w.wake)) rings for \(w.shown).")
+            out.append("\(t(w.wake)) rings.")
         }
         let day = cal.startOfDay(for: w.wake)
         let quiet = alarms.filter { $0.isOn && $0.when != "once" && defaults.contains(NoWorkDefault.id($0)) }.compactMap { a -> String? in
             guard let d = a.nextFire(after: day.addingTimeInterval(-1), calendar: cal), cal.isDate(d, inSameDayAs: day) else { return nil }
             return (a.name.isEmpty ? "Your \(t(d)) alarm" : "\(a.name) (\(t(d)))")
         }
-        if let q = quiet.first { out.append("\(q) stays quiet: it’s your no-work alarm.") }
+        if !w.skipped, let q = quiet.first { out.append("\(q) stays quiet: it’s your no-work alarm.") }
         return out
     }
     // The days that stand aside, by PlannedWake key. `skipped` is the Chumby's one skip (an alarm of his he skipped doesn't
@@ -260,7 +263,7 @@ enum DayPrecedence {
             for a in alarms where a.isOn && isHis(a) && forTheDay(a, defaults: defaults) {
                 guard let d = a.nextFire(after: start.addingTimeInterval(-1), calendar: cal), d >= start, d < w.wake, d > now else { continue }
                 if let k = skipped, k.name == a.name, abs(d.timeIntervalSince1970 - k.at) < 60 { continue }
-                if best == nil || d < best!.at { best = StandAside(name: a.name, at: d) }
+                if best == nil || d < best!.at { best = StandAside(name: a.name, at: d, repeats: a.when != "once") }
             }
             if let best { out[w.key] = best }
         }

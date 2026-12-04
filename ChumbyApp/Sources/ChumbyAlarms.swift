@@ -1428,14 +1428,14 @@ struct AlarmsTab: View {
                         // Ruling 12-04: an earlier alarm of his own takes the day, said plainly, with one tap to bring the wake back.
                         if !item.skipped, let a = item.standsAside {
                             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                                RowNote(icon: "sun.horizon", text: "\(shortTime(item.wake)) skipped: you’re up at \(shortTime(a.at))", color: ChumbyPalette.cal(scheme == .dark))
+                                RowNote(icon: "sun.horizon", text: "Skipped: you’re up at \(shortTime(a.at))", color: ChumbyPalette.cal(scheme == .dark))
                                 Text("·").foregroundStyle(.secondary)
                                 Button("Undo") { model.tick(); wake.ringAnyway(item, true) }.buttonStyle(.borderless).font(.subheadline.weight(.semibold))
                                     .accessibilityLabel("Ring at \(shortTime(item.wake)) too")
                             }
                         } else if !item.skipped, let a = wake.wouldTake(item, in: model.state) {
                             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                                RowNote(icon: "alarm", text: "Rings too: you’re up at \(shortTime(a.at))")
+                                RowNote(icon: "alarm", text: a.repeats ? "Your \(shortTime(a.at)) stays quiet" : "Rings too: you’re up at \(shortTime(a.at))")
                                 Text("·").foregroundStyle(.secondary)
                                 Button("Skip it") { model.tick(); wake.ringAnyway(item, false) }.buttonStyle(.borderless).font(.subheadline.weight(.semibold))
                                     .accessibilityLabel("Skip \(shortTime(item.wake))")

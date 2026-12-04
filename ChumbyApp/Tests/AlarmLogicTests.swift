@@ -891,16 +891,20 @@ do {
     expect(decide([c2, once("Early", at(2026, 11, 12, 9, 30))], plan: p2)[p2[0].key]?.at == at(2026, 11, 12, 9, 30), "one before the first wake does")
     expect(decide([c2, once("Last night", at(2026, 11, 12, 2))], plan: p2).isEmpty, "one in the small hours belongs to the night before")
     expect(!DayPrecedence.isHis(alarm("Nap", "once", "1")) && DayPrecedence.isHis(omg), "naps aren't his day's alarms")
-    // The day's page says what rings and why, in plain words.
+    // The day's page says what rings and why, in plain words, true for a repeating alarm too (gate 12-04).
     let dflt: Set<String> = [NoWorkDefault.id(omg)]
-    let sum1 = DayPrecedence.summary(w, aside: d[w.key], wouldTake: nil, alarms: [omg, one], defaults: dflt, calendar: ny)
-    expect(sum1 == ["You’re up at 1 PM (“Up early”): an alarm you set comes first, so 3:20 PM doesn’t ring.", "omg (11 AM) stays quiet: it’s your no-work alarm."], "taken: who wakes him, why the wake doesn't ring, and the default quiet")
-    let sum2 = DayPrecedence.summary(w, aside: nil, wouldTake: d[w.key], alarms: [omg], defaults: dflt, calendar: ny)
-    expect(sum2.first == "1 PM rings (“Up early”), then 3:20 PM for CR Shift: Screener, as you asked.", "brought back: both, in order")
-    let sum3 = DayPrecedence.summary(w, aside: nil, wouldTake: nil, alarms: [alarm("omg", "daily", "660", on: false)], defaults: dflt, calendar: ny)
-    expect(sum3 == ["3:20 PM rings for CR Shift: Screener."], "plain day: the wake, and nothing about a default that's off")
+    let sum1 = DayPrecedence.summary(w, aside: d[w.key], wouldTake: nil, alarms: [omg, one], defaults: dflt, now: now, calendar: ny)
+    expect(sum1 == ["You’re up at 1 PM, so 3:20 PM is skipped.", "omg (11 AM) stays quiet: it’s your no-work alarm."], "taken: who wakes him, the wake skipped, the default quiet")
+    expect(DayPrecedence.summary(w, aside: d[w.key], wouldTake: nil, alarms: [], defaults: dflt, now: at(2026, 11, 11, 14), calendar: ny).first == "You were up at 1 PM, so 3:20 PM is skipped.", "after his alarm: in the past")
+    expect(DayPrecedence.summary(w, aside: nil, wouldTake: d[w.key], alarms: [omg], defaults: dflt, now: now, calendar: ny).first == "1 PM rings, then 3:20 PM.", "brought back over a one-off: both, in order")
+    let rep = fresh[w.key]!
+    expect(rep.repeats && DayPrecedence.summary(w, aside: nil, wouldTake: rep, alarms: [], defaults: dflt, now: now, calendar: ny).first == "3:20 PM rings. Your 1 PM alarm stays quiet that day.", "brought back over his daily 1 PM: the truth, it stays quiet")
+    var back2 = state([omg, daily1, calOn]); var rb = r; rb.ringAnyway = [w.key]
+    _ = back2.applyCalendar(plan, keep: CalendarKeep(plan: plan, events: [shift]), aside: decide(back2.alarms, rules: rb))
+    expect(back2.ring(of: daily1, after: now) != at(2026, 11, 11, 13) && back2.nextRing(after: now)?.at == w.wake, "and on the Chumby: 3:20 rings, the daily 1 PM is quiet, as the words say")
+    expect(DayPrecedence.summary(w, aside: nil, wouldTake: nil, alarms: [alarm("omg", "daily", "660", on: false)], defaults: dflt, now: now, calendar: ny) == ["3:20 PM rings."], "plain day: the wake, no title, nothing about a default that's off")
     var wsk = w; wsk.skipped = true
-    expect(DayPrecedence.summary(wsk, aside: nil, wouldTake: nil, alarms: [], defaults: dflt, calendar: ny).first?.hasPrefix("Nothing rings") == true, "a day he switched off says so")
+    expect(DayPrecedence.summary(wsk, aside: nil, wouldTake: nil, alarms: [omg], defaults: dflt, now: now, calendar: ny) == ["3:20 PM is off: you switched this day off."], "a day he switched off says so")
 }
 
 section("what the Chumby plays (a=state music)")

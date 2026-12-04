@@ -668,7 +668,7 @@ struct CalendarDaySheet: View {
             // What rings that day and why (ruling 12-04), with one tap to bring a skipped wake back or skip it again.
             Section {
                 let would = wake.wouldTake(item, in: model.state)
-                ForEach(DayPrecedence.summary(item, aside: item.standsAside, wouldTake: would, alarms: model.state.alarms, defaults: wake.defaults), id: \.self) {
+                ForEach(DayPrecedence.summary(item, aside: item.standsAside, wouldTake: would, alarms: model.state.alarms, defaults: wake.defaults, now: model.state.chumbyNow ?? Date()), id: \.self) {
                     Text($0).fixedSize(horizontal: false, vertical: true)
                 }
                 if !item.skipped, item.standsAside != nil {
@@ -676,7 +676,7 @@ struct CalendarDaySheet: View {
                 } else if !item.skipped, would != nil {
                     Button("Skip \(shortTime(item.wake))") { model.tick(); wake.ringAnyway(item, false) }.foregroundStyle(.tint)
                 }
-            } header: { SectionHead(icon: "alarm", text: "That day") }
+            } header: { SectionHead(icon: "alarm", text: "What rings") }
             Section {
                 Picker("Wake", selection: Binding(get: { item.exact }, set: { exact in
                     Haptic.fire(.tick)
@@ -694,7 +694,7 @@ struct CalendarDaySheet: View {
                         }
                     }
                 } else {
-                    LeadPicker(title: "Wake", note: "Rings at \(item.wake.formatted(date: .omitted, time: .shortened))", suffix: " before",
+                    LeadPicker(title: "Wake", note: item.standsAside != nil && !item.skipped ? "Skipped · would be \(item.wake.formatted(date: .omitted, time: .shortened))" : "Rings at \(item.wake.formatted(date: .omitted, time: .shortened))", suffix: " before",
                                keep: item.ruleLead > 0 ? [item.ruleLead] : [], usual: item.ruleLead > 0 ? item.ruleLead : nil,
                                value: Binding(get: { item.lead }, set: { wake.rules.leadOverrides[key] = ($0 == item.ruleLead && item.ruleLead > 0) ? nil : $0 }))
                 }
