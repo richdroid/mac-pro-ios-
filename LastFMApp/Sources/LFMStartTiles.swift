@@ -109,12 +109,23 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     }
     private func save() { if let d = try? JSONEncoder().encode(tiles) { UserDefaults.standard.set(d, forKey: Self.key) } }
 
-    func begin(_ id: String) {
-        withAnimation(W8.decelerate(W8.press)) { editing = true; selected = id }
-        swallowNextTap = true
+    // A tile held: the edit state is due once the finger lifts (the tile's tap begins it), or after 2 s whatever happens.
+    @ObservationIgnored var pending: String?
+    func hold(_ id: String) {
+        pending = id
         #if canImport(UIKit)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         #endif
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            // Never under a finger: wait for the glass to be clear.
+            while TouchClock.shared.fingers > 0, pending == id { try? await Task.sleep(nanoseconds: 100_000_000) }
+            if pending == id { pending = nil; begin(id) }
+        }
+    }
+    func begin(_ id: String) {
+        pending = nil
+        withAnimation(W8.decelerate(W8.press)) { editing = true; selected = id }
     }
     func end() { withAnimation(W8.decelerate(W8.press)) { editing = false; selected = nil; drag = .zero }; swallowNextTap = false }
     func choose(_ id: String) { withAnimation(W8.decelerate(W8.press)) { selected = selected == id ? nil : id } }
@@ -235,7 +246,10 @@ struct StartGrid: View {
                 Button { tap(t) } label: { StartTileFace(tile: t).equatable().frame(width: s.w, height: s.h) }
                     .modifier(TilePress(w8: w8))
                     .contentShape(Rectangle())
-                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in layout.begin(t.id) })
+                    // The hold only marks the tile (a tick of the haptic); the edit state begins as the finger lifts, through
+                    // the button's own release. Begun under the finger, this button was swapped for its edit form while its
+                    // tilt's touch recogniser still reported the touch, and SwiftUI aborted (run 112, start-edit crash).
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in layout.hold(t.id) })
             }
         }
         .overlay(alignment: .topTrailing) { if chosen { CheckCorner() } }
@@ -274,6 +288,8 @@ struct StartGrid: View {
     }
 
     private func tap(_ t: StartTile) {
+        // The release of a hold: the edit state begins now, with the finger off the glass.
+        if let p = layout.pending { layout.begin(p); return }
         if layout.swallowNextTap { layout.swallowNextTap = false; return }
         if layout.editing { layout.choose(t.id); return }
         if t.kind == .pin, let p = t.pin { open.go(Go(route: p.route, zoom: nil)); return }

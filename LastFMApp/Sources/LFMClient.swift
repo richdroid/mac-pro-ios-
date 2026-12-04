@@ -69,7 +69,11 @@ final class TouchClock: @unchecked Sendable {
     static let shared = TouchClock()
     private let lock = NSLock()
     private var last = Date.distantPast
-    func touched() { lock.lock(); last = Date(); lock.unlock() }
+    private var down = 0
+    func touched() { lock.lock(); last = Date(); down += 1; lock.unlock() }
+    func lifted() { lock.lock(); down = max(0, down - 1); lock.unlock() }
+    // Fingers on the glass now (counted by MotionProbe's watcher; 0 where it doesn't run).
+    var fingers: Int { lock.lock(); defer { lock.unlock() }; return down }
     var lastTouch: Date { lock.lock(); defer { lock.unlock() }; return last }
 }
 
