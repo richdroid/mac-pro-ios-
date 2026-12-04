@@ -117,6 +117,7 @@ struct RemoteScreenView: View {
     // The Pencil: once one has touched the Screen, the dock offers Write (Scribble types into the Mac's focused field).
     @AppStorage("screenPencilSeen") private var pencilSeen = false
     @AppStorage("screenLastFront") private var lastFront = ""
+    @AppStorage("screenLastFrontName") private var lastFrontName = ""
 
     @State private var writing = false
 
@@ -586,10 +587,21 @@ struct RemoteScreenView: View {
             // the top, centred across; the dock centred in what's left under it.
             // The Mac's picture has the whole display, centred (Richard, 2026-12-03: "I'd prefer full screen on the Mac
             // when in this view"); the keys float over its foot and fade away (dock, showControls).
+            // Where the band the Mac's shape leaves under it holds the keys (open flat 76 pt, folded sideways 95), the
+            // picture sits against the top and the keys stay in the band, covering nothing and never straddling the
+            // picture's edge (11-11 "look at the bar"); only where it can't do they float over the foot and fade.
+            // The keys keep clear of the cover's camera as the picture does.
             let space = clear(CGRect(x: 0, y: 0, width: w, height: h))
             let whole = fitted(in: space)
-            p.picture = whole.offsetBy(dx: 0, dy: max((space.height - whole.height) / 2, 0))
-            p.dock = CGRect(x: 0, y: max(h - dock - 10, 0), width: w, height: dock)
+            let band = space.maxY - whole.maxY
+            if band >= dock + 12 {
+                p.picture = whole
+                p.dock = clear(CGRect(x: space.minX, y: whole.maxY + (band - dock) / 2, width: space.width, height: dock))
+            } else {
+                p.picture = whole.offsetBy(dx: 0, dy: max((space.height - whole.height) / 2, 0))
+                p.dock = clear(CGRect(x: space.minX, y: max(h - dock - 10, 0), width: space.width, height: dock))
+                p.dockOverlay = true
+            }
             p.crease = kind == .flatLandscape ? fold.crease : nil
         }
         return p
@@ -645,8 +657,8 @@ struct RemoteScreenView: View {
                 place(MacKeyboardView(keys: keys), p.keyboard)
                 place(modifierRow, p.modRow)
                 place(trackpad, p.trackpad)
-                if p.kind == .flatLandscape || p.kind == .closedLandscape { controlsReveal(area) }
-                place(dock(area.width, crease: p.crease, anchored: p.dock.width > 1), p.dock)
+                if p.dockOverlay { controlsReveal(area, crease: p.crease) }
+                place(dock(p.dock.width, crease: p.crease.map { $0.offsetBy(dx: -p.dock.minX, dy: 0) }, anchored: p.dock.width > 1, overlay: p.dockOverlay), p.dock)
             }
             .opacity(placed ? 1 : 0)
             // The one field the system keyboard types into, wherever its button is.
@@ -1308,7 +1320,8 @@ struct RemoteScreenView: View {
     // return) and the right one this screen's (keyboard, clipboard, close), each on its own page, nothing on the crease.
     static let dockKey: CGFloat = 44
     var controlsVisible: Bool { controlsShown || typing || showPanel || model.pose == "screenkeys" || model.pose == "screenpanel" || model.pose == "screenwrite" }
-    @ViewBuilder func dock(_ width: CGFloat, crease: CGRect?, anchored: Bool = false) -> some View {
+    @ViewBuilder func dock(_ width: CGFloat, crease: CGRect?, anchored: Bool = false, overlay: Bool = false) -> some View {
+        let visible = !overlay || controlsVisible
         Group {
             if let crease, crease.minX > 0, crease.maxX < width {
                 // Each capsule on its own page, 12 pt in from the display's edge and clear of the fold; the app's keys
@@ -1332,9 +1345,9 @@ struct RemoteScreenView: View {
                 .frame(width: width)
             }
         }
-        .opacity(controlsVisible ? 1 : 0)
-        .allowsHitTesting(controlsVisible)
-        .animation(.easeInOut(duration: 0.25), value: controlsVisible)
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+        .animation(.easeInOut(duration: 0.25), value: visible)
         // Any touch on the keys keeps them up for a while longer.
         .simultaneousGesture(TapGesture().onEnded { showControls() })
     }
@@ -1351,23 +1364,34 @@ struct RemoteScreenView: View {
             capsule { dockKeys(level: 1, anchored: anchored) }
             capsule { dockKeys(level: 2, anchored: anchored) }
             capsule { dockKeys(level: 3, anchored: anchored) }
+            capsule { dockKeys(level: 4, anchored: anchored) }
         }
     }
-    // The app's side: its button (glyph and name), its keys, return; while typing also ⌘ and the arrows. `level` gives
-    // way where there's less room: 1 without the typing arrows, 2 without ⌘ and with three of the app's keys, 3 with two.
+    // The app's side: its button (glyph and name), its keys, return; while typing also ⌘ and ← →. `level` gives way
+    // where there's less room: 1 without ← →, 2 without ⌘ (all the app's keys kept), 3 with three of them, 4 with two.
+    // Keys without a modifier (esc, Tab, the arrows, return) repeat while held, as on the keyboard (11-07).
     @ViewBuilder func dockKeys(level: Int = 0, compact: Bool = false, anchored: Bool = false) -> some View {
         let k = Self.dockKey
         appButton(side: k, anchored: anchored, named: true)
-        ForEach(Array(context.keys.prefix(level >= 3 ? 2 : level >= 2 ? 3 : 5).enumerated()), id: \.offset) { _, c in
-            glyphKey(c.label, icon: c.icon, c.a11y) { keys.tap(c.sym, with: c.mods) }
+        ForEach(Array(context.keys.prefix(level >= 4 ? 2 : level >= 3 ? 3 : 5).enumerated()), id: \.offset) { _, c in
+            if c.mods.isEmpty {
+                MacKeyCap(label: c.label, icon: c.icon, sym: c.sym, keys: keys, a11y: c.a11y, size: c.icon == nil ? 15 : 17, glass: true)
+                    .frame(width: c.icon == nil ? k + 6 : k, height: k)
+                    .simultaneousGesture(TapGesture().onEnded { showControls() })
+            } else {
+                glyphKey(c.label, icon: c.icon, c.a11y) { keys.tap(c.sym, with: c.mods) }
+            }
         }
-        glyphKey("", icon: "return", "Return") { keys.tap(MacKey.returnKey) }
+        // Return, except where nothing takes keys (the MacPro Console).
+        if context != .console {
+            MacKeyCap(label: "", icon: "return", sym: MacKey.returnKey, keys: keys, a11y: "Return", size: 17, glass: true).frame(width: k, height: k)
+        }
         if typing, level < 2 {
-            MacKeyCap(label: "⌘", sym: MacKey.command, keys: keys, a11y: "Command", size: 16).frame(width: k - 6, height: k - 8).padding(.horizontal, 3)
+            MacKeyCap(label: "⌘", sym: MacKey.command, keys: keys, a11y: "Command", size: 16, glass: true).frame(width: k, height: k)
         }
         if typing, level < 1 {
             ForEach([(MacKey.left, "arrow.left", "Left arrow"), (MacKey.right, "arrow.right", "Right arrow")], id: \.0) { key in
-                glyphKey("", icon: key.1, key.2) { keys.tap(key.0) }
+                MacKeyCap(label: "", icon: key.1, sym: key.0, keys: keys, a11y: key.2, size: 17, glass: true).frame(width: k, height: k)
             }
         }
     }
@@ -1416,12 +1440,15 @@ struct RemoteScreenView: View {
         }
     }
     // The foot of the display, while the keys are away: a tap or a swipe up brings them back. A short line shows where.
-    @ViewBuilder func controlsReveal(_ area: CGSize) -> some View {
+    @ViewBuilder func controlsReveal(_ area: CGSize, crease: CGRect? = nil) -> some View {
         if !controlsVisible {
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
+                // Never on the fold: at the foot of the left page, where the app's keys come back.
+                let left = crease.map { $0.height > $0.width ? $0.minX : area.width } ?? area.width
                 Capsule().fill(.white.opacity(0.35)).frame(width: 40, height: 4).padding(.bottom, 8)
-                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .bottom)
+                    .frame(width: left, alignment: .bottom).frame(minHeight: 30, alignment: .bottom)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture { showControls() }
                     .gesture(DragGesture(minimumDistance: 8).onEnded { v in if v.translation.height < -6 { showControls() } })
@@ -1492,7 +1519,8 @@ extension RemoteScreenView {
     // the parts of other postures are in the view at no size, and a popover on each of them presented none.
     func appButton(side: CGFloat?, tight: Bool = false, anchored: Bool = false, named: Bool = false) -> some View {
         let name = front.now?.front?.name ?? ""
-        if named { return AnyView(namedAppButton(name, anchored: anchored)) }
+        // The last app seen in front names the button from the first frame, so it doesn't read "Mac" and then change width.
+        if named { return AnyView(namedAppButton(name.isEmpty ? lastFrontName : name, anchored: anchored)) }
         return AnyView(Button {
             tick(.light)
             if context == .terminal { front.loadTerminal(model.api) }
@@ -1665,6 +1693,7 @@ extension RemoteScreenView {
     }
     func frontChanged(_ now: MacWindows?) {
         if let b = now?.front?.bundle, b != lastFront { lastFront = b }
+        if let n = now?.front?.name, n != lastFrontName { lastFrontName = n }
         guard let now, let w = now.frontWindow else { return }
         if let want = followWant, now.front?.bundle == want {
             followWant = nil; followWindow = true; zoomTo(w)
@@ -1753,6 +1782,8 @@ struct ScreenPlan: Equatable {
     var modRow = CGRect.zero
     var trackpad = CGRect.zero
     var dock = CGRect.zero
+    // The keys float over the picture's foot and fade (landscape where the band under the picture is too short).
+    var dockOverlay = false
     var crease: CGRect?
     // Folded beside the camera: one place per tool down the side, in ScreenTool's order, in place of the function row.
     var tools: [CGRect] = []
@@ -1949,6 +1980,8 @@ struct MacKeyCap: View {
     var size: CGFloat = 13
     // The symbol ⇧ gives, printed over the key's own as on a MacBook; with ⇧ on it's the one that reads.
     var alt: String? = nil
+    // On the landscape overlay's glass: no plate, a soft capsule of light while held (it still repeats when held).
+    var glass = false
     @GestureState private var pressing = false
     var body: some View {
         let latch = keys.latched[sym]
@@ -1968,8 +2001,10 @@ struct MacKeyCap: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(lit ? .black : .white)
-        .background(lit ? Color.white.opacity(latch == .locked ? 1 : 0.82) : Color.white.opacity(pressing ? 0.3 : 0.12),
-                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background {
+            if glass { Capsule().fill(lit ? Color.white.opacity(latch == .locked ? 1 : 0.82) : Color.white.opacity(pressing ? 0.22 : 0)) }
+            else { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(lit ? Color.white.opacity(latch == .locked ? 1 : 0.82) : Color.white.opacity(pressing ? 0.3 : 0.12)) }
+        }
         // Locked shows a small light, as Caps Lock does.
         .overlay(alignment: .bottom) { if latch == .locked { Capsule().fill(macBlue).frame(width: 10, height: 3).padding(.bottom, 3) } }
         .scaleEffect(pressing ? 0.94 : 1)
