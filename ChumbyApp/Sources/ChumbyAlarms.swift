@@ -1088,6 +1088,27 @@ struct AlarmsTab: View {
                     try? await Task.sleep(nanoseconds: 3_000_000_000)
                     if let w = wake.plan.first { withAnimation { wake.setRings(w, false, in: model.state) } }
                 }
+            // The build's other states of a taken day: brought back, skipped by hand, and an ordinary shift day (Monday's).
+            case "caldayback": if let w = wake.plan.first { wake.rules.ringAnyway.insert(w.key); openDay(w.key) }
+            case "caldayskipped": if let w = wake.plan.first { wake.rules.skipped.insert(w.key); openDay(w.key) }
+            case "calskippedrow":
+                Task {
+                    if let w = wake.plan.first { wake.rules.skipped.insert(w.key) }
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    if let k = wake.plan.first?.key { scrollTo = k }
+                }
+            case "caldayplain": if wake.plan.count > 2 { openDay(wake.plan[2].key) }
+            case "caldaypast": if let k = wake.plan.first?.key { openDay(k) }
+            // On film: the day's page, its switch flipped on (the wake rings too) and off again.
+            case "caldayasidefilm":
+                Task {
+                    for _ in 0..<40 where wake.plan.first?.standsAside == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+                    if let k = wake.plan.first?.key { openDay(k) }
+                    try? await Task.sleep(nanoseconds: 3_500_000_000)
+                    if let w = wake.plan.first { withAnimation { wake.setRings(w, true, in: model.state) } }
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    if let w = wake.plan.first { withAnimation { wake.setRings(w, false, in: model.state) } }
+                }
             // The no-work switch in the editor of his omg (the mock's precedence list).
             case "editornowork":
                 Task {
@@ -1448,7 +1469,7 @@ struct AlarmsTab: View {
                         if !item.skipped, let a = item.standsAside {
                             RowNote(icon: "sun.horizon", text: "Skipped · up at \(shortTime(a.at))", color: ChumbyPalette.cal(scheme == .dark))
                         } else if !item.skipped, let a = wake.wouldTake(item, in: model.state) {
-                            RowNote(icon: "alarm", text: a.repeats ? "Your \(shortTime(a.at)) stays quiet" : "Rings too: you’re up at \(shortTime(a.at))")
+                            RowNote(icon: "alarm", text: a.repeats ? "Your \(shortTime(a.at)) stays quiet" : "Rings too, after your \(shortTime(a.at))")
                         } else if !item.skipped, let other = wake.alsoRinging(item, in: model.state) { RowNote(icon: "alarm", text: "Also rings earlier: \(other)") }
                         if status == .missing && !wake.running && !wake.queued {
                             HStack(alignment: .firstTextBaseline, spacing: 5) {

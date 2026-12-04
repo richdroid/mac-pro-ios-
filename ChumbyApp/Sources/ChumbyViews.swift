@@ -1170,6 +1170,11 @@ struct HomeTab: View {
                         try? await Task.sleep(nanoseconds: 4_000_000_000); await ChumbyRingActions.stop(from: "film")
                     }
                 }
+                // For the build's shots and film: the octopus says a line, which stays long enough to read (12-04).
+                if ChumbyModel.pose == "octosay" && !demoed {
+                    demoed = true
+                    Task { try? await Task.sleep(nanoseconds: 2_000_000_000); poke() }
+                }
                 // For the build's film: the alarm rings, is snoozed, then stopped.
                 if ChumbyModel.pose == "ringdemo" && !demoed {
                     demoed = true

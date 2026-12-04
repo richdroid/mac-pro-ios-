@@ -249,9 +249,12 @@ enum DayPrecedence {
             guard let d = a.nextFire(after: day.addingTimeInterval(-1), calendar: cal), cal.isDate(d, inSameDayAs: day) else { return nil }
             return (a.name.isEmpty ? "Your \(t(d)) alarm" : "\(a.name) (\(t(d)))")
         }
+        // The no-work alarm is named only where his own alarm changed the day; on an ordinary shift day it is simply quiet,
+        // and the day says only its wake (12-04 defaults). With no no-work alarm on that day there is nothing to add to the
+        // Wake row, so a plain day has no summary (gate 12-04).
+        if plain { return quiet.isEmpty ? [] : out }
         if !w.skipped, let q = quiet.first { out.append("\(q) stays quiet: it’s your no-work alarm.") }
-        // A plain day says nothing the Wake row doesn't ("Rings at 3:25 PM"), so it has no summary (gate 12-04).
-        return plain && out.count == 1 ? [] : out
+        return out
     }
     // The day's one switch (gate 12-04): on, the calendar wake rings whatever skipped it (his own skip goes; with an
     // earlier alarm of his, `taken`, it is brought back to ring beside it); off, a day brought back goes back to his

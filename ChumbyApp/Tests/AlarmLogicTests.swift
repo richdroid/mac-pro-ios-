@@ -903,7 +903,7 @@ do {
     _ = back2.applyCalendar(plan, keep: CalendarKeep(plan: plan, events: [shift]), aside: decide(back2.alarms, rules: rb))
     expect(back2.ring(of: daily1, after: now) != at(2026, 11, 11, 13) && back2.nextRing(after: now)?.at == w.wake, "and on the Chumby: 3:20 rings, the daily 1 PM is quiet, as the words say")
     expect(DayPrecedence.summary(w, aside: nil, wouldTake: nil, alarms: [alarm("omg", "daily", "660", on: false)], defaults: dflt, now: now, calendar: ny).isEmpty, "plain day: no summary, the Wake row says it")
-    expect(DayPrecedence.summary(w, aside: nil, wouldTake: nil, alarms: [omg], defaults: dflt, now: now, calendar: ny) == ["3:20 PM rings.", "omg (11 AM) stays quiet: it’s your no-work alarm."], "a plain day with the default quiet says both")
+    expect(DayPrecedence.summary(w, aside: nil, wouldTake: nil, alarms: [omg], defaults: dflt, now: now, calendar: ny) == ["3:20 PM rings."], "an ordinary shift day with omg on: the wake alone, omg not named")
     // Nothing marked yet (a background sync before any reading): the marks come from the list just read, so omg never
     // takes a shift day (regate 12-04, finding 1).
     let firstMarks = NoWorkDefault.marks(stored: nil, alarms: [omg, calOn])

@@ -16,7 +16,7 @@ concurrency:
 jobs:
   shots:
     runs-on: xcode-27
-    timeout-minutes: 75
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,7 +39,7 @@ jobs:
           grep -E "error:" dist/build.log | sort -u | head -40 > dist/build-notes.txt || true
       - name: Shots and films
         continue-on-error: true
-        timeout-minutes: 50
+        timeout-minutes: 80
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -62,39 +62,66 @@ jobs:
           node ci/mock-chumby.js &
           sleep 2
           P=http://127.0.0.1:9000/precedence
-          # Each pose on the mock's precedence list (tomorrow's shift taken by his 1 PM one-off), light and dark.
+          shot() { # display, file, address, launch args...
+            local d=$1 f=$2 addr=$3; shift 3
+            wd 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $addr "$@"
+            sleep 10
+            wd 30 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$f.png
+            wd 30 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+          }
+          # Each main pose on the precedence list (tomorrow's shift taken by his 1 PM one-off), light and dark.
           poses() { # display, suffix
             for A in light dark; do
               xcrun simctl ui "$DEVICE" appearance $A
-              for V in "calaside -tab 2 -pose calaside" "caldayaside -tab 2 -pose caldayaside" "editornowork -tab 2 -pose editornowork" "calday -tab 2 -pose calday" "home -tab 0"; do
-                set -- "$1" "$2" $V
-                wd 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $P "${@:4}"
-                sleep 10
-                wd 30 xcrun simctl io "$DEVICE" screenshot --display=$1 dist/chumby-$3-$A$2.png
-                wd 30 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
-                set -- "$1" "$2"
-              done
+              shot $1 chumby-calaside-$A$2 $P -tab 2 -pose calaside
+              shot $1 chumby-caldayaside-$A$2 $P -tab 2 -pose caldayaside
+              shot $1 chumby-caldayplain-$A$2 $P -tab 2 -pose caldayplain
+              shot $1 chumby-editornowork-$A$2 $P -tab 2 -pose editornowork
+              shot $1 chumby-home-$A$2 $P -tab 0
             done
             xcrun simctl ui "$DEVICE" appearance light
+            # The other states, light: brought back, skipped by hand (page and row), a nameless daily 1 PM taking the day
+            # (row, page, brought back), after his alarm has rung, and the octopus's line 1.5 s and 3.5 s after the tap.
+            shot $1 chumby-caldayback-light$2 $P -tab 2 -pose caldayback
+            shot $1 chumby-caldayskipped-light$2 $P -tab 2 -pose caldayskipped
+            shot $1 chumby-calskippedrow-light$2 $P -tab 2 -pose calskippedrow
+            shot $1 chumby-daily-calaside-light$2 http://127.0.0.1:9000/precedencedaily -tab 2 -pose calaside
+            shot $1 chumby-daily-caldayaside-light$2 http://127.0.0.1:9000/precedencedaily -tab 2 -pose caldayaside
+            shot $1 chumby-daily-caldayback-light$2 http://127.0.0.1:9000/precedencedaily -tab 2 -pose caldayback
+            shot $1 chumby-caldaypast-light$2 http://127.0.0.1:9000/precedencepast -tab 2 -pose caldaypast
+            wd 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $P -tab 0 -pose octosay
+            sleep 3.5; wd 30 xcrun simctl io "$DEVICE" screenshot --display=$1 dist/chumby-octosay-1s5-light$2.png
+            sleep 2; wd 30 xcrun simctl io "$DEVICE" screenshot --display=$1 dist/chumby-octosay-3s5-light$2.png
+            wd 30 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+            # Cold open: the same taken day's page relaunched with the kept list, shot at 1.5 s, before the Chumby answers.
+            wd 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $P -tab 2 -pose caldayaside
+            sleep 1.5; wd 30 xcrun simctl io "$DEVICE" screenshot --display=$1 dist/chumby-coldopen-light$2.png
+            wd 30 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
           }
-          # The row changing: scrolled to the day, its switch flipped on at about 4.5 s (the wake rings too) and off at 7.5 s.
-          film() { # display, suffix
-            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$1 --force dist/chumby-calasidefilm$2.mp4 > /dev/null 2>&1 & REC=$!
+          # Films: the row's switch flipped on and off, the day page's switch the same, and the octopus's line.
+          film() { # display, suffix, name, address, launch args...
+            local d=$1 sfx=$2 name=$3 addr=$4; shift 4
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/chumby-$name$sfx.mp4 > /dev/null 2>&1 & REC=$!
             sleep 2
-            wd 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $P -tab 2 -pose calasidefilm
-            sleep 12
+            wd 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $addr "$@"
+            sleep 13
             kill -INT $REC; ( sleep 30; kill -9 $REC 2>/dev/null ) & wait $REC
             wd 30 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
           }
-          poses 1 "-folded"; film 1 "-folded"; publish folded
+          films() { # display, suffix, octopus too (1/0)
+            film $1 "$2" calasidefilm $P -tab 2 -pose calasidefilm
+            film $1 "$2" caldayasidefilm $P -tab 2 -pose caldayasidefilm
+            [ "$3" = 1 ] && film $1 "$2" octosay $P -tab 0 -pose octosay
+          }
+          poses 1 "-folded"; films 1 "-folded" 1; publish folded
           git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && wd 600 swift build -c release 2>&1 | tail -1)
           D=/tmp/dh/.build/release/devicehubctl
           open -a DeviceHub; sleep 10
           wd 60 $D "$DEVICE" pose open; echo "unfold exit $?"; sleep 5
           wd 60 $D "$DEVICE" rotate 1; sleep 5
-          poses 3 "-portrait"; film 3 "-portrait"; publish portrait
+          poses 3 "-portrait"; films 3 "-portrait" 1; publish portrait
           wd 60 $D "$DEVICE" rotate 3 || true; sleep 5
-          poses 3 "-flat"; publish flat
+          poses 3 "-flat"; films 3 "-flat" 0; publish flat
           ls dist
       - name: Publish
         if: always()

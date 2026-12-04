@@ -17,10 +17,10 @@ final class CalendarWake: ObservableObject {
     static let refreshID = "local.macpro.Chumby.calendar"
     nonisolated static let prefix = Alarm.calendarPrefix
     // The build's simulator shots, which have no calendar, show a sample plan in these.
-    static let samplePoses: Set<String> = ["calendar", "calsettings", "calday", "caldayedit", "caldayown", "template", "alarmsdemo", "calonce", "caldaylead", "caldayusual", "calpushes", "calaside", "caldayaside", "calasidefilm"]
+    static let samplePoses: Set<String> = ["calendar", "calsettings", "calday", "caldayedit", "caldayown", "template", "alarmsdemo", "calonce", "caldaylead", "caldayusual", "calpushes", "calaside", "caldayaside", "calasidefilm", "caldayasidefilm", "caldayback", "caldayskipped", "calskippedrow", "caldayplain", "caldaypast"]
     static var sample: Bool { samplePoses.contains(ChumbyModel.pose) }
     // The build's shots of a day taken by his own alarm (ruling 12-04): the sample plan, decided on the mock's real list.
-    static var asidePose: Bool { ["calaside", "caldayaside", "calasidefilm"].contains(ChumbyModel.pose) }
+    static var asidePose: Bool { ["calaside", "caldayaside", "calasidefilm", "caldayasidefilm", "caldayback", "caldayskipped", "calskippedrow", "caldayplain", "caldaypast"].contains(ChumbyModel.pose) }
     let store = EKEventStore()
     // A change here updates the Chumby a moment later, wherever it was made, so nothing waits for a page to close.
     @Published var rules: WakeRules { didSet { save(); if rules != oldValue { refreshPlan(); soon() } } }
@@ -62,6 +62,14 @@ final class CalendarWake: ObservableObject {
             return w
         }
         samplePlan = [shift(1, 18, "Shift", work: true, lead: 160), shift(2, 13, "Dentist", work: false, lead: 120), shift(3, 18, "Shift", work: true, lead: 160)]
+        // The build's "after his alarm" shot: today's shift, its wake 40 minutes off, his alarm already rung (the mock's
+        // precedencepast list holds the calendar alarm off at that minute, 30 minutes ago).
+        if ChumbyModel.pose == "caldaypast" {
+            let start = Date().addingTimeInterval(40 * 60 + 160 * 60)
+            var w = PlannedWake(key: "Shift0", title: "Shift", start: start, wake: start.addingTimeInterval(-160 * 60), lead: 160, isWork: true)
+            w.ruleLead = rules.workLead
+            samplePlan.insert(w, at: 0)
+        }
         plan = samplePlan
         lastSync = Date().addingTimeInterval(-240)
     }
@@ -697,7 +705,7 @@ struct CalendarDaySheet: View {
                         }
                     }
                 } else {
-                    LeadPicker(title: "Wake", note: item.standsAside != nil && !item.skipped ? "Skipped · would be \(item.wake.formatted(date: .omitted, time: .shortened))" : "Rings at \(item.wake.formatted(date: .omitted, time: .shortened))", suffix: " before",
+                    LeadPicker(title: "Wake", note: item.standsAside != nil && !item.skipped ? "\(shortTime(item.wake)) skipped" : "Rings at \(item.wake.formatted(date: .omitted, time: .shortened))", suffix: "",
                                keep: item.ruleLead > 0 ? [item.ruleLead] : [], usual: item.ruleLead > 0 ? item.ruleLead : nil,
                                value: Binding(get: { item.lead }, set: { wake.rules.leadOverrides[key] = ($0 == item.ruleLead && item.ruleLead > 0) ? nil : $0 }))
                 }
