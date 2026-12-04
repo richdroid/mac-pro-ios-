@@ -84,12 +84,14 @@ struct MacWindows: Decodable, Equatable {
 // The keys that matter in the app in front, three of them, where the generic ones were: a terminal stops and clears, a
 // browser goes back, reloads and takes an address, Finder goes back, up and looks.
 enum ScreenContext: Equatable {
-    case terminal, browser, finder, other
+    case terminal, browser, finder, console, other
     init(bundle: String?) {
         switch bundle ?? "" {
         case "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.mitchellh.ghostty": self = .terminal
         case "com.apple.Safari", "com.google.Chrome", "org.mozilla.firefox", "company.thebrowser.Browser", "com.brave.Browser", "com.microsoft.edgemac": self = .browser
         case "com.apple.finder": self = .finder
+        // The Mac's own dashboard, full screen: nothing in it takes keys.
+        case "local.macpro.console": self = .console
         default: self = .other
         }
     }
@@ -98,9 +100,13 @@ enum ScreenContext: Equatable {
     }
     var keys: [Key] {
         switch self {
-        case .terminal: [Key(label: "⌃C", a11y: "Control-C", sym: 0x63, mods: [MacKey.control]),
-                         Key(label: "esc", a11y: "Escape", sym: MacKey.esc),
-                         Key(label: "clear", a11y: "Clear the window", sym: 0x6b, mods: [MacKey.command])]
+        // A terminal (Claude Code, the shell): stop, escape, complete, and the history up and down.
+        case .terminal: [Key(label: "esc", a11y: "Escape", sym: MacKey.esc),
+                         Key(label: "⌃C", a11y: "Control-C", sym: 0x63, mods: [MacKey.control]),
+                         Key(label: "", icon: "arrow.right.to.line", a11y: "Tab", sym: MacKey.tab),
+                         Key(label: "", icon: "arrow.up", a11y: "Up arrow", sym: MacKey.up),
+                         Key(label: "", icon: "arrow.down", a11y: "Down arrow", sym: MacKey.down)]
+        case .console: []
         case .browser: [Key(label: "", icon: "chevron.left", a11y: "Back", sym: 0x5b, mods: [MacKey.command]),
                         Key(label: "", icon: "arrow.clockwise", a11y: "Reload", sym: 0x72, mods: [MacKey.command]),
                         Key(label: "", icon: "character.cursor.ibeam", a11y: "Address bar", sym: 0x6c, mods: [MacKey.command])]
