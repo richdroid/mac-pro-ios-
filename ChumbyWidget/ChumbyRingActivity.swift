@@ -100,20 +100,6 @@ struct RingDetail: View {
     }
 }
 
-// The octopus asleep with a "z" over him: Snooze's mark, his nap, as Home's Skip slab shows a skipped alarm.
-struct RingSnoozeMark: View {
-    var size: CGFloat
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            OctopusMark(color: .white, eyes: RingCardLook.navy, blink: 0.08).frame(width: size * 1.2, height: size)
-            Text("z").font(RingCardLook.face(size * 0.62)).foregroundStyle(.white)
-                .shadow(color: RingCardLook.navy, radius: 0.5)
-                .offset(x: size * 0.32, y: -size * 0.42)
-        }
-        .padding(.trailing, size * 0.2)
-        .accessibilityHidden(true)
-    }
-}
 // One key's face: the words in white on the app's gel (12-03, Richard: Snooze "isn't in line with aesthetics, not
 // whimsical"). Snooze and Stop are one family: the same slab, gloss and rim, Snooze in the octopus's blue, Stop in orange.
 struct RingKeyFace<Label: View>: View {

@@ -437,9 +437,9 @@ struct RingScreen: View {
                     // The mark and the word are one piece: when the snooze's length arrives beside them they move over
                     // together (as a Label, the word jumped and the symbol slid across it; film, 11-20).
                     HStack(spacing: 8) {
-                        // Snooze is the octopus's nap: him asleep with his "z" rising, as on Home's Skip slab, on the
+                        // Snooze is the octopus's nap: him asleep with his "z", the card's own mark, on the
                         // same gel as Stop in the octopus's blue (12-03, Richard: "not whimsical or anything").
-                        HStack(spacing: 6) { SleepyOctopus(asleep: true, tint: .white).scaleEffect(0.62).frame(width: 38, height: 34); Text("Snooze") }.geometryGroup()
+                        HStack(spacing: 8) { RingSnoozeMark(size: 24); Text("Snooze") }.geometryGroup()
                         // Its room is kept while the first reading is on its way, as the card's lines are.
                         if let m = snoozeLength ?? (model.sys.ringing == nil ? "9 min" : nil) {
                             Text(m).fontWeight(.regular).foregroundStyle(.white.opacity(0.8)).opacity(snoozeLength == nil ? 0 : 1).transition(.opacity)
