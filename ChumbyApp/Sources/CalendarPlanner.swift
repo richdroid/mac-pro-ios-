@@ -190,6 +190,12 @@ enum WakePlanner {
 enum NoWorkDefault {
     static func id(_ a: Alarm) -> String { a.name.isEmpty ? "|" + a.when + "|" + a.time : a.name + "|" + a.when }
     // The marks as stored, or nil before any are, and the first choice made from the list then.
+    // The marks to decide with: as stored, else chosen from `alarms` (the list just read); with neither, nil, and nothing
+    // is decided (gate 12-04: an empty set before the first reading let omg take every shift day).
+    static func marks(stored: [String]?, alarms: [Alarm]?) -> Set<String> {
+        if let stored { return Set(stored) }
+        return seeded(alarms ?? [])
+    }
     static func seeded(_ alarms: [Alarm]) -> Set<String> {
         Set(alarms.filter { $0.name.caseInsensitiveCompare("omg") == .orderedSame && $0.when == "daily" && DayPrecedence.isHis($0) }.map(id))
     }

@@ -122,9 +122,10 @@ final class CalendarWake: ObservableObject {
     private var lastAside: String?
     // The no-work defaults (NoWorkDefault), kept on this phone; nil until first chosen.
     static let defaultsKey = "chumbyNoWorkDefault"
-    var defaults: Set<String> {
-        Set((UserDefaults.standard.stringArray(forKey: Self.defaultsKey)) ?? Array(NoWorkDefault.seeded(lastState?.alarms ?? [])))
-    }
+    var defaults: Set<String> { NoWorkDefault.marks(stored: UserDefaults.standard.stringArray(forKey: Self.defaultsKey), alarms: lastState?.alarms) }
+    // The list kept from the last run, at launch: the plan shows taken days at once, before the Chumby answers (gate 12-04:
+    // a cold open showed the shift's wake on, then flipped). Nothing is sent from it.
+    func prime(_ s: ChumbyState) { if lastState == nil { lastState = s; markAside() } }
     func isDefault(_ a: Alarm) -> Bool { defaults.contains(NoWorkDefault.id(a)) }
     // From the alarm's editor once saved: `was` as opened (nil for a new one), `now` as saved (nil when deleted).
     func markDefault(was: Alarm?, now: Alarm?, on: Bool) {
@@ -270,9 +271,9 @@ final class CalendarWake: ObservableObject {
         let wanted = rules.enabled ? plan.filter { !$0.skipped } : []
         let on = rules.enabled
         // Which days an earlier alarm of his takes, decided again from the list as read fresh for this save.
-        let rulesNow = rules, defaultsNow = defaults
+        let rulesNow = rules, storedMarks = UserDefaults.standard.stringArray(forKey: Self.defaultsKey)
         let decide: (ChumbyState) -> [String: StandAside] = { s in
-            on ? DayPrecedence.decide(wanted, alarms: s.alarms, skipped: s.skipped, rules: rulesNow, defaults: defaultsNow,
+            on ? DayPrecedence.decide(wanted, alarms: s.alarms, skipped: s.skipped, rules: rulesNow, defaults: NoWorkDefault.marks(stored: storedMarks, alarms: s.alarms),
                                       now: s.chumbyNow ?? Date(), calendar: ChumbyClock.calendar) : [:]
         }
         // Whether a rule was changed by hand since the last update that went through (see CalendarKeep).
@@ -298,7 +299,7 @@ final class CalendarWake: ObservableObject {
                 })
             }
             if r.saved { saved?(r.state) }
-            lastState = r.state; markAside()
+            noteState(r.state)
             lastSync = Date()
             UserDefaults.standard.set(lastSync, forKey: "wakeSynced")
             UserDefaults.standard.set(signature, forKey: "wakeRulesSynced")

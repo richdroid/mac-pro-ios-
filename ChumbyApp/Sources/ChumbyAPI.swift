@@ -984,3 +984,12 @@ enum SavedAddress {
         return String(data: d, encoding: .utf8)
     }
 }
+
+// How long the octopus's line stays up (Richard, 12-04: "the octopus messages disappear too quickly"): long enough to read,
+// 1.5 s plus 60 ms a word, never under 3 s. A tap puts it away sooner; a finger on it keeps it.
+enum OctoSay {
+    static func onScreen(_ text: String) -> TimeInterval {
+        let words = text.split { $0 == " " || $0 == "\n" }.count
+        return max(3, 1.5 + 0.06 * Double(words))
+    }
+}

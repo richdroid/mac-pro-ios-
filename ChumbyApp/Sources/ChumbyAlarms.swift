@@ -1446,7 +1446,7 @@ struct AlarmsTab: View {
                         if let short = item.shortNight { RowNote(icon: "moon.zzz", text: "Short night: \(short)") }
                         // Ruling 12-04: an earlier alarm of his own takes the day, said plainly; the switch is the one tap.
                         if !item.skipped, let a = item.standsAside {
-                            RowNote(icon: "sun.horizon", text: "Skipped: you’re up at \(shortTime(a.at))", color: ChumbyPalette.cal(scheme == .dark))
+                            RowNote(icon: "sun.horizon", text: "Skipped · up at \(shortTime(a.at))", color: ChumbyPalette.cal(scheme == .dark))
                         } else if !item.skipped, let a = wake.wouldTake(item, in: model.state) {
                             RowNote(icon: "alarm", text: a.repeats ? "Your \(shortTime(a.at)) stays quiet" : "Rings too: you’re up at \(shortTime(a.at))")
                         } else if !item.skipped, let other = wake.alsoRinging(item, in: model.state) { RowNote(icon: "alarm", text: "Also rings earlier: \(other)") }

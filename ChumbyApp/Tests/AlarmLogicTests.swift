@@ -904,6 +904,11 @@ do {
     expect(back2.ring(of: daily1, after: now) != at(2026, 11, 11, 13) && back2.nextRing(after: now)?.at == w.wake, "and on the Chumby: 3:20 rings, the daily 1 PM is quiet, as the words say")
     expect(DayPrecedence.summary(w, aside: nil, wouldTake: nil, alarms: [alarm("omg", "daily", "660", on: false)], defaults: dflt, now: now, calendar: ny).isEmpty, "plain day: no summary, the Wake row says it")
     expect(DayPrecedence.summary(w, aside: nil, wouldTake: nil, alarms: [omg], defaults: dflt, now: now, calendar: ny) == ["3:20 PM rings.", "omg (11 AM) stays quiet: it’s your no-work alarm."], "a plain day with the default quiet says both")
+    // Nothing marked yet (a background sync before any reading): the marks come from the list just read, so omg never
+    // takes a shift day (regate 12-04, finding 1).
+    let firstMarks = NoWorkDefault.marks(stored: nil, alarms: [omg, calOn])
+    expect(firstMarks == [NoWorkDefault.id(omg)] && decide([omg, calOn], defaults: firstMarks).isEmpty, "first sync with nothing stored: omg stays the default, the shift day stays on")
+    expect(NoWorkDefault.marks(stored: [], alarms: [omg]).isEmpty, "once he has cleared every mark, his choice stands")
     // The day's one switch (gate 12-04), never fighting him.
     var sw0 = r
     sw0 = DayPrecedence.switched(sw0, key: w.key, on: true, taken: true)
@@ -917,6 +922,14 @@ do {
     expect(plainOff.skipped == [w.key] && DayPrecedence.switched(plainOff, key: w.key, on: true, taken: false).skipped.isEmpty, "a plain day: off is his skip, on takes it back")
     var wsk = w; wsk.skipped = true
     expect(DayPrecedence.summary(wsk, aside: nil, wouldTake: nil, alarms: [omg], defaults: dflt, now: now, calendar: ny) == ["3:20 PM is off: you switched this day off."], "a day he switched off says so")
+}
+
+section("the octopus's line stays long enough to read (12-04)")
+do {
+    expect(OctoSay.onScreen("blub.") == 3, "a short line: 3 s at least")
+    expect(abs(OctoSay.onScreen("wake up to your internet life") - 3) < 0.001, "five words: still 3 s")
+    let long = Array(repeating: "word", count: 30).joined(separator: " ")
+    expect(abs(OctoSay.onScreen(long) - 3.3) < 0.001, "thirty words: 1.5 s plus 60 ms a word")
 }
 
 section("what the Chumby plays (a=state music)")
