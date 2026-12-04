@@ -1365,15 +1365,17 @@ struct RemoteScreenView: View {
             capsule { dockKeys(level: 2, anchored: anchored) }
             capsule { dockKeys(level: 3, anchored: anchored) }
             capsule { dockKeys(level: 4, anchored: anchored) }
+            capsule { dockKeys(level: 5, anchored: anchored) }
         }
     }
     // The app's side: its button (glyph and name), its keys, return; while typing also ⌘ and ← →. `level` gives way
-    // where there's less room: 1 without ← →, 2 without ⌘ (all the app's keys kept), 3 with three of them, 4 with two.
+    // where there's less room, the app's keys last (gate on ee77ed3: folded sideways a terminal lost ↑ ↓): 1 the button
+    // without the app's name, 2 without ← →, 3 without ⌘, 4 with three of the app's keys, 5 with two.
     // Keys without a modifier (esc, Tab, the arrows, return) repeat while held, as on the keyboard (11-07).
     @ViewBuilder func dockKeys(level: Int = 0, compact: Bool = false, anchored: Bool = false) -> some View {
         let k = Self.dockKey
-        appButton(side: k, anchored: anchored, named: true)
-        ForEach(Array(context.keys.prefix(level >= 4 ? 2 : level >= 3 ? 3 : 5).enumerated()), id: \.offset) { _, c in
+        namedAppButton(front.now?.front?.name ?? lastFrontName, anchored: anchored, showName: level < 1)
+        ForEach(Array(context.keys.prefix(level >= 5 ? 2 : level >= 4 ? 3 : 5).enumerated()), id: \.offset) { _, c in
             if c.mods.isEmpty {
                 MacKeyCap(label: c.label, icon: c.icon, sym: c.sym, keys: keys, a11y: c.a11y, size: c.icon == nil ? 15 : 17, glass: true)
                     .frame(width: c.icon == nil ? k + 6 : k, height: k)
@@ -1386,10 +1388,10 @@ struct RemoteScreenView: View {
         if context != .console {
             MacKeyCap(label: "", icon: "return", sym: MacKey.returnKey, keys: keys, a11y: "Return", size: 17, glass: true).frame(width: k, height: k)
         }
-        if typing, level < 2 {
+        if typing, level < 3 {
             MacKeyCap(label: "⌘", sym: MacKey.command, keys: keys, a11y: "Command", size: 16, glass: true).frame(width: k, height: k)
         }
-        if typing, level < 1 {
+        if typing, level < 2 {
             ForEach([(MacKey.left, "arrow.left", "Left arrow"), (MacKey.right, "arrow.right", "Right arrow")], id: \.0) { key in
                 MacKeyCap(label: "", icon: key.1, sym: key.0, keys: keys, a11y: key.2, size: 17, glass: true).frame(width: k, height: k)
             }
@@ -1540,7 +1542,7 @@ extension RemoteScreenView {
         .anchorPreference(key: PanelAnchorKey.self, value: .bounds) { anchored ? $0 : nil })
     }
     // On the glass overlay: the app's glyph and its name, so which app the keys are for is plain, and a tap opens its panel.
-    func namedAppButton(_ name: String, anchored: Bool) -> some View {
+    func namedAppButton(_ name: String, anchored: Bool, showName: Bool = true) -> some View {
         Button {
             tick(.light); showControls()
             if context == .terminal { front.loadTerminal(model.api) }
@@ -1548,7 +1550,7 @@ extension RemoteScreenView {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: name.isEmpty ? "macwindow" : AppsTab.symbol(name)).font(.system(size: 16, weight: .medium))
-                Text(name.isEmpty ? "Mac" : name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                if showName { Text(name.isEmpty ? "Mac" : name).font(.system(size: 15, weight: .semibold)).lineLimit(1) }
                 Image(systemName: "chevron.up").font(.system(size: 10, weight: .bold)).opacity(0.7)
             }
             .padding(.horizontal, 10)

@@ -98,6 +98,8 @@ jobs:
             shot screen-write$x $d 8 -tab 0 -pose screenwrite -openScreen YES
             # Long enough for the keys to have faded (5 s after the Screen shows) before the tap at the foot.
             FILM_WAIT=16 film screen-fade$x $d 8 "$FLOW" -tab 0 -pose screen -openScreen YES
+            # The keyboard up at 4 s and away at 7 s, twice, the keys riding on it.
+            FILM_WAIT=12 film screen-kb$x $d 10 "" -tab 0 -pose screenkbfilm -openScreen YES
           }
           # Folded upright and open upright keep their keys and trackpad (one still each, to see nothing broke).
           $D "$DEVICE" pose closed || true; sleep 5
@@ -110,6 +112,19 @@ jobs:
           shot screen-portrait 3 8 -tab 0 -pose screen -openScreen YES
           $D "$DEVICE" rotate 3 || true; sleep 5
           landscape 3 -open
+          # The turn between open flat and folded on its side and back, both displays, in the new layout.
+          for pass in "3 inner" "1 outer"; do
+            set -- $pass
+            $D "$DEVICE" pose open || true; $D "$DEVICE" rotate 3 || true; sleep 5
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$1 --force dist/macpro-screen-turn-$2.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -tab 0 -pose screen -openScreen YES > /dev/null
+            sleep 10
+            $D "$DEVICE" pose closed || true; sleep 7
+            $D "$DEVICE" pose open || true; sleep 7
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" $MAC || true
+          done
           date
           ls dist | wc -l; du -sh dist
       - name: Publish
