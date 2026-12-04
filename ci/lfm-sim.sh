@@ -129,6 +129,7 @@ hitches() {
 # as it runs.
 film() {
   local name=$1 display=$2 secs=$3; shift 3
+  echo "== film $name $(date -u +%T)"
   hitches clear
   xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/lfm-$name.mp4 > /dev/null 2>&1 & REC=$!
   sleep 3
