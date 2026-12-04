@@ -199,7 +199,7 @@ jobs:
     needs: shots
     if: ${{ !cancelled() }}
     runs-on: xcode-27
-    timeout-minutes: 185
+    timeout-minutes: 230
     steps:
       - uses: actions/checkout@v4
         with:
@@ -209,8 +209,9 @@ jobs:
           name: lastfm-sim
       - name: Films
         continue-on-error: true
-        # Run 37 reached 75 minutes in the upright films (the posture changes take a minute each on the runner).
-        timeout-minutes: 125
+        # Run 37 reached 75 minutes in the upright films (the posture changes take a minute each on the runner). Run 113 ran
+        # out at 125 during the open-flat films (home-open-pan, home-open-back, now-open-drift never filmed).
+        timeout-minutes: 170
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

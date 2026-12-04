@@ -287,13 +287,11 @@ struct AfterTurn<C: View>: View {
         guard let top = nav.topViewController, top !== before, top.view.window != nil, nav.transitionCoordinator == nil else { return }
         // The page in the stack, then two frames on time (0.15 s at most): its first frame drawn and the main thread free, so
         // the turn-out's swing isn't spent on frames that never show (run 109 gate: home → hub showed one turning frame).
-        if found !== top { found = top; foundAt = now; lastTick = now; onTime = 0; return }
-        let period = max(l.targetTimestamp - l.timestamp, 1.0 / 120)
-        onTime = now - lastTick < period * 1.6 ? onTime + 1 : 0
-        lastTick = now
-        if onTime < 2, now - foundAt < 0.15 { return }
+        // (A wait for two on-time frames here cost the home tap 0.19 s for one more turn-out frame, run 113: taken out.)
+        if found !== top { found = top; foundAt = now; return }
         // A detail page: its own figures first (0.25 s at most), so it turns in whole.
-        if waits, readyAt == nil, now - foundAt < 0.25 { return }
+        // 0.35 s at most (open upright his figures came after 0.25 s and the picture showed dashes, run 113).
+        if waits, readyAt == nil, now - foundAt < 0.35 { return }
         // Its figures drawn before its picture is taken (run 110: the picture had the "–" slots, the figures a frame later).
         if waits, let r = readyAt, now - r < 0.05 { return }
         turn(top, now)
@@ -305,6 +303,9 @@ struct AfterTurn<C: View>: View {
         link?.invalidate(); link = nil
         let still = cover, sh = shade
         cover = nil; shade = nil
+        // The page's picture taken before anything moves (run 113 gate: taken as the turn began, open upright it held the
+        // main thread 305 ms and swallowed the whole turn-out); the screen is still the leaving still meanwhile.
+        let preShot = w8 ? nil : vc?.view.snapshotView(afterScreenUpdates: false)
         let t0 = CACurrentMediaTime() + 0.02
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -369,7 +370,7 @@ struct AfterTurn<C: View>: View {
         // live page, still busy on the main thread, showed two or three held poses). One picture, drawn now (its first frame
         // is on screen), then nothing of the page's own work can hold the turn.
         // As the render server's snapshot (run 104: drawing it on the main thread cost 793 ms open upright, at the turn).
-        if let v = vc?.view, let win = v.window, let pic = v.snapshotView(afterScreenUpdates: false) {
+        if let v = vc?.view, let win = v.window, let pic = preShot {
             let r = v.convert(v.bounds, to: win)
             let inBox = UIView(frame: r)
             inBox.isUserInteractionEnabled = false
@@ -517,7 +518,12 @@ final class NoMenuBackItem: UIBarButtonItem {
     private(set) var pairID: String = UserDefaults.standard.string(forKey: "w8Pair") ?? "violet"
     var pair: Pair { Self.pairs.first { $0.id == pairID } ?? Self.pairs[0] }
     func choose(_ id: String) { pairID = id; UserDefaults.standard.set(id, forKey: "w8Pair") }
+    // Each live tile its own colour, spread across the palette (run 113 gate: three reds side by side by hash).
+    static let fixed: [String: Int] = ["profile": 0, "today": 6, "report7": 1, "report30": 7, "charts": 2, "library": 3,
+                                        "discover": 7, "rediscover": 4, "history": 9, "scrobbling": 8, "trend": 5, "loved": 1,
+                                        "friends": 2, "topArtist": 0, "now": 7]
     static func tile(_ key: String) -> Color {
+        if let i = fixed[key] { return tiles[i] }
         let h = key.unicodeScalars.reduce(5381) { ($0 &* 33) &+ Int($1.value) }
         return tiles[abs(h) % tiles.count]
     }
