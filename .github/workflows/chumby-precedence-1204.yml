@@ -16,7 +16,7 @@ concurrency:
 jobs:
   shots:
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,14 +39,25 @@ jobs:
           grep -E "error:" dist/build.log | sort -u | head -40 > dist/build-notes.txt || true
       - name: Shots and films
         continue-on-error: true
-        timeout-minutes: 35
+        timeout-minutes: 50
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set +e
           exec > >(tee dist/sim.log) 2>&1
+          # Round 1 hung somewhere in here for 50 min with nothing published: every step that can hang has a watchdog,
+          # and each posture's shots are published as soon as they're taken.
+          wd() { local secs=$1; shift; "$@" & local p=$!; ( sleep $secs; kill -9 $p 2>/dev/null && echo "watchdog: killed after ${secs}s: $*" ) & local w=$!; wait $p; local rc=$?; kill $w 2>/dev/null; return $rc; }
+          publish() { # phase name
+            echo "$GITHUB_SHA $1" > dist/phase.txt
+            (cd dist && rm -f ../shots-$1.zip && zip -qr ../shots-$1.zip . -i '*.png' '*.txt' '*.log' '*.mp4')
+            gh release view chumby-precedence-1204-shots >/dev/null 2>&1 || gh release create chumby-precedence-1204-shots --prerelease --title "Chumby precedence check (chumby-precedence-1204)" --notes "Branch chumby-precedence-1204."
+            wd 120 gh release upload chumby-precedence-1204-shots shots-$1.zip --clobber
+          }
           DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
           xcrun simctl list devices available | grep -m1 "$DEVICE"
           xcrun simctl boot "$DEVICE"
-          xcrun simctl bootstatus "$DEVICE" -b
+          wd 300 xcrun simctl bootstatus "$DEVICE" -b
           xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/Chumby.app
           node ci/mock-chumby.js &
           sleep 2
@@ -57,10 +68,10 @@ jobs:
               xcrun simctl ui "$DEVICE" appearance $A
               for V in "calaside -tab 2 -pose calaside" "caldayaside -tab 2 -pose caldayaside" "editornowork -tab 2 -pose editornowork" "calday -tab 2 -pose calday" "home -tab 0"; do
                 set -- "$1" "$2" $V
-                xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $P "${@:4}"
+                wd 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $P "${@:4}"
                 sleep 10
-                xcrun simctl io "$DEVICE" screenshot --display=$1 dist/chumby-$3-$A$2.png
-                xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+                wd 30 xcrun simctl io "$DEVICE" screenshot --display=$1 dist/chumby-$3-$A$2.png
+                wd 30 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
                 set -- "$1" "$2"
               done
             done
@@ -70,20 +81,20 @@ jobs:
           film() { # display, suffix
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$1 --force dist/chumby-calasidefilm$2.mp4 > /dev/null 2>&1 & REC=$!
             sleep 2
-            xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $P -tab 2 -pose calasidefilm
+            wd 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $P -tab 2 -pose calasidefilm
             sleep 12
-            kill -INT $REC; wait $REC
-            xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+            kill -INT $REC; ( sleep 30; kill -9 $REC 2>/dev/null ) & wait $REC
+            wd 30 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
           }
-          poses 1 "-folded"; film 1 "-folded"
-          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+          poses 1 "-folded"; film 1 "-folded"; publish folded
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && wd 600 swift build -c release 2>&1 | tail -1)
           D=/tmp/dh/.build/release/devicehubctl
           open -a DeviceHub; sleep 10
-          $D "$DEVICE" pose open; echo "unfold exit $?"; sleep 5
-          $D "$DEVICE" rotate 1; sleep 5
-          poses 3 "-portrait"; film 3 "-portrait"
-          $D "$DEVICE" rotate 3 || true; sleep 5
-          poses 3 "-flat"
+          wd 60 $D "$DEVICE" pose open; echo "unfold exit $?"; sleep 5
+          wd 60 $D "$DEVICE" rotate 1; sleep 5
+          poses 3 "-portrait"; film 3 "-portrait"; publish portrait
+          wd 60 $D "$DEVICE" rotate 3 || true; sleep 5
+          poses 3 "-flat"; publish flat
           ls dist
       - name: Publish
         if: always()
