@@ -1311,19 +1311,24 @@ struct RemoteScreenView: View {
     @ViewBuilder func dock(_ width: CGFloat, crease: CGRect?, anchored: Bool = false) -> some View {
         Group {
             if let crease, crease.minX > 0, crease.maxX < width {
+                // Each capsule on its own page, 12 pt in from the display's edge and clear of the fold; the app's keys
+                // give way (typing extras first, then its last keys) rather than run off the page.
                 HStack(spacing: 0) {
-                    capsule { dockKeys(anchored: anchored) }
-                        .frame(width: max(0, crease.minX - 12), alignment: .center)
+                    fittingKeys(anchored: anchored)
+                        .padding(.leading, 12)
+                        .frame(width: max(0, crease.minX - 12), alignment: .leading)
                     Color.clear.frame(width: crease.width + 24, height: 1)
                     capsule { dockTools() }
-                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.trailing, 12)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .frame(width: width)
             } else {
                 HStack(spacing: 12) {
-                    capsule { dockKeys(anchored: anchored) }
-                    capsule { dockTools() }
+                    fittingKeys(anchored: anchored)
+                    capsule { dockTools() }.fixedSize()
                 }
+                .padding(.horizontal, 12)
                 .frame(width: width)
             }
         }
@@ -1339,16 +1344,28 @@ struct RemoteScreenView: View {
             .frame(height: Self.dockKey + 4)
             .glassEffect(.regular, in: Capsule())
     }
-    // The app's side: its button (glyph and name), its keys, return; while typing also ⌘ and the arrows.
-    @ViewBuilder func dockKeys(compact: Bool = false, anchored: Bool = false) -> some View {
+    // The app's capsule at the most it can hold in the room there is.
+    func fittingKeys(anchored: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            capsule { dockKeys(level: 0, anchored: anchored) }
+            capsule { dockKeys(level: 1, anchored: anchored) }
+            capsule { dockKeys(level: 2, anchored: anchored) }
+            capsule { dockKeys(level: 3, anchored: anchored) }
+        }
+    }
+    // The app's side: its button (glyph and name), its keys, return; while typing also ⌘ and the arrows. `level` gives
+    // way where there's less room: 1 without the typing arrows, 2 without ⌘ and with three of the app's keys, 3 with two.
+    @ViewBuilder func dockKeys(level: Int = 0, compact: Bool = false, anchored: Bool = false) -> some View {
         let k = Self.dockKey
         appButton(side: k, anchored: anchored, named: true)
-        ForEach(Array(context.keys.enumerated()), id: \.offset) { _, c in
+        ForEach(Array(context.keys.prefix(level >= 3 ? 2 : level >= 2 ? 3 : 5).enumerated()), id: \.offset) { _, c in
             glyphKey(c.label, icon: c.icon, c.a11y) { keys.tap(c.sym, with: c.mods) }
         }
         glyphKey("", icon: "return", "Return") { keys.tap(MacKey.returnKey) }
-        if typing {
+        if typing, level < 2 {
             MacKeyCap(label: "⌘", sym: MacKey.command, keys: keys, a11y: "Command", size: 16).frame(width: k - 6, height: k - 8).padding(.horizontal, 3)
+        }
+        if typing, level < 1 {
             ForEach([(MacKey.left, "arrow.left", "Left arrow"), (MacKey.right, "arrow.right", "Right arrow")], id: \.0) { key in
                 glyphKey("", icon: key.1, key.2) { keys.tap(key.0) }
             }

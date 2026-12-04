@@ -72,7 +72,7 @@ jobs:
             sleep 3
             echo "$n launched at $(date -u +%T.%N | cut -c1-11) UTC"
             xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -frameLog YES "$@" > /dev/null
-            sleep 8
+            sleep ${FILM_WAIT:-8}
             ( IFS=';'; for t in $touches; do eval "$D \"$DEVICE\" $t" || echo "touch failed: $t"; sleep 2.5; done )
             sleep $tail
             xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-end.png > /dev/null 2>&1
@@ -84,7 +84,7 @@ jobs:
           # Landscape (Richard, 2026-12-03: "I'd prefer full screen on the Mac when in this view"): the keys fade a few
           # seconds after opening, a tap at the foot brings them back, then the app button and its panel by real taps,
           # and they fade again.
-          FLOW='touch 0.25 0.985 0.08;tap screen.app;tap "panel.Zoom In";touch 0.25 0.985 0.08;tap screen.app;tap panel.showall'
+          FLOW='touch 0.25 0.99 0.08;tap screen.app;tap "panel.Zoom In";touch 0.25 0.99 0.08;tap screen.app;tap panel.showall'
           landscape() {
             local d=$1 x=$2
             date; echo "landscape $x"
@@ -96,7 +96,8 @@ jobs:
             shot screen-panel$x $d 9 -tab 0 -pose screenpanel -openScreen YES
             shot screen-typing$x $d 8 -tab 0 -pose screentyping -openScreen YES
             shot screen-write$x $d 8 -tab 0 -pose screenwrite -openScreen YES
-            film screen-fade$x $d 8 "$FLOW" -tab 0 -pose screen -openScreen YES
+            # Long enough for the keys to have faded (5 s after the Screen shows) before the tap at the foot.
+            FILM_WAIT=16 film screen-fade$x $d 8 "$FLOW" -tab 0 -pose screen -openScreen YES
           }
           # Folded upright and open upright keep their keys and trackpad (one still each, to see nothing broke).
           $D "$DEVICE" pose closed || true; sleep 5
