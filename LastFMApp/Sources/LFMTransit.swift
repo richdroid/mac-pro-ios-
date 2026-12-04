@@ -215,6 +215,7 @@ struct AfterTurn<C: View>: View {
     private var readyAt: CFTimeInterval?
     private weak var found: UIViewController?
     private var foundAt: CFTimeInterval = 0
+    private var lastTick: CFTimeInterval = 0, onTime = 0
     private var label = ""
     private var moved: CFTimeInterval = 0
     private var outAngle: CGFloat = 50
@@ -284,8 +285,13 @@ struct AfterTurn<C: View>: View {
         // Never stuck: whatever is in front turns, a second after the push at most.
         if now - moved > 1.0 { turn(nav.topViewController, now); return }
         guard let top = nav.topViewController, top !== before, top.view.window != nil, nav.transitionCoordinator == nil else { return }
-        // The first display frame after the page is in the stack: its first frame is committed and the stall is over.
-        if found !== top { found = top; foundAt = now; return }
+        // The page in the stack, then two frames on time (0.15 s at most): its first frame drawn and the main thread free, so
+        // the turn-out's swing isn't spent on frames that never show (run 109 gate: home → hub showed one turning frame).
+        if found !== top { found = top; foundAt = now; lastTick = now; onTime = 0; return }
+        let period = max(l.targetTimestamp - l.timestamp, 1.0 / 120)
+        onTime = now - lastTick < period * 1.6 ? onTime + 1 : 0
+        lastTick = now
+        if onTime < 2, now - foundAt < 0.15 { return }
         // A detail page: its own figures first (0.25 s at most), so it turns in whole.
         if waits, readyAt == nil, now - foundAt < 0.25 { return }
         turn(top, now)
@@ -371,7 +377,12 @@ struct AfterTurn<C: View>: View {
             pic.layer.anchorPoint = CGPoint(x: 0, y: 0.5)
             pic.frame = inBox.bounds
             inBox.addSubview(pic)
-            if let c = still, c.superview === win { win.insertSubview(inBox, belowSubview: c) } else { win.addSubview(inBox) }
+            // Under the navigation bar, so Back stays where it is through the turn-in (run 109 gate: the picture covered it and
+            // Back blinked out until the page landed); under the leaving still, if it's still there.
+            if let nav = TopBar.navigation(), nav.view.window === win {
+                inBox.frame = nav.view.convert(r, from: win)
+                nav.view.insertSubview(inBox, belowSubview: nav.navigationBar)
+            } else if let c = still, c.superview === win { win.insertSubview(inBox, belowSubview: c) } else { win.addSubview(inBox) }
             let begin = t0 + Self.outTime + Self.dark
             let t = CABasicAnimation(keyPath: "transform.rotation.y")
             t.fromValue = inFrom * .pi / 180
