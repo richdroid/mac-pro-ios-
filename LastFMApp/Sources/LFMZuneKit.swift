@@ -639,11 +639,13 @@ struct LiveTile<Front: View, Back: View>: View {
     @ViewBuilder let back: () -> Back
     @State private var face = 0
     @State private var angle: Double = 0
+    @Environment(\.w8Mode) private var w8
     private var clock: TileClock { TileClock.shared }
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .bottomLeading) {
-                fill
+                // W8 mode: the Windows 8 tile palette under whatever the tile draws (covers still cover it).
+                (w8 && fill != .clear ? W8Theme.tile(id) : fill)
                 switch motion {
                 case .flip:
                     // Both faces built from the start (a face built at the flip's midpoint decoded its picture inside

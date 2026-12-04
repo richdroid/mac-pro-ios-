@@ -39,7 +39,8 @@ struct HomeView: View {
         .environment(\.turnstileArrived, Home.launchedDeep || !FirstFrames.launching)
         // Open flat, Windows 8's hub ground: one flat dark colour behind the groups (Xbox Music 8.1's), the imagery carried by
         // the hero (lastfm.md §30.6). Folded and upright the panorama draws its own picture.
-        .background { (pane || short ? Color(white: 0.075) : Color.black).ignoresSafeArea() }
+        // Open flat and sideways, Windows 8's coloured Start (W8Background); folded and upright WP7's black.
+        .background { if pane || short { W8Background() } else { Color.black.ignoresSafeArea() } }
         .toolbarBackground(.hidden, for: .navigationBar)
         // Start's edit state: W8's app bar at the foot (sizes, unpin, done).
         .overlay(alignment: .bottom) { StartEditBar() }
@@ -665,6 +666,8 @@ private struct MetroHero: View {
                     HStack(alignment: .bottom, spacing: 16 * u) {
                         TileCover(ref: s.art, px: 300).frame(width: 96 * u, height: 96 * u)
                             .overlay { Rectangle().strokeBorder(.black.opacity(0.35), lineWidth: 1) }
+                            // The now-playing band carries the accent (Xbox Music's), a bar under the cover.
+                            .overlay(alignment: .bottom) { Rectangle().fill(W8Theme.shared.pair.accent).frame(height: 4 * u).offset(y: 8 * u) }
                             .id(s.art.key).transition(.opacity)
                         VStack(alignment: .leading, spacing: 2 * u) {
                             Text(s.nowPlaying ? "now playing" : "last played").font(.zuneLower(size: 22 * u)).foregroundStyle(.white.opacity(0.75))

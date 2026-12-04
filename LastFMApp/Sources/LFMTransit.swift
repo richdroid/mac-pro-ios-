@@ -491,3 +491,95 @@ final class NoMenuBackItem: UIBarButtonItem {
     override var menu: UIMenu? { get { nil } set {} }
 }
 #endif
+
+// MARK: - Windows 8 colour (Richard, 12-03: "add color to the windows 8 mode btw its terribly drab rn"; "find something
+// colourful and fitting")
+
+// Windows 8.1's Start sat on a coloured background with an accent beside it, the tiles in the Windows 8 palette. Here, in
+// W8 mode only (open flat, sideways): a background/accent pair he picks (default violet, vivid), an original pattern drawn
+// in code in the spirit of 8.1's (soft arcs and ribbons in the accent, not Microsoft's art), tiles that carry no picture
+// filled from the W8 tile palette, and the accent on selection, the add-tiles page and the now-playing band. WP7 mode keeps
+// black, white and its magenta.
+@MainActor @Observable final class W8Theme {
+    static let shared = W8Theme()
+    struct Pair: Identifiable, Hashable { let id: String; let background: Color; let deep: Color; let accent: Color }
+    // Background / accent pairs in Windows 8.1's personalisation manner (the colour values alone).
+    static let pairs: [Pair] = [
+        Pair(id: "violet", background: Color(hex: 0x2A0F6B), deep: Color(hex: 0x180052), accent: Color(hex: 0x8C4BFF)),
+        Pair(id: "magenta", background: Color(hex: 0x5A0A4E), deep: Color(hex: 0x33002B), accent: Color(hex: 0xE3008C)),
+        Pair(id: "teal", background: Color(hex: 0x00505C), deep: Color(hex: 0x002E36), accent: Color(hex: 0x00ABA9)),
+        Pair(id: "blue", background: Color(hex: 0x0B2A6B), deep: Color(hex: 0x001740), accent: Color(hex: 0x2E8DEF)),
+        Pair(id: "red", background: Color(hex: 0x5C0F0F), deep: Color(hex: 0x330000), accent: Color(hex: 0xE51400)),
+        Pair(id: "green", background: Color(hex: 0x1E4A10), deep: Color(hex: 0x0E2A06), accent: Color(hex: 0x60A917)),
+    ]
+    // The Windows 8 tile palette, for tiles with no picture of their own.
+    static let tiles: [Color] = [0xA200FF, 0xFF0097, 0x00ABA9, 0x8CBF26, 0xA05000, 0xE671B8, 0xF09609, 0x1BA1E2, 0xE51400, 0x339933].map { Color(hex: $0) }
+    private(set) var pairID: String = UserDefaults.standard.string(forKey: "w8Pair") ?? "violet"
+    var pair: Pair { Self.pairs.first { $0.id == pairID } ?? Self.pairs[0] }
+    func choose(_ id: String) { pairID = id; UserDefaults.standard.set(id, forKey: "w8Pair") }
+    static func tile(_ key: String) -> Color {
+        let h = key.unicodeScalars.reduce(5381) { ($0 &* 33) &+ Int($1.value) }
+        return tiles[abs(h) % tiles.count]
+    }
+}
+extension Color {
+    init(hex: Int) { self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255) }
+}
+// In W8 mode: tiles take the W8 palette and the accent; WP7 mode is untouched.
+private struct W8ModeKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues { var w8Mode: Bool { get { self[W8ModeKey.self] } set { self[W8ModeKey.self] = newValue } } }
+
+// The Start background: the pair's colour, deepening to the right, with a few broad arcs and ribbons of the accent drawn
+// over it at low strength. One Canvas, drawn once per size and pair (no motion: the hub's pan moves it as a whole).
+struct W8Background: View {
+    private var theme: W8Theme { W8Theme.shared }
+    var body: some View {
+        let p = theme.pair
+        Canvas(rendersAsynchronously: true) { c, size in
+            let w = size.width, h = size.height
+            c.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(Gradient(colors: [p.background, p.deep]), startPoint: .zero, endPoint: CGPoint(x: w, y: h)))
+            // Broad arcs from the lower left, as 8.1's swirls swept the screen.
+            for i in 0..<5 {
+                let r = h * (0.55 + Double(i) * 0.22)
+                var a = Path()
+                a.addArc(center: CGPoint(x: w * 0.08, y: h * 1.12), radius: r, startAngle: .degrees(-88), endAngle: .degrees(-8), clockwise: false)
+                c.stroke(a, with: .color(p.accent.opacity(0.10 + 0.03 * Double(i % 2))), lineWidth: h * (0.035 + 0.012 * Double(i)))
+            }
+            // Diagonal ribbons to the right.
+            for i in 0..<4 {
+                let x0 = w * (0.55 + Double(i) * 0.11)
+                var r = Path()
+                r.move(to: CGPoint(x: x0, y: h)); r.addLine(to: CGPoint(x: x0 + h * 0.55, y: 0))
+                r.addLine(to: CGPoint(x: x0 + h * 0.55 + w * 0.03, y: 0)); r.addLine(to: CGPoint(x: x0 + w * 0.03, y: h)); r.closeSubpath()
+                c.fill(r, with: .color(p.accent.opacity(0.07)))
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .animation(.linear(duration: W8.crossFade), value: theme.pairID)
+    }
+}
+
+// The pair picker (W8.1's Personalise in Start): swatches, the chosen one ringed.
+struct W8PairPicker: View {
+    private var theme: W8Theme { W8Theme.shared }
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(W8Theme.pairs) { p in
+                Button { withAnimation(.linear(duration: W8.crossFade)) { theme.choose(p.id) } } label: {
+                    ZStack(alignment: .bottomTrailing) {
+                        Rectangle().fill(p.background)
+                        Rectangle().fill(p.accent).frame(width: 16, height: 16)
+                    }
+                    .frame(width: 40, height: 40)
+                    .overlay { Rectangle().strokeBorder(.white, lineWidth: theme.pairID == p.id ? 3 : 0) }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(W8Press())
+                .accessibilityLabel("Start colour \(p.id)")
+                .accessibilityAddTraits(theme.pairID == p.id ? .isSelected : [])
+            }
+        }
+    }
+}

@@ -215,6 +215,7 @@ struct StartGrid: View {
             }
         }
         .frame(width: place.size.width, height: place.size.height, alignment: .topLeading)
+        .environment(\.w8Mode, w8)
     }
 
     @ViewBuilder private func cell(_ t: StartTile, _ s: StartPlacement.Spot, _ place: StartPlacement, _ i: Int) -> some View {
@@ -290,10 +291,11 @@ private struct TilePress: ViewModifier {
 
 // W8's selection mark: a corner of the accent with a check in it.
 private struct CheckCorner: View {
+    @Environment(\.w8Mode) private var w8
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Path { p in p.move(to: CGPoint(x: 0, y: 0)); p.addLine(to: CGPoint(x: 34, y: 0)); p.addLine(to: CGPoint(x: 34, y: 34)); p.closeSubpath() }
-                .fill(S.accent)
+                .fill(w8 ? W8Theme.shared.pair.accent : S.accent)
             Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.white).padding(4)
         }
         .frame(width: 34, height: 34)
@@ -597,9 +599,13 @@ struct AddTilesView: View {
         var seen = Set<String>()
         let songs = Array(store.recent.filter { seen.insert(($0.artist + "|" + $0.title).lowercased()).inserted }.prefix(12))
         ZStack(alignment: .topLeading) {
-            Color(white: 0.075).ignoresSafeArea()
+            if W8.on { W8Background() } else { Color(white: 0.075).ignoresSafeArea() }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
+                    if W8.on {
+                        group("start colour")
+                        W8PairPicker().padding(.bottom, 6)
+                    }
                     if !artists.isEmpty { group("artists") }
                     ForEach(Array(artists.enumerated()), id: \.element.id) { i, a in
                         let p = PinRef(kind: .artist, artist: a.name, album: a.album, image: a.image)
@@ -645,7 +651,7 @@ struct AddTilesView: View {
             }
             .padding(.horizontal, S.margin)
             .padding(.top, 24)
-            .background(Color(white: 0.075))
+            .background { if W8.on { W8Theme.shared.pair.background.opacity(0.92) } else { Color(white: 0.075) } }
         }
         .onAppear { shown = true }
     }
@@ -667,7 +673,7 @@ struct AddTilesView: View {
             HStack(spacing: 14) {
                 Group {
                     if let cover { ArtView(cover, px: 120, corner: 0) }
-                    else if let icon { Image(systemName: icon).font(.system(size: 20)).foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity).background(Z.magenta) }
+                    else if let icon { Image(systemName: icon).font(.system(size: 20)).foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity).background(W8.on ? W8Theme.tile(title) : Z.magenta) }
                 }
                 .frame(width: 46, height: 46).clipped()
                 VStack(alignment: .leading, spacing: 1) {
@@ -675,7 +681,7 @@ struct AddTilesView: View {
                     Text(sub).font(.zune(.caption)).foregroundStyle(S.soft).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: on ? "checkmark.circle.fill" : "plus.circle").font(.system(size: 22)).foregroundStyle(on ? S.accent : .white.opacity(0.8))
+                Image(systemName: on ? "checkmark.circle.fill" : "plus.circle").font(.system(size: 22)).foregroundStyle(on ? (W8.on ? W8Theme.shared.pair.accent : S.accent) : .white.opacity(0.8))
                     .accessibilityLabel(on ? "Pinned" : "Pin to Start")
             }
             .padding(.vertical, 6)
