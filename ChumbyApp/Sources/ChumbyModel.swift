@@ -176,7 +176,7 @@ final class ChumbyModel: ObservableObject {
         if Self.pose != "firstrun" {
             // Never a ring from what was kept: only a fresh reading may say his alarm is going off.
             if let d = try? Data(contentsOf: Self.cache("sys")), var v = try? JSONDecoder().decode(Sys.self, from: d) { v.ring = ""; sys = v }
-            if let d = try? Data(contentsOf: Self.cache("state")), let v = try? JSONDecoder().decode(ChumbyState.self, from: d) { deviceState = v; state = v; stateBytes = d; stateKnown = true }
+            if let d = try? Data(contentsOf: Self.cache("state")), let v = try? JSONDecoder().decode(ChumbyState.self, from: d) { deviceState = v; state = v; stateBytes = d; stateKnown = true; CalendarWake.shared.prime(v) }
             if let d = try? Data(contentsOf: Self.cache("chlist")), let v = try? JSONDecoder().decode(ChannelList.self, from: d) { channelData = v; channelBytes = d }
             if let d = try? Data(contentsOf: Self.cache("shot")) { shot = PlatformImage(data: d) }
             if let d = try? Data(contentsOf: Self.cache("hist")), let v = try? JSONDecoder().decode([Song].self, from: d) { songs = v }
@@ -485,6 +485,8 @@ final class ChumbyModel: ObservableObject {
         ChumbyBackupAlarm.shared.sync(state: s)
         // And its "Alarm ringing" at the ring's own second (RingPlanner).
         RingPlanner.sync(state: s)
+        // And which shift days an earlier alarm of his has taken (ruling 12-04): a change there updates the Chumby.
+        CalendarWake.shared.noteState(s)
         if let d = doubted, Self.skipAgrees(s.skipped, d) { doubted = nil; letGo("skip") }
         // A change that didn't get through, which the Chumby now matches anyway (put right on the Chumby, say), is done.
         pending.removeAll { p in

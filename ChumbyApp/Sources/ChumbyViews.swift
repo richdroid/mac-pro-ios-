@@ -928,6 +928,8 @@ struct HomeTab: View {
     @State private var bubbles: [Bubble] = []
     @State private var goneAt: Date?
     @State private var demoed = false
+    // A finger on his line keeps it up; it goes a moment after the finger lifts.
+    @State private var holding = false
     // What he says to a tap: short (one line over the octopus), warm, in his own lowercase voice (Richard, 11-24: "many
     // more"). Dealt as a shuffled deck kept across launches (OctoDeck), so none comes round again until all have.
     static let lines = [
@@ -952,13 +954,32 @@ struct HomeTab: View {
         model.tick()
         squishedAt = Date()
         line += 1
-        withAnimation(.spring(duration: 0.4, bounce: 0.35)) { say = Self.lines[OctoDeck.next(count: Self.lines.count)] }
+        let text = Self.lines[OctoDeck.next(count: Self.lines.count)]
+        holding = false     // a new line never inherits a finger that was on the old one
+        withAnimation(.spring(duration: 0.4, bounce: 0.35)) { say = text }
         puff(7)
-        let now = Date()
+        hideSay(after: OctoSay.onScreen(text), line: line)
+    }
+    // Puts line `n` away after `secs`, unless another line has come since or a finger is on it (then after it lifts).
+    func hideSay(after secs: TimeInterval, line n: Int) {
         Task {
-            try? await Task.sleep(nanoseconds: 1_900_000_000)
-            if Date().timeIntervalSince(now) >= 1.85 { withAnimation(.spring(duration: 0.3)) { say = nil } }
+            try? await Task.sleep(nanoseconds: UInt64(secs * 1_000_000_000))
+            guard line == n, say != nil, !holding else { return }
+            withAnimation(.spring(duration: 0.3)) { say = nil }
         }
+    }
+    // His line: a glass capsule over his head. A tap puts it away; held, it stays until the finger lifts.
+    func sayBubble(_ text: String) -> some View {
+        Text(text).font(.custom("Trebuchet MS", size: 15).weight(.bold)).lineLimit(1).fixedSize()
+            .padding(.horizontal, 15).padding(.vertical, 7).glass(18)
+            .contentShape(Capsule())
+            .onTapGesture { withAnimation(.spring(duration: 0.3)) { say = nil } }
+            .onLongPressGesture(minimumDuration: 60, maximumDistance: 40, perform: {}, onPressingChanged: { down in
+                holding = down
+                if !down { hideSay(after: 1.2, line: line) }
+            })
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Dismisses")
     }
     func puff(_ n: Int) {
         let now = Date()
@@ -1105,7 +1126,7 @@ struct HomeTab: View {
                     // second tap swaps lines with the same entrance rather than retyping inside the old bubble.
                     ZStack {
                         if let say {
-                            Text(say).font(.custom("Trebuchet MS", size: 15).weight(.bold)).lineLimit(1).fixedSize().padding(.horizontal, 15).padding(.vertical, 7).glass(18)
+                            sayBubble(say)
                                 .id(line)
                                 .transition(.asymmetric(insertion: .scale(scale: 0.55, anchor: .bottom).combined(with: .opacity),
                                                         removal: .scale(scale: 0.9, anchor: .bottom).combined(with: .opacity)))
@@ -1113,7 +1134,8 @@ struct HomeTab: View {
                     }
                     .offset(y: -46 * k - 8)
                 }
-                .allowsHitTesting(false)
+                // Only his line takes touches, and only while it's up.
+                .allowsHitTesting(say != nil)
             }
             .frame(maxWidth: stageWidth)
             .padding(.top, Self.wordTop + Self.wordHeight + wordGap + octLift)
@@ -1148,6 +1170,11 @@ struct HomeTab: View {
                         try? await Task.sleep(nanoseconds: 3_500_000_000); await ChumbyRingActions.snooze(from: "film")
                         try? await Task.sleep(nanoseconds: 4_000_000_000); await ChumbyRingActions.stop(from: "film")
                     }
+                }
+                // For the build's shots and film: the octopus says a line, which stays long enough to read (12-04).
+                if ChumbyModel.pose == "octosay" && !demoed {
+                    demoed = true
+                    Task { try? await Task.sleep(nanoseconds: 2_000_000_000); poke() }
                 }
                 // For the build's film: the alarm rings, is snoozed, then stopped.
                 if ChumbyModel.pose == "ringdemo" && !demoed {

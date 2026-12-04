@@ -1,6 +1,7 @@
 import AppIntents
 import Foundation
 import WidgetKit
+import UserNotifications
 
 // The Mac's cache first; straight to the Chumby at home if Tailscale is off.
 func chumbyRoutes(_ override: String?) -> [URL] {
@@ -43,7 +44,7 @@ struct ChumbyPress: AppIntent {
 // set, no alarm ahead). It used to answer "done" either way. And a skip the Chumby never confirmed is an error said
 // aloud, never a button that quietly went back.
 @discardableResult
-func chumbySetSkip(_ on: Bool) async throws -> String {
+func chumbySetSkip(_ on: Bool, tell: Bool = false) async throws -> String {
     var said = on ? "No alarm to skip." : "No alarm was skipped."
     func when(_ d: Date) -> String { d.formatted(.dateTime.weekday(.wide).hour().minute()) }
     do {
@@ -59,6 +60,14 @@ func chumbySetSkip(_ on: Bool) async throws -> String {
                 let s = try AlarmWriter.strict(await api.fresh("state"))
                 if let k = s.skipped, k.date > Date() { said = "The \(when(k.date)) alarm is already skipped. Nothing was changed."; return }
                 guard let n = s.nextRing() else { return }
+                // The alarm that took a shift day (ruling 12-04): skipped from here, the shift's own alarm, held off on
+                // the Chumby, wouldn't come back by itself. The app's own Skip puts it back; from here, nothing changes.
+                if s.takesTheDay(n.at) {
+                    said = "\(when(n.at)) is that day’s wake-up. Open Chumby to change it."
+                    // The widget's button and Control Center show no answer, so there it's said as a notification.
+                    if tell { await chumbyTellRefused(said) }
+                    return
+                }
                 confirmed = took(try await api.post("skip", extra: "&name=" + ChumbyAPI.enc(n.alarm.name) + "&at=\(Int((n.at.timeIntervalSince1970 / 60).rounded()))"))
                 said = "Skipped \(when(n.at))." + (s.ring(of: n.alarm, after: n.at.addingTimeInterval(60)).map { " It rings again \(when($0))." } ?? "")
                 asked = true
@@ -114,6 +123,18 @@ struct ChumbySkipIntent: AppIntent {
     static var description = IntentDescription("Lets the next alarm pass without ringing, once.")
     func perform() async throws -> some IntentResult & ProvidesDialog { .result(dialog: IntentDialog(stringLiteral: try await chumbySetSkip(true))) }
 }
+// The widget's Skip: the same, but a refusal is told as a notification, since a widget shows no answer (regate 12-04).
+struct ChumbyWidgetSkipIntent: AppIntent {
+    static var title: LocalizedStringResource = "Skip Next Chumby Alarm"
+    static var isDiscoverable = false
+    func perform() async throws -> some IntentResult { _ = try await chumbySetSkip(true, tell: true); return .result() }
+}
+// A skip refused because that ring is the day's wake-up (ChumbyState.takesTheDay), said where no dialog can be.
+func chumbyTellRefused(_ text: String) async {
+    let c = UNMutableNotificationContent()
+    c.title = "Not skipped"; c.body = text; c.interruptionLevel = .active
+    try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "chumby-skip-refused", content: c, trigger: nil))
+}
 struct ChumbyUnskipIntent: AppIntent {
     static var title: LocalizedStringResource = "Undo Chumby Alarm Skip"
     static var description = IntentDescription("Lets the skipped alarm ring after all.")
@@ -124,7 +145,7 @@ struct ChumbySkipToggleIntent: SetValueIntent {
     static var title: LocalizedStringResource = "Skip Next Chumby Alarm"
     static var isDiscoverable = false
     @Parameter(title: "Skipped") var value: Bool
-    func perform() async throws -> some IntentResult { try await chumbySetSkip(value); return .result() }
+    func perform() async throws -> some IntentResult { try await chumbySetSkip(value, tell: true); return .result() }
 }
 // Night mode as one switch that shows the mode the Chumby is really in. Night is the kind he chose in Tinker (read from the
 // Chumby's own nightly time, see nightStyle); day ends night mode and brightens the screen, as Good Morning did.

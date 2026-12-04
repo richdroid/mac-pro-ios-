@@ -200,7 +200,7 @@ struct SkipButton: View {
             }
             .buttonStyle(.plain).invalidatableContent().accessibilityLabel(entry.usualText.map { "Back to the usual \($0) alarm" } ?? "Undo the skip")
         } else if entry.nextAt != nil {
-            Button(intent: ChumbySkipIntent()) {
+            Button(intent: ChumbyWidgetSkipIntent()) {
                 Label("Skip", systemImage: "forward.end.fill").font(.trebuchet(15, .bold)).foregroundStyle(.white)
                     .widgetAccentable(!full)
                     .frame(maxWidth: .infinity, minHeight: height)

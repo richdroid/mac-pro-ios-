@@ -17,8 +17,10 @@ final class CalendarWake: ObservableObject {
     static let refreshID = "local.macpro.Chumby.calendar"
     nonisolated static let prefix = Alarm.calendarPrefix
     // The build's simulator shots, which have no calendar, show a sample plan in these.
-    static let samplePoses: Set<String> = ["calendar", "calsettings", "calday", "caldayedit", "caldayown", "template", "alarmsdemo", "calonce", "caldaylead", "caldayusual", "calpushes"]
+    static let samplePoses: Set<String> = ["calendar", "calsettings", "calday", "caldayedit", "caldayown", "template", "alarmsdemo", "calonce", "caldaylead", "caldayusual", "calpushes", "calaside", "caldayaside", "calasidefilm", "caldayasidefilm", "caldayback", "caldayskipped", "calskippedrow", "caldayplain", "caldaypast"]
     static var sample: Bool { samplePoses.contains(ChumbyModel.pose) }
+    // The build's shots of a day taken by his own alarm (ruling 12-04): the sample plan, decided on the mock's real list.
+    static var asidePose: Bool { ["calaside", "caldayaside", "calasidefilm", "caldayasidefilm", "caldayback", "caldayskipped", "calskippedrow", "caldayplain", "caldaypast"].contains(ChumbyModel.pose) }
     let store = EKEventStore()
     // A change here updates the Chumby a moment later, wherever it was made, so nothing waits for a page to close.
     @Published var rules: WakeRules { didSet { save(); if rules != oldValue { refreshPlan(); soon() } } }
@@ -60,6 +62,14 @@ final class CalendarWake: ObservableObject {
             return w
         }
         samplePlan = [shift(1, 18, "Shift", work: true, lead: 160), shift(2, 13, "Dentist", work: false, lead: 120), shift(3, 18, "Shift", work: true, lead: 160)]
+        // The build's "after his alarm" shot: today's shift, its wake 40 minutes off, his alarm already rung (the mock's
+        // precedencepast list holds the calendar alarm off at that minute, 30 minutes ago).
+        if ChumbyModel.pose == "caldaypast" {
+            let start = Date().addingTimeInterval(40 * 60 + 160 * 60)
+            var w = PlannedWake(key: "Shift0", title: "Shift", start: start, wake: start.addingTimeInterval(-160 * 60), lead: 160, isWork: true)
+            w.ruleLead = rules.workLead
+            samplePlan.insert(w, at: 0)
+        }
         plan = samplePlan
         lastSync = Date().addingTimeInterval(-240)
     }
@@ -109,9 +119,82 @@ final class CalendarWake: ObservableObject {
                 plan[i].own = rules.dayEdits[k]?.own
                 plan[i].custom = rules.edited(k)
             }
+            markAside()
             return
         }
-        if allowed { plan = WakePlanner.plan(events(), rules: rules) }
+        if allowed { plan = WakePlanner.plan(events(), rules: rules); markAside() }
+    }
+    // MARK: The day's own alarm (ruling 2026-12-04, DayPrecedence)
+    // The Chumby's list as last read, so the plan shows which days an earlier alarm of his has taken.
+    private var lastState: ChumbyState?
+    private var lastAside: String?
+    // The no-work defaults (NoWorkDefault), kept on this phone; nil until first chosen.
+    static let defaultsKey = "chumbyNoWorkDefault"
+    var defaults: Set<String> { NoWorkDefault.marks(stored: UserDefaults.standard.stringArray(forKey: Self.defaultsKey), alarms: lastState?.alarms) }
+    // The list kept from the last run, at launch: the plan shows taken days at once, before the Chumby answers (gate 12-04:
+    // a cold open showed the shift's wake on, then flipped). Nothing is sent from it.
+    func prime(_ s: ChumbyState) { if lastState == nil { lastState = s; markAside() } }
+    func isDefault(_ a: Alarm) -> Bool { defaults.contains(NoWorkDefault.id(a)) }
+    // From the alarm's editor once saved: `was` as opened (nil for a new one), `now` as saved (nil when deleted).
+    func markDefault(was: Alarm?, now: Alarm?, on: Bool) {
+        var d = defaults
+        let before = d
+        if let was { d.remove(NoWorkDefault.id(was)) }
+        if let now, on { d.insert(NoWorkDefault.id(now)) }
+        guard d != before || UserDefaults.standard.stringArray(forKey: Self.defaultsKey) == nil else { return }
+        UserDefaults.standard.set(Array(d).sorted(), forKey: Self.defaultsKey)
+        objectWillChange.send()
+        markAside(); soon()
+    }
+    func setDefault(_ a: Alarm, _ on: Bool) {
+        var d = defaults
+        if on { d.insert(NoWorkDefault.id(a)) } else { d.remove(NoWorkDefault.id(a)) }
+        UserDefaults.standard.set(Array(d).sorted(), forKey: Self.defaultsKey)
+        objectWillChange.send()
+        markAside(); soon()
+    }
+    func aside(in s: ChumbyState) -> [String: StandAside] {
+        guard rules.enabled else { return [:] }
+        return DayPrecedence.decide(plan, alarms: s.alarms, skipped: s.skipped, rules: rules, defaults: defaults,
+                                    now: s.chumbyNow ?? Date(), calendar: ChumbyClock.calendar, rings: DayPrecedence.ringTimes(s))
+    }
+    private func markAside() {
+        guard let s = lastState, !Self.sample || Self.asidePose else { return }
+        let a = aside(in: s)
+        for i in plan.indices where plan[i].standsAside != a[plan[i].key] { plan[i].standsAside = a[plan[i].key] }
+    }
+    // Every reading of the Chumby's list: an alarm of his added, moved, switched off or deleted, or a skip, can change
+    // which days stand aside, and the Chumby is then updated, once per change of that answer.
+    func noteState(_ s: ChumbyState) {
+        if Self.sample { if Self.asidePose { lastState = s; markAside() }; return }
+        lastState = s
+        // The first list read fixes the no-work default ("omg" every day, if there is one); after that only the editor's mark.
+        if UserDefaults.standard.stringArray(forKey: Self.defaultsKey) == nil, !s.alarms.isEmpty {
+            UserDefaults.standard.set(Array(NoWorkDefault.seeded(s.alarms)).sorted(), forKey: Self.defaultsKey)
+        }
+        guard allowed, rules.enabled else { return }
+        markAside()
+        let sig = aside(in: s).map { "\($0.key)@\(Int($0.value.at.timeIntervalSince1970))" }.sorted().joined(separator: ",")
+        if lastAside != nil && lastAside != sig { soon() }
+        lastAside = sig
+    }
+    // The alarm of his that takes the day, or would if he hadn't skipped it by hand or brought the wake back.
+    func taker(_ item: PlannedWake, in s: ChumbyState) -> StandAside? {
+        var r = rules; r.ringAnyway.remove(item.key)
+        var w = item; w.skipped = false
+        return DayPrecedence.decide([w], alarms: s.alarms, skipped: s.skipped, rules: r, defaults: defaults,
+                                    now: s.chumbyNow ?? Date(), calendar: ChumbyClock.calendar, rings: DayPrecedence.ringTimes(s))[item.key]
+    }
+    // The alarm that would take the day had he not brought the calendar wake back (for the note under the row).
+    func wouldTake(_ item: PlannedWake, in s: ChumbyState) -> StandAside? {
+        rules.ringAnyway.contains(item.key) && !item.skipped ? taker(item, in: s) : nil
+    }
+    // The day's one switch (gate 12-04: the switch alone): on, the calendar wake rings, whatever skipped it (his own skip
+    // goes, and an earlier alarm of his rings beside it); off, a day brought back goes back to his earlier alarm, any other
+    // day is skipped by hand.
+    func setRings(_ item: PlannedWake, _ on: Bool, in s: ChumbyState) {
+        let r = DayPrecedence.switched(rules, key: item.key, on: on, taken: taker(item, in: s) != nil)
+        if r != rules { rules = r }
     }
     // Calendar changes come in bursts, so they're gathered for a moment first.
     func startWatching() {
@@ -157,6 +240,10 @@ final class CalendarWake: ObservableObject {
     // Whether the Chumby really holds what the plan says, so the list never shows the phone's plan as if it were set.
     enum OnDevice { case set, missing, stillOn }
     func onDevice(_ item: PlannedWake, in s: ChumbyState) -> OnDevice {
+        if let a = item.standsAside, !item.skipped, rules.enabled {
+            let held = s.alarms.contains { !$0.isOn && $0.name == Self.alarmName(item) && $0.time == Self.minutes(a.at) }
+            return held ? .set : .missing
+        }
         let there = s.alarms.contains { $0.isOn && $0.name == Self.alarmName(item) && $0.time == Self.minutes(item.wake) }
         if item.skipped || !rules.enabled { return there ? .stillOn : .set }
         return there ? .set : .missing
@@ -188,11 +275,18 @@ final class CalendarWake: ObservableObject {
         // One reading of the calendar for both the plan and the check on what's already set, so they can't disagree.
         let evs = events()
         plan = WakePlanner.plan(evs, rules: rules)
+        markAside()
         let wanted = rules.enabled ? plan.filter { !$0.skipped } : []
+        let on = rules.enabled
+        // Which days an earlier alarm of his takes, decided again from the list as read fresh for this save.
+        let rulesNow = rules, storedMarks = UserDefaults.standard.stringArray(forKey: Self.defaultsKey)
+        let decide: (ChumbyState) -> [String: StandAside] = { s in
+            on ? DayPrecedence.decide(wanted, alarms: s.alarms, skipped: s.skipped, rules: rulesNow, defaults: NoWorkDefault.marks(stored: storedMarks, alarms: s.alarms),
+                                      now: s.chumbyNow ?? Date(), calendar: ChumbyClock.calendar, rings: DayPrecedence.ringTimes(s)) : [:]
+        }
         // Whether a rule was changed by hand since the last update that went through (see CalendarKeep).
         let signature = WakePlanner.signature(rules)
         let synced = UserDefaults.standard.string(forKey: "wakeRulesSynced")
-        let on = rules.enabled
         // Every time a day's own time puts on the Chumby is remembered (a few days), so once that day is moved again or
         // sent back to the calendar's time, the old copy goes rather than ringing beside the new one.
         let placed = Self.notePlaced(wanted)
@@ -209,10 +303,11 @@ final class CalendarWake: ObservableObject {
                     if on, evs.isEmpty, s.alarms.contains(where: { $0.isCalendar && $0.isOn && $0.nextFire(after: s.chumbyNow ?? Date()) != nil }) {
                         throw ChumbyError.refused("Couldn’t read the calendar, so its alarms were left as they are. Pull down to try again.")
                     }
-                    return s.applyCalendar(wanted, settings: s.calTpl ?? stored, keep: keep)
+                    return s.applyCalendar(wanted, settings: s.calTpl ?? stored, keep: keep, aside: decide(s))
                 })
             }
             if r.saved { saved?(r.state) }
+            noteState(r.state)
             lastSync = Date()
             UserDefaults.standard.set(lastSync, forKey: "wakeSynced")
             UserDefaults.standard.set(signature, forKey: "wakeRulesSynced")
@@ -584,6 +679,15 @@ struct CalendarDaySheet: View {
                 }
                 .padding(.vertical, 4)
             }
+            // What rings that day and why (ruling 12-04), in sentences only; shown when it says more than the Wake row does.
+            let would = wake.wouldTake(item, in: model.state)
+            if !DayPrecedence.summary(item, aside: item.standsAside, wouldTake: would, alarms: model.state.alarms, defaults: wake.defaults).isEmpty {
+            Section {
+                ForEach(DayPrecedence.summary(item, aside: item.standsAside, wouldTake: would, alarms: model.state.alarms, defaults: wake.defaults, now: model.state.chumbyNow ?? Date()), id: \.self) {
+                    Text($0).fixedSize(horizontal: false, vertical: true)
+                }
+            } header: { SectionHead(icon: "alarm", text: "What rings") }
+            }
             Section {
                 Picker("Wake", selection: Binding(get: { item.exact }, set: { exact in
                     Haptic.fire(.tick)
@@ -601,7 +705,7 @@ struct CalendarDaySheet: View {
                         }
                     }
                 } else {
-                    LeadPicker(title: "Wake", note: "Rings at \(item.wake.formatted(date: .omitted, time: .shortened))", suffix: " before",
+                    LeadPicker(title: "Wake", note: item.skipped ? "\(shortTime(item.wake)) off" : item.standsAside != nil ? "\(shortTime(item.wake)) skipped" : "Rings at \(item.wake.formatted(date: .omitted, time: .shortened))", suffix: "",
                                keep: item.ruleLead > 0 ? [item.ruleLead] : [], usual: item.ruleLead > 0 ? item.ruleLead : nil,
                                value: Binding(get: { item.lead }, set: { wake.rules.leadOverrides[key] = ($0 == item.ruleLead && item.ruleLead > 0) ? nil : $0 }))
                 }
@@ -611,7 +715,9 @@ struct CalendarDaySheet: View {
                     TextField(item.title, text: $labelText).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
                         .submitLabel(.done).onSubmit(commitLabel)
                 }
-                Toggle("Ring that day", isOn: Binding(get: { !item.skipped }, set: { _ in wake.toggleSkip(item) }))
+                // While an earlier alarm of his takes the day (or would), the switch says what it adds: the wake as well.
+                Toggle(wake.taker(item, in: model.state) != nil ? "Ring at \(shortTime(item.wake)) too" : "Ring that day",
+                       isOn: Binding(get: { !item.skipped && item.standsAside == nil }, set: { on in model.tick(); wake.setRings(item, on, in: model.state) }))
             } header: { SectionHead(icon: "calendar", text: "Just this day") }
             soundSection(item)
             if item.custom || model.state.justOnce(for: item) != nil {
