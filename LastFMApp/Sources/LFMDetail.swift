@@ -280,7 +280,11 @@ struct ArtistPage: View {
     // His story with the artist asked for at the tap (run 114 gate: open upright it came after the page was pictured,
     // which turned in as dashes); the page takes it if it's in by its first frame or awaits the same answer.
     @MainActor static var early: [String: Task<Story, Never>] = [:]
+    // Last.fm's page for the artist (listeners, plays everywhere, top songs) asked for at the tap too (run 116 gate: the two
+    // Last.fm figures were dashes for 0.6 s after the turn-in, and filled in one step).
+    @MainActor static var earlyInfo: [String: Task<ArtistInfo, Never>] = [:]
     @MainActor static func prefetch(_ name: String) {
+        if earlyInfo[name] == nil { earlyInfo[name] = Task(priority: .userInitiated) { await ArtistInfo.load(name) } }
         guard kept[name]?.story == nil, early[name] == nil else { return }
         let median = LengthFill.shared.median
         early[name] = Task.detached(priority: .userInitiated) { await HistoryDB.reader.story(artist: name, median: median) }
@@ -362,9 +366,11 @@ struct ArtistPage: View {
         let opened = Date()
         let median = LengthFill.shared.median
         let pre = Self.early.removeValue(forKey: name)
+        let preInfo = Self.earlyInfo.removeValue(forKey: name)
         async let st = pre?.value ?? HistoryDB.reader.story(artist: name, median: median)
         async let c = ArtistArt.ref(name)
-        async let inf = ArtistInfo.load(name)
+        let infoTask = preInfo ?? Task(priority: .userInitiated) { [name] in await ArtistInfo.load(name) }
+        async let inf = infoTask.value
         // His own story (the phone's history, quick) before the page turns in: it turns in whole (PushTurn waits for this,
         // 0.35 s at most), and only Last.fm's figures arrive later, in places already held.
         let story0 = await st

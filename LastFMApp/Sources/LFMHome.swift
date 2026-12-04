@@ -482,7 +482,7 @@ private struct HomePanorama: View {
             let body = content()
                 // The cover sections leave whole with their names (run 77: "just played" stayed through the leave).
                 .modifier(TurnstileOut(index: key == "h-played" || key == "h-repeat" ? Home.order(key) : -1, count: Home.count))
-            WPScroll {
+            WPScroll(section: (i, 4)) {
                 body
                     .padding(.leading, S.margin)
                     .padding(.bottom, max(S.section, 34))
@@ -551,8 +551,10 @@ private struct PanoramaBackground: View {
                         .transition(.opacity)
                 }
                 // WP7: "dark, soft, low-contrast… a semi-transparent black filter".
-                LinearGradient(stops: [.init(color: .black.opacity(0.42), location: 0), .init(color: .black.opacity(0.6), location: 0.4),
-                                       .init(color: .black.opacity(0.82), location: 1)], startPoint: .top, endPoint: .bottom)
+                // Darker since 12-04 (Richard's home shot: a busy cover full bleed muddied every word and tile; his phone read the
+                // shirt at 88/255 behind the menu): Zune HD's panorama kept its picture well under the text.
+                LinearGradient(stops: [.init(color: .black.opacity(0.55), location: 0), .init(color: .black.opacity(0.72), location: 0.35),
+                                       .init(color: .black.opacity(0.88), location: 1)], startPoint: .top, endPoint: .bottom)
                     .frame(width: side, height: g.size.height)
             }
             .frame(width: side, height: g.size.height, alignment: .topLeading)
@@ -580,6 +582,9 @@ struct StartTiles: View {
             StartGrid(medium: t, gap: S.gap, go: go)
             AllTilesArrow()
         }
+        // In the edit state the bar covers the foot: the last tile scrolls up clear of it (Richard's edit shot, 12-04: the
+        // bottom tile sat cut under the bar).
+        .padding(.bottom, StartLayout.shared.editing ? AppBar<EmptyView>.band + 40 : 0)
         .frame(width: cw, alignment: .leading)
     }
 }
@@ -700,19 +705,39 @@ struct NowLiveTile: View {
             LiveTile(id: "now", name: s.nowPlaying ? "now playing" : "last played", motion: .peek, fill: tileColor(s.art)) {
                 TileCover(ref: s.art, px: 600)
             } back: {
-                VStack(alignment: .leading, spacing: 0) {
-                    Spacer(minLength: 0)
-                    Text(s.title).font(.zune(size: 22, .semibold)).foregroundStyle(.white).lineLimit(1)
-                    Text(s.artist).font(.zune(size: 17)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
-                        .padding(.bottom, 28)
+                // The words in the lower half the peek uncovers, above the tile's name, never cut by the rising cover
+                // (Richard's home shot, 12-04: "Equus" sliced at its top by the cover's edge). The larger pair if it fits, else
+                // the smaller, else the title alone.
+                GeometryReader { g in
+                    let room = max(0, g.size.height * 0.5 - 30)
+                    ViewThatFits(in: .vertical) {
+                        NowWords(title: s.title, artist: s.artist, big: 22, small: 17)
+                        NowWords(title: s.title, artist: s.artist, big: 19, small: 14)
+                        NowWords(title: s.title, artist: nil, big: 19, small: 14)
+                    }
+                    .frame(width: g.size.width - 20, height: room, alignment: .bottomLeading)
+                    .clipped()
+                    .position(x: g.size.width / 2, y: g.size.height - 30 - room / 2)
                 }
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
             .accessibilityLabel("\(s.nowPlaying ? "Now playing" : "Last played"): \(s.title) by \(s.artist)")
         } else {
             LiveTile(id: "now", name: "now playing") { TileIcon(name: "music.note") } back: { TileIcon(name: "music.note") }
         }
+    }
+}
+
+private struct NowWords: View {
+    let title: String
+    let artist: String?
+    let big: CGFloat
+    let small: CGFloat
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(.zune(size: big, .semibold)).foregroundStyle(.white).lineLimit(1)
+            if let artist { Text(artist).font(.zune(size: small)).foregroundStyle(.white.opacity(0.85)).lineLimit(1) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

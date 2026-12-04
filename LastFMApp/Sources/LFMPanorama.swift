@@ -86,6 +86,28 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         c.down = { [weak self] in self?.catchLanding() }
         c.up = { [weak self] in self?.letGoOfCatch() }
         view.addGestureRecognizer(c)
+        // A tap on a section peeking in at the edge brings it in, as WP7's panorama did; it is never a tap on what it shows.
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tappedPeek(_:)))
+        tap.delegate = self
+        tap.cancelsTouchesInView = false
+        view.addGestureRecognizer(tap)
+        peekTap = tap
+    }
+    private var peekTap: UITapGestureRecognizer?
+    // Only the section at rest takes touches (Richard, 12-04: "i can scroll on the panes that r shown but im not on"): the
+    // others' scrolls and buttons are off, and a touch on them reaches the panorama itself (its pan, the peek's tap).
+    private func activate() {
+        for (i, h) in hosts.enumerated() { h.view.isUserInteractionEnabled = i == page }
+    }
+    @objc private func tappedPeek(_ r: UITapGestureRecognizer) {
+        guard let g = geo, !StartLayout.shared.editing, landing == nil, pan.state == .possible || pan.state == .failed else { return }
+        let x = r.location(in: view).x
+        let step: CGFloat = x > g.leading + g.sec ? 1 : (x < g.leading ? -1 : 0)
+        guard step != 0 else { return }
+        let w = max(g.sec, 1)
+        tick.selectionChanged()
+        releasedAt = CACurrentMediaTime()
+        land(((p / w).rounded() + step) * w, steps: Int(step))
     }
 
     func update(geo g: PanoGeo, background: AnyView, title: AnyView, sections: [AnyView]) {
@@ -107,6 +129,7 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         }
         while hosts.count < sections.count { hosts.append(newHost(sections[hosts.count], in: strip)) }
         for (i, s) in sections.enumerated() { hosts[i].rootView = s }
+        activate()
         if resized {
             stopLanding()
             layAll(g, "update")
@@ -246,6 +269,12 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         }
     }
 
+    func gestureRecognizer(_ r: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // The peek's tap only off the section at rest (that one's own buttons take their taps).
+        guard r === peekTap else { return true }
+        guard hosts.indices.contains(page), let v = touch.view else { return true }
+        return !v.isDescendant(of: hosts[page].view)
+    }
     func gestureRecognizerShouldBegin(_ r: UIGestureRecognizer) -> Bool {
         guard r === pan else { return true }
         // Start's edit state: a drag moves a tile, never the panorama.
@@ -264,6 +293,8 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         guard let g = geo else { return }
         let from = p
         page = Int((q(to) / max(g.sec, 1)).rounded()) % g.count
+        activate()
+        PanoPage.shared.land(page, duration: abs(to - from) < 0.5 ? 0 : PageLander.duration)
         if abs(to - from) < 0.5 {
             p = to; apply(p, span: (p, p)); rested(steps: steps, drag: drag, v: v); return
         }
@@ -334,6 +365,7 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         moving(false)
         // Back on the ring's first turn at rest, so the numbers never grow.
         if let g = geo { let r = q(p); if abs(r - p) > 0.5 { p = r; apply(p, span: (p, p)) }; page = Int((r / max(g.sec, 1)).rounded()) % g.count }
+        activate()
         let ms = releasedAt > 0 ? (CACurrentMediaTime() - releasedAt) * 1000 : 0
         let line = String(format: "land %d drag %.2f v %.2f settle_ms %.0f pano %d", steps, drag, v, ms, page)
         HitchLog.shared.note(line)

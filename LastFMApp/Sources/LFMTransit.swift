@@ -221,6 +221,8 @@ struct AfterTurn<C: View>: View {
     private var outAngle: CGFloat = 50
     // This move is Windows 8's (exitPage, then enterPage), not WP7's turnstile.
     private var w8 = false
+    // When the W8 exitPage begun at the tap is over.
+    private var exitEnds: CFTimeInterval = 0
     // WP7's dark moment between the turn-out and the turn-in (study: ~0.15 s measured; the audit's budget ≤ 0.15 s).
     // Run 100 measured 0.18-0.2 s of black with 0.1 here: the turn-out's ease-in fade leaves the still all but gone for its
     // last ~0.1 s, so that tail is already the dark moment; 0.03 more brings it to ~0.13 s, WP7's measured ~0.15.
@@ -265,6 +267,19 @@ struct AfterTurn<C: View>: View {
         started = CACurrentMediaTime()
         outAngle = out; inFrom = angle; self.waits = waits; readyAt = nil; found = nil
         w8 = W8.on
+        if w8 {
+            // WinJS runs exitPage at pointer-up, not once the next page is built (run 116 gate: open flat the hub tap sat
+            // 1.17 s on the tapped screen). The still fades now over W8's ground colour, not black (two black frames
+            // between the pages, tap-artist-open); the page enters over the same colour once it's ready.
+            sh.backgroundColor = UIColor(W8Theme.shared.pair.background)
+            let o = CABasicAnimation(keyPath: "opacity")
+            o.fromValue = 1; o.toValue = 0
+            o.duration = W8.exitPage
+            o.timingFunction = CAMediaTimingFunction(name: .linear)
+            o.fillMode = .forwards; o.isRemovedOnCompletion = false
+            still.layer.add(o, forKey: "out")
+            exitEnds = CACurrentMediaTime() + W8.exitPage
+        }
         HitchLog.shared.note("turn \(what) tap")
         MotionProbe.shared.note("turn \(what) tap")
         // Pushed at once under the still: the page's first build (0.3-0.75 s on CI) stalls the main thread behind a picture
@@ -317,17 +332,18 @@ struct AfterTurn<C: View>: View {
         if w8 {
             // WinJS exitPage on the still (117 ms fade, linear), then enterPage on the page: from 100 pt right (left for a
             // Back), the move 1.0 s and the fade 0.17 s on the decelerate curve.
-            if let still {
-                let o = CABasicAnimation(keyPath: "opacity")
-                o.fromValue = 1; o.toValue = 0
-                o.beginTime = t0; o.duration = W8.exitPage
-                o.timingFunction = CAMediaTimingFunction(name: .linear)
-                o.fillMode = .both; o.isRemovedOnCompletion = false
-                still.layer.add(o, forKey: "out")
+            // The still faded at the tap; the ground colour moves under the page, so the page's slide in from 100 pt never
+            // shows what lies behind the stack.
+            let begin = max(t0, exitEnds)
+            if let sh, let v = vc?.view, let sup = v.superview {
+                sh.removeFromSuperview()
+                sh.frame = v.frame
+                sup.insertSubview(sh, belowSubview: v)
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, begin - CACurrentMediaTime()) + W8.enterPageMove) { sh.removeFromSuperview() }
+            } else {
+                sh?.removeFromSuperview()
             }
-            sh?.removeFromSuperview()
             if let layer = vc?.view.layer {
-                let begin = t0 + W8.exitPage
                 let m = CABasicAnimation(keyPath: "transform.translation.x")
                 m.fromValue = (label == "back" ? -1 : 1) * W8.enterPageOffset; m.toValue = 0
                 m.beginTime = begin; m.duration = W8.enterPageMove
@@ -341,9 +357,10 @@ struct AfterTurn<C: View>: View {
             }
             CATransaction.commit()
             CATransaction.flush()
-            DispatchQueue.main.asyncAfter(deadline: .now() + W8.exitPage + 0.05) { still?.removeFromSuperview() }
-            // Quiet once the page has faded in and covered most of its slide (the decelerate curve's last half is slight).
-            TurnState.shared.quiet(after: W8.exitPage + 0.25)
+            still?.removeFromSuperview()
+            // Quiet once the page has faded in (its held-back parts then fade in with W8's fadeIn while the slide's slight
+            // tail finishes; run 116: the open-flat right pane stayed empty 0.7 s).
+            TurnState.shared.quiet(after: max(0, begin - CACurrentMediaTime()) + W8.enterPageFade + 0.05)
             let ms = (now - started) * 1000
             HitchLog.shared.note(String(format: "turn %@ w8 moves at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
             MotionProbe.shared.note(String(format: "turn %@ w8 moves %.0f", label, ms))
@@ -523,9 +540,10 @@ final class NoMenuBackItem: UIBarButtonItem {
     private(set) var pairID: String = UserDefaults.standard.string(forKey: "w8Pair") ?? "violet"
     var pair: Pair { Self.pairs.first { $0.id == pairID } ?? Self.pairs[0] }
     func choose(_ id: String) { pairID = id; UserDefaults.standard.set(id, forKey: "w8Pair") }
-    // Each live tile its own colour, spread across the palette (run 113 gate: three reds side by side by hash).
+    // Each live tile its own colour, spread across the palette (run 113 gate: three reds side by side by hash). Scrobbling
+    // is teal, never the red: a status, not an error (run 116 gate; Richard via the coordinator, 12-04).
     static let fixed: [String: Int] = ["profile": 0, "today": 6, "report7": 1, "report30": 7, "charts": 2, "library": 3,
-                                        "discover": 7, "rediscover": 4, "history": 9, "scrobbling": 8, "trend": 5, "loved": 1,
+                                        "discover": 7, "rediscover": 4, "history": 9, "scrobbling": 2, "trend": 5, "loved": 1,
                                         "friends": 2, "topArtist": 0, "now": 7]
     static func tile(_ key: String) -> Color {
         if let i = fixed[key] { return tiles[i] }

@@ -717,8 +717,11 @@ struct AppBar<Buttons: View>: View {
         GeometryReader { g in
             let i = rest.read(g.safeAreaInsets, held: restSide)
             let l = i.leading, t = i.trailing
-            // Half the side strip's width the other way: the buttons' centre is the screen's, kept clear of the dots.
-            let shift = min((t - l) / 2, max(0, g.size.width / 2 - 150))
+            // The buttons centred on the screen (half the side strip's width the other way), and WP7's "•••" at the bar's
+            // own right edge, in the strip's foot when there is one (the strip's status sits at its top): kept inside the
+            // safe area it sat on the fourth button folded, where the strip is 90 pt wide, and read as a broken "…✓"
+            // (Richard's edit shot, 12-04).
+            let shift = (t - l) / 2
             ZStack(alignment: .trailing) {
                 HStack(spacing: 38) { buttons() }
                     .frame(maxWidth: .infinity)
@@ -729,6 +732,7 @@ struct AppBar<Buttons: View>: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, 4)
+                .offset(x: t)
                 .accessibilityLabel(open ? "Hide the button names" : "Show the button names")
             }
             .frame(height: Self.band)
@@ -874,14 +878,41 @@ struct ScreenBleed<C: View>: View {
 // the near edge still moves the distance the pull would have moved it. Nothing is read or redrawn while the list
 // scrolls inside its ends; the scroll indicator shows while it moves, as WP7's thin bar did.
 struct WPScroll<Content: View>: View {
+    // A panorama section's place on the ring (its index, the ring's length): back at its top whenever the panorama lands
+    // elsewhere, so the section peeking in at the edge shows its first items whole (Richard's home shot, 12-04: the menu
+    // left scrolled showed "profile" cut under its edge, its caption sliced mid-letter, beside start).
+    var section: (index: Int, count: Int)? = nil
     @ViewBuilder let content: () -> Content
     @State private var ends = ScrollEnds()
     var body: some View {
         // One stack, as the scroll lays its content out itself (its default spacing and alignment): the squeeze is of the
         // whole, never of each piece.
-        ScrollView(.vertical) { VStack { content() }.modifier(Compressed(ends: ends)) }
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                VStack { content() }.modifier(Compressed(ends: ends))
+                    .overlay(alignment: .top) { Color.clear.frame(height: 1).id(WPScrollTop.id) }
+            }
             .onScrollGeometryChange(for: ScrollEnds.Pull.self) { ScrollEnds.Pull($0) } action: { _, p in ends.pull = p }
+            .onChange(of: PanoPage.shared.landing) { _, l in
+                guard let s = section, let l, l.page != s.index else { return }
+                // The one peeking in beside where it lands moves with the landing; any other is out of sight.
+                if s.index == (l.page + 1) % max(s.count, 1), l.duration > 0 {
+                    withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: l.duration)) { proxy.scrollTo(WPScrollTop.id, anchor: .top) }
+                } else {
+                    proxy.scrollTo(WPScrollTop.id, anchor: .top)
+                }
+            }
+        }
     }
+}
+private enum WPScrollTop { static let id = "wpscroll.top" }
+// Where the panorama is landing: the section and the landing's length (0 for a landing already there).
+@MainActor @Observable final class PanoPage {
+    static let shared = PanoPage()
+    struct Landing: Equatable { let page: Int; let duration: Double; let serial: Int }
+    private(set) var landing: Landing?
+    private var serial = 0
+    func land(_ page: Int, duration: Double) { serial += 1; landing = Landing(page: page, duration: duration, serial: serial) }
 }
 @MainActor @Observable final class ScrollEnds {
     var pull = Pull.none

@@ -253,9 +253,10 @@ struct StartGrid: View {
             }
         }
         .overlay(alignment: .topTrailing) { if chosen { CheckCorner() } }
-        // W8.1's customise: the others dim and settle back a little; the chosen one stays whole.
+        // The edit state: the others dim; the chosen one stays whole. Not scaled: each shrunk about its own middle, so the
+        // grid's edges broke (a medium tile 13 pt in from the wide one over it; Richard's edit shot, 12-04).
         .opacity(editing && !chosen ? 0.6 : 1)
-        .scaleEffect(editing && !chosen ? 0.94 : (dragging ? 1.04 : 1))
+        .scaleEffect(dragging ? 1.04 : 1)
         .accessibilityLabel(t.kind == .pin ? (t.pin?.label ?? "pinned") : t.kind.name)
         .accessibilityAction(named: "Edit start") { layout.begin(t.id) }
         .modifier(TurnstileOut(index: Home.order(t.id), count: Home.count))
@@ -359,7 +360,9 @@ struct StartEditBar: View {
             // small, medium, wide, large as W8.1's resize did; unpin; done.
             AppBar(open: $open) {
                 Button { layout.resize(next(layout.selectedSize)) } label: {
-                    AppBarIcon(icon: icon(next(layout.selectedSize)), label: "resize", dim: layout.selected == nil)
+                    // One glyph, WP8's resize arrow (Richard's edit shot, 12-04: the next size's shape, a filled square, read
+                    // as a stop button).
+                    AppBarIcon(icon: "arrow.up.left.and.arrow.down.right", label: "resize", dim: layout.selected == nil)
                 }
                 .buttonStyle(W8Press()).disabled(layout.selected == nil)
                 Button { layout.unpin() } label: { AppBarIcon(icon: "pin.slash", label: "unpin", dim: layout.selected == nil) }
@@ -370,8 +373,6 @@ struct StartEditBar: View {
                     .buttonStyle(W8Press())
             }
             .cover(isPresented: $adding) { PaneReader { AddTilesView { adding = false } } }
-            // Every size's glyph loaded as the bar appears (run 114 gate: resize froze 1.22 s paging in the swapped symbol).
-            .background { HStack { ForEach(TileSize.allCases, id: \.self) { Image(systemName: icon($0)) } }.opacity(0.001).allowsHitTesting(false).accessibilityHidden(true) }
             .transition(.offset(y: 70).combined(with: .opacity))
         }
     }
@@ -379,9 +380,6 @@ struct StartEditBar: View {
         let all = TileSize.allCases
         guard let s, let i = all.firstIndex(of: s) else { return .medium }
         return all[(i + 1) % all.count]
-    }
-    private func icon(_ s: TileSize) -> String {
-        switch s { case .small: return "square.grid.2x2"; case .medium: return "square"; case .wide: return "rectangle"; case .large: return "square.fill" }
     }
 }
 

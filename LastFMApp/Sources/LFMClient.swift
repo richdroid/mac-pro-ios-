@@ -77,14 +77,13 @@ final class TouchClock: @unchecked Sendable {
     var lastTouch: Date { lock.lock(); defer { lock.unlock() }; return last }
 }
 
-// The Last.fm API, gently: one request at a time no closer than 0.22 s apart (its limit is about 5 a second), each reply
+// The Last.fm API, gently: bursts of up to 6 then 4.5 a second (its limit is 5 a second over five minutes), each reply
 // kept on disk for as long as it can't have changed.
 actor LastFM {
     static let shared = LastFM()
     nonisolated let key: String?
     nonisolated let user: String
     nonisolated let mock: Bool
-    private var nextSlot = Date.distantPast
     private var inFlight: [String: Task<J, Error>] = [:]
 
     // The key and his name are baked in at signing (preset-ipa.sh); a build without them, or -mock YES, is the mock.
@@ -123,23 +122,36 @@ actor LastFM {
     }
 
     private var waitingInteractive = 0
-    // Waits for this call's slot in its lane: an interactive call takes the next 0.22 s slot at once; a background call
-    // waits while any interactive one waits, for the slot after the last one sent, and for a second after a touch.
+    // Last.fm allows 5 calls a second averaged over five minutes, so a burst is fine: a bucket of 6 that refills at 4.5 a
+    // second. A screen's first calls all go out at once (Richard, 12-04: "the updating takes a bit"; build 116 on his phone:
+    // interactive calls queued a median 127 ms, p95 441 ms, behind a fixed 0.22 s spacing); background work only takes
+    // from the top half of the bucket, never while an interactive call waits, and never within a second of a touch.
+    private static let burst = 6.0, rate = 4.5
+    private var tokens = LastFM.burst
+    private var tokensAt = Date()
+    private func refill() {
+        let now = Date()
+        tokens = min(Self.burst, tokens + now.timeIntervalSince(tokensAt) * Self.rate)
+        tokensAt = now
+    }
     private func wait(_ lane: Lane) async {
         switch lane {
         case .interactive:
             waitingInteractive += 1
-            let s = max(Date(), nextSlot)
-            nextSlot = s.addingTimeInterval(0.22)
-            let w = s.timeIntervalSinceNow
-            if w > 0 { try? await Task.sleep(nanoseconds: UInt64(w * 1_000_000_000)) }
+            while true {
+                refill()
+                if tokens >= 1 { tokens -= 1; break }
+                try? await Task.sleep(nanoseconds: UInt64(max(0.01, (1 - tokens) / Self.rate) * 1_000_000_000))
+            }
             waitingInteractive -= 1
         case .background:
             while true {
+                refill()
                 let now = Date()
-                let free = max(nextSlot, TouchClock.shared.lastTouch.addingTimeInterval(1.0))
-                if waitingInteractive == 0, now >= free { nextSlot = now.addingTimeInterval(0.22); return }
-                try? await Task.sleep(nanoseconds: UInt64(max(0.05, free.timeIntervalSince(now)) * 1_000_000_000))
+                let free = TouchClock.shared.lastTouch.addingTimeInterval(1.0)
+                if waitingInteractive == 0, now >= free, tokens >= Self.burst / 2 { tokens -= 1; return }
+                let need = max((Self.burst / 2 - tokens) / Self.rate, free.timeIntervalSince(now))
+                try? await Task.sleep(nanoseconds: UInt64(max(0.05, need) * 1_000_000_000))
             }
         }
     }
