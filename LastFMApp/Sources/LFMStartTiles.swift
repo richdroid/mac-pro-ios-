@@ -226,12 +226,12 @@ struct StartGrid: View {
                 // In the edit state a tile is no button (run 107 gate: the Button took the drag as a tap and the tile was
                 // let go instead of moved): a tap chooses it, and any tile is dragged straight away, as W8.1's customise
                 // did; dragging one chooses it.
-                StartTileFace(tile: t).frame(width: s.w, height: s.h)
+                StartTileFace(tile: t).equatable().frame(width: s.w, height: s.h)
                     .contentShape(Rectangle())
                     .onTapGesture { layout.choose(t.id) }
                     .highPriorityGesture(dragGesture(t, s, place))
             } else {
-                Button { tap(t) } label: { StartTileFace(tile: t).frame(width: s.w, height: s.h) }
+                Button { tap(t) } label: { StartTileFace(tile: t).equatable().frame(width: s.w, height: s.h) }
                     .modifier(TilePress(w8: w8))
                     .contentShape(Rectangle())
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in layout.begin(t.id) })
@@ -303,7 +303,9 @@ private struct CheckCorner: View {
 }
 
 // A tile's face by its kind (the live tiles in LFMHome.swift and below).
-struct StartTileFace: View {
+// Equatable: a resize or a move recomputes the grid, and every tile's face was worked out again with it (run 110 gate:
+// 1.29 s frozen on the size key); now only a changed tile is.
+struct StartTileFace: View, Equatable {
     let tile: StartTile
     var body: some View {
         switch tile.kind {

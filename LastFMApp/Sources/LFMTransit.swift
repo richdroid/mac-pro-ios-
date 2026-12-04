@@ -294,6 +294,8 @@ struct AfterTurn<C: View>: View {
         if onTime < 2, now - foundAt < 0.15 { return }
         // A detail page: its own figures first (0.25 s at most), so it turns in whole.
         if waits, readyAt == nil, now - foundAt < 0.25 { return }
+        // Its figures drawn before its picture is taken (run 110: the picture had the "–" slots, the figures a frame later).
+        if waits, let r = readyAt, now - r < 0.05 { return }
         turn(top, now)
     }
 
@@ -401,17 +403,27 @@ struct AfterTurn<C: View>: View {
             let land = (begin - CACurrentMediaTime()) + Self.inTime
             // Landed: the live page shown under its picture and the picture faded out over 200 ms (run 109 gate: swapped in one
             // frame, the figures and Back the live page had by then cut in all at once).
+            // Landed: the page's held-back parts are built under its picture (the live page still hidden), then, once the main
+            // thread has drawn them, the picture fades into the whole page over 200 ms (run 110 gate: open upright the
+            // lower half was built after the fade and cut in 1.2 s after landing).
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) {
-                CATransaction.begin(); CATransaction.setDisableActions(true)
-                v.layer.opacity = 1
-                CATransaction.commit()
-                UIView.animate(withDuration: 0.2, delay: 0, options: [.curveLinear, .allowUserInteraction]) { inBox.alpha = 0 } completion: { _ in inBox.removeFromSuperview() }
+                TurnState.shared.quiet(after: 0)
+                // Two turns of the main loop after quiet: SwiftUI's update with the new parts, then their first draw.
+                DispatchQueue.main.async {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        CATransaction.begin(); CATransaction.setDisableActions(true)
+                        v.layer.opacity = 1
+                        CATransaction.commit()
+                        UIView.animate(withDuration: 0.2, delay: 0, options: [.curveLinear, .allowUserInteraction]) { inBox.alpha = 0 } completion: { _ in inBox.removeFromSuperview() }
+                    }
+                }
             }
         }
         CATransaction.commit()
         CATransaction.flush()
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.outTime + 0.05) { still?.removeFromSuperview() }
-        TurnState.shared.quiet(after: 0.02 + Self.outTime + Self.dark + Self.inTime + 0.05)
+        // Quiet once landed (the landing above sets it; this is only the fallback if no picture was made).
+        TurnState.shared.quiet(after: 0.02 + Self.outTime + Self.dark + Self.inTime + 0.6)
         let ms = (now - started) * 1000
         HitchLog.shared.note(String(format: "turn %@ moves at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
         MotionProbe.shared.note(String(format: "turn %@ moves %.0f", label, ms))

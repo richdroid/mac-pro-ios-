@@ -360,8 +360,9 @@ struct ArtistPage: View {
         // 0.35 s at most), and only Last.fm's figures arrive later, in places already held.
         let story0 = await st
         guard !Task.isCancelled else { return }
-        // Faded in (WinJS fadeIn): it may land after the page has turned in (run 105: the figures popped at 25.35 s).
-        withAnimation(.linear(duration: W8.fadeIn)) { story = story0 }
+        // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
+        // set at once so the turn-in's picture already has them (run 110).
+        if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { story = story0 } } else { story = story0 }
         PushTurn.shared.pageReady()
         let cv = await c, i = await inf
         // Last.fm's top tracks, each with his own plays of it, and covers from his history where he has them.
@@ -489,8 +490,9 @@ struct AlbumPage: View {
         image = await HistoryDB.reader.artURL(artist, album)
         let story0 = await st
         guard !Task.isCancelled else { return }
-        // Faded in (WinJS fadeIn): it may land after the page has turned in (run 105: the figures popped at 25.35 s).
-        withAnimation(.linear(duration: W8.fadeIn)) { story = story0 }
+        // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
+        // set at once so the turn-in's picture already has them (run 110).
+        if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { story = story0 } } else { story = story0 }
         PushTurn.shared.pageReady()
         let i = await inf
         var link = ArtStore.shared.appleMusic(ArtRef(artist: artist, album: album, url: image ?? i.image))
@@ -590,8 +592,9 @@ struct TrackPage: View {
         async let inf = TrackInfo.load(s)
         let story0 = await st
         guard !Task.isCancelled else { return }
-        // Faded in (WinJS fadeIn): it may land after the page has turned in (run 105: the figures popped at 25.35 s).
-        withAnimation(.linear(duration: W8.fadeIn)) { story = story0 }
+        // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
+        // set at once so the turn-in's picture already has them (run 110).
+        if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { story = story0 } } else { story = story0 }
         PushTurn.shared.pageReady()
         let info0 = await inf
         await afterPush(opened)
