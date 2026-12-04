@@ -237,13 +237,30 @@ enum DayPrecedence {
         } else {
             out.append("\(t(w.wake)) rings.")
         }
+        let plain = out.count == 1 && aside == nil && wouldTake == nil && !w.skipped
         let day = cal.startOfDay(for: w.wake)
         let quiet = alarms.filter { $0.isOn && $0.when != "once" && defaults.contains(NoWorkDefault.id($0)) }.compactMap { a -> String? in
             guard let d = a.nextFire(after: day.addingTimeInterval(-1), calendar: cal), cal.isDate(d, inSameDayAs: day) else { return nil }
             return (a.name.isEmpty ? "Your \(t(d)) alarm" : "\(a.name) (\(t(d)))")
         }
         if !w.skipped, let q = quiet.first { out.append("\(q) stays quiet: it’s your no-work alarm.") }
-        return out
+        // A plain day says nothing the Wake row doesn't ("Rings at 3:25 PM"), so it has no summary (gate 12-04).
+        return plain && out.count == 1 ? [] : out
+    }
+    // The day's one switch (gate 12-04): on, the calendar wake rings whatever skipped it (his own skip goes; with an
+    // earlier alarm of his, `taken`, it is brought back to ring beside it); off, a day brought back goes back to his
+    // earlier alarm, any other day is skipped by hand.
+    static func switched(_ rules: WakeRules, key: String, on: Bool, taken: Bool) -> WakeRules {
+        var r = rules
+        if on {
+            r.skipped.remove(key)
+            if taken { r.ringAnyway.insert(key) } else { r.ringAnyway.remove(key) }
+        } else if r.ringAnyway.contains(key) && taken {
+            r.ringAnyway.remove(key)
+        } else {
+            r.ringAnyway.remove(key); r.skipped.insert(key)
+        }
+        return r
     }
     // The days that stand aside, by PlannedWake key. `skipped` is the Chumby's one skip (an alarm of his he skipped doesn't
     // take the day), `defaults` the no-work defaults (NoWorkDefault.id), `now` the Chumby's clock.

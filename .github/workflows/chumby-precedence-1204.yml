@@ -1,7 +1,8 @@
 name: Chumby precedence check (chumby-precedence-1204)
-# Branch-only: the alarm rules (ci/chumby-tests.sh), then the Chumby app built for the simulator and shot on a day his own
-# 1 PM has taken from the shift's wake (ruling 12-04): the Alarms tab's calendar row ("3:20 PM skipped: you're up at 1 PM"
-# with Undo) and that day's page ("That day", in plain words, with "Ring at 3:20 PM too"), light and dark, on each display.
+# Branch-only: the alarm rules (ci/chumby-tests.sh), then the Chumby app built for the simulator on the mock's precedence
+# list (tomorrow's shift taken by his 1 PM one-off, ruling 12-04): the Alarms row scrolled into view, the day's page, the
+# editor's No-work switch, an ordinary day's page and Home; folded, open portrait and open flat, light and dark; and a
+# film of the row's switch flipped on and off, folded and open portrait.
 # Published to the chumby-precedence-1204-shots release. Removed before the branch merges.
 on:
   push:
@@ -36,9 +37,9 @@ jobs:
           xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Debug -sdk iphonesimulator \
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
           grep -E "error:" dist/build.log | sort -u | head -40 > dist/build-notes.txt || true
-      - name: Shots
+      - name: Shots and films
         continue-on-error: true
-        timeout-minutes: 25
+        timeout-minutes: 35
         run: |
           set +e
           exec > >(tee dist/sim.log) 2>&1
@@ -49,15 +50,40 @@ jobs:
           xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/Chumby.app
           node ci/mock-chumby.js &
           sleep 2
-          for A in light dark; do
-            xcrun simctl ui "$DEVICE" appearance $A
-            for P in calaside caldayaside calendar; do
-              xcrun simctl launch "$DEVICE" local.macpro.Chumby -address http://127.0.0.1:9000 -tab 2 -pose $P
-              sleep 9
-              for D in 1 2; do xcrun simctl io "$DEVICE" screenshot --display=$D dist/chumby-$P-$A-d$D.png 2>/dev/null; done
-              xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+          P=http://127.0.0.1:9000/precedence
+          # Each pose on the mock's precedence list (tomorrow's shift taken by his 1 PM one-off), light and dark.
+          poses() { # display, suffix
+            for A in light dark; do
+              xcrun simctl ui "$DEVICE" appearance $A
+              for V in "calaside -tab 2 -pose calaside" "caldayaside -tab 2 -pose caldayaside" "editornowork -tab 2 -pose editornowork" "calday -tab 2 -pose calday" "home -tab 0"; do
+                set -- "$1" "$2" $V
+                xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $P "${@:4}"
+                sleep 10
+                xcrun simctl io "$DEVICE" screenshot --display=$1 dist/chumby-$3-$A$2.png
+                xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+                set -- "$1" "$2"
+              done
             done
-          done
+            xcrun simctl ui "$DEVICE" appearance light
+          }
+          # The row changing: scrolled to the day, its switch flipped on at about 4.5 s (the wake rings too) and off at 7.5 s.
+          film() { # display, suffix
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$1 --force dist/chumby-calasidefilm$2.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 2
+            xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $P -tab 2 -pose calasidefilm
+            sleep 12
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+          }
+          poses 1 "-folded"; film 1 "-folded"
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          open -a DeviceHub; sleep 10
+          $D "$DEVICE" pose open; echo "unfold exit $?"; sleep 5
+          $D "$DEVICE" rotate 1; sleep 5
+          poses 3 "-portrait"; film 3 "-portrait"
+          $D "$DEVICE" rotate 3 || true; sleep 5
+          poses 3 "-flat"
           ls dist
       - name: Publish
         if: always()
@@ -65,8 +91,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd dist && zip -qr ../shots.zip . -i '*.png' '*.log' '*.txt' || zip -q ../shots.zip /dev/null)
+          (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
           echo "$GITHUB_SHA ${{ job.status }}" > status.txt
           gh release view chumby-precedence-1204-shots >/dev/null 2>&1 || gh release create chumby-precedence-1204-shots --prerelease --title "Chumby precedence check (chumby-precedence-1204)" --notes "Branch chumby-precedence-1204: an earlier alarm of his takes the day from the shift's wake (ruling 12-04)."
-          for f in shots.zip status.txt; do
+          for f in shots.zip films.zip status.txt; do
             for i in 1 2 3; do gh release upload chumby-precedence-1204-shots "$f" --clobber && break; sleep 15; done
           done

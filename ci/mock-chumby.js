@@ -618,7 +618,7 @@ function chumbyScene(q, s) {
     return false;
   }
   if (a === 'shot' && !/^\/slow\//.test(q.url)) return shot();
-  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|livestill|livemany|skipped|playing|night|songchange|orphan|moved|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused)\//);
+  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|livestill|livemany|skipped|playing|night|songchange|orphan|moved|precedence|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused)\//);
   if (!m) return false;
   const scene = m[1];
   // failonce…: a live copy of the sample whose first save is turned down after 3 s ("can't write") and whose next is
@@ -779,6 +779,14 @@ function chumbyScene(q, s) {
   }
   // A "just this once" for Work, ten minutes after its usual ring, with the Chumby's skip no longer on that ring: both
   // would ring, which the app says plainly with the two ways back.
+  // Ruling 12-04: tomorrow's shift (the app's sample plan: 6 PM, its wake 3:20 PM) taken by his own 1 PM one-off. The
+  // list as the app's calendar save leaves it: the day's calendar alarm held off at 1 PM, omg (the no-work default) on
+  // and kept quiet that day, Work off. Next alarm reads 1 PM tomorrow.
+  if (scene === 'precedence' && a === 'state') {
+    const d = new Date(), one = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 13, 0), m = String(Math.floor(one / 60000));
+    return json({ ...stateNow(data.state), skipped: null, alarms: [alarm({ name: 'Work', time: '405', enabled: '0' }), alarm({ name: 'omg', when: 'daily', time: '660' }),
+      alarm({ name: 'Up early', when: 'once', time: m }), alarm({ name: 'Calendar: Shift', when: 'once', time: m, enabled: '0' })] });
+  }
   if (scene === 'orphan' && a === 'state') {
     const w = nextWork();
     return json({ ...stateNow(data.state), skipped: null, alarms: [...data.state.alarms, alarm({ name: 'Work (just this once)', when: 'once', time: String(Math.floor(w.at / 60) + 10), backupDelay: '5' })] });

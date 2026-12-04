@@ -1075,6 +1075,23 @@ struct AlarmsTab: View {
             case "template": openSettings()
             case "calday": if let k = wake.plan.first?.key { openDay(k) }
             case "caldayaside": if let k = wake.plan.first?.key { openDay(k) }
+            // The day's row brought on screen; on film, its switch flipped on (the wake rings too) and back off.
+            case "calaside", "calasidefilm":
+                Task {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    if let k = wake.plan.first?.key { scrollTo = "cal-" + k }
+                    guard ChumbyModel.pose == "calasidefilm" else { return }
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    if let w = wake.plan.first { withAnimation { wake.setRings(w, true, in: model.state) } }
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    if let w = wake.plan.first { withAnimation { wake.setRings(w, false, in: model.state) } }
+                }
+            // The no-work switch in the editor of his omg (the mock's precedence list).
+            case "editornowork":
+                Task {
+                    for _ in 0..<30 where !mine.contains(where: { $0.name == "omg" }) { try? await Task.sleep(nanoseconds: 100_000_000) }
+                    edit(mine.first { $0.name == "omg" } ?? Alarm())
+                }
             // A day with its own settings: a set time 25 minutes earlier than usual and a label of its own.
             case "caldayedit":
                 if let w = wake.plan.first {
@@ -1415,7 +1432,7 @@ struct AlarmsTab: View {
                              oneLine: true,
                              tap: { openDay(item.key) },
                              // A day his own earlier alarm has taken reads as off; switching it on brings the wake back.
-                             toggle: Binding(get: { !item.skipped && item.standsAside == nil }, set: { _ in model.tick(); if item.standsAside != nil { wake.ringAnyway(item, true) } else { wake.toggleSkip(item) } })) {
+                             toggle: Binding(get: { !item.skipped && item.standsAside == nil }, set: { on in model.tick(); wake.setRings(item, on, in: model.state) })) {
                         // What that day does differently, said where the day is.
                         if let j = model.state.justOnce(for: item) {
                             RowNote(icon: "clock.arrow.circlepath", text: "\(j.alarm.soundText) · \(j.at.formatted(date: .omitted, time: .shortened)) (just this once)", color: ChumbyPalette.cal(scheme == .dark))
@@ -1425,21 +1442,11 @@ struct AlarmsTab: View {
                             RowNote(icon: "pencil", text: item.label != nil && !item.exact && wake.rules.leadOverrides[item.key] == nil ? "Label just for this day" : "Just this day", color: ChumbyPalette.cal(scheme == .dark))
                         }
                         if let short = item.shortNight { RowNote(icon: "moon.zzz", text: "Short night: \(short)") }
-                        // Ruling 12-04: an earlier alarm of his own takes the day, said plainly, with one tap to bring the wake back.
+                        // Ruling 12-04: an earlier alarm of his own takes the day, said plainly; the switch is the one tap.
                         if !item.skipped, let a = item.standsAside {
-                            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                                RowNote(icon: "sun.horizon", text: "Skipped: you’re up at \(shortTime(a.at))", color: ChumbyPalette.cal(scheme == .dark))
-                                Text("·").foregroundStyle(.secondary)
-                                Button("Undo") { model.tick(); wake.ringAnyway(item, true) }.buttonStyle(.borderless).font(.subheadline.weight(.semibold))
-                                    .accessibilityLabel("Ring at \(shortTime(item.wake)) too")
-                            }
+                            RowNote(icon: "sun.horizon", text: "Skipped: you’re up at \(shortTime(a.at))", color: ChumbyPalette.cal(scheme == .dark))
                         } else if !item.skipped, let a = wake.wouldTake(item, in: model.state) {
-                            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                                RowNote(icon: "alarm", text: a.repeats ? "Your \(shortTime(a.at)) stays quiet" : "Rings too: you’re up at \(shortTime(a.at))")
-                                Text("·").foregroundStyle(.secondary)
-                                Button("Skip it") { model.tick(); wake.ringAnyway(item, false) }.buttonStyle(.borderless).font(.subheadline.weight(.semibold))
-                                    .accessibilityLabel("Skip \(shortTime(item.wake))")
-                            }
+                            RowNote(icon: "alarm", text: a.repeats ? "Your \(shortTime(a.at)) stays quiet" : "Rings too: you’re up at \(shortTime(a.at))")
                         } else if !item.skipped, let other = wake.alsoRinging(item, in: model.state) { RowNote(icon: "alarm", text: "Also rings earlier: \(other)") }
                         if status == .missing && !wake.running && !wake.queued {
                             HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -1451,6 +1458,7 @@ struct AlarmsTab: View {
                         if status == .stillOn && !wake.running && !wake.queued { RowNote(icon: "exclamationmark.circle.fill", text: "Still on the Chumby; it’ll ring") }
                     }
                     .zoomSource(item.key, in: editNS)
+                    .id("cal-" + item.key)
                 }
             } else if wake.rules.enabled {
                 Text("Chumby can’t see your calendar, so these can’t follow it.").foregroundStyle(.secondary)

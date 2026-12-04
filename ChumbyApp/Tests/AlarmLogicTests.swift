@@ -902,7 +902,19 @@ do {
     var back2 = state([omg, daily1, calOn]); var rb = r; rb.ringAnyway = [w.key]
     _ = back2.applyCalendar(plan, keep: CalendarKeep(plan: plan, events: [shift]), aside: decide(back2.alarms, rules: rb))
     expect(back2.ring(of: daily1, after: now) != at(2026, 11, 11, 13) && back2.nextRing(after: now)?.at == w.wake, "and on the Chumby: 3:20 rings, the daily 1 PM is quiet, as the words say")
-    expect(DayPrecedence.summary(w, aside: nil, wouldTake: nil, alarms: [alarm("omg", "daily", "660", on: false)], defaults: dflt, now: now, calendar: ny) == ["3:20 PM rings."], "plain day: the wake, no title, nothing about a default that's off")
+    expect(DayPrecedence.summary(w, aside: nil, wouldTake: nil, alarms: [alarm("omg", "daily", "660", on: false)], defaults: dflt, now: now, calendar: ny).isEmpty, "plain day: no summary, the Wake row says it")
+    expect(DayPrecedence.summary(w, aside: nil, wouldTake: nil, alarms: [omg], defaults: dflt, now: now, calendar: ny) == ["3:20 PM rings.", "omg (11 AM) stays quiet: it’s your no-work alarm."], "a plain day with the default quiet says both")
+    // The day's one switch (gate 12-04), never fighting him.
+    var sw0 = r
+    sw0 = DayPrecedence.switched(sw0, key: w.key, on: true, taken: true)
+    expect(sw0.ringAnyway == [w.key] && sw0.skipped.isEmpty, "on over his earlier alarm: the wake rings too")
+    sw0 = DayPrecedence.switched(sw0, key: w.key, on: false, taken: true)
+    expect(sw0.ringAnyway.isEmpty && sw0.skipped.isEmpty, "off again: back to his earlier alarm, never a hand skip")
+    var hs = r; hs.skipped = [w.key]
+    hs = DayPrecedence.switched(hs, key: w.key, on: true, taken: true)
+    expect(hs.skipped.isEmpty && hs.ringAnyway == [w.key] && decide([omg, calOn, one], rules: hs).isEmpty, "skipped by hand and taken: on ends on, no snap back")
+    let plainOff = DayPrecedence.switched(r, key: w.key, on: false, taken: false)
+    expect(plainOff.skipped == [w.key] && DayPrecedence.switched(plainOff, key: w.key, on: true, taken: false).skipped.isEmpty, "a plain day: off is his skip, on takes it back")
     var wsk = w; wsk.skipped = true
     expect(DayPrecedence.summary(wsk, aside: nil, wouldTake: nil, alarms: [omg], defaults: dflt, now: now, calendar: ny) == ["3:20 PM is off: you switched this day off."], "a day he switched off says so")
 }
