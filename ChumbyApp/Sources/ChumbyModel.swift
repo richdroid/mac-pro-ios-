@@ -485,6 +485,8 @@ final class ChumbyModel: ObservableObject {
         ChumbyBackupAlarm.shared.sync(state: s)
         // And its "Alarm ringing" at the ring's own second (RingPlanner).
         RingPlanner.sync(state: s)
+        // And which shift days an earlier alarm of his has taken (ruling 12-04): a change there updates the Chumby.
+        CalendarWake.shared.noteState(s)
         if let d = doubted, Self.skipAgrees(s.skipped, d) { doubted = nil; letGo("skip") }
         // A change that didn't get through, which the Chumby now matches anyway (put right on the Chumby, say), is done.
         pending.removeAll { p in

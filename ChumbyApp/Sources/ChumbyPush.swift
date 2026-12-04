@@ -95,7 +95,7 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     @MainActor func afterBackgroundSync() async {
         let cal = CalendarWake.shared
         let now = Date()
-        let wanted = cal.rules.enabled ? cal.plan.filter { !$0.skipped && $0.wake > now } : []
+        let wanted = cal.rules.enabled ? cal.plan.filter { !$0.skipped && $0.standsAside == nil && $0.wake > now } : []
         func key(_ w: PlannedWake) -> String { CalendarWake.minutes(w.wake) + CalendarWake.alarmName(w) }
         guard let note = cal.note else {
             // It went through: these are on the Chumby now.

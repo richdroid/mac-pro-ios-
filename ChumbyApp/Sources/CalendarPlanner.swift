@@ -24,6 +24,9 @@ struct WakeRules: Codable, Equatable {
     var leadOverrides: [String: Int] = [:]
     // One day's own exact wake-up time and label, set from that day's sheet, by PlannedWake key (see DayEdit).
     var dayEdits: [String: DayEdit] = [:]
+    // Days (PlannedWake keys) whose calendar wake he brought back with one tap after an earlier alarm of his own had taken
+    // the day (DayPrecedence): that day the calendar wake rings as well. Kept apart from `skipped`, his own skips.
+    var ringAnyway: Set<String> = []
     // Whether that day has anything of its own: a lead, a time or a label.
     func edited(_ key: String) -> Bool { leadOverrides[key] != nil || !(dayEdits[key]?.isEmpty ?? true) }
     init() {}
@@ -45,6 +48,7 @@ struct WakeRules: Codable, Equatable {
         dayStartHour = try c.decodeIfPresent(Int.self, forKey: .dayStartHour) ?? f.dayStartHour
         leadOverrides = try c.decodeIfPresent([String: Int].self, forKey: .leadOverrides) ?? f.leadOverrides
         dayEdits = try c.decodeIfPresent([String: DayEdit].self, forKey: .dayEdits) ?? f.dayEdits
+        ringAnyway = try c.decodeIfPresent(Set<String>.self, forKey: .ringAnyway) ?? f.ringAnyway
     }
 }
 // What one calendar day changes for itself alone. The day's key holds the event's start, so if the event moves, the edit
@@ -81,6 +85,7 @@ struct PlannedWake: Identifiable, Equatable {
     var own: Alarm?             // this day's own sound and snooze (DayEdit.own), in place of the shared set
     var usualWake: Date?        // when the calendar's rule alone would wake (its lead before the start), whatever the day's own time
     var ruleLead = 0            // the rule's own lead for this event (Work, or anything else plus a location's extra), no day's edit
+    var standsAside: StandAside? // an earlier alarm of his own has this day (DayPrecedence): the calendar wake doesn't ring
     var shown: String { label ?? title }
     var id: String { key }
 }
@@ -170,6 +175,99 @@ enum WakePlanner {
     }
 }
 
+// Ruling 2026-12-04 (Richard: "understand intuitively what I'm trying to accomplish in a single day based on the alarm
+// that I'm setting on that day"). The daily default (omg) is quiet on a calendar day, as before. An alarm of his own set
+// for that day that rings before the day's calendar wake takes the day: the calendar wake stands aside, and the Mac, the
+// backup alarm and the Chumby all read it from the Chumby's list. One set later than the calendar wake doesn't.
+// Decided here alone. On the Chumby the day's calendar alarm is then held switched off, at the minute of the alarm that
+// took the day (StandAside.at): an off calendar alarm keeps its day a calendar day, so the defaults stay quiet, and the
+// repeating alarm at exactly that minute rings all the same (panel hook chCalDay/chStoodAside, ring(of:), push.js).
+// The no-work default: the repeating alarm that wakes him on a day with nothing on (Richard, 12-04: "omg", daily 11 AM).
+// Quiet on calendar days like every repeating alarm, and the one repeating alarm that never takes a day from its calendar
+// wake. Marked by hand in the alarm's editor, kept on this phone by the alarm's name and repeat (by repeat and time when
+// it has no name), so moving its time keeps the mark. Until anything is stored, "omg" every day is the default; once
+// stored, the mark alone decides, never the name.
+enum NoWorkDefault {
+    static func id(_ a: Alarm) -> String { a.name.isEmpty ? "|" + a.when + "|" + a.time : a.name + "|" + a.when }
+    // The marks as stored, or nil before any are, and the first choice made from the list then.
+    static func seeded(_ alarms: [Alarm]) -> Set<String> {
+        Set(alarms.filter { $0.name.caseInsensitiveCompare("omg") == .orderedSame && $0.when == "daily" && DayPrecedence.isHis($0) }.map(id))
+    }
+}
+struct StandAside: Equatable {
+    var name: String            // the alarm that took the day ("" once that has rung and left the list)
+    var at: Date                // when it rings: the minute the calendar alarm is held at, switched off
+}
+enum DayPrecedence {
+    // "Set for that day": a one-off, or any repeating alarm of his except the no-work default (omg, daily 11 AM), which he marks in its editor (NoWorkDefault) and which stays quiet on calendar days.
+    // Never a calendar alarm, a nap, a catch-up or a test alarm.
+    static func isHis(_ a: Alarm) -> Bool {
+        !a.isCalendar && !a.isHelper && !a.isPlaceholder && a.name.range(of: "chtest", options: .caseInsensitive) == nil
+    }
+    static func forTheDay(_ a: Alarm, defaults: Set<String>) -> Bool {
+        a.when == "once" || !defaults.contains(NoWorkDefault.id(a))
+    }
+    // Where "that day" begins for a wake: the planner's day start (5 AM) that date, or midnight for a wake before it.
+    static func dayStart(_ wake: Date, hour: Int, _ cal: Calendar) -> Date {
+        let midnight = cal.startOfDay(for: wake)
+        let start = cal.date(byAdding: .hour, value: hour, to: midnight) ?? midnight
+        return start < wake ? start : midnight
+    }
+    // "3:25 PM", "1 PM": the time as the note says it, whole hours without ":00" (in `cal`, the Chumby's day).
+    static func short(_ d: Date, _ cal: Calendar = .current) -> String {
+        let c = cal.dateComponents([.hour, .minute], from: d)
+        let h = c.hour ?? 0, m = c.minute ?? 0, h12 = h % 12 == 0 ? 12 : h % 12
+        return (m == 0 ? "\(h12)" : String(format: "%d:%02d", h12, m)) + (h < 12 ? " AM" : " PM")
+    }
+    // What rings that day and why, in plain words (Richard, 12-04: "always intuitive"), for the day's page. `aside` is the
+    // day's stand-aside, `wouldTake` the alarm that would take it had he not brought the wake back, `alarms` the Chumby's
+    // list, `defaults` the no-work defaults.
+    static func summary(_ w: PlannedWake, aside: StandAside?, wouldTake: StandAside?, alarms: [Alarm], defaults: Set<String>, calendar cal: Calendar = .current) -> [String] {
+        func t(_ d: Date) -> String { short(d, cal) }
+        func named(_ n: String) -> String { n.isEmpty ? "" : " (“\(n)”)" }
+        if w.skipped { return ["Nothing rings for \(w.shown): you switched this day off."] }
+        var out: [String] = []
+        if let a = aside {
+            out.append("You’re up at \(t(a.at))\(named(a.name)): an alarm you set comes first, so \(t(w.wake)) doesn’t ring.")
+        } else if let a = wouldTake {
+            out.append("\(t(a.at)) rings\(named(a.name)), then \(t(w.wake)) for \(w.shown), as you asked.")
+        } else {
+            out.append("\(t(w.wake)) rings for \(w.shown).")
+        }
+        let day = cal.startOfDay(for: w.wake)
+        let quiet = alarms.filter { $0.isOn && $0.when != "once" && defaults.contains(NoWorkDefault.id($0)) }.compactMap { a -> String? in
+            guard let d = a.nextFire(after: day.addingTimeInterval(-1), calendar: cal), cal.isDate(d, inSameDayAs: day) else { return nil }
+            return (a.name.isEmpty ? "Your \(t(d)) alarm" : "\(a.name) (\(t(d)))")
+        }
+        if let q = quiet.first { out.append("\(q) stays quiet: it’s your no-work alarm.") }
+        return out
+    }
+    // The days that stand aside, by PlannedWake key. `skipped` is the Chumby's one skip (an alarm of his he skipped doesn't
+    // take the day), `defaults` the no-work defaults (NoWorkDefault.id), `now` the Chumby's clock.
+    static func decide(_ plan: [PlannedWake], alarms: [Alarm], skipped: SkippedAlarm?, rules: WakeRules, defaults: Set<String>,
+                       now: Date, calendar cal: Calendar) -> [String: StandAside] {
+        var out: [String: StandAside] = [:]
+        for w in plan where !w.skipped && !rules.ringAnyway.contains(w.key) && w.wake > now {
+            let start = dayStart(w.wake, hour: rules.dayStartHour, cal)
+            let name = WakePlanner.alarmName(w)
+            // Already held aside on the Chumby, at a minute now behind: that alarm has rung (and a one-off may have left
+            // the list since), so the day stays as it was set, never flipping back under him.
+            if let held = alarms.first(where: { $0.isCalendar && $0.when == "once" && !$0.isOn && $0.name == name }),
+               let m = Double(held.time), case let t = Date(timeIntervalSince1970: m * 60), t >= start, t < w.wake, t <= now {
+                out[w.key] = StandAside(name: "", at: t); continue
+            }
+            var best: StandAside?
+            for a in alarms where a.isOn && isHis(a) && forTheDay(a, defaults: defaults) {
+                guard let d = a.nextFire(after: start.addingTimeInterval(-1), calendar: cal), d >= start, d < w.wake, d > now else { continue }
+                if let k = skipped, k.name == a.name, abs(d.timeIntervalSince1970 - k.at) < 60 { continue }
+                if best == nil || d < best!.at { best = StandAside(name: a.name, at: d) }
+            }
+            if let best { out[w.key] = best }
+        }
+        return out
+    }
+}
+
 // What the calendar said when a sync began, so it can tell a calendar alarm whose event is really gone from one the plan has
 // merely stopped choosing. The plan picks the first thing each day and drops a day whose wake-up is already behind it, so
 // an earlier event turning up that day, a longer lead or a different first event all leave the plan without a wake the
@@ -226,17 +324,24 @@ extension ChumbyState {
     // Only calendar alarms are touched. One that's on and due within 24 hours is never dropped just because the plan stopped
     // choosing it; it goes only when its event is deleted, declined or canceled, or the user skipped or re-timed that day.
     // Without `keep`, every such alarm stays.
-    mutating func applyCalendar(_ wakes: [PlannedWake], settings: Alarm? = nil, keep: CalendarKeep? = nil) -> SavePermit {
+    // `aside`: the days an earlier alarm of his has taken (DayPrecedence), by PlannedWake key: each is held switched off at
+    // that alarm's minute rather than ringing at its own.
+    mutating func applyCalendar(_ wakes: [PlannedWake], settings: Alarm? = nil, keep: CalendarKeep? = nil, aside: [String: StandAside] = [:]) -> SavePermit {
         var permit = SavePermit(calendarOnly: true)
         let mine = alarms.filter { $0.isCalendar }
         // A day with its own sound counts as different until the Chumby holds exactly that sound, marked as its own.
         func sound(_ a: Alarm) -> String { [a.type, a.arg, a.param, a.param_description, a.duration, a.snooze, a.auto_dismiss, a.action, a.action_param].joined(separator: "\u{1}") }
-        let have = Set(mine.filter { $0.isOn }.map { $0.time + $0.name + ($0.isOwn ? "\u{2}" + sound($0) : "") })
+        func time(_ w: PlannedWake) -> String { WakePlanner.minutes(aside[w.key]?.at ?? w.wake) }
+        let have = Set(mine.map { $0.time + $0.name + ($0.isOn ? "" : "\u{3}") + ($0.isOwn ? "\u{2}" + sound($0) : "") })
         let wanted = wakes.map { w -> String in
             var own = Alarm(); if let o = w.own { own.takeSettings(from: o) }
-            return WakePlanner.minutes(w.wake) + WakePlanner.alarmName(w) + (w.own != nil ? "\u{2}" + sound(own) : "")
+            return time(w) + WakePlanner.alarmName(w) + (aside[w.key] != nil ? "\u{3}" : "") + (w.own != nil ? "\u{2}" + sound(own) : "")
         }
-        if have == Set(wanted) && mine.filter({ !$0.isOn }).isEmpty { return permit }
+        if have == Set(wanted) { return permit }
+        // Standing aside switches the day's calendar alarm off: his own alarm's doing, so the safety net lets it go.
+        for w in wakes where aside[w.key] != nil {
+            for a in mine where a.isOn && a.name == WakePlanner.alarmName(w) && a.time == WakePlanner.minutes(w.wake) { permit.userOff.insert(a.key) }
+        }
         let want = Set(wakes.map { WakePlanner.minutes($0.wake) + WakePlanner.alarmName($0) })
         // By the Chumby's clock, since that's the one it rings by.
         let clock = chumbyNow ?? Date()
@@ -269,7 +374,7 @@ extension ChumbyState {
             var a = sound ?? Alarm()
             if sound == nil, let tone = tones.first { a.type = "beep"; a.arg = tone; a.param_description = tone }
             if let settings { a.takeSettings(from: settings) }
-            a.name = WakePlanner.alarmName(w); a.enabled = "1"; a.when = "once"; a.time = WakePlanner.minutes(w.wake)
+            a.name = WakePlanner.alarmName(w); a.enabled = aside[w.key] == nil ? "1" : "0"; a.when = "once"; a.time = time(w)
             // Guessed from your own alarm, it only borrows the sound; chosen settings keep their own after-action and backup.
             // (Never the stock backup beeper: the Chumby saves backup 0 whatever it's sent.)
             if settings == nil { a.action = ""; a.action_param = ""; a.backup = "0" }

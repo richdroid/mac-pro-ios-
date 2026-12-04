@@ -601,19 +601,26 @@ extension ChumbyState {
         // panel switches a "once" alarm off when it rings or is skipped, and that day is still a calendar day (11-24: the
         // phone's backup rang for omg at 11:00 after the 10:45 calendar alarm was skipped and switched off). Until the app
         // reads the Chumby's own record of calendar days (/psp/chalarm_caldays), this is the closest it can tell.
-        let clock = chumbyNow ?? Date()
-        var calendarDays = Set(alarms.filter { $0.when == "once" && $0.isCalendar }.compactMap { a -> Date? in
+        // 12-04: any calendar one-off switched off counts its day too: the app holds a day's calendar alarm off when an
+        // earlier alarm of his has taken the day (DayPrecedence), and the defaults stay quiet that day (hook chCalDay).
+        let calOnce = alarms.filter { $0.when == "once" && $0.isCalendar }
+        var calendarDays = Set(calOnce.compactMap { a -> Date? in
             guard let m = Double(a.time) else { return nil }
-            let t = Date(timeIntervalSince1970: m * 60)
-            guard a.isOn || (t <= clock && cal.isDate(t, inSameDayAs: clock)) else { return nil }
-            return cal.startOfDay(for: t)
+            return cal.startOfDay(for: Date(timeIntervalSince1970: m * 60))
         })
         // and the Chumby's own record of them (11-25), which holds even once the calendar alarm has left the list
         for k in calDays { if let d = Self.day(k, cal) { calendarDays.insert(d) } }
+        // The repeating alarm that took the day rings at the minute its calendar alarm is held off at, with no calendar
+        // alarm on that day (hook chStoodAside).
+        func stoodAside(_ d: Date) -> Bool {
+            let m = String(Int(d.timeIntervalSince1970 / 60))
+            guard calOnce.contains(where: { !$0.isOn && $0.time == m }) else { return false }
+            return !calOnce.contains { b in b.isOn && Double(b.time).map { cal.isDate(Date(timeIntervalSince1970: $0 * 60), inSameDayAs: d) } == true }
+        }
         var from = now
         for _ in 0..<12 {
             guard let d = a.nextFire(after: from) else { return nil }
-            if skipping && a.when != "once" && !a.isCalendar && calendarDays.contains(cal.startOfDay(for: d)) { from = d; continue }
+            if skipping && a.when != "once" && !a.isCalendar && calendarDays.contains(cal.startOfDay(for: d)) && !stoodAside(d) { from = d; continue }
             // The one time skipped by hand doesn't ring either.
             if skip, let s = skipped, s.name == a.name, abs(d.timeIntervalSince1970 - s.at) < 60 { from = d; continue }
             return d
