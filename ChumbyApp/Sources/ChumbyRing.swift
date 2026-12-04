@@ -570,21 +570,33 @@ final class OctoRattle {
 }
 
 // For the build's films (12-03): real cards in the simulator's own Dynamic Island, which the gallery can only draw. With
-// "-pose ringislandfilm" a ringing card comes up 8 s after launch and a snoozed one 22 s after, each scheduled with its
-// alert as the planned card is, so the island opens by itself (expanded) and then settles (compact, and with two cards
-// one of them minimal), while the CI has the app in the background. Nothing reaches a Mac or a Chumby: a pose is staged.
+// "-pose ringislandfilm": a ringing card at once (compact once the CI puts the app behind Settings), its alert at 10 s
+// (the island opens by itself: expanded), a snoozed card beside it at 20 s (two cards: one compact, one minimal) and its
+// alert at 26 s. The app is kept awake for it in the background. Nothing reaches a Mac or a Chumby: a pose is staged.
 @MainActor enum RingIslandPose {
     static func run() {
         #if os(iOS)
         guard ChumbyModel.pose == "ringislandfilm", ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let now = Date()
-        let name = "CR Shift: Screener", sound = "Here’s Where The Story Ends Radio"
-        let ringing = ChumbyRingAttributes.ContentState(name: name, sound: sound, at: now.timeIntervalSince1970 + 8, snoozed: false)
-        let snoozed = ChumbyRingAttributes.ContentState(name: name, sound: sound, at: now.timeIntervalSince1970 - 60, snoozed: true, until: now.timeIntervalSince1970 + 22 + 531)
-        for (i, (s, wait)) in [(ringing, 8.0), (snoozed, 22.0)].enumerated() {
-            let alert = AlertConfiguration(title: s.snoozed ? "Snoozed" : "Alarm ringing", body: LocalizedStringResource(stringLiteral: name), sound: .default)
-            _ = try? Activity.request(attributes: ChumbyRingAttributes(id: "pose-\(i)"), content: ActivityContent(state: s, staleDate: nil),
-                                      pushType: nil, style: .standard, alertConfiguration: alert, start: now.addingTimeInterval(wait))
+        #if canImport(UIKit)
+        let awake = UIApplication.shared.beginBackgroundTask(withName: "ringislandfilm", expirationHandler: nil)
+        #endif
+        Task {
+            let now = Date()
+            let name = "CR Shift: Screener", sound = "Here’s Where The Story Ends Radio"
+            let ringing = ChumbyRingAttributes.ContentState(name: name, sound: sound, at: now.timeIntervalSince1970, snoozed: false)
+            let snoozed = ChumbyRingAttributes.ContentState(name: name, sound: sound, at: now.timeIntervalSince1970 - 60, snoozed: true, until: now.timeIntervalSince1970 + 20 + 531)
+            func alert(_ t: String) -> AlertConfiguration { AlertConfiguration(title: LocalizedStringResource(stringLiteral: t), body: LocalizedStringResource(stringLiteral: name), sound: .default) }
+            let one = try? Activity.request(attributes: ChumbyRingAttributes(id: "pose-0"), content: ActivityContent(state: ringing, staleDate: nil), pushType: nil)
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            await one?.update(ActivityContent(state: ringing, staleDate: nil), alertConfiguration: alert("Alarm ringing"))
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            let two = try? Activity.request(attributes: ChumbyRingAttributes(id: "pose-1"), content: ActivityContent(state: snoozed, staleDate: nil), pushType: nil)
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            await two?.update(ActivityContent(state: snoozed, staleDate: nil), alertConfiguration: alert("Snoozed"))
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            #if canImport(UIKit)
+            UIApplication.shared.endBackgroundTask(awake)
+            #endif
         }
         #endif
     }

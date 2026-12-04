@@ -86,14 +86,14 @@ jobs:
           sleep 16
           kill -INT $REC; wait $REC
           xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
-          # The simulator's real Dynamic Island: a ringing card comes up 8 s after launch and a snoozed one at 22 s, each
-          # with its alert (expanded), then settling (compact; with two, one minimal). The app is put behind Settings.
+          # The simulator's real Dynamic Island: a ringing card at once, its alert at 10 s, a snoozed one at 20 s and its alert at 26 s,
+          # each alert opening it (expanded), then settling (compact; with two, one minimal). The app is put behind Settings.
           xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/chumby-island-real.mp4 > /dev/null 2>&1 & REC=$!
           sleep 2
           xcrun simctl launch "$DEVICE" local.macpro.Chumby -address http://127.0.0.1:9000 -tab 0 -pose ringislandfilm
           sleep 3
           xcrun simctl launch "$DEVICE" com.apple.Preferences
-          for T in 6 9 12 16 20 23 26 30 36; do
+          for T in 6 9 12 15 18 21 24 27 30 33 36; do
             sleep 3
             xcrun simctl io "$DEVICE" screenshot --display=1 dist/chumby-island-real-$T.png
           done
