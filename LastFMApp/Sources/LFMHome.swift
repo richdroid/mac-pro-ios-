@@ -40,7 +40,7 @@ struct HomeView: View {
         // Open flat, Windows 8's hub ground: one flat dark colour behind the groups (Xbox Music 8.1's), the imagery carried by
         // the hero (lastfm.md §30.6). Folded and upright the panorama draws its own picture.
         // Open flat and sideways, Windows 8's coloured Start (W8Background); folded and upright WP7's black.
-        .background { if pane || short { W8Background() } else { Color.black.ignoresSafeArea() } }
+        .background { if pane || short { W8Background(pans: true) } else { Color.black.ignoresSafeArea() } }
         .toolbarBackground(.hidden, for: .navigationBar)
         // Start's edit state: W8's app bar at the foot (sizes, unpin, done).
         .overlay(alignment: .bottom) { StartEditBar() }

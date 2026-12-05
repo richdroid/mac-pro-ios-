@@ -565,6 +565,8 @@ extension EnvironmentValues { var w8Mode: Bool { get { self[W8ModeKey.self] } se
 // The Start background: the pair's colour, deepening to the right, with a few broad arcs and ribbons of the accent drawn
 // over it at low strength. One Canvas, drawn once per size and pair (no motion: the hub's pan moves it as a whole).
 struct W8Background: View {
+    // Start's own background pans with its tiles (W8Pan); elsewhere (all apps) it stands still.
+    var pans = false
     private var theme: W8Theme { W8Theme.shared }
     var body: some View {
         let p = theme.pair
@@ -572,18 +574,31 @@ struct W8Background: View {
             p.background
             #if canImport(UIKit)
             if let a = W8Pattern.image(p.id, "a"), let b = W8Pattern.image(p.id, "b") {
-                W8PatternLayer(a: a, b: b)
+                W8PatternLayer(a: a, b: b, pans: pans)
             } else {
-                W8Drawn(p: p)
+                W8Drawn(p: p, pans: pans)
             }
             #else
-            W8Drawn(p: p)
+            W8Drawn(p: p, pans: pans)
             #endif
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .animation(.linear(duration: W8.crossFade), value: theme.pairID)
+    }
+}
+// Windows 8.1's Start background moves with the tiles (Richard, 12-04: "the windows 8.1 backgrounds moved with the
+// scrolling on start screen"), slower, as a parallax layer: the whole pattern's width is spread over the whole of the tiles'
+// scroll, so its right end comes to the screen's right edge as the tiles reach theirs. Driven by the scroll's own offset in
+// every frame, so it moves with the finger, through the fling's inertia, and stops where the tiles stop, at the same rate.
+@MainActor enum W8Pan {
+    static func offset(strip: CGFloat, view: CGFloat) -> CGFloat {
+        guard strip > view else { return 0 }
+        let s = PanBar.shared.spot
+        let travel = s.content - s.view
+        guard travel > 1 else { return 0 }
+        return -s.x * min(1, (strip - view) / travel)
     }
 }
 #if canImport(UIKit)
@@ -601,21 +616,24 @@ enum W8Pattern {
         return i
     }
 }
-// Its two layers side by side along the foot, at the scale 8.1 drew them on a 768 px screen, sliding at a quarter of the
-// hub's pan as 8.1's Start background did.
+// Its two layers, one over the other along the foot (together they make the whole design: the dragon and its swirls, the
+// full bank of waves), at the scale 8.1 drew them on a 768 px screen (1750 px wide, a little wider than its 1366 px
+// screen), panned with Start (W8Pan): spread over a Start several screens long, that is about a tenth of the tiles' speed,
+// as Windows 8's Start was measured (CodeProject 475244, 2012).
 private struct W8PatternLayer: View {
     let a: UIImage
     let b: UIImage
-    private var bar: PanBar { PanBar.shared }
+    let pans: Bool
     var body: some View {
         GeometryReader { g in
             let k = g.size.height / 768
-            HStack(alignment: .bottom, spacing: 0) {
-                Image(uiImage: a).resizable().frame(width: a.size.width * k, height: a.size.height * k)
+            let strip = max(a.size.width, b.size.width) * k
+            ZStack(alignment: .bottomLeading) {
                 Image(uiImage: b).resizable().frame(width: b.size.width * k, height: b.size.height * k)
+                Image(uiImage: a).resizable().frame(width: a.size.width * k, height: a.size.height * k)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            .offset(x: -bar.spot.x * 0.25)
+            .frame(width: strip, height: g.size.height, alignment: .bottomLeading)
+            .offset(x: pans ? W8Pan.offset(strip: strip, view: g.size.width) : 0)
         }
     }
 }
@@ -623,7 +641,16 @@ private struct W8PatternLayer: View {
 // The stand-in where his copy of the patterns isn't in the build (CI): arcs and ribbons in the pair's colours.
 private struct W8Drawn: View {
     let p: W8Theme.Pair
+    var pans = false
     var body: some View {
+        GeometryReader { g in
+            // As wide as a pattern would be (1750 px on a 768 px screen), so it pans as one does.
+            let strip = max(g.size.width, g.size.height / 768 * 1750)
+            drawn.frame(width: strip, height: g.size.height)
+                .offset(x: pans ? W8Pan.offset(strip: strip, view: g.size.width) : 0)
+        }
+    }
+    private var drawn: some View {
         Canvas(rendersAsynchronously: true) { c, size in
             let w = size.width, h = size.height
             c.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(Gradient(colors: [p.background, p.deep]), startPoint: .zero, endPoint: CGPoint(x: w, y: h)))
@@ -632,6 +659,16 @@ private struct W8Drawn: View {
                 var a = Path()
                 a.addArc(center: CGPoint(x: w * 0.08, y: h * 1.12), radius: r, startAngle: .degrees(-88), endAngle: .degrees(-8), clockwise: false)
                 c.stroke(a, with: .color(p.accent.opacity(0.10 + 0.03 * Double(i % 2))), lineWidth: h * (0.035 + 0.012 * Double(i)))
+            }
+            // Ribbons all along the strip, so its pan reads.
+            let step = h * 0.42
+            for i in 0..<max(1, Int(w / step)) {
+                let x0 = w * 0.3 + Double(i) * step
+                guard x0 < w else { break }
+                var r = Path()
+                r.move(to: CGPoint(x: x0, y: h)); r.addLine(to: CGPoint(x: x0 + h * 0.55, y: h * 0.35))
+                r.addLine(to: CGPoint(x: x0 + h * 0.55 + h * 0.05, y: h * 0.35)); r.addLine(to: CGPoint(x: x0 + h * 0.05, y: h)); r.closeSubpath()
+                c.fill(r, with: .color(p.accent.opacity(i % 3 == 0 ? 0.12 : 0.06)))
             }
         }
     }
