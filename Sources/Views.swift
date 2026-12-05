@@ -34,7 +34,9 @@ struct MacProApp: App {
                     // The build's shots of a link from the Console landing (-openLink macproapp://…), without the system's
                     // "Open in Mac Pro?" question that simctl openurl leaves over every later shot.
                     if let l = UserDefaults.standard.string(forKey: "openLink"), let u = URL(string: l) {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { _ = MacDeepLink.open(u, model) }
+                        // 3 s later by default; -openLinkDelay 0 hands it over at launch, as a tapped notification's link arrives.
+                        let wait = UserDefaults.standard.object(forKey: "openLinkDelay") == nil ? 3 : UserDefaults.standard.double(forKey: "openLinkDelay")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { _ = MacDeepLink.open(u, model) }
                     }
                     TransitionTour.run(model)
                     #if DEBUG && canImport(UIKit)
