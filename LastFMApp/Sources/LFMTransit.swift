@@ -576,7 +576,10 @@ struct W8Background: View {
         ZStack(alignment: .bottomLeading) {
             p.background
             #if canImport(UIKit)
-            if let a = W8Pattern.image(p.id, "a"), let b = W8Pattern.image(p.id, "b") {
+            // (-w8BgOff YES: the colour alone, for the build's film that tells the pattern's cost from the rest.)
+            if UserDefaults.standard.bool(forKey: "w8BgOff") {
+                EmptyView()
+            } else if let a = W8Pattern.image(p.id, "a"), let b = W8Pattern.image(p.id, "b") {
                 W8PatternLayer(a: a, b: b, pans: pans)
             } else {
                 W8Drawn(p: p, pans: pans)
