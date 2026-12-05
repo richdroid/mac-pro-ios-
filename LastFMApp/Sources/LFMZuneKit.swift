@@ -635,6 +635,9 @@ struct LiveTile<Front: View, Back: View>: View {
     let name: String
     var motion: Motion = .flip
     var fill: Color = Z.magenta
+    // Its Windows 8.1 face (W8 mode): the official templates instead of WP7's words (Richard, 12-04 on the open-flat Start:
+    // "these tiles look nothing like windows 8 … the colored text only tiles r literally knockoff territory").
+    var w8Face: W8Face? = nil
     @ViewBuilder let front: () -> Front
     @ViewBuilder let back: () -> Back
     @State private var face = 0
@@ -643,6 +646,15 @@ struct LiveTile<Front: View, Back: View>: View {
     private var clock: TileClock { TileClock.shared }
     var body: some View {
         GeometryReader { g in
+            if w8, let f = w8Face { w8Body(g.size, f) } else { wp7Body(g) }
+        }
+        .clipShape(Rectangle())
+        .onAppear { clock.join(id) }
+        .onDisappear { clock.leave(id) }
+        .onChange(of: clock.turn(id).count) { _, _ in turn() }
+        .accessibilityElement(children: .combine)
+    }
+    @ViewBuilder private func wp7Body(_ g: GeometryProxy) -> some View {
             ZStack(alignment: .bottomLeading) {
                 // W8 mode: the Windows 8 tile palette under whatever the tile draws (covers still cover it).
                 (w8 && fill != .clear ? W8Theme.tile(id) : fill)
@@ -676,15 +688,78 @@ struct LiveTile<Front: View, Back: View>: View {
                     .padding(.leading, 10).padding(.bottom, 6)
             }
             .rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0), perspective: angle == 0 ? 0 : 0.6)
+    }
+    // Windows 8.1's tile (Tile and toast visual assets, MSDN hh781198; the tile template catalog, hh761491): 150 px medium,
+    // 310x150 wide, 70 px small at 100 %, everything here in those pixels times the tile's own scale. The static face is the
+    // logo, 60x60 centred (32x32 on a small tile), on the tile's colour, or the tile's own picture (a peek-image template's
+    // front); the name bottom-left and the badge (1-99) bottom-right in Segoe UI 11 pt; a small tile has its logo and badge
+    // only, never text and never a peek. The live content is the peek's back, the "header string in larger text" over
+    // "regular text", scrolled up into view by the whole tile's height on WinJS's peek (2.0 s, cubic-bezier 0.1, 0.9, 0.2, 1).
+    @ViewBuilder private func w8Body(_ size: CGSize, _ f: W8Face) -> some View {
+        let small = size.width < 100 && abs(size.width - size.height) < 2
+        let s = small ? size.height / 70 : min(size.width, size.height) / 150
+        // A back to peek to: the live content behind a picture, a logo or a block (a text template is its own content).
+        let peeks = !small && f.header != nil && f.text == false
+        let up = peeks && face % 2 == 1
+        let colour = W8Theme.tile(id)
+        ZStack(alignment: .topLeading) {
+            colour
+            ZStack(alignment: .topLeading) {
+                Group {
+                    if small {
+                        logo(f.icon, 32 * s)
+                    } else if f.picture {
+                        front()
+                    } else if let b = f.block {
+                        W8Block(big: b.big, label: b.label, s: s)
+                    } else if f.text, let h = f.header {
+                        W8Text(header: h, text: f.body, s: s)
+                    } else {
+                        logo(f.icon, 60 * s)
+                    }
+                }
+                .frame(width: size.width, height: size.height, alignment: .topLeading).clipped()
+                .offset(y: up ? -size.height : 0)
+                if peeks, let h = f.header {
+                    W8Text(header: h, text: f.body, s: s)
+                        .frame(width: size.width, height: size.height, alignment: .topLeading)
+                        .background(colour)
+                        .offset(y: up ? 0 : size.height)
+                }
+            }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .clipped()
+            if f.picture && !small && !up {
+                LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 36 * s).frame(maxHeight: .infinity, alignment: .bottom).allowsHitTesting(false)
+            }
+            // The branding: the name bottom-left, the badge bottom-right; a small tile, the badge alone. A block template
+            // carries its own number, so no badge beside it.
+            HStack(alignment: .lastTextBaseline, spacing: 0) {
+                if !small { Text(name).font(.w8UI(14.67 * s)).foregroundStyle(.white).lineLimit(1) }
+                Spacer(minLength: 4 * s)
+                if let b = f.badge, b > 0, small || f.block == nil {
+                    Text(b > 99 ? "99+" : "\(b)").font(.w8UI(small ? 13 * s : 14.67 * s)).foregroundStyle(.white).monospacedDigit()
+                }
+            }
+            .padding(.horizontal, (small ? 6 : 10) * s).padding(.bottom, (small ? 3 : 6) * s)
+            .frame(width: size.width, height: size.height, alignment: .bottomLeading)
         }
-        .clipShape(Rectangle())
-        .onAppear { clock.join(id) }
-        .onDisappear { clock.leave(id) }
-        .onChange(of: clock.turn(id).count) { _, _ in turn() }
-        .accessibilityElement(children: .combine)
+        .frame(width: size.width, height: size.height)
+    }
+    private func logo(_ icon: String, _ box: CGFloat) -> some View {
+        Image(systemName: icon).resizable().scaledToFit().fontWeight(.light).foregroundStyle(.white)
+            .frame(width: box * 0.8, height: box * 0.8)
+            .frame(width: box, height: box)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private func turn() {
+        if w8, w8Face != nil {
+            withAnimation(.timingCurve(0.1, 0.9, 0.2, 1, duration: W8.peek)) { face += 1 }
+            return
+        }
         switch motion {
+
         case .peek:
             withAnimation(Z.easeOut(0.5)) { face += 1 }
         case .flip:
@@ -1003,3 +1078,55 @@ private struct FastSettleProbe: UIViewRepresentable {
     func updateUIView(_ v: Probe, context: Context) {}
 }
 #endif
+
+// A tile's Windows 8.1 face, as the official templates (MSDN hh761491) lay it out: `picture`, a peek-image template (its
+// picture, the header and text on the back); `block`, TileSquareBlock (a large number over a short label); `text`, a text
+// template (TileSquareText02 / TileWideText09: the header in larger text over regular text); else the logo, centred.
+// `icon` is the logo (a small tile shows only it and the badge), `badge` 1-99 ("99+" past it).
+struct W8Face {
+    var icon: String
+    var badge: Int? = nil
+    var header: String? = nil
+    var body: String? = nil
+    var picture = false
+    var block: (big: String, label: String)? = nil
+    var text = false
+}
+// The text templates' type, measured on Microsoft's own renders at 100 % (150 px tile): text 20 px in from the left; the
+// header (20 pt, 26.67 px, light) its capitals' tops 20 px down; the regular text (11 pt, 14.67 px) on a 20 px pitch, its
+// first baseline 20 px under the header's.
+struct W8Text: View {
+    let header: String
+    let text: String?
+    let s: CGFloat
+    var body: some View {
+        VStack(alignment: .leading, spacing: -2 * s) {
+            Text(header).font(.w8Light(26.67 * s)).foregroundStyle(.white).lineLimit(1)
+            if let b = text { Text(b).font(.w8UI(14.67 * s)).foregroundStyle(.white).lineLimit(4) }
+        }
+        .padding(.leading, 20 * s).padding(.trailing, 10 * s).padding(.top, 10 * s)
+    }
+}
+// TileSquareBlock, measured the same way: the number light, its figures 58 px tall with their tops 22 px down, 20 px in;
+// the label semibold 11 pt, its capitals' tops 89 px down.
+struct W8Block: View {
+    let big: String
+    let label: String
+    let s: CGFloat
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Text(big).font(.w8Light(83 * s)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
+                .frame(height: 112 * s, alignment: .top)
+                .offset(y: -9.5 * s)
+            Text(label).font(.w8UI(14.67 * s).weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                .offset(y: 79 * s)
+        }
+        .padding(.leading, 20 * s).padding(.trailing, 10 * s)
+    }
+}
+extension Font {
+    // Windows 8.1's face: Segoe UI (his own file, baked at signing), else Selawik, made to its metrics; its Light from
+    // Selawik Light (made to Segoe UI Light's metrics), as his files have no Segoe UI Light.
+    static func w8UI(_ size: CGFloat) -> Font { .custom(Z.segoe ? "SegoeUI" : Z.name(.regular), fixedSize: size) }
+    static func w8Light(_ size: CGFloat) -> Font { .custom("Selawik-Light", fixedSize: size) }
+}

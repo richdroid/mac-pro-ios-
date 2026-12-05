@@ -260,6 +260,8 @@ struct StartGrid: View {
         .accessibilityLabel(t.kind == .pin ? (t.pin?.label ?? "pinned") : t.kind.name)
         .accessibilityAction(named: "Edit start") { layout.begin(t.id) }
         .modifier(TurnstileOut(index: Home.order(t.id), count: Home.count))
+        // Windows 8.1's Start comes in column by column from the right (WinJS enterPage, 83 ms apart): the W8 hub only.
+        .modifier(EnterPage(index: w8 ? 1 + Int(s.x / max(1, medium + gap)) : -1, u: 1))
         .offset(chosen ? layout.drag : .zero)
         .zIndex(chosen ? 1 : 0)
         .position(x: s.x + s.w / 2, y: s.y + s.h / 2)
@@ -298,12 +300,11 @@ struct StartGrid: View {
     }
 }
 
-// The press: WP7's tilt or W8's pointerDown.
+// The press: the tilt toward the finger, on both Starts: Windows 8.1's Start tilted its tiles as WP7's did (WinJS's
+// pointerDown scale is for an app's own content; Richard, 12-04: "the animations r non existent").
 private struct TilePress: ViewModifier {
     let w8: Bool
-    func body(content: Content) -> some View {
-        if w8 { content.buttonStyle(W8Press()) } else { content.buttonStyle(Tilt()) }
-    }
+    func body(content: Content) -> some View { content.buttonStyle(Tilt()) }
 }
 
 // W8's selection mark: a corner of the accent with a check in it.
@@ -430,7 +431,8 @@ struct TopArtistLiveTile: View {
         let w = store.insights.week
         if let a = w.first {
             let cover = ArtRef(artist: a.name, album: a.album, url: a.image)
-            LiveTile(id: "topArtist", name: "top artist", motion: .peek, fill: tileColor(cover)) {
+            LiveTile(id: "topArtist", name: "top artist", motion: .peek, fill: tileColor(cover),
+                     w8Face: W8Face(icon: "star", header: a.name, body: "\(number(a.plays)) plays this week" + (w.count > 1 ? "\nthen \(w[1].name)" : ""), picture: true)) {
                 TileCover(ref: ArtistPhotos.shared.plain(a.name) ?? cover, px: 600)
             } back: {
                 VStack(alignment: .leading, spacing: 2) {
@@ -444,7 +446,7 @@ struct TopArtistLiveTile: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
         } else {
-            LiveTile(id: "topArtist", name: "top artist") { TileIcon(name: "star") } back: { TileIcon(name: "star") }
+            LiveTile(id: "topArtist", name: "top artist", w8Face: W8Face(icon: "star")) { TileIcon(name: "star") } back: { TileIcon(name: "star") }
         }
     }
 }
@@ -456,7 +458,11 @@ struct ReportLiveTile: View {
     var body: some View {
         let s = store.span(days)
         let name = days == 7 ? "this week" : "this month"
-        LiveTile(id: "report\(days)", name: name, fill: days == 7 ? Z.magenta : Color(red: 0.36, green: 0.16, blue: 0.62)) {
+        LiveTile(id: "report\(days)", name: name, fill: days == 7 ? Z.magenta : Color(red: 0.36, green: 0.16, blue: 0.62),
+                 w8Face: W8Face(icon: days == 7 ? "chart.bar.xaxis" : "calendar",
+                                header: s.before > 0 ? change(s.now, s.before) : nil,
+                                body: "on the " + (days == 7 ? "week" : "month") + " before" + (days == 7 ? store.insights.week.first.map { "\nled by \($0.name)" } ?? "" : ""),
+                                block: (number(s.now), "plays " + name))) {
             TileWords(big: number(s.now), line: s.before > 0 ? change(s.now, s.before) + " on the " + (days == 7 ? "week" : "month") + " before" : "plays", small: days == 7 ? "week" : "month")
         } back: {
             if days == 7, let a = store.insights.week.first {
@@ -473,7 +479,9 @@ struct TrendLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let s = store.span(7)
-        LiveTile(id: "trend", name: "scrobbles", fill: Color(red: 0.0, green: 0.45, blue: 0.47)) {
+        LiveTile(id: "trend", name: "scrobbles", fill: Color(red: 0.0, green: 0.45, blue: 0.47),
+                 w8Face: W8Face(icon: "chart.line.uptrend.xyaxis", header: number(s.now), body: "this week" + (s.before > 0 ? "\n" + change(s.now, s.before) : ""),
+                                block: (store.profile.map { compact($0.playcount) } ?? "–", "scrobbles"))) {
             TileWords(big: store.profile.map { compact($0.playcount) } ?? "–", line: s.before > 0 ? change(s.now, s.before) : "scrobbles")
         } back: {
             TileWords(big: number(s.now), line: "this week")
@@ -486,7 +494,8 @@ struct LovedLiveTile: View {
     @State private var loved: [Loved] = Loved.kept()
     var body: some View {
         let covers = loved.compactMap { l in l.image.map { ArtRef(artist: l.artist, album: l.title, url: $0) } }.prefix(4)
-        LiveTile(id: "loved", name: "loved", fill: tileColor(covers.first)) {
+        LiveTile(id: "loved", name: "loved", fill: tileColor(covers.first),
+                 w8Face: W8Face(icon: "heart", header: loved.isEmpty ? nil : number(loved.count), body: loved.first.map { "latest: \($0.title)" } ?? "loved tracks", picture: covers.count == 4)) {
             if covers.count == 4 {
                 Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                     GridRow { TileCover(ref: covers[covers.startIndex], px: 160); TileCover(ref: covers[covers.startIndex + 1], px: 160) }
@@ -532,7 +541,8 @@ struct FriendsLiveTile: View {
     private var friends: Friends { Friends.shared }
     var body: some View {
         let f = friends.heard.first
-        LiveTile(id: "friends", name: "friends", motion: f?.image != nil ? .peek : .flip, fill: tileColor(f.map { ArtRef(artist: $0.artist, album: $0.track, url: $0.image) })) {
+        LiveTile(id: "friends", name: "friends", motion: f?.image != nil ? .peek : .flip, fill: tileColor(f.map { ArtRef(artist: $0.artist, album: $0.track, url: $0.image) }),
+                 w8Face: W8Face(icon: "person.2", header: f?.name, body: f.map { ($0.now ? "now: " : "") + $0.track + "\n" + $0.artist }, picture: f?.image != nil)) {
             if let f, f.image != nil { TileCover(ref: ArtRef(artist: f.artist, album: f.track, url: f.image), px: 300) }
             else { TileIcon(name: "person.2") }
         } back: {
@@ -551,7 +561,9 @@ struct PinnedTile: View {
     let pin: PinRef
     var body: some View {
         let photo = pin.kind == .artist ? ArtistPhotos.shared.plain(pin.artist) : nil
-        LiveTile(id: "pin|" + pin.id, name: pin.label.lowercased(), motion: .peek, fill: tileColor(pin.ref)) {
+        LiveTile(id: "pin|" + pin.id, name: pin.label.lowercased(), motion: .peek, fill: tileColor(pin.ref),
+                 w8Face: W8Face(icon: pin.kind == .artist ? "music.mic" : pin.kind == .album ? "square.stack" : "music.note", header: pin.label,
+                                body: pin.kind == .artist ? "artist" : pin.kind == .album ? "album\n\(pin.artist)" : "song\n\(pin.artist)", picture: photo != nil || pin.image != nil)) {
             if let r = photo ?? (pin.image != nil ? pin.ref : nil) { TileCover(ref: r, px: 400) } else { TileIcon(name: pin.kind == .artist ? "music.mic" : pin.kind == .album ? "square.stack" : "music.note") }
         } back: {
             TileWords(big: pin.label, line: pin.kind == .artist ? "artist" : pin.kind == .album ? "album · \(pin.artist)" : "song · \(pin.artist)")

@@ -346,6 +346,9 @@ jobs:
           Y=0.55 STEPS="shot:3 side:2 side:2 shot:1 side:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 sideback:2 shot:1 flick:2 shot:2 sideshort:2 shot:3" film home-open-pan 3 40 -hub home
           # Home's hero to now playing and a slow Back: home whole under the finger, never bare.
           STEPS="shot:5 tap=0.3,0.5:2 shot:1 shot:2 edgeslow:3 shot:1 shot:3" film home-open-back 3 24 -hub home
+          # Windows 8.1's Start open flat (Richard, 12-04): its entrance column by column, then held on the start group while the
+          # live tiles peek on WinJS's 2 s curve; one pan right to the start group first.
+          Y=0.55 STEPS="shot:2 shot:2 side:2 shot:6 shot:8 shot:6" film home-open-tiles 3 30 -hub home
           # Now playing open flat, held: the artist's picture drifting, slow.
           STEPS="shot:6 shot:8" film now-open-drift 3 18 -hub nowPlaying
           date

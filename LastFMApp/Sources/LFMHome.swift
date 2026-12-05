@@ -115,9 +115,12 @@ private struct MetroHub: View {
                 let contentTop = 140 * u
                 let foot = max(50 * u, insets.bottom + 24)
                 let sub = 44 * u
-                let gap = max(8, 10 * u)
                 let rows = H - contentTop - foot - sub
-                let t = max(90, floor((rows - gap * 2) / 3))
+                // Windows 8.1's grid (MSDN hh781198): 150 px medium tiles, 70 px small, 310 wide, so the gutter is 10 px, a
+                // fifteenth of the medium tile; three medium rows fill the band (Richard, 12-04: "these tiles look nothing like
+                // windows 8").
+                let t = max(90, floor(rows * 15 / 47))
+                let gap = max(6, (t / 15).rounded())
                 // The 8.1 hub's hero: the first section, the screen's full height from its very left edge, no header (study
                 // §3); the song on now or last played, his cover.
                 let heroW = min(780 * u, g.size.width * 0.62)
@@ -129,7 +132,7 @@ private struct MetroHub: View {
                             VStack(alignment: .leading, spacing: 0) {
                                 Color.clear.frame(height: contentTop)
                                 HStack(alignment: .top, spacing: 80 * u) {
-                                    group("start", 1, sub, u) { startTiles(t, gap) }
+                                    group("start", 1, sub, u, tilesEnter: true) { startTiles(t, gap) }
                                     group("menu", 2, sub, u) { words(t, gap, u) }
                                     if !Quickplay.albums(store.recent).isEmpty {
                                         group("just played", 3, sub, u, key: "h-played", opens: (.history, 1)) { covers(t, gap) }
@@ -183,7 +186,8 @@ private struct MetroHub: View {
 
     // A group: its header (Windows 8's subheader, 20 pt Light), then its items.
     // A group: its header (Windows 8's subheader, 20 pt Light; one that opens a page carries the chevron), then its items.
-    private func group<C: View>(_ name: String, _ i: Int, _ sub: CGFloat, _ u: CGFloat, key: String? = nil, opens: (Hub, Int?)? = nil, @ViewBuilder _ c: () -> C) -> some View {
+    // `tilesEnter`: its tiles enter column by column themselves (StartGrid), so only the header enters with the group.
+    private func group<C: View>(_ name: String, _ i: Int, _ sub: CGFloat, _ u: CGFloat, key: String? = nil, opens: (Hub, Int?)? = nil, tilesEnter: Bool = false, @ViewBuilder _ c: () -> C) -> some View {
         let head = HStack(alignment: .firstTextBaseline, spacing: 8 * u) {
             Text(name).font(.zuneLower(size: 27 * u)).foregroundStyle(.white).lineLimit(1).fixedSize()
             if opens != nil { Image(systemName: "chevron.right").font(.system(size: 15 * u, weight: .light)).foregroundStyle(.white.opacity(0.8)) }
@@ -193,10 +197,10 @@ private struct MetroHub: View {
         .accessibilityAddTraits(.isHeader)
         return VStack(alignment: .leading, spacing: 0) {
             if let o = opens, let key { Button { go(key, o.0, o.1) } label: { head.contentShape(Rectangle()) }.buttonStyle(W8Press()) }
-            else { head }
+            else { head.modifier(EnterPage(index: tilesEnter ? i : -1, u: u)) }
             c().modifier(TurnstileOut(index: key.map { Home.order($0) } ?? -1, count: Home.count))
         }
-        .modifier(EnterPage(index: i, u: u))
+        .modifier(EnterPage(index: tilesEnter ? -1 : i, u: u))
     }
 
     private func tile<C: View>(_ key: String, _ hub: Hub, _ panel: Int?, w: CGFloat, h: CGFloat, @ViewBuilder _ c: () -> C) -> some View {
@@ -211,7 +215,7 @@ private struct MetroHub: View {
         // His start (LFMStartTiles.swift) in the hub's three rows of tiles, W8's press; more tiles run on in blocks to the
         // right, as Windows 8's start groups did.
         HStack(alignment: .bottom, spacing: gap * 2) {
-            StartGrid(medium: t, gap: gap, maxRows: 6, blockGap: gap * 2, w8: true, go: go)
+            StartGrid(medium: t, gap: gap, maxRows: 6, blockGap: gap, w8: true, go: go)
             AllTilesArrow()
         }
     }
@@ -264,14 +268,15 @@ private struct MetroHub: View {
 // with WinJS's entrance curve (cubic 0.1, 0.9, 0.2, 1), its opacity up in the first sixth of a second, the groups a
 // twelfth of a second apart in reading order. Once, at launch onto home open flat; home found again by Back is simply
 // there (turnstileArrived, as the phone's turnstile).
-private struct EnterPage: ViewModifier {
+struct EnterPage: ViewModifier {
     let index: Int
     let u: CGFloat
     @State private var shown = false
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.turnstileArrived) private var arrived
     func body(content: Content) -> some View {
-        let on = shown || still || arrived
+        // A negative index: no entrance of its own (a part inside something that enters).
+        let on = shown || still || arrived || index < 0
         // WinJS enterPage (WinJS 3.0 Animations.js, Windows 8.1's library; W8 in LFMTransit.swift): from 100 px right, the
         // move over 1.0 s and the fade over 0.17 s, both on cubic-bezier(0.1, 0.9, 0.2, 1), 83 ms apart (at most 333 ms).
         content
@@ -702,7 +707,8 @@ struct NowLiveTile: View {
     var body: some View {
         if let s = store.shown {
             // The cover, peeking up now and then to show what it is (WP7's peek).
-            LiveTile(id: "now", name: s.nowPlaying ? "now playing" : "last played", motion: .peek, fill: tileColor(s.art)) {
+            LiveTile(id: "now", name: s.nowPlaying ? "now playing" : "last played", motion: .peek, fill: tileColor(s.art),
+                     w8Face: W8Face(icon: "music.note", header: s.title, body: s.artist, picture: true)) {
                 TileCover(ref: s.art, px: 600)
             } back: {
                 // The words in the lower half the peek uncovers, above the tile's name, never cut by the rising cover
@@ -722,7 +728,7 @@ struct NowLiveTile: View {
             }
             .accessibilityLabel("\(s.nowPlaying ? "Now playing" : "Last played"): \(s.title) by \(s.artist)")
         } else {
-            LiveTile(id: "now", name: "now playing") { TileIcon(name: "music.note") } back: { TileIcon(name: "music.note") }
+            LiveTile(id: "now", name: "now playing", w8Face: W8Face(icon: "music.note")) { TileIcon(name: "music.note") } back: { TileIcon(name: "music.note") }
         }
     }
 }
@@ -745,7 +751,7 @@ struct ProfileLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let p = store.profile
-        LiveTile(id: "profile", name: "profile") {
+        LiveTile(id: "profile", name: "profile", w8Face: W8Face(icon: "person", header: p.map { compact($0.playcount) }, body: "scrobbles", picture: p != nil)) {
             if let p { TileCover(ref: ArtRef(artist: p.name, album: "avatar", url: p.image), px: 300) } else { TileIcon(name: "person") }
         } back: {
             TileWords(big: p.map { compact($0.playcount) } ?? "–", line: "scrobbles", small: ProfileHead.name)
@@ -757,7 +763,9 @@ struct TodayLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let n = store.today.filter { !$0.nowPlaying }.count
-        LiveTile(id: "today", name: "today", fill: tileColor(store.shown?.art)) {
+        LiveTile(id: "today", name: "today", fill: tileColor(store.shown?.art),
+                 w8Face: W8Face(icon: "calendar", badge: n, header: store.insights.streak.map { "\($0) \($0 == 1 ? "day" : "days")" }, body: "in a row",
+                                block: (number(n), n == 1 ? "play today" : "plays today"))) {
             TileWords(big: number(n), line: n == 1 ? "play today" : "plays today")
         } back: {
             TileWords(big: store.insights.streak.map { "\($0)" } ?? "–", line: store.insights.streak == 1 ? "day in a row" : "days in a row")
@@ -769,13 +777,14 @@ struct ChartsLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         if let a = store.insights.week.first {
-            LiveTile(id: "charts", name: "charts", fill: tileColor(ArtRef(artist: a.name, album: a.album, url: a.image))) {
+            LiveTile(id: "charts", name: "charts", fill: tileColor(ArtRef(artist: a.name, album: a.album, url: a.image)),
+                     w8Face: W8Face(icon: "chart.bar", header: a.name, body: "no. 1 this week\n\(number(a.plays)) plays", picture: true)) {
                 TileCover(ref: ArtRef(artist: a.name, album: a.album, url: a.image), px: 300)
             } back: {
                 TileWords(big: a.name, line: "\(number(a.plays)) plays this week", small: "no. 1")
             }
         } else {
-            LiveTile(id: "charts", name: "charts") { TileIcon(name: "chart.bar") } back: { TileIcon(name: "chart.bar") }
+            LiveTile(id: "charts", name: "charts", w8Face: W8Face(icon: "chart.bar")) { TileIcon(name: "chart.bar") } back: { TileIcon(name: "chart.bar") }
         }
     }
 }
@@ -784,7 +793,8 @@ struct LibraryLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let covers = Quickplay.albums(store.recent).prefix(4).map(\.art)
-        LiveTile(id: "library", name: "library", fill: tileColor(covers.first)) {
+        LiveTile(id: "library", name: "library", fill: tileColor(covers.first),
+                 w8Face: W8Face(icon: "square.stack", header: store.profile.map { number($0.artists) }, body: "artists in your library", picture: covers.count == 4)) {
             if covers.count == 4 {
                 // Four covers, two by two, as WP7's music tile showed his collection.
                 Grid(horizontalSpacing: 0, verticalSpacing: 0) {
@@ -802,7 +812,8 @@ struct DiscoverLiveTile: View {
     private var picks: [Rec] { DiscoverModel.shared.recs }
     var body: some View {
         if let r = picks.first {
-            LiveTile(id: "discover", name: "discover", motion: .peek, fill: tileColor(ArtRef(artist: r.name, album: r.album, url: r.image))) {
+            LiveTile(id: "discover", name: "discover", motion: .peek, fill: tileColor(ArtRef(artist: r.name, album: r.album, url: r.image)),
+                     w8Face: W8Face(icon: "sparkles", header: r.name, body: "for you" + (r.because.first.map { "\nbecause you play \($0)" } ?? ""), picture: true)) {
                 HStack(spacing: 0) {
                     ForEach(Array(picks.prefix(3).enumerated()), id: \.offset) { _, p in
                         TileCover(ref: ArtRef(artist: p.name, album: p.album, url: p.image), px: 300)
@@ -819,7 +830,7 @@ struct DiscoverLiveTile: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
         } else {
-            LiveTile(id: "discover", name: "discover") { TileIcon(name: "sparkles") } back: { TileIcon(name: "sparkles") }
+            LiveTile(id: "discover", name: "discover", w8Face: W8Face(icon: "sparkles")) { TileIcon(name: "sparkles") } back: { TileIcon(name: "sparkles") }
         }
     }
 }
@@ -828,13 +839,13 @@ struct RediscoverLiveTile: View {
     private var model: RediscoverModel { RediscoverModel.shared }
     var body: some View {
         if let e = model.r.albums.first ?? model.r.songs.first {
-            LiveTile(id: "rediscover", name: "rediscover", fill: tileColor(e.art)) {
+            LiveTile(id: "rediscover", name: "rediscover", fill: tileColor(e.art), w8Face: W8Face(icon: "arrow.counterclockwise", header: e.title, body: "you used to love", picture: true)) {
                 TileCover(ref: e.art, px: 300)
             } back: {
                 TileWords(big: e.title, line: "you used to love", small: nil)
             }
         } else {
-            LiveTile(id: "rediscover", name: "rediscover") { TileIcon(name: "arrow.counterclockwise") } back: { TileIcon(name: "arrow.counterclockwise") }
+            LiveTile(id: "rediscover", name: "rediscover", w8Face: W8Face(icon: "arrow.counterclockwise")) { TileIcon(name: "arrow.counterclockwise") } back: { TileIcon(name: "arrow.counterclockwise") }
         }
     }
 }
@@ -843,7 +854,8 @@ struct HistoryLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let last = store.recent.first
-        LiveTile(id: "history", name: "history", fill: tileColor(store.recent.dropFirst().first?.art ?? last?.art)) {
+        LiveTile(id: "history", name: "history", fill: tileColor(store.recent.dropFirst().first?.art ?? last?.art),
+                 w8Face: W8Face(icon: "clock.arrow.circlepath", header: last?.title, body: last.map { "\($0.artist)\n\(when($0.date))" }, text: last != nil)) {
             TileWords(big: last.map { $0.title } ?? "–", line: last.map { when($0.date) } ?? "")
         } back: {
             TileWords(big: last.map { $0.artist } ?? "–", line: "last played")
@@ -855,7 +867,9 @@ struct ScrobbleLiveTile: View {
     private var account: LFMAccount { LFMAccount.shared }
     var body: some View {
         let on = account.signedIn
-        LiveTile(id: "scrobbling", name: "scrobbling", fill: on ? Z.magenta : Color(white: 0.2)) {
+        LiveTile(id: "scrobbling", name: "scrobbling", fill: on ? Z.magenta : Color(white: 0.2),
+                 w8Face: W8Face(icon: on ? "dot.radiowaves.left.and.right" : "pause.circle", header: on ? "on" : "off",
+                                body: on ? "Apple Music listening goes to Last.fm" : "not scrobbling Apple Music yet", text: true)) {
             HStack(spacing: 10) {
                 Image(systemName: on ? "dot.radiowaves.left.and.right" : "pause").font(.system(size: 24, weight: .light))
                 Text(on ? "on" : "off").font(.zune(size: 30, .light))

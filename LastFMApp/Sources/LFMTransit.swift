@@ -120,6 +120,8 @@ extension Win {
 enum W8 {
     static let enterPageOffset: CGFloat = 100
     static let enterPageMove = 1.0, enterPageFade = 0.17
+    // WinJS createPeekAnimation: a live tile's peek, 2000 ms on the decelerate curve.
+    static let peek = 2.0
     static let enterContentOffset: CGFloat = 40
     static let enterContentMove = 0.55, enterContentFade = 0.17
     static let exitPage = 0.117
@@ -528,12 +530,14 @@ final class NoMenuBackItem: UIBarButtonItem {
     struct Pair: Identifiable, Hashable { let id: String; let background: Color; let deep: Color; let accent: Color }
     // Background / accent pairs in Windows 8.1's personalisation manner (the colour values alone).
     static let pairs: [Pair] = [
-        Pair(id: "violet", background: Color(hex: 0x2A0F6B), deep: Color(hex: 0x180052), accent: Color(hex: 0x8C4BFF)),
-        Pair(id: "magenta", background: Color(hex: 0x5A0A4E), deep: Color(hex: 0x33002B), accent: Color(hex: 0xE3008C)),
-        Pair(id: "teal", background: Color(hex: 0x00505C), deep: Color(hex: 0x002E36), accent: Color(hex: 0x00ABA9)),
-        Pair(id: "blue", background: Color(hex: 0x0B2A6B), deep: Color(hex: 0x001740), accent: Color(hex: 0x2E8DEF)),
-        Pair(id: "red", background: Color(hex: 0x5C0F0F), deep: Color(hex: 0x330000), accent: Color(hex: 0xE51400)),
-        Pair(id: "green", background: Color(hex: 0x1E4A10), deep: Color(hex: 0x0E2A06), accent: Color(hex: 0x60A917)),
+        // The backgrounds are Windows 8.1's own (its colour strip in imageres.dll, Windows Server 2012 R2's evaluation
+        // image from download.microsoft.com, 12-04), each with the 8.1 Start pattern drawn for it (W8Background).
+        Pair(id: "violet", background: Color(hex: 0x180052), deep: Color(hex: 0x100038), accent: Color(hex: 0x8C4BFF)),
+        Pair(id: "magenta", background: Color(hex: 0x8C005A), deep: Color(hex: 0x5C003B), accent: Color(hex: 0xEA0098)),
+        Pair(id: "teal", background: Color(hex: 0x008D8F), deep: Color(hex: 0x005E60), accent: Color(hex: 0x00A8A9)),
+        Pair(id: "blue", background: Color(hex: 0x091A45), deep: Color(hex: 0x050F2A), accent: Color(hex: 0x009BF0)),
+        Pair(id: "red", background: Color(hex: 0x8D0017), deep: Color(hex: 0x5E000F), accent: Color(hex: 0xD34500)),
+        Pair(id: "green", background: Color(hex: 0x003C00), deep: Color(hex: 0x002400), accent: Color(hex: 0x418700)),
     ]
     // The Windows 8 tile palette, for tiles with no picture of their own.
     static let tiles: [Color] = [0xA200FF, 0xFF0097, 0x00ABA9, 0x8CBF26, 0xA05000, 0xE671B8, 0xF09609, 0x1BA1E2, 0xE51400, 0x339933].map { Color(hex: $0) }
@@ -564,29 +568,72 @@ struct W8Background: View {
     private var theme: W8Theme { W8Theme.shared }
     var body: some View {
         let p = theme.pair
+        ZStack(alignment: .bottomLeading) {
+            p.background
+            #if canImport(UIKit)
+            if let a = W8Pattern.image(p.id, "a"), let b = W8Pattern.image(p.id, "b") {
+                W8PatternLayer(a: a, b: b)
+            } else {
+                W8Drawn(p: p)
+            }
+            #else
+            W8Drawn(p: p)
+            #endif
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .animation(.linear(duration: W8.crossFade), value: theme.pairID)
+    }
+}
+#if canImport(UIKit)
+// Windows 8.1's own Start patterns (Richard, 12-04: "the background doesnt work with this just find something official"):
+// the layers in imageres.dll's PNG resources, from Windows Server 2012 R2's evaluation image on download.microsoft.com
+// (build 9600, 8.1's Start). Private like his fonts: put in the app at signing (preset-ipa.sh, ship/w8), never in the repo
+// or CI, where the drawn pattern stands in.
+enum W8Pattern {
+    @MainActor private static var kept: [String: UIImage] = [:]
+    @MainActor static func image(_ pair: String, _ layer: String) -> UIImage? {
+        let k = "w8p-\(pair)-\(layer)"
+        if let i = kept[k] { return i }
+        guard let path = Bundle.main.path(forResource: k, ofType: "png"), let i = UIImage(contentsOfFile: path) else { return nil }
+        kept[k] = i
+        return i
+    }
+}
+// Its two layers side by side along the foot, at the scale 8.1 drew them on a 768 px screen, sliding at a quarter of the
+// hub's pan as 8.1's Start background did.
+private struct W8PatternLayer: View {
+    let a: UIImage
+    let b: UIImage
+    private var bar: PanBar { PanBar.shared }
+    var body: some View {
+        GeometryReader { g in
+            let k = g.size.height / 768
+            HStack(alignment: .bottom, spacing: 0) {
+                Image(uiImage: a).resizable().frame(width: a.size.width * k, height: a.size.height * k)
+                Image(uiImage: b).resizable().frame(width: b.size.width * k, height: b.size.height * k)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .offset(x: -bar.spot.x * 0.25)
+        }
+    }
+}
+#endif
+// The stand-in where his copy of the patterns isn't in the build (CI): arcs and ribbons in the pair's colours.
+private struct W8Drawn: View {
+    let p: W8Theme.Pair
+    var body: some View {
         Canvas(rendersAsynchronously: true) { c, size in
             let w = size.width, h = size.height
             c.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(Gradient(colors: [p.background, p.deep]), startPoint: .zero, endPoint: CGPoint(x: w, y: h)))
-            // Broad arcs from the lower left, as 8.1's swirls swept the screen.
             for i in 0..<5 {
                 let r = h * (0.55 + Double(i) * 0.22)
                 var a = Path()
                 a.addArc(center: CGPoint(x: w * 0.08, y: h * 1.12), radius: r, startAngle: .degrees(-88), endAngle: .degrees(-8), clockwise: false)
                 c.stroke(a, with: .color(p.accent.opacity(0.10 + 0.03 * Double(i % 2))), lineWidth: h * (0.035 + 0.012 * Double(i)))
             }
-            // Diagonal ribbons to the right.
-            for i in 0..<4 {
-                let x0 = w * (0.55 + Double(i) * 0.11)
-                var r = Path()
-                r.move(to: CGPoint(x: x0, y: h)); r.addLine(to: CGPoint(x: x0 + h * 0.55, y: 0))
-                r.addLine(to: CGPoint(x: x0 + h * 0.55 + w * 0.03, y: 0)); r.addLine(to: CGPoint(x: x0 + w * 0.03, y: h)); r.closeSubpath()
-                c.fill(r, with: .color(p.accent.opacity(0.07)))
-            }
         }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .animation(.linear(duration: W8.crossFade), value: theme.pairID)
     }
 }
 
