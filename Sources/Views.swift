@@ -874,6 +874,7 @@ struct Screen<Content: View>: View {
                 try? await Task.sleep(nanoseconds: 50_000_000)
                 guard !Task.isCancelled, model.musicShown < ask else { return }
                 model.musicShown = ask
+                MusicLog.note("landing")
                 // Twice: the first jump lands on the list's estimated row heights (folded, the card stopped half way
                 // down, gate on bd3da2f); the second, once those rows are laid out, puts the card's top at the page top.
                 var still = Transaction(); still.disablesAnimations = true

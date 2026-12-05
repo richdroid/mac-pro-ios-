@@ -55,6 +55,7 @@ jobs:
             local n=$1 d=$2 tail=$3 touches=$4; shift 4
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/macpro-$n.mp4 > /dev/null 2>&1 & REC=$!
             sleep 3
+            LAUNCHED=$(python3 -c 'import time; print(f"{time.time():.3f}")')
             xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -frameLog YES "$@" > /dev/null
             sleep ${PRE:-8}
             ( IFS=';'; for t in $touches; do eval "$D \"$DEVICE\" $t" || echo "touch failed: $t"; sleep 2.5; done )
@@ -62,6 +63,12 @@ jobs:
             xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-end.png > /dev/null 2>&1
             kill -INT $REC; wait $REC
             xcrun simctl terminate "$DEVICE" $MAC || true
+            # The app's own record of the music link (link, first read, available, card drawn, landing) and its frame meter.
+            local c; c=$(xcrun simctl get_app_container "$DEVICE" $MAC data 2>/dev/null) && {
+              [ -f "$c/Library/Caches/film.txt" ] && mv "$c/Library/Caches/film.txt" dist/macpro-$n-music.log && sed 's/^/  /' dist/macpro-$n-music.log
+              [ -f "$c/Library/Caches/frame-log.txt" ] && mv "$c/Library/Caches/frame-log.txt" dist/macpro-$n-frames.log
+            }
+            echo "film $n launched at $LAUNCHED"
           }
           # Round 1 lost every film: the simulator shut down as the first pose (closed) was taken. Each pose change is
           # followed by a check, and a shut-down simulator is booted again before the next film.

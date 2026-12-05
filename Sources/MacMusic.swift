@@ -128,6 +128,9 @@ final class MacMusicStore: ObservableObject {
     // path set ahead of its picture made each song change a cut) and how bright it is, 0 to 1, for the backdrop's dark.
     @Published private(set) var shownCover: String?
     @Published private(set) var coverLight: Double = 0.3
+    // The cover before, kept at full strength under the new one while it fades in (gate on 195ffde: the old layer went at
+    // once and the card flashed to black between songs).
+    @Published private(set) var underCover: Image?
     private var coverPath: String?
     private var covers: [String: (Image, Double)] = [:]
     // Which control the answer is about: it's said by that control, where he is looking.
@@ -195,6 +198,7 @@ final class MacMusicStore: ObservableObject {
                              speakerState: ss.speakerConnected == true ? "connected" : "off", song: o.title.map { .init(title: $0, artist: o.artist, playing: o.state == "playing") })
         }
         guard mine > applied else { return }
+        if applied == 0 { MusicLog.note("first read back (\(full ? "full" : "light"), session \(got?.on == true))") }
         if let got {
             applied = mine
             var g = got
@@ -221,7 +225,7 @@ final class MacMusicStore: ObservableObject {
     private func apply(_ g: MacSession, _ model: AppModel, trustVolume: Bool) {
         let now = Date()
         // Each set only when it changes: every set redraws the Music section.
-        if !available { available = true; UserDefaults.standard.set(true, forKey: "macMusic.available") }
+        if !available { available = true; UserDefaults.standard.set(true, forKey: "macMusic.available"); MusicLog.note("available") }
         if let w = playingWish, g.song?.playing == w || now.timeIntervalSince(playingWishAt) > 4 { playingWish = nil }
         // A skip is done when the song's name changes, or the Mac's place is back near the start since the press (the same
         // song again: the end of a queue, repeat one, a title-less sender), or 5 s pass.
@@ -249,6 +253,8 @@ final class MacMusicStore: ObservableObject {
         if path != coverPath { coverPath = path; Task { await loadCover(model, path) } }
     }
     private func show(_ img: Image?, _ light: Double, _ path: String?) {
+        guard path != shownCover || img == nil else { return }
+        underCover = img == nil ? nil : cover
         withAnimation(.easeInOut(duration: 0.45)) { cover = img; shownCover = img == nil ? nil : path; coverLight = light }
     }
     private func loadCover(_ model: AppModel, _ path: String?) async {
@@ -505,26 +511,37 @@ struct MusicBackdrop: View {
     var cover: Image?
     var key: String?
     var light: Double = 0.3
+    var under: Image? = nil
+    private func blurred(_ i: Image) -> some View {
+        Color.clear
+            .overlay { i.resizable().aspectRatio(contentMode: .fill).scaleEffect(1.6) }
+            .blur(radius: 46, opaque: true)
+            .saturation(1.3)
+            .clipped()
+    }
     var body: some View {
         ZStack {
-            Color(white: 0.09)
-            if let cover {
-                Color.clear
-                    .overlay { cover.resizable().aspectRatio(contentMode: .fill).scaleEffect(1.6) }
-                    .blur(radius: 46, opaque: true)
-                    .saturation(1.3)
-                    .clipped()
-                    .id(key)
-                    .transition(.opacity)
-            } else {
-                LinearGradient(colors: [macBlue.opacity(0.45), Color(red: 0.10, green: 0.10, blue: 0.24), Color(white: 0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            }
+            // Always there underneath: the card never shows a bare black frame, on arrival or between covers.
+            LinearGradient(colors: [macBlue.opacity(0.45), Color(red: 0.10, green: 0.10, blue: 0.24), Color(white: 0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .background(Color(white: 0.08))
+            // The cover before, at full strength while the new one fades in over it.
+            if let under { blurred(under) }
+            if let cover { blurred(cover).id(key).transition(.opacity) }
             // Held dark whatever the cover (gate on 4021970; the Console's rule): the lighter the cover, the more black over it,
             // so white type and the white keys read on a white or pastel sleeve too.
             let top = 0.3 + 0.42 * min(1, max(0, light)), foot = min(0.82, top + 0.22)
             LinearGradient(colors: [.black.opacity(top), .black.opacity(foot)], startPoint: .top, endPoint: .bottom)
         }
-        .animation(.easeInOut(duration: 0.5), value: key)
+    }
+}
+
+// The build's record of when the music link landed (Caches/film.txt, copied out beside each film). Only with a CI pose.
+@MainActor
+enum MusicLog {
+    static let on = !(UserDefaults.standard.string(forKey: "pose") ?? "").isEmpty
+    static func note(_ line: String) {
+        guard on else { return }
+        FilmTarget.note(String(format: "music %@ (process %.0f ms)", line, LaunchClock.processAge() * 1000))
     }
 }
 
@@ -654,6 +671,8 @@ struct MacMusicSection: View {
                 case "next": await store.transport(model, "next")
                 // A finger sliding the volume from where it is to 85 over a second and a half, then lifting.
                 case "volume":
+                    // After the cold start's busy first seconds, so the log measures the slider's sends, not the launch.
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
                     store.volumeTouch(model, true)
                     let from = Double(s?.volume?.level ?? 50)
                     for i in 1...30 { store.volumeMoved(model, from + (85 - from) * Double(i) / 30); try? await Task.sleep(nanoseconds: 50_000_000) }
@@ -689,7 +708,8 @@ struct MacMusicSection: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         // The cover's colours as the row's own background, clipped to the list's card corner: as the list's row background
         // it kept the first one drawn (open flat, CI 4021970: the blue wash stayed under a cover that had arrived).
-        .background { MusicBackdrop(cover: store.cover, key: store.shownCover, light: store.coverLight) }
+        .background { MusicBackdrop(cover: store.cover, key: store.shownCover, light: store.coverLight, under: store.underCover) }
+        .onAppear { MusicLog.note("card drawn") }
         .clipShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
         .listRowInsets(EdgeInsets())
         .listRowBackground(Color.clear)
