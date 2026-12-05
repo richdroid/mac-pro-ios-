@@ -118,7 +118,9 @@ private struct MetroHub: View {
                 let m = HomePanorama.metrics(headSize)
                 let headTop = 100 * u - m.ascender
                 let contentTop = 140 * u
-                let foot = max(50 * u, insets.bottom + 24)
+                // In the edit state the bar's height more at the foot, so the last row clears it (W8.1's customise made room
+                // too, for its group names; run 124: the bar hid the last tile's name).
+                let foot = max(50 * u, insets.bottom + 24) + (StartLayout.shared.editing ? AppBar<EmptyView>.band : 0)
                 let sub = 44 * u
                 let rows = H - contentTop - foot - sub
                 // Windows 8.1's grid (MSDN hh781198): 150 px medium tiles, 70 px small, 310 wide, so the gutter is 10 px, a
@@ -1051,7 +1053,7 @@ private struct HomeMiniBar: View {
     var body: some View {
         AppBar(open: $open, mini: true) {
             Button {
-                withAnimation(Z.easeOut(0.25)) { open = false }
+                withAnimation(.easeInOut(duration: 0.3)) { open = false }
                 Task { await Store.shared.refreshAll() }
             } label: { AppBarIcon(icon: "arrow.clockwise", label: "refresh") }
             .buttonStyle(Tilt())

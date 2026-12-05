@@ -336,6 +336,8 @@ jobs:
           STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" extra film scroll-charts-portrait 3 26 -tab 1
           Y=0.6 STEPS="side2:6 shot:2 sideback2:2 shot:2" extra film pivot-quick-portrait 3 16 -tab 1
           STEPS="tap=0.4,0.62:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-portrait 3 20 -tab 1 -kind 0
+          # The collage's size upright: WP7's ListPicker, grown in place, the last size the stretch fills chosen.
+          STEPS="shot:3 shot:2 shot:4" film collage-pick-portrait 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
           STEPS="shot:8 relaunch:2 shot:1 shot:2 shot:4" extra film launch-warm-portrait 3 20 -tab 0
           STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-portrait 3 16 -hub charts
           Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-now-portrait 3 18 -hub nowPlaying

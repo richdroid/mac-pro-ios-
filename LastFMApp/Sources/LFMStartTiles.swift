@@ -123,12 +123,19 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
             if pending == id { pending = nil; begin(id) }
         }
     }
+    // When the edit state began: the lift that began it can land again as a tap on the tile's edit form, and chose it off
+    // (run 124: open flat the held tile had no check corner).
+    @ObservationIgnored var begunAt = Date.distantPast
     func begin(_ id: String) {
         pending = nil
+        begunAt = Date()
         withAnimation(W8.decelerate(W8.press)) { editing = true; selected = id }
     }
     func end() { withAnimation(W8.decelerate(W8.press)) { editing = false; selected = nil; drag = .zero }; swallowNextTap = false }
-    func choose(_ id: String) { withAnimation(W8.decelerate(W8.press)) { selected = selected == id ? nil : id } }
+    func choose(_ id: String) {
+        guard Date().timeIntervalSince(begunAt) > 0.4 else { return }
+        withAnimation(W8.decelerate(W8.press)) { selected = selected == id ? nil : id }
+    }
     func resize(_ s: TileSize) {
         guard let id = selected, let i = tiles.firstIndex(where: { $0.id == id }) else { return }
         withAnimation(W8.decelerate(StartGrid.reposition)) { tiles[i].size = s }

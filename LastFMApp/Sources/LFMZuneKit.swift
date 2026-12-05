@@ -814,7 +814,7 @@ struct AppBar<Buttons: View>: View {
                     .offset(x: shift)
                     .opacity(mini && !open ? 0 : 1)
                     .allowsHitTesting(!(mini && !open))
-                Button { withAnimation(Z.easeOut(0.25)) { open.toggle() } } label: {
+                Button { withAnimation(.easeInOut(duration: 0.3)) { open.toggle() } } label: {
                     Text("•••").font(.system(size: 12, weight: .bold)).tracking(1.5).foregroundStyle(.white)
                         .frame(width: 48, height: 44).contentShape(Rectangle())
                 }
@@ -827,8 +827,9 @@ struct AppBar<Buttons: View>: View {
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .frame(height: open ? Self.band + 22 : (mini ? Self.miniBand : Self.band))
-        // Raised and lowered on WP7's ease, never cut (run 123: the mini bar's raise was one frame).
-        .animation(Z.easeOut(0.25), value: open)
+        // Raised and lowered over 0.3 s, eased in and out: on the front-loaded ease a 98 ms stall at the tap ate the travel
+        // and the raise read as a cut (runs 123, 124).
+        .animation(.easeInOut(duration: 0.3), value: open)
         .background(Color(white: 0.122).ignoresSafeArea(edges: [.bottom, .horizontal]))
         .padding(.bottom, -12)
         .environment(\.appBarOpen, open)
@@ -849,8 +850,9 @@ struct AppBarIcon: View {
         Image(systemName: icon).font(.system(size: 17, weight: .regular))
             .frame(width: 42, height: 42)
             .overlay { Circle().strokeBorder(.white, lineWidth: 2) }
+            // Always built, shown with the bar raised: built at the tap, the names cost the raise its first frames.
             .overlay(alignment: .bottom) {
-                if open { Text(label.lowercased()).font(.zune(size: 13)).lineLimit(1).fixedSize().offset(y: 20) }
+                Text(label.lowercased()).font(.zune(size: 13)).lineLimit(1).fixedSize().offset(y: 20).opacity(open ? 1 : 0)
             }
             .foregroundStyle(.white.opacity(dim ? 0.4 : 1))
             .frame(width: 48, height: 48)
@@ -1241,14 +1243,19 @@ struct W8DropDown<T: Hashable>: View {
             }
             .buttonStyle(W8Press())
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { field = $0 }
+            // Off the list, a tap only closes it (run 123: it went through to the collage's cover under it). In an overlay of
+            // its own: sharing the list's, it sized the list's box and put the list far off screen (run 124).
             .overlay(alignment: .topLeading) {
                 if open {
-                    // Off the list, a tap only closes it (run 123: it went through to the collage's cover under it).
                     Color.black.opacity(0.001)
                         .frame(width: 6000, height: 6000)
                         .offset(x: -3000, y: -3000)
                         .contentShape(Rectangle())
                         .onTapGesture { toggle() }
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if open {
                     VStack(spacing: 0) {
                         ForEach(items, id: \.self) { t in
                             Button { pick(t) } label: {
