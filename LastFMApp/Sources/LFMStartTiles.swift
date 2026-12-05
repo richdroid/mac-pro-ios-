@@ -300,11 +300,14 @@ struct StartGrid: View {
     }
 }
 
-// The press: the tilt toward the finger, on both Starts: Windows 8.1's Start tilted its tiles as WP7's did (WinJS's
-// pointerDown scale is for an app's own content; Richard, 12-04: "the animations r non existent").
+// The press: WP7's tilt toward the finger folded and upright; open flat WinJS's pointerDown (0.975 over 167 ms). The tilt on
+// the W8 Start (run 118) cost its pans (35-55 fps against run 116's 60) and its touch recogniser aborted SwiftUI when a pan
+// took a tile's view away (run 121).
 private struct TilePress: ViewModifier {
     let w8: Bool
-    func body(content: Content) -> some View { content.buttonStyle(Tilt()) }
+    func body(content: Content) -> some View {
+        if w8 { content.buttonStyle(W8Press()) } else { content.buttonStyle(Tilt()) }
+    }
 }
 
 // W8's selection mark: a corner of the accent with a check in it.

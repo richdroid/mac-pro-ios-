@@ -302,10 +302,12 @@ private struct TouchDown: UIGestureRecognizerRepresentable {
         return g
     }
     func handleUIGestureRecognizerAction(_ g: UILongPressGestureRecognizer, context: Context) {
-        let p: CGPoint? = context.converter.localLocation
         // Travel is read in the window: the tile moves with a scroll, so under its own finger it barely moves at all.
         let w = g.location(in: nil)
-        if g.state == .began, let p { context.coordinator.from = w; context.coordinator.gone = false; TouchTravel.swiped = false; down(p) }
+        // The tile's own point only as the finger comes down: read again on the cancel SwiftUI sends while it takes the
+        // tile's view away (a pan over Start's tiles), it asked a geometry already gone and AttributeGraph aborted (run 121,
+        // home-open-pan crash).
+        if g.state == .began, let p = context.converter.localLocation as CGPoint? { context.coordinator.from = w; context.coordinator.gone = false; TouchTravel.swiped = false; down(p) }
         // More than 10 pt from where it came down: a swipe, said once.
         if g.state == .changed, let f = context.coordinator.from, !context.coordinator.gone, hypot(w.x - f.x, w.y - f.y) > 10 {
             context.coordinator.gone = true; TouchTravel.swiped = true; moved()
@@ -596,6 +598,7 @@ struct WPPaging: ScrollTargetBehavior {
     @ObservationIgnored private var live: [String] = []
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var holders = 0
+    @ObservationIgnored private var quietUntil = Date.distantPast
     func join(_ id: String) { if !live.contains(id) { live.append(id) } }
     func leave(_ id: String) { live.removeAll { $0 == id } }
     func start() {
@@ -608,7 +611,9 @@ struct WPPaging: ScrollTargetBehavior {
             var round: [String] = []
             while !Task.isCancelled, let self {
                 if round.isEmpty { round = self.live.shuffled() }
-                if let id = round.popLast(), !Store.shared.scrolling, !NavTransit.shared.inFlight { self.turn(id).count += 1 }
+                // Never during a pan or the second after it (a W8 peek lasts 2 s: begun just before a pan it ran through it).
+                if Store.shared.scrolling { self.quietUntil = Date().addingTimeInterval(1.0) }
+                if let id = round.popLast(), !Store.shared.scrolling, !PanBar.shared.shown, Date() >= self.quietUntil, !NavTransit.shared.inFlight { self.turn(id).count += 1 }
                 try? await Task.sleep(nanoseconds: UInt64(Double.random(in: 2.2...3.6) * 1_000_000_000))
             }
         }
