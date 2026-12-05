@@ -134,7 +134,11 @@ private struct MetroHub: View {
                 ZStack(alignment: .topLeading) {
                     ScrollView(.horizontal) {
                         HStack(alignment: .top, spacing: 80 * u) {
-                            tile("now", .nowPlaying, nil, w: heroW, h: H) { MetroHero(top: contentTop, u: u, left: left) }
+                            // In the edit state the hero's words rise clear of the bar (run 125: the bar sliced "Echo Park").
+                            tile("now", .nowPlaying, nil, w: heroW, h: H) {
+                                MetroHero(top: contentTop, u: u, left: left)
+                                    .padding(.bottom, StartLayout.shared.editing ? AppBar<EmptyView>.band : 0)
+                            }
                                 .modifier(EnterPage(index: 0, u: u))
                             VStack(alignment: .leading, spacing: 0) {
                                 Color.clear.frame(height: contentTop)

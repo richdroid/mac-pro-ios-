@@ -84,6 +84,9 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     private(set) var tiles: [StartTile]
     // The edit state, and the tile chosen in it.
     var editing = false
+    // Bumped by each resize: Start's scroll brings the chosen tile whole into view (run 125: resized to wide, it ran off the
+    // screen's foot and its resize badge with it).
+    var resized = 0
     var selected: String?
     // The chosen tile under the finger: how far it has been dragged.
     var drag: CGSize = .zero
@@ -140,6 +143,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         guard let id = selected, let i = tiles.firstIndex(where: { $0.id == id }) else { return }
         withAnimation(W8.decelerate(StartGrid.reposition)) { tiles[i].size = s }
         save()
+        resized += 1
     }
     func unpin() {
         guard let id = selected else { return }
@@ -252,6 +256,8 @@ struct StartGrid: View {
                 // let go instead of moved): a tap chooses it, and any tile is dragged straight away, as W8.1's customise
                 // did; dragging one chooses it.
                 StartTileFace(tile: t).equatable().frame(width: s.w, height: s.h)
+                    // W8.1's check, on the face itself (hung on the cell after the swap it never drew, runs 124-125).
+                    .overlay(alignment: .topTrailing) { if chosen && w8 { CheckCorner() } }
                     .contentShape(Rectangle())
                     .onTapGesture { layout.choose(t.id) }
                     .highPriorityGesture(dragGesture(t, s, place))
@@ -267,8 +273,9 @@ struct StartGrid: View {
         }
         // Open flat W8.1's check in the corner (its bar does the rest); folded and upright WP8's own badges on the chosen tile:
         // unpin on its top right corner, resize on its bottom right (Richard's answer, 12-02).
-        .overlay(alignment: .topTrailing) { if chosen && w8 { CheckCorner() } }
         .overlay { if chosen && !w8 && layout.drag == .zero { EditBadges(size: CGSize(width: s.w, height: s.h)) } }
+        // Dimmed as one picture: dimmed face by face, the stacked faces showed through each other (run 125, ghost titles).
+        .compositingGroup()
         // The edit state: the others dim; the chosen one stays whole. Not scaled: each shrunk about its own middle, so the
         // grid's edges broke (a medium tile 13 pt in from the wide one over it; Richard's edit shot, 12-04).
         .opacity(editing && !chosen ? 0.6 : 1)
@@ -280,6 +287,7 @@ struct StartGrid: View {
         .modifier(EnterPage(index: w8 ? 1 + Int(s.x / max(1, medium + gap)) : -1, u: 1))
         .offset(chosen ? layout.drag : .zero)
         .zIndex(chosen ? 1 : 0)
+        .id("tile-" + t.id)
         .position(x: s.x + s.w / 2, y: s.y + s.h / 2)
         .animation(W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)), value: s.x)
         .animation(W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)), value: s.y)

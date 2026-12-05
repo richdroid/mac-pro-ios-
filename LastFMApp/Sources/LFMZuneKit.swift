@@ -613,7 +613,8 @@ struct WPPaging: ScrollTargetBehavior {
                 if round.isEmpty { round = self.live.shuffled() }
                 // Never during a pan or the second after it (a W8 peek lasts 2 s: begun just before a pan it ran through it).
                 if Store.shared.scrolling { self.quietUntil = Date().addingTimeInterval(1.0) }
-                if let id = round.popLast(), !Store.shared.scrolling, !PanBar.shared.shown, Date() >= self.quietUntil, !NavTransit.shared.inFlight { self.turn(id).count += 1 }
+                // Nor in Start's edit state (run 125: a tile turning there came back undimmed).
+                if let id = round.popLast(), !Store.shared.scrolling, !PanBar.shared.shown, !StartLayout.shared.editing, Date() >= self.quietUntil, !NavTransit.shared.inFlight { self.turn(id).count += 1 }
                 try? await Task.sleep(nanoseconds: UInt64(Double.random(in: 2.2...3.6) * 1_000_000_000))
             }
         }
@@ -985,6 +986,10 @@ struct WPScroll<Content: View>: View {
                     .overlay(alignment: .top) { Color.clear.frame(height: 1).id(WPScrollTop.id) }
             }
             .onScrollGeometryChange(for: ScrollEnds.Pull.self) { ScrollEnds.Pull($0) } action: { _, p in ends.pull = p }
+            .onChange(of: StartLayout.shared.resized) { _, _ in
+                guard section?.index == 0, let id = StartLayout.shared.selected else { return }
+                withAnimation(W8.decelerate(StartGrid.reposition)) { proxy.scrollTo("tile-" + id, anchor: .center) }
+            }
             .onChange(of: PanoPage.shared.landing) { _, l in
                 guard let s = section, let l, l.page != s.index else { return }
                 // The one peeking in beside where it lands moves with the landing; any other is out of sight.
@@ -1194,7 +1199,7 @@ struct WPListPicker<T: Hashable>: View {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             withAnimation(Self.ease) { open = true }
             try? await Task.sleep(nanoseconds: 1_600_000_000)
-            if let last = items.last { selection = last }
+            if let t = (selection == items.last ? items.first : items.last) { selection = t }
             withAnimation(Self.ease) { open = false }
         }
     }
