@@ -1130,3 +1130,126 @@ extension Font {
     static func w8UI(_ size: CGFloat) -> Font { .custom(Z.segoe ? "SegoeUI" : Z.name(.regular), fixedSize: size) }
     static func w8Light(_ size: CGFloat) -> Font { .custom("Selawik-Light", fixedSize: size) }
 }
+
+// MARK: - Pickers: WP7's ListPicker folded and upright, Windows 8's drop-down open flat
+
+// WP7's ListPicker (Windows Phone Toolkit), inline: the header in the subtle grey over the field, the field the text box's
+// brushes (#BFFFFFFF behind black words), 3 px border; a tap grows it in place into the whole list, white, the chosen item
+// in the accent, and a tap on an item shrinks it back round that item (Richard, 12-04: "u never added the options for more
+// collage sizes which was a drop down").
+struct WPListPicker<T: Hashable>: View {
+    let header: String
+    let items: [T]
+    @Binding var selection: T
+    let label: (T) -> String
+    var demo = false
+    @State private var open = false
+    private let row: CGFloat = 44
+    var body: some View {
+        let i = CGFloat(items.firstIndex(of: selection) ?? 0)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(header).font(.zune(size: 17)).foregroundStyle(.white.opacity(0.6))
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(items, id: \.self) { t in
+                    Button {
+                        if open { selection = t; withAnimation(Self.ease) { open = false } }
+                        else { withAnimation(Self.ease) { open = true } }
+                    } label: {
+                        Text(label(t)).font(.zune(size: 22))
+                            .foregroundStyle(open && t == selection ? S.accent : .black)
+                            .frame(maxWidth: .infinity, minHeight: row, maxHeight: row, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(t == selection ? .isSelected : [])
+                }
+            }
+            .offset(y: open ? 0 : -i * row)
+            .frame(height: open ? CGFloat(items.count) * row : row, alignment: .top)
+            .clipped()
+            .background(Color.white.opacity(open ? 1 : 0.75))
+            .overlay(Rectangle().strokeBorder(Color.white.opacity(open ? 1 : 0.75), lineWidth: 3))
+        }
+        .task {
+            // The build's film of it (-pickerDemo YES): open, then the last size chosen.
+            guard demo, UserDefaults.standard.bool(forKey: "pickerDemo") else { return }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            withAnimation(Self.ease) { open = true }
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            if let last = items.last { selection = last }
+            withAnimation(Self.ease) { open = false }
+        }
+    }
+    // WP7's exponential ease out (exponent 6), a quarter second.
+    static var ease: Animation { .timingCurve(0.16, 1, 0.3, 1, duration: 0.25) }
+}
+
+// Windows 8.1's drop-down (ComboBox), dark theme: a light field with its value and the chevron; a tap shows the list under it
+// on WinJS's showPopup (from 50 px down over 367 ms on the decelerate curve, faded in over 83 ms), the chosen item on the
+// accent; a tap chooses and closes it (fadeOut).
+struct W8DropDown<T: Hashable>: View {
+    let header: String
+    let items: [T]
+    @Binding var selection: T
+    let label: (T) -> String
+    var accent: Color = S.accent
+    var demo = false
+    @State private var open = false
+    @State private var shown = false
+    private let row: CGFloat = 40
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(header).font(.w8UI(15)).foregroundStyle(.white.opacity(0.8))
+            Button { toggle() } label: {
+                HStack {
+                    Text(label(selection)).font(.w8UI(15)).foregroundStyle(.black)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(.black.opacity(0.8))
+                }
+                .padding(.horizontal, 10)
+                .frame(width: 180, height: 34)
+                .background(Color.white.opacity(0.8))
+                .overlay(Rectangle().strokeBorder(Color.white.opacity(0.8), lineWidth: 2))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(W8Press())
+            .overlay(alignment: .topLeading) {
+                if open {
+                    VStack(spacing: 0) {
+                        ForEach(items, id: \.self) { t in
+                            Button { pick(t) } label: {
+                                Text(label(t)).font(.w8UI(15)).foregroundStyle(t == selection ? .white : .black)
+                                    .padding(.horizontal, 10)
+                                    .frame(width: 180, height: row, alignment: .leading)
+                                    .background(t == selection ? accent : Color.white)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .overlay(Rectangle().strokeBorder(Color(white: 0.55), lineWidth: 2))
+                    .offset(y: 36 + (shown ? 0 : 50))
+                    .opacity(shown ? 1 : 0)
+                    .animation(W8.decelerate(0.367), value: shown)
+                }
+            }
+        }
+        .zIndex(open ? 10 : 0)
+        .task {
+            guard demo, UserDefaults.standard.bool(forKey: "pickerDemo") else { return }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            toggle()
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            if let last = items.last { pick(last) }
+        }
+    }
+    private func toggle() {
+        if open { withAnimation(.linear(duration: W8.fadeOut)) { shown = false } completion: { open = false } }
+        else { open = true; DispatchQueue.main.async { withAnimation(.linear(duration: 0.083)) { shown = true } } }
+    }
+    private func pick(_ t: T) {
+        selection = t
+        withAnimation(.linear(duration: W8.fadeOut)) { shown = false } completion: { open = false }
+    }
+}

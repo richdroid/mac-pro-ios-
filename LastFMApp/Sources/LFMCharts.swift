@@ -56,7 +56,9 @@ struct ChartSummary: Sendable {
     // (-period N, -kind N, -grid N: the build's poses for a stretch, a kind and a collage other than the first.)
     var period: Period = Period.rolling[min(max(UserDefaults.standard.integer(forKey: "period"), 0), Period.rolling.count - 1)] { didSet { reload() } }
     var kind: Kind = UserDefaults.standard.object(forKey: "kind").flatMap { _ in Kind(rawValue: UserDefaults.standard.integer(forKey: "kind")) } ?? .albums { didSet { reload(); reloadBump() } }
-    var size = [3, 4, 5].contains(UserDefaults.standard.integer(forKey: "grid")) ? UserDefaults.standard.integer(forKey: "grid") : 4
+    // The collage's sizes, up to 7x7 (Richard, 12-04: "more collage sizes … a drop down").
+    static let sizes = [3, 4, 5, 6, 7]
+    var size = ChartsModel.sizes.contains(UserDefaults.standard.integer(forKey: "grid")) ? UserDefaults.standard.integer(forKey: "grid") : 4
     var entries: [Entry] = []
     var summary: ChartSummary?
     var weeks: [ChartWeek] = []
@@ -429,14 +431,22 @@ struct ChartsTab: View {
             let cells = collageCells(entries, n * n)
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "collage")
-                HStack(spacing: S.gap) {
-                    Segments(items: [3, 4, 5], selection: Binding(get: { m.size }, set: { m.size = $0; m.render() }), fill: true) { "\($0)×\($0)" }
-                    if pane { CollageShare(current: current) }
+                // The size as a picker (Richard, 12-04): WP7's ListPicker folded and upright, Windows 8's drop-down open flat.
+                let pick = Binding(get: { m.size }, set: { m.size = $0; UserDefaults.standard.set($0, forKey: "grid"); m.render() })
+                HStack(alignment: .bottom, spacing: S.gap) {
+                    if pane {
+                        W8DropDown(header: "size", items: ChartsModel.sizes, selection: pick, label: { "\($0) × \($0)" }, demo: current)
+                        Spacer(minLength: 0)
+                        CollageShare(current: current)
+                    } else {
+                        WPListPicker(header: "size", items: ChartsModel.sizes, selection: pick, label: { "\($0) × \($0)" }, demo: current)
+                    }
                 }
+                .zIndex(1)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: n), spacing: 1) {
                     ForEach(cells) { e in
                         Opens(route: e.route, zoom: "collage|\(e.id)") {
-                            ArtView(e.art, px: n >= 5 ? 300 : 500, corner: 0).zoomSource("collage|\(e.id)")
+                            ArtView(e.art, px: n >= 6 ? 200 : n >= 5 ? 300 : 500, corner: 0).zoomSource("collage|\(e.id)")
                         }
                         .accessibilityLabel("\(e.rank). \(e.title)")
                     }

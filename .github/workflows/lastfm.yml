@@ -272,6 +272,8 @@ jobs:
           # leaves and comes back round, the background swings back, never a blank stretch.
           Y=0.6 EXPECT="1 1 1 1 -1 -1" STEPS="side:6 side:2 side:2 shot:1 side:2 shot:2 sideback:2 shot:2 sideback:2 shot:2" film home-wrap 1 24 -hub home
           STEPS="shot:8 shot:8" film home-tiles 1 22 -hub home
+          # The collage's size picker (Richard, 12-04): WP7's ListPicker growing in place, 7 × 7 chosen, shrinking back.
+          STEPS="shot:3 shot:2 shot:4" film collage-pick 1 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
           # The peek (Richard, 12-04): the menu scrolled, then start again: the menu peeking in at the edge is back at its top;
           # a tap on the peek brings the menu in (never a tap on what it shows).
           X=0.4 Y=0.6 STEPS="side:6 shot:1 fling:2 shot:1 sideback:2 shot:2 tap=0.88,0.55:2 shot:2" film home-peek 1 22 -hub home
@@ -349,6 +351,8 @@ jobs:
           # Windows 8.1's Start open flat (Richard, 12-04): its entrance column by column, then held on the start group while the
           # live tiles peek on WinJS's 2 s curve; one pan right to the start group first.
           Y=0.55 STEPS="shot:2 shot:2 side:2 shot:6 shot:8 shot:6" film home-open-tiles 3 30 -hub home
+          # The collage's size open flat: Windows 8's drop-down, opened, 7 × 7 chosen.
+          STEPS="shot:3 shot:2 shot:4" film collage-pick-open 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
           # Now playing open flat, held: the artist's picture drifting, slow.
           STEPS="shot:6 shot:8" film now-open-drift 3 18 -hub nowPlaying
           date
