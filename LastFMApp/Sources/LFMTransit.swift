@@ -667,15 +667,37 @@ private struct W8Drawn: View {
         GeometryReader { g in
             // As wide as a pattern would be (1750 px on a 768 px screen), so it pans as one does.
             let strip = max(g.size.width, g.size.height / 768 * 1750)
+            #if canImport(UIKit)
+            // Drawn once into a picture and moved as one, as the real patterns are (run 122: a live Canvas under the pan kept
+            // the open-flat pans at 35-55 fps in CI, the only place the stand-in shows).
+            if let img = W8DrawnCanvas.picture(p, CGSize(width: strip, height: g.size.height)) {
+                Image(uiImage: img).resizable().frame(width: strip, height: g.size.height)
+                    .modifier(W8PanOffset(on: pans, strip: strip, view: g.size.width))
+            }
+            #else
             W8DrawnCanvas(p: p).equatable().frame(width: strip, height: g.size.height)
                 .modifier(W8PanOffset(on: pans, strip: strip, view: g.size.width))
+            #endif
         }
     }
 }
 private struct W8DrawnCanvas: View, Equatable {
     let p: W8Theme.Pair
+    #if canImport(UIKit)
+    @MainActor private static var kept: [String: UIImage] = [:]
+    @MainActor static func picture(_ p: W8Theme.Pair, _ size: CGSize) -> UIImage? {
+        guard size.width > 1, size.height > 1 else { return nil }
+        let k = "\(p.id)|\(Int(size.width))x\(Int(size.height))"
+        if let i = kept[k] { return i }
+        let r = ImageRenderer(content: W8DrawnCanvas(p: p).frame(width: size.width, height: size.height))
+        r.scale = 1
+        guard let i = r.uiImage else { return nil }
+        kept = [k: i]
+        return i
+    }
+    #endif
     var body: some View {
-        Canvas(rendersAsynchronously: true) { c, size in
+        Canvas { c, size in
             let w = size.width, h = size.height
             c.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(Gradient(colors: [p.background, p.deep]), startPoint: .zero, endPoint: CGPoint(x: w, y: h)))
             for i in 0..<5 {
