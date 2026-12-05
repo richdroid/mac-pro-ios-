@@ -651,8 +651,12 @@ struct MacMusicSection: View {
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        // The cover's colours as the row's own background, clipped to the list's card corner: as the list's row background
+        // it kept the first one drawn (open flat, CI 4021970: the blue wash stayed under a cover that had arrived).
+        .background { MusicBackdrop(cover: store.cover, key: store.coverPath) }
+        .clipShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
         .listRowInsets(EdgeInsets())
-        .listRowBackground(MusicBackdrop(cover: store.cover, key: store.coverPath))
+        .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .id("mac-music")
         .confirmationDialog("End the session?", isPresented: $confirmEnd, titleVisibility: .visible) {
