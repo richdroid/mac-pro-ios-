@@ -1,7 +1,7 @@
 name: Mac Pro AirPlay check (macpro-airplay-1205)
 # Temporary, branch-only: the Dashboard's Music card as a Now Playing card (12-05): an AirPlay session with a cover, keys
 # pressed (play/pause flips at the press, Next and Previous), the volume slid, another device without a remote, connecting,
-# a refused press, a long title, nothing playing and just ended; each a cold launch from macproapp://music (a "Playing on
+# a refused press, a long title on a pale cover, the More and speaker menus, nothing playing and just ended; each a cold launch from macproapp://music (a "Playing on
 # HK Invoke" notification tapped), folded, open upright and open flat.
 on:
   push:
@@ -75,7 +75,10 @@ jobs:
             date; echo "posture $x"; alive "posture$x"
             PORT=9061 film music-airplay$x $d 6 "" -tab 6 -pose consoleboard -openLink macproapp://music
             # Pause, play, Next, Previous: each changes the card at the press (the Mac answers 0.4 s later).
-            PRE=12 PORT=9061 film music-press$x $d 4 "tap music.playpause;tap music.playpause;tap music.next;tap music.previous" -tab 6 -pose consoleboard -openLink macproapp://music
+            PRE=12 PORT=9061 film music-press$x $d 4 "tap music.playpause;tap music.playpause;tap music.next;tap music.previous;tap switch.lyrics;tap switch.lyrics" -tab 6 -pose consoleboard -openLink macproapp://music
+            # The More menu and the speaker's menu open (end shots).
+            PRE=10 PORT=9061 film music-more$x $d 2 "tap music.more" -tab 6 -pose consoleboard -openLink macproapp://music
+            PRE=10 PORT=9061 film music-speaker$x $d 2 "tap switch.speaker" -tab 6 -pose consoleboard -openLink macproapp://music
             # The volume slid from 50 to 85 over 1.5 s (the log shows each send).
             PRE=4 PORT=9061 film music-volume$x $d 8 "" -tab 6 -pose consoleboard -openLink macproapp://music -musicPress volume
             PORT=9068 film music-otherdevice$x $d 4 "" -tab 6 -pose consoleboard -openLink macproapp://music

@@ -124,8 +124,12 @@ final class MacMusicStore: ObservableObject {
     @Published private(set) var sayOK = false
     // The song's cover, as the AirPlay sender gave it to the Mac (GET /api/mac/airplay/cover).
     @Published private(set) var cover: Image?
-    @Published private(set) var coverPath: String?
-    private var covers: [String: Image] = [:]
+    // The cover's path as drawn (set with the picture, so the card and its background change together, gate on 4021970: a
+    // path set ahead of its picture made each song change a cut) and how bright it is, 0 to 1, for the backdrop's dark.
+    @Published private(set) var shownCover: String?
+    @Published private(set) var coverLight: Double = 0.3
+    private var coverPath: String?
+    private var covers: [String: (Image, Double)] = [:]
     // Which control the answer is about: it's said by that control, where he is looking.
     @Published private(set) var sayFor: String?
     @Published private(set) var answered = 0
@@ -173,13 +177,16 @@ final class MacMusicStore: ObservableObject {
     // Each read is numbered: one that lands after a newer one is dropped, so a slow answer never puts back an old song.
     private var seq = 0, applied = 0
     private var fullAt = Date.distantPast
+    // When the last full read began: one begun before the last volume send carries the old level (gate on 4021970).
     private var audioAt = Date.distantPast, audioReading = false
 
     func read(_ model: AppModel) async {
         seq += 1; let mine = seq
         // The session with the Mac's volume (an AppleScript on the Mac) every 6 s; the light read, without it, between.
-        let full = Date().timeIntervalSince(fullAt) > 6 || (s?.on == true && s?.volume == nil)
-        if full { fullAt = Date() }
+        // The first read is the light one, so the card comes up without waiting on that script (gate on 4021970).
+        let full = s != nil && (Date().timeIntervalSince(fullAt) > 6 || (s?.on == true && s?.volume == nil))
+        let began = Date()
+        if full { fullAt = began }
         var got: MacSession? = try? await model.api.macFeed(full ? "/api/mac/music/session" : "/api/mac/music/session?lite=1", timeout: 12)
         var old = false
         if got == nil, let o: MacMusicNow = try? await model.api.macFeed("/api/mac/music/now", timeout: 12), let ss = o.session {
@@ -191,8 +198,10 @@ final class MacMusicStore: ObservableObject {
         if let got {
             applied = mine
             var g = got
-            if !full, g.volume == nil, g.on, let v = s?.volume { g.volume = v }   // the light read: the volume as last read
-            apply(g, model)
+            // The volume as the Mac read it only from a full read begun after the phone's last send; otherwise as last known.
+            let trust = full && began > volSentAt
+            if !trust, g.on { g.volume = s?.volume ?? g.volume }
+            apply(g, model, trustVolume: trust)
             if legacy != old { legacy = old }
         }
         // The Mac's speakers: their own slower read (Bluetooth and Core Audio on the Mac), off the session's path. Every
@@ -209,15 +218,19 @@ final class MacMusicStore: ObservableObject {
             UserDefaults.standard.set(sp?.id, forKey: "macMusic.speakerID"); UserDefaults.standard.set(sp?.name, forKey: "macMusic.speakerName")
         }
     }
-    private func apply(_ g: MacSession, _ model: AppModel) {
+    private func apply(_ g: MacSession, _ model: AppModel, trustVolume: Bool) {
         let now = Date()
         // Each set only when it changes: every set redraws the Music section.
         if !available { available = true; UserDefaults.standard.set(true, forKey: "macMusic.available") }
         if let w = playingWish, g.song?.playing == w || now.timeIntervalSince(playingWishAt) > 4 { playingWish = nil }
-        if skipping != nil, (g.song?.title != skipFrom && g.song?.title != nil) || now.timeIntervalSince(skipAt) > 5 { skipping = nil }
+        // A skip is done when the song's name changes, or the Mac's place is back near the start since the press (the same
+        // song again: the end of a queue, repeat one, a title-less sender), or 5 s pass.
+        if skipping != nil, (g.song?.title != skipFrom && g.song?.title != nil)
+            || (now.timeIntervalSince(skipAt) > 0.3 && (g.song?.position ?? .infinity) < now.timeIntervalSince(skipAt) + 1.5)
+            || now.timeIntervalSince(skipAt) > 5 { skipping = nil }
         if let w = lyricsWish, (g.on && g.lyricsOff != true) == w || now.timeIntervalSince(lyricsWishAt) > 6 { lyricsWish = nil }
         if volumeDraft != nil, !volumeEditing, !volSending, volPending == nil,
-           g.volume.map({ abs(Double($0.level) - (volumeDraft ?? 0)) <= 2 }) == true || now > volHoldUntil { volumeDraft = nil }
+           (trustVolume && g.volume.map({ abs(Double($0.level) - (volumeDraft ?? 0)) <= 2 }) == true) || now > volHoldUntil { volumeDraft = nil }
         // The song's place.
         let key = [g.song?.title ?? "", g.song?.artist ?? ""].joined(separator: "\u{1F}")
         let pos = g.song?.position ?? 0, d = g.song?.duration ?? 0
@@ -235,19 +248,35 @@ final class MacMusicStore: ObservableObject {
         let path = g.on ? g.song?.cover : nil
         if path != coverPath { coverPath = path; Task { await loadCover(model, path) } }
     }
+    private func show(_ img: Image?, _ light: Double, _ path: String?) {
+        withAnimation(.easeInOut(duration: 0.45)) { cover = img; shownCover = img == nil ? nil : path; coverLight = light }
+    }
     private func loadCover(_ model: AppModel, _ path: String?) async {
-        guard let path, let u = URL(string: path, relativeTo: model.api.base) else { withAnimation(.easeInOut(duration: 0.4)) { cover = nil }; return }
-        if let c = covers[path] { withAnimation(.easeInOut(duration: 0.4)) { cover = c }; return }
+        guard let path, let u = URL(string: path, relativeTo: model.api.base) else { show(nil, 0.3, nil); return }
+        if let c = covers[path] { show(c.0, c.1, path); return }
         let d = try? await model.api.session.data(from: u).0
         guard coverPath == path else { return }
         #if os(iOS)
-        let img = d.flatMap(UIImage.init(data:)).map { Image(uiImage: $0) }
+        let ui = d.flatMap(UIImage.init(data:))
+        let img = ui.map { Image(uiImage: $0) }
+        let light = ui.map(Self.lightness) ?? 0.3
         #else
-        let img: Image? = nil; _ = d
+        let img: Image? = nil, light = 0.3; _ = d
         #endif
-        if let img { if covers.count > 12 { covers.removeAll() }; covers[path] = img }
-        withAnimation(.easeInOut(duration: 0.4)) { cover = img }
+        if let img { if covers.count > 12 { covers.removeAll() }; covers[path] = (img, light) }
+        show(img, light, path)
     }
+    #if os(iOS)
+    // The cover's average lightness (Rec. 709 luma of it drawn into one pixel), 0 dark to 1 white.
+    static func lightness(_ i: UIImage) -> Double {
+        var px = [UInt8](repeating: 0, count: 4)
+        guard let cg = i.cgImage, let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0.3 }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return (0.2126 * Double(px[0]) + 0.7152 * Double(px[1]) + 0.0722 * Double(px[2])) / 255
+    }
+    #endif
     func loop(_ model: AppModel) async {
         while !Task.isCancelled {
             await read(model)
@@ -363,9 +392,10 @@ final class MacMusicStore: ObservableObject {
             playingWish = w; playingWishAt = now
             anchor = Anchor(pos: anchor.at(now), at: now, playing: w, duration: anchor.duration, key: anchor.key)
         default:
-            skipping = cmd; skipFrom = s?.song?.title; skipAt = now
-            anchor = Anchor(pos: 0, at: now, playing: true, duration: anchor.duration, key: anchor.key)
-            if playingWish == false { playingWish = true; playingWishAt = now }
+            // Previous more than 3 s in starts the same song again: only the bar goes back, the name stays as it is.
+            if cmd == "next" || anchor.at(now) <= 3 { skipping = cmd; skipFrom = s?.song?.title; skipAt = now }
+            // Playing or paused as it was: one state for the glyph, the cover and the bar.
+            anchor = Anchor(pos: 0, at: now, playing: playing, duration: anchor.duration, key: anchor.key)
         }
     }
     private func unforesee() {
@@ -474,6 +504,7 @@ struct AirPlayPicker: View { var open: Int = 0; var tint: Color = macBlue; var b
 struct MusicBackdrop: View {
     var cover: Image?
     var key: String?
+    var light: Double = 0.3
     var body: some View {
         ZStack {
             Color(white: 0.09)
@@ -481,14 +512,17 @@ struct MusicBackdrop: View {
                 Color.clear
                     .overlay { cover.resizable().aspectRatio(contentMode: .fill).scaleEffect(1.6) }
                     .blur(radius: 46, opaque: true)
-                    .saturation(1.5)
+                    .saturation(1.3)
                     .clipped()
                     .id(key)
                     .transition(.opacity)
             } else {
                 LinearGradient(colors: [macBlue.opacity(0.45), Color(red: 0.10, green: 0.10, blue: 0.24), Color(white: 0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
             }
-            LinearGradient(colors: [.black.opacity(0.22), .black.opacity(0.52)], startPoint: .top, endPoint: .bottom)
+            // Held dark whatever the cover (gate on 4021970; the Console's rule): the lighter the cover, the more black over it,
+            // so white type and the white keys read on a white or pastel sleeve too.
+            let top = 0.3 + 0.42 * min(1, max(0, light)), foot = min(0.82, top + 0.22)
+            LinearGradient(colors: [.black.opacity(top), .black.opacity(foot)], startPoint: .top, endPoint: .bottom)
         }
         .animation(.easeInOut(duration: 0.5), value: key)
     }
@@ -563,11 +597,13 @@ struct MacMusicSection: View {
         case "idle": return ("Nothing playing. Tap to choose Mac Pro.", false)
         default:
             if let e = s?.endsIn { return ("AirPlay stopped · ends in \(e) s unless it comes back", false) }
-            // The speaker's own state is on its button at the card's foot; the line says only where the sound is.
-            var t = !store.playing ? "Paused" : !store.lyricsShown ? "Lyrics off on the Mac" : "Lyrics on the Mac"
-            if s?.speakerState == "off" || s?.speakerState == "released" { t += " · on the Mac’s speakers" }
-            if s?.airplay == true, s?.remote != true, !store.phoneHasSong, let who = s?.sender { t += " · skip on \(who)" }
-            return (t + ran, false)
+            // Only what the card's controls don't already say (gate on 4021970): the keys, Lyrics and the speaker say
+            // their own state, so at rest the line is empty.
+            var t: [String] = []
+            if s?.airplay == true, s?.remote != true, !store.phoneHasSong, let who = s?.sender { t.append("Skip on \(who)") }
+            if s?.speakerState == "off" || s?.speakerState == "released" { t.append("On the Mac’s speakers") }
+            _ = ran
+            return (t.joined(separator: " · "), false)
         }
     }
     private var cardTitle: String {
@@ -653,7 +689,7 @@ struct MacMusicSection: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         // The cover's colours as the row's own background, clipped to the list's card corner: as the list's row background
         // it kept the first one drawn (open flat, CI 4021970: the blue wash stayed under a cover that had arrived).
-        .background { MusicBackdrop(cover: store.cover, key: store.coverPath) }
+        .background { MusicBackdrop(cover: store.cover, key: store.shownCover, light: store.coverLight) }
         .clipShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
         .listRowInsets(EdgeInsets())
         .listRowBackground(Color.clear)
@@ -671,7 +707,9 @@ struct MacMusicSection: View {
         return ZStack {
             Rectangle().fill(.white.opacity(0.10))
             if let c = store.cover {
-                c.resizable().aspectRatio(contentMode: .fill).transition(.opacity)
+                // One fixed, clipped square per cover, so the old and new fade through each other in the same frame.
+                c.resizable().aspectRatio(contentMode: .fill).frame(width: side, height: side).clipped()
+                    .id(store.shownCover).transition(.opacity)
             } else {
                 Image(systemName: waiting ? "hifispeaker.fill" : "music.note")
                     .font(.system(size: side * 0.3, weight: .medium)).foregroundStyle(.white.opacity(0.5))
@@ -690,7 +728,7 @@ struct MacMusicSection: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Group {
-                    Text(cardTitle).font(.title3.weight(.semibold)).lineLimit(1)
+                    Text(cardTitle).font(.title3.weight(.semibold)).lineLimit(2)
                     Text(cardSubtitle).font(.body).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
                 }
                 // A skip just pressed: the old song's name dims until the new one is read.
@@ -699,9 +737,10 @@ struct MacMusicSection: View {
                 let l = line
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if l.warn { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange) }
-                    Text(l.text).foregroundStyle(.white.opacity(l.warn ? 0.9 : 0.55)).lineLimit(2, reservesSpace: true).contentTransition(.opacity)
+                    Text(l.text).foregroundStyle(.white.opacity(l.warn ? 0.9 : 0.6)).lineLimit(2).contentTransition(.opacity)
                 }
                 .font(.footnote)
+                .frame(minHeight: 18, alignment: .top)
                 .padding(.top, 2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -798,7 +837,8 @@ struct MacMusicSection: View {
             Spacer(minLength: 0)
             speakerKey
             Spacer(minLength: 0)
-            AirPlayPicker(open: store.pickRoute, tint: .white).frame(width: 44, height: 44)
+            // Its glyph sits ~10 pt inside its 44 pt box: moved out to the edge More, the time and the volume share.
+            AirPlayPicker(open: store.pickRoute, tint: .white).frame(width: 44, height: 44).offset(x: 10)
                 .accessibilityLabel("AirPlay")
         }
     }
@@ -846,7 +886,8 @@ struct MacMusicSection: View {
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
-        .disabled(moving)
+        // Full strength while it connects (the state is what he reads then); only the tap waits.
+        .allowsHitTesting(!moving)
         .accessibilityIdentifier("switch.speaker")
     }
 

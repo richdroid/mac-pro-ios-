@@ -863,13 +863,15 @@ struct Screen<Content: View>: View {
                 // Used up only by his own scroll, by leaving the Dashboard, or by landing; a task cancelled as the page
                 // rebuilds leaves it for the next run (gate on bd3da2f: folded, the other-device film never landed).
                 let ask = model.musicAsked
-                for _ in 0..<480 where !MacMusicStore.shared.available || (shown ?? model.status) == nil {
-                    try? await Task.sleep(nanoseconds: 250_000_000)
+                // Looked for every 50 ms (it was 250 ms, then 300 ms more: the Dashboard's top showed for ~1.8 s before the
+                // jump to the card, gate on macpro-airplay-1205).
+                for _ in 0..<2400 where !MacMusicStore.shared.available || (shown ?? model.status) == nil {
+                    try? await Task.sleep(nanoseconds: 50_000_000)
                     if Task.isCancelled || model.musicShown >= ask { return }
                     if model.tab != 6 { model.musicShown = ask; return }
                 }
                 guard !Task.isCancelled, model.musicShown < ask, MacMusicStore.shared.available else { return }
-                try? await Task.sleep(nanoseconds: 300_000_000)
+                try? await Task.sleep(nanoseconds: 50_000_000)
                 guard !Task.isCancelled, model.musicShown < ask else { return }
                 model.musicShown = ask
                 // Twice: the first jump lands on the list's estimated row heights (folded, the card stopped half way
