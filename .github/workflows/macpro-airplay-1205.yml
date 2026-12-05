@@ -63,9 +63,16 @@ jobs:
             kill -INT $REC; wait $REC
             xcrun simctl terminate "$DEVICE" $MAC || true
           }
+          # Round 1 lost every film: the simulator shut down as the first pose (closed) was taken. Each pose change is
+          # followed by a check, and a shut-down simulator is booted again before the next film.
+          alive() {
+            if xcrun simctl list devices | grep "$DEVICE" | grep -q Shutdown; then
+              echo "simulator shut down ($1): booting again"; xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b > /dev/null; open -a DeviceHub; sleep 15
+            fi
+          }
           posture() {
             local d=$1 x=$2
-            date; echo "posture $x"
+            date; echo "posture $x"; alive "posture$x"
             PORT=9061 film music-airplay$x $d 6 "" -tab 6 -pose consoleboard -openLink macproapp://music
             # Pause, play, Next, Previous: each changes the card at the press (the Mac answers 0.4 s later).
             PRE=12 PORT=9061 film music-press$x $d 4 "tap music.playpause;tap music.playpause;tap music.next;tap music.previous" -tab 6 -pose consoleboard -openLink macproapp://music
@@ -78,16 +85,16 @@ jobs:
             PORT=9067 film music-ended$x $d 3 "" -tab 6 -pose consoleboard -openLink macproapp://music
             film music-idle$x $d 3 "" -tab 6 -pose consoleboard -openLink macproapp://music
           }
-          $D "$DEVICE" pose closed || true; sleep 5
-          # The run's first launch takes 15–20 s to its first read (round 3's first film ended on "Connecting…"): once,
-          # unfilmed, so every film is the app's ordinary cold start.
+          # Unfolded first, as macpro.yml does.
+          $D "$DEVICE" pose open || true; sleep 8; alive open
+          # The run's first launch takes 15–20 s to its first read: once, unfilmed, so every film is the app's ordinary cold start.
           xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9061 -tab 6 > /dev/null; sleep 25; xcrun simctl terminate "$DEVICE" $MAC || true
-          posture 1 ""
-          $D "$DEVICE" pose open || true; sleep 5
-          $D "$DEVICE" rotate 1 || true; sleep 5
-          posture 3 -portrait
-          $D "$DEVICE" rotate 3 || true; sleep 5
           posture 3 -open
+          $D "$DEVICE" rotate 1 || true; sleep 6; alive portrait
+          posture 3 -portrait
+          $D "$DEVICE" rotate 3 || true; sleep 6
+          $D "$DEVICE" pose closed || true; sleep 8; alive closed
+          posture 1 ""
           date; ls dist | wc -l; du -sh dist
       - name: Publish
         if: always()
