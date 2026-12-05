@@ -184,7 +184,7 @@ struct ChartSummary: Sendable {
     @ObservationIgnored private var renderTask: Task<Void, Never>?
     @ObservationIgnored private var renderKey = ""
     func render() {
-        let n = size
+        let n = min(size, max(3, Int(Double(entries.count).squareRoot())))
         let list = collageCells(entries, n * n)
         let key = "\(n)|" + list.map(\.id).joined(separator: ",")
         guard key != renderKey else { return }
@@ -427,19 +427,21 @@ struct ChartsTab: View {
     // The covers edge to edge, a hairline apart, in the grid chosen; shared as one picture.
     @ViewBuilder private func collage(_ entries: [Entry], current: Bool) -> some View {
         if !entries.isEmpty {
-            let n = m.size
+            // Only the sizes this stretch can fill (run 120 gate: a 7 × 7 of a week with 40 artists had a five-cell last row).
+            let sizes = ChartsModel.sizes.filter { $0 * $0 <= max(9, entries.count) }
+            let n = sizes.contains(m.size) ? m.size : (sizes.last ?? 3)
             let cells = collageCells(entries, n * n)
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "collage")
                 // The size as a picker (Richard, 12-04): WP7's ListPicker folded and upright, Windows 8's drop-down open flat.
-                let pick = Binding(get: { m.size }, set: { m.size = $0; UserDefaults.standard.set($0, forKey: "grid"); m.render() })
+                let pick = Binding(get: { n }, set: { m.size = $0; UserDefaults.standard.set($0, forKey: "grid"); m.render() })
                 HStack(alignment: .bottom, spacing: S.gap) {
                     if pane {
-                        W8DropDown(header: "size", items: ChartsModel.sizes, selection: pick, label: { "\($0) × \($0)" }, demo: current)
+                        W8DropDown(header: "size", items: sizes, selection: pick, label: { "\($0) × \($0)" }, demo: current)
                         Spacer(minLength: 0)
                         CollageShare(current: current)
                     } else {
-                        WPListPicker(header: "size", items: ChartsModel.sizes, selection: pick, label: { "\($0) × \($0)" }, demo: current)
+                        WPListPicker(header: "size", items: sizes, selection: pick, label: { "\($0) × \($0)" }, demo: current)
                     }
                 }
                 .zIndex(1)

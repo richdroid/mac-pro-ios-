@@ -306,6 +306,9 @@ struct AfterTurn<C: View>: View {
         // the turn-out's swing isn't spent on frames that never show (run 109 gate: home → hub showed one turning frame).
         // Two on-time frames before the turn, 80 ms at most (run 113: up to 150 ms cost the home tap 0.19 s; run 114: with
         // none the home turn-out showed one frame and Back froze mid-turn on a still-busy main thread).
+        // Windows 8 brings the page in right after its exit (run 120 gate: 0.45-0.85 s of bare ground after the fade): the
+        // page enters as soon as it's in the stack, its late parts fading in after (AfterTurn).
+        if w8 { turn(top, now); return }
         if found !== top { found = top; foundAt = now; lastTick = now; onTime = 0; return }
         let period = max(l.targetTimestamp - l.timestamp, 1.0 / 120)
         onTime = now - lastTick < period * 1.6 ? onTime + 1 : 0
@@ -628,16 +631,34 @@ private struct W8PatternLayer: View {
         GeometryReader { g in
             let k = g.size.height / 768
             let strip = max(a.size.width, b.size.width) * k
-            ZStack(alignment: .bottomLeading) {
-                Image(uiImage: b).resizable().frame(width: b.size.width * k, height: b.size.height * k)
-                Image(uiImage: a).resizable().frame(width: a.size.width * k, height: a.size.height * k)
-            }
-            .frame(width: strip, height: g.size.height, alignment: .bottomLeading)
-            .offset(x: pans ? W8Pan.offset(strip: strip, view: g.size.width) : 0)
+            W8PatternStrip(a: a, b: b, k: k).equatable()
+                .frame(width: strip, height: g.size.height, alignment: .bottomLeading)
+                .modifier(W8PanOffset(on: pans, strip: strip, view: g.size.width))
         }
     }
 }
+// The two layers, built once: the pan moves them (W8PanOffset) and never asks for them again (run 120 gate: the open-flat
+// pans fell from 60 fps to 44-50, the background redrawn at every offset).
+private struct W8PatternStrip: View, Equatable {
+    let a: UIImage
+    let b: UIImage
+    let k: CGFloat
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            Image(uiImage: b).resizable().frame(width: b.size.width * k, height: b.size.height * k)
+            Image(uiImage: a).resizable().frame(width: a.size.width * k, height: a.size.height * k)
+        }
+    }
+    static func == (l: Self, r: Self) -> Bool { l.a === r.a && l.b === r.b && l.k == r.k }
+}
 #endif
+// The one thing the pan changes: the background's offset.
+private struct W8PanOffset: ViewModifier {
+    let on: Bool
+    let strip: CGFloat
+    let view: CGFloat
+    func body(content: Content) -> some View { content.offset(x: on ? W8Pan.offset(strip: strip, view: view) : 0) }
+}
 // The stand-in where his copy of the patterns isn't in the build (CI): arcs and ribbons in the pair's colours.
 private struct W8Drawn: View {
     let p: W8Theme.Pair
@@ -646,11 +667,14 @@ private struct W8Drawn: View {
         GeometryReader { g in
             // As wide as a pattern would be (1750 px on a 768 px screen), so it pans as one does.
             let strip = max(g.size.width, g.size.height / 768 * 1750)
-            drawn.frame(width: strip, height: g.size.height)
-                .offset(x: pans ? W8Pan.offset(strip: strip, view: g.size.width) : 0)
+            W8DrawnCanvas(p: p).equatable().frame(width: strip, height: g.size.height)
+                .modifier(W8PanOffset(on: pans, strip: strip, view: g.size.width))
         }
     }
-    private var drawn: some View {
+}
+private struct W8DrawnCanvas: View, Equatable {
+    let p: W8Theme.Pair
+    var body: some View {
         Canvas(rendersAsynchronously: true) { c, size in
             let w = size.width, h = size.height
             c.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(Gradient(colors: [p.background, p.deep]), startPoint: .zero, endPoint: CGPoint(x: w, y: h)))

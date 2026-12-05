@@ -277,6 +277,8 @@ jobs:
           # The peek (Richard, 12-04): the menu scrolled, then start again: the menu peeking in at the edge is back at its top;
           # a tap on the peek brings the menu in (never a tap on what it shows).
           X=0.4 Y=0.6 STEPS="side:6 shot:1 fling:2 shot:1 sideback:2 shot:2 tap=0.88,0.55:2 shot:2" film home-peek 1 22 -hub home
+          # A drag up and down on the menu peeking in beside start: nothing scrolls (only the section at rest scrolls).
+          X=0.9 STEPS="shot:4 fling:2 shot:2 flingback:2 shot:2" film home-peek-drag 1 16 -hub home
           Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-wrap 1 22 -hub profile
           Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 shot:2" film pivot-now 1 26 -hub nowPlaying
           Y=0.6 STEPS="side:6 shot:2 edgeslow:2 shot:1 shot:3" film edge-back-pivot 1 18 -hub discover
@@ -351,8 +353,9 @@ jobs:
           # Windows 8.1's Start open flat (Richard, 12-04): its entrance column by column, then held on the start group while the
           # live tiles peek on WinJS's 2 s curve; one pan right to the start group first.
           Y=0.55 STEPS="shot:2 shot:2 side:2 shot:6 shot:8 shot:6" film home-open-tiles 3 30 -hub home
-          # The collage's size open flat: Windows 8's drop-down, opened, 7 × 7 chosen.
-          STEPS="shot:3 shot:2 shot:4" film collage-pick-open 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
+          # The collage's size open flat: Windows 8's drop-down tapped open (over its field, inside the screen), the last size
+          # tapped, closed.
+          STEPS="shot:4 tap=0.13,0.89:2 shot:2 tap=0.13,0.95:2 shot:3" film collage-pick-open 3 16 -tab 1 -kind 0 -pose collage
           # Now playing open flat, held: the artist's picture drifting, slow.
           STEPS="shot:6 shot:8" film now-open-drift 3 18 -hub nowPlaying
           date

@@ -646,7 +646,8 @@ struct LiveTile<Front: View, Back: View>: View {
     private var clock: TileClock { TileClock.shared }
     var body: some View {
         GeometryReader { g in
-            if w8, let f = w8Face { w8Body(g.size, f) } else { wp7Body(g) }
+            // A small tile, in either Start, has its logo and badge only (run 120 gate: folded "24 min ago" over "history").
+            if let f = w8Face, w8 || (g.size.width < 100 && abs(g.size.width - g.size.height) < 2) { w8Body(g.size, f) } else { wp7Body(g) }
         }
         .clipShape(Rectangle())
         .onAppear { clock.join(id) }
@@ -701,7 +702,7 @@ struct LiveTile<Front: View, Back: View>: View {
         // A back to peek to: the live content behind a picture, a logo or a block (a text template is its own content).
         let peeks = !small && f.header != nil && f.text == false
         let up = peeks && face % 2 == 1
-        let colour = W8Theme.tile(id)
+        let colour = w8 ? W8Theme.tile(id) : (fill == .clear ? Z.magenta : fill)
         ZStack(alignment: .topLeading) {
             colour
             ZStack(alignment: .topLeading) {
@@ -1197,7 +1198,18 @@ struct W8DropDown<T: Hashable>: View {
     var demo = false
     @State private var open = false
     @State private var shown = false
+    @State private var field: CGRect = .zero
     private let row: CGFloat = 40
+    // Where the list sits against the field: as Windows 8's ComboBox drops it, the chosen item over the field, moved up or
+    // down only as far as keeps the whole list inside the window (run 120 gate: dropped under a field at the foot of the
+    // screen, 4 × 4 to 7 × 7 were off it).
+    private var listTop: CGFloat {
+        let i = CGFloat(items.firstIndex(of: selection) ?? 0)
+        let h = CGFloat(items.count) * row
+        let want = field.minY + (34 - row) / 2 - i * row
+        let lo: CGFloat = 12, hi = Win.bounds.height - 12 - h
+        return min(max(want, lo), max(lo, hi)) - field.minY
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(header).font(.w8UI(15)).foregroundStyle(.white.opacity(0.8))
@@ -1214,6 +1226,7 @@ struct W8DropDown<T: Hashable>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(W8Press())
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { field = $0 }
             .overlay(alignment: .topLeading) {
                 if open {
                     VStack(spacing: 0) {
@@ -1229,7 +1242,7 @@ struct W8DropDown<T: Hashable>: View {
                         }
                     }
                     .overlay(Rectangle().strokeBorder(Color(white: 0.55), lineWidth: 2))
-                    .offset(y: 36 + (shown ? 0 : 50))
+                    .offset(y: listTop + (shown ? 0 : 50))
                     .opacity(shown ? 1 : 0)
                     .animation(W8.decelerate(0.367), value: shown)
                 }
