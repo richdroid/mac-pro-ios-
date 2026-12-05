@@ -43,7 +43,8 @@ struct HomeView: View {
         .background { if pane || short { W8Background(pans: true) } else { Color.black.ignoresSafeArea() } }
         .toolbarBackground(.hidden, for: .navigationBar)
         // Start's edit state: W8's app bar at the foot (sizes, unpin, done).
-        .overlay(alignment: .bottom) { StartEditBar() }
+        // Start's edit bar open flat and sideways only (W8.1's); folded and upright the chosen tile carries WP8's badges.
+        .overlay(alignment: .bottom) { if pane || short { StartEditBar() } }
         // Folded and upright, WP7's mini app bar along the foot with refresh (open flat, Windows 8's bar comes later).
         .overlay(alignment: .bottom) { if !(pane || short) && !StartLayout.shared.editing { HomeMiniBar() } }
         // WP7's progress dots across the top, only while a refresh has taken over half a second.
@@ -591,10 +592,15 @@ struct StartTiles: View {
             StartGrid(medium: t, gap: S.gap, go: go)
             AllTilesArrow()
         }
-        // In the edit state the bar covers the foot: the last tile scrolls up clear of it (Richard's edit shot, 12-04: the
-        // bottom tile sat cut under the bar).
-        .padding(.bottom, StartLayout.shared.editing ? AppBar<EmptyView>.band + 40 : 0)
         .frame(width: cw, alignment: .leading)
+        // WP8: a tap off the tiles ends the edit state (there's no bar folded).
+        .background {
+            if StartLayout.shared.editing {
+                Color.black.opacity(0.001).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onTapGesture { StartLayout.shared.end() }
+                    .padding(-400)
+            }
+        }
     }
 }
 

@@ -155,6 +155,12 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     }
     func unpin(_ p: PinRef) { tiles.removeAll { $0.pin?.id == p.id }; save() }
     var selectedSize: TileSize? { selected.flatMap { id in tiles.first { $0.id == id }?.size } }
+    // The next size a resize steps to: small, medium, wide, large, round again.
+    func nextSize() -> TileSize {
+        let all = TileSize.allCases
+        guard let s = selectedSize, let i = all.firstIndex(of: s) else { return .medium }
+        return all[(i + 1) % all.count]
+    }
 }
 
 // Where each tile sits: rows of four small units, filled top to bottom and left to right (a medium on an even column, a wide
@@ -252,7 +258,10 @@ struct StartGrid: View {
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in layout.hold(t.id) })
             }
         }
-        .overlay(alignment: .topTrailing) { if chosen { CheckCorner() } }
+        // Open flat W8.1's check in the corner (its bar does the rest); folded and upright WP8's own badges on the chosen tile:
+        // unpin on its top right corner, resize on its bottom right (Richard's answer, 12-02).
+        .overlay(alignment: .topTrailing) { if chosen && w8 { CheckCorner() } }
+        .overlay { if chosen && !w8 && layout.drag == .zero { EditBadges(size: CGSize(width: s.w, height: s.h)) } }
         // The edit state: the others dim; the chosen one stays whole. Not scaled: each shrunk about its own middle, so the
         // grid's edges broke (a medium tile 13 pt in from the wide one over it; Richard's edit shot, 12-04).
         .opacity(editing && !chosen ? 0.6 : 1)
@@ -719,5 +728,37 @@ struct AddTilesView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(W8Press())
+    }
+}
+
+
+// WP8's edit badges on the chosen tile (Windows Phone 8 Start's customise): white discs, a little over each corner, the
+// pin crossed out on the top right (unpin) and the arrow on the bottom right (resize, pointing to the size it goes to).
+private struct EditBadges: View {
+    let size: CGSize
+    private var layout: StartLayout { StartLayout.shared }
+    private let d: CGFloat = 36
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear.allowsHitTesting(false)
+            badge("pin.slash", "Unpin") { withAnimation(W8.decelerate(StartGrid.reposition)) { layout.unpin() } }
+                .position(x: size.width - 4, y: 4)
+            badge(layout.nextSize().units.w > (layout.selectedSize?.units.w ?? 2) || layout.nextSize() == .large ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left", "Resize") {
+                layout.resize(layout.nextSize())
+            }
+            .position(x: size.width - 4, y: size.height - 4)
+        }
+        .frame(width: size.width, height: size.height)
+        .transition(.scale(scale: 0.6).combined(with: .opacity))
+    }
+    private func badge(_ icon: String, _ label: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Image(systemName: icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(.black)
+                .frame(width: d, height: d)
+                .background(Circle().fill(.white))
+                .contentShape(Circle().inset(by: -6))
+        }
+        .buttonStyle(Tilt())
+        .accessibilityLabel(label)
     }
 }
