@@ -790,10 +790,15 @@ struct LiveTile<Front: View, Back: View>: View {
 // - It steps 12 pt into the home indicator's area (the icons stay well above it), so the slab is the band, not a block.
 struct AppBar<Buttons: View>: View {
     @Binding var open: Bool
+    // WP7's minimised bar (ApplicationBar Mode="Minimized"): a 30 px strip with only "•••" until raised, then the whole bar
+    // with its buttons' names (Richard's answer, 12-02: home gets the mini bar, with refresh).
+    var mini = false
     @Environment(\.restSide) private var restSide
     @State private var rest = RestInsets()
     @ViewBuilder let buttons: () -> Buttons
     static var band: CGFloat { 64 }
+    // WP7's minimised bar: 30 px of an 800 px screen.
+    static var miniBand: CGFloat { 27 }
     var body: some View {
         GeometryReader { g in
             let i = rest.read(g.safeAreaInsets, held: restSide)
@@ -807,6 +812,8 @@ struct AppBar<Buttons: View>: View {
                 HStack(spacing: 38) { buttons() }
                     .frame(maxWidth: .infinity)
                     .offset(x: shift)
+                    .opacity(mini && !open ? 0 : 1)
+                    .allowsHitTesting(!(mini && !open))
                 Button { withAnimation(Z.easeOut(0.25)) { open.toggle() } } label: {
                     Text("•••").font(.system(size: 12, weight: .bold)).tracking(1.5).foregroundStyle(.white)
                         .frame(width: 48, height: 44).contentShape(Rectangle())
@@ -816,10 +823,10 @@ struct AppBar<Buttons: View>: View {
                 .offset(x: t)
                 .accessibilityLabel(open ? "Hide the button names" : "Show the button names")
             }
-            .frame(height: Self.band)
+            .frame(height: mini && !open ? Self.miniBand : Self.band)
             .frame(maxHeight: .infinity, alignment: .top)
         }
-        .frame(height: open ? Self.band + 22 : Self.band)
+        .frame(height: open ? Self.band + 22 : (mini ? Self.miniBand : Self.band))
         .background(Color(white: 0.122).ignoresSafeArea(edges: [.bottom, .horizontal]))
         .padding(.bottom, -12)
         .environment(\.appBarOpen, open)

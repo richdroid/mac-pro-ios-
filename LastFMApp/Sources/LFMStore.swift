@@ -215,6 +215,23 @@ struct Profile: Sendable, Equatable {
         if let j = try? await LastFM.shared.call("user.getinfo", fresh: fresh), let p = Profile.parse(j), p != profile { profile = p }
     }
 
+    // His refresh (the app bar's first button): every one of home's own calls asked afresh, in the interactive lane; WP7's
+    // dots only if it takes over half a second (study 12-02 item 4: "progress … shown only for waits he would notice").
+    var asking = false
+    func refreshAll() async {
+        let started = Date()
+        let dots = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if !Task.isCancelled { withAnimation(.linear(duration: W8.fadeIn)) { asking = true } }
+        }
+        polled = true
+        await refresh()
+        await loadProfile(fresh: 0)
+        dots.cancel()
+        if asking { withAnimation(.linear(duration: W8.fadeOut)) { asking = false } }
+        Fresh.note("refresh", Date().timeIntervalSince(started) * 1000)
+    }
+
     func refresh() async {
         do {
             // The first look takes a full page (and is kept, for the next launch's first frame); after that, only the top.

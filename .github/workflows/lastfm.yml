@@ -279,6 +279,8 @@ jobs:
           X=0.4 Y=0.6 STEPS="side:6 shot:1 fling:2 shot:1 sideback:2 shot:2 tap=0.88,0.55:2 shot:2" film home-peek 1 22 -hub home
           # A drag up and down on the menu peeking in beside start: nothing scrolls (only the section at rest scrolls).
           X=0.9 STEPS="shot:4 fling:2 shot:2 flingback:2 shot:2" film home-peek-drag 1 16 -hub home
+          # Home's WP7 mini app bar: "•••" raises it, refresh (slow replies: the dots at the top after half a second), lowered.
+          STEPS="shot:4 tap=0.95,0.985:2 shot:1 tap=0.5,0.93:1 shot:1 shot:2" film home-minibar 1 16 -hub home -mockSyncSlow YES
           Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-wrap 1 22 -hub profile
           Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 shot:2" film pivot-now 1 26 -hub nowPlaying
           Y=0.6 STEPS="side:6 shot:2 edgeslow:2 shot:1 shot:3" film edge-back-pivot 1 18 -hub discover

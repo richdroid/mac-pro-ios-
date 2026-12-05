@@ -44,6 +44,10 @@ struct HomeView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         // Start's edit state: W8's app bar at the foot (sizes, unpin, done).
         .overlay(alignment: .bottom) { StartEditBar() }
+        // Folded and upright, WP7's mini app bar along the foot with refresh (open flat, Windows 8's bar comes later).
+        .overlay(alignment: .bottom) { if !(pane || short) && !StartLayout.shared.editing { HomeMiniBar() } }
+        // WP7's progress dots across the top, only while a refresh has taken over half a second.
+        .overlay(alignment: .top) { if Store.shared.asking { WPDots().padding(.top, 4).transition(.opacity) } }
         .animation(W8.decelerate(StartGrid.reposition), value: StartLayout.shared.editing)
         .onAppear { TileClock.shared.start(); HomeSwipe.moving = false; TouchTravel.swiped = false }
         // Back on home finds it as it was: everything flat again (reset once the hub has covered it).
@@ -1031,5 +1035,21 @@ enum Quickplay {
             if out.count == 12 { break }
         }
         return out
+    }
+}
+
+
+// Home's WP7 mini app bar: the strip with "•••"; raised, refresh (and its name under it).
+private struct HomeMiniBar: View {
+    @State private var open = false
+    var body: some View {
+        AppBar(open: $open, mini: true) {
+            Button {
+                withAnimation(Z.easeOut(0.25)) { open = false }
+                Task { await Store.shared.refreshAll() }
+            } label: { AppBarIcon(icon: "arrow.clockwise", label: "refresh") }
+            .buttonStyle(Tilt())
+        }
+        .transition(.offset(y: 40).combined(with: .opacity))
     }
 }
