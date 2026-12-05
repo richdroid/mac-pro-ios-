@@ -359,7 +359,9 @@ jobs:
           Y=0.55 STEPS="shot:2 shot:2 side:2 shot:6 shot:8 shot:6" film home-open-tiles 3 30 -hub home
           # The collage's size open flat: Windows 8's drop-down tapped open (over its field, inside the screen), the last size
           # tapped, closed.
-          STEPS="shot:4 tap=0.13,0.89:2 shot:2 tap=0.13,0.95:2 shot:3" film collage-pick-open 3 16 -tab 1 -kind 0 -pose collage
+          STEPS="shot:4 tap=0.13,0.89:2 shot:2 tap=0.13,0.80:2 shot:3" film collage-pick-open 3 16 -tab 1 -kind 0 -pose collage
+          # Start's edit state open flat: the now-playing tile held, W8.1's check corner on it and its bar at the foot.
+          STEPS="shot:4 hold=0.8,0.35:1 shot:3 shot:2" film start-edit-open 3 14 -hub home
           # The same pans with the background's pattern off (-w8BgOff): what the pattern costs a pan, against home-open-pan.
           Y=0.55 STEPS="shot:3 side:2 side:2 shot:1 sideback:2 sideback:2 shot:2" film home-open-pan-nobg 3 26 -hub home -w8BgOff YES
           # Now playing open flat, held: the artist's picture drifting, slow.

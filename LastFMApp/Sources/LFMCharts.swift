@@ -184,7 +184,7 @@ struct ChartSummary: Sendable {
     @ObservationIgnored private var renderTask: Task<Void, Never>?
     @ObservationIgnored private var renderKey = ""
     func render() {
-        let n = min(size, max(3, Int(Double(entries.count).squareRoot())))
+        let n = min(size, max(3, Int(Double(collageCells(entries, 49).count).squareRoot())))
         let list = collageCells(entries, n * n)
         let key = "\(n)|" + list.map(\.id).joined(separator: ",")
         guard key != renderKey else { return }
@@ -428,7 +428,9 @@ struct ChartsTab: View {
     @ViewBuilder private func collage(_ entries: [Entry], current: Bool) -> some View {
         if !entries.isEmpty {
             // Only the sizes this stretch can fill (run 120 gate: a 7 × 7 of a week with 40 artists had a five-cell last row).
-            let sizes = ChartsModel.sizes.filter { $0 * $0 <= max(9, entries.count) }
+            // Counted as the collage counts them (one cover each, no repeats): run 123's week had more entries than covers.
+            let fill = collageCells(entries, 49).count
+            let sizes = ChartsModel.sizes.filter { $0 * $0 <= max(9, fill) }
             let n = sizes.contains(m.size) ? m.size : (sizes.last ?? 3)
             let cells = collageCells(entries, n * n)
             VStack(alignment: .leading, spacing: S.head) {

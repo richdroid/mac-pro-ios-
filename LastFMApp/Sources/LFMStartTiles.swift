@@ -742,11 +742,11 @@ private struct EditBadges: View {
         ZStack(alignment: .topLeading) {
             Color.clear.allowsHitTesting(false)
             badge("pin.slash", "Unpin") { withAnimation(W8.decelerate(StartGrid.reposition)) { layout.unpin() } }
-                .position(x: size.width - 4, y: 4)
+                .position(x: size.width - d / 2 + 6, y: d / 2 - 6)
             badge(layout.nextSize().units.w > (layout.selectedSize?.units.w ?? 2) || layout.nextSize() == .large ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left", "Resize") {
                 layout.resize(layout.nextSize())
             }
-            .position(x: size.width - 4, y: size.height - 4)
+            .position(x: size.width - d / 2 + 6, y: size.height - d / 2 + 6)
         }
         .frame(width: size.width, height: size.height)
         .transition(.scale(scale: 0.6).combined(with: .opacity))

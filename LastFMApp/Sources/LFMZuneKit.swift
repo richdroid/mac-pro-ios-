@@ -827,6 +827,8 @@ struct AppBar<Buttons: View>: View {
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .frame(height: open ? Self.band + 22 : (mini ? Self.miniBand : Self.band))
+        // Raised and lowered on WP7's ease, never cut (run 123: the mini bar's raise was one frame).
+        .animation(Z.easeOut(0.25), value: open)
         .background(Color(white: 0.122).ignoresSafeArea(edges: [.bottom, .horizontal]))
         .padding(.bottom, -12)
         .environment(\.appBarOpen, open)
@@ -1241,6 +1243,12 @@ struct W8DropDown<T: Hashable>: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { field = $0 }
             .overlay(alignment: .topLeading) {
                 if open {
+                    // Off the list, a tap only closes it (run 123: it went through to the collage's cover under it).
+                    Color.black.opacity(0.001)
+                        .frame(width: 6000, height: 6000)
+                        .offset(x: -3000, y: -3000)
+                        .contentShape(Rectangle())
+                        .onTapGesture { toggle() }
                     VStack(spacing: 0) {
                         ForEach(items, id: \.self) { t in
                             Button { pick(t) } label: {
