@@ -45,8 +45,7 @@ struct HomeView: View {
         // Start's edit state: W8's app bar at the foot (sizes, unpin, done).
         // Start's edit bar open flat and sideways only (W8.1's); folded and upright the chosen tile carries WP8's badges.
         .overlay(alignment: .bottom) { if pane || short { StartEditBar() } }
-        // Folded and upright, WP7's mini app bar along the foot with refresh (open flat, Windows 8's bar comes later).
-        .overlay(alignment: .bottom) { if !(pane || short) && !StartLayout.shared.editing { HomeMiniBar() } }
+        // 12-06, Richard: "get rid of the bottom thing … the stupid gray bar thing": no mini app bar on Home (HomeMiniBar kept, unused).
         // WP7's progress dots across the top, only while a refresh has taken over half a second.
         .overlay(alignment: .top) { if Store.shared.asking { WPDots().padding(.top, 4).transition(.opacity) } }
         .animation(W8.decelerate(StartGrid.reposition), value: StartLayout.shared.editing)
