@@ -131,6 +131,8 @@ final class MacMusicStore: ObservableObject {
     // The cover before, kept at full strength under the new one while it fades in (gate on 195ffde: the old layer went at
     // once and the card flashed to black between songs).
     @Published private(set) var underCover: Image?
+    // The Now Playing card is on screen (the notification link's landing checks it).
+    var cardSeen = false
     private var coverPath: String?
     private var covers: [String: (Image, Double)] = [:]
     // Which control the answer is about: it's said by that control, where he is looking.
@@ -709,7 +711,8 @@ struct MacMusicSection: View {
         // The cover's colours as the row's own background, clipped to the list's card corner: as the list's row background
         // it kept the first one drawn (open flat, CI 4021970: the blue wash stayed under a cover that had arrived).
         .background { MusicBackdrop(cover: store.cover, key: store.shownCover, light: store.coverLight, under: store.underCover) }
-        .onAppear { MusicLog.note("card drawn") }
+        .onAppear { store.cardSeen = true; MusicLog.note("card drawn") }
+        .onDisappear { store.cardSeen = false }
         .clipShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
         .listRowInsets(EdgeInsets())
         .listRowBackground(Color.clear)

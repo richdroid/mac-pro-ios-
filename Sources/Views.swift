@@ -867,7 +867,9 @@ struct Screen<Content: View>: View {
                 let ask = model.musicAsked
                 // Looked for every 50 ms (it was 250 ms, then 300 ms more: the Dashboard's top showed for ~1.8 s before the
                 // jump to the card, gate on macpro-airplay-1205).
-                for _ in 0..<2400 where !MacMusicStore.shared.available || (shown ?? model.status) == nil {
+                // And for the session's first read: landing before it found the idle rows, or no row yet, and the page
+                // stayed at its top (CI 811d410, open flat, with the link handed over at launch).
+                for _ in 0..<2400 where !MacMusicStore.shared.available || MacMusicStore.shared.s == nil || (shown ?? model.status) == nil {
                     try? await Task.sleep(nanoseconds: 50_000_000)
                     if Task.isCancelled || model.musicShown >= ask { return }
                     if model.tab != 6 { model.musicShown = ask; return }
@@ -885,6 +887,12 @@ struct Screen<Content: View>: View {
                 withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
+                // The card not on screen yet (a cold start still building the page): again, for up to 1.5 s more.
+                for _ in 0..<10 where !MacMusicStore.shared.cardSeen {
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    if Task.isCancelled || model.tab != 6 { return }
+                    withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
+                }
             }
             // The This Mac card's readings (MacConsole.swift, ConsoleSummary), from the Control tab's list itself: hung off a
             // card down the page, a List never drew it until scrolled to, so the card came in late and the shots scrolled
