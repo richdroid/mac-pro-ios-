@@ -34,7 +34,9 @@ struct MacProApp: App {
                     // The build's shots of a link from the Console landing (-openLink macproapp://…), without the system's
                     // "Open in Mac Pro?" question that simctl openurl leaves over every later shot.
                     if let l = UserDefaults.standard.string(forKey: "openLink"), let u = URL(string: l) {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { _ = MacDeepLink.open(u, model) }
+                        // 3 s later by default; -openLinkDelay 0 hands it over at launch, as a tapped notification's link arrives.
+                        let wait = UserDefaults.standard.object(forKey: "openLinkDelay") == nil ? 3 : UserDefaults.standard.double(forKey: "openLinkDelay")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { _ = MacDeepLink.open(u, model) }
                     }
                     TransitionTour.run(model)
                     #if DEBUG && canImport(UIKit)
@@ -863,15 +865,20 @@ struct Screen<Content: View>: View {
                 // Used up only by his own scroll, by leaving the Dashboard, or by landing; a task cancelled as the page
                 // rebuilds leaves it for the next run (gate on bd3da2f: folded, the other-device film never landed).
                 let ask = model.musicAsked
-                for _ in 0..<480 where !MacMusicStore.shared.available || (shown ?? model.status) == nil {
-                    try? await Task.sleep(nanoseconds: 250_000_000)
+                // Looked for every 50 ms (it was 250 ms, then 300 ms more: the Dashboard's top showed for ~1.8 s before the
+                // jump to the card, gate on macpro-airplay-1205).
+                // And for the session's first read: landing before it found the idle rows, or no row yet, and the page
+                // stayed at its top (CI 811d410, open flat, with the link handed over at launch).
+                for _ in 0..<2400 where !MacMusicStore.shared.available || MacMusicStore.shared.s == nil || (shown ?? model.status) == nil {
+                    try? await Task.sleep(nanoseconds: 50_000_000)
                     if Task.isCancelled || model.musicShown >= ask { return }
                     if model.tab != 6 { model.musicShown = ask; return }
                 }
                 guard !Task.isCancelled, model.musicShown < ask, MacMusicStore.shared.available else { return }
-                try? await Task.sleep(nanoseconds: 300_000_000)
+                try? await Task.sleep(nanoseconds: 50_000_000)
                 guard !Task.isCancelled, model.musicShown < ask else { return }
                 model.musicShown = ask
+                MusicLog.note("landing")
                 // Twice: the first jump lands on the list's estimated row heights (folded, the card stopped half way
                 // down, gate on bd3da2f); the second, once those rows are laid out, puts the card's top at the page top.
                 var still = Transaction(); still.disablesAnimations = true
@@ -880,6 +887,12 @@ struct Screen<Content: View>: View {
                 withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
+                // The card not on screen yet (a cold start still building the page): again, for up to 1.5 s more.
+                for _ in 0..<10 where !MacMusicStore.shared.cardSeen {
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    if Task.isCancelled || model.tab != 6 { return }
+                    withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
+                }
             }
             // The This Mac card's readings (MacConsole.swift, ConsoleSummary), from the Control tab's list itself: hung off a
             // card down the page, a List never drew it until scrolled to, so the card came in late and the shots scrolled

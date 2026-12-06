@@ -461,7 +461,7 @@ function tvRoute(q, s) {
   }
   // Sending to the TV takes a moment there, so the waiting can be seen.
   if (q.method === 'POST' && /play-stream|stremio-open|mint-open/.test(q.url)) { s.setHeader('content-type', 'application/json'); return setTimeout(() => s.end('{"ok":true}'), 3000); }
-  if (q.url === '/poster.png' || q.url === '/art.png') { s.setHeader('content-type', 'image/png'); return s.end(pictures[q.url.slice(1, -4)]); }
+  if (q.url === '/poster.png' || q.url === '/art.png' || q.url === '/square.png') { s.setHeader('content-type', 'image/png'); return s.end(pictures[q.url.slice(1, -4)]); }
   // An episode's own still, wide as a real one is (the episodes' rows, the Remote's and Playing's picture of one).
   if (q.url === '/still.png') { s.setHeader('content-type', 'image/png'); return s.end(pictures.wide); }
   s.setHeader('content-type', 'application/json');

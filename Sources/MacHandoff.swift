@@ -58,6 +58,10 @@ enum MacDeepLink {
             model.tab = 6
         case "music":
             model.tab = 6; model.musicAsked += 1
+            // The session read at once, not once the Dashboard has drawn after the Mac's status (gate on 195ffde: the card
+            // came ~2 s after the page).
+            MusicLog.note("link")
+            Task { await MacMusicStore.shared.read(model) }
         default:
             return false
         }
