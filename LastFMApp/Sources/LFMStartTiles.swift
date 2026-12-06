@@ -132,6 +132,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     func begin(_ id: String) {
         pending = nil
         begunAt = Date()
+        HitchLog.shared.note("edit begin \(id)")
         withAnimation(W8.decelerate(W8.press)) { editing = true; selected = id }
     }
     func end() { withAnimation(W8.decelerate(W8.press)) { editing = false; selected = nil; drag = .zero }; swallowNextTap = false }
@@ -241,6 +242,15 @@ struct StartGrid: View {
                     cell(t, s, place, i)
                 }
             }
+            // W8.1's check on the chosen tile, its own layer over the grid at that tile's corner: hung on the tile's cell or its
+            // face it never drew open flat (runs 124-126; the tile was chosen, the others dimmed).
+            if w8, layout.editing, let id = layout.selected, let s = place.spots[id] {
+                CheckCorner()
+                    .position(x: s.x + s.w - 17, y: s.y + 17)
+                    .offset(layout.drag)
+                    .zIndex(2)
+                    .allowsHitTesting(false)
+            }
         }
         .frame(width: place.size.width, height: place.size.height, alignment: .topLeading)
         .environment(\.w8Mode, w8)
@@ -256,8 +266,6 @@ struct StartGrid: View {
                 // let go instead of moved): a tap chooses it, and any tile is dragged straight away, as W8.1's customise
                 // did; dragging one chooses it.
                 StartTileFace(tile: t).equatable().frame(width: s.w, height: s.h)
-                    // W8.1's check, on the face itself (hung on the cell after the swap it never drew, runs 124-125).
-                    .overlay(alignment: .topTrailing) { if chosen && w8 { CheckCorner() } }
                     .contentShape(Rectangle())
                     .onTapGesture { layout.choose(t.id) }
                     .highPriorityGesture(dragGesture(t, s, place))
@@ -287,7 +295,6 @@ struct StartGrid: View {
         .modifier(EnterPage(index: w8 ? 1 + Int(s.x / max(1, medium + gap)) : -1, u: 1))
         .offset(chosen ? layout.drag : .zero)
         .zIndex(chosen ? 1 : 0)
-        .id("tile-" + t.id)
         .position(x: s.x + s.w / 2, y: s.y + s.h / 2)
         .animation(W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)), value: s.x)
         .animation(W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)), value: s.y)

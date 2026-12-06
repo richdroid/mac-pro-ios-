@@ -986,10 +986,6 @@ struct WPScroll<Content: View>: View {
                     .overlay(alignment: .top) { Color.clear.frame(height: 1).id(WPScrollTop.id) }
             }
             .onScrollGeometryChange(for: ScrollEnds.Pull.self) { ScrollEnds.Pull($0) } action: { _, p in ends.pull = p }
-            .onChange(of: StartLayout.shared.resized) { _, _ in
-                guard section?.index == 0, let id = StartLayout.shared.selected else { return }
-                withAnimation(W8.decelerate(StartGrid.reposition)) { proxy.scrollTo("tile-" + id, anchor: .center) }
-            }
             .onChange(of: PanoPage.shared.landing) { _, l in
                 guard let s = section, let l, l.page != s.index else { return }
                 // The one peeking in beside where it lands moves with the landing; any other is out of sight.
