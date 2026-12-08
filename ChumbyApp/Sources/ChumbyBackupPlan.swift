@@ -32,7 +32,7 @@ enum BackupPlan {
         return (TimeInterval(e.first), TimeInterval(e.again))
     }
 
-    struct Ring: Equatable {
+    struct Ring: Equatable, Codable {
         var at: Date; var name: String
         // to the Chumby's loud beep: on this ring, and on a ring after a snooze
         var lead: TimeInterval = 0, leadAgain: TimeInterval = 0
@@ -68,6 +68,39 @@ enum BackupPlan {
     }
 
     struct Result: Equatable { var entries: [Entry]; var cancel: [Entry]; var add: [Entry] }
+
+    // 12-08: on 12-08 the one backup (ring + beep + delay) was never armed and he slept through the 1:00 ring. A second
+    // alarm now rings 90 s after the ring begins, so a single failed registration is not the only net. It is a lane of its
+    // own, kept and moved by the same rules as the first: the same functions with delay 0 and a lead of 90 s (so it counts
+    // from the ring, and from a snooze's end), and cancelled or moved with it by every Stop and Snooze.
+    static let earlyLead: TimeInterval = 90
+    static func earlyRings(_ rings: [Ring]) -> [Ring] {
+        rings.map { var r = $0; r.lead = earlyLead; r.leadAgain = earlyLead; return r }
+    }
+
+    // What the phone tells the Mac after every AlarmKit pass: its authorization, each backup it holds (the ring it is for,
+    // when it sounds, whether AlarmManager still lists it) and every refusal, in words the Mac's log can print as they are:
+    // "backup armed for 1:05 PM", "backup FAILED: <error>", "not authorized". `live`: ids AlarmManager lists (nil: unknown).
+    static func report(primary: [Entry], early: [Entry], live: [UUID]?, auth: String, failures: [String], enabled: Bool = true,
+                       note: String? = nil, now: Date, clock: (Date) -> String = { $0.formatted(date: .omitted, time: .shortened) }) -> [String: Any] {
+        func row(_ e: Entry, _ isEarly: Bool) -> [String: Any] {
+            ["ring": Int(e.ringAt.timeIntervalSince1970), "fire": Int(e.fireAt.timeIntervalSince1970), "early": isEarly, "live": live?.contains(e.id) ?? true]
+        }
+        let ahead = (primary.map { ($0, false) } + early.map { ($0, true) }).filter { $0.0.fireAt > now }
+        var armed = ahead.map { row($0.0, $0.1) }
+        armed.sort { ($0["fire"] as? Int ?? 0) < ($1["fire"] as? Int ?? 0) }
+        let nextLive: Date? = ahead.filter { live?.contains($0.0.id) ?? true }.map { $0.0.fireAt }.min()
+        var summary: String
+        if !enabled { summary = "backup off in settings" }
+        else if auth != "authorized" { summary = "backup not authorized (\(auth))" }
+        else if !failures.isEmpty { summary = "backup FAILED: " + failures.joined(separator: "; ") }
+        else if let next = nextLive { summary = "backup armed for " + clock(next) }
+        else if ahead.isEmpty { summary = "no backup to arm" + (note.map { ": " + $0 } ?? "") }
+        else { summary = "backup FAILED: scheduled but not listed by AlarmManager" }
+        if enabled, auth == "authorized", !failures.isEmpty, let next = nextLive { summary += ", still armed for " + clock(next) }
+        return ["kind": "backup-report", "auth": auth, "enabled": enabled, "armed": armed, "failed": failures, "summary": summary,
+                "alarms": live?.count ?? -1, "at": Int(now.timeIntervalSince1970)]
+    }
 
     // 11-26, gap: with the app force-quit, iOS hands the app neither the Mac's quiet push nor its shown notice, so a Stop on
     // the Chumby never reached the backup and it rang anyway. The notification extension does run then (the Stop notice
