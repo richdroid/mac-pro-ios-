@@ -965,5 +965,39 @@ do {
     expect(old?.musicPlaying == true && old?.music?.pandoraStation == nil, "an older Chumby's bare playing still reads as playing")
 }
 
+// 12-08: the second backup (ring + 90 s) and the report to the Mac.
+do {
+    var n = 0
+    func mk() -> UUID { n += 1; return UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", n))! }
+    let now = at(2026, 12, 9, 12, 0)
+    let ring = BackupPlan.Ring(at: at(2026, 12, 9, 13), name: "1 PM", lead: 240, leadAgain: 60)
+    let main = BackupPlan.reconcile(kept: [], wanted: [ring], delay: 1, now: now, makeID: mk)
+    let early = BackupPlan.reconcile(kept: [], wanted: BackupPlan.earlyRings([ring]), delay: 0, now: now, makeID: mk)
+    expect(main.add.map(\.fireAt) == [at(2026, 12, 9, 13, 5)], "the first backup is ring + beep lead + delay (1:05)")
+    expect(early.add.map(\.fireAt) == [at(2026, 12, 9, 13, 0).addingTimeInterval(90)], "the second is ring + 90 s")
+    expect(BackupPlan.reconcile(kept: early.entries, wanted: BackupPlan.earlyRings([ring]), delay: 0, now: now, makeID: mk).add.isEmpty, "syncing again adds no third")
+    let during = at(2026, 12, 9, 13, 0).addingTimeInterval(30)
+    expect(BackupPlan.handled(main.entries, now: during, name: "1 PM").cancel.count == 1 && BackupPlan.handled(early.entries, now: during, name: "1 PM").cancel.count == 1, "a Stop cancels both")
+    expect(BackupPlan.stoppedRing(early.entries, now: during, at: ring.at).cancel.count == 1, "a Stop on the Chumby cancels the second too")
+    let until = at(2026, 12, 9, 13, 9)
+    let sm = BackupPlan.snoozed(main.entries, now: during, name: "1 PM", until: until, delay: 1, makeID: mk)
+    let se = BackupPlan.snoozed(early.entries, now: during, name: "1 PM", until: until, delay: 0, makeID: mk)
+    expect(sm.add.map(\.fireAt) == [until.addingTimeInterval(120)] && se.add.map(\.fireAt) == [until.addingTimeInterval(90)] && se.cancel.count == 1, "a Snooze moves both, the second to the snooze's end + 90 s")
+    expect(BackupPlan.stableID(ringAt: ring.at, gen: 0) != BackupPlan.stableID(ringAt: ring.at, gen: 1) && BackupPlan.stopCandidates(at: ring.at).contains(BackupPlan.stableID(ringAt: ring.at, gen: 1)), "the extension can cancel either id")
+    // the report
+    let ok = BackupPlan.report(primary: main.entries, early: early.entries, live: main.entries.map(\.id) + early.entries.map(\.id), auth: "authorized", failures: [], now: now, clock: { $0 == at(2026, 12, 9, 13, 0).addingTimeInterval(90) ? "1:01 PM" : "1:05 PM" })
+    expect((ok["summary"] as? String) == "backup armed for 1:01 PM" && (ok["armed"] as? [[String: Any]])?.count == 2, "armed: says when, lists both")
+    let bad = BackupPlan.report(primary: [], early: [], live: [], auth: "authorized", failures: ["1:05 PM: denied"], now: now)
+    expect((bad["summary"] as? String)?.hasPrefix("backup FAILED: 1:05 PM: denied") == true, "a refusal is reported as FAILED with iOS's words")
+    let na = BackupPlan.report(primary: [], early: [], live: [], auth: "denied", failures: [], now: now)
+    expect((na["summary"] as? String)?.contains("not authorized") == true, "no permission is reported")
+    let ghost = BackupPlan.report(primary: main.entries, early: [], live: [], auth: "authorized", failures: [], now: now)
+    expect((ghost["summary"] as? String)?.hasPrefix("backup FAILED") == true, "scheduled but not listed by AlarmManager is a failure")
+    let none = BackupPlan.report(primary: [], early: [], live: [], auth: "authorized", failures: [], note: "no rings read yet", now: now)
+    expect((none["summary"] as? String)?.contains("no rings read yet") == true, "a silent return says why")
+    // kept across launches
+    let enc = try? JSONEncoder().encode([ring]); expect((enc.flatMap { try? JSONDecoder().decode([BackupPlan.Ring].self, from: $0) }) == [ring], "rings survive being kept")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

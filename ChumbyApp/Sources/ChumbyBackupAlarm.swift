@@ -19,12 +19,13 @@ struct ChumbyBackupMeta: AlarmMetadata {}
 
 // The only place AlarmKit is touched. (The Mac-side typecheck has no AlarmKit, so there it is empty and does nothing.)
 private enum Kit {
-    enum Auth { case notDetermined, denied, authorized }
+    enum Auth: String { case notDetermined = "not determined", denied, authorized }
     #if canImport(AlarmKit) && !targetEnvironment(macCatalyst)
     private static func auth(_ s: AlarmManager.AuthorizationState) -> Auth {
         switch s { case .authorized: return .authorized; case .denied: return .denied; default: return .notDetermined }
     }
     static var state: Auth { auth(AlarmManager.shared.authorizationState) }
+    static var listed: [UUID]? { (try? AlarmManager.shared.alarms).map { $0.map(\.id) } }
     static func request() async -> Auth { auth((try? await AlarmManager.shared.requestAuthorization()) ?? .denied) }
     static func cancel(_ id: UUID) { try? AlarmManager.shared.cancel(id: id) }
     static var ids: [UUID] { ((try? AlarmManager.shared.alarms) ?? []).map(\.id) }
@@ -46,6 +47,7 @@ private enum Kit {
     static func request() async -> Auth { .denied }
     static func cancel(_ id: UUID) {}
     static var ids: [UUID] { [] }
+    static var listed: [UUID]? { nil }
     static func schedule(_ e: BackupPlan.Entry) async throws {}
     #endif
 }
@@ -80,7 +82,26 @@ final class ChumbyBackupAlarm: ObservableObject {
         get { UserDefaults.standard.data(forKey: Self.keptKey).flatMap { try? JSONDecoder().decode([BackupPlan.Entry].self, from: $0) } ?? [] }
         set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: Self.keptKey) }
     }
-    private var wanted: [BackupPlan.Ring]?
+    // The second backup (ring + 90 s), a lane of its own beside the first.
+    private static let earlyKey = "backupAlarmsEarly", wantedKey = "backupWanted"
+    private var early: [BackupPlan.Entry] {
+        get { UserDefaults.standard.data(forKey: Self.earlyKey).flatMap { try? JSONDecoder().decode([BackupPlan.Entry].self, from: $0) } ?? [] }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: Self.earlyKey) }
+    }
+    // The rings last read, kept across launches so a launch, a foreground, a background wake or the ring's own push can
+    // arm again with no read of the Chumby (12-08). Rings already past are dropped on reading them back.
+    private var wantedMemory: [BackupPlan.Ring]?
+    private var wanted: [BackupPlan.Ring]? {
+        get {
+            if let w = wantedMemory { return w }
+            guard let d = UserDefaults.standard.data(forKey: Self.wantedKey), let w = try? JSONDecoder().decode([BackupPlan.Ring].self, from: d) else { return nil }
+            return w.filter { $0.at > Date().addingTimeInterval(-3600) }
+        }
+        set { wantedMemory = newValue; UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: Self.wantedKey) }
+    }
+    // What iOS refused in this pass, and why nothing was done when nothing was.
+    private var failures: [String] = []
+    private var lastTold = ("", Date.distantPast)
     private var tail: Task<Void, Never>?
 
     // One thing at a time, in the order asked, so two quick calls never schedule the same ring twice.
@@ -98,7 +119,10 @@ final class ChumbyBackupAlarm: ObservableObject {
             await apply()
             guard !ends.isEmpty, enabled, Kit.state == .authorized else { return }
             let r = BackupPlan.fromEnds(entries, ends: ends, now: Date(), delay: delay, length: length)
-            if !r.cancel.isEmpty || !r.add.isEmpty { await commit(r, keepOldOnFail: true) }
+            if !r.cancel.isEmpty || !r.add.isEmpty { await commit(r, keepOldOnFail: true, ends: true) }
+            let e = BackupPlan.fromEnds(early, ends: ends, now: Date(), delay: 0, length: length)
+            if !e.cancel.isEmpty || !e.add.isEmpty { await commit(e, keepOldOnFail: true, lane: .early, ends: true) }
+            await report()
         }
     }
     // From the state just read: everything sync needs.
@@ -109,12 +133,16 @@ final class ChumbyBackupAlarm: ObservableObject {
     }
     // The setting changed: start or stop at once, from the rings last read.
     func settingsChanged() { queue { [self] in await apply() } }
+    // Every wake of the app (launch, foreground, background refresh, the Mac's push at the ring): arm again from the rings
+    // last read, and tell the Mac what is armed.
+    func rearm() { queue { [self] in await apply() } }
 
     // The ring in progress was stopped, or ended (name: the alarm's, when known).
     func handled(name: String? = nil) {
         queue { [self] in
-            let r = BackupPlan.handled(entries, now: Date(), name: name)
-            await commit(r)
+            await commit(BackupPlan.handled(entries, now: Date(), name: name), ends: true)
+            await commit(BackupPlan.handled(early, now: Date(), name: name), lane: .early, ends: true)
+            await report()
         }
     }
     // The ring in progress was snoozed until `until`. The new time is set before the old one goes, and should iOS refuse it
@@ -123,6 +151,8 @@ final class ChumbyBackupAlarm: ObservableObject {
         queue { [self] in
             let r = BackupPlan.snoozed(entries, now: Date(), name: name, until: until, delay: delay)
             await commit(r, keepOldOnFail: true)
+            await commit(BackupPlan.snoozed(early, now: Date(), name: name, until: until, delay: 0), keepOldOnFail: true, lane: .early)
+            await report()
         }
     }
 
@@ -131,7 +161,9 @@ final class ChumbyBackupAlarm: ObservableObject {
     func stopNow(name: String?) async -> String {
         queue { [self] in
             let r = BackupPlan.handled(entries, now: Date(), name: name)
-            await commit(r)
+            await commit(r, ends: true)
+            await commit(BackupPlan.handled(early, now: Date(), name: name), lane: .early, ends: true)
+            await report()
             said = r.cancel.first.map { "backup " + Self.clock($0.fireAt) + " cancelled" } ?? "no backup live"
         }
         await settle()
@@ -141,6 +173,8 @@ final class ChumbyBackupAlarm: ObservableObject {
         queue { [self] in
             let r = BackupPlan.snoozed(entries, now: Date(), name: name, until: until, delay: delay)
             await commit(r, keepOldOnFail: true)
+            await commit(BackupPlan.snoozed(early, now: Date(), name: name, until: until, delay: 0), keepOldOnFail: true, lane: .early)
+            await report()
             if let n = r.add.first { said = entries.contains(where: { $0.ringAt == n.ringAt && $0.fireAt == n.fireAt }) ? "backup moved to " + Self.clock(n.fireAt) : "backup move refused, kept" }
             else { said = BackupPlan.current(entries, now: Date(), name: name).map { "backup at " + Self.clock($0.fireAt) } ?? "no backup live" }
         }
@@ -169,14 +203,19 @@ final class ChumbyBackupAlarm: ObservableObject {
         // unless a Stop pressed here in the last 3 minutes, which the Chumby hadn't confirmed in time, was his.
         case .over?: if let n = takeStopSent() { handled(name: n.isEmpty ? nil : n) }
         // stopped on the Chumby itself: the Mac read the hook's "stop" row for this ring (Richard, 11-19: yes, cancel it)
-        case .stopped(_, let at)?: queue { [self] in await commit(BackupPlan.stoppedRing(entries, now: Date(), at: at)) }
+        case .stopped(_, let at)?:
+            queue { [self] in
+                await commit(BackupPlan.stoppedRing(entries, now: Date(), at: at), ends: true)
+                await commit(BackupPlan.stoppedRing(early, now: Date(), at: at), lane: .early, ends: true)
+                await report()
+            }
         case .snoozed(let name, let until)?: snoozed(name: name, until: until)
         case nil: break
         }
     }
 
     func refreshStatus() {
-        next = entries.map(\.fireAt).filter { $0 > Date() }.min()
+        next = (entries + early).map(\.fireAt).filter { $0 > Date() }.min()
         guard enabled else { status = .off; return }
         switch Kit.state {
         case .authorized: status = .on
@@ -186,34 +225,65 @@ final class ChumbyBackupAlarm: ObservableObject {
     }
 
     private func apply() async {
+        failures = []
         guard !ChumbyNotify.shared.staged else { return }
         guard enabled else {
             await commit(BackupPlan.Result(entries: [], cancel: entries, add: []))
+            await commit(BackupPlan.Result(entries: [], cancel: early, add: []), lane: .early)
             refreshStatus()
+            await report(note: "switched off in settings")
             return
         }
-        guard let wanted else { refreshStatus(); return }
+        guard let all = wanted else { refreshStatus(); await report(note: "no rings read yet (the Chumby hasn't been read since launch)"); return }
+        let done = Self.handledRings
+        let wanted = all.filter { !done.contains($0.at.timeIntervalSince1970) }
         var auth = Kit.state
         // Asked the first time there is something to back up; a "no" is left alone (the setting says so).
         // only with him in the app: a prompt asked from a background refresh could hang the queue
         if auth == .notDetermined, !wanted.isEmpty, Self.inFront { auth = await Kit.request() }
         refreshStatus()
-        guard auth == .authorized else { return }
+        guard auth == .authorized else { await report(note: "alarms not allowed: \(auth.rawValue)"); return }
         await commit(BackupPlan.reconcile(kept: entries, wanted: wanted, delay: delay, now: Date()))
+        await commit(BackupPlan.reconcile(kept: early, wanted: BackupPlan.earlyRings(wanted), delay: 0, now: Date()), lane: .early)
         // Anything of ours the list no longer knows (a reinstall, a lost save) goes too.
-        let known = Set(entries.map(\.id))
+        let known = Set(entries.map(\.id) + early.map(\.id))
         for id in Kit.ids where !known.contains(id) { Kit.cancel(id) }
+        await report(note: wanted.isEmpty ? "no rings coming up" : nil)
+    }
+
+    // Tell the Mac what AlarmKit holds and what it refused (push.js "backup-report"), at the end of every pass. A pass with
+    // nothing new is not repeated within 5 minutes.
+    private func report(note: String? = nil) async {
+        let rep = BackupPlan.report(primary: entries, early: early, live: Kit.listed, auth: enabled ? Kit.state.rawValue : "off",
+                                    failures: failures, enabled: enabled, note: note, now: Date())
+        let key = ((rep["summary"] as? String) ?? "") + "|" + String(describing: (rep["armed"] as? [[String: Any]])?.map { "\($0["fire"] ?? 0)\($0["live"] ?? "")" } ?? [])
+        guard key != lastTold.0 || Date().timeIntervalSince(lastTold.1) > 300 else { return }
+        if await ChumbyNotify.shared.tellMac(rep) { lastTold = (key, Date()) }
     }
 
     // New alarms first; an old one is cancelled only once whatever replaces it (same ring) is set, so a refusal from iOS
     // leaves the old one standing rather than no backup at all.
-    private func commit(_ r0: BackupPlan.Result, keepOldOnFail: Bool = false) async {
+    private static let handledKey = "backupHandledRings"
+    private static func markHandled(_ rings: [Date]) {
+        guard !rings.isEmpty else { return }
+        let now = Date().timeIntervalSince1970
+        var h = (UserDefaults.standard.array(forKey: handledKey) as? [Double] ?? []).filter { $0 > now - 86400 }
+        h.append(contentsOf: rings.map(\.timeIntervalSince1970))
+        UserDefaults.standard.set(h, forKey: handledKey)
+    }
+    private static var handledRings: Set<Double> { Set(UserDefaults.standard.array(forKey: handledKey) as? [Double] ?? []) }
+    private enum Lane { case main, early }
+    private func commit(_ r0: BackupPlan.Result, keepOldOnFail: Bool = false, lane: Lane = .main, ends: Bool = false) async {
         // stable ids (the ring's minute and a number), so the notification extension can cancel one with the app closed
-        let r = BackupPlan.rekeyed(r0, inUse: Set(entries.map(\.id)).union(Kit.ids))
+        let r = BackupPlan.rekeyed(r0, inUse: Set(entries.map(\.id) + early.map(\.id)).union(Kit.ids))
         var kept = r.entries
         var failed: [BackupPlan.Entry] = []
         for e in r.add {
-            do { try await Kit.schedule(e) } catch { kept.removeAll { $0.id == e.id }; failed.append(e) }
+            do { try await Kit.schedule(e) } catch {
+                // 12-08: this used to be swallowed, and a backup that never armed was found only after he overslept
+                kept.removeAll { $0.id == e.id }; failed.append(e)
+                failures.append((lane == .early ? "2nd " : "") + Self.clock(e.fireAt) + ": " + error.localizedDescription)
+            }
         }
         var cancel = r.cancel
         for f in failed {
@@ -221,9 +291,11 @@ final class ChumbyBackupAlarm: ObservableObject {
             cancel.removeAll { o in old.contains { $0.id == o.id } }
             kept.append(contentsOf: old)
         }
+        // a ring he stopped must not be armed again by a later wake from the rings kept
+        if ends && r.add.isEmpty { Self.markHandled(cancel.map(\.ringAt)) }
         for e in cancel { Kit.cancel(e.id) }
-        entries = kept
-        next = kept.map(\.fireAt).filter { $0 > Date() }.min()
+        if lane == .early { early = kept } else { entries = kept }
+        next = (entries + early).map(\.fireAt).filter { $0 > Date() }.min()
     }
     private static var inFront: Bool {
         #if canImport(UIKit)

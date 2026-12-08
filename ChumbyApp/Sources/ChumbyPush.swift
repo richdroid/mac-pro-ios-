@@ -352,17 +352,21 @@ final class ChumbyPushDelegate: NSObject, UIApplicationDelegate {
         if !ChumbyNotify.shared.staged { application.registerForRemoteNotifications() }
         // The ringing card's tokens, watched from every launch, the ones iOS makes behind the Lock Screen included.
         RingLink.start()
+        ChumbyBackupAlarm.shared.rearm()
         return true
     }
     // The Mac's quiet word that the ring changed (snoozed, ringing again, over): the card and the notification are put
     // right here, for when the card's own push hasn't a token yet.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        // the Mac's wake at a ring (and any other) arms the backup again from the rings kept
+        ChumbyBackupAlarm.shared.rearm()
         // a ring the phone planned that the Chumby's own list no longer has (push.js ringPlanCheck)
         if let drop = (userInfo["ringPlan"] as? [String: Any])?["drop"] as? [NSNumber], !drop.isEmpty {
             await RingPlanner.drop(drop.map(\.doubleValue))
+            await ChumbyBackupAlarm.shared.settle()
             return .newData
         }
-        guard userInfo["ring"] != nil else { return .noData }
+        guard userInfo["ring"] != nil else { await ChumbyBackupAlarm.shared.settle(); return .noData }
         // a snooze moves the phone's backup alarm; an end cancels it only after a Stop pressed here (ChumbyBackupAlarm.push),
         // done before iOS suspends the app again
         ChumbyBackupAlarm.shared.push(userInfo)

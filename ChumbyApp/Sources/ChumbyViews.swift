@@ -25,7 +25,7 @@ struct ChumbyApp: App {
                 .font(.custom("Trebuchet MS", size: 16))
                 .toggleStyle(SwitchToggleStyle(tint: ChumbyPalette.on))
                 .onChange(of: phase) { _, p in
-                    if p == .active { model.start(); RingPresenter.sync(model); if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }; CalendarWake.shared.syncIfDue(); ChumbyNotify.shared.share(); if model.tab == 2 { ChumbyNotify.shared.clearDelivered() }; Task { await model.loadSongs(force: true); await model.loadMacPlaying() } } else { model.stop() }
+                    if p == .active { ChumbyBackupAlarm.shared.rearm(); model.start(); RingPresenter.sync(model); if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }; CalendarWake.shared.syncIfDue(); ChumbyNotify.shared.share(); if model.tab == 2 { ChumbyNotify.shared.clearDelivered() }; Task { await model.loadSongs(force: true); await model.loadMacPlaying() } } else { model.stop() }
                     #if os(iOS)
                     if p == .background { CalendarWake.shared.scheduleRefresh() }
                     if p != .active { model.widgetsOnLeaving() }
@@ -69,6 +69,9 @@ struct ChumbyApp: App {
             await ChumbyNotify.shared.afterBackgroundSync()
             // the next refresh is asked for first: the read below can take a while, and iOS may end this task in it
             await CalendarWake.shared.scheduleRefresh()
+            // armed again from the rings kept, whether or not the Chumby answers below
+            ChumbyBackupAlarm.shared.rearm()
+            await ChumbyBackupAlarm.shared.settle()
             // the phone's backup alarms from the Chumby's own list, so they hold while the app stays closed
             if let s = try? await chumbyTry({ try JSONDecoder().decode(ChumbyState.self, from: try await $0.raw("state").data) }) {
                 await ChumbyBackupAlarm.shared.sync(state: s)
