@@ -1495,7 +1495,11 @@ const macSongs = [
   ['00000000000000C1', 'Blue Champagne', 'The Standards Trio', 'Blue Standards', 299],
 ].map(([id, name, artist, album, secs]) => ({ id, name, artist, album, secs }));
 const macNow = {};
+// Pinned articles (mac-dash chumby-pins.js): /mac<name>/api/chumby/pins. A Mac named "macpins" has five, "macnopins" none.
+const macPins = () => { const now = Date.now(), m = 60000; return [['NYT', 'Why the Fed held rates, and what it says about spring', 22 * m], ['The Hill', 'House passes stopgap bill hours before the deadline', 3.5 * 60 * m], ['Wikipedia', 'Cephalopod', 26 * 60 * m], ['Politico', 'Inside the quiet fight over the farm bill and a very long headline that has to wrap', 3 * 24 * 60 * m], ['The Nation', 'The case for slow mail', 9 * 24 * 60 * m]].map(([source, title, ago], i) => ({ id: 'a1b2c3d4e' + i, t: now - ago, source, title, url: 'https://example.com/' + i })); };
 function macMusic(q, s) {
+  const pins = q.url.match(/^\/(mac[\w-]*)\/api\/chumby\/pins/);
+  if (pins) { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ ok: true, pins: pins[1] === 'macnopins' ? [] : macPins() })), true; }
   const m = q.url.match(/^\/(mac[\w-]*)\/api\/music\/(\w+)/);
   if (!m) return false;
   const [, mac, op] = m, qs = new URL(q.url, 'http://x').searchParams;
