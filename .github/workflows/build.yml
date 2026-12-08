@@ -284,7 +284,8 @@ jobs:
                      "homeplaying 0 playing" "homenight 0 night" "caldayedit 2 - -pose caldayedit" "justonce 0 - -pose justonce" \
                      "caldayown 2 - -pose caldayown" "reskip 2 skipped -pose reskip" "orphan 0 orphan" "orphan-alarms 2 orphan" \
                      "moved 0 moved" "moved-alarms 2 moved" "calonce 2 - -pose calonce" \
-                     "napset 2 nap -pose napset" "napeditor 2 nap -pose napeditor" "napset-home 0 nap" "missed 2 missed" "homecard 0 playing -pose homecard"; do
+                     "napset 2 nap -pose napset" "napeditor 2 nap -pose napeditor" "napset-home 0 nap" "missed 2 missed" "homecard 0 playing -pose homecard" \
+                     "pinned 4 - -mac http://127.0.0.1:9000/macpins" "pinned-empty 4 - -mac http://127.0.0.1:9000/macnopins"; do
               set -- "$1" "$2" $V
               ADDR=http://127.0.0.1:9000; [ "$5" != "-" ] && ADDR=$ADDR/$5
               xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $ADDR -tab $4 "${@:6}"
@@ -292,6 +293,13 @@ jobs:
               xcrun simctl io "$DEVICE" screenshot --display=$1 dist/chumby-pose-$3$2.png
               xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
               set -- "$1" "$2"
+            done
+            # 12-08, launch: the first frames after a cold start, shot as fast as the simulator allows (0 to about 1.2 s), Home and
+            # Alarms: nothing black, and nothing that changes size from one frame to the next.
+            for T in 0 2; do
+              xcrun simctl launch "$DEVICE" local.macpro.Chumby -address http://127.0.0.1:9000 -tab $T
+              for N in 1 2 3 4; do xcrun simctl io "$DEVICE" screenshot --display=$1 dist/chumby-first-$T-$N$2.png 2>/dev/null; done
+              xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
             done
             # Offline: nothing answers at this address, so the app gives up on it after two tries.
             for T in 0 2; do

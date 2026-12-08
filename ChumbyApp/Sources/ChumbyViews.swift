@@ -13,6 +13,9 @@ struct ChumbyApp: App {
     #endif
     init() {
         ChumbyNotify.shared.install()
+        #if canImport(UIKit)
+        UIWindow.appearance().backgroundColor = GroundPaint.Painter.ground
+        #endif
         ChumbyBackupAlarm.migrateDelay()
         // Stop and Snooze pressed outside the app's page (Lock Screen card, notification, Siri) reach the backup alarm too.
         RingBackup.stopped = { name in await ChumbyBackupAlarm.shared.stopNow(name: name) }
@@ -610,8 +613,13 @@ struct RootView: View {
     var body: some View {
         PaneReader {
             ZStack {
-                // The sea's own base colour under everything, so the first frame matches the launch screen.
+                // The sea's own base colour under everything, so the first frame matches the launch screen; and the sea itself
+                // (held still) over it, so anywhere a tab's page hasn't yet reached shows sea, never the system's black.
                 ChumbyPalette.sea(scheme == .dark)[0].ignoresSafeArea()
+                SeaBackground(active: false).ignoresSafeArea()
+                #if canImport(UIKit)
+                GroundPaint().frame(width: 0, height: 0)
+                #endif
                 // The system's own tabs, placed by iOS: down the side strip folded and open in landscape, a bar along the
                 // foot open upright (HIG, iPhone Duo, "Vertical controls"; Richard, 2026-11-23: "in line with latest ios
                 // documentation on everything"). Tapping the tab in front again takes it back to its start (retap).
@@ -665,6 +673,29 @@ struct RootView: View {
 }
 
 #if canImport(UIKit)
+// Launch, 12-08 ("part of the screen black, and then it sizes itself"): the window and the system's tab and navigation
+// controllers are opaque and start black, and the pages paint their own sea over them a frame after the first layout. Painting
+// them in the sea's base colour (the launch screen's own) before the first frame leaves nothing black to show.
+struct GroundPaint: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Painter { Painter() }
+    func updateUIViewController(_ vc: Painter, context: Context) { vc.paint() }
+    final class Painter: UIViewController {
+        static let ground = UIColor { t in UIColor(ChumbyPalette.sea(t.userInterfaceStyle == .dark)[0]) }
+        override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); paint() }
+        override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); paint() }
+        func paint() {
+            view.window?.backgroundColor = Self.ground
+            var top: UIViewController = self
+            while let p = top.parent { top = p }
+            top.view.backgroundColor = Self.ground
+            Self.walk(top)
+        }
+        static func walk(_ vc: UIViewController) {
+            if vc is UITabBarController || vc is UINavigationController { vc.view.backgroundColor = ground }
+            for c in vc.children { walk(c) }
+        }
+    }
+}
 // The lists showing on the tab in front, found the way UIKit's own second tap finds them: the tab bar's selected page and
 // every vertical scroll view in it (both panes open flat). Horizontal strips (Woke up to) and text fields are left alone.
 @MainActor enum TabTop {
@@ -918,6 +949,28 @@ struct SnoozeRing: View {
 }
 
 // MARK: - My Chumby
+// The width Home's device settled on in this posture, kept for the next launch. Keyed by the screen's size, which tells the
+// Duo's folded, open upright and open flat apart; used only as the first frame's guess: the live reading still corrects it.
+enum HomeFit {
+    private static var key: String {
+        #if canImport(UIKit)
+        let b = UIScreen.main.bounds.size
+        return "homeFit-\(Int(b.width))x\(Int(b.height))"
+        #else
+        return "homeFit"
+        #endif
+    }
+    static func load() -> (width: CGFloat, room: CGFloat)? {
+        guard let a = UserDefaults.standard.array(forKey: key) as? [Double], a.count == 2, a[0] >= 250, a[0] <= 340, a[1] > 0 else { return nil }
+        return (CGFloat(a[0]), CGFloat(a[1]))
+    }
+    static func save(width: CGFloat, room: CGFloat) {
+        guard room > 0, width >= 250 else { return }
+        let a = [Double(width), Double(room)]
+        if (UserDefaults.standard.array(forKey: key) as? [Double]) != a { UserDefaults.standard.set(a, forKey: key) }
+    }
+}
+
 struct HomeTab: View {
     @EnvironmentObject var model: ChumbyModel
     @Environment(\.paneLayout) private var wide
@@ -999,8 +1052,10 @@ struct HomeTab: View {
     // One column, the fit ends on the controls, not on the caption under them (Richard, 11-21, on the build of 8fc3cdf:
     // "chumby logo now too small revert back to old size"). Ending on the caption took the wordmark, octopus and device
     // down to the 250 floor folded and nearly so open upright; the caption now waits just below the fold, a scroll away.
-    @State private var fitWidth: CGFloat?
-    @State private var fitRoom: CGFloat = 0
+    // Both start from what this posture settled on at the last launch (HomeFit), so the device is at its final size in the
+    // first frame instead of drawing at 330 and narrowing a frame later (Richard, 12-08: at launch it "sizes itself really quickly").
+    @State private var fitWidth: CGFloat? = HomeFit.load()?.width
+    @State private var fitRoom: CGFloat = HomeFit.load()?.room ?? 0
     @State private var controlsFoot: CGFloat = 0
     @State private var slotFoot: CGFloat = 0
     // The stage's width when each foot was read: a reading taken before the last change of width is worked from the width
@@ -1056,6 +1111,7 @@ struct HomeTab: View {
         // "Chumby Classic". It now always sits one section gap under the controls, and may meet the fold at rest.
         _ = top
         if captionPush != 0 { captionPush = 0 }
+        HomeFit.save(width: fitWidth ?? maxWidth, room: room)
     }
     var k: CGFloat { stageWidth / 380 }
     var ringSize: CGFloat { 92 * k * 1.15 }
@@ -2977,6 +3033,7 @@ struct TinkerTab: View {
     @State private var confirm: String?
     @State private var address = ""
     @State private var connection = false
+    @State private var reading: ReaderItem?
     var dark: Bool { scheme == .dark }
     func connect() {
         model.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3069,6 +3126,7 @@ struct TinkerTab: View {
             // CI's still of the Backup words (-pose backup): it comes first, in view without a scroll
             if ChumbyModel.pose == "backup" { BackupAlarmSettings() }
             ReachRow()
+            PinnedSection(reading: $reading)
             NightSettings()
             NotifySettings()
             if ChumbyModel.pose != "backup" { BackupAlarmSettings() }
@@ -3115,8 +3173,12 @@ struct TinkerTab: View {
         }
         .seaList()
         .onAppear { address = model.address; if model.unreachable { connection = true } }
+        .task { await PinStore.shared.load() }
+        #if canImport(SafariServices) && canImport(UIKit)
+        .fullScreenCover(item: $reading) { ReaderSheet(url: $0.url).ignoresSafeArea() }
+        #endif
         .onChange(of: model.unreachable) { _, gone in if gone { withAnimation(.snappy) { connection = true } } }
-        .refreshable { await model.loadSys(); await model.loadState() }
+        .refreshable { await model.loadSys(); await model.loadState(); await PinStore.shared.load() }
     }
 }
 
