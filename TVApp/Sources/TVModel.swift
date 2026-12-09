@@ -861,11 +861,14 @@ final class TVModel {
         if repeating { repeatPending = true }
         // Keys don't wait for each other, but they do wait for text still being typed, so Enter can't beat the words.
         let typing = keyChain
+        let pressedAt = CACurrentMediaTime()
         Task { [weak self] in
             await typing?.value
             defer { if repeating { self?.repeatPending = false } }
             let result = try? await URLSession.shared.data(for: r)
-            if (result?.1 as? HTTPURLResponse)?.statusCode != 200, !repeating { self?.say("The TV didn’t get that"); Haptic.fire(.warn) }
+            let ok = (result?.1 as? HTTPURLResponse)?.statusCode == 200
+            KeyClock.note(name, ms: (CACurrentMediaTime() - pressedAt) * 1000, ok: ok, repeating: repeating)
+            if !ok, !repeating { self?.say("The TV didn’t get that"); Haptic.fire(.warn) }
         }
         // Outside the chain, so a slow picture never holds up the next press. The live stream shows the press by
         // itself; without it, the first still taken after the press is asked for straight away.
@@ -994,4 +997,36 @@ enum Keyboard {
     static func putBack() {}
     static func settle() {}
     static func error() { Haptic.fire(.fail) }
+}
+
+// How long each press took from his finger to the Mac's answer (the box's ack is inside it), gathered on his phone and
+// sent to the Mac's tv-timing.log as one line per 20 presses, and when the app goes to the back: the Remote's speed on
+// his own network, which nothing measured before (12-09: "the remote barely works … it's all slow").
+@MainActor enum KeyClock {
+    private static var ms: [Double] = []
+    private static var failed = 0
+    private static var names: [String: Int] = [:]
+    private static var watching = false
+    static func note(_ name: String, ms t: Double, ok: Bool, repeating: Bool) {
+        if !watching {
+            watching = true
+            #if canImport(UIKit)
+            NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { flush() }
+            }
+            #endif
+        }
+        if ok { ms.append(t) } else { failed += 1 }
+        names[repeating ? name + "-held" : name, default: 0] += 1
+        if ms.count + failed >= 20 { flush() }
+    }
+    static func flush() {
+        guard ms.count + failed > 0, !["127.0.0.1", "localhost"].contains(where: { TVBridge.address.contains($0) }) else { ms = []; failed = 0; names = [:]; return }
+        let s = ms.sorted()
+        func q(_ f: Double) -> Int { s.isEmpty ? -1 : Int(s[min(s.count - 1, Int(Double(s.count - 1) * f))].rounded()) }
+        let line: [String: Any] = ["name": "keys", "n": s.count, "failed": failed, "p50": q(0.5), "p90": q(0.9), "max": q(1), "min": q(0),
+                                   "keys": names.sorted { $0.value > $1.value }.prefix(8).map { "\($0.key) \($0.value)" }.joined(separator: ", "), "via": URL(string: TVBridge.address)?.host ?? ""]
+        ms = []; failed = 0; names = [:]
+        Task { _ = try? await TVBridge.post("timing", ["events": [line]], timeout: 10) }
+    }
 }
