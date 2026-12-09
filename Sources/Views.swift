@@ -1153,8 +1153,6 @@ struct WebTile: View {
     var good: Bool? = nil
     var onMac = false
     var open: () -> Void = {}
-    // False for a tile with no page behind it (the GPU's): no chevron, and a touch does nothing.
-    var opens = true
     // Shorter second lines, for a detail that won't fit whole (the TV's show without its episode).
     var details: [String] = []
     // Shorter figures likewise: a figure is never shrunk, so every tile in a row is one size (designer gate, 2026-11-18).
@@ -1194,7 +1192,7 @@ struct WebTile: View {
                 Spacer(minLength: 0)
                 // The page on the Mac's screen now: the Console light's green dot beside its name (one glyph, one job; the
                 // window glyph is the Show key's and Screen's). The chevron stays: the tile still opens.
-                if opens { Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary) }
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
             }
             // The figure rolls to each new reading and the little chart slides along under it (SparkLine).
             // The number large and its unit smaller beside it, at one size always: shrunk to fit, the figure changed size
@@ -1260,7 +1258,7 @@ struct WebTile: View {
     }
     var body: some View {
         Button(action: open) { face }
-        .buttonStyle(PressStyle()).allowsHitTesting(opens)
+        .buttonStyle(PressStyle())
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("tile." + title)
         .accessibilityValue(onMac ? "On the Mac’s screen" : "")
@@ -1279,16 +1277,6 @@ struct LiveTiles: View {
             HStack(spacing: 12) {
                 WebTile(title: "CPU", value: "\(cpu.total)%", detail: String(format: "Load %.2f", load.first ?? 0), spark: h.cpu, top: 100, read: { "\(Int($0))%" }, open: { model.history = .cpu })
                 WebTile(title: "Memory", value: Format.bytes(mem.used), detail: "of \(Format.bytes(mem.total))", spark: h.mem, top: 100, read: { "\(Int($0))%" }, open: { model.history = .memory })
-            }
-            // The graphics cards beside the processor and memory (Richard, 2026-12-08): the busier card's figure, each card's
-            // share and its video memory under it, and the same two-minute line. "GPU 1 · GPU 2" when the Mac has two.
-            if let g = store.live?.hist.gpu ?? s.hist.gpu, let gpu = s.gpu, !gpu.gpus.isEmpty {
-                let now = g.last.map { Int($0.rounded()) } ?? Int(gpu.total.rounded())
-                let each = gpu.gpus.enumerated().map { "GPU \($0.offset + 1) \(Int($0.element.busy.rounded()))%" }
-                let vram = gpu.gpus.compactMap { c in c.vramUsed.map { $0 } }.reduce(0, +), vramAll = gpu.gpus.compactMap { $0.vramTotal }.reduce(0, +)
-                WebTile(title: "GPU", value: "\(now)%", detail: each.joined(separator: " · "),
-                        spark: g, top: 100, read: { "\(Int($0))%" }, opens: false,
-                        details: vramAll > 0 ? [each.joined(separator: " · ") + " · " + Format.bytes(vram) + " VRAM", each.joined(separator: " · ")] : [])
             }
             HStack(spacing: 12) {
                 WebTile(title: "Download", value: Format.rate(net.rxRate), detail: net.kind, spark: h.rx, read: Format.rate, open: { model.history = .download })

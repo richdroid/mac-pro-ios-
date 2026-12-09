@@ -264,6 +264,9 @@ struct HistoryView: View {
     }
     @ViewBuilder var processes: some View {
         if let sort = ProcessSort(metric: metric) { ProcessesLink(sort: sort) }
+        // The graphics cards live on the processor's page, there when he looks and out of the way on Status (Richard,
+        // 2026-12-09: "have the gpu stuff in a different place thats more like hidden … so i can look whenever its applicable").
+        if metric == .cpu { GraphicsCard() }
     }
     var body: some View {
         let _ = SwipeLog.mark("history body")
@@ -327,6 +330,72 @@ struct HistoryView: View {
             failed = points.isEmpty; missed = true
         }
         loaded = true
+    }
+}
+
+// Graphics, on the CPU page: how busy the busier card is now, its last two minutes as a line, then each card with its
+// video memory. The bridge keeps no day of these, so it's a card on the page rather than a chart of its own. Nothing
+// when the Mac sends no cards (a bridge older than 12-08).
+struct GraphicsCard: View {
+    @EnvironmentObject var model: AppModel
+    @State private var gpu: Status.GPU?
+    @State private var line: [Double] = []
+    var body: some View {
+        let cards = gpu?.gpus ?? []
+        Group {
+            // "nographics": the build's film of the same page without the card, to weigh what it costs to draw.
+            if !cards.isEmpty, model.pose != "nographics" {
+                // The figure from the same reading as the cards under it, so the card never disagrees with itself.
+                let now = Int((cards.map(\.busy).max() ?? gpu?.total ?? 0).rounded())
+                VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Graphics").font(.body.weight(.semibold))
+                            Spacer(minLength: 8)
+                            Text("\(now)%").font(.body.weight(.medium)).monospacedDigit()
+                                .contentTransition(.numericText()).animation(.easeOut(duration: 0.2), value: now)
+                        }
+                        GraphicsLine(fallback: line, two: cards.count > 1)
+                    }
+                    .padding(14)
+                    ForEach(cards.indices, id: \.self) { i in
+                        Divider().padding(.leading, 14)
+                        row(cards.count > 1 ? "GPU \(i + 1)" : "GPU", cards[i]).padding(14)
+                    }
+                }
+                .background(cardFill, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+                .accessibilityIdentifier("history.graphics")
+            }
+        }
+        .onReceive(model.statusStore.$status) { s in
+            if s?.gpu != gpu { gpu = s?.gpu }
+            if let h = s?.hist.gpu, h != line { line = h }
+        }
+    }
+    func row(_ name: String, _ c: Status.GPUCard) -> some View {
+        LabeledContent {
+            Text("\(Int(c.busy.rounded()))%").monospacedDigit()
+        } label: {
+            Text(name)
+            if let used = c.vramUsed, let all = c.vramTotal, all > 0 {
+                Text("\(Format.bytes(used)) of \(Format.bytes(all)) video memory").monospacedDigit()
+            }
+        }
+    }
+}
+// The card's line alone watches the live readings, so each second redraws only it (Core Animation slides it).
+struct GraphicsLine: View {
+    @EnvironmentObject var store: LiveStore
+    let fallback: [Double]
+    let two: Bool
+    var body: some View {
+        let spark = store.live?.hist.gpu ?? fallback
+        if spark.count > 1 {
+            LiveSpark(values: spark, top: 100, slide: NavTransit.shared.active ? nil : min(MacPrefs.liveEvery, 2))
+                .frame(height: 42).padding(.top, 10)
+            Text(two ? "The busier card, last two minutes" : "Last two minutes")
+                .font(.caption).foregroundStyle(.secondary).padding(.top, 6)
+        }
     }
 }
 
