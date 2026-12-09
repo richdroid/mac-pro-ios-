@@ -170,8 +170,8 @@ jobs:
             pageflick pagepick$1 flick-pick 1 pick
             posefilm flick$1 flick-starting 1
             posefilm flicklink$1 flick-link 0
-            for H in throw cold back carry quickup restscroll vanish vanishtab; do shelffilm shelf-$H$1 $H; done
-            for H in throw cold; do NOREC=1 shelffilm shelf-$H-norec$1 $H; done
+            for H in throw cold back quickup vanish; do shelffilm shelf-$H$1 $H; done
+            NOREC=1 shelffilm shelf-throw-norec$1 throw
           }
           # The posture checked from the display's own screenshot, turned again until it is the shape wanted.
           ensure_turn() {
