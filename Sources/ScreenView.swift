@@ -136,7 +136,7 @@ struct RemoteScreenView: View {
             let insets = ScreenInsets.current
             let p = Self.plan(area: full.size, fold: f, aspect: aspect, top: insets.top, bottom: insets.bottom,
                               keyboard: keyboardHeight, force: force)
-            let _ = RegionLog.note("plan \(p.kind) top \(Int(insets.top)) picture \(p.picture.debugDescription) fnRow \(p.fnRow.debugDescription) tools \(p.tools.count) \(p.tools.first?.debugDescription ?? "") dock \(p.dock.debugDescription) keyboard \(Int(typing ? keyboardHeight : 0))")
+            let _ = RegionLog.note("plan \(p.kind) top \(Int(insets.top)) picture \(p.picture.debugDescription) fnRow \(p.fnRow.debugDescription) tools \(p.tools.count) \(p.tools.first?.debugDescription ?? "") dock \(p.dock.debugDescription) cores \(f.cores.map(\.debugDescription)) keyboard \(Int(typing ? keyboardHeight : 0))")
             stage(p, area: full.size)
                 // A change of posture puts the system keyboard away: it was left up over the open display, covering the
                 // only key that hides it (Richard, 2026-11-10: "when i open mac screen flat the interface is fucked and the
@@ -387,6 +387,15 @@ struct RemoteScreenView: View {
             }
             return r
         }
+        func clearOf(_ space: CGRect, _ regions: [CGRect]) -> CGRect {
+            var r = space
+            for o in regions where o.intersects(r) {
+                let cuts = [CGRect(x: o.maxX, y: r.minY, width: r.maxX - o.maxX, height: r.height),
+                            CGRect(x: r.minX, y: r.minY, width: o.minX - r.minX, height: r.height)]
+                if let best = cuts.filter({ $0.width >= 1 }).max(by: { $0.width < $1.width }) { r = best }
+            }
+            return r
+        }
         // A picture fitted whole into a space, against its top, centred across it.
         func fitted(in space: CGRect) -> CGRect {
             let pic = fitWidth(max(space.width, 1), maxHeight: max(space.height, 1))
@@ -596,7 +605,12 @@ struct RemoteScreenView: View {
             let band = space.maxY - whole.maxY
             if band >= dock + 12 {
                 p.picture = whole
-                p.dock = clear(CGRect(x: space.minX, y: whole.maxY + (band - dock) / 2, width: space.width, height: dock))
+                // The band runs the display's whole width, kept clear of the camera itself, not of the side column the
+                // system reserves the length of the cover (gate 12-09: on its side the arrows and return stopped 84 pt
+                // short of the right edge, beside an empty column, out of the thumb's reach). As the upright tools
+                // column does (cores, above).
+                let row = CGRect(x: 0, y: whole.maxY + (band - dock) / 2, width: w, height: dock)
+                p.dock = clearOf(row, fold.cores.map { $0.insetBy(dx: -6, dy: -6) })
             } else {
                 p.picture = whole.offsetBy(dx: 0, dy: max((space.height - whole.height) / 2, 0))
                 p.dock = clear(CGRect(x: space.minX, y: max(h - dock - 10, 0), width: space.width, height: dock))
