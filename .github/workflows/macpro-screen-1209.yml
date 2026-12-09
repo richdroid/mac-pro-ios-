@@ -106,6 +106,9 @@ jobs:
             local d=$1 x=$2
             shot status$x $d 8 -tab 0
             shot history-cpu$x $d 8 -tab 0 -openHistory cpu
+            shot processes$x $d 8 -tab 0 -openProcesses cpu
+            shot processes-memory$x $d 8 -tab 0 -openProcesses memory
+            PORT=9021 FILM_WAIT=9 film processes-scroll$x $d 4 "drag 0.75 0.85 0.75 0.25 0.5;drag 0.3 0.85 0.3 0.25 0.5" -tab 0 -openProcesses cpu
             PORT=9021 FILM_WAIT=9 film history-graphics$x $d 6 "drag 0.75 0.85 0.75 0.25 0.5;drag 0.3 0.85 0.3 0.25 0.5" -tab 0 -openHistory cpu
           }
           # Folded upright and open upright keep their keys and trackpad.

@@ -54,8 +54,9 @@ struct ProcessesView: View {
             }
             Spacer(minLength: 8)
             if working == p.pid { ProgressView() }
+            // No grey ✕ on the rows that can be quit (12-08): a dimmed ✕ that acts is what he called "confusing" on Apps
+            // (Richard, 2026-11-07); the row itself asks, as before.
             else if p.locked != nil { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Can’t be quit from here") }
-            else { Image(systemName: "xmark.circle").font(.body).foregroundStyle(.secondary).accessibilityLabel("Can be quit") }
             Text(by == .cpu ? cpu : mem).font(.body.weight(.medium)).monospacedDigit()
         }
         .contentShape(Rectangle())
