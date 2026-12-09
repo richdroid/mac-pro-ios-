@@ -608,14 +608,21 @@ struct WPPaging: ScrollTargetBehavior {
         task = Task { @MainActor [weak self] in
             // The first turn a moment after the start screen is up (WP7's tiles start turning a few seconds in).
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            var round: [String] = []
+            // WP7's HubTileService (Silverlight Toolkit, WindowsPhone71): a timer picks one tile at random from those free to
+            // move and moves it; that tile then sits out the next three ticks (WaitingPipelineSteps); the next tick comes
+            // 100 ms to 3 s later, in tenths of a second (Next(1, 31) * 100 ms).
+            var stalled: [String: Int] = [:]
             while !Task.isCancelled, let self {
-                if round.isEmpty { round = self.live.shuffled() }
+                for (k, v) in stalled { if v <= 0 { stalled[k] = nil } else { stalled[k] = v - 1 } }
                 // Never during a pan or the second after it (a W8 peek lasts 2 s: begun just before a pan it ran through it).
                 if Store.shared.scrolling { self.quietUntil = Date().addingTimeInterval(1.0) }
+                let free = self.live.filter { stalled[$0] == nil }
                 // Nor in Start's edit state (run 125: a tile turning there came back undimmed).
-                if let id = round.popLast(), !Store.shared.scrolling, !PanBar.shared.shown, !StartLayout.shared.editing, Date() >= self.quietUntil, !NavTransit.shared.inFlight { self.turn(id).count += 1 }
-                try? await Task.sleep(nanoseconds: UInt64(Double.random(in: 2.2...3.6) * 1_000_000_000))
+                if let id = free.randomElement(), !Store.shared.scrolling, !PanBar.shared.shown, !StartLayout.shared.editing, Date() >= self.quietUntil, !NavTransit.shared.inFlight {
+                    self.turn(id).count += 1
+                    stalled[id] = 3
+                }
+                try? await Task.sleep(nanoseconds: UInt64(Int.random(in: 1...30)) * 100_000_000)
             }
         }
     }
@@ -631,10 +638,9 @@ enum UIAccessibilityReduceMotion {
     }
 }
 
-// A live tile [WP7]: square (1×1) or wide (2×1), flat colour or a cover, its name small at the foot-left (12 from the
-// left, 6 from the foot). Its faces take turns as the tile clock says: a flip about the tile's horizontal axis (the
-// front out to 90° in 0.25 s easing in, the back in from −90° in 0.35 s easing out, the turnstile's own timings, §27.1),
-// or a peek, where the picture slides up to show the words under it and slides back on the next turn.
+// A live tile [WP7]: square (1×1) or wide (2×1), a picture (a cover, his photo, covers two by two) or a glyph on a colour,
+// its name small at the foot-left (10 from the left, 6 from the foot). It moves as the tile clock says, with WP7's HubTile
+// motion (wp7Body): a flip about its horizontal axis to its back, or a drop of its picture to show the words above it.
 struct LiveTile<Front: View, Back: View>: View {
     enum Motion { case flip, peek }
     let id: String
@@ -648,6 +654,10 @@ struct LiveTile<Front: View, Back: View>: View {
     @ViewBuilder let back: () -> Back
     @State private var face = 0
     @State private var angle: Double = 0
+    // A drop's place: 0 the picture up, 1 part way down, 2 all the way down.
+    @State private var drop = 0
+    // HubTileEaseOut: CubicEase EaseOut over 0.85 s.
+    static var hub: Animation { .timingCurve(0.215, 0.61, 0.355, 1, duration: 0.85) }
     @Environment(\.w8Mode) private var w8
     private var clock: TileClock { TileClock.shared }
     var body: some View {
@@ -661,43 +671,59 @@ struct LiveTile<Front: View, Back: View>: View {
         .onChange(of: clock.turn(id).count) { _, _ in turn() }
         .accessibilityElement(children: .combine)
     }
+    // WP7's HubTile (Silverlight Toolkit, WindowsPhone71, Themes/Generic.xaml): every move 0.85 s on CubicEase EaseOut.
+    // A flip turns the tile about its horizontal axis 0 → 180° (its back, drawn pre-turned, reads the right way up at 180),
+    // the picture giving way to the back at 0.185 s; the next flip 180 → 360°. A drop lets the picture fall to show the
+    // words above it, three moves round: part way (94 px of its 173), all the way, and back up.
     @ViewBuilder private func wp7Body(_ g: GeometryProxy) -> some View {
-            ZStack(alignment: .bottomLeading) {
-                // W8 mode: the Windows 8 tile palette under whatever the tile draws (covers still cover it).
-                (w8 && fill != .clear ? W8Theme.tile(id) : fill)
-                switch motion {
-                case .flip:
-                    // Both faces built from the start (a face built at the flip's midpoint decoded its picture inside
-                    // the animation); the turn only swaps which one shows.
-                    // The back's words over the front's own picture, darkened (WP8's flip tile and its back background
-                    // image), never words alone on a colour (Richard, 12-08: "the text only tiles look stupid").
-                    ZStack {
-                        front()
-                        Color.black.opacity(face % 2 == 1 ? 0.55 : 0)
-                        back().opacity(face % 2 == 1 ? 1 : 0)
-                    }
-                    .frame(width: g.size.width, height: g.size.height)
-                    .clipped()
-                case .peek:
-                    // The picture over the words; on a peek it rises to show the lower half's words.
-                    ZStack(alignment: .top) {
-                        back().frame(width: g.size.width, height: g.size.height)
-                        front().frame(width: g.size.width, height: g.size.height).clipped()
-                            .offset(y: face % 2 == 0 ? 0 : -g.size.height * 0.5)
-                    }
-                    .frame(width: g.size.width, height: g.size.height, alignment: .top)
-                    .clipped()
+        let h = g.size.height
+        let base = (w8 && fill != .clear ? W8Theme.tile(id) : fill)
+        ZStack(alignment: .bottomLeading) {
+            switch motion {
+            case .flip:
+                ZStack {
+                    side(front: true, g)
+                        .opacity(face % 2 == 0 ? 1 : 0)
+                    // The back's words over the front's own picture, darkened (WP8's flip tile and its back background image),
+                    // never words alone on a colour (Richard, 12-08: "the text only tiles look stupid").
+                    side(front: false, g)
+                        .rotation3DEffect(.degrees(180), axis: (x: 1, y: 0, z: 0))
+                        .opacity(face % 2 == 1 ? 1 : 0)
                 }
-                // Over a picture, a low shade under the name instead of a shadow (WP7's tiles have none; a text shadow was
-                // drawn off screen in every frame the start screen moved).
-                if motion == .peek || fill == .clear {
-                    LinearGradient(colors: [.clear, .black.opacity(0.4)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 34).frame(maxWidth: .infinity).allowsHitTesting(false)
+                .rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
+            case .peek:
+                let fall = drop == 0 ? 0 : drop == 1 ? h * 94 / 173 : h
+                ZStack(alignment: .topLeading) {
+                    ZStack { base; back() }
+                        .frame(width: g.size.width, height: h)
+                        .offset(y: fall - h)
+                    side(front: true, g)
+                        .offset(y: fall)
                 }
-                Text(name).font(.zune(size: 17, .regular)).foregroundStyle(.white).lineLimit(1)
-                    .padding(.leading, 10).padding(.bottom, 6)
+                .frame(width: g.size.width, height: h, alignment: .topLeading)
+                .clipped()
             }
-            .rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0), perspective: angle == 0 ? 0 : 0.6)
+        }
+    }
+    // One face: the picture (and, for the back, its words over it darkened) with the tile's name at its foot.
+    @ViewBuilder private func side(front isFront: Bool, _ g: GeometryProxy) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            (w8 && fill != .clear ? W8Theme.tile(id) : fill)
+            front().frame(width: g.size.width, height: g.size.height).clipped()
+            if !isFront {
+                Color.black.opacity(0.55)
+                back().frame(width: g.size.width, height: g.size.height)
+            }
+            // Over a picture, a low shade under the name instead of a shadow (WP7's tiles have none; a text shadow was drawn
+            // off screen in every frame the start screen moved).
+            if isFront && (motion == .peek || fill == .clear) {
+                LinearGradient(colors: [.clear, .black.opacity(0.4)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 34).frame(maxWidth: .infinity).allowsHitTesting(false)
+            }
+            Text(name).font(.zune(size: 17, .regular)).foregroundStyle(.white).lineLimit(1)
+                .padding(.leading, 10).padding(.bottom, 6)
+        }
+        .frame(width: g.size.width, height: g.size.height)
     }
     // Windows 8.1's tile (Tile and toast visual assets, MSDN hh781198; the tile template catalog, hh761491): 150 px medium,
     // 310x150 wide, 70 px small at 100 %, everything here in those pixels times the tile's own scale. The static face is the
@@ -767,14 +793,17 @@ struct LiveTile<Front: View, Back: View>: View {
             return
         }
         switch motion {
-
         case .peek:
-            withAnimation(Z.easeOut(0.5)) { face += 1 }
+            withAnimation(Self.hub) { drop = (drop + 1) % 3 }
         case .flip:
-            withAnimation(Z.easeIn(0.25)) { angle = 90 } completion: {
+            let from = angle.truncatingRemainder(dividingBy: 360)
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { angle = from }
+            withAnimation(Self.hub) { angle = from + 180 }
+            // The face changes at 0.185 s (the toolkit's DiscreteObjectKeyFrame), as the tile passes edge-on.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.185) {
                 var t = Transaction(); t.disablesAnimations = true
-                withTransaction(t) { face += 1; angle = -90 }
-                withAnimation(Z.easeOut(0.35)) { angle = 0 }
+                withTransaction(t) { face += 1 }
             }
         }
     }
