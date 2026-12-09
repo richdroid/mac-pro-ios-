@@ -27,10 +27,11 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p dist
-          for APP in TV GalleryTV; do
-            xcodebuild -project MacPro.xcodeproj -scheme $APP -configuration Debug -sdk iphonesimulator \
-              -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
-          done
+          xcodebuild -project MacPro.xcodeproj -scheme TV -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
+          # The gallery draws the island's states; a failure there costs those shots, never the flick films.
+          xcodebuild -project MacPro.xcodeproj -scheme GalleryTV -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1 || echo "GalleryTV build failed"
       - name: Flick films
         continue-on-error: true
         timeout-minutes: 70

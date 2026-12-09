@@ -1,3 +1,5 @@
+// Off since the Continue on iPhone widget was cut (752e91d): its types are gone, so this sheet no longer builds.
+#if PHONE_SHELF_SHEETS
 import SwiftUI
 import WidgetKit
 
@@ -82,3 +84,4 @@ enum PhoneSheets {
         }
     }
 }
+#endif
