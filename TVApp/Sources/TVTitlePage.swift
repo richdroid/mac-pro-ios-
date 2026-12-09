@@ -251,7 +251,7 @@ struct TitlePage: View {
             guard !now else { return }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 120_000_000)
-                if !touching, carry.phase == .held { HandLog.note("touch cancelled: home"); carry.springHome(.zero) }
+                if !touching, carry.phase == .held { HandLog.note("touch cancelled: home"); FlickAttempt.released("cancelled", v: .zero); carry.springHome(.zero) }
             }
         }
         // Home again (let go below the line, or the touch taken away): the page draws it again, where it already is.
@@ -326,7 +326,12 @@ struct TitlePage: View {
             withTransaction(t) { Hand.shared.lifted = .init(id: "title:" + st.item.id, art: art, wide: wideArt, rect: carry.rest, carry: carry, radius: Self.cardRadius) }
         }
         carry.down()
-        // The TV is told the moment he has it: wake and get ready, and resolve what the card carries.
+        FlickAttempt.touched(st.item.title, how: "page")
+        let r0 = FlickAttempt.receiptFor(st.ref != nil ? st.cardItem : st.item, st.target.source, wide: wideArt, art: art)
+        FlickAttempt.lifted(receipt: r0, lands: st.target.source == .mint ? "mint" : nil)
+        FlickMeter.shared.lifted("page", hold: 0)
+        // The TV is told the moment he has it: get ready where it can't be seen (a sleeping box is never woken before the
+        // release), and resolve what the card carries.
         if let r = st.ref {
             var b: [String: Any] = ["type": r.type, "imdb": r.imdb]
             if let v = st.video, r.type == "series" { b["video"] = v }
@@ -351,6 +356,8 @@ struct TitlePage: View {
         if abs(d.width) < 8, abs(d.height) < 8, let p = st.progress, p > 0.01, p < 0.97, v.startLocation.y > carry.rest.maxY - 48 {
             Haptic.fire(.tick); st.startOver.toggle()
         }
+        FlickMeter.shared.released("back", speed: Double(hypot(vel.width, vel.height)), hand: carry.rest)
+        FlickAttempt.released(abs(d.width) < 8 && abs(d.height) < 8 ? "tap" : "back", v: vel)
         // Swiped sideways below the line: the next or previous episode becomes the card.
         if st.isSeries, abs(d.width) > 90, abs(d.width) > abs(d.height) * 1.3, let e = st.episode, let all = st.meta?.episodes {
             let to = d.width < 0 ? NextUp.after(e, in: all) : NextUp.before(e, in: all)
@@ -362,22 +369,38 @@ struct TitlePage: View {
         let m = model
         var send: (@MainActor () -> Void)?
         if st.ref != nil {
-            guard let s = st.stream else {
+            if let s = st.stream {
+                st.sentToken = s.token; st.sentAt = Date()
+                let item = st.cardItem, list = st.streams, avoid = st.failed, over = st.startOver
+                send = { Thrower.sendStream(m, item: item, stream: s, list: list, velocity: v, avoid: avoid, startOver: over) }
+            } else if st.noStreams || (st.isSeries && st.meta == nil && st.episodesFailed) {
+                FlickAttempt.released("refused", v: v)
                 carry.springHome(v)
-                st.say(st.isSeries && st.meta == nil ? (st.episodesFailed ? "Couldn’t get the episodes" : "Still finding episodes") : st.noStreams ? "No streams to play" : "Still finding streams")
+                st.say(st.noStreams ? "No streams to play" : "Couldn’t get the episodes")
                 return
+            } else {
+                // Thrown before the list came: it goes now and the Mac picks the stream (the last used, else the best),
+                // rather than the card bouncing back with "Still finding streams". A show whose episodes haven't come goes
+                // at its next episode, found on the way.
+                let item = st.isSeries && st.meta == nil ? st.item : st.cardItem
+                st.sentToken = ""; st.sentAt = Date()
+                send = { Thrower.sendBest(m, item: item, velocity: v) }
             }
-            st.sentToken = s.token; st.sentAt = Date()
-            let item = st.cardItem, list = st.streams, avoid = st.failed, over = st.startOver
-            send = { Thrower.sendStream(m, item: item, stream: s, list: list, velocity: v, avoid: avoid, startOver: over) }
         } else {
             let target = st.target
             send = { Thrower.sendPlain(m, target: target) }
         }
         let tint = ImageStore.shared.cachedBand(URL(string: art))
         let title = st.item.title
-        // The card leaves first, with his speed, in the same turn as his release, and the send goes as it lands: sent at the
-        // release, the start redrew the app mid-flight (tv-pass-1122; CI f933278 logged the send 160 ms before landing).
+        // The send leaves now, in the touch-up (rework spec 1202, B-02); what its start shows waits for the landing
+        // (TVModel.takeOff), so the flight is still the only thing drawn (tv-pass-1122: sent with its redraw, the flight
+        // froze mid-air).
+        FlickMeter.shared.released("thrown", speed: Double(hypot(v.width, v.height)), hand: carry.rest)
+        FlickAttempt.lastV = v
+        FlickAttempt.released("thrown", v: v)
+        m.takeOff()
+        send?()
+        FlickClock.current.mark("sent-in-release")
         // The flight is drawn by the window's own layer (HandOverlay): inside the navigation stack the card was cut off at
         // the page's top edge, under the lip. The window's carry takes over exactly where his finger left it.
         if !art.isEmpty, Hand.shared.lifted == nil, carry.rest.width > 4 {
@@ -395,7 +418,8 @@ struct TitlePage: View {
                     Hand.shared.land(title: title, art: art, tint: tint)
                     withAnimation(.easeOut(duration: 0.3)) { Hand.shared.lifted = nil }
                     carry.reappear()
-                    send?()
+                    m.touchedDown()
+                    FlickMeter.shared.landed()
                 }
             }
             return
@@ -409,7 +433,8 @@ struct TitlePage: View {
                 if Hand.shared.lifted?.carry === held { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { Hand.shared.lifted = nil } }
             }
             carry.reappear()
-            send?()
+            m.touchedDown()
+            FlickMeter.shared.landed()
         }
     }
     // MARK: the words
@@ -495,6 +520,8 @@ struct TitlePage: View {
                         var t = Transaction(); t.disablesAnimations = true
                         withTransaction(t) { st.chosen = s.token }
                     }
+                    // For the build's page films: where the second stream is, so a finger can pick it, then flick the card.
+                    .shotSpot(s == shown.dropFirst().first ? "stream" : "", pose: UserDefaults.standard.string(forKey: "pose") ?? "-")
                 }
                 if all.count > 5 && !st.showsAllStreams {
                     Button { model.tick(); withAnimation(.easeOut(duration: 0.2)) { st.showsAllStreams = true } } label: {

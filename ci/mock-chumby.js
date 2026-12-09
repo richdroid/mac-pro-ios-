@@ -1115,7 +1115,7 @@ function tvFlickStart(kind, q, s, path, json) {
     } else {
       const playAt = kind === 'slow' ? 9000 : 3200;
       // Joined: a second identical send rides along with the start already under way, and hears the same yes.
-      steps.push([0, { phase: 'awake' }], [120, { phase: 'sent' }], [2000, { phase: 'player' }], [playAt, { phase: 'playing' }], [playAt + 200, { ok: true, token: tokens[0] || '', ...(kind === 'joined' ? { joined: true } : {}) }]);
+      steps.push([0, { phase: 'awake' }], [120, { phase: 'sent' }], [2000, { phase: 'player' }], [playAt, { phase: 'playing' }], [playAt + 200, { ok: true, token: tokens[0] || (b.pick ? 's0' : ''), ...(b.pick ? { description: 'Picked by the Mac (1080p)' } : {}), ...(kind === 'joined' ? { joined: true } : {}) }]);
     }
     // Not answering: not a byte for 2 s, then the start as usual.
     const delay = kind === 'offline' ? 2000 : 0;

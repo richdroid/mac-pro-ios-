@@ -50,7 +50,32 @@ final class TVModel {
     private(set) var standInArt: String?
     @ObservationIgnored private var standInUntil = Date.distantPast
     var standInNow: String? { standInUntil > Date() ? standInArt : nil }
-    func standIn(_ art: String) { standInArt = art; standInUntil = Date().addingTimeInterval(30) }
+    func standIn(_ art: String) { whenLanded { [self] in standInArt = art; standInUntil = Date().addingTimeInterval(30) } }
+    // A thrown card in the air (220 ms at most): what its start shows waits for the landing, so the flight is the one
+    // thing drawn while the request itself has already left at the release (rework spec 1202, 5.2.2: "the send leaves at
+    // the release; the flight is drawing only"). Opened by the landing, or 300 ms on by a timer if the landing never
+    // comes (the card's view gone mid-flight), so nothing waits on an animation's callback.
+    @ObservationIgnored private var airborne: [() -> Void]?
+    @ObservationIgnored private var airSerial = 0
+    func takeOff() {
+        if airborne == nil { airborne = [] }
+        airSerial += 1
+        let mine = airSerial, at = Date()
+        HandLog.note("take-off: the start's state waits for the landing")
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard self.airSerial == mine, self.airborne != nil else { return }
+            HandLog.note(String(format: "landing timer: state applied without the landing, %.0f ms after take-off", Date().timeIntervalSince(at) * 1000))
+            self.touchedDown()
+        }
+    }
+    func touchedDown() {
+        guard let q = airborne else { return }
+        airborne = nil
+        for f in q { f() }
+    }
+    // Run now, or as the thrown card lands if one is in the air; in order either way.
+    func whenLanded(_ f: @escaping () -> Void) { if airborne != nil { airborne?.append(f) } else { f() } }
     // When a flick's controls last handed over to the Remote, so its keys can settle in after the screen lands.
     var remoteArrival = Date.distantPast
     // When the flick's screen actually starts its move onto the Remote's picture, which the keys follow closely.
@@ -245,22 +270,27 @@ final class TVModel {
     // A shelf throw's request (startStream), kept so a newer start or the start called off ends it: its retries after a
     // dropped line never send an older title over a newer one.
     @ObservationIgnored var shelfStart: Task<Void, Never>?
+    // Whether a start is open now, by the model's own word and not by what is drawn (which may wait for a landing).
+    @ObservationIgnored var startOpen = false
     func beginStart(_ s: Starting, target: FlickTarget) {
         shelfStart?.cancel(); shelfStart = nil
         startingTarget = target
+        startOpen = true
         // A new title's start: the streams an earlier one set apart are no longer this one's (tokens are positional, s0, s1,
         // so a later "Choose another" would grey out the wrong ones). The page carries its own set apart in its target.
         startingAvoid = []
-        withAnimation(.easeOut(duration: 0.2)) { starting = s }
+        whenLanded { [self] in withAnimation(.easeOut(duration: 0.2)) { starting = s } }
     }
-    func startPhase(_ p: String) {
+    func startPhase(_ p: String) { whenLanded { [self] in startPhaseNow(p) } }
+    private func startPhaseNow(_ p: String) {
         guard starting != nil else { return }
         if ["retry", "again", "covered"].contains(p) { starting?.tryKind = p; if p == "retry" { starting?.tries += 1 } }
         if starting?.phase != p { starting?.phaseAt = Date() }
         starting?.phase = p
     }
     // Playing: the light finishes its lap, then the picture is the TV's own again. The yes is felt here.
-    func startPlayed() {
+    func startPlayed() { whenLanded { [self] in startPlayedNow() } }
+    private func startPlayedNow() {
         // A start the phone gave up on (its line of news cut, the app put away mid-start) can still play on the TV: the
         // TV's word wins, and the dimmed poster with "Choose another" goes (2026-11-08: a film playing under a failed start).
         guard let st = starting, !st.played else { return }
@@ -275,6 +305,7 @@ final class TVModel {
         Task {
             try? await Task.sleep(nanoseconds: 350_000_000)
             startEndedAt = Date()
+            if starting?.played == true { startOpen = false }
             withAnimation(.easeOut(duration: 0.3)) { starting = nil }
             // The live mirror only now the film plays: before, it showed the launcher behind the starting poster (r24).
             if !mirrorLive { setMirror(true) }
@@ -282,7 +313,8 @@ final class TVModel {
         }
     }
     // Nothing would start, the fallbacks included: the poster stays, dimmed, with one way on.
-    func startFailed(tokens: [String]) {
+    func startFailed(tokens: [String]) { whenLanded { [self] in startFailedNow(tokens: tokens) } }
+    private func startFailedNow(tokens: [String]) {
         guard let st = starting, !st.failed, !st.played else { return }
         startingAvoid.formUnion(tokens)
         Haptic.fire(.fail)
@@ -290,12 +322,17 @@ final class TVModel {
     }
     // A throw that never reached the TV (no stream, no episode): said on the lip, where the card went, not in a toast.
     func failStart(_ reason: String) {
-        guard starting != nil else { return }
-        Haptic.fire(.fail)
-        withAnimation(.easeOut(duration: 0.25)) { starting?.note = reason; starting?.failed = true }
+        whenLanded { [self] in
+            guard starting != nil else { return }
+            Haptic.fire(.fail)
+            withAnimation(.easeOut(duration: 0.25)) { starting?.note = reason; starting?.failed = true }
+        }
     }
     // Called off from the Remote (holding ⏯), or done with after a failure.
-    func clearStart() { shelfStart?.cancel(); shelfStart = nil; startEndedAt = Date(); withAnimation(.easeOut(duration: 0.25)) { starting = nil } }
+    func clearStart() {
+        shelfStart?.cancel(); shelfStart = nil; startOpen = false
+        whenLanded { [self] in startEndedAt = Date(); withAnimation(.easeOut(duration: 0.25)) { starting = nil } }
+    }
     // When a start last ended: the Remote keeps the bar's and episode line's places for a while after, until the TV's own
     // reading of what's on has caught up, so nothing drops out and back in at playing (r24: the pad jumped 10 pt).
     var startEndedAt = Date.distantPast

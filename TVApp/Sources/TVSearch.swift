@@ -807,7 +807,7 @@ private struct TopHit: View {
             .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: TVLook.card, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: TVLook.card, style: .continuous))
         }
-        .buttonStyle(PressCard(onPress: hit.kind == .film ? { StreamCache.shared.prefetch(SearchStore.target(hit)); Prepare.arm() } : nil))
+        .buttonStyle(PressCard(onPress: hit.kind == .film ? { StreamCache.shared.prefetch(SearchStore.target(hit)); Prepare.arm() } : nil, lifts: true))
         .modifier(HitFlick(hit: hit, place: place, width: HitArt.width(hit, compact ? 76 : 118)))
         .padding(.horizontal, 12)
         .accessibilityLabel("\(hit.item.title), \(hit.line). \(hit.action)")
@@ -838,7 +838,7 @@ private struct HitRow: View {
             .frame(minHeight: 72)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressCard(onPress: hit.kind == .film ? { StreamCache.shared.prefetch(SearchStore.target(hit)); Prepare.arm() } : nil))
+        .buttonStyle(PressCard(onPress: hit.kind == .film ? { StreamCache.shared.prefetch(SearchStore.target(hit)); Prepare.arm() } : nil, lifts: true))
         .modifier(HitFlick(hit: hit, place: place, width: HitArt.width(hit, 60)))
         .accessibilityLabel("\(hit.item.title), \(hit.line)")
     }
@@ -1090,7 +1090,7 @@ private struct SuggestionRow: View {
             }
             .padding(.horizontal, 8).padding(.vertical, 6).frame(minHeight: 72).contentShape(Rectangle())
         }
-        .buttonStyle(PressCard(onPress: { if !model.isOnTV(hit.item, .stremio) { StreamCache.shared.prefetch(hit.item); Prepare.arm() } }))
+        .buttonStyle(PressCard(onPress: { if !model.isOnTV(hit.item, .stremio) { StreamCache.shared.prefetch(hit.item); Prepare.arm() } }, lifts: true))
         .modifier(HitFlick(hit: hit, place: place, width: HitArt.width(hit, 60), item: hit.item))
         .onAppear { if hit.item.progress != nil, hit.kind == .show { NextUp.prefetch(hit.item) } }
     }

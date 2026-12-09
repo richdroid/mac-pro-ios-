@@ -865,7 +865,7 @@ struct EpisodePicker: View {
             .contentShape(Rectangle())
         }
         // The press asks for its streams, so the list is on its way before the tap lands.
-        .buttonStyle(PressCard(onPress: { StreamCache.shared.prefetch(episode: e.id) }))
+        .buttonStyle(PressCard(onPress: { StreamCache.shared.prefetch(episode: e.id) }, lifts: true))
         .disabled(busy != nil)
         .modifier(EpisodeFlick(item: flickItem?(e), still: e.thumb, width: thumb, onThrow: onThrow.map { f in { f(e) } }, onTap: { choose(e) }, reports: !on))
     }

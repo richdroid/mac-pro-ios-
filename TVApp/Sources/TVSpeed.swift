@@ -111,10 +111,24 @@ final class FlickClock {
     static func now() -> Double { Date().timeIntervalSince1970 * 1000 }
     // The card picked up: kept for the throw that may follow.
     static func touched() { touchAt = now() }
-    // The release: a new flick, starting with its touch if there was one.
+    // The release: a new flick, starting with its touch if there was one. A clock the release itself began a moment ago
+    // (FlickAttempt, in the touch-up) is this flick's: the send keeps it rather than starting one late, after a lookup.
+    private static var opened: (clock: FlickClock, at: Double)?
     static func begin() {
+        if let o = opened, o.clock === current, now() - o.at < 8000 { opened = nil; return }
+        opened = nil
+        start(nil)
+    }
+    // Let go toward the TV: the attempt's own line (what, lift, release) opens this flick's clock.
+    static func released(_ attempt: [String: Any]) {
+        watchBackground()
+        start(attempt)
+        opened = (current, now())
+    }
+    private static func start(_ attempt: [String: Any]?) {
         current.flush()
         let c = FlickClock()
+        c.attempt = attempt
         if let t = touchAt { c.events.append(("touch", t)) }
         touchAt = nil
         c.mark("release")
@@ -124,14 +138,29 @@ final class FlickClock {
             c?.flush()
         }
     }
+    private var attempt: [String: Any]?
     func mark(_ name: String) { events.append((name, Self.now())) }
-    // The answer, or the failure: sent once the Remote's landing is in too (it may come either side).
-    func finished(onStage: Bool = false) { answered = true; if landed || onStage { flush() } }
+    // The answer, or the failure: the line goes now. It waited for the Remote's landing, which nothing reports any more
+    // since the flick screen went, so a throw's line sat 25 s and was lost if the app went to the back (gate on 9908bc8).
+    func finished(onStage: Bool = false) { answered = true; flush() }
+    // The app going to the back sends what this flick has so far, rather than losing it.
+    private static var watching = false
+    static func watchBackground() {
+        #if canImport(UIKit)
+        guard !watching else { return }
+        watching = true
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { current.flush() }
+        }
+        #endif
+    }
     func remoteLanded() { mark("remote"); landed = true; FlickMeter.shared.landed(); if answered { flush() } }
     func flush() {
         guard !sent, !events.isEmpty else { return }
         sent = true
-        let body: [String: Any] = ["events": events.map { ["name": $0.0, "at": $0.1] }]
+        var list: [[String: Any]] = events.map { ["name": $0.0, "at": $0.1] }
+        if let a = attempt { list.insert(a, at: 0) }
+        let body: [String: Any] = ["events": list]
         Task { _ = try? await TVBridge.post("timing", body, timeout: 10) }
     }
 }
