@@ -323,7 +323,11 @@ struct API {
     }
 
     func statusData() async throws -> Data {
-        let (data, response) = try await session.data(for: request("/api/status"))
+        // 12 s, not 25: the Mac answers from its ready picture (25 ms after a restart of its bridge since 12-09), so a
+        // request still out at 12 s went down with the link (Wi-Fi to cellular, Tailscale waking), and the 25 s held
+        // the loop's next ask (every 2 s while missing) back for all of it. Reach still waits 25 s of misses to say so.
+        var r = request("/api/status"); r.timeoutInterval = 12
+        let (data, response) = try await session.data(for: r)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 { throw APIError.signInNeeded }
         if code == 403 { throw APIError.notOwner }

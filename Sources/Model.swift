@@ -157,6 +157,10 @@ final class AppModel: ObservableObject {
             if tab == 4 { tab = 0; nav.dashPage = .macos }
             if tab != oldValue {
                 tabSince = Date(); Self.arrivedAt = Date()
+                // A tab comes to the front with the Mac's latest, not up to ten seconds behind: the full status is
+                // asked for at once when the last is over 3 s old (responsiveness pass, 2026-12-09). The live figures
+                // start on Status's own beat.
+                if !loops.isEmpty, !screenOpen, (pulse.lastFresh.map { Date().timeIntervalSince($0) > 3 } ?? true) { Task { await self.refresh() } }
                 UserDefaults.standard.set(tab, forKey: "lastTab"); UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.leftAtKey)
             }
         }
@@ -219,7 +223,7 @@ final class AppModel: ObservableObject {
         let h = UserDefaults.standard.string(forKey: "openHistory").flatMap(HistoryMetric.named)
         let p = UserDefaults.standard.string(forKey: "openProcesses").flatMap(ProcessSort.init(rawValue:))
         // The build's shots of the Control tab's pushed pages (health, a fix under way, back from a restart, the checks).
-        let page: MacPage? = ["health", "healthmemory", "healthbad", "healthone", "healthfixing", "healthback", "healthstuck"].contains(pose) || pose == "didntconfirm" ? .health : ["restart", "restartred"].contains(pose) ? .restart : MacPage.consolePosed(pose) ?? (Self.firstTab == 4 ? .macos : nil)
+        let page: MacPage? = ["health", "healthmemory", "healthbad", "healthone", "healthprograms", "healthprograms2", "healthfixing", "healthback", "healthstuck"].contains(pose) || pose == "didntconfirm" ? .health : ["restart", "restartred"].contains(pose) ? .restart : MacPage.consolePosed(pose) ?? (Self.firstTab == 4 ? .macos : nil)
         if Self.reopen { history = h; processes = p; reopenForShots() }
         else if h != nil || p != nil || page != nil { whenDrawn { [weak self] in self?.history = h; self?.processes = p; self?.macPage = page } }
         // The build's shot of the unreachable card, as it is said now.
@@ -368,16 +372,23 @@ final class AppModel: ObservableObject {
             // minute after Tailscale came on with "Everything else" set to a minute (audit, 2026-11-10).
             Task { [weak self] in
                 while !Task.isCancelled {
+                    let began = Date()
                     if self?.screenOpen != true { await self?.refresh() }
                     // Asked again every 2 s while it isn't answering, said or not (as the Chumby's app does, 2026-11-12).
                     let wait = self?.problem != nil || Reach.shared.failing ? min(MacPrefs.fullEvery, 2) : MacPrefs.fullEvery
-                    try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
+                    try? await Task.sleep(nanoseconds: Self.rest(wait, since: began))
                 }
             },
-            Task { [weak self] in while !Task.isCancelled { if self?.screenOpen != true { await self?.refreshLive() }; try? await Task.sleep(nanoseconds: UInt64(MacPrefs.liveEvery * 1e9)) } },
+            // On the beat: the wait is what's left of the interval once the answer is in. A wait after each answer made
+            // "every second" every 1.4 to 2 s, the Mac taking 0.4 to 1 s to answer (responsiveness pass, 2026-12-09).
+            Task { [weak self] in while !Task.isCancelled { let began = Date(); if self?.screenOpen != true { await self?.refreshLive() }; try? await Task.sleep(nanoseconds: Self.rest(MacPrefs.liveEvery, since: began)) } },
         ]
     }
     func stop() { loops.forEach { $0.cancel() }; loops = [] }
+    // What's left of an interval begun at `since`, never under a fifth of it, so a slow answer never sets off a burst.
+    nonisolated static func rest(_ every: Double, since: Date) -> UInt64 {
+        UInt64(max(every * 0.2, every - Date().timeIntervalSince(since)) * 1e9)
+    }
     // One missed answer from the Mac: unreachable once they've run 25 s with nothing between (Reach). The last readings
     // stay on screen through it and after: blanked, the tiles fell back to the older full status (Richard, 2026-11-12).
     private func missed(since started: Date) {
