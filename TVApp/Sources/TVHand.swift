@@ -224,6 +224,9 @@ enum ThrowRules {
         // going up. A quick flick's last-moment speed reads low (round 7: 130-190 pt in 0.14-0.27 s read 97-341 pt/s, and
         // four of twelve page flicks were put back).
         if !lifted, v.height < 0, progress(offset.height) >= 0.25, Date().timeIntervalSince(downAt) < 0.45 { return .thrown }
+        // Over the commit line (its haptic has told him it will go) and let go still or still rising: sent. Judged
+        // only by speed below, a card held over the line and let go at rest was put back (gate on ce17924, shelf-cold).
+        if above && v.height <= 0 { return .thrown }
         guard up, v.height <= -ThrowRules.leastThrow else { return .back }
         // A title page's own card is a flick target and nothing else (no scroll under it): any quick flick up sends it
         // (Richard, 12-03: "i want to press a show and a stream if prompted and flick it to my tv").

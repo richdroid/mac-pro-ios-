@@ -309,20 +309,21 @@ struct IslandSmallCover: View {
             .accessibilityValue(!stale && !state.playing ? "Paused" : "")
     }
 }
-// The small island, either side of the camera: the cover, and beside it a sound mark, lit while it plays and faint while
-// paused. No time here: a running clock takes whatever room the system gives and was cut to "6:1" (Richard, 12-04: "looks
+// The small island, either side of the camera: the cover, and beside it a sound mark while it plays (paused: the cover
+// dimmed, no mark). No time here: a running clock takes whatever room the system gives and was cut to "6:1" (Richard, 12-04: "looks
 // retarded"; he is fine with the time and bar only in the opened island). Never a key's glyph: nothing here can be
 // pressed, and "⏸" read as a key (11-10). Out of date, the cover alone.
 struct IslandCompactTrailing: View {
     let state: TVIslandAttributes.ContentState
     let stale: Bool
     var body: some View {
-        if stale { EmptyView() }
+        // Paused, no mark: the dimmed cover says it, and a faint sound mark on a paused film said nothing (gate, 12-09).
+        if stale || !state.playing { EmptyView() }
         else {
             Image(systemName: "waveform").font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(state.playing ? TVLook.accent : .white.opacity(0.35))
+                .foregroundStyle(TVLook.accent)
                 .frame(width: 24, height: 24)
-                .accessibilityLabel(state.playing ? "Playing" : "Paused")
+                .accessibilityLabel("Playing")
         }
     }
 }
