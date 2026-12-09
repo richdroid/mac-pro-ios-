@@ -607,9 +607,19 @@ struct MacHealthView: View {
         let h = m / 60, r = m % 60
         return (h == 1 ? "an hour" : "\(h) hours") + (r == 0 ? "" : r == 1 ? " and a minute" : " and \(r) minutes")
     }
+    // Quit and Wait side by side where they fit (open), one over the other where they don't (folded, two programs).
     @ViewBuilder func stuckActions(_ g: MacGroup) -> some View {
-        let choices = stuckChoices(g)
         VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { stuckButtons(g) }
+                VStack(alignment: .leading, spacing: 8) { stuckButtons(g) }
+            }
+            if let quitNote { Text(quitNote).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+    @ViewBuilder func stuckButtons(_ g: MacGroup) -> some View {
+        let choices = stuckChoices(g)
+        Group {
             ForEach(choices) { c in
                 let force = quitRefused.contains(c.pid)
                 Button { Task { await quit(c, force: force) } } label: {
@@ -622,7 +632,6 @@ struct MacHealthView: View {
                 Button("Wait") { withAnimation(Motion.quick) { stuckWaited = since } }.buttonStyle(.bordered).disabled(quitting != nil)
                     .findSpot("stuck-wait")
             }
-            if let quitNote { Text(quitNote).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
         }
     }
     func quit(_ c: StuckChoice, force: Bool) async {
