@@ -346,7 +346,8 @@ struct GraphicsCard: View {
         let spark = store.live?.hist.gpu ?? line
         Group {
             if !cards.isEmpty {
-                let now = spark.last.map { Int($0.rounded()) } ?? Int((gpu?.total ?? 0).rounded())
+                // The figure from the same reading as the cards under it, so the card never disagrees with itself.
+                let now = Int((cards.map(\.busy).max() ?? gpu?.total ?? 0).rounded())
                 VStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(alignment: .firstTextBaseline) {

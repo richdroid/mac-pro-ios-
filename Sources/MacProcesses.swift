@@ -9,6 +9,16 @@ struct MacProcess: Decodable, Identifiable, Hashable {
     var title: String?, purpose: String?, count: Int?
     var plain: String { title ?? name }
     var id: Int { pid }
+    // The small line: the Mac's own name (not for a group, where it's only one helper's, "Google Chrome Helper" under
+    // Google Chrome), the other figure, how many processes, and why it can't be quit unless the name already says so
+    // ("Claude session" under "Claude session — Mac Pro app").
+    func detailLine(_ other: String) -> String {
+        let group = (count ?? 1) > 1
+        let raw = !group && title != nil && title != name ? name : nil
+        let said = (plain + " " + (purpose ?? "")).lowercased()
+        let why = locked.flatMap { said.contains($0.lowercased()) ? nil : $0 }
+        return [raw, other, group ? "\(count!) processes" : nil, why].compactMap { $0 }.joined(separator: " · ")
+    }
 }
 struct ProcessReport: Decodable { let cpu: [MacProcess]; let mem: [MacProcess] }
 
@@ -45,12 +55,11 @@ struct ProcessesView: View {
         let cpu = String(format: "%.0f%%", p.cpu), mem = Format.memory(p.mem)
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(p.plain).font(.body.weight(.semibold)).lineLimit(1)
+                // Whole, on two lines if need be ("Claude session — Mac Pro…" was cut folded, gate 12-09).
+                Text(p.plain).font(.body.weight(.semibold)).lineLimit(2)
                 if let purpose = p.purpose { Text(purpose).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
-                // The raw name small, with how many processes it is and the other figure; a lock says why it can't be quit.
-                let n = (p.count ?? 1) > 1 ? " · \(p.count!) processes" : ""
-                Text([p.title != nil && p.title != p.name ? p.name : nil, (by == .cpu ? mem : "\(cpu) CPU") + n, p.locked].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                Text(p.detailLine(by == .cpu ? mem : "\(cpu) CPU"))
+                    .font(.caption).foregroundStyle(.tertiary).lineLimit(2)
             }
             Spacer(minLength: 8)
             if working == p.pid { ProgressView() }

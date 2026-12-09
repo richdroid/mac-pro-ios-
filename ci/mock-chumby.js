@@ -153,6 +153,8 @@ const liveMac = () => {
   if (!liveHist.v) { liveHist.v = JSON.parse(JSON.stringify(m.hist)); liveHist.base = JSON.parse(macStatus).hist; liveHist.at = n; }
   for (; liveHist.at < n; liveHist.at++) for (const k of Object.keys(liveHist.v)) { const h = liveHist.v[k], b = liveHist.base[k]; h.push(b[(liveHist.at + k.length) % b.length] * (0.7 + (liveHist.at % 5) / 8)); h.shift(); }
   m.hist = JSON.parse(JSON.stringify(liveHist.v));
+  // The cards agree with the line's newest sample, as the bridge's busier card is that sample (12-09).
+  if (m.gpu && m.hist.gpu) { const g = Math.round(m.hist.gpu[m.hist.gpu.length - 1]); m.gpu.gpus[0].busy = g; m.gpu.total = Math.max(g, m.gpu.gpus[1].busy); }
   m.temps.forEach((t, i) => { t.c = Math.round(t.c + ((n * (i + 3)) % 7) - 3); });
   // Every 8 s a figure loses and gains a digit, for the films of a unit beside its rolling number (gate 2 on
   // chumby-fix-1127): CPU 100 %, 99, 9, 10; the first sensor 100°F, then 99°F.

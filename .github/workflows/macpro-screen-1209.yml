@@ -88,7 +88,8 @@ jobs:
           landscape() {
             local d=$1 x=$2
             date; echo "landscape $x"
-            shot screen-keys$x $d 8 -tab 0 -pose screenkeys -openScreen YES
+            # The first launch after a turn is slow to draw (round 1's open-flat still was black): longer.
+            shot screen-keys$x $d 12 -tab 0 -pose screenkeys -openScreen YES
             shot screen-keys-safari$x $d 8 -tab 0 -pose screenkeys -openScreen YES -screenFakeFront com.apple.Safari
             shot screen-keys-finder$x $d 8 -tab 0 -pose screenkeys -openScreen YES -screenFakeFront com.apple.finder
             shot screen-keys-other$x $d 8 -tab 0 -pose screenkeys -openScreen YES -screenFakeFront com.apple.TextEdit

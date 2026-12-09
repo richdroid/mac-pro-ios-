@@ -1395,12 +1395,17 @@ struct RemoteScreenView: View {
     static func isArrow(_ k: ScreenContext.Key) -> Bool {
         k.mods.isEmpty && [MacKey.up, MacKey.down, MacKey.left, MacKey.right].contains(k.sym)
     }
+    // The build's stills of each app's keys name that app too (screenFakeFront), not the stand-in Mac's Terminal.
+    var posedFrontName: String? {
+        guard !model.pose.isEmpty, let b = UserDefaults.standard.string(forKey: "screenFakeFront") else { return nil }
+        return ["com.apple.Safari": "Safari", "com.apple.finder": "Finder", "com.apple.TextEdit": "TextEdit", "local.macpro.console": "MacPro Console"][b]
+    }
     // The app's side, at the left edge: its button (glyph and name), its own keys, and ⌘ while typing.
     // Keys without a modifier (esc, Tab) repeat while held, as on the keyboard (11-07).
     func appCapsule(_ l: DockLevel, anchored: Bool) -> some View {
         let k = Self.dockKey, own = context.keys.filter { !Self.isArrow($0) }
         return capsule {
-            namedAppButton(front.now?.front?.name ?? lastFrontName, anchored: anchored, showName: l.name)
+            namedAppButton(posedFrontName ?? front.now?.front?.name ?? lastFrontName, anchored: anchored, showName: l.name)
             ForEach(Array(own.prefix(l.keys).enumerated()), id: \.offset) { _, c in
                 if c.mods.isEmpty {
                     MacKeyCap(label: c.label, icon: c.icon, sym: c.sym, keys: keys, a11y: c.a11y, size: c.icon == nil ? 15 : 17, glass: true)
