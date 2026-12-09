@@ -1,0 +1,141 @@
+name: Mac Pro pass check (macpro-pass-1209-base)
+# Temporary, branch-only: the responsiveness pass (live figures on the beat, a tab arriving with the latest), and
+# Everything's Programs card naming the program, how long it has hung, Wait and Quit before any restart (Richard,
+# 2026-12-09; later list 20). Every posture: folded, open portrait, open flat.
+on:
+  push:
+    branches: [macpro-pass-1209-base]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: macpro-pass-1209-base
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Draw the launch art
+        run: swift ci/launch-glow.swift Assets.xcassets/LaunchHero.imageset
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          xcodebuild -project MacPro.xcodeproj -scheme MacPro -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
+      - name: Shots and films
+        continue-on-error: true
+        timeout-minutes: 85
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          P=build-sim/Build/Products/Debug-iphonesimulator
+          xcrun simctl install "$DEVICE" $P/MacPro.app
+          node ci/mock-chumby.js &
+          sleep 2
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          open -a DeviceHub; sleep 10
+          MAC=local.macpro.MacPro
+          PORT=9001
+          caches() { local c; c=$(xcrun simctl get_app_container "$DEVICE" $MAC data 2>/dev/null) && echo "$c/Library/Caches"; }
+          spot() { local c; c=$(caches) && awk -v n="$1" '$1 == "spot" && $2 == n {print $3" "$4}' "$c/back-at.txt" 2>/dev/null | head -1; }
+          logs() {
+            local c; c=$(caches) || return 0
+            [ -f "$c/swipe-log.txt" ] && mv "$c/swipe-log.txt" dist/$1-swipe.log
+            [ -f "$c/frame-log.txt" ] && mv "$c/frame-log.txt" dist/$1-frames.log && tail -1 dist/$1-frames.log
+            true
+          }
+          # A still: name, display, wait, app args (PORT picks the stand-in Mac).
+          shot() {
+            local n=$1 d=$2 wait=$3; shift 3
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT "$@" > /dev/null
+            sleep $wait
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n.png > /dev/null 2>&1
+            xcrun simctl terminate "$DEVICE" $MAC || true
+          }
+          # A film: name, display, tail, then app args. The live figures every second from the Mac whose readings move (9021).
+          film() {
+            local n=$1 d=$2 tail=$3; shift 3
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/macpro-$n.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            echo "$n launched at $(date -u +%T.%N | cut -c1-11) UTC"
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -frameLog YES -swipeLog YES "$@" > /dev/null
+            sleep $tail
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-end.png > /dev/null 2>&1
+            kill -INT $REC; wait $REC
+            logs macpro-$n
+            xcrun simctl terminate "$DEVICE" $MAC || true
+          }
+          # Everything's Programs card on film: Wait tapped (the card calms to orange, Quit stays), then Quit (the card
+          # goes and the page says everything is running). The buttons are found where the app says they are.
+          programsfilm() {
+            local n=$1 d=$2; shift 2
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/macpro-$n.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -findBack YES -frameLog YES "$@" > /dev/null
+            sleep 9
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-1-card.png > /dev/null 2>&1
+            at=$(spot stuck-wait); echo "$n wait at '$at'"
+            [ -n "$at" ] && { $D "$DEVICE" touch $at 0.08 || echo "tap failed"; }
+            sleep 3
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-2-waited.png > /dev/null 2>&1
+            at=$(spot stuck-quit-12); echo "$n quit at '$at'"
+            [ -n "$at" ] && { $D "$DEVICE" touch $at 0.08 || echo "tap failed"; }
+            sleep 4
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-3-quit.png > /dev/null 2>&1
+            kill -INT $REC; wait $REC
+            logs macpro-$n
+            xcrun simctl terminate "$DEVICE" $MAC || true
+          }
+          posture() {
+            local d=$1 x=$2
+            date; echo "posture $x"
+            shot status$x $d 10 -tab 0
+            PORT=9021 film status-live$x $d 12 -tab 0
+            PORT=9021 film tabs$x $d 6 -tab 1
+            shot health$x $d 8 -tab 5 -pose health
+            shot health-programs$x $d 8 -tab 5 -pose healthprograms
+            shot health-programs2$x $d 8 -tab 5 -pose healthprograms2
+            shot health-one-old$x $d 8 -tab 5 -pose healthone
+            programsfilm health-programs-film$x $d -tab 5 -pose healthprograms
+            shot processes$x $d 8 -tab 0 -openProcesses cpu
+            shot fans$x $d 8 -tab 5 -pose fans
+            shot storage$x $d 8 -tab 5 -pose storage
+            PORT=9021 film history-cpu$x $d 10 -tab 0 -openHistory cpu
+          }
+          $D "$DEVICE" pose closed || true; sleep 5
+          posture 1 -folded
+          $D "$DEVICE" pose open || true; sleep 5
+          $D "$DEVICE" rotate 1 || true; sleep 5
+          posture 3 -portrait
+          $D "$DEVICE" rotate 3 || true; sleep 5
+          posture 3 -open
+          date
+          ls dist | wc -l; du -sh dist
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && zip -qr ../shots.zip . -i '*.png' || zip -q ../shots.zip /dev/null)
+          (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
+          (cd dist && zip -qr ../logs.zip . -i '*.log' || zip -q ../logs.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          gh release view macpro-pass-1209-base >/dev/null 2>&1 || gh release create macpro-pass-1209-base --prerelease --title "Mac Pro pass check (macpro-pass-1209-base)" --notes "Temporary shots for the macpro-pass-1209-base branch."
+          for f in shots.zip films.zip logs.zip status.txt; do
+            for i in 1 2 3; do gh release upload macpro-pass-1209-base "$f" --clobber && break; sleep 15; done
+          done
