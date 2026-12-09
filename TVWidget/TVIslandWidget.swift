@@ -309,21 +309,20 @@ struct IslandSmallCover: View {
             .accessibilityValue(!stale && !state.playing ? "Paused" : "")
     }
 }
-// The small island, either side of the camera: the cover, and what it's doing. Playing, the time left, counting down
-// by itself; paused, nothing (the cover beside it is dimmed). Never a key's glyph: nothing here can be pressed, and "⏸"
-// read as a key. Out of date, the cover alone.
+// The small island, either side of the camera: the cover, and beside it a sound mark, lit while it plays and faint while
+// paused. No time here: a running clock takes whatever room the system gives and was cut to "6:1" (Richard, 12-04: "looks
+// retarded"; he is fine with the time and bar only in the opened island). Never a key's glyph: nothing here can be
+// pressed, and "⏸" read as a key (11-10). Out of date, the cover alone.
 struct IslandCompactTrailing: View {
     let state: TVIslandAttributes.ContentState
     let stale: Bool
     var body: some View {
-        if stale || !state.playing { EmptyView() }
-        else if let a = state.start, let b = state.end, b > a {
-            // A running time takes all the room it's offered, so it's given exactly its own: "13:16" at 12 pt is 36 pt wide, and
-            // the 40 it had left "13:1(" cut on the glass (Richard, 2026-11-14: "look at the corner"). Whole, never cut.
-            Text(timerInterval: a...b, countsDown: true).font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(TVLook.accent)
-                .multilineTextAlignment(.trailing).lineLimit(1).minimumScaleFactor(0.8).frame(width: b.timeIntervalSince(a) >= 3600 ? 52 : 44, alignment: .trailing)
-        } else {
-            Image(systemName: "waveform").font(.system(size: 14, weight: .semibold)).foregroundStyle(TVLook.accent).accessibilityLabel("Playing")
+        if stale { EmptyView() }
+        else {
+            Image(systemName: "waveform").font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(state.playing ? TVLook.accent : .white.opacity(0.35))
+                .frame(width: 24, height: 24)
+                .accessibilityLabel(state.playing ? "Playing" : "Paused")
         }
     }
 }

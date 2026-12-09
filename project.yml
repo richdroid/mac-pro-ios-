@@ -185,6 +185,9 @@ targets:
         CFBundleURLTypes: [{ CFBundleURLName: tvremoteapp, CFBundleURLSchemes: [tvremoteapp] }]
         CADisableMinimumFrameDurationOnPhone: true
         NSSupportsLiveActivities: true
+        # The Mac pushes the Now Playing card's changes (play, pause, a new episode) as they happen: without this iOS gives
+        # an app a small budget of urgent card pushes an hour and quietly holds back the rest (12-09).
+        NSSupportsLiveActivitiesFrequentUpdates: true
         # The Now Playing card's occasional refresh while the app is closed (TVBackground); audio: Play on iPhone carries on
         # playing in Picture in Picture and with the screen locked.
         UIBackgroundModes: [fetch]
