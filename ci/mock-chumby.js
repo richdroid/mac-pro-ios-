@@ -102,11 +102,19 @@ macMock.displayOn = false;
 const macStatusAt = JSON.stringify(macMock);
 let macStatus = macStatusAt.replace('"at":-4242', `"at":${Date.now() - 120000}`);
 setInterval(() => { macStatus = macStatusAt.replace('"at":-4242', `"at":${Date.now() - 120000}`); }, 30000);
-const macProc = (pid, name, cpu, mem, locked) => ({ pid, start: 'Fri Oct 30 23:11:35 2026', name, cpu, mem: mem * 1048576, locked });
-const macProcs = JSON.stringify({
-  cpu: [macProc(40, 'Google Chrome Helper', 84, 610, null), macProc(41, 'WindowServer', 22, 240, 'System process'), macProc(42, 'Claude Code', 12, 690, 'Claude session'), macProc(43, 'Music', 6, 380, null), macProc(44, 'node', 3, 310, 'The dashboard'), macProc(45, 'Tailscale', 2, 118, 'Keeps remote access')],
-  mem: [macProc(42, 'Claude Code', 12, 690, 'Claude session'), macProc(40, 'Google Chrome Helper', 84, 610, null), macProc(46, 'mediaanalysisd', 0, 490, 'System process'), macProc(43, 'Music', 6, 380, null), macProc(44, 'node', 3, 310, 'The dashboard'), macProc(47, 'Code Helper', 1, 290, null)],
-});
+const macProc = (pid, name, cpu, mem, locked, title, purpose, count) => ({ pid, start: 'Fri Oct 30 23:11:35 2026', name, cpu, mem: mem * 1048576, locked, title, purpose, count });
+const macProcRows = [
+  macProc(40, 'Google Chrome Helper', 84, 1610, null, 'Google Chrome', 'App', 9),
+  macProc(41, 'WindowServer', 22, 240, 'System process', 'Screen drawing', 'Draws everything on the screen', 1),
+  macProc(42, 'claude', 12, 690, 'Claude session', 'Claude session — Mac Pro app', 'A Claude Code session working on this Mac', 1),
+  macProc(43, 'Music', 6, 380, null, 'Music', 'A built-in macOS app', 3),
+  macProc(44, 'node', 3, 310, 'The dashboard', 'Mac Pro bridge', 'Runs the phone app’s connection to this Mac', 1),
+  macProc(45, 'mds', 2.4, 190, 'System process', 'Spotlight', 'Indexes files so search finds them', 6),
+  macProc(47, 'shairport-sync', 1.8, 24, 'Background service', 'AirPlay receiver', 'Receives music sent to this Mac over AirPlay', 1),
+  macProc(48, 'MacProConsole', 1.1, 150, 'Background service', 'Console (Mac screen)', 'The full-screen dashboard on the Mac’s own display', 1),
+  macProc(46, 'mediaanalysisd', 0, 490, 'System process', 'Photos', 'Analyses and syncs the photo library', 1),
+];
+const macProcs = JSON.stringify({ cpu: macProcRows, mem: macProcRows.slice().sort((a, b) => b.mem - a.mem) });
 // His apps' own icons for the Apps tab, from the repo's icon sets.
 const appIcon = (q, s) => { const n = decodeURIComponent(q.url.slice('/ios/icon/'.length)), f = { 'MacPro.ipa': 'Assets.xcassets', 'Chumby.ipa': 'ChumbyApp/Assets.xcassets', 'TV.ipa': 'TVApp/Assets.xcassets' }[n]; try { const png = require('fs').readFileSync(f ? require('path').join(__dirname, '..', f, 'AppIcon.appiconset/icon.png') : require('path').join(__dirname, 'mock-icons', n.replace(/\.ipa$/, '') + '.png')); s.setHeader('content-type', 'image/png'); s.end(png); } catch { s.statusCode = 404; s.end(); } };
 // The Mac's routes, for the still Mac (9001) and the one whose figures move (9021).
@@ -183,9 +191,9 @@ const realMac = () => {
   m.load = [29 + (n % 9), 33.4, 28.3];
   const rx = [3477, 21907, 48427151, 159693, 6879, 628813, 12716515, 42351], tx = [2971, 746060, 17843, 311321, 4296, 819439, 9610, 148404];
   m.net.rxRate = rx[n % rx.length] * (0.9 + (n % 3) / 10); m.net.txRate = tx[(n * 3) % tx.length];
-  for (const k of Object.keys(m.hist)) { const h = Array.from({ length: 120 }, (_, i) => { const j = n - 120 + i; return k === 'cpu' ? 80 + (j * 7) % 19 : k === 'mem' ? 43 + (j % 3) : (rx[(j * 5) % rx.length] / (k === 'tx' ? 9 : 1)); }); m.hist[k] = h; }
+  m.hist.gpu = Array.from({ length: 120 }, (_, i) => 28 + ((n - 120 + i) * 5) % 17); for (const k of Object.keys(m.hist).filter(k => k !== 'gpu')) { const h = Array.from({ length: 120 }, (_, i) => { const j = n - 120 + i; return k === 'cpu' ? 80 + (j * 7) % 19 : k === 'mem' ? 43 + (j % 3) : (rx[(j * 5) % rx.length] / (k === 'tx' ? 9 : 1)); }); m.hist[k] = h; }
   m.temps = [['CPU', 81.7], ['GPU A', 62.9], ['GPU B', 63.1], ['Memory', 59.2], ['Chipset', 59], ['Drive', 52.1], ['Power supply', 63.8], ['Intake air', 30.6]].map(([name, c], i) => ({ name, c: Math.round((c + ((n * (i + 3)) % 5) * 0.4 - 0.8) * 10) / 10 }));
-  m.procs = Array.from({ length: 8 }, (_, i) => { const name = realNames[(n * 5 + i * 7) % realNames.length]; return { pid: 1000 + ((n + i * 3) % 12), cpu: Math.round((24.8 - i * 2.6 + (n % 4)) * 10) / 10, mem: Math.round(((n + i) % 7) * 6) / 10, name }; });
+  m.gpu = { gpus: [{ busy: 30 + (n % 9), vramUsed: 6.1e8, vramTotal: 1.088e9 }, { busy: 6 + (n % 5), vramUsed: 4.2e8, vramTotal: 1.652e9 }], total: 30 + (n % 9) }; m.procs = Array.from({ length: 8 }, (_, i) => { const name = realNames[(n * 5 + i * 7) % realNames.length]; return { pid: 1000 + ((n + i * 3) % 12), cpu: Math.round((24.8 - i * 2.6 + (n % 4)) * 10) / 10, mem: Math.round(((n + i) % 7) * 6) / 10, name }; });
   m.disk.free = macDisk.free - (n % 50) * 4e5; m.disk.total = macDisk.total; m.disk.used = m.disk.total - m.disk.free;
   m.at = n * 1000;
   return m;

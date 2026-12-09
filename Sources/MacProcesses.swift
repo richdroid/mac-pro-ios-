@@ -4,6 +4,10 @@ import SwiftUI
 struct MacProcess: Decodable, Identifiable, Hashable {
     let pid: Int, start: String, name: String, cpu: Double, mem: Double
     let locked: String?
+    // The Mac's plain name for it and one line on what it does (2026-12-08); the raw name is `name`. `count` is how many
+    // processes the row stands for (an app and its helpers). Older Macs send none of these.
+    var title: String?, purpose: String?, count: Int?
+    var plain: String { title ?? name }
     var id: Int { pid }
 }
 struct ProcessReport: Decodable { let cpu: [MacProcess]; let mem: [MacProcess] }
@@ -41,12 +45,17 @@ struct ProcessesView: View {
         let cpu = String(format: "%.0f%%", p.cpu), mem = Format.memory(p.mem)
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(p.name).lineLimit(1)
-                Text(p.locked ?? (by == .cpu ? mem : "\(cpu) CPU")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                Text(p.plain).font(.body.weight(.semibold)).lineLimit(1)
+                if let purpose = p.purpose { Text(purpose).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+                // The raw name small, with how many processes it is and the other figure; a lock says why it can't be quit.
+                let n = (p.count ?? 1) > 1 ? " · \(p.count!) processes" : ""
+                Text([p.title != nil && p.title != p.name ? p.name : nil, (by == .cpu ? mem : "\(cpu) CPU") + n, p.locked].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.tertiary).lineLimit(1)
             }
             Spacer(minLength: 8)
             if working == p.pid { ProgressView() }
             else if p.locked != nil { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Can’t be quit from here") }
+            else { Image(systemName: "xmark.circle").font(.body).foregroundStyle(.secondary).accessibilityLabel("Can be quit") }
             Text(by == .cpu ? cpu : mem).font(.body.weight(.medium)).monospacedDigit()
         }
         .contentShape(Rectangle())
@@ -124,7 +133,7 @@ struct ProcessesView: View {
             // Gone from the list says it quit; only a process that stayed needs a word.
             let gone = try await model.api.quitProcess(p.process, force: p.force)
             if gone { note = nil }
-            else if p.force { note = "\(p.process.name) is still running." }
+            else if p.force { note = "\(p.process.plain) is still running." }
             else { note = nil; pending = Pending(process: p.process, force: true) }
         } catch { note = AppModel.say(error) }
         await load()
@@ -156,7 +165,7 @@ struct ProcessesView: View {
     }
     var dialogTitle: String {
         guard let pending else { return "" }
-        return pending.force ? "\(pending.process.name) didn’t quit. Force it?" : "Quit \(pending.process.name)?"
+        return pending.force ? "\(pending.process.plain) didn’t quit. Force it?" : "Quit \(pending.process.plain)?"
     }
 }
 

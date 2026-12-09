@@ -7,7 +7,10 @@ struct Status: Decodable {
     struct Memory: Decodable { let used: Double; let total: Double }
     struct Disk: Decodable { let total: Double; let used: Double; let free: Double }
     struct Network: Decodable { let iface: String; let kind: String; let ip: String; let rxRate: Double; let txRate: Double }
-    struct History: Decodable { let cpu: [Double]; let mem: [Double]; let rx: [Double]; let tx: [Double] }
+    struct History: Decodable { let cpu: [Double]; let mem: [Double]; let rx: [Double]; let tx: [Double]; var gpu: [Double]? }
+    // The Mac's graphics cards (two on this Mac Pro): how busy each is, and its video memory. Nil from a bridge older than 12-08.
+    struct GPUCard: Decodable, Hashable { let busy: Double; var vramUsed: Double?; var vramTotal: Double? }
+    struct GPU: Decodable, Hashable { let gpus: [GPUCard]; let total: Double }
     struct App: Decodable, Identifiable { let name: String; let pid: Int; let cpu: Double?; let mem: Double?; var id: Int { pid } }
     struct Process: Decodable, Identifiable { let pid: Int; let cpu: Double; let mem: Double; let name: String; var id: Int { pid } }
     struct Peer: Decodable, Identifiable { let name: String; let os: String; let online: Bool; var id: String { name } }
@@ -147,6 +150,7 @@ struct Status: Decodable {
     let publicUrl: String; let typing: String; let iphone: Bool; let iloader: Bool
     let macLogin: Bool; let screen: String; let agentStale: Bool; let ios: IOSStatus
     var displayOn: Bool?
+    var gpu: GPU?
     // How many of the Mac's notifications are on its screen (Status's row to them); nil from a bridge older than 11-28.
     var macNotifications: Int?
     var temps: [Temp]?
@@ -171,7 +175,7 @@ struct Status: Decodable {
     // sessions, apps and alerts here, since a status that doesn't decode is dropped whole (audit, 2026-11-10).
     enum CodingKeys: String, CodingKey {
         case model, macos, build, uptime, load, cpuModel, cpu, mem, disk, net, hist, apps, installed, procs, tailscale, claude, usage, upgrade, oclp, sharing
-        case publicUrl, typing, iphone, iloader, macLogin, screen, agentStale, ios, displayOn, macNotifications, temps, heat, services, iosApps, alerts, apiUsage, publicUp, healthBad, healthAt
+        case gpu, publicUrl, typing, iphone, iloader, macLogin, screen, agentStale, ios, displayOn, macNotifications, temps, heat, services, iosApps, alerts, apiUsage, publicUp, healthBad, healthAt
     }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -191,7 +195,7 @@ struct Status: Decodable {
         publicUrl = opt(.publicUrl) ?? ""; typing = opt(.typing) ?? ""; iphone = opt(.iphone) ?? false; iloader = opt(.iloader) ?? false
         macLogin = opt(.macLogin) ?? false; screen = opt(.screen) ?? ""; agentStale = opt(.agentStale) ?? false
         ios = opt(.ios) ?? IOSStatus(hasPhone: false, signedIn: true, ready: false, installedAt: 0, nextDue: 0, lastResult: "", resigning: false, job: IOSJob(state: "", message: ""))
-        displayOn = opt(.displayOn); macNotifications = opt(.macNotifications); temps = opt(.temps); heat = opt(.heat); services = opt(.services); iosApps = opt(.iosApps); alerts = opt(.alerts)
+        displayOn = opt(.displayOn); gpu = opt(.gpu); macNotifications = opt(.macNotifications); temps = opt(.temps); heat = opt(.heat); services = opt(.services); iosApps = opt(.iosApps); alerts = opt(.alerts)
         apiUsage = opt(.apiUsage); publicUp = opt(.publicUp); healthBad = opt(.healthBad); healthAt = opt(.healthAt)
     }
 }
