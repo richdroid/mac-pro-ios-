@@ -112,6 +112,8 @@ jobs:
             shot health-programs2$x $d 8 -tab 5 -pose healthprograms2
             shot health-one-old$x $d 8 -tab 5 -pose healthone
             programsfilm health-programs-film$x $d -tab 5 -pose healthprograms
+            # Two hung, one an app and one a part of macOS (no Quit for it): Wait, then Chrome quit, Spotlight left.
+            programsfilm health-programs2-film$x $d -tab 5 -pose healthprograms2
             shot processes$x $d 8 -tab 0 -openProcesses cpu
             shot fans$x $d 8 -tab 5 -pose fans
             shot storage$x $d 8 -tab 5 -pose storage
