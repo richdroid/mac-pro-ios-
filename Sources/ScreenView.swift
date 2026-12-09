@@ -1414,6 +1414,10 @@ struct RemoteScreenView: View {
         guard !model.pose.isEmpty, let b = UserDefaults.standard.string(forKey: "screenFakeFront") else { return nil }
         return ["com.apple.Safari": "Safari", "com.apple.finder": "Finder", "com.apple.TextEdit": "TextEdit", "local.macpro.console": "MacPro Console"][b]
     }
+    // The keyboard really up, not the key that asked for it: its height changes inside the keyboard's own animation
+    // (followKeyboard), so ⌘ and ← → come and go with the keyboard. Keyed to the key, they swapped half a second ahead of
+    // it both ways, in one frame (gate 12-09, kb-open f070–f081).
+    var keyboardUp: Bool { keyboardHeight > 0 }
     // The app's side, at the left edge: its button (glyph and name), its own keys, and ⌘ while typing.
     // Keys without a modifier (esc, Tab) repeat while held, as on the keyboard (11-07).
     func appCapsule(_ l: DockLevel, anchored: Bool) -> some View {
@@ -1429,7 +1433,7 @@ struct RemoteScreenView: View {
                     glyphKey(c.label, icon: c.icon, c.a11y) { keys.tap(c.sym, with: c.mods) }
                 }
             }
-            if typing, l.command {
+            if keyboardUp, l.command {
                 MacKeyCap(label: "⌘", sym: MacKey.command, keys: keys, a11y: "Command", size: 16, glass: true).frame(width: k, height: k)
             }
         }
@@ -1439,8 +1443,8 @@ struct RemoteScreenView: View {
     func rightCluster(sideArrows: Bool) -> some View {
         let k = Self.dockKey
         let arrows = context.keys.filter(Self.isArrow).map { ($0.sym, $0.icon ?? "", $0.a11y) }
-        let nav = (typing && sideArrows ? [(MacKey.left, "arrow.left", "Left arrow")] : []) + arrows
-            + (typing && sideArrows ? [(MacKey.right, "arrow.right", "Right arrow")] : [])
+        let nav = (keyboardUp && sideArrows ? [(MacKey.left, "arrow.left", "Left arrow")] : []) + arrows
+            + (keyboardUp && sideArrows ? [(MacKey.right, "arrow.right", "Right arrow")] : [])
         return HStack(spacing: 8) {
             capsule { dockTools() }
             if context != .console {
