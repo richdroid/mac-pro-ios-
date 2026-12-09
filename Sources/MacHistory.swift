@@ -338,14 +338,13 @@ struct HistoryView: View {
 // when the Mac sends no cards (a bridge older than 12-08).
 struct GraphicsCard: View {
     @EnvironmentObject var model: AppModel
-    @EnvironmentObject var store: LiveStore
     @State private var gpu: Status.GPU?
     @State private var line: [Double] = []
     var body: some View {
         let cards = gpu?.gpus ?? []
-        let spark = store.live?.hist.gpu ?? line
         Group {
-            if !cards.isEmpty {
+            // "nographics": the build's film of the same page without the card, to weigh what it costs to draw.
+            if !cards.isEmpty, model.pose != "nographics" {
                 // The figure from the same reading as the cards under it, so the card never disagrees with itself.
                 let now = Int((cards.map(\.busy).max() ?? gpu?.total ?? 0).rounded())
                 VStack(spacing: 0) {
@@ -356,12 +355,7 @@ struct GraphicsCard: View {
                             Text("\(now)%").font(.body.weight(.medium)).monospacedDigit()
                                 .contentTransition(.numericText()).animation(.easeOut(duration: 0.2), value: now)
                         }
-                        if spark.count > 1 {
-                            LiveSpark(values: spark, top: 100, slide: NavTransit.shared.active ? nil : min(MacPrefs.liveEvery, 2))
-                                .frame(height: 42).padding(.top, 10)
-                            Text(cards.count > 1 ? "The busier card, last two minutes" : "Last two minutes")
-                                .font(.caption).foregroundStyle(.secondary).padding(.top, 6)
-                        }
+                        GraphicsLine(fallback: line, two: cards.count > 1)
                     }
                     .padding(14)
                     ForEach(cards.indices, id: \.self) { i in
@@ -386,6 +380,21 @@ struct GraphicsCard: View {
             if let used = c.vramUsed, let all = c.vramTotal, all > 0 {
                 Text("\(Format.bytes(used)) of \(Format.bytes(all)) video memory").monospacedDigit()
             }
+        }
+    }
+}
+// The card's line alone watches the live readings, so each second redraws only it (Core Animation slides it).
+struct GraphicsLine: View {
+    @EnvironmentObject var store: LiveStore
+    let fallback: [Double]
+    let two: Bool
+    var body: some View {
+        let spark = store.live?.hist.gpu ?? fallback
+        if spark.count > 1 {
+            LiveSpark(values: spark, top: 100, slide: NavTransit.shared.active ? nil : min(MacPrefs.liveEvery, 2))
+                .frame(height: 42).padding(.top, 10)
+            Text(two ? "The busier card, last two minutes" : "Last two minutes")
+                .font(.caption).foregroundStyle(.secondary).padding(.top, 6)
         }
     }
 }
