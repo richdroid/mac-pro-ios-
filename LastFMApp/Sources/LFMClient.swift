@@ -110,8 +110,14 @@ actor LastFM {
 
     // A fresh reply, unless the kept one is younger than `fresh` seconds. Calls already on their way are shared.
     // `keep: false` for replies that go straight into the history database (a thousand pages need no second copy).
-    func call(_ method: String, _ params: [String: String] = [:], fresh: TimeInterval = 0, keep: Bool = true, lane: Lane = .interactive) async throws -> J {
+    // `keptOnly`: the kept reply of any age, at once, or nothing; never the network (a page's first frame shows what it
+    // showed last time, and the fresh answer replaces it in place; Richard, 12-09: "it doesn't update fast enough").
+    func call(_ method: String, _ params: [String: String] = [:], fresh: TimeInterval = 0, keep: Bool = true, lane: Lane = .interactive, keptOnly: Bool = false) async throws -> J {
         let ck = cacheKey(method, params)
+        if keptOnly {
+            guard !UserDefaults.standard.bool(forKey: "mockDown"), let (d, _) = DiskCache.read(ck), let o = try? JSONSerialization.jsonObject(with: d) else { throw LFMError.shape }
+            return J(o)
+        }
         // (-mockDown YES: nothing kept either, so the build can shoot each screen's note for Last.fm gone.)
         if fresh > 0, !UserDefaults.standard.bool(forKey: "mockDown"), let (d, when) = DiskCache.read(ck), Date().timeIntervalSince(when) < fresh, let o = try? JSONSerialization.jsonObject(with: d) { return J(o) }
         if let t = inFlight[ck] { return try await t.value }

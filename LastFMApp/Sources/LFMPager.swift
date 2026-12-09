@@ -233,13 +233,17 @@ struct Pager: View {
         GeometryReader { g in
             let side = (leading: insets.leading, trailing: insets.trailing)
             let W = max(g.size.width, 1)
-            let pw = max(W - side.leading - side.trailing, 1)
+            // The pages take the whole width, under the Duo's side strip too (Richard, 12-08: "an entire section of the screen
+            // that's just like almost inaccessible … everything's pushed like to accommodate it"); the strip keeps only the
+            // top, where its clock and Back sit beside the names, which still end at its leading edge (11-27).
+            let pw = max(W - side.leading, 1)
+            let namesW = max(W - side.leading - side.trailing, 1)
             let bars = (top: max(insets.top, g.safeAreaInsets.top), bottom: max(insets.bottom, g.safeAreaInsets.bottom, foot))
             let nameSize = PivotHeaders.size(panels.count, k)
             // WP7's top: the small capitals at the top margin (or on Back's row when the bar runs across the top), the
             // names right under them, nothing a bar's height lower (Richard, 2026-11-25: "artificially lowered").
             let tb = TopBar.caps(top: bars.top, height: capsHeight, pushed: true)
-            let heroSize = hero.map { Self.heroFit($0, pw, k) } ?? 0
+            let heroSize = hero.map { Self.heroFit($0, namesW, k) } ?? 0
             let heroH = hero == nil ? 0 : ceil(heroSize * 1.18)
             let heroTop = tb.below - ceil(heroSize * 0.14)
             let namesTop = (caps == nil ? tb.y : tb.below - ceil(nameSize * 0.12)) + heroH
@@ -271,9 +275,6 @@ struct Pager: View {
                     .background(alignment: .topLeading) { FastSettle(lander: motion.lander, pivot: true) }
                 }
                 .scrollTargetBehavior(WPPaging(width: W, count: slotCount, motion: motion))
-                // Nothing of a page under the side strip, mid-swipe either: the incoming page ran under Back and the clock
-                // ("2,969", pivot-charts 22.6 s; his rule 11-27). Cut at the strip's leading edge, as the names are.
-                .mask(alignment: .topLeading) { Rectangle().frame(width: max(1, W - side.trailing)) }
                 .scrollPosition($pos)
                 .defaultScrollAnchor(UnitPoint(x: slotCount > 1 ? CGFloat(mid) / CGFloat(slotCount - 1) : 0, y: 0))
                 .scrollIndicators(.hidden)
@@ -365,13 +366,14 @@ struct Pager: View {
                         .accessibilityAddTraits(.isHeader)
                 }
                 VStack(alignment: .leading, spacing: 0) {
-                    PivotHeaders(names: panels.map(\.header), motion: motion, pw: pw, lead: side.leading, size: nameSize,
+                    PivotHeaders(names: panels.map(\.header), motion: motion, pw: namesW, lead: side.leading, size: nameSize,
                                  current: index) { i in go(i, W) }
                         .frame(height: namesHeight)
                         .turnstile(0)
                     if let accessory { accessory.frame(height: accessoryHeight).padding(.top, S.head).turnstile(1) }
                 }
-                .frame(width: pw, alignment: .leading)
+                .frame(width: namesW, alignment: .leading)
+                .clipped()
                 .padding(.leading, side.leading)
                 .offset(y: namesTop)
             }
@@ -458,7 +460,6 @@ struct Pager: View {
                     .padding(.bottom, S.section)
                     .frame(width: pw, alignment: .topLeading)
                     .padding(.leading, side.leading)
-                    .padding(.trailing, side.trailing)
             }
             .contentMargins(.top, max(0, head - cut), for: .scrollContent)
             .padding(.top, cut)
@@ -475,7 +476,8 @@ struct Pager: View {
             .scrollIndicators(paned || side.trailing > 0 ? .hidden : .automatic)
             .turnstile(0)
             .environment(\.pageWidth, pw)
-            .environment(\.pageBleed, EdgeInsets(top: 0, leading: side.leading, bottom: 0, trailing: side.trailing))
+            .environment(\.pageBleed, EdgeInsets(top: 0, leading: side.leading, bottom: 0, trailing: 0))
+            .environment(\.stripInset, side.trailing)
             .onScrollPhaseChange { _, new in Store.shared.scrolling = new != .idle }
             .onChange(of: top) { _, _ in if page == p.id { withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } } }
             .task {

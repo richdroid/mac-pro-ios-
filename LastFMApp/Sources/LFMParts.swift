@@ -33,10 +33,14 @@ struct Opens<C: View>: View {
     @Environment(\.openRoute) private var open
     var body: some View {
         Button {
+            // The lift of a hold that opened its menu opens nothing (LFMPin.swift).
+            if PinMenu.shared.swallowsTap() { return }
             if case .artist(let a) = route, let seed { Seed.art[a] = seed }
             open(Go(route: route, zoom: zoom))
         } label: { label().contentShape(Rectangle()) }
             .buttonStyle(Press())
+            // Press and hold: its menu, "pin to start" (WP7's ContextMenu; Richard, 12-08).
+            .pinsToStart(.page(route.pin(seed: seed))) { label() }
     }
 }
 
@@ -366,6 +370,12 @@ extension EnvironmentValues {
     var pageBleed: EdgeInsets { get { self[PageBleedKey.self] } set { self[PageBleedKey.self] = newValue } }
 }
 private struct PageBleedKey: EnvironmentKey { static let defaultValue = EdgeInsets() }
+private struct StripInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+extension EnvironmentValues {
+    // The Duo's side strip's width at the page's far edge (folded and open flat; 0 upright). Pages run under it; only type
+    // at the top, beside its clock and Back, stops short of it.
+    var stripInset: CGFloat { get { self[StripInsetKey.self] } set { self[StripInsetKey.self] = newValue } }
+}
 
 // A page's scroll: content, the bottom air, and back to the top when its tab is tapped again.
 struct Page<C: View>: View {
@@ -394,9 +404,8 @@ struct Page<C: View>: View {
                 WPScroll {
                     Color.clear.frame(height: 0).id("top")
                     content().padding(.bottom, S.section)
-                        .frame(width: g.size.width)
+                        .frame(width: g.size.width + side.trailing)
                         .padding(.leading, side.leading)
-                        .padding(.trailing, side.trailing)
                 }
                 .contentMargins(.top, max(0, first), for: .scrollContent)
                 .contentMargins(.bottom, Win.foot(g), for: .scrollContent)
@@ -415,8 +424,11 @@ struct Page<C: View>: View {
                     for _ in 0..<3 { try? await Task.sleep(nanoseconds: 2_000_000_000); withAnimation(.smooth) { proxy.scrollTo(a, anchor: .top) } }
                 }
             }
-            .environment(\.pageWidth, g.size.width)
-            .environment(\.pageBleed, EdgeInsets(top: 0, leading: side.leading, bottom: 0, trailing: side.trailing))
+            // The page runs under the Duo's side strip (Richard, 12-08: "everything's pushed like to accommodate it"); a
+            // title on it still ends at the strip, where the clock and Back are (stripInset, HubTitle).
+            .environment(\.pageWidth, g.size.width + side.trailing)
+            .environment(\.pageBleed, EdgeInsets(top: 0, leading: side.leading, bottom: 0, trailing: 0))
+            .environment(\.stripInset, side.trailing)
         }
     }
 }

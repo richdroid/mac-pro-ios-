@@ -185,7 +185,11 @@ struct Profile: Sendable, Equatable {
         if Date().timeIntervalSince(answered) > Self.nowLasts, nowPlaying != nil { nowPlaying = nil; missedNow = 0; showHero() }
         polling?.cancel()
         polling = Task {
-            // What's on first: the profile waited in front of it, so a slow profile held the song back.
+            // What's on first: the profile waited in front of it, so a slow profile held the song back. Back from the
+            // background, the newest few first (a short reply, on screen sooner: his phone took 0.55-1.5 s to the first answer
+            // on resume with the full page, builds 116/127), then the full page behind it (12-09: "it doesn't update fast
+            // enough").
+            if !recent.isEmpty { await refresh(quick: true) }
             await refresh()
             await loadProfile()
             while !Task.isCancelled {
@@ -232,11 +236,16 @@ struct Profile: Sendable, Equatable {
         Fresh.note("refresh", Date().timeIntervalSince(started) * 1000)
     }
 
-    func refresh() async {
+    func refresh(quick: Bool = false) async {
         do {
             // The first look takes a full page (and is kept, for the next launch's first frame); after that, only the top.
-            let j = try await LastFM.shared.call("user.getrecenttracks", ["limit": polled ? "30" : "200", "extended": "1"], keep: !polled)
-            polled = true
+            // A quick look takes the top only, and is used only if it meets the list already shown (nothing missed between).
+            let j = try await LastFM.shared.call("user.getrecenttracks", ["limit": polled || quick ? "30" : "200", "extended": "1"], keep: !polled && !quick)
+            if quick {
+                let played = j["recenttracks"]["track"].array.map(Scrobble.parse).filter { !$0.nowPlaying }
+                guard let oldest = played.last, latest.contains(where: { $0.id == oldest.id }) else { return }
+            }
+            if !quick { polled = true }
             answered = Date()
             if !launchNoted { launchNoted = true; Fresh.note("launch", Date().timeIntervalSince(LaunchLog.start) * 1000) }
             else if let r = resumedAt { Fresh.note("resume", Date().timeIntervalSince(r) * 1000) }
@@ -430,8 +439,8 @@ struct TrackInfo: Sendable {
     var summary: String?
     var url: String?
 
-    static func load(_ s: Scrobble) async -> TrackInfo? {
-        guard let j = try? await LastFM.shared.call("track.getinfo", ["artist": s.artist, "track": s.title], fresh: 3600) else { return nil }
+    static func load(_ s: Scrobble, keptOnly: Bool = false) async -> TrackInfo? {
+        guard let j = try? await LastFM.shared.call("track.getinfo", ["artist": s.artist, "track": s.title], fresh: 3600, keptOnly: keptOnly) else { return nil }
         let t = j["track"]
         guard t.exists else { return nil }
         var info = TrackInfo()

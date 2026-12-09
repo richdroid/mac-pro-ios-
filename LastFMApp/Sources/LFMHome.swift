@@ -143,7 +143,14 @@ private struct MetroHub: View {
                                 Color.clear.frame(height: contentTop)
                                 HStack(alignment: .top, spacing: 80 * u) {
                                     group("start", 1, sub, u, tilesEnter: true) { startTiles(t, gap) }
-                                    group("menu", 2, sub, u) { words(t, gap, u) }
+                                    group("menu", 2, sub, u) {
+                                        HStack(alignment: .top, spacing: 56 * u) {
+                                            words(t, gap, u)
+                                            // The live tiles that aren't hubs, as 8.1's All apps listed apps: small tile, name.
+                                            // Press and hold one: "Pin to Start".
+                                            TileList(w8: true, rows: max(1, Int((t * 3 + gap * 2) / 62)), go: go)
+                                        }
+                                    }
                                     if !Quickplay.albums(store.recent).isEmpty {
                                         group("just played", 3, sub, u, key: "h-played", opens: (.history, 1)) { covers(t, gap) }
                                     }
@@ -158,7 +165,9 @@ private struct MetroHub: View {
                     }
                     // The hub pans only left of the side strip, clipped there: "profile" in the menu group ran under the
                     // strip's clock and wifi (Richard's open-flat shot, 11-27). The ground still runs under the strip.
-                    .frame(width: max(1, g.size.width - insets.trailing), alignment: .leading)
+                    // Since 12-08 ("the sidebar thing is like stupid"), the hub pans across the whole screen, under the strip
+                    // too: only its title (top left) and the strip's own clock and Back share that edge's top.
+                    .frame(width: max(1, g.size.width), alignment: .leading)
                     .clipped()
                     // A fold, an unfold or a turn opens the hub afresh at its start, as Windows 8 opens a hub: the pan's
                     // offset from the posture before left a sliver of the hero at the left edge (Richard, 11-27: "when I
@@ -179,7 +188,7 @@ private struct MetroHub: View {
                     .onScrollGeometryChange(for: PanBar.Spot.self) { g in
                         PanBar.Spot(x: g.contentOffset.x, content: g.contentSize.width, view: g.containerSize.width)
                     } action: { _, v in PanBar.shared.spot = v }
-                    PanIndicator(left: left, right: 120 * u + insets.trailing, bottom: max(insets.bottom, 0) + 10 * u)
+                    PanIndicator(left: left, right: 120 * u, bottom: max(insets.bottom, 0) + 10 * u)
                     // The hub's title stays where it is while the sections pan under it (study §3, the 8.1 Hub).
                     Text(Home.title).font(.zuneLower(size: headSize)).tracking(-0.5)
                         .foregroundStyle(.white).lineLimit(1).fixedSize()
@@ -224,17 +233,14 @@ private struct MetroHub: View {
     private func startTiles(_ t: CGFloat, _ gap: CGFloat) -> some View {
         // His start (LFMStartTiles.swift) in the hub's three rows of tiles, W8's press; more tiles run on in blocks to the
         // right, as Windows 8's start groups did.
-        HStack(alignment: .bottom, spacing: gap * 2) {
-            StartGrid(medium: t, gap: gap, maxRows: 6, blockGap: gap, w8: true, go: go)
-            AllTilesArrow()
-        }
+        StartGrid(medium: t, gap: gap, maxRows: 6, blockGap: gap, w8: true, go: go)
     }
     private func words(_ t: CGFloat, _ gap: CGFloat, _ u: CGFloat) -> some View {
         let size = min(64 * u, floor(t * 0.5))
         let colW = (Hub.menu.map { textWidth($0.word, size: size, tracking: -1.2, weight: -0.4, face: Z.lower()) }.max() ?? 200) + 40 * u
         return LazyHGrid(rows: Array(repeating: GridItem(.fixed(t), spacing: gap, alignment: .topLeading), count: 3), alignment: .top, spacing: 0) {
             ForEach(Hub.menu, id: \.self) { h in
-                Button { go("w-" + h.rawValue, h, nil) } label: {
+                Button { if PinMenu.shared.swallowsTap() { return }; go("w-" + h.rawValue, h, nil) } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(h.word).font(.zuneLower(size: size)).tracking(-1.2).foregroundStyle(.white)
                             .lineLimit(1).fixedSize().padding(.leading, -3)
@@ -245,6 +251,11 @@ private struct MetroHub: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(W8Press())
+                .pinsToStart(.tile(h.tile)) {
+                    Text(h.word).font(.zuneLower(size: size)).tracking(-1.2).foregroundStyle(.white)
+                        .lineLimit(1).fixedSize().padding(.leading, -3)
+                        .frame(width: colW, height: t, alignment: .topLeading)
+                }
                 .modifier(TurnstileOut(index: Home.order("w-" + h.rawValue), count: Home.count))
                 .accessibilityLabel(h.word)
             }
@@ -400,7 +411,12 @@ private struct HomePanorama: View {
                 // the window's, so it is whole under the drag rather than black.
                 let small = g.size.width < 200 || g.size.height < 200
                 let W = small ? Win.bounds.width : max(g.size.width, 1), H = small ? Win.bounds.height : g.size.height
-                let pw = max(W - side.leading - side.trailing, 1)
+                // Richard, 12-08: "the way the sidebar thing is like stupid … an entire section of the screen that's just like
+                // almost inaccessible … everything's pushed like to accommodate it". The sections take the screen's whole width,
+                // under the Duo's side strip too (its clock, camera and Back sit at its top, over the title's row and the
+                // headers'; below them it was a dead column): only the title is still fitted clear of the strip (11-27).
+                let pw = max(W - side.leading, 1)
+                let titleRoom = max(W - side.leading - side.trailing, 1)
                 // A section is the screen less WP7's 48 px, so the next one's first tiles show at the right; open upright,
                 // no wider than a phone's, so more of the next section shows (never stretched tiles).
                 // Open upright (audit item 7): the page less a 56 pt peek, as WP7 showed 48 px of the next section, not 90 % of
@@ -410,14 +426,14 @@ private struct HomePanorama: View {
                 // WP7's panorama title (study §1): FontSize 187 on a 480 px screen (0.39 of the width), Light, plain white,
                 // Margin 10,-76,0,9 in its row under the 32 px tray: the letters' x-height starts 0.18 of the size below
                 // the tray and the items begin 0.97 of the size below it. Placed here from the face's own metrics.
-                let T0 = min(300, max(112, pw * 0.39)) * min(max(k, 0.9), 1.1)
+                let T0 = min(300, max(112, titleRoom * 0.39)) * min(max(k, 0.9), 1.1)
                 // Fitted so the whole word reads on the first screen: "last.fm" is short, and stretched past the screen its
                 // "m" sat under the side strip's clock folded and was cut to "last.fn" upright (gate on build 83). It ends
                 // 12 pt inside the page, still WP7's size or near it, and slides away slowest as the panorama pans.
                 let w0 = textWidth(Home.title, size: T0, tracking: -3, weight: -0.4, face: Z.lower())
                 // Never past WP7's own size (build 85 stretched it to x1.4, so its letters rose past the top edge); only
                 // stepped down to fit.
-                let T = w0 > 0 ? T0 * max(0.8, min(1.0, (pw - 10 - 12) / w0)) : T0
+                let T = w0 > 0 ? T0 * max(0.8, min(1.0, (titleRoom - 10 - 12) / w0)) : T0
                 let m = Self.metrics(T)
                 let across = TopBar.across()
                 let tray = across?.maxY ?? insets.top
@@ -434,7 +450,7 @@ private struct HomePanorama: View {
                 // The layers' rates from their widths (study §2: "the speed relates to the ratio of the content's width to
                 // the background's"): each crosses its own overhang once over the panorama's travel. The title, shorter,
                 // is the slowest; the background (as tall as the screen, square) next; the sections 1:1.
-                let titleRate = max(0.05, (titleW + 10 - pw) / travel)
+                let titleRate = max(0.05, (titleW + 10 - titleRoom) / travel)
                 let bgRate = max(titleRate + 0.05, min(0.9, (H * 1.02 - pw) / travel))
                 // Wide enough for the whole travel at that rate, the side strip included (gate on build 78 and run 79).
                 let bgSide = max(H * 1.02, W + bgRate * travel + 40)
@@ -444,7 +460,7 @@ private struct HomePanorama: View {
                 // the strip is laid out at its real size from its first frame (audit item 1).
                 if W < 200 || H < 200 { Color.black } else {
                 PanoramaStrip(
-                    geo: PanoGeo(sec: sec, count: count, W: W, H: H, leading: side.leading, trailing: side.trailing, sectionsTop: sectionsTop,
+                    geo: PanoGeo(sec: sec, count: count, W: W, H: H, leading: side.leading, trailing: 0, sectionsTop: sectionsTop,
                                  titleTop: titleTop, titleW: titleW, titleH: ceil(T * 1.45),
                                  titleRate: titleRate, bgRate: bgRate, bgSide: bgSide),
                     start: max(0, min(count - 1, Int(UserDefaults.standard.string(forKey: "section") ?? "") ?? 0)),
@@ -593,10 +609,7 @@ struct StartTiles: View {
         let cw = width ?? max(200, pageWidth - S.margin * 2)
         let t = floor((cw - S.gap) / 2)
         // His start, as he has laid it out (LFMStartTiles.swift): WP7's tiles and tilt here.
-        VStack(alignment: .leading, spacing: S.gap) {
-            StartGrid(medium: t, gap: S.gap, go: go)
-            AllTilesArrow()
-        }
+        StartGrid(medium: t, gap: S.gap, go: go)
         .frame(width: cw, alignment: .leading)
         // WP8: a tap off the tiles ends the edit state (there's no bar folded).
         .background {
@@ -774,16 +787,19 @@ struct ProfileLiveTile: View {
     }
 }
 
+// Today: the covers of what he has played today (the day's wall in four), the count as the tile's badge; on the back, the
+// count and the streak over those covers. Never a bare number on a colour (Richard, 12-08: "the text only tiles look stupid").
 struct TodayLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let n = store.today.filter { !$0.nowPlaying }.count
-        LiveTile(id: "today", name: "today", fill: tileColor(store.shown?.art),
-                 w8Face: W8Face(icon: "calendar", badge: n, header: store.insights.streak.map { "\($0) \($0 == 1 ? "day" : "days")" }, body: "in a row",
-                                block: (number(n), n == 1 ? "play today" : "plays today"))) {
-            TileWords(big: number(n), line: n == 1 ? "play today" : "plays today")
+        let covers = Quickplay.albums(store.recent.filter { ($0.date ?? .distantPast) >= store.dayBegan }).prefix(4).map(\.art)
+        LiveTile(id: "today", name: "today", fill: tileColor(covers.first ?? store.shown?.art),
+                 w8Face: W8Face(icon: "calendar", badge: n, header: n == 1 ? "1 play today" : "\(number(n)) plays today",
+                                body: store.insights.streak.map { "\($0) \($0 == 1 ? "day" : "days") in a row" }, picture: !covers.isEmpty)) {
+            TileMosaic(refs: Array(covers), icon: "calendar")
         } back: {
-            TileWords(big: store.insights.streak.map { "\($0)" } ?? "–", line: store.insights.streak == 1 ? "day in a row" : "days in a row")
+            TileWords(big: number(n), line: (n == 1 ? "play today" : "plays today") + (store.insights.streak.map { " · \($0) in a row" } ?? ""))
         }
     }
 }
@@ -865,39 +881,80 @@ struct RediscoverLiveTile: View {
     }
 }
 
+// History: the covers of the plays before the one on the now tile (so the two never show the same picture); on the back
+// the last song played and when.
 struct HistoryLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let last = store.recent.first
-        LiveTile(id: "history", name: "history", fill: tileColor(store.recent.dropFirst().first?.art ?? last?.art),
-                 w8Face: W8Face(icon: "clock.arrow.circlepath", header: last?.title, body: last.map { "\($0.artist)\n\(when($0.date))" }, text: last != nil)) {
-            TileWords(big: last.map { $0.title } ?? "–", line: last.map { when($0.date) } ?? "")
+        let covers = Quickplay.albums(Array(store.recent.dropFirst())).prefix(4).map(\.art)
+        LiveTile(id: "history", name: "history", fill: tileColor(covers.first ?? last?.art),
+                 w8Face: W8Face(icon: "clock.arrow.circlepath", header: last?.title, body: last.map { "\($0.artist)\n\(when($0.date))" }, picture: !covers.isEmpty)) {
+            TileMosaic(refs: Array(covers), icon: "clock.arrow.circlepath")
         } back: {
-            TileWords(big: last.map { $0.artist } ?? "–", line: "last played")
+            TileWords(big: last.map { $0.title } ?? "–", line: last.map { "\($0.artist) · \(when($0.date))" } ?? "")
         }
     }
 }
 
+// The scrobbler: an iconic tile (WP8's iconic template: the glyph, its name), never words on a colour; it doesn't turn.
 struct ScrobbleLiveTile: View {
     private var account: LFMAccount { LFMAccount.shared }
     var body: some View {
         let on = account.signedIn
-        LiveTile(id: "scrobbling", name: "scrobbling", fill: on ? Z.magenta : Color(white: 0.2),
-                 w8Face: W8Face(icon: on ? "dot.radiowaves.left.and.right" : "pause.circle", header: on ? "on" : "off",
-                                body: on ? "Apple Music listening goes to Last.fm" : "not scrobbling Apple Music yet", text: true)) {
-            HStack(spacing: 10) {
-                Image(systemName: on ? "dot.radiowaves.left.and.right" : "pause").font(.system(size: 24, weight: .light))
-                Text(on ? "on" : "off").font(.zune(size: 30, .light))
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10).padding(.bottom, 16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        LiveTile(id: "scrobbling", name: on ? "scrobbling" : "scrobbling off", fill: on ? Z.magenta : Color(white: 0.2),
+                 w8Face: W8Face(icon: on ? "dot.radiowaves.left.and.right" : "pause.circle")) {
+            TileIcon(name: on ? "dot.radiowaves.left.and.right" : "pause.circle")
         } back: {
-            Text(on ? "Apple Music listening goes to Last.fm" : "not scrobbling Apple Music yet")
-                .font(.zune(size: 16)).foregroundStyle(.white).lineLimit(2)
-                .padding(.horizontal, 10).padding(.top, 8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            TileIcon(name: on ? "dot.radiowaves.left.and.right" : "pause.circle")
+        }
+    }
+}
+
+// Up to four covers, two by two (one cover whole when there are fewer); none, the tile's glyph.
+struct TileMosaic: View {
+    let refs: [ArtRef]
+    let icon: String
+    var body: some View {
+        if refs.count >= 4 {
+            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                GridRow { TileCover(ref: refs[0], px: 160); TileCover(ref: refs[1], px: 160) }
+                GridRow { TileCover(ref: refs[2], px: 160); TileCover(ref: refs[3], px: 160) }
+            }
+        } else if let r = refs.first {
+            TileCover(ref: r, px: 300)
+        } else {
+            TileIcon(name: icon)
+        }
+    }
+}
+
+// A span of days drawn as bars (a week's or a month's plays, a picture of it rather than its number): white bars rising
+// from the tile's foot over its colour, the latest day brightest, a light figure top left.
+struct TileBars: View {
+    let values: [Int]
+    let figure: String
+    var body: some View {
+        GeometryReader { g in
+            let k = min(1, max(0.6, g.size.height / 150))
+            let top = values.max() ?? 0
+            let n = max(values.count, 1)
+            let gap: CGFloat = n > 10 ? 2 : 4
+            let w = max(1, (g.size.width - 20 * k - gap * CGFloat(n - 1)) / CGFloat(n))
+            let room = g.size.height * 0.5
+            ZStack(alignment: .topLeading) {
+                HStack(alignment: .bottom, spacing: gap) {
+                    ForEach(Array(values.enumerated()), id: \.offset) { i, v in
+                        Rectangle().fill(.white.opacity(i == values.count - 1 ? 0.95 : 0.6))
+                            .frame(width: w, height: max(2, top > 0 ? room * CGFloat(v) / CGFloat(top) : 2))
+                    }
+                }
+                .frame(width: g.size.width - 20 * k, height: g.size.height - 30 * k, alignment: .bottomLeading)
+                .padding(.leading, 10 * k)
+                Text(figure).font(.zune(size: 34 * k, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .padding(.horizontal, 10 * k).padding(.top, 6 * k)
+            }
         }
     }
 }
@@ -915,7 +972,7 @@ struct MenuWords: View {
         let size = Self.fit(want, width)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Hub.menu, id: \.self) { h in
-                Button { go("w-" + h.rawValue, h, nil) } label: {
+                Button { if PinMenu.shared.swallowsTap() { return }; go("w-" + h.rawValue, h, nil) } label: {
                     // Zune HD's menu: the huge word, and under it in small grey capitals what's inside.
                     VStack(alignment: .leading, spacing: 2) {
                         Text(h.word)
@@ -930,9 +987,20 @@ struct MenuWords: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(Tilt())
+                // Press and hold a word: its menu, "pin to start" (as the phone's app list pinned an app; 12-08).
+                .pinsToStart(.tile(h.tile)) {
+                    Text(h.word).font(.zuneLower(size: size)).tracking(-1.2).foregroundStyle(.white)
+                        .lineLimit(1).fixedSize().padding(.leading, -3)
+                        .frame(maxWidth: .infinity, minHeight: size * 1.3, alignment: .leading)
+                }
                 .modifier(TurnstileOut(index: Home.order("w-" + h.rawValue), count: Home.count))
                 .accessibilityLabel(h.word)
             }
+            // Then the live tiles that aren't hubs, as the app list went on past the apps: each pinned from its own menu.
+            Text("tiles").font(.zuneLower(size: 32)).tracking(-0.6).foregroundStyle(.white.opacity(0.6))
+                .padding(.top, 26).padding(.bottom, 12)
+                .accessibilityAddTraits(.isHeader)
+            TileList(go: go)
         }
     }
 }

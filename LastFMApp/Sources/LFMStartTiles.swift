@@ -164,6 +164,19 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         guard !isPinned(p) else { return }
         tiles.append(StartTile(id: "pin|" + p.id, kind: .pin, size: .medium, pin: p))
         save()
+        // Pinned from a place that had no picture for it at hand (a row, a word): its cover found, so the tile is a picture
+        // from the start, never an icon (Richard, 12-08: "the text only tiles look stupid").
+        guard p.image == nil else { return }
+        Task { @MainActor in
+            var url: String?
+            switch p.kind {
+            case .artist: url = await ArtistArt.ref(p.artist).url
+            case .album, .track: url = await HistoryDB.reader.artURL(p.artist, p.album)
+            }
+            guard let url, let i = tiles.firstIndex(where: { $0.pin?.id == p.id }) else { return }
+            tiles[i].pin?.image = url
+            save()
+        }
     }
     func unpin(_ p: PinRef) { tiles.removeAll { $0.pin?.id == p.id }; save() }
     var selectedSize: TileSize? { selected.flatMap { id in tiles.first { $0.id == id }?.size } }
@@ -402,12 +415,13 @@ struct StartEditBar: View {
                 .buttonStyle(W8Press()).disabled(layout.selected == nil)
                 Button { layout.unpin() } label: { AppBarIcon(icon: "pin.slash", label: "unpin", dim: layout.selected == nil) }
                     .buttonStyle(W8Press()).disabled(layout.selected == nil)
-                Button { adding = true } label: { AppBarIcon(icon: "plus", label: "add") }
+                // No "add" here (12-08: tiles are pinned from their own menus); Windows 8.1's personalize for Start's colour.
+                Button { adding = true } label: { AppBarIcon(icon: "paintpalette", label: "colour") }
                     .buttonStyle(W8Press())
                 Button { layout.end() } label: { AppBarIcon(icon: "checkmark", label: "done") }
                     .buttonStyle(W8Press())
             }
-            .cover(isPresented: $adding) { PaneReader { AddTilesView { adding = false } } }
+            .cover(isPresented: $adding) { PaneReader { StartColourView { adding = false } } }
             .transition(.offset(y: 70).combined(with: .opacity))
         }
     }
@@ -485,40 +499,45 @@ struct TopArtistLiveTile: View {
     }
 }
 
-// The week's or the month's report: his plays, and against the span before; on the back, who led it.
+// The week's or the month's report: its days as bars with his plays over them (a picture of the span, never a bare figure
+// on a colour; 12-08); on the back, against the span before, and who led it.
 struct ReportLiveTile: View {
     let days: Int
     private var store: Store { Store.shared }
     var body: some View {
         let s = store.span(days)
         let name = days == 7 ? "this week" : "this month"
+        let today = LocalDay.today
+        let bars = (0..<days).reversed().map { store.insights.days[today - $0] ?? 0 }
         LiveTile(id: "report\(days)", name: name, fill: days == 7 ? Z.magenta : Color(red: 0.36, green: 0.16, blue: 0.62),
                  w8Face: W8Face(icon: days == 7 ? "chart.bar.xaxis" : "calendar",
-                                header: s.before > 0 ? change(s.now, s.before) : nil,
-                                body: "on the " + (days == 7 ? "week" : "month") + " before" + (days == 7 ? store.insights.week.first.map { "\nled by \($0.name)" } ?? "" : ""),
-                                block: (number(s.now), "plays " + name))) {
-            TileWords(big: number(s.now), line: s.before > 0 ? change(s.now, s.before) + " on the " + (days == 7 ? "week" : "month") + " before" : "plays", small: days == 7 ? "week" : "month")
+                                header: number(s.now) + " plays",
+                                body: (s.before > 0 ? change(s.now, s.before) + " on the " + (days == 7 ? "week" : "month") + " before" : "")
+                                    + (days == 7 ? store.insights.week.first.map { "\nled by \($0.name)" } ?? "" : ""),
+                                picture: true)) {
+            TileBars(values: bars, figure: number(s.now))
         } back: {
             if days == 7, let a = store.insights.week.first {
                 TileWords(big: a.name, line: "led the week, \(number(a.plays)) plays", small: "week")
             } else {
-                TileWords(big: compact(s.now / max(days, 1)), line: "plays a day", small: "month")
+                TileWords(big: s.before > 0 ? change(s.now, s.before) : compact(s.now / max(days, 1)), line: s.before > 0 ? "on the month before" : "plays a day", small: "month")
             }
         }
     }
 }
 
-// His count, and which way it is going (this week against last).
+// His count, and which way it is going: the last twelve weeks as bars; on the back, this week.
 struct TrendLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let s = store.span(7)
+        let today = LocalDay.today
+        let weeks = (0..<12).reversed().map { w in (0..<7).reduce(0) { $0 + (store.insights.days[today - w * 7 - $1] ?? 0) } }
         LiveTile(id: "trend", name: "scrobbles", fill: Color(red: 0.0, green: 0.45, blue: 0.47),
-                 w8Face: W8Face(icon: "chart.line.uptrend.xyaxis", header: number(s.now), body: "this week" + (s.before > 0 ? "\n" + change(s.now, s.before) : ""),
-                                block: (store.profile.map { compact($0.playcount) } ?? "–", "scrobbles"))) {
-            TileWords(big: store.profile.map { compact($0.playcount) } ?? "–", line: s.before > 0 ? change(s.now, s.before) : "scrobbles")
+                 w8Face: W8Face(icon: "chart.line.uptrend.xyaxis", header: number(s.now), body: "this week" + (s.before > 0 ? "\n" + change(s.now, s.before) : ""), picture: true)) {
+            TileBars(values: weeks, figure: store.profile.map { compact($0.playcount) } ?? "–")
         } back: {
-            TileWords(big: number(s.now), line: "this week")
+            TileWords(big: number(s.now), line: "this week" + (s.before > 0 ? " · " + change(s.now, s.before) : ""))
         }
     }
 }
@@ -606,15 +625,18 @@ struct PinnedTile: View {
     }
 }
 
-// MARK: - Adding tiles (Richard, 12-02: "ability to add tiles is paramount")
+// MARK: - Adding tiles (Richard, 12-02: "ability to add tiles is paramount"; 12-08: "it should be like … how it would act on
+// like the native operating system … there shouldn't be like a button")
 
-// Windows 8.1's way to put things on Start from Start itself: the All apps view, reached by the arrow at the end of Start
-// (and "add" in the edit state's bar), listing everything that can be pinned, grouped: the live tiles not on Start yet,
-// then his top artists this week, his recent albums and songs. A tap pins it (it lands at the end of Start, to be moved
-// and resized there) or unpins it. WinJS enterContent (40 px, 550 ms move, 170 ms fade) as the list comes in.
+// Nothing is added from a page of its own any more: everything that can be a tile is pinned from its own menu (press and
+// hold, "pin to start", LFMPin.swift): an artist, album or song wherever it shows, a word of home's menu, a tile of the
+// menu's list (TileList). Pinned, it lands at the end of Start, to be moved and resized there.
 extension StartLayout {
     static let builtIns: [TileKind] = [.now, .profile, .today, .topArtist, .week, .month, .charts, .library, .discover, .rediscover,
-                                       .history, .scrobbling, .trend, .loved, .friends]
+                                       .history, .scrobbling, .loved, .friends]
+    // The tiles home's menu lists under its words (the app list's own entries; each hub pins from its word). Not "scrobbles"
+    // (a bare count; 12-08: "some of the things you'd add are dumb").
+    static let listed: [TileKind] = [.topArtist, .week, .month, .today, .loved, .friends, .rediscover]
     func has(_ k: TileKind) -> Bool { tiles.contains { $0.kind == k } }
     func add(_ k: TileKind) {
         guard !has(k) else { return }
@@ -625,134 +647,90 @@ extension StartLayout {
     func remove(_ k: TileKind) { replace(tiles.filter { $0.kind != k }) }
 }
 
-// The arrow at the end of Start that opens All apps (W8.1's ⌄ in a circle, at Start's foot).
-struct AllTilesArrow: View {
-    @State private var open = false
-    var body: some View {
-        Button { open = true } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold))
-                    .frame(width: 34, height: 34).overlay { Circle().strokeBorder(.white, lineWidth: 2) }
-                Text("add tiles").font(.zuneLower(size: 20)).foregroundStyle(.white)
-            }
-            .foregroundStyle(.white)
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(W8Press())
-        .accessibilityLabel("Add tiles to Start")
-        .cover(isPresented: $open) { PaneReader { AddTilesView { open = false } } }
-        .task {
-            // The build's film of adding a tile (-pose addtiles): opened as Start comes up.
-            if Pose.name == "addtiles", !AllTilesArrow.posed { AllTilesArrow.posed = true; try? await Task.sleep(nanoseconds: 1_500_000_000); open = true }
-        }
-    }
-    @MainActor static var posed = false
-}
-
-struct AddTilesView: View {
+// Windows 8.1's Personalize for Start's colour (open flat only): the colour pairs, on Start's own background.
+struct StartColourView: View {
     let done: () -> Void
-    private var layout: StartLayout { StartLayout.shared }
-    private var store: Store { Store.shared }
     @State private var shown = false
     var body: some View {
-        let artists = Array(store.insights.week.prefix(12))
-        let albums = Array(Quickplay.albums(store.recent).prefix(12))
-        var seen = Set<String>()
-        let songs = Array(store.recent.filter { seen.insert(($0.artist + "|" + $0.title).lowercased()).inserted }.prefix(12))
         ZStack(alignment: .topLeading) {
-            if W8.on { W8Background() } else { Color(white: 0.075).ignoresSafeArea() }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    if W8.on {
-                        group("start colour")
-                        W8PairPicker().padding(.bottom, 6)
+            W8Background()
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("start colour").font(.zuneLower(size: 42)).foregroundStyle(.white).lineLimit(1)
+                    Spacer()
+                    Button(action: done) {
+                        Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 42, height: 42).overlay { Circle().strokeBorder(.white, lineWidth: 2) }
+                            .contentShape(Rectangle())
                     }
-                    if !artists.isEmpty { group("artists") }
-                    ForEach(Array(artists.enumerated()), id: \.element.id) { i, a in
-                        let p = PinRef(kind: .artist, artist: a.name, album: a.album, image: a.image)
-                        row(i, cover: p.ref, title: a.name, sub: "\(number(a.plays)) plays this week", on: layout.isPinned(p)) { toggle(p) }
-                    }
-                    if !albums.isEmpty { group("albums") }
-                    ForEach(Array(albums.enumerated()), id: \.element.id) { i, e in
-                        let p = PinRef(kind: .album, artist: e.artist, album: e.album, image: e.image)
-                        row(i, cover: p.ref, title: e.album, sub: e.artist, on: layout.isPinned(p)) { toggle(p) }
-                    }
-                    if !songs.isEmpty { group("songs") }
-                    ForEach(Array(songs.enumerated()), id: \.element.id) { i, s in
-                        let p = PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: s.image)
-                        row(i, cover: s.art, title: s.title, sub: s.artist, on: layout.isPinned(p)) { toggle(p) }
-                    }
-                    group("tiles")
-                    ForEach(Array(StartLayout.builtIns.enumerated()), id: \.element) { i, k in
-                        row(i, icon: icon(k), title: k.name, sub: "live tile", on: layout.has(k)) {
-                            if layout.has(k) { layout.remove(k) } else { layout.add(k) }
-                        }
-                    }
+                    .buttonStyle(W8Press())
+                    .accessibilityLabel("Done")
                 }
-                .padding(.horizontal, S.margin)
-                .padding(.top, 96)
-                .padding(.bottom, 40)
-                // WinJS enterContent: from 40 px right, the move 550 ms and the fade 170 ms on the decelerate curve.
-                .offset(x: shown ? 0 : W8.enterContentOffset)
-                .animation(W8.decelerate(W8.enterContentMove), value: shown)
-                .opacity(shown ? 1 : 0)
-                .animation(W8.decelerate(W8.enterContentFade), value: shown)
+                W8PairPicker()
+                    // WinJS enterContent: from 40 px right, the move 550 ms and the fade 170 ms on the decelerate curve.
+                    .offset(x: shown ? 0 : W8.enterContentOffset)
+                    .animation(W8.decelerate(W8.enterContentMove), value: shown)
+                    .opacity(shown ? 1 : 0)
+                    .animation(W8.decelerate(W8.enterContentFade), value: shown)
             }
-            .scrollIndicators(.hidden)
-            HStack(alignment: .firstTextBaseline) {
-                Text("add tiles").font(.zuneLower(size: 42)).foregroundStyle(.white).lineLimit(1)
-                Spacer()
-                Button(action: done) {
-                    Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 42, height: 42).overlay { Circle().strokeBorder(.white, lineWidth: 2) }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(W8Press())
-                .accessibilityLabel("Done")
-            }
-            .padding(.horizontal, S.margin)
-            .padding(.top, 24)
-            .background { if W8.on { W8Theme.shared.pair.background.opacity(0.92) } else { Color(white: 0.075) } }
+            .padding(.horizontal, S.margin).padding(.top, 24)
         }
         .onAppear { shown = true }
     }
-    private func toggle(_ p: PinRef) { if layout.isPinned(p) { layout.unpin(p) } else { layout.pin(p) } }
-    private func group(_ name: String) -> some View {
-        Text(name).font(.zuneLower(size: 22)).foregroundStyle(.white.opacity(0.7)).padding(.top, 18).padding(.bottom, 6)
-    }
-    private func icon(_ k: TileKind) -> String {
-        switch k {
-        case .now: return "music.note"; case .profile: return "person"; case .today: return "sun.max"; case .topArtist: return "star"
-        case .week: return "calendar"; case .month: return "calendar.badge.clock"; case .charts: return "chart.bar"; case .library: return "square.stack"
-        case .discover: return "sparkles"; case .rediscover: return "arrow.counterclockwise"; case .history: return "clock"
-        case .scrobbling: return "dot.radiowaves.left.and.right"; case .trend: return "chart.line.uptrend.xyaxis"; case .loved: return "heart"
-        case .friends: return "person.2"; case .pin: return "pin"
-        }
-    }
-    @ViewBuilder private func row(_ i: Int, icon: String? = nil, cover: ArtRef? = nil, title: String, sub: String, on: Bool, tap: @escaping () -> Void) -> some View {
-        Button(action: { withAnimation(W8.decelerate(W8.press)) { tap() } }) {
-            HStack(spacing: 14) {
-                Group {
-                    if let cover { ArtView(cover, px: 120, corner: 0) }
-                    else if let icon { Image(systemName: icon).font(.system(size: 20)).foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity).background(W8.on ? W8Theme.tile(title) : Z.magenta) }
-                }
-                .frame(width: 46, height: 46).clipped()
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.zune(.body)).foregroundStyle(.white).lineLimit(1)
-                    Text(sub).font(.zune(.caption)).foregroundStyle(S.soft).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: on ? "checkmark.circle.fill" : "plus.circle").font(.system(size: 22)).foregroundStyle(on ? (W8.on ? W8Theme.shared.pair.accent : S.accent) : .white.opacity(0.8))
-                    .accessibilityLabel(on ? "Pinned" : "Pin to Start")
-            }
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(W8Press())
-    }
 }
 
+// The live tiles that aren't a hub of their own, listed after home's menu words as the phone's app list listed its apps:
+// the tile small, its name beside it. A tap opens where it leads; press and hold, "pin to start" (LFMPin.swift).
+struct TileList: View {
+    var w8 = false
+    var rows = 0
+    let go: (String, Hub, Int?) -> Void
+    var body: some View {
+        if rows > 0 {
+            LazyHGrid(rows: Array(repeating: GridItem(.fixed(52), spacing: 10, alignment: .leading), count: rows), alignment: .top, spacing: 28) {
+                ForEach(StartLayout.listed, id: \.self) { k in row(k) }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(StartLayout.listed, id: \.self) { k in row(k) }
+            }
+        }
+    }
+    private func row(_ k: TileKind) -> some View {
+        let face = HStack(spacing: 14) {
+            StartTileFace(tile: StartTile(id: "list|" + k.rawValue, kind: k, size: .small)).frame(width: 52, height: 52)
+                .environment(\.w8Mode, w8)
+            Text(k.name).font(w8 ? .w8UI(20) : .zuneLower(size: 28)).foregroundStyle(.white).lineLimit(1).fixedSize()
+        }
+        .contentShape(Rectangle())
+        return Button {
+            if PinMenu.shared.swallowsTap() { return }
+            if let (h, p) = k.hub { go("l-" + k.rawValue, h, p) }
+        } label: { face }
+        .modifier(ListPress(w8: w8))
+        .pinsToStart(.tile(k)) { face }
+        .accessibilityLabel(k.name)
+    }
+}
+private struct ListPress: ViewModifier {
+    let w8: Bool
+    func body(content: Content) -> some View { if w8 { content.buttonStyle(W8Press()) } else { content.buttonStyle(Tilt()) } }
+}
+
+extension Hub {
+    // A hub's own tile (its word on home pins it).
+    var tile: TileKind {
+        switch self {
+        case .nowPlaying: return .now
+        case .profile: return .profile
+        case .charts: return .charts
+        case .library: return .library
+        case .discover: return .discover
+        case .history: return .history
+        case .scrobbling: return .scrobbling
+        }
+    }
+}
 
 // WP8's edit badges on the chosen tile (Windows Phone 8 Start's customise): white discs, a little over each corner, the
 // pin crossed out on the top right (unpin) and the arrow on the bottom right (resize, pointing to the size it goes to).

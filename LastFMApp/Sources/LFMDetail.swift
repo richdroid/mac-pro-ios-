@@ -314,6 +314,8 @@ struct ArtistPage: View {
                 (info?.listeners.map(compact) ?? "–", "listeners"),
                 (info?.plays.map(compact) ?? "–", "plays on Last.fm"),
             ], cover: false) { EmptyView() }
+            // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
+            .pinsToStart(.page(PinRef(kind: .artist, artist: name, album: cover?.album ?? "", image: cover?.url))) { EmptyView() }
         } rest: {
             if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent) }
             topTracks
@@ -324,7 +326,6 @@ struct ArtistPage: View {
             MixView(artist: name, center: ref).padding(.horizontal, S.margin)
             Panorama(title: similar.count >= 3 ? "more like them" : "similar", items: similar.count >= 3 ? Array(similar.dropFirst(MixView.most)) : similar) { e in e.plays > 0 ? "You: \(plays(e.plays))" : "New to you" }
             WaysOut(apple: apple, lastfm: info?.url.flatMap(URL.init(string:))).padding(.horizontal, S.margin)
-            PinToStart(pin: PinRef(kind: .artist, artist: name, album: cover?.album ?? "", image: cover?.url)).padding(.horizontal, S.margin)
         }
         .task(id: name) { await load() }
         .task(id: name) { await ArtistPhotos.shared.prepare(name) }
@@ -365,6 +366,8 @@ struct ArtistPage: View {
     private func load() async {
         let opened = Date()
         let median = LengthFill.shared.median
+        // What Last.fm said last time, in the first frame (any age; the fresh answer replaces it in place, 12-09).
+        if info == nil { let k = await ArtistInfo.load(name, keptOnly: true); if k.listeners != nil { info = k } }
         let pre = Self.early.removeValue(forKey: name)
         let preInfo = Self.earlyInfo.removeValue(forKey: name)
         async let st = pre?.value ?? HistoryDB.reader.story(artist: name, median: median)
@@ -433,6 +436,8 @@ struct AlbumPage: View {
                 (info?.listeners.map(compact) ?? "–", "listeners"),
                 (info?.plays.map(compact) ?? "–", "plays on Last.fm"),
             ]) { by }
+            // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
+            .pinsToStart(.page(PinRef(kind: .album, artist: artist, album: album, image: image))) { EmptyView() }
         } rest: {
             if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent) }
             tracks(ref)
@@ -445,7 +450,6 @@ struct AlbumPage: View {
                 .padding(.horizontal, S.margin)
             }
             WaysOut(apple: apple, lastfm: info?.url.flatMap(URL.init(string:))).padding(.horizontal, S.margin)
-            PinToStart(pin: PinRef(kind: .album, artist: artist, album: album, image: image)).padding(.horizontal, S.margin)
         }
         .task(id: album) { await load() }
     }
@@ -500,6 +504,8 @@ struct AlbumPage: View {
     // after the push (see afterPush).
     private func load() async {
         let opened = Date()
+        // What Last.fm said last time, in the first frame (any age; the fresh answer replaces it in place, 12-09).
+        if info == nil { let k = await AlbumInfo.load(artist: artist, album: album, keptOnly: true); if k.listeners != nil { info = k } }
         async let st = HistoryDB.reader.story(artist: artist, album: album, median: LengthFill.shared.median)
         async let inf = AlbumInfo.load(artist: artist, album: album)
         image = await HistoryDB.reader.artURL(artist, album)
@@ -539,6 +545,8 @@ struct TrackPage: View {
                 (info?.listeners.map(compact) ?? "–", "listeners"),
                 (info?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) } ?? "–", "length"),
             ]) { titles }
+            // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
+            .pinsToStart(.page(PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: s.image))) { EmptyView() }
         } rest: {
             if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent) }
             if let info, info.summary != nil || !info.tags.isEmpty {
@@ -557,7 +565,6 @@ struct TrackPage: View {
                 .padding(.horizontal, S.margin)
             }
             WaysOut(apple: apple, lastfm: (info?.url ?? s.url).flatMap(URL.init(string:))).padding(.horizontal, S.margin)
-            PinToStart(pin: PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: s.image)).padding(.horizontal, S.margin)
         }
         .task(id: s.id) { await load() }
     }
@@ -603,6 +610,8 @@ struct TrackPage: View {
     // songs like it and the way to Apple Music.
     private func load() async {
         let opened = Date()
+        // What Last.fm said last time, in the first frame (any age; the fresh answer replaces it in place, 12-09).
+        if info == nil, let k = await TrackInfo.load(s, keptOnly: true) { info = k }
         async let st = HistoryDB.reader.story(artist: s.artist, track: s.title, median: LengthFill.shared.median)
         async let inf = TrackInfo.load(s)
         let story0 = await st

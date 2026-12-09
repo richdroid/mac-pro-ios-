@@ -669,8 +669,11 @@ struct LiveTile<Front: View, Back: View>: View {
                 case .flip:
                     // Both faces built from the start (a face built at the flip's midpoint decoded its picture inside
                     // the animation); the turn only swaps which one shows.
+                    // The back's words over the front's own picture, darkened (WP8's flip tile and its back background
+                    // image), never words alone on a colour (Richard, 12-08: "the text only tiles look stupid").
                     ZStack {
-                        front().opacity(face % 2 == 0 ? 1 : 0)
+                        front()
+                        Color.black.opacity(face % 2 == 1 ? 0.55 : 0)
                         back().opacity(face % 2 == 1 ? 1 : 0)
                     }
                     .frame(width: g.size.width, height: g.size.height)
@@ -706,7 +709,9 @@ struct LiveTile<Front: View, Back: View>: View {
         let small = size.width < 100 && abs(size.width - size.height) < 2
         let s = small ? size.height / 70 : min(size.width, size.height) / 150
         // A back to peek to: the live content behind a picture, a logo or a block (a text template is its own content).
-        let peeks = !small && f.header != nil && f.text == false
+        // Every tile with live words peeks to them; its static face is its picture or its logo, never words (12-04, 12-08:
+        // "the colored text only tiles r literally knockoff territory", "the text only tiles look stupid").
+        let peeks = !small && f.header != nil
         let up = peeks && face % 2 == 1
         let colour = w8 ? W8Theme.tile(id) : (fill == .clear ? Z.magenta : fill)
         ZStack(alignment: .topLeading) {
@@ -717,10 +722,6 @@ struct LiveTile<Front: View, Back: View>: View {
                         logo(f.icon, 32 * s)
                     } else if f.picture {
                         front()
-                    } else if let b = f.block {
-                        W8Block(big: b.big, label: b.label, s: s)
-                    } else if f.text, let h = f.header {
-                        W8Text(header: h, text: f.body, s: s)
                     } else {
                         logo(f.icon, 60 * s)
                     }
@@ -745,7 +746,7 @@ struct LiveTile<Front: View, Back: View>: View {
             HStack(alignment: .lastTextBaseline, spacing: 0) {
                 if !small { Text(name).font(.w8UI(14.67 * s)).foregroundStyle(.white).lineLimit(1) }
                 Spacer(minLength: 4 * s)
-                if let b = f.badge, b > 0, small || f.block == nil {
+                if let b = f.badge, b > 0 {
                     Text(b > 99 ? "99+" : "\(b)").font(.w8UI(small ? 13 * s : 14.67 * s)).foregroundStyle(.white).monospacedDigit()
                 }
             }

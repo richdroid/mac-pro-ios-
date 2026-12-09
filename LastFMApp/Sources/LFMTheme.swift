@@ -43,6 +43,7 @@ struct HubTitle: View {
     // How far it may shrink to fit. His own name is always whole (0.3); other titles keep their size past 70 %.
     var least: CGFloat = 0.7
     @ScaledMetric(relativeTo: .largeTitle) private var k: CGFloat = 1
+    @Environment(\.stripInset) private var strip
     var body: some View {
         let base = size * min(max(k, 0.9), 1.25)
         // The size chosen in the same layout pass that draws it, from the width offered: it was measured after the first
@@ -56,6 +57,8 @@ struct HubTitle: View {
         // Both bounds, so the frame is the page's width however long the name: with only a maximum it took the text's
         // own width, and a long album's title pushed the whole page off the left edge (run 11).
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        // The page runs under the side strip (12-08); its title still stops at the strip's clock and Back.
+        .padding(.trailing, strip)
         // Zune's parallax: as the page goes up, the huge title slides off to the left at a quarter of the scroll, a layer
         // of its own (drawn, never laid out again).
         .visualEffect { c, p in c.offset(x: min(0, p.frame(in: .scrollView).minY) * 0.25) }

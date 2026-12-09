@@ -229,7 +229,6 @@ struct ChartsTab: View {
     let top: Int
     @Environment(\.paneLayout) private var pane
     @State private var picking = false
-    @State private var bar = false
     @State private var all = false
     // The width the figures have: folded, the plays are set smaller so the largest count he has ("33,022") fits beside
     // the change unshrunk.
@@ -275,7 +274,9 @@ struct ChartsTab: View {
                 }
             } else {
                 Pager(.pivot, page: $page, top: top,
-                      accessory: AnyView(kindPicker.padding(.horizontal, S.margin)),
+                      // The kinds and the way to any week on one row under the names (12-08, "the bottom like bar behavior is
+                      // stupid": WP7's application bar along the foot is gone; share sits with the collage it shares).
+                      accessory: AnyView(kindRow.padding(.horizontal, S.margin)),
                       panels: pages.enumerated().map { i, p in
                           Panel(i, p.name.lowercased()) {
                               // Lazy: built a first screen at a time (every stretch's page is built at rest).
@@ -291,14 +292,6 @@ struct ChartsTab: View {
                               .task(id: "\(m.kind.rawValue)|\(m.generation)") { m.ensure(p) }
                           }
                       })
-                // WP7's application bar for the page's own actions: any week, and the collage shared.
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    AppBar(open: $bar) {
-                        Button { bar = false; picking = true } label: { AppBarIcon(icon: "calendar", label: "any week") }
-                            .buttonStyle(Tilt())
-                        CollageShare(current: true, bar: true)
-                    }
-                }
             }
         }
         .onAppear { m.appear(); if let i = pages.firstIndex(of: m.period), i != page { page = i } }

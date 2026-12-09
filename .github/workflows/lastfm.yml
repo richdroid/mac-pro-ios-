@@ -279,8 +279,6 @@ jobs:
           X=0.4 Y=0.6 STEPS="side:6 shot:1 fling:2 shot:1 sideback:2 shot:2 tap=0.88,0.55:2 shot:2" film home-peek 1 22 -hub home
           # A drag up and down on the menu peeking in beside start: nothing scrolls (only the section at rest scrolls).
           X=0.9 STEPS="shot:4 fling:2 shot:2 flingback:2 shot:2" film home-peek-drag 1 16 -hub home
-          # Home's WP7 mini app bar: "•••" raises it, refresh (slow replies: the dots at the top after half a second), lowered.
-          STEPS="shot:4 tap=0.95,0.985:2 shot:1 tap=0.5,0.93:1 shot:1 shot:2" film home-minibar 1 16 -hub home -mockSyncSlow YES
           Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-wrap 1 22 -hub profile
           Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 shot:2" film pivot-now 1 26 -hub nowPlaying
           Y=0.6 STEPS="side:6 shot:2 edgeslow:2 shot:1 shot:3" film edge-back-pivot 1 18 -hub discover
@@ -312,9 +310,13 @@ jobs:
           STEPS="shot:5 hold=0.53,0.68:1 shot:2 tap=0.684,0.783:2 shot:3 tap=0.02,0.62:2 shot:3" film start-edit 1 26 -hub home
           # Folded, WP8's badges: a tile held (badges on it), dragged left, the edit state ended by a tap off the tiles.
           STEPS="shot:5 hold=0.53,0.68:1 shot:2 move=0.53,0.68,0.2,0.68:1 shot:2 tap=0.02,0.62:2 shot:3" film start-move 1 22 -hub home
-          # Adding a tile (12-02: "ability to add tiles is paramount"): Start scrolled to its end, its "add tiles" arrow tapped,
-          # the first artist pinned, Done (clear of the status cluster), the tile at Start's end; relaunched: still there.
-          STEPS="shot:5 fling:1 fling:1 fling:1 shot:2 tap=0.15,0.905:2 shot:2 tap=0.5,0.26:2 shot:2 tap=0.72,0.065:2 shot:3 relaunch:3 fling:2 fling:1 fling:1 shot:3" film add-tiles 1 44 -hub home
+          # Pin to Start from an item's own menu (Richard, 12-08: "how it would act on like the native operating system … there
+          # shouldn't be like a button"): on "on repeat" (one swipe back round the ring) the first artist held: the page zooms
+          # to 0.94 and dims, WP7's ContextMenu edge grows and unfolds under the tile, "pin to start" tapped; then a tap off a
+          # second menu (it closes at once, the page zooms back); back to start and down to its end: the artist's tile there.
+          Y=0.6 STEPS="shot:5 sideback:2 shot:1 hold=0.27,0.47:1 shot:1 shot:1 tap=0.3,0.72:2 shot:1 hold=0.73,0.47:1 shot:1 tap=0.5,0.12:1 shot:1 side:2 shot:1 fling:1 fling:1 fling:1 shot:3" film pin-cover 1 34 -hub home
+          # A word of home's menu held: "unpin from start" (every hub is on Start already), tapped; its tile leaves Start.
+          Y=0.6 STEPS="shot:5 side:2 shot:1 hold=0.3,0.62:1 shot:1 shot:1 tap=0.3,0.82:2 shot:1 sideback:2 shot:3" film pin-word 1 24 -hub home
           # Opened upright on Charts and scrolled, turned flat, half folded, flat again, upright: the inner display filmed
           # from open (recording it folded gives an empty film).
           upright
@@ -362,6 +364,8 @@ jobs:
           # The collage's size open flat: Windows 8's drop-down tapped open (over its field, inside the screen), the last size
           # tapped, closed.
           STEPS="shot:4 tap=0.13,0.89:2 shot:2 tap=0.13,0.80:2 shot:3" film collage-pick-open 3 16 -tab 1 -kind 0 -pose collage
+          # Open flat, Windows 8.1's flyout: the menu group's first word held, "Unpin from Start" under it.
+          Y=0.55 STEPS="shot:3 side:2 shot:1 hold=0.35,0.40:1 shot:2 tap=0.5,0.95:1 shot:2" film pin-open 3 18 -hub home
           # Start's edit state open flat: the now-playing tile held, W8.1's check corner on it and its bar at the foot.
           STEPS="shot:4 hold=0.8,0.35:1 shot:3 shot:2" film start-edit-open 3 14 -hub home
           # The same pans with the background's pattern off (-w8BgOff): what the pattern costs a pan, against home-open-pan.

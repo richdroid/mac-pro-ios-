@@ -29,9 +29,9 @@ struct ArtistInfo: Sendable {
     var top: [Entry] = []          // its top tracks on Last.fm (plays here are everyone's)
     var topListeners: [String: Int] = [:]
 
-    static func load(_ name: String) async -> ArtistInfo {
+    static func load(_ name: String, keptOnly: Bool = false) async -> ArtistInfo {
         var i = ArtistInfo()
-        if let j = try? await LastFM.shared.call("artist.getinfo", ["artist": name, "autocorrect": "1"], fresh: 86400) {
+        if let j = try? await LastFM.shared.call("artist.getinfo", ["artist": name, "autocorrect": "1"], fresh: 86400, keptOnly: keptOnly) {
             let a = j["artist"]
             i.listeners = a["stats"]["listeners"].int
             i.plays = a["stats"]["playcount"].int
@@ -40,10 +40,10 @@ struct ArtistInfo: Sendable {
             i.bio = Words.clean(a["bio"]["summary"].string)
             i.url = a["url"].string
         }
-        if let j = try? await LastFM.shared.call("artist.getsimilar", ["artist": name, "limit": "16", "autocorrect": "1"], fresh: 86400) {
+        if let j = try? await LastFM.shared.call("artist.getsimilar", ["artist": name, "limit": "16", "autocorrect": "1"], fresh: 86400, keptOnly: keptOnly) {
             i.similar = j["similarartists"]["artist"].array.map { Similar(name: $0["name"].text, match: Double($0["match"].text) ?? 0) }.filter { !$0.name.isEmpty }
         }
-        if let j = try? await LastFM.shared.call("artist.gettoptracks", ["artist": name, "limit": "10", "autocorrect": "1"], fresh: 86400) {
+        if let j = try? await LastFM.shared.call("artist.gettoptracks", ["artist": name, "limit": "10", "autocorrect": "1"], fresh: 86400, keptOnly: keptOnly) {
             for t in j["toptracks"]["track"].array {
                 let title = t["name"].text
                 guard !title.isEmpty else { continue }
@@ -65,9 +65,9 @@ struct AlbumInfo: Sendable {
     var image: String?
     var tracks: [(title: String, secs: Int?)] = []
 
-    static func load(artist: String, album: String) async -> AlbumInfo {
+    static func load(artist: String, album: String, keptOnly: Bool = false) async -> AlbumInfo {
         var i = AlbumInfo()
-        guard let j = try? await LastFM.shared.call("album.getinfo", ["artist": artist, "album": album, "autocorrect": "1"], fresh: 86400) else { return i }
+        guard let j = try? await LastFM.shared.call("album.getinfo", ["artist": artist, "album": album, "autocorrect": "1"], fresh: 86400, keptOnly: keptOnly) else { return i }
         let a = j["album"]
         i.listeners = a["listeners"].int
         i.plays = a["playcount"].int

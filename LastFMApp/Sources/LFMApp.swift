@@ -127,6 +127,9 @@ struct RootView: View {
             .environment(\.openRoute, opener)
             .tint(.white)
         }
+        // WP7's ContextMenu (LFMPin.swift): the page behind zooms to 0.94 while an item's menu is open.
+        .modifier(PinZoom())
+        .overlay { PinMenuLayer() }
         .onOpenURL { links.open($0) }
         // The window's size, for the bar's settled place (BarClock): read again once a turn or a fold has settled.
         .background {
@@ -137,7 +140,7 @@ struct RootView: View {
             NavTransit.shared.onEnd = { BarClock.shared.refresh() }
             armBack()
         }
-        .onChange(of: path) { _, _ in armBack() }
+        .onChange(of: path) { _, _ in armBack(); PinMenu.shared.close() }
         #if canImport(UIKit)
         // The screen in front, for the phone's motion telemetry (LFMMotion.swift).
         .onChange(of: path) { old, p in
