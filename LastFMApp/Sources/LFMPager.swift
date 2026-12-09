@@ -236,7 +236,9 @@ struct Pager: View {
             // The pages take the whole width, under the Duo's side strip too (Richard, 12-08: "an entire section of the screen
             // that's just like almost inaccessible … everything's pushed like to accommodate it"); the strip keeps only the
             // top, where its clock and Back sit beside the names, which still end at its leading edge (11-27).
-            let pw = max(W - side.leading, 1)
+            // Sideways (W8) the strip is a narrow column beside wide pages: there they stay clear of it (Back over figures).
+            let under = W8.on ? 0 : side.trailing
+            let pw = max(W - side.leading - side.trailing + under, 1)
             let namesW = max(W - side.leading - side.trailing, 1)
             let bars = (top: max(insets.top, g.safeAreaInsets.top), bottom: max(insets.bottom, g.safeAreaInsets.bottom, foot))
             let nameSize = PivotHeaders.size(panels.count, k)
@@ -452,7 +454,8 @@ struct Pager: View {
 
     // Each section scrolls on its own, starting under the names and cut at the line under them.
     private func panel(_ p: Panel, _ head: CGFloat, _ cut: CGFloat, _ foot: CGFloat, _ pw: CGFloat, _ side: (leading: CGFloat, trailing: CGFloat)) -> some View {
-        ScrollViewReader { proxy in
+        let under = W8.on ? 0 : side.trailing
+        return ScrollViewReader { proxy in
             WPScroll {
                 Color.clear.frame(height: 0).id("top")
                 p.content
@@ -476,8 +479,8 @@ struct Pager: View {
             .scrollIndicators(paned || side.trailing > 0 ? .hidden : .automatic)
             .turnstile(0)
             .environment(\.pageWidth, pw)
-            .environment(\.pageBleed, EdgeInsets(top: 0, leading: side.leading, bottom: 0, trailing: 0))
-            .environment(\.stripInset, side.trailing)
+            .environment(\.pageBleed, EdgeInsets(top: 0, leading: side.leading, bottom: 0, trailing: side.trailing - under))
+            .environment(\.stripInset, under)
             .onScrollPhaseChange { _, new in Store.shared.scrolling = new != .idle }
             .onChange(of: top) { _, _ in if page == p.id { withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } } }
             .task {

@@ -268,9 +268,21 @@ struct LFMProvider: TimelineProvider {
             // Sooner while a song plays (it changes), else every half hour; the app also asks for a redraw when it sees a
             // new song or a changed streak.
             // A song from Apple Music with its length known: redrawn just after it should end.
-            var next = Date().addingTimeInterval(e.playing && kind == "now" ? 15 * 60 : 30 * 60)
-            if kind == "now", let end = e.ends, end > Date() { next = min(next, end.addingTimeInterval(5)) }
-            completion(Timeline(entries: [e], policy: .after(next)))
+            // Richard, 12-09: "the widgets aren't working great". The words that age ("Played 12 min ago", "Last seen") were
+            // drawn once and stood for half an hour; now the timeline carries an entry a minute for the first quarter hour
+            // and every five after, all from the one answer, so they stay true between reloads. Reloaded after 15 min while
+            // he's listening (a song on, or one played in the last half hour), else after 30.
+            let now = Date()
+            let recent = e.playing || (e.songAt.map { now.timeIntervalSince($0) < 1800 } ?? false)
+            var next = now.addingTimeInterval(recent ? 15 * 60 : 30 * 60)
+            if kind == "now", let end = e.ends, end > now { next = min(next, end.addingTimeInterval(5)) }
+            var entries: [LFMEntry] = []
+            var t = now
+            while t < next {
+                var x = e; x.date = t; entries.append(x)
+                t = t.addingTimeInterval(t.timeIntervalSince(now) < 15 * 60 ? 60 : 300)
+            }
+            completion(Timeline(entries: entries.isEmpty ? [e] : entries, policy: .after(next)))
         }
     }
 }

@@ -261,6 +261,8 @@ struct PendingScrobble: Codable, Hashable {
             let work = Task { @MainActor in
                 await Scrobbler.shared.catchUp()
                 await Scrobbler.shared.flush()
+                // What was just sent shows on the Home Screen now, not at the widgets' next half-hourly reload (12-09).
+                WidgetCenter.shared.reloadAllTimelines()
                 Scrobbler.shared.schedule()
                 task.setTaskCompleted(success: true)
             }

@@ -395,6 +395,9 @@ struct Page<C: View>: View {
             // area the scroll clipped it at an invisible line short of the rail (run 49 gate: comebacks on Discover).
             let rest = restBox.read(g.safeAreaInsets, held: restSide)
             let side = (leading: rest.leading, trailing: rest.trailing)
+            // Folded and upright (WP7) the page runs under the side strip; open flat and sideways (W8, the strip a narrow
+            // column beside two panes) it stays clear of it: there Back sat over the right pane's figures (run 129, open flat).
+            let under = W8.on ? 0 : side.trailing
             // WP7's top: the page starts at the top margin, or right under Back's row when the bar runs across the top;
             // never a bar's height lower (Richard, 2026-11-25). The page's own small capitals sit S.head into it.
             let first: CGFloat = capsRow && TopBar.across() != nil
@@ -404,8 +407,9 @@ struct Page<C: View>: View {
                 WPScroll {
                     Color.clear.frame(height: 0).id("top")
                     content().padding(.bottom, S.section)
-                        .frame(width: g.size.width + side.trailing)
+                        .frame(width: g.size.width + under)
                         .padding(.leading, side.leading)
+                        .padding(.trailing, side.trailing - under)
                 }
                 .contentMargins(.top, max(0, first), for: .scrollContent)
                 .contentMargins(.bottom, Win.foot(g), for: .scrollContent)
@@ -426,9 +430,9 @@ struct Page<C: View>: View {
             }
             // The page runs under the Duo's side strip (Richard, 12-08: "everything's pushed like to accommodate it"); a
             // title on it still ends at the strip, where the clock and Back are (stripInset, HubTitle).
-            .environment(\.pageWidth, g.size.width + side.trailing)
-            .environment(\.pageBleed, EdgeInsets(top: 0, leading: side.leading, bottom: 0, trailing: 0))
-            .environment(\.stripInset, side.trailing)
+            .environment(\.pageWidth, g.size.width + under)
+            .environment(\.pageBleed, EdgeInsets(top: 0, leading: side.leading, bottom: 0, trailing: side.trailing - under))
+            .environment(\.stripInset, under)
         }
     }
 }
