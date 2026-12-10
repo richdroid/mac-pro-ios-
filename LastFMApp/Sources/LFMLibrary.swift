@@ -335,5 +335,43 @@ struct LibraryTab: View {
             .padding(.horizontal, S.margin)
             .padding(.bottom, S.section)
         }
+        // Then Last.fm itself (fable-audit-1209 §2 item 4: the field searched only his own history).
+        OnLastFM(query: m.query).padding(.horizontal, S.margin).padding(.bottom, S.section)
+    }
+}
+
+// Artists, albums and songs on Last.fm for what he typed, after his own; asked half a second after he stops typing.
+struct OnLastFM: View {
+    let query: String
+    @State private var found: [Entry] = []
+    var body: some View {
+        VStack(alignment: .leading, spacing: S.head) {
+            if !found.isEmpty {
+                SectionHead(text: "on last.fm")
+                VStack(spacing: 0) { ForEach(found) { e in EntryRow(e: e, showRank: false, context: "lastfm") } }
+            }
+        }
+        .task(id: query) {
+            let q = query.trimmingCharacters(in: .whitespaces)
+            guard q.count >= 2 else { found = []; return }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            async let a = try? LastFM.shared.call("artist.search", ["artist": q, "limit": "4"], fresh: 3600)
+            async let b = try? LastFM.shared.call("album.search", ["album": q, "limit": "4"], fresh: 3600)
+            async let c = try? LastFM.shared.call("track.search", ["track": q, "limit": "6"], fresh: 3600)
+            let (ja, jb, jc) = await (a, b, c)
+            var out: [Entry] = []
+            for x in ja?["results"]["artistmatches"]["artist"].array ?? [] where !x["name"].text.isEmpty {
+                out.append(Entry(kind: .artists, artist: x["name"].text, album: "", track: "", plays: 0, image: Scrobble.bestImage(x["image"])))
+            }
+            for x in jb?["results"]["albummatches"]["album"].array ?? [] where !x["name"].text.isEmpty {
+                out.append(Entry(kind: .albums, artist: x["artist"].text, album: x["name"].text, track: "", plays: 0, image: Scrobble.bestImage(x["image"])))
+            }
+            for x in jc?["results"]["trackmatches"]["track"].array ?? [] where !x["name"].text.isEmpty {
+                out.append(Entry(kind: .tracks, artist: x["artist"].text, album: "", track: x["name"].text, plays: 0, image: Scrobble.bestImage(x["image"])))
+            }
+            guard !Task.isCancelled else { return }
+            withAnimation(.linear(duration: W8.fadeIn)) { found = out }
+        }
     }
 }
