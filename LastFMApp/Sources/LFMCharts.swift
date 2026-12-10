@@ -262,6 +262,7 @@ struct ChartsTab: View {
                     Panel(1, "top \(m.kind.noun)") {
                         VStack(alignment: .leading, spacing: S.section) { list(m.entries); BumpSection() }
                     },
+                    Panel(2, "world") { WorldChart(kind: m.kind) },
                 ], width: { $0 == 0 ? 440 : 520 })
             } else if pane {
                 FoldSplit {
@@ -309,7 +310,7 @@ struct ChartsTab: View {
                               }
                               .task(id: "\(m.kind.rawValue)|\(m.generation)") { m.ensure(p) }
                           }
-                      })
+                      } + [Panel(pages.count, "world") { WorldChart(kind: m.kind) }])
             }
         }
         .onAppear { m.appear(); if let i = pages.firstIndex(of: m.period), i != page { page = i } }
@@ -754,4 +755,44 @@ func collageCells(_ entries: [Entry], _ count: Int) -> [Entry] {
         if seen.insert(k).inserted { out.append(e) }
     }
     return out
+}
+
+// Everyone's chart on Last.fm this week, beside his (fable-audit-1209 §2 item 7): its artists or songs, each marked with his
+// own plays of it from his history, so his week reads against the world's. (Last.fm has no global album chart: albums show
+// its artists.)
+struct WorldChart: View {
+    let kind: Kind
+    @State private var list: [Entry] = []
+    @State private var loaded = false
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            SectionHead(text: kind == .tracks ? "the world's songs" : "the world's artists").padding(.bottom, S.head)
+            if list.isEmpty { if loaded { Text("Last.fm's chart isn't answering.").font(.zune(.body)).foregroundStyle(S.soft) } else { WPDots() } }
+            ForEach(list) { e in EntryRow(e: e, context: "world", trailing: e.plays > 0 ? "you: \(number(e.plays))" : "–") }
+        }
+        .padding(.horizontal, S.margin)
+        .task(id: kind == .tracks) {
+            let tracks = kind == .tracks
+            let j = try? await LastFM.shared.call(tracks ? "chart.gettoptracks" : "chart.gettopartists", ["limit": "40"], fresh: 6 * 3600)
+            var out: [Entry] = []
+            for (i, x) in (j?[tracks ? "tracks" : "artists"][tracks ? "track" : "artist"].array ?? []).enumerated() {
+                let name = x["name"].text
+                guard !name.isEmpty else { continue }
+                let artist = tracks ? (x["artist"]["name"].string ?? x["artist"].text) : name
+                out.append(Entry(kind: tracks ? .tracks : .artists, artist: artist, album: "", track: tracks ? name : "", plays: 0,
+                                 image: Scrobble.bestImage(x["image"]), rank: i + 1))
+            }
+            // His own plays of each, from his history.
+            let db = HistoryDB.reader
+            var mine: [Int] = []
+            if tracks {
+                for e in out { mine.append(await db.playsOf(artist: e.artist, tracks: [e.track]).values.first ?? 0) }
+            } else {
+                let m = await db.playsOf(artists: out.map(\.artist))
+                mine = out.map { m[$0.artist] ?? m[$0.artist.lowercased()] ?? 0 }
+            }
+            out = out.enumerated().map { i, e in Entry(kind: e.kind, artist: e.artist, album: "", track: e.track, plays: mine[i], image: e.image, rank: e.rank) }
+            withAnimation(.linear(duration: W8.fadeIn)) { list = out; loaded = true }
+        }
+    }
 }
