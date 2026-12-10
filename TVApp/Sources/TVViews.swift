@@ -3983,3 +3983,8 @@ struct MotionProbe: UIViewRepresentable {
     }
 }
 #endif
+
+extension View {
+    // A transport key with nothing on to control: in its place, dimmed, not pressable, not read out.
+    func idleDim(_ idle: Bool) -> some View { opacity(idle ? 0.35 : 1).allowsHitTesting(!idle).accessibilityHidden(idle) }
+}
