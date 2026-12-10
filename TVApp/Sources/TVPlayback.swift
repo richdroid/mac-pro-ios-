@@ -993,15 +993,13 @@ struct EpisodesKey: View {
         ZStack {
             if let w = which {
                 Button { model.tick(); withAnimation(.easeOut(duration: 0.22)) { panel.open = true } } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "list.bullet.rectangle.portrait").foregroundStyle(w.live ? TVLook.accent : .secondary)
-                        Text(w.short).monospacedDigit().lineLimit(1).fixedSize()
-                    }
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white.opacity(w.live ? 1 : 0.6))
-                    .padding(.horizontal, 14).frame(height: 44)
-                    .background(.white.opacity(0.12), in: Capsule())
-                    .contentShape(Capsule())
+                    // The glyph alone: the picture under it already says "S1 E2 · Episode Two", and with the words the
+                    // folded page's name was cut to "Rem…" (gate on 0171f3b).
+                    Image(systemName: "list.bullet.rectangle.portrait").foregroundStyle(w.live ? TVLook.accent : .secondary)
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .background(.white.opacity(0.12), in: Circle())
+                    .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .allowsHitTesting(w.live)
@@ -1055,7 +1053,10 @@ struct ShowEpisodes: View {
                 if pinsHeader {
                     VStack(alignment: .leading, spacing: 0) {
                         VStack(alignment: .leading, spacing: 12) {
-                            title
+                            // The name's row reaches past the foot of the panel's Close (12 pt down, about 50 tall), so the
+                            // season strip starts under the disc and its peeking next season is never behind it (gate
+                            // 2026-11-29: "Seaso" under Close).
+                            title.frame(minHeight: 50, alignment: .leading)
                             if let meta, let s = nextUp.series { picker(meta, s, .header) }
                         }
                         .padding(.horizontal, 20).padding(.bottom, 12)

@@ -82,9 +82,6 @@ struct TVStatus: Decodable, Equatable {
     struct App: Decodable, Identifiable, Equatable { let pkg: String; let name: String; let hasIcon: Bool; var wide: Bool?; var id: String { pkg } }
     let online: Bool
     var screen: String?
-    // A text field on the TV has its keyboard up (the bridge reads the box's input method): the phone's keyboard opens by
-    // itself (Richard, 12-02).
-    var text: Bool?
     var app: String?
     var volume: Int?
     var volumeMax: Int?
@@ -92,6 +89,9 @@ struct TVStatus: Decodable, Equatable {
     var session: Session?
     var apps: [App]?
     var airplay: AirPlayState?
+    // A text field on the TV has its keyboard up (the bridge reads the box's input method): the phone's keyboard opens by
+    // itself (Richard, 12-02: "when the TV wants text, the phone keyboard opens by itself").
+    var text: Bool?
     // A stream start the Mac is running, and how the last one ended (for 30 s after), so the Remote can follow a start
     // even after the flick screen that sent it has closed. Both absent on a Mac from before.
     struct Start: Decodable, Equatable { var imdb: String?; var video: String?; var token: String?; var phase: String?; var since: Double? }

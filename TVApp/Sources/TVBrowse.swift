@@ -16,6 +16,20 @@ struct MediaItem: Codable, Identifiable, Hashable {
 struct MediaRow: Codable, Identifiable, Hashable {
     let title: String, items: [MediaItem]
     var id: String { title }
+    init(title: String, items: [MediaItem]) { self.title = title; self.items = items }
+    // Stremio's own shelf names say "movies" and "series"; everywhere else the app says Films and Shows (the 2026-11-29
+    // audit of TV 328: "Popular movies" over a "Film ·" line), so they're named the same here.
+    private enum CodingKeys: String, CodingKey { case title, items }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = Self.worded(try c.decode(String.self, forKey: .title))
+        items = try c.decode([MediaItem].self, forKey: .items)
+    }
+    static func worded(_ t: String) -> String {
+        t.split(separator: " ", omittingEmptySubsequences: false).map { w -> String in
+            switch w { case "movies": "films"; case "Movies": "Films"; case "series": "shows"; case "Series": "Shows"; default: String(w) }
+        }.joined(separator: " ")
+    }
 }
 enum MediaSource: String, CaseIterable, Identifiable {
     case mint, stremio
