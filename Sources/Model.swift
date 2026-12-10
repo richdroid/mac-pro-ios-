@@ -219,7 +219,7 @@ final class AppModel: ObservableObject {
         let h = UserDefaults.standard.string(forKey: "openHistory").flatMap(HistoryMetric.named)
         let p = UserDefaults.standard.string(forKey: "openProcesses").flatMap(ProcessSort.init(rawValue:))
         // The build's shots of the Control tab's pushed pages (health, a fix under way, back from a restart, the checks).
-        let page: MacPage? = ["health", "healthmemory", "healthbad", "healthone", "healthfixing", "healthback", "healthstuck"].contains(pose) || pose == "didntconfirm" ? .health : ["restart", "restartred"].contains(pose) ? .restart : MacPage.consolePosed(pose) ?? (Self.firstTab == 4 ? .macos : nil)
+        let page: MacPage? = ["health", "healthmemory", "healthbad", "healthone", "healthprograms", "healthprograms2", "healthprogramsforce", "healthfixing", "healthback", "healthstuck"].contains(pose) || pose == "didntconfirm" ? .health : ["restart", "restartred"].contains(pose) ? .restart : MacPage.consolePosed(pose) ?? (Self.firstTab == 4 ? .macos : nil)
         if Self.reopen { history = h; processes = p; reopenForShots() }
         else if h != nil || p != nil || page != nil { whenDrawn { [weak self] in self?.history = h; self?.processes = p; self?.macPage = page } }
         // The build's shot of the unreachable card, as it is said now.
@@ -368,16 +368,26 @@ final class AppModel: ObservableObject {
             // minute after Tailscale came on with "Everything else" set to a minute (audit, 2026-11-10).
             Task { [weak self] in
                 while !Task.isCancelled {
-                    if self?.screenOpen != true { await self?.refresh() }
-                    // Asked again every 2 s while it isn't answering, said or not (as the Chumby's app does, 2026-11-12).
-                    let wait = self?.problem != nil || Reach.shared.failing ? min(MacPrefs.fullEvery, 2) : MacPrefs.fullEvery
-                    try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
+                    let began = Date()
+                    var asked = true
+                    if self?.screenOpen != true { asked = await self?.refreshUnlessOut() ?? true }
+                    // Asked again every 2 s while it isn't answering, said or not (as the Chumby's app does, 2026-11-12);
+                    // and in a second when it stood down for another ask, so it never waits a whole interval on that one.
+                    let wait = !asked ? 1 : self?.problem != nil || Reach.shared.failing ? min(MacPrefs.fullEvery, 2) : MacPrefs.fullEvery
+                    try? await Task.sleep(nanoseconds: Self.rest(wait, since: began))
                 }
             },
-            Task { [weak self] in while !Task.isCancelled { if self?.screenOpen != true { await self?.refreshLive() }; try? await Task.sleep(nanoseconds: UInt64(MacPrefs.liveEvery * 1e9)) } },
+            // On the beat: the wait is what's left of the interval once the answer is in. A wait after each answer made
+            // "every second" every 1.4 to 2 s, the Mac taking 0.4 to 1 s to answer (responsiveness pass, 2026-12-09).
+            Task { [weak self] in while !Task.isCancelled { let began = Date(); if self?.screenOpen != true { await self?.refreshLive() }; try? await Task.sleep(nanoseconds: Self.rest(MacPrefs.liveEvery, since: began)) } },
         ]
     }
-    func stop() { loops.forEach { $0.cancel() }; loops = [] }
+    // An ask cancelled with its loop no longer counts as out: the next loop's first ask goes at once.
+    func stop() { loops.forEach { $0.cancel() }; loops = []; statusOutAt = nil }
+    // What's left of an interval begun at `since`, never under a fifth of it, so a slow answer never sets off a burst.
+    nonisolated static func rest(_ every: Double, since: Date) -> UInt64 {
+        UInt64(max(every * 0.2, every - Date().timeIntervalSince(since)) * 1e9)
+    }
     // One missed answer from the Mac: unreachable once they've run 25 s with nothing between (Reach). The last readings
     // stay on screen through it and after: blanked, the tiles fell back to the older full status (Richard, 2026-11-12).
     private func missed(since started: Date) {
@@ -417,6 +427,19 @@ final class AppModel: ObservableObject {
         if liveStore.live != l { SwipeLog.note("live landed"); liveStore.live = l }
     }
 
+    // The loop's ask and a tab's arrival ask stand down for one already out: one request, one landing (gate, 12-09: two
+    // landings 10 ms apart). An action's own refresh always asks, so what it changed is read after it.
+    // Only for an ask under 2 s old: one that hangs (a link going down) never holds the rest, and one cancelled with its
+    // loop (start() runs twice as the app opens) never holds the new loop's first ask (12-09 regate: the first status
+    // landed at 13 to 21 s, the new loop standing down for the old one and then waiting its 10 s).
+    private var statusOutAt: Date?
+    @discardableResult func refreshUnlessOut() async -> Bool {
+        if let at = statusOutAt, Date().timeIntervalSince(at) < 2 { return false }
+        let mine = Date(); statusOutAt = mine
+        defer { if statusOutAt == mine { statusOutAt = nil } }
+        await refresh()
+        return true
+    }
     func refresh() async {
         if address.isEmpty { if !needsSignIn { needsSignIn = true }; return }
         let asked = Date()
@@ -506,6 +529,9 @@ final class AppModel: ObservableObject {
             s.disk = Status.Disk(total: s.disk.total, used: s.disk.total - 21 * 1_073_741_824, free: 21 * 1_073_741_824)
         // Two parts of the Mac needing a look, as its bridge will count them: Status's chip says so and opens Health.
         case "needslook": s.healthBad = 2
+        // Everything's Programs card posed: Status's chip counts it, as the Mac would.
+        // (After a quit, the Mac's next count, as its fresh check after the quit gives it.)
+        case "healthprograms", "healthprograms2", "healthprogramsforce": s.healthBad = pose == "healthprograms2" || StuckQuit.shared.gone.isEmpty ? 1 : 0
         // Before the Mac has said anything about itself: the chip is grey "Checking".
         case "checking": s.alerts = nil; s.healthBad = nil
         case "api-none": s.apiUsage = Status.APIUsage(configured: false)

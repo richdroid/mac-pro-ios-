@@ -623,8 +623,9 @@ struct RootView: View {
             .onChange(of: model.tab) { _, t in
                 UserDefaults.standard.set(t, forKey: "tab")
                 if SwipeLog.on { SwipeLog.note("tab -> \(t)") }
-                // A tab opens on the Mac as it is now, not as it was at the last 10-second reading.
-                Task { await model.refresh() }
+                // A tab opens on the Mac as it is now, not as it was at the last 10-second reading: one ask, standing down
+                // for the loop's if that one is already out (12-09 gate: two landings 10 ms apart).
+                Task { await model.refreshUnlessOut() }
             }
         }
         // The Mac's Console follows the page he's on (MacFollow).
@@ -1528,7 +1529,13 @@ struct HeroChips: View {
             .font(.footnote.weight(.medium)).padding(.horizontal, 11).padding(.vertical, 5).background(Color(white: 0.16), in: Capsule())
     }
     // The build's shot of a part that needs a look ("chipbad"), so the chip's way into Everything can be filmed.
-    var parts: Int? { MacConsole.pose == "chipbad" ? 1 : healthBad ?? summary.bad }
+    var parts: Int? {
+        if MacConsole.pose == "chipbad" { return 1 }
+        guard let n = healthBad ?? summary.bad else { return nil }
+        // A program just quit on Everything: one fewer, while the count and the report still agree it was the stuck part.
+        if n > 0, summary.stuckQuit, let b = summary.badParts, b.contains("stuck"), b.count == n { return n - 1 }
+        return n
+    }
     var health: (Color, String) {
         func look(_ n: Int) -> String { "\(n) need\(n == 1 ? "s" : "") a look" }
         // The part named, as the Dashboard's tile names it (designer gate, 2026-11-19).
@@ -1558,6 +1565,7 @@ struct HeroChips: View {
                 if (parts ?? 0) > 0 {
                     Button(action: openHealth) { chip({ Circle().fill(health.0).frame(width: 9, height: 9) }, health.1, short: parts.map { summary.say($0).short }, opens: true) }
                         .buttonStyle(FlatStyle()).accessibilityHint("Opens Everything on the Mac")
+                        .findSpot("statuschip")
                 } else { chip({ Circle().fill(health.0).frame(width: 9, height: 9) }, health.1) }
                 if !fresh {
                     // Last time's figures while the first answer comes: their age, quietly, never a dimmed page.
@@ -3145,6 +3153,13 @@ final class HealthSummary: ObservableObject {
     private(set) var last: MacReport?
     // The parts the last report says need a look, in its order, for the words that name them.
     @Published private(set) var badParts: [String]?
+    // Programs quit from Everything: the stuck part counts as well at once, until the Mac's next check says so itself.
+    @Published private(set) var quits = 0
+    func quitsChanged() { quits &+= 1 }
+    var stuckQuit: Bool {
+        guard let p = last?.parts.first(where: { $0.part == "stuck" && $0.bad }), let ps = p.procs, !ps.isEmpty else { return false }
+        return ps.allSatisfy { $0.gone == true || StuckQuit.shared.gone.contains(StuckQuit.key($0.pid, $0.start)) }
+    }
     func set(_ r: MacReport?) {
         if let r { last = r; let b = r.parts.filter(\.bad).map(\.part); if b != badParts { badParts = b } }
         let n = r.map { $0.parts.filter(\.bad).count }; if n != bad { bad = n }; if r != nil, cantSay { cantSay = false }
