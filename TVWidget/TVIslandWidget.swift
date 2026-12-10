@@ -305,7 +305,7 @@ struct IslandSmallCover: View {
     var height: CGFloat
     var body: some View {
         IslandCover(state: state, height: height, square: true)
-            .opacity(!stale && !state.playing ? 0.4 : 1)
+            .opacity(!stale && !state.playing ? 0.6 : 1)
             .accessibilityValue(!stale && !state.playing ? "Paused" : "")
     }
 }
