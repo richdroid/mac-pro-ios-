@@ -90,9 +90,10 @@ extension Route {
             if self?.open == nil { self?.held = nil }
         }
     }
-    func choose() {
+    func choose(_ act: () -> Void) {
         guard let o = open, Date().timeIntervalSince(o.at) > Self.edge else { return }
-        o.item.toggle()
+        _ = o
+        act()
         close()
     }
     // True once for the lift of the hold that opened the menu (the item's own tap is dropped).
@@ -147,6 +148,21 @@ private struct FrameProbe: View { let box: FrameBox; var body: some View { Color
 extension PinItem {
     @MainActor var pinnedLabel: String { pinned ? "Unpin from Start" : "Pin to Start" }
     @MainActor var words: String { pinned ? "unpin from start" : "pin to start" }
+    // A song's menu has "love" (or "unlove") above "pin to start" (fable-audit-1209 fix 7).
+    @MainActor var song: (artist: String, title: String)? {
+        if case .page(let p) = self, p.kind == .track, Loves.shared.canLove { return (p.artist, p.title) }
+        return nil
+    }
+    // The menu's commands, in order: (WP7's lowercase words, W8's label, what it does).
+    @MainActor var commands: [(wp: String, w8: String, act: () -> Void)] {
+        var out: [(wp: String, w8: String, act: () -> Void)] = []
+        if let s = song {
+            let on = Loves.shared.loved(s.artist, s.title, fallback: false)
+            out.append((on ? "unlove" : "love", on ? "Unlove" : "Love", { Loves.shared.toggle(s.artist, s.title, from: on) }))
+        }
+        out.append((words, pinnedLabel, { self.toggle() }))
+        return out
+    }
 }
 extension View {
     func pinsToStart<O: View>(_ item: PinItem, @ViewBuilder owner: @escaping () -> O) -> some View {
@@ -203,24 +219,26 @@ private struct WP7ContextMenu: View {
     @State private var sy: CGFloat = 0
     // The toolkit's MenuItem: 32 px SemiLight, padded 25,10; the menu padded 0,18,0,28, its 2 px edges above and below.
     private static let itemH: CGFloat = 30 * 1.33 + 20
-    private static var height: CGFloat { 18 + itemH + 28 + 4 }
     var body: some View {
-        let h = Self.height
+        let cmds = open.item.commands
+        let h = 18 + Self.itemH * CGFloat(cmds.count) + 28 + 4
         // Under the item when it fits, else over it (the toolkit's "reversed" opening, growing up from its lower edge).
         let below = open.frame.maxY + h <= size.height - 8
         let y = below ? open.frame.maxY : max(8, open.frame.minY - h)
         VStack(spacing: 0) {
             if below { Rectangle().fill(.white).frame(height: 4) }
             VStack(alignment: .leading, spacing: 0) {
-                Button { PinMenu.shared.choose() } label: {
-                    Text(open.item.words).font(.zune(size: 30, .regular)).foregroundStyle(.black)
-                        .lineLimit(1)
-                        .padding(.horizontal, 24).padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, minHeight: Self.itemH, alignment: .leading)
-                        .contentShape(Rectangle())
+                ForEach(Array(cmds.enumerated()), id: \.offset) { _, c in
+                    Button { PinMenu.shared.choose(c.act) } label: {
+                        Text(c.wp).font(.zune(size: 30, .regular)).foregroundStyle(.black)
+                            .lineLimit(1)
+                            .padding(.horizontal, 24).padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, minHeight: Self.itemH, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(c.w8)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(open.item.pinnedLabel)
             }
             .padding(.top, 18).padding(.bottom, 28)
             .background(Color.white)
@@ -244,18 +262,21 @@ private struct W8Flyout: View {
     let size: CGSize
     @State private var shown = false
     var body: some View {
-        let w: CGFloat = 240, h: CGFloat = 20 + 40
+        let cmds = open.item.commands
+        let w: CGFloat = 240, h: CGFloat = 20 + 40 * CGFloat(cmds.count)
         let below = open.frame.maxY + 8 + h <= size.height - 12
         let x = min(max(12, open.frame.minX), size.width - w - 12)
         let y = below ? open.frame.maxY + 8 : max(12, open.frame.minY - 8 - h)
         VStack(alignment: .leading, spacing: 0) {
-            Button { PinMenu.shared.choose() } label: {
-                Text(open.item.pinnedLabel).font(.w8UI(16)).foregroundStyle(.black)
-                    .padding(.horizontal, 20)
-                    .frame(width: w, height: 40, alignment: .leading)
-                    .contentShape(Rectangle())
+            ForEach(Array(cmds.enumerated()), id: \.offset) { _, c in
+                Button { PinMenu.shared.choose(c.act) } label: {
+                    Text(c.w8).font(.w8UI(16)).foregroundStyle(.black)
+                        .padding(.horizontal, 20)
+                        .frame(width: w, height: 40, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(W8Press())
             }
-            .buttonStyle(W8Press())
         }
         .padding(.vertical, 10)
         .background(Color.white)

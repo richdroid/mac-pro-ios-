@@ -720,9 +720,11 @@ struct LiveTile<Front: View, Back: View>: View {
             }
             // Over a picture, a low shade under the name instead of a shadow (WP7's tiles have none; a text shadow was drawn
             // off screen in every frame the start screen moved).
-            if isFront && (motion == .peek || fill == .clear) {
-                LinearGradient(colors: [.clear, .black.opacity(0.4)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 34).frame(maxWidth: .infinity).allowsHitTesting(false)
+            // Every front gets a foot gradient (black 0 → 0.55 over its lower 40 %), so the name reads on any picture
+            // (fable-audit-1209 fix 8: "friends" on bright stripes with no ground).
+            if isFront {
+                LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: g.size.height * 0.4).frame(maxWidth: .infinity).allowsHitTesting(false)
             }
             Text(name).font(.zune(size: 17, .regular)).foregroundStyle(.white).lineLimit(1)
                 .padding(.leading, 10).padding(.bottom, 6)
@@ -759,7 +761,11 @@ struct LiveTile<Front: View, Back: View>: View {
                 .frame(width: size.width, height: size.height, alignment: .topLeading).clipped()
                 .offset(y: up ? -size.height : 0)
                 if peeks, let h = f.header {
+                    // The live words end above the branding line, so the tile's name never shares pixels with them
+                    // (fable-audit-1209 fix 8: "rediscover" drawn through "Indigo P…").
                     W8Text(header: h, text: f.body, s: s)
+                        .frame(width: size.width, height: max(1, size.height - 30 * s), alignment: .topLeading)
+                        .clipped()
                         .frame(width: size.width, height: size.height, alignment: .topLeading)
                         .background(colour)
                         .offset(y: up ? 0 : size.height)
@@ -1011,6 +1017,7 @@ struct WPScroll<Content: View>: View {
     var section: (index: Int, count: Int)? = nil
     @ViewBuilder let content: () -> Content
     @State private var ends = ScrollEnds()
+    @State private var pulled: CGFloat = 0
     var body: some View {
         // One stack, as the scroll lays its content out itself (its default spacing and alignment): the squeeze is of the
         // whole, never of each piece.
@@ -1019,7 +1026,17 @@ struct WPScroll<Content: View>: View {
                 VStack { content() }.modifier(Compressed(ends: ends))
                     .overlay(alignment: .top) { Color.clear.frame(height: 1).id(WPScrollTop.id) }
             }
-            .onScrollGeometryChange(for: ScrollEnds.Pull.self) { ScrollEnds.Pull($0) } action: { _, p in ends.pull = p }
+            .onScrollGeometryChange(for: ScrollEnds.Pull.self) { ScrollEnds.Pull($0) } action: { _, p in
+                ends.pull = p
+                if p.by > pulled { pulled = p.by }
+            }
+            // Pulled down past 80 pt at the top and let go: a refresh, as WP8.1's own apps did; WP's dots run across the top
+            // if it takes over half a second (fable-audit-1209 fix 10; Store.refreshAll, RefreshDots).
+            .onScrollPhaseChange { old, new in
+                guard old == .interacting, new != .interacting else { return }
+                if pulled > 80 { Task { await Store.shared.refreshAll() } }
+                pulled = 0
+            }
             .onChange(of: PanoPage.shared.landing) { _, l in
                 guard let s = section, let l, l.page != s.index else { return }
                 // The one peeking in beside where it lands moves with the landing; any other is out of sight.

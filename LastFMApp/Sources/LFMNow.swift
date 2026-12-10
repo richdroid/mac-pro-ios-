@@ -332,10 +332,17 @@ struct NowHero: View {
             .foregroundStyle(.white.opacity(0.85))
             .padding(.bottom, S.pair)
             }
-            Text(s.title).font(.zune(.largeTitle, .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
+            // The heart beside the song's name (fable-audit-1209 fix 7): love from here, at once.
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(s.title).font(.zune(.largeTitle, .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                LoveHeart(artist: s.artist, title: s.title, initial: s.loved).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
+            }
             Text(s.artist).font(.zune(.title3, .semibold)).foregroundStyle(.white).lineLimit(2)
             if !s.album.isEmpty { Text(s.album).font(.zune(.body)).foregroundStyle(S.soft).lineLimit(2) }
             // A line of its own, its place held so the page doesn't jump when it's known.
+            // Previous, play/pause, next while the song plays on this phone (fable-audit-1209 fix 7).
+            NowTransport().padding(.top, S.pair)
             if line {
                 Text(depthLine(s, playing) ?? " ").font(.zune(.subheadline, .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.85))
                     .lineLimit(1).padding(.top, S.pair)

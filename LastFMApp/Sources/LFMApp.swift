@@ -130,6 +130,8 @@ struct RootView: View {
         // WP7's ContextMenu (LFMPin.swift): the page behind zooms to 0.94 while an item's menu is open.
         .modifier(PinZoom())
         .overlay { PinMenuLayer() }
+        // WP's progress dots across the top edge while a refresh he asked for takes over half a second (Store.asking).
+        .overlay(alignment: .top) { RefreshDots() }
         .onOpenURL { links.open($0) }
         // The window's size, for the bar's settled place (BarClock): read again once a turn or a fold has settled.
         .background {

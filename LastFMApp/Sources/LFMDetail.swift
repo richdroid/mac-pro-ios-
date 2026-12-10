@@ -578,6 +578,8 @@ struct TrackPage: View {
     }
     private var titles: some View {
         VStack(alignment: .leading, spacing: S.pair) {
+            // Love the song from its own page (fable-audit-1209 fix 7).
+            LoveHeart(artist: s.artist, title: s.title, initial: info?.loved ?? s.loved).padding(.leading, -10)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Opens(route: .artist(s.artist)) {
                     HStack(spacing: 6) {

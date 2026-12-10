@@ -47,7 +47,7 @@ struct HomeView: View {
         .overlay(alignment: .bottom) { if pane || short { StartEditBar() } }
         // 12-06, Richard: "get rid of the bottom thing … the stupid gray bar thing": no mini app bar on Home (HomeMiniBar kept, unused).
         // WP7's progress dots across the top, only while a refresh has taken over half a second.
-        .overlay(alignment: .top) { if Store.shared.asking { WPDots().padding(.top, 4).transition(.opacity) } }
+
         .animation(W8.decelerate(StartGrid.reposition), value: StartLayout.shared.editing)
         .onAppear { TileClock.shared.start(); HomeSwipe.moving = false; TouchTravel.swiped = false }
         // Back on home finds it as it was: everything flat again (reset once the hub has covered it).
@@ -739,7 +739,23 @@ struct NowLiveTile: View {
             // The cover, peeking up now and then to show what it is (WP7's peek).
             LiveTile(id: "now", name: s.nowPlaying ? "now playing" : "last played", motion: .peek, fill: tileColor(s.art),
                      w8Face: W8Face(icon: "music.note", header: s.title, body: s.artist, picture: true)) {
-                TileCover(ref: s.art, px: 600)
+                // Wide and large, the song and artist at the foot over the cover, above the tile's name (fable-audit-1209
+                // fix 8: the tile said "now playing" and never what).
+                GeometryReader { g in
+                    ZStack(alignment: .bottomLeading) {
+                        TileCover(ref: s.art, px: 600)
+                        if g.size.width > g.size.height * 1.5 || g.size.height > 250 {
+                            LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+                                .frame(height: g.size.height * 0.55).frame(maxWidth: .infinity)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(s.title).font(.zune(size: 20, .semibold)).foregroundStyle(.white).lineLimit(1)
+                                Text(s.artist).font(.zune(size: 14)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                            }
+                            .padding(.leading, 10).padding(.trailing, 10).padding(.bottom, 28)
+                        }
+                    }
+                    .frame(width: g.size.width, height: g.size.height)
+                }
             } back: {
                 // The words in the lower half the peek uncovers, above the tile's name, never cut by the rising cover
                 // (Richard's home shot, 12-04: "Equus" sliced at its top by the cover's edge). The larger pair if it fits, else
