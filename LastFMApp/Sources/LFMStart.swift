@@ -20,7 +20,7 @@ struct ProfileHub: View {
             let sideways = g.size.width > g.size.height * 1.15
             if pane {
                 // Open flat, a Windows 8.1 hub under his name (fable-audit-1209 fix 3).
-                W8Hub(title: ProfileHead.name, sections: [Panel(0, "profile") { stats(wide: false) }, lately, story], width: { $0 == 0 ? 440 : 520 })
+                W8Hub(title: ProfileHead.name, sections: [Panel(0, "profile") { stats(wide: false) }, lately, story, friends], width: { $0 == 0 ? 440 : 520 })
             } else if pane {
                 FoldSplit {
                     Page {
@@ -38,7 +38,7 @@ struct ProfileHub: View {
                 // a tap away; what's on now has its own hub (home's tile), his day and every play are history.
                 // His name big over the names, as a page title; the pivot's items short lowercase words (WP7).
                 Pager(.pivot, hero: ProfileHead.name, page: $page, top: 0,
-                      panels: [Panel(0, "profile") { stats(wide: size == .regular && !sideways) }, lately, story])
+                      panels: [Panel(0, "profile") { stats(wide: size == .regular && !sideways) }, lately, story, friends])
             }
         }
         // The ask's keyboard goes as his page scrolls, or with a tap anywhere but the field (the tap only listens while
@@ -104,6 +104,12 @@ struct ProfileHub: View {
                 ClockCard().padding(.horizontal, S.margin)
             }
         }
+    }
+
+    // His friends and what each is playing (fable-audit-1209 §2 item 2; the site's following page): the song they're on or
+    // last played, a tap opens it.
+    private var friends: Panel {
+        Panel(3, "friends") { FriendsList() }
     }
 
     // His story across the years, and all of it in months.
@@ -204,5 +210,35 @@ struct NowStrip: View {
             }
         default: break
         }
+    }
+}
+
+struct FriendsList: View {
+    private var friends: Friends { Friends.shared }
+    @Environment(\.openRoute) private var open
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: S.row) {
+            if friends.heard.isEmpty {
+                Text("Friends you follow on Last.fm show here, with what they're playing.").font(.zune(.body)).foregroundStyle(S.soft)
+            }
+            ForEach(friends.heard) { f in
+                let song = Scrobble(id: "friend|\(f.name)|\(f.track)", title: f.track, artist: f.artist, album: "", image: f.image, date: nil,
+                                    nowPlaying: f.now, loved: false, url: nil)
+                Button { if PinMenu.shared.swallowsTap() { return }; open(Go(route: .track(song), zoom: nil)) } label: {
+                    HStack(spacing: S.gap) {
+                        ArtView(song.art, px: 156, corner: 0).frame(width: S.art, height: S.art)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(f.name.lowercased()).font(.zuneLower(size: 26)).foregroundStyle(.white).lineLimit(1)
+                            Text((f.now ? "now: " : "") + f.track + " · " + f.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(Tilt())
+            }
+        }
+        .padding(.horizontal, S.margin)
+        .task { await friends.load() }
     }
 }
