@@ -137,3 +137,35 @@ struct WPToggle: ToggleStyle {
         .accessibilityValue(on ? "On" : "Off")
     }
 }
+
+// A fold, an unfold or a turn (fable-audit-1209 fix 4): the screen as it was stays over the window while the new layout is
+// built behind it, then fades into it over 167 ms (WinJS crossFade), so no half-built frame is ever seen.
+#if canImport(UIKit)
+struct PostureCrossFade: UIViewControllerRepresentable {
+    final class Watcher: UIViewController {
+        private var cover: UIView?
+        override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+            super.viewWillTransition(to: size, with: coordinator)
+            guard let win = view.window, cover == nil, let still = win.snapshotView(afterScreenUpdates: false) else { return }
+            still.frame = win.bounds
+            still.isUserInteractionEnabled = false
+            win.addSubview(still)
+            cover = still
+            HitchLog.shared.note("posture cover")
+            coordinator.animate(alongsideTransition: { _ in still.frame = CGRect(origin: .zero, size: size) }) { [weak self] _ in
+                // Two turns of the main loop for the new layout's first draw, then the fade.
+                DispatchQueue.main.async {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        UIView.animate(withDuration: 0.167, delay: 0, options: [.curveLinear]) { still.alpha = 0 } completion: { _ in
+                            still.removeFromSuperview()
+                            if self?.cover === still { self?.cover = nil }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    func makeUIViewController(context: Context) -> Watcher { let w = Watcher(); w.view.isUserInteractionEnabled = false; w.view.backgroundColor = .clear; return w }
+    func updateUIViewController(_ w: Watcher, context: Context) {}
+}
+#endif

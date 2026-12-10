@@ -133,6 +133,9 @@ struct RootView: View {
         // WP's progress dots across the top edge while a refresh he asked for takes over half a second (Store.asking).
         .overlay(alignment: .top) { RefreshDots() }
         .onOpenURL { links.open($0) }
+        #if canImport(UIKit)
+        .background { PostureCrossFade().frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true) }
+        #endif
         // The window's size, for the bar's settled place (BarClock): read again once a turn or a fold has settled.
         .background {
             Color.clear.ignoresSafeArea()
