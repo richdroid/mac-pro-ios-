@@ -1605,7 +1605,7 @@ struct RemoteTab: View {
         PictureColumn(spacing: 14, lines: nil, leading: panes) {
             picture(closable: true)
                 .overlay { pictureWords(bar: true) }
-                .anchorPreference(key: TypePicKey.self, value: .bounds) { $0 }
+                .overlay(alignment: .bottom) { typeField }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flatPic = $0; logFlat("pic") }
                 .columnRole(.picture)
             Spacer(minLength: 0)
@@ -1619,7 +1619,8 @@ struct RemoteTab: View {
             if apps, model.status?.apps?.isEmpty == false {
                 AppTiles(maxRows: 2, least: AppTiles.widest)
                     .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable && !lay)
-                    .opacity(lay ? 0 : 1)
+                        // Typing, they go with the pad (gate on 3ddc7a8: tiles showed through the keyboard open flat).
+                    .opacity(kbUp ? 0 : 1)
                     .columnRole(.aligned)
             }
         }
@@ -1874,8 +1875,9 @@ struct RemoteTab: View {
                 // Folded sideways it is sized to end above the keyboard and its keys row (restFrames), so it stays while
                 // typing, the field on its top edge (gate on a3b1645: hidden, the picture was lost).
                 .frame(width: f.pic.width, height: f.pic.height)
-                // Where the field goes: hosted once at the Remote's root (typeHost), so a fold never rebuilds it.
-                .anchorPreference(key: TypePicKey.self, value: .bounds) { $0 }
+                // The field on the picture itself, at its foot: placed by an anchor from the Remote's root, it hung 45 pt
+                // off the picture on the cover display (gate on 3ddc7a8). The one UIKit field moves into whichever is shown.
+                .overlay(alignment: .bottom) { typeField }
                 .position(x: f.pic.midX, y: f.pic.midY)
             Group {
                 pad.frame(width: rest.pad.width, height: rest.pad.height).position(x: rest.pad.midX, y: rest.pad.midY)
@@ -1921,7 +1923,8 @@ struct RemoteTab: View {
     func sidewaysClear(_ g: GeometryProxy) -> CGFloat {
         #if os(iOS)
         let screen = UIScreen.main.bounds.height
-        let reach = Self.keyboardReach[Self.screenKey] ?? (screen * 0.6).rounded()
+        // Measured on the Duo's folded display sideways: 241 of 466 (the keyboard and its keys row, no suggestions bar).
+        let reach = Self.keyboardReach[Self.screenKey] ?? (screen * 0.52).rounded()
         return screen - reach - 8 - g.frame(in: .global).minY
         #else
         return .infinity
@@ -1963,24 +1966,18 @@ struct RemoteTab: View {
     // in with a 120 ms fade, out the same way. Never moves anything else. One field for every posture, hosted at the
     // Remote's root and placed by the picture's anchor, so a fold or a turn keeps it, its text and the keyboard (the
     // gate on 6cdebd4 saw the keyboard dropped and asked again at each fold while each posture built its own).
-    var fieldTop: Bool { !stackedUpright && size != .regular && vSize == .compact }
-    func typeHost(_ a: Anchor<CGRect>?) -> some View {
-        GeometryReader { g in
-            // Always there, so typing takes the keyboard in the same turn (RemoteField): seen only while typing or while
-            // the keyboard is still on its way down. The field can't take the keyboard by itself (round 3 of the last
-            // pass: a hidden SwiftUI field was handed the keyboard back 650 ms after typing ended).
-            if let a {
-                let r = g[a], top = fieldTop
-                TypeBar(open: $typing)
-                    .padding(.horizontal, 6)
-                    .frame(width: r.width)
-                    .position(x: r.midX, y: top ? r.minY + 30 : r.maxY - 30)
-                    .opacity(fieldShown ? 1 : 0).allowsHitTesting(fieldShown)
-                    .accessibilityHidden(!fieldShown)
-                    // In with a 120 ms fade as typing begins; out with the keyboard's own move (kbUp, set on its notice).
-                    .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
-            }
-        }
+    // The field is at the picture's foot in every posture (folded sideways it sat on the title: gate on 3ddc7a8); the
+    // picture there is sized to end above the keyboard's keys row.
+    var fieldTop: Bool { false }
+    // Always there, so typing takes the keyboard in the same turn (RemoteField): seen only while typing or while the
+    // keyboard is still on its way down. The field can't take the keyboard by itself.
+    var typeField: some View {
+        TypeBar(open: $typing)
+            .padding(6)
+            .opacity(fieldShown ? 1 : 0).allowsHitTesting(fieldShown)
+            .accessibilityHidden(!fieldShown)
+            // In with a 120 ms fade as typing begins; out with the keyboard's own move (kbUp, set on its notice).
+            .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
     }
     // The field shows while typing, and stays until the keyboard has started down, fading with it.
     var fieldShown: Bool { typing || kbUp }
@@ -1999,13 +1996,17 @@ struct RemoteTab: View {
     static let slow: Double = UserDefaults.standard.bool(forKey: "slowMo") ? 4 : 1
     // How far the keyboard (with its keys row) reaches up from the screen's foot, by screen size, as last seen; folded
     // sideways the picture is sized to end above it (gate on a3b1645: hidden while typing, it was lost).
-    static var keyboardReach: [String: CGFloat] = [:]
+    // Remembered across launches, so the picture is its final size from the first frame.
+    static var keyboardReach: [String: CGFloat] = ((UserDefaults.standard.dictionary(forKey: "keyboardReach") as? [String: Double]) ?? [:]).mapValues { CGFloat($0) }
     static var reachSeen: [String: CGFloat] = [:]
     #if os(iOS)
     static var screenKey: String { let b = UIScreen.main.bounds; return "\(Int(b.width))x\(Int(b.height))" }
     #endif
     #if os(iOS)
     // The keyboard's own move: its duration, on the curve UIKit gives it (close to this cubic).
+    static func keyboardSeconds(_ n: Notification) -> Double {
+        max((n.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25, 0.2) * slow
+    }
     static func keyboardMove(_ n: Notification) -> Animation {
         let d = (n.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
         return .timingCurve(0.38, 0.7, 0.125, 1, duration: max(d, 0.2) * slow)
@@ -2052,7 +2053,6 @@ struct RemoteTab: View {
                 GeometryReader { g in board(g, crease: nil) }.overlay { episodesPanel() }
             }
         }
-        .overlayPreferenceValue(TypePicKey.self) { a in typeHost(a) }
         #if os(iOS)
         // Where KeyboardRoom starts from: the Remote's hosts leave the keyboard out of their room.
         .background { KeyboardRoomSpot().frame(width: 1, height: 1).allowsHitTesting(false).accessibilityHidden(true) }
@@ -2097,7 +2097,9 @@ struct RemoteTab: View {
             #if os(iOS)
             LayerWatch.shared.watch("show")
             #endif
-            withAnimation(Self.keyboardMove(n)) { kbUp = true }
+            // Gone within the keyboard's first third, so its keys row never rides over a pad still showing (gate on
+            // 3ddc7a8: the row slid through the pad and the cyan pause).
+            withAnimation(.easeOut(duration: Self.keyboardSeconds(n) / 3)) { kbUp = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { n in
             guard kbUp || typing else { return }
@@ -2106,8 +2108,10 @@ struct RemoteTab: View {
             LayerWatch.shared.watch("hide")
             #endif
             // The pad, the transport and the keys come back as the keyboard goes, on its own move; the field fades with it.
-            if kbUp { withAnimation(Self.keyboardMove(n)) { kbUp = false } }
+            // Back only in the keyboard's last third, once its keys row has gone below them.
+            if kbUp { let d = Self.keyboardSeconds(n); withAnimation(.easeIn(duration: d / 3).delay(d * 2 / 3)) { kbUp = false } }
             Self.keyboardReach.merge(Self.reachSeen) { _, new in new }
+            UserDefaults.standard.set(Self.keyboardReach.mapValues { Double($0) }, forKey: "keyboardReach")
             // Put away by the system while typing is still on (a fold, the cover display taking over): taken again.
             keyboardWent("keyboard hidden")
         }
@@ -2181,7 +2185,7 @@ struct RemoteTab: View {
             model.remoteBuilt = true
             #if os(iOS)
             Self.slowWindows()
-            if !typing { KeyboardWarm.warm() } else { takeKeyboard("opened typing") }
+            if !typing { KeyboardWarm.warmSoon() } else { takeKeyboard("opened typing") }
             #endif
         }
         // The TV wants text (a search box, a sign-in field has its keyboard up there): the phone's keyboard opens by itself,
@@ -4022,6 +4026,22 @@ struct RemoteAppsKey: View {
 @MainActor enum KeyboardWarm {
     static var done = false
     static var warming = false
+    // Once the Remote's first frames are drawn (it blocked them for 0.25-1.1 s at the tab's appearance), and again a
+    // little later if there is no key window yet (open upright the first keyboard of a launch still took 2.2 s, gate on
+    // 3ddc7a8).
+    static func warmSoon(tries: Int = 8) {
+        guard !done else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            guard !done, !RemoteField.shared.allowFocus else { return }
+            #if os(iOS)
+            if UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first == nil {
+                if tries > 0 { warmSoon(tries: tries - 1) }
+                return
+            }
+            #endif
+            warm()
+        }
+    }
     static func warm() {
         #if os(iOS)
         guard !done, let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }

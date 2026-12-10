@@ -143,10 +143,6 @@ jobs:
             posture 1 folded
             # Folded rest at the pad's size, for the ruling check: the board's own line (rest … pad=…).
             shot rest-measure-folded 1 9 $M/repisode -tab 0
-            # Before and after, side by side: the same typing film with the Remote's hosts still making room for the
-            # keyboard (round 3's fix off), with the layer watch naming whatever is drawn off its place.
-            typefilm typing-roomoff-folded 1 -keyboardRoom NO -layerWatch YES
-            typefilm typing-watch-folded 1 -layerWatch YES
             $D "$DEVICE" rotate 3 || true; sleep 4
             turn_to 1 landscape
             posture 1 sideways
@@ -188,7 +184,8 @@ jobs:
             kill -INT $REC; wait $REC
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=3 --force dist/tv-typing-fold-3-reopen.mp4 > /dev/null 2>&1 & REC=$!
             sleep 1
-            $D "$DEVICE" rotate 1 || true; sleep 8
+            # Back to open upright, the posture it was folded from, so before and after are the same shape (gate on 3ddc7a8).
+            sleep 4; ensure_turn 3 portrait; sleep 4
             xcrun simctl io "$DEVICE" screenshot --display=3 dist/tv-typing-fold-reopen.png
             echo "dist/tv-typing-fold-3-reopen.mp4 dist/tv-typing-fold-reopen.png -1" >> dist/orient.txt
             kill -INT $REC; wait $REC
@@ -209,7 +206,9 @@ jobs:
               started = False
               for l in lines:
                   if not started:
-                      if 'typing on' in l or 'frame typing=true' in l: started = True
+                      # From the first keyboard's arrival: a launch straight into typing (-pose type) settles first (open
+                  # upright the fold's place arrives late, open flat the panes), which is the launch's, not typing's.
+                  if re.search(r'keyboard \d+\+\d+', l): started = True
                       else: continue
                   m = re.search(r'frame typing=(\w+) (\d+x\d+) kbTop=\S+ (pic=\S+ \S+ pad=\S+ key0=\S+)', l)
                   if m: seen[m.group(2)].add(m.group(3))
@@ -395,11 +394,13 @@ jobs:
           done
           # The fold films: reported, not judged (the display itself changes there).
           for F in dist/tv-typing-fold-*.mp4; do
-            [ -s "$F" ] && perl -e 'alarm 300; exec @ARGV' /tmp/film-motion "$F" 0 | tail -1 | sed 's/^FILM/FOLD (not judged)/' >> dist/FILMS.txt 2>&1
+            # Judged once the display change itself is over (the first film from the keyboard up, after its launch).
+            FROM=3; case "$F" in *fold-1-open*) FROM=15 ;; esac
+            [ -s "$F" ] && perl -e 'alarm 300; exec @ARGV' /tmp/film-motion "$F" $FROM | sed 's/^FILM/FOLD/' >> dist/FILMS.txt 2>&1
           done
           cat dist/FILMS.txt
           # Before-and-after films are evidence, not part of the verdict.
-          if grep '^FILM' dist/FILMS.txt | grep -v roomoff | grep -q MOVED; then echo "FILMS FAIL" >> dist/MOTION.txt; else echo "FILMS PASS" >> dist/MOTION.txt; fi
+          if grep -E '^(FILM|FOLD)' dist/FILMS.txt | grep -q MOVED; then echo "FILMS FAIL" >> dist/MOTION.txt; else echo "FILMS PASS" >> dist/MOTION.txt; fi
           grep '^FILM\|^FOLD' dist/FILMS.txt >> dist/MOTION.txt
           date
           ls dist
