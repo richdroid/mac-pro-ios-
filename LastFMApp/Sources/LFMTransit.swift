@@ -254,11 +254,17 @@ struct AfterTurn<C: View>: View {
         var persp = CATransform3DIdentity
         persp.m34 = -1 / (win.bounds.width * 2.2)
         box.layer.sublayerTransform = persp
-        let still = snapshot
-        still.layer.anchorPoint = CGPoint(x: 0, y: 0.5)
-        still.frame = box.bounds
-        still.isUserInteractionEnabled = false
-        box.addSubview(still)
+        // WP's feathered turnstile (fable-audit-1209 fix 9): the screen leaves in bands, top first, each 50 ms after the one
+        // above it (Z.feather), every band hinged at the screen's left edge. W8 fades the whole still (one band).
+        let bands = W8.on ? [box.bounds] : Self.bands(box.bounds)
+        for r in bands {
+            let still = bands.count == 1 ? snapshot : (win.resizableSnapshotView(from: r, afterScreenUpdates: false, withCapInsets: .zero) ?? UIView())
+            still.layer.anchorPoint = CGPoint(x: 0, y: 0.5)
+            still.frame = r
+            still.isUserInteractionEnabled = false
+            box.addSubview(still)
+        }
+        let still = box.subviews.first ?? snapshot
         let sh = UIView(frame: win.bounds)
         sh.backgroundColor = .black
         sh.isUserInteractionEnabled = true
@@ -331,6 +337,10 @@ struct AfterTurn<C: View>: View {
         // The page's picture taken before anything moves (run 113 gate: taken as the turn began, open upright it held the
         // main thread 305 ms and swallowed the whole turn-out); the screen is still the leaving still meanwhile.
         let preShot = w8 ? nil : vc?.view.snapshotView(afterScreenUpdates: false)
+        // The page's bands, for the feathered turn-in (top first, 50 ms apart).
+        let preBands: [(UIView, CGRect)] = (w8 || vc == nil) ? [] : Self.bands(vc!.view.bounds).compactMap { r in
+            vc!.view.resizableSnapshotView(from: r, afterScreenUpdates: false, withCapInsets: .zero).map { ($0, r) }
+        }
         let t0 = CACurrentMediaTime() + 0.02
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -372,7 +382,8 @@ struct AfterTurn<C: View>: View {
             busy = false
             return
         }
-        if let box = still, let still = box.subviews.first {
+        if let box = still {
+          for (i, still) in box.subviews.enumerated() {
             // The swing on WP7's ExponentialEase(6) in; the fade only over its last 30 % (run 102 gate: faded on the same
             // curve, the still was dark before it had turned 10°, and the turn-out read as a dim-out).
             let t = CABasicAnimation(keyPath: "transform.rotation.y")
@@ -385,12 +396,14 @@ struct AfterTurn<C: View>: View {
             o.values = [1, 1, 0]
             o.keyTimes = [0, 0.92, 1]
             for a in [t, o] as [CAAnimation] {
-                a.beginTime = t0; a.duration = Self.outTime
+                a.beginTime = t0 + Double(i) * Z.feather; a.duration = Self.outTime
                 a.fillMode = .both; a.isRemovedOnCompletion = false
                 a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
             }
             still.layer.add(t, forKey: "outTurn"); still.layer.add(o, forKey: "outFade")
+          }
         }
+        let outSpan = Self.outTime + Double(max(0, (still?.subviews.count ?? 1) - 1)) * Z.feather
         // The shade (black) only once the still has gone, so the bars and the page never show between.
         sh?.removeFromSuperview()
         // The page turns in as a still of its first frame, the live page shown in its place as it lands (run 102 gate: the
@@ -404,31 +417,36 @@ struct AfterTurn<C: View>: View {
             var persp = CATransform3DIdentity
             persp.m34 = -1 / (r.width * 2.2)
             inBox.layer.sublayerTransform = persp
-            pic.layer.anchorPoint = CGPoint(x: 0, y: 0.5)
-            pic.frame = inBox.bounds
-            inBox.addSubview(pic)
+            let parts: [(UIView, CGRect)] = preBands.count > 1 ? preBands : [(pic, inBox.bounds)]
+            for (b, rr) in parts {
+                b.layer.anchorPoint = CGPoint(x: 0, y: 0.5)
+                b.frame = rr
+                inBox.addSubview(b)
+            }
             // Under the navigation bar, so Back stays where it is through the turn-in (run 109 gate: the picture covered it and
             // Back blinked out until the page landed); under the leaving still, if it's still there.
             if let nav = TopBar.navigation(), nav.view.window === win {
                 inBox.frame = nav.view.convert(r, from: win)
                 nav.view.insertSubview(inBox, belowSubview: nav.navigationBar)
             } else if let c = still, c.superview === win { win.insertSubview(inBox, belowSubview: c) } else { win.addSubview(inBox) }
-            let begin = t0 + Self.outTime + Self.dark
-            let t = CABasicAnimation(keyPath: "transform.rotation.y")
-            t.fromValue = inFrom * .pi / 180
-            t.toValue = 0
-            // ExponentialEase(6) EaseOut, WP7's landing curve.
-            t.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
-            // Full opacity from its first frame, held at −80° until it begins (run 103 gate: the curve's −60…−19° frames were
-            // never seen: an opacity ramp and a picture first drawn at its begin time).
-            pic.layer.transform = CATransform3DMakeRotation(inFrom * .pi / 180, 0, 1, 0)
-            t.beginTime = begin; t.duration = Self.inTime
-            t.fillMode = .both; t.isRemovedOnCompletion = false
-            t.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-            pic.layer.add(t, forKey: "inTurn")
+            let begin = t0 + outSpan + Self.dark
+            for (i, (b, _)) in parts.enumerated() {
+                let t = CABasicAnimation(keyPath: "transform.rotation.y")
+                t.fromValue = inFrom * .pi / 180
+                t.toValue = 0
+                // ExponentialEase(6) EaseOut, WP7's landing curve.
+                t.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+                // Full opacity from its first frame, held at −80° until it begins (run 103 gate: the curve's −60…−19° frames
+                // were never seen: an opacity ramp and a picture first drawn at its begin time).
+                b.layer.transform = CATransform3DMakeRotation(inFrom * .pi / 180, 0, 1, 0)
+                t.beginTime = begin + Double(i) * Z.feather; t.duration = Self.inTime
+                t.fillMode = .both; t.isRemovedOnCompletion = false
+                t.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+                b.layer.add(t, forKey: "inTurn")
+            }
             // The live page hidden under its picture until the picture lands, then shown in its place.
             v.layer.opacity = 0
-            let land = (begin - CACurrentMediaTime()) + Self.inTime
+            let land = (begin - CACurrentMediaTime()) + Self.inTime + Double(parts.count - 1) * Z.feather
             // Landed: the live page shown under its picture and the picture faded out over 200 ms (run 109 gate: swapped in one
             // frame, the figures and Back the live page had by then cut in all at once).
             // Landed: the page's held-back parts are built under its picture (the live page still hidden), then, once the main
@@ -449,7 +467,7 @@ struct AfterTurn<C: View>: View {
         }
         CATransaction.commit()
         CATransaction.flush()
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.outTime + 0.05) { still?.removeFromSuperview() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + outSpan + 0.05) { still?.removeFromSuperview() }
         // Quiet once landed (the landing above sets it; this is only the fallback if no picture was made).
         TurnState.shared.quiet(after: 0.02 + Self.outTime + Self.dark + Self.inTime + 0.6)
         let ms = (now - started) * 1000
@@ -458,6 +476,15 @@ struct AfterTurn<C: View>: View {
         busy = false
     }
 
+    // The feathered turnstile's bands: the top 30 % (the page's head: small capitals, title, pivot names) as one, then the
+    // rest in three, so the head leaves first and the rows follow it, 50 ms apart.
+    static func bands(_ b: CGRect) -> [CGRect] {
+        let headH = (b.height * 0.3).rounded()
+        let rest = b.height - headH
+        var out = [CGRect(x: b.minX, y: b.minY, width: b.width, height: headH)]
+        for i in 0..<3 { out.append(CGRect(x: b.minX, y: b.minY + headH + rest * CGFloat(i) / 3, width: b.width, height: (rest / 3).rounded(.up))) }
+        return out
+    }
     // A turn of `degrees` about the left edge, with WP7's perspective (the page's own width as the depth scale).
     static func turn(_ degrees: CGFloat, width w: CGFloat) -> CATransform3D {
         var p = CATransform3DIdentity
