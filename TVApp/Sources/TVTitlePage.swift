@@ -357,11 +357,6 @@ struct TitlePage: View {
         // A tap on the card's foot (its chips) switches Resume and Start over.
         if abs(d.width) < 8, abs(d.height) < 8, let p = st.progress, p > 0.01, p < 0.97, v.startLocation.y > carry.rest.maxY - 48 {
             Haptic.fire(.tick); st.startOver.toggle()
-        } else if abs(d.width) < 8, abs(d.height) < 8, !st.noStreams, !(st.isSeries && st.meta == nil && st.episodesFailed), !model.isOnTV(st.ref != nil ? st.cardItem : st.item, st.target.source) {
-            // A tap on the card plays it on the TV, the fallback to the flick (Richard, 12-03: "tap a card for a big Play on
-            // TV"): thrown straight up at a flick's speed, so it is the same send and the same flight.
-            throwIt(CGSize(width: 0, height: -1800))
-            return
         }
         FlickMeter.shared.released("back", speed: Double(hypot(vel.width, vel.height)), hand: carry.rest)
         FlickAttempt.released(abs(d.width) < 8 && abs(d.height) < 8 ? "tap" : "back", v: vel)
