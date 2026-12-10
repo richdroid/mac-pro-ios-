@@ -297,6 +297,7 @@ struct Pager: View {
                 // 0.35 s and the tick plays as it starts. The page is said once it rests, so nothing is worked out again in
                 // the landing's frames (§26: nothing heavy in a landing).
                 .onScrollPhaseChange { old, new in
+                    PagerSwipe.moving = new != .idle
                     motion.phase = new
                     if new == .interacting, old != .interacting { motion.began() }
                     if new == .interacting { motion.lander.stop(); if !placed { placed = true } }

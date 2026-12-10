@@ -123,7 +123,9 @@ struct PinsToStart<Owner: View>: ViewModifier {
             .modifier(HeldHidden(me: me))
             .background(FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true))
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-                guard !HomeSwipe.moving else { return }
+                // Never under a scroll or a pivot swipe (run 134 gate, blocker 1: a slow scroll or a pivot swipe opened the
+                // menu: the item travels with the finger, so the long press saw no movement).
+                guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving else { return }
                 PinMenu.shared.show(item, frame: box.frame, owner: AnyView(owner()), source: me)
             })
             .accessibilityAction(named: item.pinnedLabel) { item.toggle() }
@@ -309,3 +311,6 @@ private struct W8Flyout: View {
         .onAppear { shown = true }
     }
 }
+
+// A pivot or hub page moving under the finger (set by the Pager's scroll phase).
+@MainActor enum PagerSwipe { static var moving = false }

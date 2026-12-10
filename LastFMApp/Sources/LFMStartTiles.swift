@@ -291,7 +291,11 @@ struct StartGrid: View {
                     // The hold only marks the tile (a tick of the haptic); the edit state begins as the finger lifts, through
                     // the button's own release. Begun under the finger, this button was swapped for its edit form while its
                     // tilt's touch recogniser still reported the touch, and SwiftUI aborted (run 112, start-edit crash).
-                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in layout.hold(t.id) })
+                    // Not while the hub pans under the finger (run 134 gate, blocker 2: open flat a pan began the edit state).
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+                        guard !HomeSwipe.moving, !Store.shared.scrolling else { return }
+                        layout.hold(t.id)
+                    })
             }
         }
         // Open flat W8.1's check in the corner (its bar does the rest); folded and upright WP8's own badges on the chosen tile:
