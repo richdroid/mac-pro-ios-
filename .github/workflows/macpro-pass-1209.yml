@@ -60,10 +60,12 @@ jobs:
             true
           }
           # A still: name, display, wait, app args (PORT picks the stand-in Mac).
+          # Waits for the app to have drawn (drawn, below), then a few seconds more: a fixed 8 s outran slow launches (black).
           shot() {
             local n=$1 d=$2 wait=$3; shift 3
-            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT "$@" > /dev/null
-            sleep $wait
+            local c; c=$(caches) && rm -f "$c/back-at.txt"
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -findBack YES "$@" > /dev/null
+            drawn; sleep 4
             xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n.png > /dev/null 2>&1
             xcrun simctl terminate "$DEVICE" $MAC || true
           }

@@ -369,9 +369,11 @@ final class AppModel: ObservableObject {
             Task { [weak self] in
                 while !Task.isCancelled {
                     let began = Date()
-                    if self?.screenOpen != true { await self?.refreshUnlessOut() }
-                    // Asked again every 2 s while it isn't answering, said or not (as the Chumby's app does, 2026-11-12).
-                    let wait = self?.problem != nil || Reach.shared.failing ? min(MacPrefs.fullEvery, 2) : MacPrefs.fullEvery
+                    var asked = true
+                    if self?.screenOpen != true { asked = await self?.refreshUnlessOut() ?? true }
+                    // Asked again every 2 s while it isn't answering, said or not (as the Chumby's app does, 2026-11-12);
+                    // and in a second when it stood down for another ask, so it never waits a whole interval on that one.
+                    let wait = !asked ? 1 : self?.problem != nil || Reach.shared.failing ? min(MacPrefs.fullEvery, 2) : MacPrefs.fullEvery
                     try? await Task.sleep(nanoseconds: Self.rest(wait, since: began))
                 }
             },
@@ -426,12 +428,16 @@ final class AppModel: ObservableObject {
 
     // The loop's ask and a tab's arrival ask stand down for one already out: one request, one landing (gate, 12-09: two
     // landings 10 ms apart). An action's own refresh always asks, so what it changed is read after it.
-    private var statusOut = false
-    func refreshUnlessOut() async {
-        guard !statusOut else { return }
-        statusOut = true
-        defer { statusOut = false }
+    // Only for an ask under 2 s old: one that hangs (a link going down) never holds the rest, and one cancelled with its
+    // loop (start() runs twice as the app opens) never holds the new loop's first ask (12-09 regate: the first status
+    // landed at 13 to 21 s, the new loop standing down for the old one and then waiting its 10 s).
+    private var statusOutAt: Date?
+    @discardableResult func refreshUnlessOut() async -> Bool {
+        if let at = statusOutAt, Date().timeIntervalSince(at) < 2 { return false }
+        let mine = Date(); statusOutAt = mine
+        defer { if statusOutAt == mine { statusOutAt = nil } }
         await refresh()
+        return true
     }
     func refresh() async {
         if address.isEmpty { if !needsSignIn { needsSignIn = true }; return }
