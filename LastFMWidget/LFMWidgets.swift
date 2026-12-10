@@ -596,10 +596,8 @@ private struct StreakView: View {
 }
 struct StreakGround: View {
     var body: some View {
-        ZStack {
-            WS.ground
-            RadialGradient(colors: [WS.accent.opacity(0.32), .clear], center: .topLeading, startRadius: 0, endRadius: 150)
-        }
+        // A live tile's flat colour (WP7's magenta), as the streak's tile on Start would be (fable-audit-1209 fix 13).
+        Color(red: 0.85, green: 0.0, blue: 0.45)
     }
 }
 
