@@ -1,7 +1,7 @@
-name: TV pass 1209 (tv-pass-1209)
-# Branch-only check for tv-pass-1209 (never main): the Now Playing card in every state (the gallery's drawing of it,
-# and the real island, small and opened, and the Lock Screen card), then the flick films with real touches in all four
-# postures. Published to the tv-pass-1209 release.
+name: TV pass 1209 typing (tv-pass-1209)
+# Branch-only: the Remote typing on the TV (keyboard up) in every posture (folded, folded sideways, open upright, open
+# flat), with the typing page's own log of where it put things; typing in and out filmed (-typeCycle); the episodes panel,
+# the Remote with no top strip (Richard, 2026-11-29) in each state, long text typed, and a fold with the keyboard up. Published to the tv-pass-1209-typing release. Removed before the branch merges.
 on:
   push:
     branches: [tv-pass-1209]
@@ -12,9 +12,15 @@ concurrency:
   group: tv-pass-1209
   cancel-in-progress: true
 jobs:
-  quick:
+  shots:
+    # Two jobs, so every posture is shot inside the step's time (round 2 of the last pass ran out before open upright):
+    # a = folded and folded sideways, b = open upright, open flat and the fold with the keyboard up.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [a, b, c]
     runs-on: xcode-27
-    timeout-minutes: 150
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,187 +34,56 @@ jobs:
           set -o pipefail
           mkdir -p dist
           xcodebuild -project MacPro.xcodeproj -scheme TV -configuration Debug -sdk iphonesimulator \
-            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
-          # The gallery draws the island's states; a failure there costs those shots, never the flick films.
-          xcodebuild -project MacPro.xcodeproj -scheme GalleryTV -configuration Debug -sdk iphonesimulator \
-            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1 || echo "GalleryTV build failed"
-      - name: Flick films
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
+      - name: Shots
         continue-on-error: true
-        timeout-minutes: 125
+        timeout-minutes: 60
+        env:
+          PART: ${{ matrix.part }}
         run: |
           set +e
           exec > >(tee dist/sim.log) 2>&1
           DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
           xcrun simctl list devices available | grep -m1 "$DEVICE"
+          # The software keyboard, not the Mac's: with the hardware keyboard connected the type bar takes focus and no
+          # keyboard comes up (round 1 here: no keyboard in any shot). Set globally and for this device, before boot.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          defaults write com.apple.iphonesimulator DevicePreferences -dict-add "$DEVICE" '{ ConnectHardwareKeyboard = 0; }' || true
           xcrun simctl boot "$DEVICE"
           xcrun simctl bootstatus "$DEVICE" -b
           xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/TV.app
-          rm -f /tmp/tv-hitches.log
           node ci/mock-chumby.js &
           sleep 2
           M=http://127.0.0.1:9002
-          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 \
-            && F=$(grep -rl 'args\[1\] == "touch" || args\[1\] == "drag"' Sources) \
-            && python3 -c 'import sys; f,p=sys.argv[1:]; m="if args[1] == \"touch\" || args[1] == \"drag\" {"; s=open(f).read(); assert m in s; open(f,"w").write(s.replace(m, open(p).read()+m, 1))' "$F" $GITHUB_WORKSPACE/ci/flick-hands/devicehub-path.swift \
-            && swift build -c release 2>&1 | tail -1)
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
           D=/tmp/dh/.build/release/devicehubctl
           open -a DeviceHub; sleep 10
-          xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/GalleryTV.app
-          # The Now Playing card as the gallery draws it (opened, small, minimal, Lock Screen), then the real one: the app up on
-          # a show playing ("island" pose), left for Safari (the small island), the island held open, the cover sheet pulled.
-          for P in island island-open1 island-open2 island-open3 island-lock0 island-lock1 island-lock2 island-art; do
-            xcrun simctl launch "$DEVICE" local.macpro.GalleryTV -page $P
-            sleep 14
-            xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-$P.png
-            xcrun simctl terminate "$DEVICE" local.macpro.GalleryTV || true
-          done
-          xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/real -tab 2 -pose island
-          sleep 12
-          xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-app.png
-          xcrun simctl launch "$DEVICE" com.apple.mobilesafari
-          sleep 6
-          xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-compact.png
-          $D "$DEVICE" touch 0.5 0.035 1.2 || echo "island hold failed"
-          sleep 2
-          xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-open.png
-          sleep 4
-          $D "$DEVICE" drag 0.2 0.002 0.2 0.8 0.5 || echo "cover sheet drag failed"
-          sleep 3
-          xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-lock.png
-          # The card's keys from the cover sheet, the app not opened (Richard, 12-03: they must work locked): Allow on iOS's
-          # first-card prompt, then ⏸ on the card. The key must reach the stand-in Mac (tv-keys.log) and the card must turn
-          # to ▶ (a simulator's cover sheet has no passcode, so this proves the intent runs without the app, not Face ID).
-          rm -f /tmp/tv-keys.log
-          $D "$DEVICE" touch 0.6 0.845 0.08 || echo "allow tap failed"; sleep 3
-          xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-lock-allowed.png
-          # The card again, fresh (the prompt's answer moves it down the sheet): the app up on the show, away, the sheet down.
-          xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/real -tab 2 -pose island; sleep 8
-          xcrun simctl launch "$DEVICE" com.apple.mobilesafari; sleep 4
-          $D "$DEVICE" drag 0.2 0.002 0.2 0.8 0.5 || echo "cover sheet drag failed"; sleep 3
-          xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-lock-fresh.png
-          # ⏸ is in the middle of the card's key row; the row's height on the sheet varies, so two places a few points apart
-          # (a touch beside a key is caught by the card and does nothing).
-          for Y in 0.86 0.81; do $D "$DEVICE" touch 0.42 $Y 0.08 || echo "pause tap failed"; sleep 3; [ -s /tmp/tv-keys.log ] && break; done
-          xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-lock-paused.png
-          cp /tmp/tv-keys.log dist/tv-islandreal-lock-keys.log 2>/dev/null || echo "no key reached the Mac" > dist/tv-islandreal-lock-keys.log
-          xcrun simctl terminate "$DEVICE" local.macpro.TV || true
-          xcrun simctl terminate "$DEVICE" com.apple.mobilesafari || true
-          # Until the app says where its card is (what=card), 30 s at most: a slow runner took longer than a fixed 10 s and
-          # 31 films had no touch (ce17924).
-          waitcard() { local i; for i in $(seq 1 60); do grep -q 'what=card' /tmp/tv-home-applied.log 2>/dev/null && { sleep 1.5; return; }; sleep 0.5; done; echo "card never reported"; }
-          handlog() {
-            local c; c=$(xcrun simctl get_app_container "$DEVICE" local.macpro.TV data 2>/dev/null) && [ -f "$c/Library/Caches/hand-log.txt" ] && mv "$c/Library/Caches/hand-log.txt" dist/tv-$1-hand.log || echo "no hand log" > dist/tv-$1-hand.log
-            cp /tmp/tv-flick-sends.log dist/tv-$1-sends.log 2>/dev/null || echo "nothing sent" > dist/tv-$1-sends.log
-            cp /tmp/tv-home-applied.log dist/tv-$1-applied.log 2>/dev/null || true
-            cp /tmp/tv-hitches.log dist/tv-$1-hitches.log 2>/dev/null || true
-          }
-          # A title's page (a film's, and a pasted link's), its card carried by a real finger into the lip and let go.
-          posefilm() {
-            local name=$1 pose=$2 tab=$3 at x y
-            curl -s $M/fnormal/reset > /dev/null
-            rm -f /tmp/tv-home-applied.log /tmp/tv-hitches.log
-            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$FD --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
-            sleep 4
-            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/fnormal -tab $tab -pose $pose
-            waitcard
-            at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
-            if [ -n "$at" ]; then
-              x=${at#*x=}; x=${x%%&*}; y=${at##*y=}
-              $D "$DEVICE" path $x $y 0.3 $x 0.12 0.5 0 $x 0.12 0.2 0 || echo "path failed"
-            else echo "no card position for $name"; fi
-            sleep 8
-            xcrun simctl io "$DEVICE" screenshot --display=$FD dist/tv-$name-end.png
-            kill -INT $REC; wait $REC
+          shot() {
+            local name=$1 display=$2 wait=$3 address=$4; shift 4
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $address -typeLog YES "$@"
+            sleep $wait
+            xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name.png
+            xcrun simctl spawn "$DEVICE" log show --last $((wait + 3))s --style compact --predicate 'category == "typing"' 2>/dev/null > /tmp/full.log
+            grep -vE 'tick [0-9]+ laid=[0-9-]+ drawn=[0-9-]+ *$' /tmp/full.log | tail -300 > dist/log-$name.txt
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
-            handlog $name
           }
-          # Watch's first shelf card, by a real finger (where the app says it is: what=card).
-          shelffilm() {
-            local name=$1 how=$2 x=0.15 y=0.33 at extra=""
-            [ "$how" = vanish ] && extra="-flickVanish YES"
-            [ "$how" = vanishtab ] && extra="-flickVanish YES -flickVanishTab YES"
-            # A throw whose list isn't in hand: the request leaves at the release with the title, and the Mac picks.
-            [ "$how" = cold ] && extra="-coldThrow YES"
-            curl -s $M/fnormal/reset > /dev/null
-            rm -f /tmp/tv-home-applied.log /tmp/tv-hitches.log
-            # NOREC: no recorder, so the slow-frame log is the app's own load alone (gate on 0a3bef5).
-            if [ -z "$NOREC" ]; then xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$FD --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!; else REC=; fi
+          # Typing in and out every 5 s, filmed.
+          typefilm() {
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$2 --force dist/tv-$1.mp4 > /dev/null 2>&1 & REC=$!
             sleep 3
-            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/fnormal -tab 3 -pose shelf $extra
-            waitcard
-            at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
-            if [ -n "$at" ]; then x=${at#*x=}; x=${x%%&*}; y=${at##*y=}; else echo "no card position for $name"; fi
-            case $how in
-              # Rests 0.25 s (the swell from 0.08 s, the lift at 0.2 s), then a quick flick up a quarter of the screen.
-              throw|cold|vanish|vanishtab) $D "$DEVICE" path $x $y 0.25 $x $(echo "$y - 0.25" | bc -l) 0.12 0 || echo "path failed" ;;
-              # Rests 0.25 s, carried sideways and let go: back, nothing sent.
-              back) $D "$DEVICE" path $x $y 0.25 $(echo "$x + 0.2" | bc -l) $y 0.4 0 || echo "path failed" ;;
-              # Rests 0.25 s, a slow carry into the lip, a rest there, let go: a throw at any speed.
-              carry) $D "$DEVICE" path $x $y 0.25 $x 0.12 1.5 0 $x 0.12 0.4 0 || echo "path failed" ;;
-              # No rest: straight up. The page's scroll; never lifts, never sends; the attempt's line says why.
-              quickup) $D "$DEVICE" path $x $y 0.02 $x $(echo "$y - 0.3" | bc -l) 0.25 0 || echo "path failed" ;;
-              # Rests 0.25 s (past the lift), then moves up slowly, as a scroll of the page would: the swell and lift show
-              # before anything can go (rework gate on 9908bc8: what a rest then a scroll does).
-              restscroll) $D "$DEVICE" path $x $y 0.25 $x $(echo "$y - 0.3" | bc -l) 0.5 0 || echo "path failed" ;;
-            esac
-            sleep 12
-            xcrun simctl io "$DEVICE" screenshot --display=$FD dist/tv-$name-end.png
-            [ -n "$REC" ] && { kill -INT $REC; wait $REC; }
-            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
-            handlog $name
-          }
-          # Richard's flow (12-03): "i want to press a show and a stream if prompted and flick it to my tv". The page's card
-          # flicked with no rest: up a fifth of the screen in 0.1 s and let go moving. On a film's page, on a show's page
-          # (its next episode rides along), and after a stream other than the first is tapped.
-          pageflick() {
-            local name=$1 pose=$2 tab=$3 pick=$4 at x y sx sy
-            curl -s $M/fnormal/reset > /dev/null
-            rm -f /tmp/tv-home-applied.log /tmp/tv-hitches.log
-            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$FD --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
-            sleep 4
-            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/fnormal -tab $tab -pose $pose
-            waitcard
-            if [ -n "$pick" ]; then
-              at=$(grep -o 'what=stream&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
-              if [ -n "$at" ]; then sx=${at#*x=}; sx=${sx%%&*}; sy=${at##*y=}; $D "$DEVICE" touch $sx $sy 0.08 || echo "stream tap failed"; sleep 2; else echo "no stream position for $name"; fi
-            fi
-            at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
-            if [ -n "$at" ]; then
-              x=${at#*x=}; x=${x%%&*}; y=${at##*y=}
-              $D "$DEVICE" path $x $y 0.02 $x $(echo "$y - 0.2" | bc -l) 0.1 0 || echo "path failed"
-            else echo "no card position for $name"; fi
-            sleep 8
-            xcrun simctl io "$DEVICE" screenshot --display=$FD dist/tv-$name-end.png
+            local name=$1 display=$2; shift 2
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 -typeCycle YES -typeLog YES "$@"
+            sleep 28
+            # The screen as it is at the film's end: what the film's turn is checked against (orient.swift).
+            xcrun simctl io "$DEVICE" screenshot --display=$display dist/ref-$name.png > /dev/null 2>&1
             kill -INT $REC; wait $REC
-            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
-            handlog $name
-          }
-          # The TV's field wants text 4 s in (-tvWantsText): the Remote's keyboard must open by itself (Richard, 12-02).
-          wantsshot() {
-            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$FD --force dist/tv-wants$1.mp4 > /dev/null 2>&1 & REC=$!
-            sleep 3
-            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 -tvWantsText YES
-            sleep 3; xcrun simctl io "$DEVICE" screenshot --display=$FD dist/tv-wants$1-before.png
-            sleep 6; xcrun simctl io "$DEVICE" screenshot --display=$FD dist/tv-wants$1-after.png
-            kill -INT $REC; wait $REC
+            echo "dist/tv-$name.mp4 dist/ref-$name.png -1" >> dist/orient.txt
+            xcrun simctl spawn "$DEVICE" log show --last 34s --style compact --predicate 'category == "typing"' 2>/dev/null | grep -E 'typing|keyboard|wants text|remote at|page at|frame typing|warmed|tick |letter|pose:' > dist/log-typing-$name.txt
+            grep -q 'typing on' dist/log-typing-$name.txt && ! grep -q 'keyboard [0-9]' dist/log-typing-$name.txt && echo "typing-$name" >> dist/NOKB.txt
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
           }
-          # The round's interface fixes at rest: the idle Remote (play live, no bare bar), a title page's card ("Flick up to
-          # play"), and Search's top result (a film with no key).
-          stills() {
-            local S
-            for S in "remote-ridle 0 $M/ridle" "remote-repisode 0 $M/repisode"; do set -- $S; xcrun simctl launch "$DEVICE" local.macpro.TV -address $3 -tab $2; sleep 8; xcrun simctl io "$DEVICE" screenshot --display=$FD dist/tv-$1$X.png; xcrun simctl terminate "$DEVICE" local.macpro.TV || true; done
-            for P in streams search; do xcrun simctl launch "$DEVICE" local.macpro.TV -address $M -tab 1 -pose $P; sleep 12; xcrun simctl io "$DEVICE" screenshot --display=$FD dist/tv-$P$X.png; xcrun simctl terminate "$DEVICE" local.macpro.TV || true; done
-          }
-          flicks() {
-            X=$1 stills
-            wantsshot $1
-            pageflick pagequick$1 flick-starting 1
-            pageflick pageshow$1 showpage 1
-            pageflick pagepick$1 flick-pick 1 pick
-            for H in throw cold back; do shelffilm shelf-$H$1 $H; done
-          }
-          # The posture checked from the display's own screenshot, turned again until it is the shape wanted.
+          # The posture checked from the display's own screenshot, not trusted to relative turns (job c of the last round
+          # was a turn off: its "flat" was open upright): turned once more until the screen is the shape wanted.
           ensure_turn() {
             local d=$1 want=$2 i w h
             for i in 1 2 3 4; do
@@ -218,34 +93,195 @@ jobs:
               if [ "$want" = landscape ] && [ "$w" -gt "$h" ]; then echo "turn ok $d $want"; return; fi
               $D "$DEVICE" rotate 1 || true; sleep 4
             done
-            echo "turn FAILED $d $want" | tee -a dist/TURN.txt
+            echo "turn FAILED $d $want" | tee -a dist/NOKB.txt
           }
           turn_to() {
-            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/fnormal -tab 3 > /dev/null 2>&1; sleep 6
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 > /dev/null 2>&1; sleep 6
             ensure_turn "$@"
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
           }
-          # Folded first, as the phone boots (the folded set from after the open ones put the finger 190 pt off the card),
-          # then folded sideways, then open upright, then open flat.
-          FD=1; turn_to 1 portrait; flicks -folded
-          $D "$DEVICE" rotate 3 || true; sleep 4; turn_to 1 landscape; flicks -sideways
-          $D "$DEVICE" rotate 1 || true; sleep 4
-          $D "$DEVICE" pose open; sleep 5; $D "$DEVICE" rotate 1; sleep 5
-          FD=3; turn_to 3 portrait; flicks -upright
-          $D "$DEVICE" rotate 3 || true; sleep 5; turn_to 3 landscape; flicks -flat
-          # What each film did, in one table: lift, release, sends, the landing timer.
-          for f in dist/tv-*-hand.log; do n=${f%-hand.log}; n=${n#dist/tv-}
-            printf "%-26s %s | %s\n" "$n" "$(grep -oE 'swell|lift press began|release (thrown|back)|lift failed: moved before the hold|landing timer|vanish: landing' $f | sort | uniq -c | tr '\n' ' ' | tr -s ' ')" "$(grep -oE '"what":"[a-z-]+"' dist/tv-$n-sends.log 2>/dev/null | sort | uniq -c | tr '\n' ' ' | tr -s ' ')"
-          done > dist/SUMMARY.txt; cat dist/SUMMARY.txt
+          posture() {
+            local d=$1 p=$2
+            # The first keyboard of a posture can be slow to come up: thrown away and taken again.
+            shot type-warm-$p $d 10 $M/repisode -tab 0 -pose type
+            shot type-$p $d 10 $M/repisode -tab 0 -pose type
+            shot type-long-$p $d 10 $M/repisode -tab 0 -pose type -typeText "the grand budapest hotel extended edition"
+            shot type-idle-$p $d 10 $M/ridle -tab 0 -pose type
+            for S in repisode ridle rmint roffline rfilm; do shot $S-$p $d 9 $M/$S -tab 0; done
+            shot episodes-$p $d 12 $M/repisode -tab 0 -pose episodes
+            # The TV's own field takes focus 4 s in: the phone's keyboard opens by itself (Richard, 12-02).
+            shot tvfield-$p $d 11 $M/repisode -tab 0 -tvWantsText YES
+            # Typing over a film playing; typing then leaving the tab (the keyboard must go); a word a letter at a time,
+            # each letter's send timed ("letter sent N ms after it was typed").
+            shot type-film-$p $d 10 $M/rfilm -tab 0 -pose type
+            shot typeleave-$p $d 9 $M/repisode -tab 0 -pose typeleave
+            shot typeletters-$p $d 9 $M/repisode -tab 0 -pose typeletters
+            typefilm typing-$p $d
+            # Search with the keyboard up (gate on 56b9d60: sideways it showed no field and no results).
+            shot search-warm-$p $d 12 $M -tab 1 -pose search
+            shot search-$p $d 12 $M -tab 1 -pose search
+          }
+          date
+          if [ "$PART" = a ]; then
+            turn_to 1 portrait
+            posture 1 folded
+            # Folded rest at the pad's size, for the ruling check: the board's own line (rest … pad=…).
+            shot rest-measure-folded 1 9 $M/repisode -tab 0
+            $D "$DEVICE" rotate 3 || true; sleep 4
+            turn_to 1 landscape
+            posture 1 sideways
+          else
+            # The same turns as the one-job run before opening (rotate 3 then 1 folded): opened straight from launch, the
+            # open films came out upside down (gate on 772bdd7).
+            $D "$DEVICE" rotate 3 || true; sleep 4
+            $D "$DEVICE" rotate 1 || true; sleep 4
+            $D "$DEVICE" pose open; sleep 5
+            $D "$DEVICE" rotate 1; sleep 5
+            if [ "$PART" = b ]; then
+              turn_to 3 portrait
+              posture 3 upright
+            else
+              $D "$DEVICE" rotate 3 || true; sleep 5
+              turn_to 3 landscape
+              posture 3 flat
+            # Folding with the keyboard up and opening again, from open upright: the open display filmed throughout, the
+            # cover display shot and filmed while folded (its film's errors kept, since the last one never came).
+            $D "$DEVICE" rotate 1 || true; sleep 5
+            turn_to 3 portrait
+            # One recorder at a time (the simulator refuses a second: "A recording is already in progress").
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=3 --force dist/tv-typing-fold-1-open.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+            xcrun simctl launch --terminate-running-process "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 -pose type -typeLog YES -typeText "the grand budapest hotel"
+            sleep 14
+            # Proof the keyboard is up before folding (the last fold film had none).
+            xcrun simctl io "$DEVICE" screenshot --display=3 dist/tv-typing-fold-before.png
+            echo "dist/tv-typing-fold-1-open.mp4 dist/tv-typing-fold-before.png 17" >> dist/orient.txt
+            $D "$DEVICE" pose closed || true; sleep 2
+            kill -INT $REC; wait $REC
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/tv-typing-fold-2-cover.mp4 > dist/rec-cover.log 2>&1 & REC=$!
+            sleep 6
+            xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-typing-fold-cover.png > dist/shot-cover.log 2>&1
+            echo "dist/tv-typing-fold-2-cover.mp4 dist/tv-typing-fold-cover.png 6" >> dist/orient.txt
+            sleep 3
+            $D "$DEVICE" pose open || true; sleep 1
+            kill -INT $REC; wait $REC
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=3 --force dist/tv-typing-fold-3-reopen.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 1
+            $D "$DEVICE" rotate 1 || true; sleep 8
+            xcrun simctl io "$DEVICE" screenshot --display=3 dist/tv-typing-fold-reopen.png
+            echo "dist/tv-typing-fold-3-reopen.mp4 dist/tv-typing-fold-reopen.png -1" >> dist/orient.txt
+            kill -INT $REC; wait $REC
+            xcrun simctl spawn "$DEVICE" log show --last 60s --style compact --predicate 'category == "typing"' 2>/dev/null | grep -E "typing|keyboard|frame typing|posture|remote at|letter" > dist/log-fold.txt
+            fi
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+          fi
+          # The frame log (rework spec 1202, 7): typing in place moves nothing. Every board frame line at one size must
+          # give the same picture, pad and key places, typing or not; and the probe's frames must show no view in mid-move.
+          python3 - dist/log-typing-*.txt dist/log-type-*.txt > dist/MOTION.txt <<'PY' || true
+          import re, sys, collections
+          bad = 0
+          for f in sys.argv[1:]:
+              try: lines = open(f).read().splitlines()
+              except Exception: continue
+              seen = collections.defaultdict(set); ticks = moving = 0
+              # Judged from the first typing on: the layout settling at launch is not typing's.
+              started = False
+              for l in lines:
+                  if not started:
+                      if 'typing on' in l or 'frame typing=true' in l: started = True
+                      else: continue
+                  m = re.search(r'frame typing=(\w+) (\d+x\d+) kbTop=\S+ (pic=\S+ \S+ pad=\S+ key0=\S+)', l)
+                  if m: seen[m.group(2)].add(m.group(3))
+                  t = re.search(r'tick \d+ laid=\S+ drawn=\S+ ?(.*)$', l)
+                  if t:
+                      ticks += 1
+                      if t.group(1).strip(): moving += 1
+              for size, places in seen.items():
+                  ok = len(places) == 1
+                  bad += not ok
+                  print(f"{f} {size}: {'STILL' if ok else 'MOVED'} {sorted(places)}")
+              print(f"{f}: probe frames {ticks}, with a view in mid-move {moving}")
+              bad += moving > 0
+          print("MOTION", "PASS" if bad == 0 else f"FAIL ({bad})")
+          PY
+          cat dist/MOTION.txt
+          # Every film turned the way its own screenshot reads (the recorder writes the display's native turn): the four turns
+          # of a frame are compared with the screenshot taken at the same moment, and the nearest is used.
+          cat > /tmp/orient.swift <<'SW'
+          import AVFoundation
+          import CoreImage
+          import ImageIO
+          let a = CommandLine.arguments
+          let asset = AVURLAsset(url: URL(fileURLWithPath: a[1]))
+          guard let ref = CIImage(contentsOf: URL(fileURLWithPath: a[2])) else { print("orient noref", a[1]); exit(0) }
+          let off = Double(a[3]) ?? -1
+          let ctx = CIContext()
+          let n = 24
+          func small(_ i: CIImage) -> [Double] {
+              let e = i.extent
+              let s = i.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+                  .transformed(by: CGAffineTransform(scaleX: CGFloat(n) / e.width, y: CGFloat(n) / e.height))
+              var buf = [UInt8](repeating: 0, count: n * n * 4)
+              ctx.render(s, toBitmap: &buf, rowBytes: n * 4, bounds: CGRect(x: 0, y: 0, width: n, height: n), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+              return stride(from: 0, to: buf.count, by: 4).map { Double(buf[$0]) + Double(buf[$0 + 1]) + Double(buf[$0 + 2]) }
+          }
+          func dist(_ x: [Double], _ y: [Double]) -> Double { zip(x, y).reduce(0) { $0 + ($1.0 - $1.1) * ($1.0 - $1.1) } }
+          let sem = DispatchSemaphore(value: 0)
+          Task {
+              defer { sem.signal() }
+              do {
+                  let dur = try await asset.load(.duration).seconds
+                  let t = off < 0 ? max(0, dur - 0.4) : min(off, max(0, dur - 0.1))
+                  let gen = AVAssetImageGenerator(asset: asset)
+                  // As the composition below sees it (it applies the track's own turn first): compared this way, the turned
+                  // films came out upside down (gate on 04a1938).
+                  gen.appliesPreferredTrackTransform = true
+                  gen.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 2)
+                  gen.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 2)
+                  let (cg, _) = try await gen.image(at: CMTime(seconds: t, preferredTimescale: 600))
+                  let frame = CIImage(cgImage: cg)
+                  let r = small(ref)
+                  let opts: [CGImagePropertyOrientation] = [.up, .right, .down, .left]
+                  let scores = opts.map { dist(small(frame.oriented($0)), r) }
+                  let best = opts[scores.firstIndex(of: scores.min()!)!]
+                  print("orient", a[1], best.rawValue, scores.map { Int($0 / 1000) })
+                  // Always written out, so the turn is in the pixels, not a flag a reader may ignore.
+                  let track = try await asset.loadTracks(withMediaType: .video)[0]
+                  let size = try await track.load(.naturalSize)
+                  let comp = AVMutableVideoComposition(asset: asset) { req in
+                      let o = req.sourceImage.oriented(best)
+                      req.finish(with: o.transformed(by: CGAffineTransform(translationX: -o.extent.minX, y: -o.extent.minY)), context: nil)
+                  }
+                  _ = size
+                  comp.renderSize = frame.oriented(best).extent.size
+                  let ex = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality)!
+                  ex.videoComposition = comp
+                  ex.outputURL = URL(fileURLWithPath: a[4]); ex.outputFileType = .mp4
+                  await ex.export()
+                  print("orient done", a[1], ex.status.rawValue, ex.error.map { "\($0)" } ?? "")
+              } catch { print("orient failed", a[1], error) }
+          }
+          sem.wait()
+          SW
+          while read F R T; do
+            [ -s "$F" ] && [ -s "$R" ] || continue
+            perl -e 'alarm 150; exec @ARGV' xcrun swift /tmp/orient.swift "$F" "$R" "$T" "${F%.mp4}-o.mp4" 2>/dev/null | grep orient >> dist/orient.log
+            [ -s "${F%.mp4}-o.mp4" ] && mv "${F%.mp4}-o.mp4" "$F"
+          done < dist/orient.txt
+          date
           ls dist
       - name: Publish
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          (cd dist && zip -qr ../pass.zip . -i '*.png' '*.log' '*.mp4' '*.txt' || zip -q ../pass.zip /dev/null)
-          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
-          gh release view tv-pass-1209 >/dev/null 2>&1 || gh release create tv-pass-1209 --prerelease --title "TV pass 1209 (tv-pass-1209)" --notes "Branch check: island shots, flick films and logs."
-          for f in pass.zip status.txt; do
-            for i in 1 2 3; do gh release upload tv-pass-1209 "$f" --clobber && break; sleep 15; done
+          rm -f dist/tv-type-warm-* dist/log-type-warm-*
+          X=${{ matrix.part }}
+          (cd dist && zip -qr ../shots-$X.zip . -i '*.png' '*.log' '*.txt' || zip -q ../shots-$X.zip /dev/null)
+          (cd dist && zip -qr0 ../films-$X.zip . -i '*.mp4' || zip -q ../films-$X.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }} nokeyboard: $(cat dist/NOKB.txt 2>/dev/null | tr '\n' ' ')" > status-$X.txt
+          gh release view tv-pass-1209-typing >/dev/null 2>&1 || gh release create tv-pass-1209-typing --prerelease --title "TV pass 1209 typing" --notes "Branch tv-pass-1209: typing in every posture."
+          for f in shots-$X.zip films-$X.zip status-$X.txt; do
+            for i in 1 2 3; do gh release upload tv-pass-1209-typing "$f" --clobber && break; sleep 15; done
           done
