@@ -260,9 +260,93 @@ struct SparseTide: View {
 }
 
 // The tags as one quiet line: they open nothing, so they don't look like they do.
+// Tags, each one a way to its own page (fable-audit-1209 §2 item 3).
 struct TagLine: View {
     let tags: [String]
-    var body: some View { Text(tags.joined(separator: " · ")).font(.zune(.subheadline)).foregroundStyle(S.soft).fixedSize(horizontal: false, vertical: true) }
+    @Environment(\.openRoute) private var open
+    var body: some View {
+        FlowRow(spacing: 14) {
+            ForEach(tags, id: \.self) { t in
+                Button { open.tag(t) } label: { Text(t).font(.zune(.subheadline, .semibold)).foregroundStyle(.white.opacity(0.85)).frame(minHeight: 32) }
+                    .buttonStyle(Tilt())
+            }
+        }
+    }
+}
+// Words laid left to right, wrapping.
+struct FlowRow: Layout {
+    var spacing: CGFloat = 12
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let w = proposal.width ?? 400
+        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, maxX: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0, x + s.width > w { x = 0; y += line + 4; line = 0 }
+            x += s.width + spacing; line = max(line, s.height); maxX = max(maxX, x - spacing)
+        }
+        return CGSize(width: min(w, maxX), height: y + line)
+    }
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = b.minX, y = b.minY, line: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > b.minX, x + s.width > b.maxX { x = b.minX; y += line + 4; line = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            x += s.width + spacing; line = max(line, s.height)
+        }
+    }
+}
+
+// A tag's page: its top artists, albums and songs on Last.fm, as a pivot (a W8 hub open flat), his own plays beside them.
+struct TagPage: View {
+    let tag: String
+    @State private var page = 0
+    @State private var artists: [Entry] = []
+    @State private var albums: [Entry] = []
+    @State private var tracks: [Entry] = []
+    @State private var loaded = false
+    var body: some View {
+        HubPivot(title: tag, page: $page, panels: [
+            Panel(0, "artists") { list(artists) },
+            Panel(1, "albums") { list(albums) },
+            Panel(2, "songs") { list(tracks) },
+        ])
+        .environment(\.hubName, tag)
+        .background { Backdrop(ref: Ground.hubs.pick?.ref) }
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: tag) { await load() }
+    }
+    @ViewBuilder private func list(_ items: [Entry]) -> some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            if items.isEmpty { if loaded { Text("Last.fm has nothing under this tag yet.").font(.zune(.body)).foregroundStyle(S.soft) } else { WPDots() } }
+            ForEach(items) { e in EntryRow(e: e, context: "tag", peak: items.first?.plays) }
+        }
+        .padding(.horizontal, S.margin)
+    }
+    private func load() async {
+        func parse(_ j: J?, _ key: String, _ inner: String, _ kind: Kind) -> [Entry] {
+            guard let j else { return [] }
+            return j[key][inner].array.enumerated().compactMap { i, x in
+                let name = x["name"].text
+                guard !name.isEmpty else { return nil }
+                let artist = kind == .artists ? name : (x["artist"]["name"].string ?? x["artist"].text)
+                return Entry(kind: kind, artist: artist, album: kind == .albums ? name : "", track: kind == .tracks ? name : "",
+                             plays: 0, image: Scrobble.bestImage(x["image"]), rank: i + 1)
+            }
+        }
+        // What was kept from the last visit first, then the fresh answer in place.
+        async let a = try? LastFM.shared.call("tag.gettopartists", ["tag": tag, "limit": "30"], fresh: 86400)
+        async let b = try? LastFM.shared.call("tag.gettopalbums", ["tag": tag, "limit": "30"], fresh: 86400)
+        async let c = try? LastFM.shared.call("tag.gettoptracks", ["tag": tag, "limit": "30"], fresh: 86400)
+        let (ja, jb, jc) = await (a, b, c)
+        withAnimation(.linear(duration: W8.fadeIn)) {
+            artists = parse(ja, "topartists", "artist", .artists)
+            albums = parse(jb, "albums", "album", .albums)
+            tracks = parse(jc, "tracks", "track", .tracks)
+            loaded = true
+        }
+    }
 }
 
 // MARK: - Artist

@@ -11,6 +11,8 @@ final class OpenRoute: Equatable, @unchecked Sendable {
     var go: (Go) -> Void = { _ in }
     // A hub (now playing, a section of the menu), from anywhere: pushed on the one stack, with Zune's turnstile.
     var hub: (Hub, Int?) -> Void = { _, _ in }
+    // A tag's page (fable-audit-1209 §2 item 3: tags printed on pages went nowhere).
+    var tag: (String) -> Void = { _ in }
     func callAsFunction(_ g: Go) { go(g) }
     static func == (a: OpenRoute, b: OpenRoute) -> Bool { a === b }
 }
