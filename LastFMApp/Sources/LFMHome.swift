@@ -105,6 +105,7 @@ private struct MetroHub: View {
     @State private var rest = RestInsets()
     // Where the hub is panned: put back at its start on a fold, an unfold or a turn (see below).
     @State private var pan = ScrollPosition(edge: .leading)
+    @State private var zoomedOut = false
     private var store: Store { Store.shared }
     var body: some View {
         GeometryReader { out in
@@ -133,6 +134,7 @@ private struct MetroHub: View {
                 // (fable-audit-1209 fix 5: the hero took 63 % and Start began at 84 % of the width).
                 let heroW = max(200, min(g.size.width * 0.42, g.size.width - 80 * u - (2 * (2 * t + gap) + gap) - 40 * u))
                 ZStack(alignment: .topLeading) {
+                    ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
                         HStack(alignment: .top, spacing: 80 * u) {
                             // In the edit state the hero's words rise clear of the bar (run 125: the bar sliced "Echo Park").
@@ -141,10 +143,11 @@ private struct MetroHub: View {
                                     .padding(.bottom, StartLayout.shared.editing ? StartEditBar.band : 0)
                             }
                                 .modifier(EnterPage(index: 0, u: u))
+                                .id("z-hero")
                             VStack(alignment: .leading, spacing: 0) {
                                 Color.clear.frame(height: contentTop)
                                 HStack(alignment: .top, spacing: 80 * u) {
-                                    group("start", 1, sub, u, tilesEnter: true) { startTiles(t, gap) }
+                                    group("start", 1, sub, u, tilesEnter: true) { startTiles(t, gap) }.id("z-start")
                                     group("menu", 2, sub, u) {
                                         HStack(alignment: .top, spacing: 56 * u) {
                                             words(t, gap, u)
@@ -153,6 +156,7 @@ private struct MetroHub: View {
                                             TileList(w8: true, rows: max(1, Int((t * 3 + gap * 2) / 62)), go: go)
                                         }
                                     }
+                                    .id("z-menu")
                                     if !Quickplay.albums(store.recent).isEmpty {
                                         group("just played", 3, sub, u, key: "h-played", opens: (.history, 1)) { covers(t, gap) }
                                     }
@@ -190,6 +194,22 @@ private struct MetroHub: View {
                     .onScrollGeometryChange(for: PanBar.Spot.self) { g in
                         PanBar.Spot(x: g.contentOffset.x, content: g.contentSize.width, view: g.containerSize.width)
                     } action: { _, v in PanBar.shared.spot = v }
+                    // Windows 8.1's semantic zoom (fable-audit-1209 fix 14): pinch the hub closed and it cross-fades (167 ms) to
+                    // its sections as tiles in a row; a tap pans to that section and zooms back in.
+                    .simultaneousGesture(MagnifyGesture().onEnded { v in
+                        if v.magnification < 0.85, !StartLayout.shared.editing { withAnimation(.linear(duration: W8.crossFade)) { zoomedOut = true } }
+                    })
+                    .opacity(zoomedOut ? 0 : 1)
+                    .overlay {
+                        if zoomedOut {
+                            SemanticZoom(u: u, left: left) { id in
+                                withAnimation(.linear(duration: W8.crossFade)) { zoomedOut = false }
+                                withAnimation(W8.decelerate(0.367)) { proxy.scrollTo(id, anchor: .leading) }
+                            }
+                            .transition(.opacity.combined(with: .scale(scale: 1.15)))
+                        }
+                    }
+                    }
                     PanIndicator(left: left, right: 120 * u, bottom: max(insets.bottom, 0) + 10 * u)
                     // The hub's title stays where it is while the sections pan under it (study §3, the 8.1 Hub).
                     Text(Home.title).font(.zuneLower(size: headSize)).tracking(-0.5)
@@ -235,7 +255,7 @@ private struct MetroHub: View {
     private func startTiles(_ t: CGFloat, _ gap: CGFloat) -> some View {
         // His start (LFMStartTiles.swift) in the hub's three rows of tiles, W8's press; more tiles run on in blocks to the
         // right, as Windows 8's start groups did.
-        StartGrid(medium: t, gap: gap, maxRows: 6, blockGap: gap, w8: true, go: go)
+        StartGrid(medium: t, gap: gap, maxRows: 6, blockGap: gap, groupGap: 80 * (t / 150), w8: true, go: go)
     }
     private func words(_ t: CGFloat, _ gap: CGFloat, _ u: CGFloat) -> some View {
         let size = min(64 * u, floor(t * 0.5))
@@ -1222,5 +1242,32 @@ struct W8Hub: View {
             .ignoresSafeArea()
         }
         .environment(\.paneLayout, false)
+    }
+}
+
+// The hub zoomed out: its sections as big tiles in a row, each named, in Start's colours; a tap goes to it.
+private struct SemanticZoom: View {
+    let u: CGFloat
+    let left: CGFloat
+    let go: (String) -> Void
+    var body: some View {
+        let items: [(String, String, String)] = [("z-hero", Store.shared.shown?.nowPlaying == true ? "now playing" : "last played", "music.note"),
+                                                 ("z-start", "start", "square.grid.2x2"), ("z-menu", "menu", "list.bullet")]
+        HStack(spacing: 20 * u) {
+            ForEach(items, id: \.0) { id, name, icon in
+                Button { go(id) } label: {
+                    ZStack(alignment: .bottomLeading) {
+                        W8Theme.tile(name)
+                        Image(systemName: icon).font(.system(size: 54 * u, weight: .light)).foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        Text(name).font(.zuneLower(size: 28 * u)).foregroundStyle(.white).padding(14 * u)
+                    }
+                    .frame(width: 230 * u, height: 230 * u)
+                }
+                .buttonStyle(W8Press())
+            }
+        }
+        .padding(.leading, left)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }

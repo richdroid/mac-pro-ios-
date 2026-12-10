@@ -194,7 +194,7 @@ struct StartPlacement {
     struct Spot { let x: CGFloat; let y: CGFloat; let w: CGFloat; let h: CGFloat }
     var spots: [String: Spot] = [:]
     var size: CGSize = .zero
-    init(_ tiles: [StartTile], unit u: CGFloat, gap g: CGFloat, maxRows: Int, blockGap: CGFloat) {
+    init(_ tiles: [StartTile], unit u: CGFloat, gap g: CGFloat, maxRows: Int, blockGap: CGFloat, groupGap: CGFloat = 0) {
         var blocks: [[[Bool]]] = []
         func free(_ b: Int, _ r: Int, _ c: Int, _ w: Int, _ h: Int) -> Bool {
             if r + h > maxRows { return false }
@@ -215,7 +215,8 @@ struct StartPlacement {
                         if c % w == 0 || w == 1, free(b, r, c, w, h) {
                             while blocks[b].count < r + h { blocks[b].append([false, false, false, false]) }
                             for rr in r..<(r + h) { for cc in c..<(c + w) { blocks[b][rr][cc] = true } }
-                            let x = CGFloat(b) * (4 * u + 3 * g + blockGap) + CGFloat(c) * (u + g)
+                            // W8.1 Start's groups: three columns to a group, 80 u between groups (fable-audit-1209 fix 14).
+                            let x = CGFloat(b) * (4 * u + 3 * g + blockGap) + CGFloat(b / 3) * max(0, groupGap - blockGap) + CGFloat(c) * (u + g)
                             let y = CGFloat(r) * (u + g)
                             let s = Spot(x: x, y: y, w: CGFloat(w) * u + CGFloat(w - 1) * g, h: CGFloat(h) * u + CGFloat(h - 1) * g)
                             spots[t.id] = s
@@ -240,6 +241,7 @@ struct StartGrid: View {
     let gap: CGFloat
     var maxRows = 1000
     var blockGap: CGFloat = 40
+    var groupGap: CGFloat = 0
     // WP7's tilt folded and upright, W8's press on the W8 hub.
     var w8 = false
     let go: (String, Hub, Int?) -> Void
@@ -248,7 +250,7 @@ struct StartGrid: View {
     nonisolated static let reposition = 0.367
     var body: some View {
         let u = floor((medium - gap) / 2)
-        let place = StartPlacement(layout.tiles, unit: u, gap: gap, maxRows: maxRows, blockGap: blockGap)
+        let place = StartPlacement(layout.tiles, unit: u, gap: gap, maxRows: maxRows, blockGap: blockGap, groupGap: groupGap)
         ZStack(alignment: .topLeading) {
             ForEach(Array(layout.tiles.enumerated()), id: \.element.id) { i, t in
                 if let s = place.spots[t.id] {
