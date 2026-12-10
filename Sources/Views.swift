@@ -1489,6 +1489,7 @@ struct Hero: View {
             HeroChips(alerts: s.alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" }, healthBad: s.healthBad, offline: model.stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
                 model.macPage = .health
             }
+            .findSpot("statuschip")
             .padding(.top, 9)
         }
         .frame(maxWidth: .infinity)
@@ -1528,7 +1529,13 @@ struct HeroChips: View {
             .font(.footnote.weight(.medium)).padding(.horizontal, 11).padding(.vertical, 5).background(Color(white: 0.16), in: Capsule())
     }
     // The build's shot of a part that needs a look ("chipbad"), so the chip's way into Everything can be filmed.
-    var parts: Int? { MacConsole.pose == "chipbad" ? 1 : healthBad ?? summary.bad }
+    var parts: Int? {
+        if MacConsole.pose == "chipbad" { return 1 }
+        guard let n = healthBad ?? summary.bad else { return nil }
+        // A program just quit on Everything: one fewer, while the count and the report still agree it was the stuck part.
+        if n > 0, summary.stuckQuit, let b = summary.badParts, b.contains("stuck"), b.count == n { return n - 1 }
+        return n
+    }
     var health: (Color, String) {
         func look(_ n: Int) -> String { "\(n) need\(n == 1 ? "s" : "") a look" }
         // The part named, as the Dashboard's tile names it (designer gate, 2026-11-19).
@@ -3145,6 +3152,13 @@ final class HealthSummary: ObservableObject {
     private(set) var last: MacReport?
     // The parts the last report says need a look, in its order, for the words that name them.
     @Published private(set) var badParts: [String]?
+    // Programs quit from Everything: the stuck part counts as well at once, until the Mac's next check says so itself.
+    @Published private(set) var quits = 0
+    func quitsChanged() { quits &+= 1 }
+    var stuckQuit: Bool {
+        guard let p = last?.parts.first(where: { $0.part == "stuck" && $0.bad }), let ps = p.procs, !ps.isEmpty else { return false }
+        return ps.allSatisfy { $0.gone == true || StuckQuit.shared.gone.contains(StuckQuit.key($0.pid, $0.start)) }
+    }
     func set(_ r: MacReport?) {
         if let r { last = r; let b = r.parts.filter(\.bad).map(\.part); if b != badParts { badParts = b } }
         let n = r.map { $0.parts.filter(\.bad).count }; if n != bad { bad = n }; if r != nil, cantSay { cantSay = false }

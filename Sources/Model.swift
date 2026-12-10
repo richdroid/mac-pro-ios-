@@ -223,7 +223,7 @@ final class AppModel: ObservableObject {
         let h = UserDefaults.standard.string(forKey: "openHistory").flatMap(HistoryMetric.named)
         let p = UserDefaults.standard.string(forKey: "openProcesses").flatMap(ProcessSort.init(rawValue:))
         // The build's shots of the Control tab's pushed pages (health, a fix under way, back from a restart, the checks).
-        let page: MacPage? = ["health", "healthmemory", "healthbad", "healthone", "healthprograms", "healthprograms2", "healthfixing", "healthback", "healthstuck"].contains(pose) || pose == "didntconfirm" ? .health : ["restart", "restartred"].contains(pose) ? .restart : MacPage.consolePosed(pose) ?? (Self.firstTab == 4 ? .macos : nil)
+        let page: MacPage? = ["health", "healthmemory", "healthbad", "healthone", "healthprograms", "healthprograms2", "healthprogramsforce", "healthfixing", "healthback", "healthstuck"].contains(pose) || pose == "didntconfirm" ? .health : ["restart", "restartred"].contains(pose) ? .restart : MacPage.consolePosed(pose) ?? (Self.firstTab == 4 ? .macos : nil)
         if Self.reopen { history = h; processes = p; reopenForShots() }
         else if h != nil || p != nil || page != nil { whenDrawn { [weak self] in self?.history = h; self?.processes = p; self?.macPage = page } }
         // The build's shot of the unreachable card, as it is said now.
@@ -517,6 +517,8 @@ final class AppModel: ObservableObject {
             s.disk = Status.Disk(total: s.disk.total, used: s.disk.total - 21 * 1_073_741_824, free: 21 * 1_073_741_824)
         // Two parts of the Mac needing a look, as its bridge will count them: Status's chip says so and opens Health.
         case "needslook": s.healthBad = 2
+        // Everything's Programs card posed: Status's chip counts it, as the Mac would.
+        case "healthprograms", "healthprograms2", "healthprogramsforce": s.healthBad = 1
         // Before the Mac has said anything about itself: the chip is grey "Checking".
         case "checking": s.alerts = nil; s.healthBad = nil
         case "api-none": s.apiUsage = Status.APIUsage(configured: false)
