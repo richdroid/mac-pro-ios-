@@ -223,6 +223,12 @@ struct AfterTurn<C: View>: View {
     private var outAngle: CGFloat = 50
     // This move is Windows 8's (exitPage, then enterPage), not WP7's turnstile.
     private var w8 = false
+    // Continuum (WinJS's phone set, fable-audit-1209 fix 9): a named thing tapped (an artist, album or song row) lifts out
+    // and the page grows in from half size. Set by Opens just before it opens; used once.
+    var continuumFrom: CGRect? { didSet { continuumAt = CACurrentMediaTime() } }
+    private var continuumAt: CFTimeInterval = 0
+    private var continuum: CGRect?
+    private var itemShot: UIView?
     // When the W8 exitPage begun at the tap is over.
     private var exitEnds: CFTimeInterval = 0
     // WP7's dark moment between the turn-out and the turn-in (study: ~0.15 s measured; the audit's budget ≤ 0.15 s).
@@ -275,6 +281,15 @@ struct AfterTurn<C: View>: View {
         started = CACurrentMediaTime()
         outAngle = out; inFrom = angle; self.waits = waits; readyAt = nil; found = nil
         w8 = W8.on
+        continuum = (what == "page" && !w8 && CACurrentMediaTime() - continuumAt < 0.5) ? continuumFrom : nil
+        continuumFrom = nil
+        if let f = continuum, let shot = win.resizableSnapshotView(from: f, afterScreenUpdates: false, withCapInsets: .zero) {
+            // The tapped row, over the leaving page, ready to lift away.
+            shot.frame = f
+            shot.isUserInteractionEnabled = false
+            win.addSubview(shot)
+            itemShot = shot
+        } else { continuum = nil }
         if w8 {
             // WinJS runs exitPage at pointer-up, not once the next page is built (run 116 gate: open flat the hub tap sat
             // 1.17 s on the tapped screen). The still fades now over W8's ground colour, not black (two black frames
@@ -382,6 +397,62 @@ struct AfterTurn<C: View>: View {
             busy = false
             return
         }
+        if continuum != nil, let box = still, let v = vc?.view, let win = v.window, let pic = preShot {
+            // WinJS continuum (phone): the page out, scale 1 → 1.1 and faded, 120 ms; the tapped item lifts away (down and
+            // faded) over 152 ms; the new page in from half size, 350 ms on cubic-bezier(0.33, 0.18, 0.11, 1), its
+            // opacity up with it.
+            let ease = CAMediaTimingFunction(controlPoints: 0.33, 0.18, 0.11, 1)
+            func anim(_ key: String, _ from: Any, _ to: Any, _ begin: CFTimeInterval, _ d: Double, _ f: CAMediaTimingFunction) -> CABasicAnimation {
+                let a = CABasicAnimation(keyPath: key); a.fromValue = from; a.toValue = to
+                a.beginTime = begin; a.duration = d; a.timingFunction = f
+                a.fillMode = .both; a.isRemovedOnCompletion = false
+                a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+                return a
+            }
+            box.layer.add(anim("transform.scale", 1, 1.1, t0, 0.12, CAMediaTimingFunction(name: .easeIn)), forKey: "cOut")
+            box.layer.add(anim("opacity", 1, 0, t0, 0.12, CAMediaTimingFunction(name: .linear)), forKey: "cFade")
+            if let item = itemShot {
+                item.layer.add(anim("transform.translation.y", 0, 40, t0, 0.152, CAMediaTimingFunction(name: .easeIn)), forKey: "cItem")
+                item.layer.add(anim("opacity", 1, 0, t0, 0.152, CAMediaTimingFunction(name: .linear)), forKey: "cItemFade")
+            }
+            sh?.removeFromSuperview()
+            let r = v.convert(v.bounds, to: win)
+            pic.frame = r
+            pic.isUserInteractionEnabled = false
+            if let nav = TopBar.navigation(), nav.view.window === win {
+                pic.frame = nav.view.convert(r, from: win)
+                nav.view.insertSubview(pic, belowSubview: nav.navigationBar)
+            } else { win.addSubview(pic) }
+            let begin = t0 + 0.152
+            pic.layer.opacity = 0
+            pic.layer.add(anim("transform.scale", 0.5, 1, begin, 0.35, ease), forKey: "cIn")
+            pic.layer.add(anim("opacity", 0, 1, begin, 0.35, ease), forKey: "cInFade")
+            v.layer.opacity = 0
+            let land = (begin - CACurrentMediaTime()) + 0.35
+            let item = itemShot; itemShot = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) {
+                TurnState.shared.quiet(after: 0)
+                DispatchQueue.main.async {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        CATransaction.begin(); CATransaction.setDisableActions(true)
+                        v.layer.opacity = 1
+                        CATransaction.commit()
+                        UIView.animate(withDuration: 0.2, delay: 0, options: [.curveLinear, .allowUserInteraction]) { pic.alpha = 0 } completion: { _ in pic.removeFromSuperview() }
+                    }
+                }
+            }
+            CATransaction.commit()
+            CATransaction.flush()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { box.removeFromSuperview(); item?.removeFromSuperview() }
+            TurnState.shared.quiet(after: 0.02 + 0.152 + 0.35 + 0.6)
+            let ms = (now - started) * 1000
+            HitchLog.shared.note(String(format: "turn %@ continuum moves at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
+            MotionProbe.shared.note(String(format: "turn %@ continuum moves %.0f", label, ms))
+            continuum = nil
+            busy = false
+            return
+        }
+        itemShot?.removeFromSuperview(); itemShot = nil
         if let box = still {
           for (i, still) in box.subviews.enumerated() {
             // The swing on WP7's ExponentialEase(6) in; the fade only over its last 30 % (run 102 gate: faded on the same

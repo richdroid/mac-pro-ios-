@@ -145,7 +145,7 @@ private struct HeldHidden: ViewModifier {
     #endif
 }
 #if canImport(UIKit)
-private struct FrameProbe: UIViewRepresentable {
+struct FrameProbe: UIViewRepresentable {
     let box: FrameBox
     func makeUIView(context: Context) -> UIView {
         let v = UIView(); v.isUserInteractionEnabled = false; v.backgroundColor = .clear
@@ -155,7 +155,7 @@ private struct FrameProbe: UIViewRepresentable {
     func updateUIView(_ v: UIView, context: Context) { box.view = v }
 }
 #else
-private struct FrameProbe: View { let box: FrameBox; var body: some View { Color.clear } }
+struct FrameProbe: View { let box: FrameBox; var body: some View { Color.clear } }
 #endif
 extension PinItem {
     @MainActor var pinnedLabel: String { pinned ? "Unpin from Start" : "Pin to Start" }

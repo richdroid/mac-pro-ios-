@@ -35,13 +35,19 @@ struct Opens<C: View>: View {
     var seed: ArtRef? = nil
     @ViewBuilder let label: () -> C
     @Environment(\.openRoute) private var open
+    @State private var where_ = FrameBox()
     var body: some View {
         Button {
             // The lift of a hold that opened its menu opens nothing (LFMPin.swift).
             if PinMenu.shared.swallowsTap() { return }
             if case .artist(let a) = route, let seed { Seed.art[a] = seed }
+            // The row itself lifts out as the page grows in (continuum, LFMTransit.swift).
+            #if canImport(UIKit)
+            let f = where_.frame
+            if f.width > 0, f.height > 0, f.height < 240 { PushTurn.shared.continuumFrom = f }
+            #endif
             open(Go(route: route, zoom: zoom))
-        } label: { label().contentShape(Rectangle()) }
+        } label: { label().contentShape(Rectangle()).background(FrameProbe(box: where_).allowsHitTesting(false).accessibilityHidden(true)) }
             .buttonStyle(Press())
             // Press and hold: its menu, "pin to start" (WP7's ContextMenu; Richard, 12-08).
             .pinsToStart(.page(route.pin(seed: seed))) { label() }
