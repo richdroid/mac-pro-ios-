@@ -2460,6 +2460,9 @@ struct Transport: View {
             // (later list 11-26).
             PlayKey(playing: ended ? false : playing ?? (failed ? (model.status?.session?.playing ?? false) : starting != nil ? true : model.staleStatus ? nil : model.status?.session?.playing),
                     tint: unreachable ? Color(white: 0.62) : TVLook.accent, size: playSize, glow: glow && !(failed || connecting || unreachable))
+                // Idle, ⏯ is live only when there is a song of Mint's to carry on with; with none it would send a bare play
+                // to whatever holds the TV's media key (gate on 56b9d60), so it waits dimmed with the others.
+                .idleDim(idle && model.nowMusic == nil)
                 .contextMenu {
                     Button("Stop", systemImage: "stop.fill") {
                         // Held while a flicked film is still starting, it calls the start off too.
