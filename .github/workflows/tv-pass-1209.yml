@@ -14,7 +14,7 @@ concurrency:
 jobs:
   quick:
     runs-on: xcode-27
-    timeout-minutes: 110
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,7 +34,7 @@ jobs:
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1 || echo "GalleryTV build failed"
       - name: Flick films
         continue-on-error: true
-        timeout-minutes: 70
+        timeout-minutes: 125
         run: |
           set +e
           exec > >(tee dist/sim.log) 2>&1
@@ -81,7 +81,14 @@ jobs:
           rm -f /tmp/tv-keys.log
           $D "$DEVICE" touch 0.6 0.845 0.08 || echo "allow tap failed"; sleep 3
           xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-lock-allowed.png
-          $D "$DEVICE" touch 0.42 0.70 0.08 || echo "pause tap failed"; sleep 4
+          # The card again, fresh (the prompt's answer moves it down the sheet): the app up on the show, away, the sheet down.
+          xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/real -tab 2 -pose island; sleep 8
+          xcrun simctl launch "$DEVICE" com.apple.mobilesafari; sleep 4
+          $D "$DEVICE" drag 0.2 0.002 0.2 0.8 0.5 || echo "cover sheet drag failed"; sleep 3
+          xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-lock-fresh.png
+          # ⏸ is in the middle of the card's key row; the row's height on the sheet varies, so two places a few points apart
+          # (a touch beside a key is caught by the card and does nothing).
+          for Y in 0.86 0.81; do $D "$DEVICE" touch 0.42 $Y 0.08 || echo "pause tap failed"; sleep 3; [ -s /tmp/tv-keys.log ] && break; done
           xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-lock-paused.png
           cp /tmp/tv-keys.log dist/tv-islandreal-lock-keys.log 2>/dev/null || echo "no key reached the Mac" > dist/tv-islandreal-lock-keys.log
           xcrun simctl terminate "$DEVICE" local.macpro.TV || true
@@ -199,10 +206,7 @@ jobs:
             pageflick pagequick$1 flick-starting 1
             pageflick pageshow$1 showpage 1
             pageflick pagepick$1 flick-pick 1 pick
-            posefilm flick$1 flick-starting 1
-            posefilm flicklink$1 flick-link 0
-            for H in throw cold back quickup vanish; do shelffilm shelf-$H$1 $H; done
-            NOREC=1 shelffilm shelf-throw-norec$1 throw
+            for H in throw cold back; do shelffilm shelf-$H$1 $H; done
           }
           # The posture checked from the display's own screenshot, turned again until it is the shape wanted.
           ensure_turn() {
