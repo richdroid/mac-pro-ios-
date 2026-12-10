@@ -518,7 +518,8 @@ final class AppModel: ObservableObject {
         // Two parts of the Mac needing a look, as its bridge will count them: Status's chip says so and opens Health.
         case "needslook": s.healthBad = 2
         // Everything's Programs card posed: Status's chip counts it, as the Mac would.
-        case "healthprograms", "healthprograms2", "healthprogramsforce": s.healthBad = 1
+        // (After a quit, the Mac's next count, as its fresh check after the quit gives it.)
+        case "healthprograms", "healthprograms2", "healthprogramsforce": s.healthBad = pose == "healthprograms2" || StuckQuit.shared.gone.isEmpty ? 1 : 0
         // Before the Mac has said anything about itself: the chip is grey "Checking".
         case "checking": s.alerts = nil; s.healthBad = nil
         case "api-none": s.apiUsage = Status.APIUsage(configured: false)

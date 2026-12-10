@@ -1489,7 +1489,6 @@ struct Hero: View {
             HeroChips(alerts: s.alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" }, healthBad: s.healthBad, offline: model.stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
                 model.macPage = .health
             }
-            .findSpot("statuschip")
             .padding(.top, 9)
         }
         .frame(maxWidth: .infinity)
@@ -1565,6 +1564,7 @@ struct HeroChips: View {
                 if (parts ?? 0) > 0 {
                     Button(action: openHealth) { chip({ Circle().fill(health.0).frame(width: 9, height: 9) }, health.1, short: parts.map { summary.say($0).short }, opens: true) }
                         .buttonStyle(FlatStyle()).accessibilityHint("Opens Everything on the Mac")
+                        .findSpot("statuschip")
                 } else { chip({ Circle().fill(health.0).frame(width: 9, height: 9) }, health.1) }
                 if !fresh {
                     // Last time's figures while the first answer comes: their age, quietly, never a dimmed page.
