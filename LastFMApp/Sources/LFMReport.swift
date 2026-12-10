@@ -1,0 +1,101 @@
+import SwiftUI
+
+// The week's or the month's report (Richard, 11-28: "weekly and monthly reports with rich data, beautiful typography and
+// imagery"; fable-audit-1209 §2 item 5, the site's "Your Week"): his plays against the span before, the artist, album and
+// song that led it with their covers, listening time, how many artists, albums and songs, the artists new to him, and his
+// busiest day. From his own history on the phone, at once. The week and month tiles open it.
+struct ReportPage: View {
+    let days: Int
+    @State private var r: Report?
+    struct Report {
+        var plays = 0, before = 0, secs: Int?
+        var artists: [Entry] = [], albums: [Entry] = [], tracks: [Entry] = []
+        var distinct = (artists: 0, albums: 0, tracks: 0)
+        var busiest: (day: Date, plays: Int)?
+    }
+    private var store: Store { Store.shared }
+    private var name: String { days == 7 ? "this week" : "this month" }
+    var body: some View {
+        Page {
+            VStack(alignment: .leading, spacing: S.section) {
+                VStack(alignment: .leading, spacing: 0) {
+                    AppTitle(text: "report")
+                    HubTitle(text: name, size: 72)
+                }
+                if let r {
+                    FigureGrid(items: figures(r), size: 40).clearOfStrip().padding(.horizontal, S.margin)
+                    lead("artist", r.artists.first)
+                    lead("album", r.albums.first)
+                    lead("song", r.tracks.first)
+                    if !store.insights.discoveries.isEmpty, days == 7 {
+                        Panorama(title: "new to you", items: store.insights.discoveries.prefix(8).map { a in
+                            Entry(kind: .artists, artist: a.name, album: a.album, track: "", plays: a.plays, image: a.image)
+                        })
+                    }
+                    if r.artists.count > 1 { Panorama(title: "who else", items: Array(r.artists.dropFirst().prefix(10))) }
+                } else {
+                    WPDots().padding(.horizontal, S.margin)
+                }
+            }
+            .padding(.top, S.head)
+        }
+        .background { Backdrop(ref: r?.albums.first.map { ArtRef(artist: $0.artist, album: $0.album, url: $0.image) } ?? Ground.hubs.pick?.ref) }
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+    }
+    private func figures(_ r: Report) -> [(String, String)] {
+        var out: [(String, String)] = [(number(r.plays), "plays")]
+        if r.before > 0 {
+            let p = Int((Double(r.plays - r.before) / Double(r.before) * 100).rounded())
+            out.append(((p >= 0 ? "↑ " : "↓ ") + "\(abs(p)) %", "on the " + (days == 7 ? "week" : "month") + " before"))
+        }
+        if let s = r.secs { out.append(("\(s / 3600) h", "listening")) }
+        out.append((number(r.distinct.artists), "artists"))
+        out.append((number(r.distinct.albums), "albums"))
+        out.append((number(r.distinct.tracks), "songs"))
+        if let b = r.busiest { out.append((b.day.formatted(.dateTime.weekday(.wide)).lowercased(), "busiest day, \(number(b.plays)) plays")) }
+        return out
+    }
+    // The one that led, large: its cover, its name, his plays.
+    @ViewBuilder private func lead(_ what: String, _ e: Entry?) -> some View {
+        if let e {
+            VStack(alignment: .leading, spacing: S.head) {
+                SectionHead(text: "top " + what)
+                Opens(route: e.route, seed: ArtRef(artist: e.artist, album: e.album, url: e.image)) {
+                    HStack(spacing: S.gap) {
+                        ArtView(ArtRef(artist: e.artist, album: e.album, url: e.image), px: 300, corner: 0).frame(width: 96, height: 96)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(e.title).font(.zuneLower(size: 30)).foregroundStyle(.white).lineLimit(2)
+                            if what != "artist" { Text(e.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1) }
+                            Text("\(number(e.plays)) plays").font(.zune(.subheadline, .semibold)).foregroundStyle(.white.opacity(0.85))
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+            }
+            .padding(.horizontal, S.margin)
+        }
+    }
+    private func load() async {
+        let now = Int(Clock.now.timeIntervalSince1970) + 1
+        let from = now - days * 86400, prev = from - days * 86400
+        let db = HistoryDB.reader
+        let median = await db.medianLength()
+        var x = Report()
+        x.artists = await db.top(.artists, from: from, to: now, limit: 11, median: median)
+        x.albums = await db.top(.albums, from: from, to: now, limit: 1, median: median)
+        x.tracks = await db.top(.tracks, from: from, to: now, limit: 1, median: median)
+        let t = await db.time(from: from, to: now)
+        x.plays = t.plays
+        x.secs = HistoryDB.listening(plays: t.plays, secs: t.secs, known: t.known, median: median)
+        x.before = await db.between(prev, from)
+        x.distinct = await db.distinct(from: from, to: now)
+        let today = LocalDay.today
+        if let best = (0..<days).map({ (today - $0, store.insights.days[today - $0] ?? 0) }).max(by: { $0.1 < $1.1 }), best.1 > 0 {
+            x.busiest = (Clock.now.addingTimeInterval(-Double(today - best.0) * 86400), best.1)
+        }
+        withAnimation(.linear(duration: W8.fadeIn)) { r = x }
+    }
+}

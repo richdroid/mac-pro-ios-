@@ -58,7 +58,7 @@ struct ProfileHub: View {
     private func stats(wide: Bool) -> some View {
         LazyVStack(alignment: .leading, spacing: S.section) {
             ProfileHead().padding(.horizontal, S.margin)
-            if store.trouble { TroubleNote().padding(.horizontal, S.margin) }
+            if store.trouble { TroubleNote().padding(.horizontal, S.margin).clearOfStrip() }
             if wide {
                 // Open upright there's room beside the count: today so far and who's on repeat (it was one number in
                 // half a page; review 2026-11-14, item 21).

@@ -13,6 +13,8 @@ final class OpenRoute: Equatable, @unchecked Sendable {
     var hub: (Hub, Int?) -> Void = { _, _ in }
     // A tag's page (fable-audit-1209 §2 item 3: tags printed on pages went nowhere).
     var tag: (String) -> Void = { _ in }
+    // The week's or month's report (ReportPage).
+    var report: (Int) -> Void = { _ in }
     func callAsFunction(_ g: Go) { go(g) }
     static func == (a: OpenRoute, b: OpenRoute) -> Bool { a === b }
 }

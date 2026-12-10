@@ -149,7 +149,7 @@ struct NowPlayingHub: View {
     }
 
     @ViewBuilder private func hero(_ layout: NowHero.Layout) -> some View {
-        if store.trouble { TroubleNote().padding(.horizontal, S.margin) }
+        if store.trouble { TroubleNote().padding(.horizontal, S.margin).clearOfStrip() }
         if store.shown != nil {
             NowHero(layout: layout, titled: false).clearOfStrip()
             NowFigures().padding(.horizontal, S.margin).clearOfStrip()
@@ -366,7 +366,7 @@ struct HistoryHub: View {
             Panel(0, "today") {
                 // Lazy, the day's songs too: forty rows were laid out in the frame the hub opened.
                 LazyVStack(alignment: .leading, spacing: S.section) {
-                    if store.trouble { TroubleNote().padding(.horizontal, S.margin) }
+                    if store.trouble { TroubleNote().padding(.horizontal, S.margin).clearOfStrip() }
                     VStack(alignment: .leading, spacing: S.section) {
                         TodayFigures()
                         if !playing, let last = store.recent.first { LastPlayed(s: last) }

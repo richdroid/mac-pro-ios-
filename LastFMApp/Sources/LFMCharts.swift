@@ -337,7 +337,7 @@ struct ChartsTab: View {
                 WPDots().padding(.vertical, S.head)
             } else if Store.shared.trouble {
                 // The same card as on his page and Now, not bare grey words (run 35); here nothing was kept.
-                TroubleNote(nothing: true).padding(.horizontal, S.margin).padding(.vertical, S.head)
+                TroubleNote(nothing: true).padding(.horizontal, S.margin).clearOfStrip().padding(.vertical, S.head)
             } else {
                 Text("Nothing played in this stretch.")
                     .font(.zune(.body)).foregroundStyle(S.soft).frame(maxWidth: .infinity, alignment: .leading)

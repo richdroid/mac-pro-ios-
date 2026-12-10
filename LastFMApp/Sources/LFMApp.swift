@@ -69,6 +69,7 @@ enum Nav: Hashable, Sendable {
     case hub(Hub, Int?)
     case page(Go)
     case tag(String)
+    case report(Int)
 }
 
 // One navigation model (Richard, 2026-11-24: "The back button should work more consistently"; "I want the menus to make
@@ -101,6 +102,13 @@ struct RootView: View {
                 withTransaction(t) { stack.wrappedValue.append(.page(g)) }
             }
         }
+        opener.report = { d in
+            guard !PushTurn.shared.busy else { return }
+            PushTurn.shared.forward("hub") {
+                var tr = Transaction(); tr.disablesAnimations = true
+                withTransaction(tr) { stack.wrappedValue.append(.report(d)) }
+            }
+        }
         opener.tag = { t in
             guard !PushTurn.shared.busy else { return }
             PushTurn.shared.forward("hub") {
@@ -125,6 +133,7 @@ struct RootView: View {
                             case .hub(let h, let panel): HubView(hub: h, panel: panel)
                             case .page(let g): RoutePage(go: g, space: space)
                             case .tag(let t): TagPage(tag: t)
+                            case .report(let d): ReportPage(days: d)
                             }
                         }
                         // The whole page turns in (PushTurn); its parts don't swing again on their own.
@@ -220,6 +229,7 @@ struct RootView: View {
         case nil: return "home"
         case .hub(let h, _)?: return h.rawValue
         case .tag?: return "tag"
+        case .report?: return "report"
         case .page(let g)?:
             switch g.route {
             case .artist: return "artist"

@@ -698,8 +698,11 @@ struct LiveTile<Front: View, Back: View>: View {
             case .peek:
                 let fall = drop == 0 ? 0 : drop == 1 ? h * 94 / 173 : h
                 ZStack(alignment: .topLeading) {
-                    ZStack { base; back() }
+                    // The words above the falling picture are on that picture darkened, never on a flat colour (run 130 gate:
+                    // "Faultlines / Hollow Pines" on flat brown for seconds).
+                    ZStack { base; front().frame(width: g.size.width, height: h).clipped(); Color.black.opacity(0.6); back() }
                         .frame(width: g.size.width, height: h)
+                        .clipped()
                         .offset(y: fall - h)
                     side(front: true, g)
                         .offset(y: fall)
@@ -762,12 +765,13 @@ struct LiveTile<Front: View, Back: View>: View {
                 .offset(y: up ? -size.height : 0)
                 if peeks, let h = f.header {
                     // The live words end above the branding line, so the tile's name never shares pixels with them
-                    // (fable-audit-1209 fix 8: "rediscover" drawn through "Indigo P…").
+                    // (fable-audit-1209 fix 8: "rediscover" drawn through "Indigo P…"); on the tile's own picture darkened when it
+                    // has one, never a wall of coloured text tiles (run 130 gate).
                     W8Text(header: h, text: f.body, s: s)
                         .frame(width: size.width, height: max(1, size.height - 30 * s), alignment: .topLeading)
                         .clipped()
                         .frame(width: size.width, height: size.height, alignment: .topLeading)
-                        .background(colour)
+                        .background { if f.picture { ZStack { front().frame(width: size.width, height: size.height).clipped(); Color.black.opacity(0.6) } } else { colour } }
                         .offset(y: up ? 0 : size.height)
                 }
             }
@@ -799,12 +803,19 @@ struct LiveTile<Front: View, Back: View>: View {
     }
     private func turn() {
         if w8, w8Face != nil {
+            // Up to the words, and back to the picture 2 s after (run 130 gate: open flat the tiles sat on their words 30 s).
+            guard face % 2 == 0 else { return }
             withAnimation(.timingCurve(0.1, 0.9, 0.2, 1, duration: W8.peek)) { face += 1 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek + 2) {
+                withAnimation(.timingCurve(0.1, 0.9, 0.2, 1, duration: W8.peek)) { face += 1 }
+            }
             return
         }
         switch motion {
         case .peek:
             withAnimation(Self.hub) { drop = (drop + 1) % 3 }
+            // Never left down: all the way down, it comes back up 2.5 s later (run 130 gate: words alone for seconds).
+            if drop == 2 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.85 + 2.5) { if drop == 2 { withAnimation(Self.hub) { drop = 0 } } } }
         case .flip:
             let from = angle.truncatingRemainder(dividingBy: 360)
             var t = Transaction(); t.disablesAnimations = true
@@ -814,6 +825,10 @@ struct LiveTile<Front: View, Back: View>: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.185) {
                 var t = Transaction(); t.disablesAnimations = true
                 withTransaction(t) { face += 1 }
+            }
+            // The back shown 2.5 s, then the front again (HubTile waits for the next tick; here never long on the words).
+            if face % 2 == 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.85 + 2.5) { if face % 2 == 1 { turn() } }
             }
         }
     }
@@ -1170,7 +1185,7 @@ struct W8Text: View {
     let s: CGFloat
     var body: some View {
         VStack(alignment: .leading, spacing: -2 * s) {
-            Text(header).font(.w8Light(26.67 * s)).foregroundStyle(.white).lineLimit(1)
+            Text(header).font(.w8Light(26.67 * s)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
             if let b = text { Text(b).font(.w8UI(14.67 * s)).foregroundStyle(.white).lineLimit(4) }
         }
         .padding(.leading, 20 * s).padding(.trailing, 10 * s).padding(.top, 10 * s)

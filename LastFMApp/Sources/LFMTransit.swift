@@ -394,7 +394,8 @@ struct AfterTurn<C: View>: View {
             // The fade only over the swing's last frame or so (run 103 gate: over the last 30 % it hid exactly where this
             // curve does its swing, and only 10-15° was seen).
             o.values = [1, 1, 0]
-            o.keyTimes = [0, 0.92, 1]
+            // 0.96: the large-angle frames (to ~70° of the curve) stay visible (run 130 gate: Back reached only 15-20°).
+            o.keyTimes = [0, 0.96, 1]
             for a in [t, o] as [CAAnimation] {
                 a.beginTime = t0 + Double(i) * Z.feather; a.duration = Self.outTime
                 a.fillMode = .both; a.isRemovedOnCompletion = false

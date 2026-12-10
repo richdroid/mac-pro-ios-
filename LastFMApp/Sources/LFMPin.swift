@@ -54,6 +54,7 @@ extension Route {
         let owner: AnyView
         let w8: Bool
         let at: Date
+        var source: UUID? = nil
     }
     private(set) var open: Open?
     // The page behind zoomed out (WP7); cleared on close while the zoom plays back.
@@ -65,13 +66,13 @@ extension Route {
     static let zoom = 0.42
     static let edge = 0.3
 
-    func show(_ item: PinItem, frame: CGRect, owner: AnyView) {
+    func show(_ item: PinItem, frame: CGRect, owner: AnyView, source: UUID? = nil) {
         guard open == nil, !PushTurn.shared.busy, !StartLayout.shared.editing else { return }
         #if canImport(UIKit)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         #endif
         swallowUntil = Date().addingTimeInterval(1.5)
-        let o = Open(item: item, frame: frame, owner: owner, w8: W8.on, at: Date())
+        let o = Open(item: item, frame: frame, owner: owner, w8: W8.on, at: Date(), source: source)
         open = o
         held = o
         #if canImport(UIKit)
@@ -114,14 +115,25 @@ struct PinsToStart<Owner: View>: ViewModifier {
     let item: PinItem
     let owner: () -> Owner
     @State private var box = FrameBox()
+    @State private var me = UUID()
     func body(content: Content) -> some View {
         content
+            // The toolkit hides the held element in the zoomed picture and draws it again over it at full size: here too, so
+            // the word isn't drawn twice (run 130 gate: "library / library / discover" garbled).
+            .modifier(HeldHidden(me: me))
             .background(FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true))
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
                 guard !HomeSwipe.moving else { return }
-                PinMenu.shared.show(item, frame: box.frame, owner: AnyView(owner()))
+                PinMenu.shared.show(item, frame: box.frame, owner: AnyView(owner()), source: me)
             })
             .accessibilityAction(named: item.pinnedLabel) { item.toggle() }
+    }
+}
+private struct HeldHidden: ViewModifier {
+    let me: UUID
+    func body(content: Content) -> some View {
+        let held = PinMenu.shared.held
+        content.opacity(held?.source == me && !(held?.w8 ?? true) ? 0 : 1)
     }
 }
 @MainActor final class FrameBox {
@@ -172,9 +184,15 @@ extension View {
 
 // The page behind the menu zoomed to 0.94 (read here alone, so the menu redraws nothing else).
 struct PinZoom: ViewModifier {
+    @State private var frame: CGRect = .zero
     func body(content: Content) -> some View {
+        // About the window's centre, not the view's (run 130 gate: the zoomed page sat 12 px from the left, 100 from the right).
+        let w = Win.bounds
+        let anchor = frame.width > 0 && frame.height > 0
+            ? UnitPoint(x: (w.midX - frame.minX) / frame.width, y: (w.midY - frame.minY) / frame.height) : .center
         content
-            .scaleEffect(PinMenu.shared.zoomed ? 0.94 : 1)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+            .scaleEffect(PinMenu.shared.zoomed ? 0.94 : 1, anchor: anchor)
             .animation(PinMenu.zoomCurve, value: PinMenu.shared.zoomed)
     }
 }

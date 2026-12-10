@@ -340,6 +340,8 @@ struct StartGrid: View {
         if layout.swallowNextTap { layout.swallowNextTap = false; return }
         if layout.editing { layout.choose(t.id); return }
         if t.kind == .pin, let p = t.pin { open.go(Go(route: p.route, zoom: nil)); return }
+        // The week's and month's tiles open their report (fable-audit-1209 §2 item 5).
+        if t.kind == .week || t.kind == .month { open.report(t.kind == .week ? 7 : 30); return }
         if let (h, panel) = t.kind.hub { go(t.id, h, panel) }
     }
 }
