@@ -157,14 +157,6 @@ final class AppModel: ObservableObject {
             if tab == 4 { tab = 0; nav.dashPage = .macos }
             if tab != oldValue {
                 tabSince = Date(); Self.arrivedAt = Date()
-                // A tab comes to the front with the Mac's latest, not up to ten seconds behind: the full status is
-                // asked for at once when the last is over 3 s old (responsiveness pass, 2026-12-09). The live figures
-                // start on Status's own beat.
-                // After the tab has settled (0.4 s), never in its arrival, and only when no ask is already out.
-                if !loops.isEmpty, !screenOpen, (pulse.lastFresh.map { Date().timeIntervalSince($0) > 3 } ?? true) {
-                    let arrived = tab
-                    Task { try? await Task.sleep(nanoseconds: 400_000_000); if self.tab == arrived, !self.screenOpen { await self.refreshUnlessOut() } }
-                }
                 UserDefaults.standard.set(tab, forKey: "lastTab"); UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.leftAtKey)
             }
         }

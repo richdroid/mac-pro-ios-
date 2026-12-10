@@ -623,8 +623,9 @@ struct RootView: View {
             .onChange(of: model.tab) { _, t in
                 UserDefaults.standard.set(t, forKey: "tab")
                 if SwipeLog.on { SwipeLog.note("tab -> \(t)") }
-                // A tab opens on the Mac as it is now, not as it was at the last 10-second reading.
-                Task { await model.refresh() }
+                // A tab opens on the Mac as it is now, not as it was at the last 10-second reading: one ask, standing down
+                // for the loop's if that one is already out (12-09 gate: two landings 10 ms apart).
+                Task { await model.refreshUnlessOut() }
             }
         }
         // The Mac's Console follows the page he's on (MacFollow).
