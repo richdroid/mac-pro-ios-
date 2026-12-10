@@ -144,26 +144,29 @@ struct NowBody: View {
                 Spacer(minLength: 0)
             }
         case .systemMedium:
-            // Marvis's shape in Zune's type: the cover, the song light and large, then the numbers as figures with
-            // small capitals under them (everyone's listeners, his plays).
-            HStack(spacing: 14) {
-                WArt(cover: s, data: entry.image(s), corner: 3).frame(width: 126, height: 126)
-                    .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
-                VStack(alignment: .leading, spacing: 2) {
-                    WStatus(entry: entry).font(.zuneCaps(.caption, .semibold)).textCase(.uppercase).tracking(0.8).foregroundStyle(.white.opacity(0.85)).padding(.bottom, 2)
-                    if entry.seen != nil {
-                        WTitle(text: s?.title ?? "", size: 19, width: 166).widgetAccentable()
-                        WLine(text: s?.artist ?? "").font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85))
-                        Spacer(minLength: 4)
-                        HStack(alignment: .bottom, spacing: 16) {
-                            if let l = entry.listeners { WFigure(value: WS.compact(l), label: "listeners") }
-                            if let y = entry.yours { WFigure(value: y.formatted(), label: y == 1 ? "your play" : "your plays") }
-                            else if let a = s?.album, !a.isEmpty { WLine(text: a).font(.zune(.footnote)).foregroundStyle(WS.soft) }
-                        }
+            // The wide now-playing tile of his Start (fable-audit-1209 fix 13: the widgets read as iOS cards): the cover
+            // full bleed, the song and artist at the foot over a dark fade, the tile's name under them, his figures light
+            // at the top right.
+            ZStack(alignment: .bottomLeading) {
+                WArt(cover: s, data: entry.image(s))
+                LinearGradient(stops: [.init(color: .clear, location: 0.25), .init(color: .black.opacity(0.72), location: 1)], startPoint: .top, endPoint: .bottom)
+                if entry.seen != nil {
+                    HStack(alignment: .top, spacing: 14) {
+                        Spacer(minLength: 0)
+                        if let l = entry.listeners { WFigure(value: WS.compact(l), label: "listeners") }
+                        if let y = entry.yours { WFigure(value: y.formatted(), label: y == 1 ? "your play" : "your plays") }
                     }
+                    .padding(.horizontal, 14).padding(.top, 12)
+                    .frame(maxHeight: .infinity, alignment: .top)
                 }
-                .frame(maxHeight: 126, alignment: .topLeading)
-                Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 1) {
+                    if entry.seen != nil {
+                        WLine(text: s?.title ?? "").font(.zune(size: 20, .semibold)).widgetAccentable()
+                        WLine(text: s?.artist ?? "").font(.zune(size: 14)).foregroundStyle(.white.opacity(0.8))
+                    }
+                    WStatus(entry: entry).font(.zune(size: 13)).foregroundStyle(.white.opacity(0.85)).padding(.top, 4)
+                }
+                .padding(.horizontal, 14).padding(.bottom, 10)
             }
         default:
             // Small: the cover is the widget; the words sit on a dark fade at its foot.
@@ -546,7 +549,6 @@ private struct NowView: View {
     @Environment(\.widgetFamily) private var family
     var body: some View {
         NowBody(family: family, entry: entry)
-            .padding(family == .systemMedium ? 16 : 0)
             .foregroundStyle(.white)
             .containerBackground(for: .widget) { WBlur(data: entry.image(entry.song)) }
             .widgetURL(songLink(entry))
