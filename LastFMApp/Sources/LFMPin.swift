@@ -169,7 +169,10 @@ extension PinItem {
     @MainActor var commands: [(wp: String, w8: String, act: () -> Void)] {
         var out: [(wp: String, w8: String, act: () -> Void)] = []
         if let s = song {
-            let on = Loves.shared.loved(s.artist, s.title, fallback: false)
+            // What Last.fm says of it (his recent plays carry the flag), unless he changed it here (run 133 gate: "love" on a
+            // song already loved).
+            let known = Store.shared.recent.first { Store.key($0.artist, $0.title) == Store.key(s.artist, s.title) }?.loved ?? false
+            let on = Loves.shared.loved(s.artist, s.title, fallback: known)
             out.append((on ? "unlove" : "love", on ? "Unlove" : "Love", { Loves.shared.toggle(s.artist, s.title, from: on) }))
         }
         out.append((words, pinnedLabel, { self.toggle() }))

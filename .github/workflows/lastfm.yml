@@ -315,6 +315,9 @@ jobs:
           # to 0.94 and dims, WP7's ContextMenu edge grows and unfolds under the tile, "pin to start" tapped; then a tap off a
           # second menu (it closes at once, the page zooms back); back to start and down to its end: the artist's tile there.
           Y=0.6 STEPS="shot:5 sideback:2 shot:1 hold=0.27,0.47:1 shot:1 shot:1 tap=0.3,0.72:2 shot:1 hold=0.73,0.47:1 shot:1 tap=0.5,0.12:1 shot:1 side:2 shot:1 fling:1 fling:1 fling:1 shot:3" film pin-cover 1 34 -hub home
+          # 12-10, function first ("make rotation actually work"): Start walked, each tile opened and Back by its button: now
+          # playing, profile, today; then down Start, the next two rows opened the same way.
+          STEPS="shot:6 tap=0.45,0.48:2 shot:3 tap=0.895,0.29:2 shot:2 tap=0.25,0.78:2 shot:3 tap=0.895,0.29:2 shot:2 tap=0.66,0.78:2 shot:3 tap=0.895,0.29:2 shot:2 fling:2 shot:2 tap=0.3,0.45:2 shot:3 tap=0.895,0.29:2 shot:2 tap=0.7,0.45:2 shot:3 tap=0.895,0.29:2 shot:3" film walk-start 1 70 -hub home
           # 12-09 (fable-audit fixes 7, 10): a song held in History: "love" above "pin to start"; then a pull at the top of the
           # list (slow replies: WP's dots across the top after half a second).
           STEPS="shot:6 hold=0.4,0.42:1 shot:1 shot:2 tap=0.5,0.12:1 shot:2 pull:2 shot:1 shot:1 shot:2" film hold-song 1 22 -hub history -panel 1 -mockSyncSlow YES
@@ -341,6 +344,8 @@ jobs:
           STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" extra film scroll-charts-portrait 3 26 -tab 1
           Y=0.6 STEPS="side2:6 shot:2 sideback2:2 shot:2" extra film pivot-quick-portrait 3 16 -tab 1
           STEPS="tap=0.4,0.62:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-portrait 3 20 -tab 1 -kind 0
+          # Open upright, Start walked: now playing, profile, today, each opened and Back by the bar's button.
+          STEPS="shot:6 tap=0.45,0.58:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.25,0.86:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.7,0.86:2 shot:3 tap=0.06,0.04:2 shot:3" film walk-start-portrait 3 44 -hub home
           # The collage's size upright: WP7's ListPicker, grown in place, the last size the stretch fills chosen.
           STEPS="shot:3 shot:2 shot:4" film collage-pick-portrait 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
           STEPS="shot:8 relaunch:2 shot:1 shot:2 shot:4" extra film launch-warm-portrait 3 20 -tab 0
@@ -370,6 +375,8 @@ jobs:
           # Open flat, Windows 8.1's flyout: a chart row held on Charts' hub (its second section), "Pin to Start" under it.
           STEPS="shot:4 hold=0.70,0.45:1 shot:2 shot:2 tap=0.5,0.08:1 shot:2" film pin-open 3 16 -hub charts
           # Start's edit state open flat: the now-playing tile held, W8.1's check corner on it and its bar at the foot.
+          # Open flat, the hub walked: the hero (now playing), then profile and today on Start, each opened and Back by the strip's.
+          Y=0.55 STEPS="shot:5 tap=0.2,0.5:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.76,0.6:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.9,0.6:2 shot:3 tap=0.948,0.22:2 shot:3" film walk-hub-open 3 44 -hub home
           # 12-09: W8.1's own customise bar (commands named, colour and done at the right), resize's flyout of the four sizes.
           STEPS="shot:4 hold=0.8,0.35:1 shot:3 tap=0.14,0.92:2 shot:2 tap=0.16,0.62:2 shot:3" film start-edit-open 3 20 -hub home
           # 12-09 (fable-audit fix 3): pages open flat are Windows 8.1 hubs: Charts panned through its sections and back.

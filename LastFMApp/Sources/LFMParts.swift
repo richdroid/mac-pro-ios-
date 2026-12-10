@@ -411,7 +411,7 @@ struct Page<C: View>: View {
             let side = (leading: rest.leading, trailing: rest.trailing)
             // Folded and upright (WP7) the page runs under the side strip; open flat and sideways (W8, the strip a narrow
             // column beside two panes) it stays clear of it: there Back sat over the right pane's figures (run 129, open flat).
-            let under = W8.on ? 0 : side.trailing
+            let under: CGFloat = 0  // Function first (12-10, runs 130/133 gates): pages stay clear of the strip; only home runs under it
             // WP7's top: the page starts at the top margin, or right under Back's row when the bar runs across the top;
             // never a bar's height lower (Richard, 2026-11-25). The page's own small capitals sit S.head into it.
             let first: CGFloat = capsRow && TopBar.across() != nil

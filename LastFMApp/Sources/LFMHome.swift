@@ -729,13 +729,18 @@ private struct MetroHero: View {
                             // The now-playing band carries the accent (Xbox Music's), a bar under the cover.
                             .overlay(alignment: .bottom) { Rectangle().fill(W8Theme.shared.pair.accent).frame(height: 4 * u).offset(y: 8 * u) }
                             .id(s.art.key).transition(.opacity)
+                        // One line each, shrinking before they'd ever wrap (run 133 gate: "no / w / pl / ay" down a 20 pt column
+                        // once the hero narrowed).
                         VStack(alignment: .leading, spacing: 2 * u) {
                             Text(s.nowPlaying ? "now playing" : "last played").font(.zuneLower(size: 22 * u)).foregroundStyle(.white.opacity(0.75))
-                            Text(s.title).font(.zuneLower(size: 42 * u)).tracking(-0.6).foregroundStyle(.white).lineLimit(1)
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                            Text(s.title).font(.zuneLower(size: 42 * u)).tracking(-0.6).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
                             Text(s.album.isEmpty ? s.artist : "\(s.artist) · \(s.album)").font(.zune(size: 19 * u)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
                         }
+                        .layoutPriority(1)
                     }
-                    .padding(.leading, left)
+                    // The hero is narrower since 12-09 (at most 0.42 W): its words start 40 u in, not at the page's 120 u.
+                    .padding(.leading, g.size.width < 600 ? 40 * u : left)
                     .padding(.trailing, 24 * u)
                     .padding(.bottom, 56 * u)
                 } else {

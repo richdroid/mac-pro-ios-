@@ -430,6 +430,7 @@ struct ArtistPage: View {
             }
         }
         .task(id: name) { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: PullRefresh.name)) { _ in Task { await load() } }
         .task(id: name) { await ArtistPhotos.shared.prepare(name) }
     }
     @ViewBuilder private var topTracks: some View {
@@ -673,6 +674,7 @@ struct TrackPage: View {
             }
         }
         .task(id: s.id) { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: PullRefresh.name)) { _ in Task { await load() } }
     }
     private var titles: some View {
         VStack(alignment: .leading, spacing: S.pair) {

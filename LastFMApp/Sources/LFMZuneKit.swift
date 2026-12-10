@@ -1049,7 +1049,12 @@ struct WPScroll<Content: View>: View {
             // if it takes over half a second (fable-audit-1209 fix 10; Store.refreshAll, RefreshDots).
             .onScrollPhaseChange { old, new in
                 guard old == .interacting, new != .interacting else { return }
-                if pulled > 80 { Task { await Store.shared.refreshAll() } }
+                // Only if still pulled past 80 pt as the finger lifts (run 133 gate: a pull dragged back still refreshed); the
+                // page he pulled hears it too (PullRefresh) and asks its own calls afresh.
+                if pulled > 80, ends.pull.by > 80 {
+                    Task { await Store.shared.refreshAll() }
+                    NotificationCenter.default.post(name: PullRefresh.name, object: nil)
+                }
                 pulled = 0
             }
             .onChange(of: PanoPage.shared.landing) { _, l in
@@ -1360,3 +1365,5 @@ struct W8DropDown<T: Hashable>: View {
         withAnimation(.linear(duration: W8.fadeOut)) { shown = false } completion: { open = false }
     }
 }
+
+enum PullRefresh { static let name = Notification.Name("rotation.pullRefresh") }

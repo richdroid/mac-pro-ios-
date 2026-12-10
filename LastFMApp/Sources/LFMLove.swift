@@ -72,12 +72,20 @@ struct NowTransport: View {
                 }
                 ring("forward.fill", "Next") { Self.player?.skipToNextItem() }
             }
-            .onAppear {
-                #if canImport(MediaPlayer) && os(iOS)
-                paused = Self.player?.playbackState != .playing
-                #endif
-            }
+            .onAppear { sync() }
+            // Follows the player, whoever paused it (Lock Screen, headphones; run 133 gate).
+            #if canImport(MediaPlayer) && os(iOS)
+            .onReceive(NotificationCenter.default.publisher(for: .MPMusicPlayerControllerPlaybackStateDidChange)) { _ in sync() }
+            .onReceive(NotificationCenter.default.publisher(for: .MPMusicPlayerControllerNowPlayingItemDidChange)) { _ in sync() }
+            #endif
+            .task { while !Task.isCancelled { try? await Task.sleep(nanoseconds: 2_000_000_000); sync() } }
         }
+    }
+    private func sync() {
+        #if canImport(MediaPlayer) && os(iOS)
+        let p = Self.player?.playbackState != .playing
+        if p != paused { paused = p }
+        #endif
     }
     #if canImport(MediaPlayer) && os(iOS)
     static var player: MPMusicPlayerController? { MPMediaLibrary.authorizationStatus() == .authorized ? MPMusicPlayerController.systemMusicPlayer : nil }

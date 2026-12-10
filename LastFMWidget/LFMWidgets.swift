@@ -148,7 +148,9 @@ struct NowBody: View {
             // full bleed, the song and artist at the foot over a dark fade, the tile's name under them, his figures light
             // at the top right.
             ZStack(alignment: .bottomLeading) {
-                WArt(cover: s, data: entry.image(s))
+                // Held to the widget's own size: filled, the cover had made the stack wider and taller than the widget and its
+                // words fell outside it (run 133 gate: a bare picture with dark bars beside it).
+                Color.clear.overlay { WArt(cover: s, data: entry.image(s)) }.clipped()
                 LinearGradient(stops: [.init(color: .clear, location: 0.25), .init(color: .black.opacity(0.72), location: 1)], startPoint: .top, endPoint: .bottom)
                 if entry.seen != nil {
                     HStack(alignment: .top, spacing: 14) {
@@ -168,6 +170,7 @@ struct NowBody: View {
                 }
                 .padding(.horizontal, 14).padding(.bottom, 10)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         default:
             // Small: the cover is the widget; the words sit on a dark fade at its foot.
             ZStack(alignment: .bottomLeading) {
