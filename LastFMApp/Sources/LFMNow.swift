@@ -606,7 +606,7 @@ struct TrackRow: View {
     let s: Scrobble
     @Environment(\.openRoute) private var open
     var body: some View {
-        Button { open(Go(route: .track(s), zoom: "recent|\(s.id)")) } label: {
+        Button { if PinMenu.shared.swallowsTap() { return }; open(Go(route: .track(s), zoom: "recent|\(s.id)")) } label: {
             HStack(spacing: S.gap) {
                 ArtView(s.art, px: 156, corner: 6).frame(width: S.art).zoomSource("recent|\(s.id)")
                 VStack(alignment: .leading, spacing: S.pair / 2) {
@@ -614,13 +614,25 @@ struct TrackRow: View {
                     Text(s.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(2)
                 }
                 Spacer(minLength: 8)
-                if s.loved { Image(systemName: "heart.fill").font(.zune(.footnote)).foregroundStyle(S.accent).accessibilityLabel("Loved") }
+                if Loves.shared.loved(s.artist, s.title, fallback: s.loved) { Image(systemName: "heart.fill").font(.zune(.footnote)).foregroundStyle(S.accent).accessibilityLabel("Loved") }
                 Text(s.date?.formatted(date: .omitted, time: .shortened).plainSpaces ?? "").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft)
             }
             .padding(.vertical, S.row / 2)
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())
+        // Press and hold: "love" and "pin to start" (fable-audit-1209 fix 7; 12-08 pinning from the thing's own menu).
+        .pinsToStart(.page(Route.track(s).pin())) {
+            HStack(spacing: S.gap) {
+                ArtView(s.art, px: 156, corner: 6).frame(width: S.art)
+                VStack(alignment: .leading, spacing: S.pair / 2) {
+                    Text(s.title).font(.zune(.title3)).foregroundStyle(.white).lineLimit(2)
+                    Text(s.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(2)
+                }
+                Spacer(minLength: 8)
+            }
+            .padding(.vertical, S.row / 2)
+        }
         .accessibilityElement(children: .combine)
     }
 }
