@@ -52,7 +52,9 @@ struct PageLayout<Head: View, Rest: View>: View {
                 FoldSplit {
                     Page(scrolled: $scrolled) { head(false).padding(.top, S.head - 8) }
                 } right: {
-                    Page(scrolled: $scrolled) { AfterTurn { VStack(alignment: .leading, spacing: S.section) { rest() }.padding(.top, S.section) } }
+                    // The first sections in the turn's first flat frame; the pages put only what's below the fold in AfterTurn
+                    // (fable-audit-1209 fix 1: the page arrived with holes, then filled by popping 0.7-0.8 s later).
+                    Page(scrolled: $scrolled) { VStack(alignment: .leading, spacing: S.section) { rest() }.padding(.top, S.section) }
                 }
             } else {
                 // Open upright the small capitals start on Back's row, as a hub's (capsRow); else 8 pt higher than a plain
@@ -61,7 +63,7 @@ struct PageLayout<Head: View, Rest: View>: View {
                     // Lazy: what's below the first screen is laid out as he scrolls, not in the push's first frames.
                     // Less the 8 pt the scroll's stack puts after its top marker: the small capitals sat 8 pt lower than on every
                     // hub (caption top 70 px on hubs, 93 px here; audit item 16).
-                    LazyVStack(alignment: .leading, spacing: S.section) { head(wide); AfterTurn { rest() } }.padding(.top, (TopBar.across() != nil ? 0 : S.head - 8) - 8)
+                    LazyVStack(alignment: .leading, spacing: S.section) { head(wide); rest() }.padding(.top, (TopBar.across() != nil ? 0 : S.head - 8) - 8)
                 }
             }
         }
@@ -174,10 +176,10 @@ struct PageHead<Byline: View>: View {
                             BigCover(ref: ref, zoom: nil).frame(width: 280)
                             VStack(alignment: .leading, spacing: S.inner) {
                                 byline()
-                                StoryFigures(story: story, noun: noun, extra: extra, part: .hero)
+                                StoryFigures(story: story, noun: noun, extra: extra, part: .hero).clearOfStrip()
                             }
                         }
-                        StoryFigures(story: story, noun: noun, extra: extra, part: .grid)
+                        StoryFigures(story: story, noun: noun, extra: extra, part: .grid).clearOfStrip()
                     }
                 } else if pane {
                     VStack(alignment: .leading, spacing: S.inner) {
@@ -195,18 +197,18 @@ struct PageHead<Byline: View>: View {
                             BigCover(ref: ref, zoom: nil).frame(width: coverW, height: coverW)
                             VStack(alignment: .leading, spacing: S.inner) {
                                 byline()
-                                StoryFigures(story: story, noun: noun, extra: extra, part: .hero)
+                                StoryFigures(story: story, noun: noun, extra: extra, part: .hero).clearOfStrip()
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        StoryFigures(story: story, noun: noun, extra: extra, part: .grid)
+                        StoryFigures(story: story, noun: noun, extra: extra, part: .grid).clearOfStrip()
                     }
                 }
             }
             .padding(.horizontal, S.margin)
         }
     }
-    private var figures: some View { StoryFigures(story: story, noun: noun, extra: extra) }
+    private var figures: some View { StoryFigures(story: story, noun: noun, extra: extra).clearOfStrip() }
 }
 
 // The tide section: the spikes when there are years of plays, a dot for each month when there are few.
@@ -319,6 +321,7 @@ struct ArtistPage: View {
         } rest: {
             if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent) }
             topTracks
+            AfterTurn {
             if let st = story { Panorama(title: "albums", items: st.albums) }
             about
             // Zune's Mixview, where it began: the artist in the middle, the eight most like them around, his plays as the
@@ -326,6 +329,7 @@ struct ArtistPage: View {
             MixView(artist: name, center: ref).padding(.horizontal, S.margin)
             Panorama(title: similar.count >= 3 ? "more like them" : "similar", items: similar.count >= 3 ? Array(similar.dropFirst(MixView.most)) : similar) { e in e.plays > 0 ? "You: \(plays(e.plays))" : "New to you" }
             WaysOut(apple: apple, lastfm: info?.url.flatMap(URL.init(string:))).padding(.horizontal, S.margin)
+            }
         }
         .task(id: name) { await load() }
         .task(id: name) { await ArtistPhotos.shared.prepare(name) }
@@ -441,6 +445,7 @@ struct AlbumPage: View {
         } rest: {
             if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent) }
             tracks(ref)
+            AfterTurn {
             if let info, info.wiki != nil || !info.tags.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "about")
@@ -450,6 +455,7 @@ struct AlbumPage: View {
                 .padding(.horizontal, S.margin)
             }
             WaysOut(apple: apple, lastfm: info?.url.flatMap(URL.init(string:))).padding(.horizontal, S.margin)
+            }
         }
         .task(id: album) { await load() }
     }
@@ -549,6 +555,7 @@ struct TrackPage: View {
             .pinsToStart(.page(PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: s.image))) { EmptyView() }
         } rest: {
             if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent) }
+            AfterTurn {
             if let info, info.summary != nil || !info.tags.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "about")
@@ -565,6 +572,7 @@ struct TrackPage: View {
                 .padding(.horizontal, S.margin)
             }
             WaysOut(apple: apple, lastfm: (info?.url ?? s.url).flatMap(URL.init(string:))).padding(.horizontal, S.margin)
+            }
         }
         .task(id: s.id) { await load() }
     }

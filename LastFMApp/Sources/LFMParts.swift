@@ -414,6 +414,8 @@ struct Page<C: View>: View {
                 .contentMargins(.top, max(0, first), for: .scrollContent)
                 .contentMargins(.bottom, Win.foot(g), for: .scrollContent)
                 .ignoresSafeArea(.container, edges: [.horizontal, .top])
+                // Under the strip's glyphs and Back nothing is drawn (fable-audit fix 2): the scroll starts at the display's top.
+                .mask { StripMask(width: under > 0 ? under + 8 : 0, height: under > 0 ? StripBox.bottom : 0) }
                 .padding(.bottom, -Win.foot(g))
                 // Only at a real edge of the screen: open flat a page is a pane and its edge the seam (Richard, 11-26).
                 .scrollIndicators(paned || side.trailing > 0 ? .hidden : .automatic)
@@ -448,4 +450,57 @@ func ago(_ uts: Int) -> String {
     if days == 1 { return "Yesterday" }
     if days < 7 { return d.formatted(.dateTime.weekday(.wide)) }
     return dateShort(uts)
+}
+
+// MARK: - The side strip's keep-out box (fable-audit-1209 fix 2)
+
+// Folded (and upright, where there's no strip) pages run under the Duo's side strip since 12-08, but the strip's top holds
+// the camera, the clock, Wi-Fi and the system Back: no text or control may sit under those. The box is that corner: the
+// strip's width plus 8 pt, from the display's top to Back's foot plus 8 pt, read from the strip's real frames.
+@MainActor enum StripBox {
+    // How far down the strip's glyphs and Back reach, in window points.
+    static var bottom: CGFloat {
+        #if canImport(UIKit)
+        if let n = TopBar.navigation(), let w = n.view.window {
+            let b = n.navigationBar
+            let f = b.convert(b.bounds, to: nil)
+            // On the side strip the bar is a column: its visible buttons' foot.
+            if f.height > f.width, !b.isHidden {
+                var foot: CGFloat = 0
+                func walk(_ v: UIView, _ depth: Int) {
+                    guard depth < 6 else { return }
+                    for s in v.subviews where !s.isHidden && s.alpha > 0.01 {
+                        let r = s.convert(s.bounds, to: nil)
+                        if r.height < f.height * 0.6, r.width <= f.width + 1, r.height > 8 { foot = max(foot, r.maxY) }
+                        walk(s, depth + 1)
+                    }
+                }
+                walk(b, 0)
+                if foot > 40, foot < w.bounds.height * 0.6 { return foot + 8 }
+            }
+        }
+        #endif
+        return 232
+    }
+}
+// A row near a page's top that must stay out of the box: drawn short of the strip by its width plus 8 pt.
+struct ClearOfStrip: ViewModifier {
+    @Environment(\.stripInset) private var strip
+    func body(content: Content) -> some View { content.padding(.trailing, strip > 0 ? strip + 8 : 0) }
+}
+extension View {
+    func clearOfStrip() -> some View { modifier(ClearOfStrip()) }
+}
+// Scrolled content passes under the box hidden, never drawn over the strip's glyphs: the page less its top-right corner.
+struct StripMask: Shape {
+    let width: CGFloat
+    let height: CGFloat
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        guard width > 0, height > 0 else { p.addRect(r.insetBy(dx: 0, dy: -2000)); return p }
+        let x = r.maxX - width
+        p.addRect(CGRect(x: r.minX, y: r.minY - 2000, width: x - r.minX, height: r.height + 4000))
+        p.addRect(CGRect(x: x, y: r.minY + height, width: width, height: r.height + 2000 - height))
+        return p
+    }
 }

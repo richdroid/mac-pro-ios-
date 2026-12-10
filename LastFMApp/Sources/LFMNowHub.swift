@@ -87,7 +87,7 @@ import SwiftUI
 struct BigFigures: View {
     let items: [(String, String)]
     var body: some View {
-        if !items.isEmpty { FigureGrid(items: items, size: 40) }
+        if !items.isEmpty { FigureGrid(items: items, size: 40).clearOfStrip() }
     }
 }
 
@@ -148,8 +148,8 @@ struct NowPlayingHub: View {
     @ViewBuilder private func hero(_ layout: NowHero.Layout) -> some View {
         if store.trouble { TroubleNote().padding(.horizontal, S.margin) }
         if store.shown != nil {
-            NowHero(layout: layout, titled: false)
-            NowFigures().padding(.horizontal, S.margin)
+            NowHero(layout: layout, titled: false).clearOfStrip()
+            NowFigures().padding(.horizontal, S.margin).clearOfStrip()
             if let s = store.shown { Later { MixView(artist: s.artist, center: s.art).padding(.horizontal, S.margin) } }
         } else {
             Text("Nothing played yet").font(.zune(.title3, .light)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin)

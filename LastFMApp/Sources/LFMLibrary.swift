@@ -157,10 +157,10 @@ struct LibraryTab: View {
     private var head: some View {
         VStack(alignment: .leading, spacing: S.head) {
             VStack(alignment: .leading, spacing: 0) { AppTitle(text: "library"); HubTitle(text: m.shelf.name.lowercased(), size: 58) }
-            search(m.shelf).padding(.horizontal, S.margin)
+            search(m.shelf).padding(.horizontal, S.margin).clearOfStrip()
             if m.query.isEmpty {
                 Segments(items: LibShelf.allCases, selection: Binding(get: { m.shelf }, set: { m.shelf = $0 }), fill: true) { $0.name }
-                    .padding(.horizontal, S.margin)
+                    .padding(.horizontal, S.margin).clearOfStrip()
             }
         }
     }
@@ -234,7 +234,7 @@ struct LibraryTab: View {
                 }
             }
         }
-        .padding(.horizontal, S.margin).padding(.bottom, S.head)
+        .padding(.horizontal, S.margin).padding(.bottom, S.head).clearOfStrip()
         if isLoved {
             ForEach(m.loved) { l in lovedRow(l).padding(.horizontal, S.margin) }
             if m.loved.isEmpty { Text("Songs you love on Last.fm show here.").font(.zune(.body)).foregroundStyle(S.soft).padding(.horizontal, S.margin).padding(.top, S.head) }
