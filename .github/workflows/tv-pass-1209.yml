@@ -207,8 +207,8 @@ jobs:
               for l in lines:
                   if not started:
                       # From the first keyboard's arrival: a launch straight into typing (-pose type) settles first (open
-                  # upright the fold's place arrives late, open flat the panes), which is the launch's, not typing's.
-                  if re.search(r'keyboard \d+\+\d+', l): started = True
+                      # upright the fold's place arrives late, open flat the panes), which is the launch's, not typing's.
+                      if re.search(r'keyboard \d+\+\d+', l): started = True
                       else: continue
                   m = re.search(r'frame typing=(\w+) (\d+x\d+) kbTop=\S+ (pic=\S+ \S+ pad=\S+ key0=\S+)', l)
                   if m: seen[m.group(2)].add(m.group(3))
