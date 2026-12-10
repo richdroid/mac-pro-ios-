@@ -1228,6 +1228,9 @@ struct W8Hub: View {
                     }
                     .scrollIndicators(.hidden)
                     .onScrollPhaseChange { _, ph in Store.shared.scrolling = ph != .idle }
+                    // Nothing drawn under the strip's clock and Back (fable-audit-1209 fix 2's box, here too; run 133: "lately"
+                    // and the tide ran under Back open flat).
+                    .mask { StripMask(width: insets.trailing > 0 ? insets.trailing + 8 : 0, height: insets.trailing > 0 ? StripBox.bottom : 0) }
                     // The system's Back swipe starts at the left edge: a strip there the hub never takes.
                     Color.clear.contentShape(Rectangle())
                         .frame(width: insets.leading + 24).frame(maxHeight: .infinity)

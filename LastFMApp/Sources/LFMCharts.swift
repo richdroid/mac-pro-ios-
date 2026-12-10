@@ -260,7 +260,8 @@ struct ChartsTab: View {
                         }
                     },
                     Panel(1, "top \(m.kind.noun)") {
-                        VStack(alignment: .leading, spacing: S.section) { list(m.entries); BumpSection() }
+                        // The section's own header names it (run 133: "top albums" twice).
+                        VStack(alignment: .leading, spacing: S.section) { list(m.entries, titled: false); BumpSection() }
                     },
                     Panel(2, "world") { WorldChart(kind: m.kind) },
                 ], width: { $0 == 0 ? 440 : 520 })
@@ -477,12 +478,12 @@ struct ChartsTab: View {
     // "Show all" opens the stretch on show only, its rows made as they scroll in: `all` was one flag for every stretch's
     // page, so a tap built ~100 rows with covers on each built page at once, inside an animation (his phone, build 85:
     // a charts tap held the main thread 2.1 s).
-    @ViewBuilder private func list(_ entries: [Entry], current: Bool = true) -> some View {
+    @ViewBuilder private func list(_ entries: [Entry], current: Bool = true, titled: Bool = true) -> some View {
         if !entries.isEmpty {
             let open = all && current
             let shown = open ? entries : Array(entries.prefix(10))
             VStack(alignment: .leading, spacing: S.head) {
-                SectionHead(text: "top \(m.kind.noun)")
+                if titled { SectionHead(text: "top \(m.kind.noun)") }
                 LazyVStack(spacing: 0) {
                     ForEach(shown) { e in EntryRow(e: e, context: "chart", peak: entries.first?.plays) }
                 }
