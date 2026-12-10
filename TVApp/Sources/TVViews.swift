@@ -1481,8 +1481,7 @@ struct RemoteTab: View {
                 ZStack {
                     if musicShown, let m = model.nowMusic { Transport(size: grid.key, playSize: grid.play, playing: .some(model.songPlaying(m))) }
                     else {
-                        Transport(glow: session, size: grid.key, playSize: grid.play)
-                            .opacity(session ? 1 : 0.35).allowsHitTesting(session).accessibilityHidden(!session)
+                        Transport(glow: session, size: grid.key, playSize: grid.play, idle: !session)
                     }
                 }
                 .frame(height: grid.play)
@@ -1560,7 +1559,9 @@ struct RemoteTab: View {
             if !stackedUpright || !lay {
                 ZStack {
                     if !musicShown && session { progress }
-                    else { Capsule().fill(.white.opacity(0.1)).frame(height: RemoteGrid.barH).frame(maxHeight: .infinity, alignment: .top).padding(.top, 11) }
+                    // Nothing on: the place is kept and nothing is drawn in it. A bare grey track read as a dead bar (designer audit,
+                // 12-09; was tv-pass-1122's stand-in).
+                else { Color.clear }
                 }
                 .frame(height: Self.barSlot).columnRole(.under)
             } else if !musicShown { progress.columnRole(.under) }
@@ -1711,7 +1712,9 @@ struct RemoteTab: View {
                 if !musicShown && session { progress }
                 // Nothing on: the bar's bare track, so its place reads as the bar it is, never a hole (tv-pass-1122). At
                 // the live track's own height in its place.
-                else { Capsule().fill(.white.opacity(0.1)).frame(height: RemoteGrid.barH).frame(maxHeight: .infinity, alignment: .top).padding(.top, barTop) }
+                // Nothing on: the place is kept and nothing is drawn in it. A bare grey track read as a dead bar (designer audit,
+                // 12-09; was tv-pass-1122's stand-in).
+                else { Color.clear }
             }.frame(width: w, height: Self.barSlot)
             .padding(.bottom, max(0, g - barFoot))
             ZStack {
@@ -1719,8 +1722,7 @@ struct RemoteTab: View {
                 else {
                     // Idle: still there, dimmed and still, so no key ever moves when something starts (tv-pass-1122).
                     let idle = !session
-                    Transport(size: grid.key, playSize: grid.play).frame(width: grid.width + grid.gap)
-                        .opacity(idle ? 0.35 : 1).allowsHitTesting(!idle).accessibilityHidden(idle)
+                    Transport(size: grid.key, playSize: grid.play, idle: idle).frame(width: grid.width + grid.gap)
                 }
             }
             .frame(width: w, height: grid.play)
@@ -2423,6 +2425,9 @@ struct Transport: View {
     var playSize: CGFloat = 68
     // Said to be playing but already at the end: an old report, shown as stopped there.
     var ended = false
+    // Nothing on: the four outer keys dimmed and still in their places (11-22), ⏯ lit and live, since it resumes Mint's
+    // last song (Q-TV-18). A half-lit ⏯ that did nothing read as broken (designer audit, 12-09).
+    var idle = false
     // Whether what it plays is playing, when that's not the video session's to say (Mint's music).
     var playing: Bool?? = nil
     // A flicked start under way: ⏯ says pause (it's going), ⏭ is dimmed for a film. Failed: everything but holding ⏯ to
@@ -2442,10 +2447,10 @@ struct Transport: View {
             Group {
                 if stremio { GlassButton(icon: "backward.end.fill", label: nextUp.previous.map { "Start over, or \($0.subtitle)" } ?? "Start over", size: size) { StremioBack.press(model) } }
                 else { GlassKey(icon: "backward.end.fill", label: "Previous", key: "previous", size: size) }
-            }.frame(maxWidth: slot)
+            }.idleDim(idle).frame(maxWidth: slot)
             Group {
                 if stremio { SeekButton(icon: "gobackward.10", label: "Back 10 seconds", step: -1, size: size) } else { GlassKey(icon: "gobackward.10", label: "Rewind", key: "rewind", size: size) }
-            }.frame(maxWidth: slot)
+            }.idleDim(idle).frame(maxWidth: slot)
             // Says which it'll do, as on the Playing tab, once the TV's word is fresh.
             // Held, it stops: the flick's own control screen is gone, and Stop went with it to here.
             // A start shows pause from the throw on (r19: the key changed glyph mid-start for no reason). Failed, nothing is
@@ -2466,7 +2471,7 @@ struct Transport: View {
                 .frame(maxWidth: slot)
             Group {
                 if stremio { SeekButton(icon: "goforward.10", label: "Forward 10 seconds", step: 1, size: size) } else { GlassKey(icon: "goforward.10", label: "Fast forward", key: "forward", size: size) }
-            }.frame(maxWidth: slot)
+            }.idleDim(idle).frame(maxWidth: slot)
             // Nothing follows: ⏭ in its place, dimmed, as with nothing on, never a hole that reads as a missing key
             // (Richard, 11-05; gate on 5dea295).
             if four {
@@ -2484,7 +2489,7 @@ struct Transport: View {
                     // dims ⏭ for not knowing (r19), and the key shows it's working on it until it throws.
                     ResolvingNextKey(size: size)
                 }
-            }.frame(maxWidth: .infinity)
+            }.idleDim(idle).frame(maxWidth: .infinity)
             }
         }
         // Failed: nothing to control but stopping, which is the held ⏯.
@@ -3633,4 +3638,9 @@ struct TabBarFade: ViewModifier {
                 }
             }
     }
+}
+
+extension View {
+    // A transport key with nothing on to control: in its place, dimmed, not pressable, not read out.
+    func idleDim(_ idle: Bool) -> some View { opacity(idle ? 0.35 : 1).allowsHitTesting(!idle).accessibilityHidden(idle) }
 }

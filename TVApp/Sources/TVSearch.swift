@@ -795,10 +795,16 @@ private struct TopHit: View {
                     Text(hit.item.title).font(compact ? .headline : .title3.weight(.bold)).lineLimit(compact ? 1 : 2).multilineTextAlignment(.leading)
                     if !compact { Text(hit.line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
                     Spacer(minLength: compact ? 2 : 4)
-                    Label(hit.action, systemImage: hit.kind == .app ? "tv" : "play.fill")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(.black.opacity(0.85))
-                        .padding(.horizontal, 14).frame(height: compact ? 30 : 36)
-                        .background(TVLook.accent, in: Capsule())
+                    // A key only where one tap really plays (a song, a video, an app). A film or show opens its page like any
+                    // row, so its card says what it is, not a "Choose a stream" key that read as play (designer audit, 12-09).
+                    if [.music, .video, .app].contains(hit.kind) {
+                        Label(hit.action, systemImage: hit.kind == .app ? "tv" : "play.fill")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(.black.opacity(0.85))
+                            .padding(.horizontal, 14).frame(height: compact ? 30 : 36)
+                            .background(TVLook.accent, in: Capsule())
+                    } else if compact {
+                        Text(hit.line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -810,7 +816,7 @@ private struct TopHit: View {
         .buttonStyle(PressCard(onPress: hit.kind == .film ? { StreamCache.shared.prefetch(SearchStore.target(hit)); Prepare.arm() } : nil, lifts: true))
         .modifier(HitFlick(hit: hit, place: place, width: HitArt.width(hit, compact ? 76 : 118)))
         .padding(.horizontal, 12)
-        .accessibilityLabel("\(hit.item.title), \(hit.line). \(hit.action)")
+        .accessibilityLabel("\(hit.item.title), \(hit.line)" + ([.music, .video, .app].contains(hit.kind) ? ". \(hit.action)" : ""))
     }
 }
 
