@@ -58,7 +58,11 @@ struct HubPivot: View {
     @Environment(\.hubName) private var hubName
     @ScaledMetric(relativeTo: .largeTitle) private var k: CGFloat = 1
     var body: some View {
-        if pane, panels.count > 1, let first = panels.first {
+        if pane {
+            // Open flat, a Windows 8.1 hub: the hub's name as the page header, its pages as sections side by side
+            // (fable-audit-1209 fix 3).
+            W8Hub(title: title ?? hubName ?? Home.title, sections: panels)
+        } else if pane, panels.count > 1, let first = panels.first {
             FoldSplit {
                 Page {
                     VStack(alignment: .leading, spacing: 0) {

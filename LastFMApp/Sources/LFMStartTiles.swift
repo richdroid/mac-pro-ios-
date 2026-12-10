@@ -398,37 +398,76 @@ struct StartTileFace: View, Equatable {
 
 // MARK: - The edit bar (W8's app bar at the foot: sizes, unpin, done), shown as WinJS showEdgeUI
 
+// Windows 8.1's app bar for Start's customise (open flat and sideways; folded and upright the chosen tile carries WP8's
+// badges): an 88 px band in Start's own colour darkened along the foot; the selection's commands at the left (unpin from
+// Start, resize, which opens a flyout of the four sizes), the global ones at the right (colour, done); each a 40 px ring with
+// its name always under it, no ellipsis; in and out as WinJS showEdgeUI, 367 ms on cubic-bezier(0.1, 0.9, 0.2, 1)
+// (fable-audit-1209 fix 6; the WP7 application bar stood here).
 struct StartEditBar: View {
     private var layout: StartLayout { StartLayout.shared }
-    @State private var open = false
-    @State private var adding = false
+    @State private var sizes = false
+    @State private var colour = false
+    static var band: CGFloat { 88 }
     var body: some View {
         if layout.editing {
-            // Three buttons, so all fit the folded screen (six put "done" off its edge, run 98): resize steps through
-            // small, medium, wide, large as W8.1's resize did; unpin; done.
-            AppBar(open: $open) {
-                Button { layout.resize(next(layout.selectedSize)) } label: {
-                    // One glyph, WP8's resize arrow (Richard's edit shot, 12-04: the next size's shape, a filled square, read
-                    // as a stop button).
-                    AppBarIcon(icon: "arrow.up.left.and.arrow.down.right", label: "resize", dim: layout.selected == nil)
+            GeometryReader { g in
+                let none = layout.selected == nil
+                HStack(alignment: .top, spacing: 0) {
+                    command("pin.slash", "unpin from Start", dim: none) { layout.unpin() }
+                    command("arrow.up.left.and.arrow.down.right", "resize", dim: none) { withAnimation(W8.decelerate(0.367)) { sizes.toggle() } }
+                        .overlay(alignment: .bottom) { if sizes && !none { sizeFlyout.offset(y: -Self.band + 4).transition(.opacity) } }
+                    Spacer(minLength: 20)
+                    command("paintpalette", "colour") { colour = true }
+                    command("checkmark", "done") { sizes = false; layout.end() }
                 }
-                .buttonStyle(W8Press()).disabled(layout.selected == nil)
-                Button { layout.unpin() } label: { AppBarIcon(icon: "pin.slash", label: "unpin", dim: layout.selected == nil) }
-                    .buttonStyle(W8Press()).disabled(layout.selected == nil)
-                // No "add" here (12-08: tiles are pinned from their own menus); Windows 8.1's personalize for Start's colour.
-                Button { adding = true } label: { AppBarIcon(icon: "paintpalette", label: "colour") }
-                    .buttonStyle(W8Press())
-                Button { layout.end() } label: { AppBarIcon(icon: "checkmark", label: "done") }
-                    .buttonStyle(W8Press())
+                .padding(.horizontal, 24)
+                .padding(.top, 10)
+                .frame(width: g.size.width, height: Self.band + max(0, g.safeAreaInsets.bottom), alignment: .top)
+                .background(W8Theme.shared.pair.background.mix(with: .black, by: 0.35).ignoresSafeArea(edges: [.bottom, .horizontal]))
+                .frame(maxHeight: .infinity, alignment: .bottom)
             }
-            .cover(isPresented: $adding) { PaneReader { StartColourView { adding = false } } }
-            .transition(.offset(y: 70).combined(with: .opacity))
+            .frame(height: Self.band)
+            .cover(isPresented: $colour) { PaneReader { StartColourView { colour = false } } }
+            .transition(.offset(y: Self.band).animation(W8.decelerate(0.367)))
+            .onChange(of: layout.selected) { _, _ in sizes = false }
         }
     }
-    private func next(_ s: TileSize?) -> TileSize {
-        let all = TileSize.allCases
-        guard let s, let i = all.firstIndex(of: s) else { return .medium }
-        return all[(i + 1) % all.count]
+    private func command(_ icon: String, _ name: String, dim: Bool = false, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            VStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 15, weight: .regular))
+                    .frame(width: 40, height: 40).overlay { Circle().strokeBorder(.white, lineWidth: 2) }
+                Text(name).font(.w8UI(12)).lineLimit(1).fixedSize()
+            }
+            .foregroundStyle(.white.opacity(dim ? 0.4 : 1))
+            .frame(minWidth: 72)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(W8Press())
+        .disabled(dim)
+        .accessibilityLabel(name)
+    }
+    // The four sizes, as W8.1's resize menu listed them; the current one checked.
+    private var sizeFlyout: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(TileSize.allCases, id: \.self) { z in
+                Button { layout.resize(z); withAnimation(W8.decelerate(0.367)) { sizes = false } } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).opacity(layout.selectedSize == z ? 1 : 0)
+                        Text(z.rawValue).font(.w8UI(15))
+                    }
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 14)
+                    .frame(width: 150, height: 40, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, 6)
+        .background(Color.white)
+        .overlay(Rectangle().strokeBorder(Color(white: 0.55), lineWidth: 2))
+        .fixedSize()
     }
 }
 

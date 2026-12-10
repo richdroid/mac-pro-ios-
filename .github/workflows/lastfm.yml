@@ -367,7 +367,11 @@ jobs:
           # Open flat, Windows 8.1's flyout: the menu group's first word held, "Unpin from Start" under it.
           Y=0.55 STEPS="shot:3 side:2 shot:1 hold=0.35,0.40:1 shot:2 tap=0.5,0.95:1 shot:2" film pin-open 3 18 -hub home
           # Start's edit state open flat: the now-playing tile held, W8.1's check corner on it and its bar at the foot.
-          STEPS="shot:4 hold=0.8,0.35:1 shot:3 shot:2" film start-edit-open 3 14 -hub home
+          # 12-09: W8.1's own customise bar (commands named, colour and done at the right), resize's flyout of the four sizes.
+          STEPS="shot:4 hold=0.8,0.35:1 shot:3 tap=0.14,0.92:2 shot:2 tap=0.16,0.62:2 shot:3" film start-edit-open 3 20 -hub home
+          # 12-09 (fable-audit fix 3): pages open flat are Windows 8.1 hubs: Charts panned through its sections and back.
+          Y=0.6 STEPS="shot:4 side:2 shot:2 sideback:2 shot:2" film hub-charts-open 3 18 -hub charts
+          Y=0.6 STEPS="shot:4 side:2 shot:2 sideback:2 shot:2" film hub-profile-open 3 18 -hub profile
           # The same pans with the background's pattern off (-w8BgOff): what the pattern costs a pan, against home-open-pan.
           Y=0.55 STEPS="shot:3 side:2 side:2 shot:1 sideback:2 sideback:2 shot:2" film home-open-pan-nobg 3 26 -hub home -w8BgOff YES
           # Now playing open flat, held: the artist's picture drifting, slow.

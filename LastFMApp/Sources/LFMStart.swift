@@ -19,6 +19,9 @@ struct ProfileHub: View {
         GeometryReader { g in
             let sideways = g.size.width > g.size.height * 1.15
             if pane {
+                // Open flat, a Windows 8.1 hub under his name (fable-audit-1209 fix 3).
+                W8Hub(title: ProfileHead.name, sections: [Panel(0, "profile") { stats(wide: false) }, lately, story], width: { $0 == 0 ? 440 : 520 })
+            } else if pane {
                 FoldSplit {
                     Page {
                         VStack(alignment: .leading, spacing: S.head) {

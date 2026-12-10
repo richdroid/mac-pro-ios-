@@ -246,6 +246,24 @@ struct ChartsTab: View {
     var body: some View {
         Group {
             if pane {
+                // Open flat, a Windows 8.1 hub (fable-audit-1209 fix 3): the stretch from Windows 8's drop-down, not a row of
+                // words; its figures and collage, then the list, as sections side by side.
+                W8Hub(title: "charts", sections: [
+                    Panel(0, m.period.name.lowercased()) {
+                        VStack(alignment: .leading, spacing: S.section) {
+                            VStack(alignment: .leading, spacing: S.head) {
+                                W8DropDown(header: "stretch", items: pages, selection: Binding(get: { m.period }, set: { m.period = $0 }), label: { $0.name })
+                                kindRow
+                            }
+                            .padding(.horizontal, S.margin)
+                            content(m.period, onlyLeft: true)
+                        }
+                    },
+                    Panel(1, "top \(m.kind.noun)") {
+                        VStack(alignment: .leading, spacing: S.section) { list(m.entries); BumpSection() }
+                    },
+                ], width: { $0 == 0 ? 440 : 520 })
+            } else if pane {
                 FoldSplit {
                     Page(top: top) {
                         VStack(alignment: .leading, spacing: S.section) {

@@ -119,7 +119,7 @@ private struct MetroHub: View {
                 let contentTop = 140 * u
                 // In the edit state the bar's height more at the foot, so the last row clears it (W8.1's customise made room
                 // too, for its group names; run 124: the bar hid the last tile's name).
-                let foot = max(50 * u, insets.bottom + 24) + (StartLayout.shared.editing ? AppBar<EmptyView>.band : 0)
+                let foot = max(50 * u, insets.bottom + 24) + (StartLayout.shared.editing ? StartEditBar.band : 0)
                 let sub = 44 * u
                 let rows = H - contentTop - foot - sub
                 // Windows 8.1's grid (MSDN hh781198): 150 px medium tiles, 70 px small, 310 wide, so the gutter is 10 px, a
@@ -129,14 +129,16 @@ private struct MetroHub: View {
                 let gap = max(6, (t / 15).rounded())
                 // The 8.1 hub's hero: the first section, the screen's full height from its very left edge, no header (study
                 // §3); the song on now or last played, his cover.
-                let heroW = min(780 * u, g.size.width * 0.62)
+                // At most 0.42 of the width, and narrow enough that two whole wide columns of Start show beside it at rest
+                // (fable-audit-1209 fix 5: the hero took 63 % and Start began at 84 % of the width).
+                let heroW = max(200, min(g.size.width * 0.42, g.size.width - 80 * u - (2 * (2 * t + gap) + gap) - 40 * u))
                 ZStack(alignment: .topLeading) {
                     ScrollView(.horizontal) {
                         HStack(alignment: .top, spacing: 80 * u) {
                             // In the edit state the hero's words rise clear of the bar (run 125: the bar sliced "Echo Park").
                             tile("now", .nowPlaying, nil, w: heroW, h: H) {
                                 MetroHero(top: contentTop, u: u, left: left)
-                                    .padding(.bottom, StartLayout.shared.editing ? AppBar<EmptyView>.band : 0)
+                                    .padding(.bottom, StartLayout.shared.editing ? StartEditBar.band : 0)
                             }
                                 .modifier(EnterPage(index: 0, u: u))
                             VStack(alignment: .leading, spacing: 0) {
@@ -1130,5 +1132,79 @@ private struct HomeMiniBar: View {
             .buttonStyle(Tilt())
         }
         .transition(.offset(y: 40).combined(with: .opacity))
+    }
+}
+
+// MARK: - Windows 8.1's hub page, for every page open flat (fable-audit-1209 fix 3)
+
+// Open flat (and folded sideways) a page is a Windows 8.1 hub, as home is, never a Windows Phone pivot laid in two panes
+// (Richard, 12-09: "isn't properly adhering to the Windows 8 aesthetic"). "Laying out an app page" (MSDN hh872191) and
+// the 8.1 hub control: the page's name Light 42 pt (56 u) with its baseline 100 u down and 120 u in, no small capitals
+// over it; the sections side by side from 140 u down, 80 u apart, each under its own Light 20 pt header; the whole page
+// pans sideways as one surface; the foot 50 u. u = height / 768, as MetroHub. Each section scrolls on its own inside its
+// column. A strip 24 pt wide at the left edge is left to the system's Back swipe.
+struct W8Hub: View {
+    let title: String
+    let sections: [Panel]
+    // Each section's width in u (a list wants more than a column of figures).
+    var width: (Int) -> CGFloat = { _ in 480 }
+    @Environment(\.restSide) private var restSide
+    @State private var rest = RestInsets()
+    var body: some View {
+        GeometryReader { out in
+            let insets = rest.read(out.safeAreaInsets, held: restSide)
+            GeometryReader { g in
+                let H = max(g.size.height, 1)
+                let u = min(1.15, max(0.8, H / 768))
+                let left = insets.leading + 120 * u
+                let headSize = 56 * u
+                let m = HomePanorama.metrics(headSize)
+                let headTop = 100 * u - m.ascender
+                let top = 140 * u
+                let foot = max(50 * u, insets.bottom + 24)
+                let sub = 44 * u
+                ZStack(alignment: .topLeading) {
+                    ScrollView(.horizontal) {
+                        HStack(alignment: .top, spacing: 80 * u) {
+                            ForEach(sections) { p in
+                                let w = min(width(p.id) * u, g.size.width - left - 40 * u)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(p.header).font(.zuneLower(size: 27 * u)).foregroundStyle(.white).lineLimit(1).fixedSize()
+                                        .frame(height: sub, alignment: .topLeading)
+                                        .accessibilityAddTraits(.isHeader)
+                                    ScrollView(.vertical) {
+                                        // The pages were written with a 24 pt margin of their own: the section's edge is its column's.
+                                        p.content.padding(.horizontal, -S.margin).padding(.bottom, foot)
+                                            .frame(width: w, alignment: .topLeading)
+                                    }
+                                    .scrollIndicators(.hidden)
+                                    .onScrollPhaseChange { _, ph in Store.shared.scrolling = ph != .idle }
+                                    .frame(width: w, height: max(1, H - top - sub))
+                                    .environment(\.pageWidth, w + S.margin * 2)
+                                }
+                                .frame(width: w, alignment: .topLeading)
+                            }
+                        }
+                        .padding(.leading, left)
+                        .padding(.trailing, 120 * u + insets.trailing)
+                        .padding(.top, top)
+                        .frame(height: H, alignment: .topLeading)
+                    }
+                    .scrollIndicators(.hidden)
+                    .onScrollPhaseChange { _, ph in Store.shared.scrolling = ph != .idle }
+                    // The system's Back swipe starts at the left edge: a strip there the hub never takes.
+                    Color.clear.contentShape(Rectangle())
+                        .frame(width: insets.leading + 24).frame(maxHeight: .infinity)
+                        .accessibilityHidden(true)
+                    Text(title.lowercased()).font(.zuneLower(size: headSize)).tracking(-0.5)
+                        .foregroundStyle(.white).lineLimit(1).fixedSize()
+                        .padding(.leading, left - 2).offset(y: headTop)
+                        .allowsHitTesting(false)
+                        .accessibilityAddTraits(.isHeader)
+                }
+            }
+            .ignoresSafeArea()
+        }
+        .environment(\.paneLayout, false)
     }
 }

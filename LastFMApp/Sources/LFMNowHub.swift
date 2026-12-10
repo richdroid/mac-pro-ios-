@@ -114,6 +114,9 @@ struct NowPlayingHub: View {
             let sideways = g.size.width > g.size.height * 1.15
             Group {
                 if pane {
+                    // Open flat, a Windows 8.1 hub: the song and its pages as sections (fable-audit-1209 fix 3).
+                    W8Hub(title: playing ? "now playing" : "last played", sections: panels(.column, playing: playing), width: { $0 == 0 ? 420 : 480 })
+                } else if pane {
                     FoldSplit {
                         Page {
                             VStack(alignment: .leading, spacing: S.section) {

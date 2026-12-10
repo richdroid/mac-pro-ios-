@@ -123,6 +123,25 @@ struct LibraryTab: View {
     var body: some View {
         Group {
             if pane {
+                // Open flat, a Windows 8.1 hub (fable-audit-1209 fix 3): the search, shelves and overview, then the shelf.
+                W8Hub(title: "library", sections: [
+                    Panel(0, "your library") {
+                        VStack(alignment: .leading, spacing: S.section) {
+                            VStack(alignment: .leading, spacing: S.head) {
+                                search(m.shelf)
+                                if m.query.isEmpty {
+                                    Segments(items: LibShelf.allCases, selection: Binding(get: { m.shelf }, set: { m.shelf = $0 }), fill: true) { $0.name }
+                                }
+                            }
+                            .padding(.horizontal, S.margin)
+                            overview
+                        }
+                    },
+                    Panel(1, m.query.isEmpty ? m.shelf.name.lowercased() : "results") {
+                        LazyVStack(alignment: .leading, spacing: 0) { if m.query.isEmpty { shelf(m.shelf) } else { results } }
+                    },
+                ], width: { $0 == 0 ? 440 : 520 })
+            } else if pane {
                 // Open flat: the search and the shelves on the left, the list on the right; nothing crosses the fold.
                 FoldSplit {
                     Page(top: top) { VStack(alignment: .leading, spacing: S.section) { head; overview }.padding(.top, S.head) }
