@@ -375,6 +375,10 @@ extension EnvironmentValues {
 }
 private struct PageBleedKey: EnvironmentKey { static let defaultValue = EdgeInsets() }
 private struct StripInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+private struct InW8HubKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var inW8Hub: Bool { get { self[InW8HubKey.self] } set { self[InW8HubKey.self] = newValue } }
+}
 extension EnvironmentValues {
     // The Duo's side strip's width at the page's far edge (folded and open flat; 0 upright). Pages run under it; only type
     // at the top, beside its clock and Back, stops short of it.

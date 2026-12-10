@@ -34,6 +34,8 @@ struct ZoomIf: ViewModifier {
 // How a page lays out: open flat two panes; else one column, with the cover beside the figures where there's width.
 struct PageLayout<Head: View, Rest: View>: View {
     let ref: ArtRef?
+    // The page's name, for its W8.1 hub header open flat.
+    var title: String = ""
     // The artist whose photo is the ground (fetched once, paced, off the main thread; drawn when ready).
     var photoOf: String? = nil
     @ViewBuilder let head: (_ wide: Bool) -> Head
@@ -48,7 +50,15 @@ struct PageLayout<Head: View, Rest: View>: View {
         // of a turn) was the narrow layout (run 39 review, fault 1).
         GeometryReader { g in
             let wide = g.size.width > 640
-            if pane {
+            if pane && !title.isEmpty {
+                // Open flat, a Windows 8.1 hub like every other page (fable-audit-1209 fix 3): the name as the header, the
+                // head and the rest as sections side by side.
+                W8Hub(title: title, sections: [
+                    Panel(0, "overview") { head(false) },
+                    Panel(1, "more") { VStack(alignment: .leading, spacing: S.section) { rest() } },
+                ], width: { $0 == 0 ? 440 : 520 })
+                .environment(\.inW8Hub, true)
+            } else if pane {
                 FoldSplit {
                     Page(scrolled: $scrolled) { head(false).padding(.top, S.head - 8) }
                 } right: {
@@ -151,9 +161,12 @@ struct PageHead<Byline: View>: View {
     @ViewBuilder let byline: () -> Byline
     @Environment(\.paneLayout) private var pane
     @Environment(\.pageWidth) private var width
+    // Inside a W8.1 hub, whose header already names the page.
+    @Environment(\.inW8Hub) private var inHub
     var body: some View {
         VStack(alignment: .leading, spacing: S.head) {
             // WP7's application title over the page's name: what kind of page it is.
+            if !inHub {
             VStack(alignment: .leading, spacing: 0) {
                 // Open upright on Back's row, beside it (the hubs' place); else at the top margin.
                 let across = !pane && TopBar.across() != nil
@@ -161,6 +174,7 @@ struct PageHead<Byline: View>: View {
                     .frame(height: across ? PageCaps.height : nil, alignment: .center)
                     .padding(.leading, across ? 64 : 0)
                 HubTitle(text: title, size: 72)
+            }
             }
             Group {
                 if !cover {
@@ -390,7 +404,7 @@ struct ArtistPage: View {
         // (audit item 16; the artist page has no cover in front, so the cover is never behind itself).
         // ...and until the cover is known, the visit's ground: upright it went grey wash → black → purple as they landed
         // (run 107 gate, tap-artist-portrait 23.75-24.00 s).
-        PageLayout(ref: ArtistPhotos.shared.photo(name) ?? cover ?? Ground.hubs.pick?.ref) { wide in
+        PageLayout(ref: ArtistPhotos.shared.photo(name) ?? cover ?? Ground.hubs.pick?.ref, title: name) { wide in
             // Richard, 11-27: "the artist page looks off". WP7/Zune's artist page: the name as the title (cut at the strip),
             // the photo as the ground, his own figures first (his plays, rank, first and last listened, time), then his
             // history with them, the songs, the albums, about, and who's related, as plain lists on the 12/24 grid.
@@ -517,7 +531,7 @@ struct AlbumPage: View {
         let ref = ArtRef(artist: artist, album: album, url: image)
         // No artist photo: the visit's ground (Ground.hubs, one per visit), never the page's own cover behind its cover and
         // never pitch black (audit item 16).
-        PageLayout(ref: ArtistPhotos.shared.photo(artist) ?? Ground.hubs.pick?.ref, photoOf: artist) { wide in
+        PageLayout(ref: ArtistPhotos.shared.photo(artist) ?? Ground.hubs.pick?.ref, title: album, photoOf: artist) { wide in
             PageHead(title: album, ref: ref, wide: wide, story: story, noun: "albums", extra: [
                 // Their places held from the first frame ("–" until Last.fm answers), so the grid never grows under him
                 // (audit item 10: the page assembled in four steps).
@@ -630,7 +644,7 @@ struct TrackPage: View {
     @State private var apple: URL?
     var body: some View {
         // As the album page: the artist's photo, else the visit's ground (audit item 16).
-        PageLayout(ref: ArtistPhotos.shared.photo(s.artist) ?? Ground.hubs.pick?.ref, photoOf: s.artist) { wide in
+        PageLayout(ref: ArtistPhotos.shared.photo(s.artist) ?? Ground.hubs.pick?.ref, title: s.title, photoOf: s.artist) { wide in
             PageHead(title: s.title, ref: s.art, wide: wide, story: story, noun: "tracks", extra: [
                 (info?.listeners.map(compact) ?? "–", "listeners"),
                 (info?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) } ?? "–", "length"),
