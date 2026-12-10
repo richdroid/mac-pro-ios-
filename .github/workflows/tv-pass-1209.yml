@@ -78,7 +78,7 @@ jobs:
             xcrun simctl io "$DEVICE" screenshot --display=$display dist/ref-$name.png > /dev/null 2>&1
             kill -INT $REC; wait $REC
             echo "dist/tv-$name.mp4 dist/ref-$name.png -1" >> dist/orient.txt
-            xcrun simctl spawn "$DEVICE" log show --last 34s --style compact --predicate 'category == "typing"' 2>/dev/null | grep -E 'typing|keyboard|wants text|remote at|page at|frame typing|warmed|tick |letter|pose:' > dist/log-typing-$name.txt
+            xcrun simctl spawn "$DEVICE" log show --last 34s --style compact --predicate 'category == "typing"' 2>/dev/null | grep -E 'typing|keyboard|wants text|asks for text|remote at|page at|frame typing|warmed|tick |letter|pose:|field:|layers ' > dist/log-typing-$name.txt
             grep -q 'typing on' dist/log-typing-$name.txt && ! grep -q 'keyboard [0-9]' dist/log-typing-$name.txt && echo "typing-$name" >> dist/NOKB.txt
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
           }
@@ -100,8 +100,27 @@ jobs:
             ensure_turn "$@"
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
           }
+          # The TV asking for text 8 s after launch, filmed (the keyboard opens by itself; Richard, 12-02): the ask, the
+          # keyboard, the TV letting go at 16 s and the keyboard going, with a shot at 12 s.
+          tvfieldfilm() {
+            local d=$1 p=$2
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/tv-tvfield-$p.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 -tvWantsText YES -tvWantsAt 8 -typeLog YES
+            sleep 12
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/tv-tvfield-$p.png > /dev/null 2>&1
+            sleep 8
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/ref-tvfield-$p.png > /dev/null 2>&1
+            kill -INT $REC; wait $REC
+            echo "dist/tv-tvfield-$p.mp4 dist/ref-tvfield-$p.png -1" >> dist/orient.txt
+            xcrun simctl spawn "$DEVICE" log show --last 26s --style compact --predicate 'category == "typing"' 2>/dev/null | grep -vE 'tick [0-9]+ laid=[0-9-]+ drawn=[0-9-]+ *$' > dist/log-tvfield-$p.txt
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+          }
           posture() {
             local d=$1 p=$2
+            # The films first, so a slow runner still has them (open upright's job stalled after three shots on a3b1645).
+            typefilm typing-$p $d
+            tvfieldfilm $d $p
             # The first keyboard of a posture can be slow to come up: thrown away and taken again.
             shot type-warm-$p $d 10 $M/repisode -tab 0 -pose type
             shot type-$p $d 10 $M/repisode -tab 0 -pose type
@@ -109,14 +128,11 @@ jobs:
             shot type-idle-$p $d 10 $M/ridle -tab 0 -pose type
             for S in repisode ridle rmint roffline rfilm; do shot $S-$p $d 9 $M/$S -tab 0; done
             shot episodes-$p $d 12 $M/repisode -tab 0 -pose episodes
-            # The TV's own field takes focus 4 s in: the phone's keyboard opens by itself (Richard, 12-02).
-            shot tvfield-$p $d 11 $M/repisode -tab 0 -tvWantsText YES
             # Typing over a film playing; typing then leaving the tab (the keyboard must go); a word a letter at a time,
             # each letter's send timed ("letter sent N ms after it was typed").
             shot type-film-$p $d 10 $M/rfilm -tab 0 -pose type
             shot typeleave-$p $d 9 $M/repisode -tab 0 -pose typeleave
             shot typeletters-$p $d 9 $M/repisode -tab 0 -pose typeletters
-            typefilm typing-$p $d
             # Search with the keyboard up (gate on 56b9d60: sideways it showed no field and no results).
             shot search-warm-$p $d 12 $M -tab 1 -pose search
             shot search-$p $d 12 $M -tab 1 -pose search
@@ -127,6 +143,10 @@ jobs:
             posture 1 folded
             # Folded rest at the pad's size, for the ruling check: the board's own line (rest … pad=…).
             shot rest-measure-folded 1 9 $M/repisode -tab 0
+            # Before and after, side by side: the same typing film with the Remote's hosts still making room for the
+            # keyboard (round 3's fix off), with the layer watch naming whatever is drawn off its place.
+            typefilm typing-roomoff-folded 1 -keyboardRoom NO -layerWatch YES
+            typefilm typing-watch-folded 1 -layerWatch YES
             $D "$DEVICE" rotate 3 || true; sleep 4
             turn_to 1 landscape
             posture 1 sideways
@@ -269,6 +289,118 @@ jobs:
             perl -e 'alarm 150; exec @ARGV' xcrun swift /tmp/orient.swift "$F" "$R" "$T" "${F%.mp4}-o.mp4" 2>/dev/null | grep orient >> dist/orient.log
             [ -s "${F%.mp4}-o.mp4" ] && mv "${F%.mp4}-o.mp4" "$F"
           done < dist/orient.txt
+          # The films' own check (round 3: the frame log said PASS while the films showed the Remote drawn 40-80 pt off its
+          # place for a frame or two). Every recorded frame against the one before, over the screen above the keyboard:
+          # a frame matching its neighbour only when shifted 8 pt or more, or a frame unlike both neighbours that are like
+          # each other, fails. Judged from 10 s in (the app's launch is not typing's).
+          cat > /tmp/film-motion.swift <<'SW'
+          // The films' own motion check (round 3 of tv-pass-1209): every recorded frame of a typing film is compared with the one
+          // before it over the part of the screen above the keyboard, where nothing may move (rework spec 1202, 5.4). A frame whose
+          // best match is the previous frame shifted by 8 pt or more (and much better than unshifted) is a frame drawn off its place.
+          // Usage: film-motion film.mp4 [from-seconds] [band-top band-bottom as fractions of the height]
+          import AVFoundation
+          import CoreImage
+          import Foundation
+          let a = CommandLine.arguments
+          let from = a.count > 2 ? Double(a[2]) ?? 0 : 0
+          let bandTop = a.count > 3 ? Double(a[3]) ?? 0.05 : 0.05
+          let bandBottom = a.count > 4 ? Double(a[4]) ?? 0.38 : 0.38
+          let asset = AVURLAsset(url: URL(fileURLWithPath: a[1]))
+          let ctx = CIContext(options: [.useSoftwareRenderer: false])
+          struct Gray { var w: Int; var h: Int; var px: [Float]; var ptPerPx: Double }
+          func gray(_ img: CIImage, pointsWide: Double) -> Gray {
+              // About 4 pt to a pixel: the shift found is good to 4 pt, plenty for 8 pt moves.
+              let e = img.extent
+              let w = max(8, Int(pointsWide / 4)), h = max(8, Int(Double(w) * e.height / e.width))
+              let s = img.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)).transformed(by: CGAffineTransform(scaleX: CGFloat(w) / e.width, y: CGFloat(h) / e.height))
+              var buf = [UInt8](repeating: 0, count: w * h * 4)
+              ctx.render(s, toBitmap: &buf, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+              var px = [Float](repeating: 0, count: w * h)
+              for i in 0..<(w * h) { px[i] = (Float(buf[i * 4]) * 0.3 + Float(buf[i * 4 + 1]) * 0.59 + Float(buf[i * 4 + 2]) * 0.11) }
+              return Gray(w: w, h: h, px: px, ptPerPx: pointsWide / Double(w))
+          }
+          // Mean absolute difference of cur against prev moved by (dx, dy), over the band (rows as drawn top-down).
+          func err(_ p: Gray, _ c: Gray, _ dx: Int, _ dy: Int, _ y0: Int, _ y1: Int) -> Float {
+              var sum: Float = 0; var n = 0
+              let m = 30
+              for y in y0..<y1 {
+                  let py = y - dy
+                  if py < 0 || py >= p.h { continue }
+                  let rc = y * c.w, rp = py * p.w
+                  for x in m..<(c.w - m) {
+                      let px = x - dx
+                      if px < 0 || px >= p.w { continue }
+                      sum += abs(c.px[rc + x] - p.px[rp + px]); n += 1
+                  }
+              }
+              return n > 0 ? sum / Float(n) : .infinity
+          }
+          let sem = DispatchSemaphore(value: 0)
+          var flagged = 0, judged = 0
+          Task {
+              defer { sem.signal() }
+              do {
+                  let track = try await asset.loadTracks(withMediaType: .video)[0]
+                  let tf = try await track.load(.preferredTransform)
+                  let r = try AVAssetReader(asset: asset)
+                  let o = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+                  r.add(o); r.startReading()
+                  var prev: Gray?
+                  var prevT = 0.0
+                  // The two frames before this one, for the blip check: a frame unlike both its neighbours while they are like each
+                  // other is something drawn for a frame or two and gone (open flat's apps over the picture, gate on a3b1645).
+                  var back: (Gray, Double)?
+                  while let s = o.copyNextSampleBuffer() {
+                      let t = CMSampleBufferGetPresentationTimeStamp(s).seconds
+                      guard t >= from, let pb = CMSampleBufferGetImageBuffer(s) else { continue }
+                      let img = CIImage(cvPixelBuffer: pb).transformed(by: tf)
+                      // Points: the films are 3 px to a point.
+                      let g = gray(img, pointsWide: Double(img.extent.width) / 3)
+                      defer { if let p = prev { back = (p, prevT) }; prev = g; prevT = t }
+                      guard let p = prev, p.w == g.w, p.h == g.h else { continue }
+                      judged += 1
+                      let y0 = Int(Double(g.h) * bandTop), y1 = Int(Double(g.h) * bandBottom)
+                      let e0 = err(p, g, 0, 0, y0, y1)
+                      if let (b, bt) = back, b.w == g.w, b.h == g.h {
+                          let eb = err(b, p, 0, 0, y0, y1), ebg = err(b, g, 0, 0, y0, y1)
+                          if eb > 4, e0 > 4, ebg < 0.45 * min(eb, e0), t - bt < 0.7 {
+                              flagged += 1
+                              print(String(format: "BLIP t=%.3f (between %.3f and %.3f) err %.1f / %.1f, neighbours %.1f", prevT, bt, t, eb, e0, ebg))
+                          }
+                      }
+                      if e0 < 1.0 { continue }
+                      var best = (e0, 0, 0)
+                      let ry = Int(120 / g.ptPerPx), rx = Int(100 / g.ptPerPx)
+                      for dy in stride(from: -ry, through: ry, by: 1) {
+                          for dx in stride(from: -rx, through: rx, by: 1) where dx != 0 || dy != 0 {
+                              let e = err(p, g, dx, dy, y0, y1)
+                              if e < best.0 { best = (e, dx, dy) }
+                          }
+                      }
+                      let moved = Double(max(abs(best.1), abs(best.2))) * g.ptPerPx
+                      if moved >= 8 && best.0 < e0 * 0.6 {
+                          flagged += 1
+                          print(String(format: "OFF t=%.3f (after %.3f) dx=%+.0f dy=%+.0f pt  err %.1f→%.1f", t, prevT, Double(best.1) * g.ptPerPx, Double(best.2) * g.ptPerPx, e0, best.0))
+                      }
+                  }
+              } catch { print("film-motion failed", error) }
+          }
+          sem.wait()
+          print("FILM \(a[1]) frames judged \(judged), off-place \(flagged): \(flagged == 0 ? "STILL" : "MOVED")")
+          SW
+          xcrun swiftc -O /tmp/film-motion.swift -o /tmp/film-motion 2>&1 | grep -v warning | tail -3
+          for F in dist/tv-typing-*.mp4 dist/tv-tvfield-*.mp4; do
+            case "$F" in *typing-fold-*) continue ;; esac
+            [ -s "$F" ] && perl -e 'alarm 300; exec @ARGV' /tmp/film-motion "$F" 10 >> dist/FILMS.txt 2>&1
+          done
+          # The fold films: reported, not judged (the display itself changes there).
+          for F in dist/tv-typing-fold-*.mp4; do
+            [ -s "$F" ] && perl -e 'alarm 300; exec @ARGV' /tmp/film-motion "$F" 0 | tail -1 | sed 's/^FILM/FOLD (not judged)/' >> dist/FILMS.txt 2>&1
+          done
+          cat dist/FILMS.txt
+          # Before-and-after films are evidence, not part of the verdict.
+          if grep '^FILM' dist/FILMS.txt | grep -v roomoff | grep -q MOVED; then echo "FILMS FAIL" >> dist/MOTION.txt; else echo "FILMS PASS" >> dist/MOTION.txt; fi
+          grep '^FILM\|^FOLD' dist/FILMS.txt >> dist/MOTION.txt
           date
           ls dist
       - name: Publish

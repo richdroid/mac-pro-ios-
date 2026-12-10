@@ -489,7 +489,12 @@ struct Page<C: View>: View {
                     // showed under "Search" and the field: the 2026-11-29 audit of TV 328). It comes back with the keyboard.
                     // Not the Remote's: its name stays put while typing, so nothing above the picture moves (gate on 772bdd7:
                     // the name coming back drew over the picture as a ghost, a cut rather than a move).
-                    if !alwaysInline && !(tab == 6 && hSize == .compact && model.typingIn != nil) {
+                    // The Remote's name is small (one big picture and a big pad, Richard 2026-11-29; its 66 pt heading cost
+                    // the pad, gate on a3b1645): a line with its keys in the side-strip postures, and open upright nothing in
+                    // the page at all, the keys sitting in the system's top bar beside the gear.
+                    if tab == 0 {
+                        if stripSide { CompactHeading(title: title, accessory: accessory) }
+                    } else if !alwaysInline && !(tab == 6 && hSize == .compact && model.typingIn != nil) {
                         MovingTitle(title: title, scrolled: scrolled, accessory: accessory)
                             .transition(.opacity)
                     }
@@ -503,6 +508,12 @@ struct Page<C: View>: View {
                 .offset(y: -barRoom)
                 .toolbar(barShown ? .automatic : .hidden, for: .navigationBar)
                 .toolbar {
+                    if tab == 0 && !stripSide, let accessory {
+                        // Open upright the Remote's keys (episodes, speaker, apps, power) ride in the top bar, as drawn,
+                        // without the bar's own glass behind them.
+                        ToolbarItem(placement: .topBarTrailing) { accessory }
+                            .sharedBackgroundVisibility(.hidden)
+                    }
                     if gearInBar {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button { model.tick(); push(SettingsRoute.root) } label: { Label("Settings", systemImage: "gearshape") }
@@ -609,6 +620,21 @@ private struct PageScrollKey: EnvironmentKey { static let defaultValue: PageScro
 extension EnvironmentValues { var pageScroll: PageScrollY? { get { self[PageScrollKey.self] } set { self[PageScrollKey.self] = newValue } } }
 // A tab's large title, moving up exactly as far as the page under it has scrolled and fading as it goes, as if it were
 // the page's first line. Only this redraws as the page scrolls.
+// The Remote's name in the side-strip postures: a line, its keys at the end, 50 pt in all (the large name took 66).
+private struct CompactHeading: View {
+    let title: String
+    var accessory: AnyView? = nil
+    @Environment(\.paneLayout) private var panes
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(title).font(.system(size: 22, weight: .bold)).lineLimit(1).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if let accessory { accessory }
+        }
+        .frame(minHeight: 44)
+        .padding(.leading, panes ? 34 : 20).padding(.trailing, 20).padding(.top, 4).padding(.bottom, 2)
+    }
+}
 private struct MovingTitle: View {
     let title: String
     let scrolled: PageScrollY
@@ -1521,16 +1547,6 @@ struct RemoteTab: View {
         // or ended on the TV. It fades, like the lines under the picture (the 2026-11-10 motion pass).
         .settledAnimation(.easeOut(duration: 0.25), value: session)
     }
-    func keysBlock(_ grid: RemoteGrid, transport: Bool = true) -> some View {
-        VStack(spacing: 12) {
-            // Above the keys, and up for as long as it's wanted, so typing and moving between boxes go together.
-            if typing { TypeBar(open: $typing).frame(width: grid.width).transition(.move(edge: .bottom).combined(with: .opacity)) }
-            keys(grid, transport: transport)
-        }
-        .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
-        // Whether something was on when the TV was last heard: kept through a drop, so its keys stay (dimmed).
-        .onChange(of: model.status?.session != nil, initial: true) { _, has in if !unreachable { hadSession = has } }
-    }
     // The pad with volume, across the column's whole width: − and + at the column's two edges (over the first and last
     // keys of the row below) with the pad between them and a slim level bar under it; or, where the column is tall, the
     // pad as wide as the column with − bar + on a row under it. The pad is the ring that fits the height it's given.
@@ -1596,8 +1612,9 @@ struct RemoteTab: View {
             GeometryReader { g in
                 transportRow(upperGrid(g.size.width)).frame(width: g.size.width, height: Self.upperPlay)
             }
-            .frame(height: Self.upperPlay).opacity(typing ? 0 : 1).allowsHitTesting(!typing)
-            .animation(.easeOut(duration: 0.12 * Self.slow), value: typing).columnRole(.aligned)
+            // With the keyboard, on its own move (kbUp is set inside it), so it goes and comes back in step.
+            .frame(height: Self.upperPlay).opacity(kbUp ? 0 : 1).allowsHitTesting(!kbUp)
+            .columnRole(.aligned)
             Spacer(minLength: 0)
             if apps, model.status?.apps?.isEmpty == false {
                 AppTiles(maxRows: 2, least: AppTiles.widest)
@@ -1630,10 +1647,9 @@ struct RemoteTab: View {
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flatPad = $0; logFlat("pad") }
                 #if os(iOS)
-                .overlay(alignment: .topLeading) { if TypingLog.on { MotionProbe(token: typing ? 1 : 0).frame(width: 1, height: 1) } }
+                .overlay(alignment: .topLeading) { if TypingLog.on { MotionProbe(token: (typing ? 1 : 0) + (kbUp ? 2 : 0)).frame(width: 1, height: 1) } }
                 #endif
-                .opacity(typing ? 0 : 1).allowsHitTesting(!typing)
-                .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
+                .opacity(kbUp ? 0 : 1).allowsHitTesting(!kbUp)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -1693,12 +1709,12 @@ struct RemoteTab: View {
     // At rest. Folded and open upright: the picture the column's width (above the fold open upright), the pad under it
     // with Back and Home at its top corners and the keyboard key and Menu at its foot, the transport, then a row of apps.
     // Folded sideways: the picture and the apps left, the pad and the transport right. Power is beside the page's name.
-    func restFrames(_ W: CGFloat, _ H: CGFloat, crease: CGRect?, beside: Bool) -> BoardFrames {
+    func restFrames(_ W: CGFloat, _ H: CGFloat, crease: CGRect?, beside: Bool, clear: CGFloat? = nil) -> BoardFrames {
         var f = BoardFrames()
-        let g: CGFloat = 12, top: CGFloat = 8, foot: CGFloat = 10
+        let g: CGFloat = 12, foot: CGFloat = 10
         let n = AppTiles.apps(model.status?.apps).count
-        let k: CGFloat = crease == nil ? 56 : 64
         if beside {
+            let top: CGFloat = 8
             // Folded sideways the pad's corners would cost it width: the four keys are a row under the transport instead.
             let lw = (W - 40 - 20) / 2, lx: CGFloat = 20, rx = 20 + lw + 20
             let one = AppTiles.plan(width: lw, apps: n, maxRows: 1, least: AppTiles.narrowest)
@@ -1707,7 +1723,10 @@ struct RemoteTab: View {
             // Two rows of apps where the picture keeps its full width over them (the room left of the pad is tall now the
             // strip has gone); else one.
             let ap = top + picFull + g + two.height + foot <= H ? two : one
-            let picH = max(0, min(picFull, H - top - foot - g - ap.height)), picW = picH * 16 / 9
+            // The picture ends above the keyboard and its keys row, at rest as while typing, so typing changes nothing above
+            // the keyboard and the picture stays (rework spec 1202, 5.4: "shrink the sideways picture if it touches").
+            let fits = clear.map { max(90, $0 - top) } ?? .infinity
+            let picH = max(0, min(picFull, H - top - foot - g - ap.height, fits)), picW = picH * 16 / 9
             f.pic = CGRect(x: lx + (lw - picW) / 2, y: top, width: picW, height: picH)
             f.apps = CGRect(x: lx, y: H - foot - ap.height, width: lw, height: ap.height); f.appsWidth = lw; f.appsRows = ap.rows
             f.grid = RemoteGrid.keys(lw, maxKey: 56); f.grid.play = min(f.grid.play, 64)
@@ -1719,40 +1738,56 @@ struct RemoteTab: View {
             let step = (lw - kk) / 3
             f.keys = BoardFrames.inRow((0..<4).map { CGRect(x: rx + CGFloat($0) * step, y: keysY, width: kk, height: kk) })
             return f
-        } else {
-            let x0: CGFloat = 20, right: CGFloat = crease == nil ? 14 : 20
-            let w = min(W - x0 - right, 640), cx = x0 + (W - x0 - right - w) / 2
-            f.grid = RemoteGrid.keys(w, maxKey: 64); f.grid.play = min(f.grid.play, crease == nil ? 76 : 66)
-            let tp = f.grid.play
-            let ap = AppTiles.plan(width: w, apps: n, maxRows: 1, least: AppTiles.narrowest)
-            var y0: CGFloat
-            if let c = crease {
-                // Open upright the picture goes edge to edge, the page's whole width, and the pad sits lower to make room
-                // (Richard, 2026-12-02: "edge to edge", "the pad may sit lower"). The pad, the transport and the keys start
-                // under the picture, and under the fold if the picture ends above it.
-                f.pic = CGRect(x: 0, y: top, width: W, height: W * 9 / 16)
-                y0 = max(f.pic.maxY + g, c.maxY + 10)
-            } else {
-                f.pic = CGRect(x: cx, y: top, width: w, height: w * 9 / 16)
-                y0 = f.pic.maxY + g
-            }
-            do {
-                // No row of apps in one column (folded, open upright): its 58 pt went to the pad (Richard, 2026-11-29: a
-                // much bigger pad; CI 690464f measured the folded pad at 151 pt with the row). The apps are one key by the
-                // page's name (RemoteAppsKey).
-                _ = ap
-                let avail = H - foot - y0
-                let P = max(110, min(w - 2 * (k + 12), avail - g - tp))
-                // What's over is shared out evenly: above the pad, between it and the transport, and under the transport.
-                let extra = max(0, avail - (P + g + tp)) / 3
-                f.pad = CGRect(x: cx + (w - P) / 2, y: y0 + extra, width: P, height: P)
-                f.transport = CGRect(x: cx + (w - f.grid.width) / 2, y: f.pad.maxY + g + extra, width: f.grid.width, height: tp)
-                f.apps = CGRect(x: cx, y: f.transport.maxY, width: w, height: 0); f.appsWidth = w; f.appsRows = 0
-            }
         }
-        let kl = f.pad.minX - 12 - k, kr = f.pad.maxX + 12
-        f.keys = [CGRect(x: kl, y: f.pad.minY, width: k, height: k), CGRect(x: kr, y: f.pad.minY, width: k, height: k),
-                  CGRect(x: kl, y: f.pad.maxY - k, width: k, height: k), CGRect(x: kr, y: f.pad.maxY - k, width: k, height: k)]
+        let x0: CGFloat = 20, right: CGFloat = crease == nil ? 14 : 20
+        let w = min(W - x0 - right, 640), cx = x0 + (W - x0 - right - w) / 2
+        if let c = crease {
+            // Open upright the picture goes edge to edge, the page's whole width, and the pad sits lower to make room
+            // (Richard, 2026-12-02: "edge to edge", "the pad may sit lower"). The pad, the transport and the keys start
+            // under the picture, and under the fold if the picture ends above it. The page's name and its keys are in the
+            // system's top bar here (Page), so the whole height under the fold is the pad's: about 280 pt, its keys
+            // beside its corners, the transport under it (gate on a3b1645: "about 300 upright").
+            let top: CGFloat = 8, k: CGFloat = 64, low: CGFloat = 6
+            f.grid = RemoteGrid.keys(w, maxKey: 60); f.grid.play = min(f.grid.play, 64)
+            let tp = f.grid.play
+            f.pic = CGRect(x: 0, y: top, width: W, height: W * 9 / 16)
+            let y0 = max(f.pic.maxY + g, c.maxY + 6)
+            let avail = H - low - y0
+            let P = max(110, min(w - 2 * (k + 12), avail - g - tp, 320))
+            let extra = max(0, avail - (P + g + tp)) / 3
+            f.pad = CGRect(x: cx + (w - P) / 2, y: y0 + extra, width: P, height: P)
+            f.transport = CGRect(x: cx + (w - f.grid.width) / 2, y: f.pad.maxY + g + extra, width: f.grid.width, height: tp)
+            f.apps = CGRect(x: cx, y: f.transport.maxY, width: w, height: 0); f.appsWidth = w; f.appsRows = 0
+            let kl = f.pad.minX - 12 - k, kr = f.pad.maxX + 12
+            f.keys = [CGRect(x: kl, y: f.pad.minY, width: k, height: k), CGRect(x: kr, y: f.pad.minY, width: k, height: k),
+                      CGRect(x: kl, y: f.pad.maxY - k, width: k, height: k), CGRect(x: kr, y: f.pad.maxY - k, width: k, height: k)]
+            return f
+        }
+        // Folded: the picture the column's width, the pad under it as big as the height allows (about 280 pt, gate on
+        // a3b1645; it was 212, held to the column's width by Back and Home beside it), the transport under the pad. The four
+        // keys sit off the ring's four diagonals, where a round pad leaves its square's corners free, so the pad takes the
+        // column's width less a little rather than less two keys. No row of apps here (Richard, 2026-11-29: a much bigger
+        // pad); the apps are one key by the page's name (RemoteAppsKey).
+        let top: CGFloat = 4, k: CGFloat = 52, kg: CGFloat = 6
+        f.grid = RemoteGrid.keys(w, maxKey: 64); f.grid.play = min(f.grid.play, 76)
+        let tp = f.grid.play
+        f.pic = CGRect(x: cx, y: top, width: w, height: w * 9 / 16)
+        let y0 = f.pic.maxY + g
+        let avail = H - foot - y0
+        // The block the pad and its diagonal keys take: the ring, and each key's far edge past it.
+        let reach: CGFloat = (k / 2 + kg) * 0.7071 + k / 2
+        let P = max(110, min((w - 2 * reach) / 0.7071, (avail - g - tp - 2 * reach) / 0.7071, 300).rounded(.down))
+        let block = max(P, P * 0.7071 + 2 * reach)
+        let extra = max(0, avail - (block + g + tp)) / 3
+        let mid = CGPoint(x: cx + w / 2, y: y0 + extra + block / 2)
+        f.pad = CGRect(x: mid.x - P / 2, y: mid.y - P / 2, width: P, height: P)
+        f.transport = CGRect(x: cx + (w - f.grid.width) / 2, y: y0 + extra + block + g + extra, width: f.grid.width, height: tp)
+        f.apps = CGRect(x: cx, y: f.transport.maxY, width: w, height: 0); f.appsWidth = w; f.appsRows = 0
+        // Back top left, Home top right, the keyboard key bottom left, Menu bottom right.
+        let d = (P / 2 + kg + k / 2) * 0.7071
+        f.keys = [(-1, -1), (1, -1), (-1, 1), (1, 1)].map { sx, sy in
+            CGRect(x: mid.x + CGFloat(sx) * d - k / 2, y: mid.y + CGFloat(sy) * d - k / 2, width: k, height: k)
+        }
         return f
     }
     // The keyboard key: typing begins at the touch-down, so the keyboard is asked for a press-length sooner (gate on 6cdebd4:
@@ -1761,12 +1796,20 @@ struct RemoteTab: View {
         Image(systemName: "keyboard").font(.system(size: size * 0.35, weight: .medium)).foregroundStyle(typing || wantsText ? AnyShapeStyle(TVLook.accent) : AnyShapeStyle(.primary))
             .frame(width: size, height: size).contentShape(Circle())
             .onLongPressGesture(minimumDuration: 0, maximumDistance: 40, perform: {}, onPressingChanged: { down in
-                if down && !typing { model.tick(); typing = true }
+                if down && !typing { model.tick(); takeKeyboard("key"); typing = true }
             })
             .keyGlass()
             .accessibilityElement().accessibilityAddTraits(.isButton)
             .accessibilityLabel(typing ? "Stop typing" : "Type on TV")
             .accessibilityAction { typing.toggle() }
+    }
+    // Typing begins: the field asks for the keyboard at once, in the touch's own turn, before any view is worked out again.
+    func takeKeyboard(_ why: String) {
+        pressedAt = Date()
+        #if os(iOS)
+        KeyboardRoom.leaveOut(from: KeyboardRoomSpot.Spot.current, why)
+        RemoteField.shared.focus(why)
+        #endif
     }
     // One of the four keys by the pad: Back, Home, the keyboard key (lit while typing), Menu.
     @ViewBuilder func boardKey(_ i: Int, _ size: CGFloat) -> some View {
@@ -1794,7 +1837,7 @@ struct RemoteTab: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(alignment: .top) { LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom).frame(height: 64) }
                 // Typing, only what the field covers fades: the title when the field is on the picture's top edge.
-                .opacity(typing && fieldTop ? 0 : 1)
+                .opacity(fieldShown && fieldTop ? 0 : 1)
                 .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
             }
             if bar && session && !musicShown {
@@ -1802,7 +1845,7 @@ struct RemoteTab: View {
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .background(alignment: .bottom) { LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).frame(height: 70) }
                     // ... and the bar with its times when the field is on its foot (gate on 4b26cb8: the title went too).
-                    .opacity(typing && !fieldTop ? 0 : 1)
+                    .opacity(fieldShown && !fieldTop ? 0 : 1)
                     .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
             }
         }
@@ -1819,7 +1862,7 @@ struct RemoteTab: View {
         // piece moves for it. A new width (a fold, a turn) starts afresh.
         let W = g.size.width
         let H = abs(W - tallW) < 1 ? max(g.size.height, tallH) : g.size.height
-        let rest = restFrames(W, H, crease: crease, beside: beside)
+        let rest = restFrames(W, H, crease: crease, beside: beside, clear: beside ? sidewaysClear(g) : nil)
         let f = rest
         TypingLog.note("frame typing=\(typing) \(Int(W))x\(Int(H)) kbTop=\(keyboardTop.isFinite ? Int(keyboardTop) : -1) pic=\(Int(f.pic.minX)),\(Int(f.pic.minY)) \(Int(f.pic.width))x\(Int(f.pic.height)) pad=\(Int(f.pad.minX)),\(Int(f.pad.minY)) key0=\(Int(f.keys[0].minX)),\(Int(f.keys[0].minY))")
         return ZStack(alignment: .topLeading) {
@@ -1828,11 +1871,8 @@ struct RemoteTab: View {
             // (the Remote ignores its room); the keys still wanted ride on the keyboard's own toolbar (TypeBar).
             picture(closable: true)
                 .overlay { pictureWords(bar: true) }
-                // 2. Folded sideways the keyboard and its toolbar reach well over the picture (a 466 pt screen, the page's
-                // title above it until step 6): the picture fades under them while typing, so the toolbar never sits on a
-                // live picture (gate on 4b26cb8, 11-11 "control bar overlapping"). The field on its top edge stays.
-                .opacity(typing && beside ? 0 : 1)
-                .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
+                // Folded sideways it is sized to end above the keyboard and its keys row (restFrames), so it stays while
+                // typing, the field on its top edge (gate on a3b1645: hidden, the picture was lost).
                 .frame(width: f.pic.width, height: f.pic.height)
                 // Where the field goes: hosted once at the Remote's root (typeHost), so a fold never rebuilds it.
                 .anchorPreference(key: TypePicKey.self, value: .bounds) { $0 }
@@ -1848,8 +1888,8 @@ struct RemoteTab: View {
                         .position(x: rest.apps.midX, y: rest.apps.midY)
                 }
             }
-            .opacity(epPanel.open || typing ? 0 : 1).allowsHitTesting(!epPanel.open && !typing)
-            .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
+            // With the keyboard, on its own move (kbUp is set inside it): gone as it arrives, back as it leaves.
+            .opacity(epPanel.open || kbUp ? 0 : 1).allowsHitTesting(!epPanel.open && !kbUp)
             Group {
                 ForEach(0..<4, id: \.self) { i in
                     boardKey(i, rest.keys[i].width).frame(width: rest.keys[i].width, height: rest.keys[i].height)
@@ -1859,8 +1899,7 @@ struct RemoteTab: View {
             // Typing, the controls under the keyboard fade where they are (opacity only, frames unchanged): iOS's toolbar
             // floats in separate glass groups, and the pad's arrow, Home and pause showed through its gaps as if they were
             // its keys (gate on 6cdebd4).
-            .opacity(typing ? 0 : 1).allowsHitTesting(!typing)
-            .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
+            .opacity(kbUp ? 0 : 1).allowsHitTesting(!kbUp)
             .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
             .opacity(epPanel.open ? 0 : 1).allowsHitTesting(!epPanel.open)
             .modifier(KeysArrive(gate: keysGate))
@@ -1868,7 +1907,7 @@ struct RemoteTab: View {
         #if os(iOS)
         // The build's check of what is drawn while typing comes and goes: where this spot really is on screen, every frame,
         // and any view above it in mid-move (TypingLog only).
-        .overlay(alignment: .topLeading) { if TypingLog.on { MotionProbe(token: (typing ? 1 : 0) + (lay ? 2 : 0)).frame(width: 1, height: 1) } }
+        .overlay(alignment: .topLeading) { if TypingLog.on { MotionProbe(token: (typing ? 1 : 0) + (kbUp ? 2 : 0)).frame(width: 1, height: 1) } }
         #endif
         .frame(width: W, height: H, alignment: .top)
         .onChange(of: g.size, initial: true) { _, s in
@@ -1876,6 +1915,17 @@ struct RemoteTab: View {
             // and the pad and keys moved (gate on 6cdebd4). A new width (the fold itself) is always taken.
             if abs(s.width - tallW) >= 1 { tallW = s.width; tallH = s.height } else if !typing { tallH = max(tallH, s.height) }
         }
+    }
+    // Folded sideways: how far down the board the picture may reach and still end above the keyboard and its keys row,
+    // with 8 pt of air (the keyboard's reach as last measured at this screen size, about 60 % of the height before then).
+    func sidewaysClear(_ g: GeometryProxy) -> CGFloat {
+        #if os(iOS)
+        let screen = UIScreen.main.bounds.height
+        let reach = Self.keyboardReach[Self.screenKey] ?? (screen * 0.6).rounded()
+        return screen - reach - 8 - g.frame(in: .global).minY
+        #else
+        return .infinity
+        #endif
     }
     @State private var tallW: CGFloat = 0
     @State private var tallH: CGFloat = 0
@@ -1885,21 +1935,25 @@ struct RemoteTab: View {
     // typing about 4 s later before, gate on c5b8a1a).
     func keyboardWent(_ why: String) {
         guard typing else { TypingLog.note("\(why): typing was off"); return }
-        // One ask, 150 ms after the last hide of a burst (a turn hides it two or three times): a hide inside the old
-        // one-second guard was dropped and the keyboard stayed away 1.3 s (gate on 4b26cb8).
+        // One ask, 150 ms after the last hide of a burst (a turn hides it two or three times). Straight to the UIKit field:
+        // the FocusState dance (focus off, then on a turn later) raced itself after a fold and the keyboard came and went
+        // every half second (gate on a3b1645, fold film). At most four asks in 3 s, so nothing can loop.
         refocusGen += 1
         let gen = refocusGen
+        let now = Date()
+        refocusTimes = refocusTimes.filter { now.timeIntervalSince($0) < 3 } + [now]
+        guard refocusTimes.count <= 4 else { TypingLog.note("\(why): typing kept, keyboard NOT asked again (four in 3 s)"); return }
         TypingLog.note("\(why): typing kept, keyboard asked again")
-        // Asked again as soon as the new display has settled: at 600 ms the keyboard was gone about half a second at each
-        // fold and unfold (gate on 6cdebd4; the system itself puts it away when the window changes display).
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 150_000_000)
-            if typing, gen == refocusGen { typeBarFocus += 1 }
+            #if os(iOS)
+            if typing, gen == refocusGen { KeyboardRoom.leaveOut(from: KeyboardRoomSpot.Spot.current, "refocus"); RemoteField.shared.focus("asked again") }
+            #endif
         }
     }
+    @State private var refocusTimes: [Date] = []
     @State private var refocusGen = 0
     @State private var pressedAt = Date.distantPast
-    @State private var typeBarFocus = 0
     @State private var onScreenNow = false
     // The TV's own field wants text: the bridge's word, or the build's stand-in ("-tvWantsText YES", after 4 s).
     @State private var fakeWants = false
@@ -1912,18 +1966,27 @@ struct RemoteTab: View {
     var fieldTop: Bool { !stackedUpright && size != .regular && vSize == .compact }
     func typeHost(_ a: Anchor<CGRect>?) -> some View {
         GeometryReader { g in
-            // Built only while typing: kept alive unseen between typings (round 3), the system gave the hidden field the
-            // keyboard back about 650 ms after typing ended, and it stayed up.
-            if typing, let a {
+            // Always there, so typing takes the keyboard in the same turn (RemoteField): seen only while typing or while
+            // the keyboard is still on its way down. The field can't take the keyboard by itself (round 3 of the last
+            // pass: a hidden SwiftUI field was handed the keyboard back 650 ms after typing ended).
+            if let a {
                 let r = g[a], top = fieldTop
-                TypeBar(open: $typing, refocus: typeBarFocus)
+                TypeBar(open: $typing)
                     .padding(.horizontal, 6)
                     .frame(width: r.width)
                     .position(x: r.midX, y: top ? r.minY + 30 : r.maxY - 30)
-                    .transition(.opacity.animation(.easeOut(duration: 0.12 * Self.slow)))
+                    .opacity(fieldShown ? 1 : 0).allowsHitTesting(fieldShown)
+                    .accessibilityHidden(!fieldShown)
+                    // In with a 120 ms fade as typing begins; out with the keyboard's own move (kbUp, set on its notice).
+                    .animation(.easeOut(duration: 0.12 * Self.slow), value: typing)
             }
         }
     }
+    // The field shows while typing, and stays until the keyboard has started down, fading with it.
+    var fieldShown: Bool { typing || kbUp }
+    // The keyboard is up for the Remote's field (its notices, not typing's intent): the pad, the transport and the keys by
+    // the pad leave and come back on it, with the keyboard's own duration and curve, so they go and return in step.
+    @State private var kbUp = false
     // Open flat's frame log line, in the board's form, so MOTION.txt reads it too.
     @State private var flatPic = CGRect.zero
     @State private var flatPad = CGRect.zero
@@ -1934,6 +1997,13 @@ struct RemoteTab: View {
     // The build's slow films ("-slowMo YES"): every move four times slower, the keyboard's too (its windows' layers), so
     // a recorder at 6 to 30 fps still catches each step of typing in and out. Never set otherwise.
     static let slow: Double = UserDefaults.standard.bool(forKey: "slowMo") ? 4 : 1
+    // How far the keyboard (with its keys row) reaches up from the screen's foot, by screen size, as last seen; folded
+    // sideways the picture is sized to end above it (gate on a3b1645: hidden while typing, it was lost).
+    static var keyboardReach: [String: CGFloat] = [:]
+    static var reachSeen: [String: CGFloat] = [:]
+    #if os(iOS)
+    static var screenKey: String { let b = UIScreen.main.bounds; return "\(Int(b.width))x\(Int(b.height))" }
+    #endif
     #if os(iOS)
     // The keyboard's own move: its duration, on the curve UIKit gives it (close to this cubic).
     static func keyboardMove(_ n: Notification) -> Animation {
@@ -1983,6 +2053,10 @@ struct RemoteTab: View {
             }
         }
         .overlayPreferenceValue(TypePicKey.self) { a in typeHost(a) }
+        #if os(iOS)
+        // Where KeyboardRoom starts from: the Remote's hosts leave the keyboard out of their room.
+        .background { KeyboardRoomSpot().frame(width: 1, height: 1).allowsHitTesting(false).accessibilityHidden(true) }
+        #endif
         // The Remote ignores the keyboard in every posture: the keyboard's height is read from its notice and moves the
         // field and keys with it (kb), rather than the system squeezing the page under the pieces mid-move.
         // The Remote's foot, read inside the part that ignores the keyboard: read on the outside, the frame still ended at
@@ -2005,16 +2079,35 @@ struct RemoteTab: View {
         .navigationSubtitle(state.isEmpty ? "\u{00A0}" : state)
         #if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
-            // Where its top ends up, for the build's log only: nothing on the Remote is placed by it any more.
-            if let r = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, r.height > 0, !(KeyboardWarm.warming && !typing) {
+            // Where its top ends up, for the build's log, and how tall it is at this screen size (the sideways picture is
+            // sized to end above it).
+            guard RemoteField.shared.allowFocus || kbUp else { return }
+            if let r = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, r.height > 0 {
                 Self.slowWindows()
                 keyboardTop = r.minY
-                TypingLog.note("keyboard \(Int(r.minY))+\(Int(r.height)) after \(pressedAt == .distantPast ? -1 : Int(Date().timeIntervalSince(pressedAt) * 1000)) ms")
+                let screen = UIScreen.main.bounds
+                // Taken in once the keyboard has gone, so the picture never changes size while it is up.
+                if r.minY < screen.height - 1 { Self.reachSeen[Self.screenKey] = screen.height - r.minY }
+                TypingLog.note("keyboard \(Int(r.minY))+\(Int(r.height)) after \(pressedAt == .distantPast ? -1 : Int(Date().timeIntervalSince(pressedAt) * 1000)) ms (asked \(Int(Date().timeIntervalSince(RemoteField.shared.askedAt) * 1000)) ms ago)")
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            if KeyboardWarm.warming && !typing { return }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { n in
+            // Only the Remote's own field's keyboard (Search's, with this tab kept alive behind it, is not ours).
+            guard RemoteField.shared.allowFocus, !kbUp else { return }
+            #if os(iOS)
+            LayerWatch.shared.watch("show")
+            #endif
+            withAnimation(Self.keyboardMove(n)) { kbUp = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { n in
+            guard kbUp || typing else { return }
             keyboardTop = .infinity
+            #if os(iOS)
+            LayerWatch.shared.watch("hide")
+            #endif
+            // The pad, the transport and the keys come back as the keyboard goes, on its own move; the field fades with it.
+            if kbUp { withAnimation(Self.keyboardMove(n)) { kbUp = false } }
+            Self.keyboardReach.merge(Self.reachSeen) { _, new in new }
             // Put away by the system while typing is still on (a fold, the cover display taking over): taken again.
             keyboardWent("keyboard hidden")
         }
@@ -2034,10 +2127,12 @@ struct RemoteTab: View {
         }
         .onChange(of: typing) { _, t in
             TypingLog.note("typing \(t ? "on" : "off")")
-            // In with the keyboard: the field takes it at the press and the Remote moves on the keyboard's own notice, the
-            // two together. Only if none comes at all (a hardware keyboard) does the typing layout come up on its own, after
-            // 1.5 s.
-            if t { pressedAt = Date() } else { autoTyping = false }
+            // The field takes the keyboard in this same turn, or lets it go: nothing waits for a view to be built.
+            if t { if pressedAt < Date().addingTimeInterval(-1) { pressedAt = Date() } } else { autoTyping = false }
+            #if os(iOS)
+            if t { KeyboardRoom.leaveOut(from: KeyboardRoomSpot.Spot.current, "typing"); RemoteField.shared.focus("typing on") }
+            else { RemoteField.shared.unfocus() }
+            #endif
         }
         // The build's typing film ("-typeCycle YES"): the keyboard comes and goes every 5 s, as the keyboard key would
         // have it, so typing in and out is filmed in every posture without a tap (Remote gate 3).
@@ -2046,7 +2141,10 @@ struct RemoteTab: View {
             guard UserDefaults.standard.bool(forKey: "tvWantsText") else { return }
             // A cancelled sleep returns at once: a Remote rebuilt at launch had it wanted and let go in the same moment
             // (gate on 6cdebd4: no keyboard folded).
-            do { try await Task.sleep(nanoseconds: 4_000_000_000) } catch { return }
+            // At "-tvWantsAt" seconds (4 by default): 8 s films the ask with the app settled, as on his phone.
+            let at = UserDefaults.standard.double(forKey: "tvWantsAt")
+            do { try await Task.sleep(nanoseconds: UInt64((at > 0 ? at : 4) * 1_000_000_000)) } catch { return }
+            TypingLog.note("tv asks for text (stand-in)")
             fakeWants = true
             do { try await Task.sleep(nanoseconds: 8_000_000_000) } catch { return }
             fakeWants = false
@@ -2083,23 +2181,32 @@ struct RemoteTab: View {
             model.remoteBuilt = true
             #if os(iOS)
             Self.slowWindows()
-            if !typing { KeyboardWarm.warm() }
+            if !typing { KeyboardWarm.warm() } else { takeKeyboard("opened typing") }
             #endif
         }
         // The TV wants text (a search box, a sign-in field has its keyboard up there): the phone's keyboard opens by itself,
         // and goes again by itself when the TV's field does, if it was the TV that opened it (Richard, 12-02).
         .onChange(of: wantsText) { _, w in
             TypingLog.note("tv wants text \(w)")
-            if w, !typing, onScreenNow { autoTyping = true; typing = true }
+            if w, !typing, onScreenNow { autoTyping = true; takeKeyboard("tv wants text"); typing = true }
             else if !w, typing, autoTyping {
                 Task { try? await Task.sleep(nanoseconds: 1_000_000_000); if !wantsText, typing, autoTyping { typing = false } }
             }
         }
         .onScreen { on in
             onScreenNow = on
-            if on { model.warmMirror(); if wantsText && !typing { autoTyping = true; typing = true } }
+            if on { model.warmMirror(); if wantsText && !typing { autoTyping = true; takeKeyboard("tv wants text"); typing = true } }
             // Leaving the tab leaves the typing too, so coming back never finds the keyboard already up.
-            else { if typing { TypingLog.note("off screen: typing ended") }; typing = false; epPanel.open = false }
+            else {
+                if typing { TypingLog.note("off screen: typing ended") }; typing = false; epPanel.open = false
+                #if os(iOS)
+                // Search, the other tab with a field, keeps the system's room for its keyboard.
+                RemoteField.shared.unfocus(); KeyboardRoom.giveBack()
+                #endif
+            }
+            #if os(iOS)
+            if on { KeyboardRoom.leaveOut(from: KeyboardRoomSpot.Spot.current, "on screen") }
+            #endif
         }
         // The app tiles' banners fetched once, ahead, so the open Remote's tiles never show their stand-ins first.
         .task(id: model.status?.apps?.map(\.pkg) ?? []) {
@@ -2291,13 +2398,10 @@ struct TypePicKey: PreferenceKey {
 struct TypeBar: View {
     @Environment(TVModel.self) var model
     @Binding var open: Bool
-    // Bumped to take the keyboard again (typing carried across a fold).
-    var refocus = 0
     @Bindable private var draft = TypeDraft.shared
     private var text: String { get { draft.text } nonmutating set { draft.text = newValue } }
     private var sent: String { get { draft.sent } nonmutating set { draft.sent = newValue } }
     @State private var soon: Task<Void, Never>?
-    @FocusState private var focused: Bool
     // Only what the TV can type: the bridge drops anything else, so it mustn't count here either.
     static func clean(_ s: String) -> String {
         String(s.replacingOccurrences(of: "‘", with: "'").replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "“", with: "\"").replacingOccurrences(of: "”", with: "\"")
@@ -2315,56 +2419,42 @@ struct TypeBar: View {
     }
     var body: some View {
         HStack(spacing: 4) {
-            TextField("Type on the TV", text: $draft.text)
-                .focused($focused).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.return)
+            // The one UIKit field (RemoteField): the keyboard comes and goes when typing says, with its keys row on it.
+            #if os(iOS)
+            RemoteFieldHost(text: draft.text, typing: open)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.leading, 18)
-                // A short wait gathers fast typing into one send; short enough that a letter reaches the TV within about
-                // 100 ms (rework spec 1202, 3.5).
-                .onChange(of: text) { _, _ in
-                    if TypeDraft.shared.changedAt == nil { TypeDraft.shared.changedAt = Date() }
-                    soon?.cancel()
-                    soon = Task { try? await Task.sleep(nanoseconds: 50_000_000); if !Task.isCancelled { sync() } }
-                }
-                .onSubmit {
-                    // Sending ends typing and takes the keyboard down (F-TV-13); a TV that wants more text opens it again.
-                    sync(); model.key("enter")
-                    text = ""; sent = ""
-                    open = false
-                }
-                // The keys still wanted while typing ride on the keyboard itself, arriving and leaving with it, drawn by iOS
-                // (rework spec 1202, 5.4.3): left, right, OK, Back, and Done at the end.
-                .toolbar {
-                    ToolbarItemGroup(placement: .keyboard) {
-                        Button { model.key("left") } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Left")
-                        Button { model.key("right") } label: { Image(systemName: "chevron.right") }.accessibilityLabel("Right")
-                        Button { model.key("ok") } label: { Text("OK").fontWeight(.semibold) }.accessibilityLabel("OK")
-                        Button { model.key("back") } label: { Image(systemName: "arrow.uturn.backward") }.accessibilityLabel("Back")
-                        Spacer()
-                        Button { sync(); open = false } label: { Text("Done").fontWeight(.semibold) }
-                    }
-                }
+            #endif
             // Deletes on the TV even what was typed there before this bar.
             Button {
                 if text.isEmpty { model.key("del") } else { text.removeLast() }
             } label: { Image(systemName: "delete.left").font(.system(size: 17, weight: .medium)).frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .buttonStyle(.plain).foregroundStyle(.secondary).padding(.trailing, 4).accessibilityLabel("Delete on TV")
-            // No second way to put the keyboard away here: the lit keyboard key just under the bar does it, and without
-            // this one the placeholder fits on the folded phone ("Type on th…", Remote gate 3).
+            // No second way to put the keyboard away here: the lit keyboard key does it, and the keys row's Done.
         }
-        // Whatever was typed last goes before the bar does.
-        .onDisappear { sync() }
         .frame(height: 48)
         .glassEffect(.regular, in: Capsule())
-        // Built as typing begins (at the keyboard key's touch-down): it takes the keyboard at once; closed while still on
-        // screen, the keyboard goes now.
-        .onAppear { focused = true }
-        .onChange(of: open) { _, o in if !o { focused = false } }
-        // Taken again after the system put the keyboard away: focus let go and asked for on the next turn, since setting
-        // it to what it already is asks for nothing.
-        .onChange(of: refocus) { _, _ in if open { focused = false; DispatchQueue.main.async { if open { focused = true } } } }
-        .onDisappear { sync() }
+        // A short wait gathers fast typing into one send; short enough that a letter reaches the TV within about 100 ms
+        // (rework spec 1202, 3.5).
+        .onChange(of: draft.text) { _, _ in
+            if TypeDraft.shared.changedAt == nil { TypeDraft.shared.changedAt = Date() }
+            soon?.cancel()
+            soon = Task { try? await Task.sleep(nanoseconds: 50_000_000); if !Task.isCancelled { sync() } }
+        }
+        // Whatever was typed last goes as typing ends.
+        .onChange(of: open) { _, o in if !o { sync() } }
+        .onAppear {
+            #if os(iOS)
+            let f = RemoteField.shared
+            f.onEdit = { s in if draft.text != s { draft.text = s } }
+            f.onKey = { k in model.key(k) }
+            f.onDone = { sync(); open = false }
+            // Sending ends typing and takes the keyboard down (F-TV-13); a TV that wants more text opens it again.
+            f.onReturn = { sync(); model.key("enter"); text = ""; sent = ""; open = false }
+            #endif
+        }
         // The build's long-text check ("-typeText …"): words in the bar as if typed, without sending them anywhere.
-        .task { if let t = UserDefaults.standard.string(forKey: "typeText") { text = t; sent = TypeBar.clean(t) } }
+        .task { if let t = UserDefaults.standard.string(forKey: "typeText"), draft.text.isEmpty { text = t; sent = TypeBar.clean(t) } }
     }
 }
 // Whole tiles only, as many across as fit, in up to two rows: a row running off the pane cut the last one to "YouTu".
