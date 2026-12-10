@@ -315,6 +315,9 @@ jobs:
           # to 0.94 and dims, WP7's ContextMenu edge grows and unfolds under the tile, "pin to start" tapped; then a tap off a
           # second menu (it closes at once, the page zooms back); back to start and down to its end: the artist's tile there.
           Y=0.6 STEPS="shot:5 sideback:2 shot:1 hold=0.27,0.47:1 shot:1 shot:1 tap=0.3,0.72:2 shot:1 hold=0.73,0.47:1 shot:1 tap=0.5,0.12:1 shot:1 side:2 shot:1 fling:1 fling:1 fling:1 shot:3" film pin-cover 1 34 -hub home
+          # 12-09 (fable-audit fixes 7, 10): a song held in History: "love" above "pin to start"; then a pull at the top of the
+          # list (slow replies: WP's dots across the top after half a second).
+          STEPS="shot:6 hold=0.4,0.42:1 shot:1 shot:2 tap=0.5,0.12:1 shot:2 pull:2 shot:1 shot:1 shot:2" film hold-song 1 22 -hub history -panel 1 -mockSyncSlow YES
           # A word of home's menu held: "unpin from start" (every hub is on Start already), tapped; its tile leaves Start.
           Y=0.6 STEPS="shot:5 side:2 shot:1 hold=0.3,0.62:1 shot:1 shot:1 tap=0.3,0.82:2 shot:1 sideback:2 shot:3" film pin-word 1 24 -hub home
           # Opened upright on Charts and scrolled, turned flat, half folded, flat again, upright: the inner display filmed
