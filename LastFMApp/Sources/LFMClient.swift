@@ -202,6 +202,9 @@ actor LastFM {
         let j = J(o)
         if let e = j["error"].int {
             // 29: too many requests. Once more after a breath.
+            // Rate-limited: the whole queue backs off (the bucket emptied below zero, so every call waits ~1 s more), then this
+            // one is asked once more; a screen keeps what it had meanwhile (12-10: "back off, keep the cache").
+            if e == 29 { tokens = min(tokens, -4) }
             if e == 29 && retry { try await Task.sleep(nanoseconds: 1_200_000_000); return try await fetch(method, params, ck, retry: false, lane: lane) }
             throw LFMError.api(e, j["message"].text)
         }
