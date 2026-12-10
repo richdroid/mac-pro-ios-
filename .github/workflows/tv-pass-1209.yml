@@ -75,6 +75,15 @@ jobs:
           $D "$DEVICE" drag 0.2 0.002 0.2 0.8 0.5 || echo "cover sheet drag failed"
           sleep 3
           xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-lock.png
+          # The card's keys from the cover sheet, the app not opened (Richard, 12-03: they must work locked): Allow on iOS's
+          # first-card prompt, then ⏸ on the card. The key must reach the stand-in Mac (tv-keys.log) and the card must turn
+          # to ▶ (a simulator's cover sheet has no passcode, so this proves the intent runs without the app, not Face ID).
+          rm -f /tmp/tv-keys.log
+          $D "$DEVICE" touch 0.6 0.845 0.08 || echo "allow tap failed"; sleep 3
+          xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-lock-allowed.png
+          $D "$DEVICE" touch 0.42 0.70 0.08 || echo "pause tap failed"; sleep 4
+          xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-islandreal-lock-paused.png
+          cp /tmp/tv-keys.log dist/tv-islandreal-lock-keys.log 2>/dev/null || echo "no key reached the Mac" > dist/tv-islandreal-lock-keys.log
           xcrun simctl terminate "$DEVICE" local.macpro.TV || true
           xcrun simctl terminate "$DEVICE" com.apple.mobilesafari || true
           # Until the app says where its card is (what=card), 30 s at most: a slow runner took longer than a fixed 10 s and
