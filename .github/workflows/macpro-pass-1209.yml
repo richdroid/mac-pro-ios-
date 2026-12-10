@@ -14,7 +14,7 @@ concurrency:
 jobs:
   shots:
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,7 +34,7 @@ jobs:
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
       - name: Shots and films
         continue-on-error: true
-        timeout-minutes: 85
+        timeout-minutes: 115
         run: |
           set +e
           exec > >(tee dist/sim.log) 2>&1
@@ -142,15 +142,13 @@ jobs:
           posture() {
             local d=$1 x=$2
             date; echo "posture $x"
-            shot status$x $d 10 -tab 0
+            shot status$x $d 0 -tab 0
             PORT=9021 film status-live$x $d 12 -tab 0
             tabsfilm tabs$x $d
-            shot health-programs$x $d 8 -tab 5 -pose healthprograms
-            shot health-programs2$x $d 8 -tab 5 -pose healthprograms2
+            shot health-programs$x $d 0 -tab 5 -pose healthprograms
             programsfilm health-programs-film$x $d 12 -tab 5 -pose healthprograms
             programsfilm health-programs2-film$x $d 12 -tab 5 -pose healthprograms2
             forcefilm health-force-film$x $d -tab 5 -pose healthprogramsforce
-            shot processes$x $d 8 -tab 0 -openProcesses cpu
           }
           $D "$DEVICE" pose closed || true; sleep 5
           posture 1 -folded
