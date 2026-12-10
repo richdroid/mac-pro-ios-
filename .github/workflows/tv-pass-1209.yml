@@ -186,7 +186,15 @@ jobs:
             kill -INT $REC; wait $REC
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
           }
+          # The round's interface fixes at rest: the idle Remote (play live, no bare bar), a title page's card ("Flick up to
+          # play"), and Search's top result (a film with no key).
+          stills() {
+            local S
+            for S in "remote-ridle 0 $M/ridle" "remote-repisode 0 $M/repisode"; do set -- $S; xcrun simctl launch "$DEVICE" local.macpro.TV -address $3 -tab $2; sleep 8; xcrun simctl io "$DEVICE" screenshot --display=$FD dist/tv-$1$X.png; xcrun simctl terminate "$DEVICE" local.macpro.TV || true; done
+            for P in streams search; do xcrun simctl launch "$DEVICE" local.macpro.TV -address $M -tab 1 -pose $P; sleep 12; xcrun simctl io "$DEVICE" screenshot --display=$FD dist/tv-$P$X.png; xcrun simctl terminate "$DEVICE" local.macpro.TV || true; done
+          }
           flicks() {
+            X=$1 stills
             wantsshot $1
             pageflick pagequick$1 flick-starting 1
             pageflick pageshow$1 showpage 1
