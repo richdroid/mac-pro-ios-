@@ -1260,6 +1260,12 @@ struct RemoteTab: View {
     @ObservedObject private var nextUp = NextUp.shared
     // The build's shot of the typing bar opens with it up.
     @State private var typing = UserDefaults.standard.string(forKey: "pose") == "type"
+    // The keyboard opened by itself because the TV wanted text: closed again by itself once the TV's field has gone.
+    @State private var autoTyping = false
+    @State private var remoteOnScreen = false
+    // The TV's own field wants text: the bridge's word, or the build's stand-in ("-tvWantsText YES", 4 s after launch).
+    @State private var fakeWants = false
+    private var wantsText: Bool { model.status?.text == true || fakeWants }
     // What the wake key says after a press: waking for 10 s, then still asleep until 40 s, then itself again. Plain state
     // moved on by a task (a TimelineView reading the press time never showed "Waking the TV…" in CI a05ac5c: the words
     // stayed "Wake the TV" at 2, 7 and 14 s after a finger's press that sent the key).
@@ -1454,7 +1460,7 @@ struct RemoteTab: View {
                 GlassKey(icon: "house.fill", label: "Home", key: "home", size: grid.key).sleepDim(wakeShown).slot()
                 // Lit while the typing bar is up, and closes it again.
                 Button { model.tick(); withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { typing.toggle() } } label: {
-                    Image(systemName: "keyboard").font(.system(size: grid.key * 0.35, weight: .medium)).foregroundStyle(typing ? AnyShapeStyle(TVLook.accent) : AnyShapeStyle(.primary))
+                    Image(systemName: "keyboard").font(.system(size: grid.key * 0.35, weight: .medium)).foregroundStyle(typing || wantsText ? AnyShapeStyle(TVLook.accent) : AnyShapeStyle(.primary))
                         .frame(width: grid.key, height: grid.key).contentShape(Circle())
                 }
                 .buttonStyle(.plain).keyGlass().accessibilityLabel(typing ? "Stop typing" : "Type on TV")
@@ -1921,9 +1927,28 @@ struct RemoteTab: View {
         // he left it, for the next visit.
         .onAppear { model.remoteBuilt = true }
         .onScreen { on in
-            if on { model.warmMirror() }
+            remoteOnScreen = on
+            if on {
+                model.warmMirror()
+                if wantsText && !typing { autoTyping = true; withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { typing = true } }
+            }
             // Leaving the tab leaves the typing too, so coming back never finds the keyboard already up.
-            else { typing = false; epPanel.open = false }
+            else { typing = false; autoTyping = false; epPanel.open = false }
+        }
+        // The TV wants text (a search box, a sign-in field with its keyboard up there): the phone's keyboard opens by itself
+        // (Richard, 12-02), and goes again a second after the TV's field does, if it was the TV that opened it.
+        .onChange(of: wantsText) { _, w in
+            guard remoteOnScreen else { return }
+            if w, !typing { autoTyping = true; withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { typing = true } }
+            else if !w, autoTyping {
+                Task { try? await Task.sleep(nanoseconds: 1_000_000_000); if !wantsText, typing, autoTyping { autoTyping = false; withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { typing = false } } }
+            }
+        }
+        .onChange(of: typing) { _, t in if !t { autoTyping = false } }
+        .task {
+            guard UserDefaults.standard.bool(forKey: "tvWantsText") else { return }
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            fakeWants = true
         }
         // The app tiles' banners fetched once, ahead, so the open Remote's tiles never show their stand-ins first.
         .task(id: model.status?.apps?.map(\.pkg) ?? []) {

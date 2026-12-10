@@ -167,7 +167,18 @@ jobs:
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
             handlog $name
           }
+          # The TV's field wants text 4 s in (-tvWantsText): the Remote's keyboard must open by itself (Richard, 12-02).
+          wantsshot() {
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$FD --force dist/tv-wants$1.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 -tvWantsText YES
+            sleep 3; xcrun simctl io "$DEVICE" screenshot --display=$FD dist/tv-wants$1-before.png
+            sleep 6; xcrun simctl io "$DEVICE" screenshot --display=$FD dist/tv-wants$1-after.png
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+          }
           flicks() {
+            wantsshot $1
             pageflick pagequick$1 flick-starting 1
             pageflick pageshow$1 showpage 1
             pageflick pagepick$1 flick-pick 1 pick

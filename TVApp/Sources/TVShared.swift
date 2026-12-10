@@ -82,6 +82,9 @@ struct TVStatus: Decodable, Equatable {
     struct App: Decodable, Identifiable, Equatable { let pkg: String; let name: String; let hasIcon: Bool; var wide: Bool?; var id: String { pkg } }
     let online: Bool
     var screen: String?
+    // A text field on the TV has its keyboard up (the bridge reads the box's input method): the phone's keyboard opens by
+    // itself (Richard, 12-02).
+    var text: Bool?
     var app: String?
     var volume: Int?
     var volumeMax: Int?
