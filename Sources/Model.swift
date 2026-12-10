@@ -160,7 +160,11 @@ final class AppModel: ObservableObject {
                 // A tab comes to the front with the Mac's latest, not up to ten seconds behind: the full status is
                 // asked for at once when the last is over 3 s old (responsiveness pass, 2026-12-09). The live figures
                 // start on Status's own beat.
-                if !loops.isEmpty, !screenOpen, (pulse.lastFresh.map { Date().timeIntervalSince($0) > 3 } ?? true) { Task { await self.refresh() } }
+                // After the tab has settled (0.4 s), never in its arrival, and only when no ask is already out.
+                if !loops.isEmpty, !screenOpen, (pulse.lastFresh.map { Date().timeIntervalSince($0) > 3 } ?? true) {
+                    let arrived = tab
+                    Task { try? await Task.sleep(nanoseconds: 400_000_000); if self.tab == arrived, !self.screenOpen { await self.refreshUnlessOut() } }
+                }
                 UserDefaults.standard.set(tab, forKey: "lastTab"); UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.leftAtKey)
             }
         }
@@ -373,7 +377,7 @@ final class AppModel: ObservableObject {
             Task { [weak self] in
                 while !Task.isCancelled {
                     let began = Date()
-                    if self?.screenOpen != true { await self?.refresh() }
+                    if self?.screenOpen != true { await self?.refreshUnlessOut() }
                     // Asked again every 2 s while it isn't answering, said or not (as the Chumby's app does, 2026-11-12).
                     let wait = self?.problem != nil || Reach.shared.failing ? min(MacPrefs.fullEvery, 2) : MacPrefs.fullEvery
                     try? await Task.sleep(nanoseconds: Self.rest(wait, since: began))
@@ -428,6 +432,15 @@ final class AppModel: ObservableObject {
         if liveStore.live != l { SwipeLog.note("live landed"); liveStore.live = l }
     }
 
+    // The loop's ask and a tab's arrival ask stand down for one already out: one request, one landing (gate, 12-09: two
+    // landings 10 ms apart). An action's own refresh always asks, so what it changed is read after it.
+    private var statusOut = false
+    func refreshUnlessOut() async {
+        guard !statusOut else { return }
+        statusOut = true
+        defer { statusOut = false }
+        await refresh()
+    }
     func refresh() async {
         if address.isEmpty { if !needsSignIn { needsSignIn = true }; return }
         let asked = Date()

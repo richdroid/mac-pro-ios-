@@ -922,6 +922,7 @@ struct MacHealthView: View {
 
     // The build's shots: every part up, two red (one the Mac can fix, one that needs him), a fix under way, and the Mac
     // back from a restart with two parts still starting. Only with a pose; never on the phone.
+    static let posedSince = Date().timeIntervalSince1970 - 7 * 60 - 20
     static func posed(_ pose: String) -> (report: MacReport, fixing: Bool)? {
         let says = ["tailscale": "Running", "serve": "https → bridge", "bridge": "Answering", "sessions": "6 of 6 kept running · 2 others", "tv": "Connected",
                     "letterboxd": "Sign-in relay running", "chumby": "Answering", "oclp": "HEALTHY: macOS 26.7.2, OCLP 3.0.0", "stuck": "Nothing stuck", "memory": "Normal pressure · 6.4 GB swap in use"]
@@ -940,7 +941,9 @@ struct MacHealthView: View {
         // Programs as a Mac of 12-09 says them: by process, hung for seven minutes (later list 20). "healthprograms2": an
         // app and a program in the background together.
         case "healthprograms", "healthprograms2", "healthprogramsforce":
-            let since = Date().timeIntervalSince1970 - 7 * 60 - 20
+            // Fixed for the launch, as the Mac's own since is fixed for a run of being stuck: a page opened again must find
+            // the same run (and his Wait on it).
+            let since = Self.posedSince
             var procs = [pose == "healthprogramsforce" ? StuckProc(pid: 13, start: "Wed Dec  9 10:00:00 2026", name: "Finder") : StuckProc(pid: 12, start: "Wed Dec  9 10:00:00 2026", name: "Google Chrome")]
             if pose == "healthprograms2" { procs.append(StuckProc(pid: 412, start: "Wed Dec  9 09:12:00 2026", name: "mds_stores", title: "Spotlight", locked: "System process")) }
             let rep = r(["stuck": pose == "healthprograms2" ? "2 programs stuck: Google Chrome, mds_stores; a restart clears them" : "1 program stuck: \(procs[0].name); a restart clears it"])
