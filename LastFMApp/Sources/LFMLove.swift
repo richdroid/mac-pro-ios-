@@ -113,3 +113,27 @@ struct RefreshDots: View {
             .allowsHitTesting(false)
     }
 }
+
+// Windows Phone's ToggleSwitch (and Windows 8's): a rectangular track outlined in white, a square thumb that slides, the
+// accent filling the track when on, the state's word ("On"/"Off") beside it (fable-audit-1209 fix 11: the capsule switch
+// was iOS inside a Windows page).
+struct WPToggle: ToggleStyle {
+    func makeBody(configuration c: Configuration) -> some View {
+        let on = c.isOn
+        return Button { withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.2)) { c.isOn.toggle() } } label: {
+            HStack(alignment: .center, spacing: 14) {
+                c.label.frame(maxWidth: .infinity, alignment: .leading)
+                Text(on ? "On" : "Off").font(.zune(size: 20, .light)).foregroundStyle(.white).frame(width: 36, alignment: .trailing)
+                ZStack(alignment: on ? .trailing : .leading) {
+                    Rectangle().fill(on ? AnyShapeStyle(Z.magenta) : AnyShapeStyle(Color.clear)).padding(4)
+                    Rectangle().strokeBorder(.white, lineWidth: 2)
+                    Rectangle().fill(.white).frame(width: 14)
+                }
+                .frame(width: 60, height: 26)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(on ? "On" : "Off")
+    }
+}

@@ -241,7 +241,7 @@ struct Pager: View {
             let pw = max(W - side.leading - side.trailing + under, 1)
             let namesW = max(W - side.leading - side.trailing, 1)
             let bars = (top: max(insets.top, g.safeAreaInsets.top), bottom: max(insets.bottom, g.safeAreaInsets.bottom, foot))
-            let nameSize = PivotHeaders.size(panels.count, k)
+            let nameSize = PivotHeaders.size(panels.count, k, width: namesW)
             // WP7's top: the small capitals at the top margin (or on Back's row when the bar runs across the top), the
             // names right under them, nothing a bar's height lower (Richard, 2026-11-25: "artificially lowered").
             let tb = TopBar.caps(top: bars.top, height: capsHeight, pushed: true)
@@ -538,7 +538,9 @@ private struct PivotHeaders: View {
     static let gap: CGFloat = 22
     // WP7's pivot names: 64 px Semilight on a 480 px screen (recalled), here 58 pt for four or fewer; past four (WP7's
     // limit) a step smaller.
-    static func size(_ count: Int, _ k: CGFloat) -> CGFloat { (count > 4 ? 44 : 58) * min(max(k, 0.9), 1.2) }
+    // WP's pivot header runs off the edge with the current name and one or two more, never a row of tabs
+    // (fable-audit-1209 fix 12): 64 pt upright whatever the count, 58 folded.
+    static func size(_ count: Int, _ k: CGFloat, width: CGFloat = 0) -> CGFloat { (width > 560 ? 64 : 58) * min(max(k, 0.9), 1.2) }
     var body: some View {
         let n = names.count
         let f = n > 1 ? motion.f : 0

@@ -235,8 +235,10 @@ struct AppleMusicButton: View {
             // Says where it goes: Apple's mark and "Music", not a bare note in a circle (review 2026-11-14, item 18).
             // Still says where it goes (Apple's mark and "Music"), but as a quiet word at the row's end, not a pane of
             // glass on every row (gate 1: ten identical pills were the least Zune thing on screen).
-            HStack(spacing: 3) { Image(systemName: "apple.logo"); Text("Music") }
-                .font(.zune(.subheadline, .semibold)).foregroundStyle(.white.opacity(0.75)).fixedSize()
+            // One small glyph at the row's right (fable-audit-1209 fix 11: "Music" beside Apple's mark on every row was iOS
+            // inside a Windows page).
+            Image(systemName: "apple.logo")
+                .font(.system(size: 15)).foregroundStyle(.white.opacity(0.75)).fixedSize()
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }

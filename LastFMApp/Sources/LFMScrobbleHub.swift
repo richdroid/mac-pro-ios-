@@ -148,7 +148,7 @@ struct ScrobbleSettingsPage: View {
                         Text("Live while open, caught up from your library").font(.zune(.subheadline)).foregroundStyle(Z.subtle)
                     }
                 }
-                .tint(Z.magenta)
+                .toggleStyle(WPToggle())
                 .disabled(!account.signedIn)
             }
             .padding(.horizontal, S.margin)
