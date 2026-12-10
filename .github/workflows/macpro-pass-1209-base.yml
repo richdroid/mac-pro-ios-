@@ -80,23 +80,59 @@ jobs:
             logs macpro-$n
             xcrun simctl terminate "$DEVICE" $MAC || true
           }
-          # Everything's Programs card on film: Wait tapped (the card calms to orange, Quit stays), then Quit (the card
-          # goes and the page says everything is running). The buttons are found where the app says they are.
+          tabat() { local c; c=$(caches) && awk -v n="$1" '$1 == "tab" && $2 == n {print $3" "$4}' "$c/back-at.txt" 2>/dev/null | head -1; }
+          # Waits for the app to have drawn and said where its controls are (a fixed sleep outran a slow launch: black ends).
+          drawn() { local c i; c=$(caches); for i in $(seq 1 50); do grep -q "^tab " "$c/back-at.txt" 2>/dev/null && break; sleep 0.5; done; sleep 2; }
+          tap() { local at=$1 what=$2; echo "tap $what at '$at'"; [ -n "$at" ] && { $D "$DEVICE" touch $at 0.08 || echo "tap failed"; }; }
+          # Everything's Programs card on film: Wait (it reads Waiting, nothing moves), Quit (the card goes), then Status
+          # (its chip agrees at once), then back to Everything from the chip (the quit is remembered).
           programsfilm() {
-            local n=$1 d=$2; shift 2
+            local n=$1 d=$2 qpid=$3; shift 3
+            local c; c=$(caches) && rm -f "$c/back-at.txt"
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/macpro-$n.mp4 > /dev/null 2>&1 & REC=$!
             sleep 3
             xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -findBack YES -frameLog YES "$@" > /dev/null
-            sleep 9
+            drawn; sleep 2
             xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-1-card.png > /dev/null 2>&1
-            at=$(spot stuck-wait); echo "$n wait at '$at'"
-            [ -n "$at" ] && { $D "$DEVICE" touch $at 0.08 || echo "tap failed"; }
-            sleep 3
+            tap "$(spot stuck-wait)" wait; sleep 3
             xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-2-waited.png > /dev/null 2>&1
-            at=$(spot stuck-quit-12); echo "$n quit at '$at'"
-            [ -n "$at" ] && { $D "$DEVICE" touch $at 0.08 || echo "tap failed"; }
-            sleep 4
+            tap "$(spot stuck-quit-$qpid)" quit; sleep 4
             xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-3-quit.png > /dev/null 2>&1
+            tap "$(tabat Status)" status; sleep 4
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-4-status.png > /dev/null 2>&1
+            tap "$(spot statuschip)" chip; sleep 4
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-5-back.png > /dev/null 2>&1
+            kill -INT $REC; wait $REC
+            logs macpro-$n
+            xcrun simctl terminate "$DEVICE" $MAC || true
+          }
+          # Finder holds on when asked politely: Quit, the card offers Force Quit, which ends it.
+          forcefilm() {
+            local n=$1 d=$2; shift 2
+            local c; c=$(caches) && rm -f "$c/back-at.txt"
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/macpro-$n.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -findBack YES -frameLog YES "$@" > /dev/null
+            drawn; sleep 2
+            tap "$(spot stuck-quit-13)" quit; sleep 5
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-1-refused.png > /dev/null 2>&1
+            tap "$(spot stuck-quit-13)" forcequit; sleep 4
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-2-gone.png > /dev/null 2>&1
+            kill -INT $REC; wait $REC
+            logs macpro-$n
+            xcrun simctl terminate "$DEVICE" $MAC || true
+          }
+          # A tab coming forward, on the Mac whose figures move: Status, Apps, Status, Control, Status, 5 s each. Status
+          # shows its present figures from its first frame back.
+          tabsfilm() {
+            local n=$1 d=$2; shift 2
+            local c; c=$(caches) && rm -f "$c/back-at.txt"
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/macpro-$n.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9021 -findBack YES -frameLog YES -swipeLog YES -tab 0 > /dev/null
+            drawn; sleep 3
+            local t; for t in Apps Status Control Status; do tap "$(tabat $t)" $t; sleep 5; done
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-end.png > /dev/null 2>&1
             kill -INT $REC; wait $REC
             logs macpro-$n
             xcrun simctl terminate "$DEVICE" $MAC || true
@@ -106,16 +142,13 @@ jobs:
             date; echo "posture $x"
             shot status$x $d 10 -tab 0
             PORT=9021 film status-live$x $d 12 -tab 0
-            PORT=9021 film tabs$x $d 6 -tab 1
-            shot health$x $d 8 -tab 5 -pose health
+            tabsfilm tabs$x $d
             shot health-programs$x $d 8 -tab 5 -pose healthprograms
             shot health-programs2$x $d 8 -tab 5 -pose healthprograms2
-            shot health-one-old$x $d 8 -tab 5 -pose healthone
-            programsfilm health-programs-film$x $d -tab 5 -pose healthprograms
+            programsfilm health-programs-film$x $d 12 -tab 5 -pose healthprograms
+            programsfilm health-programs2-film$x $d 12 -tab 5 -pose healthprograms2
+            forcefilm health-force-film$x $d -tab 5 -pose healthprogramsforce
             shot processes$x $d 8 -tab 0 -openProcesses cpu
-            shot fans$x $d 8 -tab 5 -pose fans
-            shot storage$x $d 8 -tab 5 -pose storage
-            PORT=9021 film history-cpu$x $d 10 -tab 0 -openHistory cpu
           }
           $D "$DEVICE" pose closed || true; sleep 5
           posture 1 -folded
