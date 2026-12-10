@@ -382,7 +382,8 @@ final class AppModel: ObservableObject {
             Task { [weak self] in while !Task.isCancelled { let began = Date(); if self?.screenOpen != true { await self?.refreshLive() }; try? await Task.sleep(nanoseconds: Self.rest(MacPrefs.liveEvery, since: began)) } },
         ]
     }
-    func stop() { loops.forEach { $0.cancel() }; loops = [] }
+    // An ask cancelled with its loop no longer counts as out: the next loop's first ask goes at once.
+    func stop() { loops.forEach { $0.cancel() }; loops = []; statusOutAt = nil }
     // What's left of an interval begun at `since`, never under a fifth of it, so a slow answer never sets off a burst.
     nonisolated static func rest(_ every: Double, since: Date) -> UInt64 {
         UInt64(max(every * 0.2, every - Date().timeIntervalSince(since)) * 1e9)
