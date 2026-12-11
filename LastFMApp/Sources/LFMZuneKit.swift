@@ -660,6 +660,8 @@ struct LiveTile<Front: View, Back: View>: View {
     @State private var angle: Double = 0
     // A drop's place: 0 the picture up, 1 part way down, 2 all the way down.
     @State private var drop = 0
+    // A W8 peek under way (words up, or on their way out): the name stays down until it ends.
+    @State private var peeking = false
     // HubTileEaseOut: CubicEase EaseOut over 0.85 s.
     static var hub: Animation { .timingCurve(0.215, 0.61, 0.355, 1, duration: 0.85) }
     @Environment(\.w8Mode) private var w8
@@ -718,10 +720,15 @@ struct LiveTile<Front: View, Back: View>: View {
     // One face: the picture (and, for the back, its words over it darkened) with the tile's name at its foot.
     @ViewBuilder private func side(front isFront: Bool, _ g: GeometryProxy, named: Bool = true) -> some View {
         ZStack(alignment: .bottomLeading) {
-            (w8 && fill != .clear ? W8Theme.tile(id) : fill)
-            front().frame(width: g.size.width, height: g.size.height).clipped()
-            if !isFront {
-                Color.black.opacity(0.55)
+            let ground = (w8 && fill != .clear ? W8Theme.tile(id) : fill)
+            ground
+            if isFront {
+                front().frame(width: g.size.width, height: g.size.height).clipped()
+            } else {
+                // The back on a solid ground, the tile's colour darkened (WP7 HubTile's back panel): over the front's own
+                // picture at 0.55 its bars and figure showed through the words (run 135 gate: "this week" led-the-week side
+                // over its bars and a ghost "769").
+                (ground == .clear ? Z.magenta : ground).mix(with: .black, by: 0.45)
                 back().frame(width: g.size.width, height: g.size.height)
             }
             // Over a picture, a low shade under the name instead of a shadow (WP7's tiles have none; a text shadow was drawn
@@ -732,9 +739,10 @@ struct LiveTile<Front: View, Back: View>: View {
                 LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
                     .frame(height: g.size.height * 0.4).frame(maxWidth: .infinity).allowsHitTesting(false)
             }
+            // Only on the picture's side: the back's words say what the tile is (run 135 gate: "this week" under its words).
             Text(name).font(.zune(size: 17, .regular)).foregroundStyle(.white).lineLimit(1)
                 .padding(.leading, 10).padding(.bottom, 6)
-                .opacity(named ? 1 : 0)
+                .opacity(named && isFront ? 1 : 0)
         }
         .frame(width: g.size.width, height: g.size.height)
     }
@@ -791,7 +799,8 @@ struct LiveTile<Front: View, Back: View>: View {
             // carries its own number, so no badge beside it.
             HStack(alignment: .lastTextBaseline, spacing: 0) {
                 // The name stands down while the live words are up (run 134 gate: the peek over the name).
-                if !small { Text(name).font(.w8UI(14.67 * s)).foregroundStyle(.white).lineLimit(1).opacity(up ? 0 : 1) }
+                // Down for the whole peek, out and back (run 135 gate: open flat "charts" over "Nadia Sorel" as the words left).
+                if !small { Text(name).font(.w8UI(14.67 * s)).foregroundStyle(.white).lineLimit(1).opacity(up || peeking ? 0 : 1) }
                 Spacer(minLength: 4 * s)
                 if let b = f.badge, b > 0 {
                     Text(b > 99 ? "99+" : "\(b)").font(.w8UI(small ? 13 * s : 14.67 * s)).foregroundStyle(.white).monospacedDigit()
@@ -812,9 +821,12 @@ struct LiveTile<Front: View, Back: View>: View {
         if w8, w8Face != nil {
             // Up to the words, and back to the picture 2 s after (run 130 gate: open flat the tiles sat on their words 30 s).
             guard face % 2 == 0 else { return }
+            peeking = true
             withAnimation(.timingCurve(0.1, 0.9, 0.2, 1, duration: W8.peek)) { face += 1 }
             DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek + 2) {
                 withAnimation(.timingCurve(0.1, 0.9, 0.2, 1, duration: W8.peek)) { face += 1 }
+                // The name back once the words have gone below the foot.
+                DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek * 0.8) { withAnimation(.easeOut(duration: 0.2)) { peeking = false } }
             }
             return
         }
