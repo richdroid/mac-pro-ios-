@@ -75,7 +75,7 @@ jobs:
             done
             xcrun simctl ui "$DEVICE" appearance dark
             xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 2 -pose shifts -mac $M/macshifts
-            sleep 10
+            sleep 16
             xcrun simctl io "$DEVICE" screenshot --display=$d dist/chumby-shifts-dark-$P.png
             xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
             xcrun simctl ui "$DEVICE" appearance light
@@ -87,7 +87,7 @@ jobs:
             $D "$DEVICE" tap "Add work schedule" || echo "row tap failed"
             sleep 9
             xcrun simctl io "$DEVICE" screenshot --display=$d dist/chumby-shifts-picker-$P.png
-            $D "$DEVICE" tap "Cancel" || echo "cancel tap failed"
+            $D "$DEVICE" tap "Cancel" || $D "$DEVICE" tap "Close" || echo "cancel tap failed"
             sleep 3
             kill -INT $REC; wait $REC; echo "film $P exit $?"
             xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true

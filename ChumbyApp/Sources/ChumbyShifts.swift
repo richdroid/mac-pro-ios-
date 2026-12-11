@@ -25,8 +25,13 @@ import UniformTypeIdentifiers
         Task { await upload(data) }
     }
 
+    // The last schedule sent, kept in memory for Retry.
+    private var last: Data?
+    func retry() { if let last { Task { await upload(last) } } }
+    func clear() { withAnimation(.snappy) { phase = .idle } }
     func upload(_ data: Data) async {
         guard phase != .sending else { return }
+        last = data
         withAnimation(.snappy) { phase = .sending }
         Self.note("sending \(data.count) bytes")
         let result = await Self.post(data)
@@ -66,39 +71,71 @@ import UniformTypeIdentifiers
         return .failed(code == 403 ? "The Mac turned the schedule away." : "The Mac answered with an error (\(code)).")
     }
 
-    // "Sun 12-06 18:00 → Mon 02:00  CR Shift: Screener": the shift's name over its times.
-    static func split(_ line: String) -> (what: String, when: String) {
+    // "Sun 12-06 18:00 → Mon 02:00  CR Shift: Screener" as the app says dates: "Screener" over "Sun, Dec 6 · 6:00 PM –
+    // 2:00 AM". The role alone (every one of his shifts is a "CR Shift"); the Mac's own line if it isn't in that shape.
+    static func split(_ line: String, now: Date = Date(), calendar: Calendar = .current) -> (what: String, when: String) {
         guard let gap = line.range(of: "  ") else { return (line, "") }
-        return (String(line[gap.upperBound...]).trimmingCharacters(in: .whitespaces), String(line[..<gap.lowerBound]))
+        let title = String(line[gap.upperBound...]).trimmingCharacters(in: .whitespaces)
+        let what = title.range(of: ": ").map { String(title[$0.upperBound...]) }.flatMap { $0.isEmpty ? nil : $0 } ?? title
+        let stamp = String(line[..<gap.lowerBound])
+        return (what, when(stamp, now: now, calendar: calendar) ?? stamp)
+    }
+    static func when(_ stamp: String, now: Date, calendar: Calendar) -> String? {
+        let n = stamp.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        guard n.count == 6, (1...12).contains(n[0]), (1...31).contains(n[1]) else { return nil }
+        // The year that puts the day nearest today (a schedule for the first week of January, sent in December).
+        let year = calendar.component(.year, from: now)
+        let starts = [year - 1, year, year + 1].compactMap { calendar.date(from: DateComponents(year: $0, month: n[0], day: n[1], hour: n[2], minute: n[3])) }
+        guard let start = starts.min(by: { abs($0.timeIntervalSince(now)) < abs($1.timeIntervalSince(now)) }),
+              var end = calendar.date(bySettingHour: n[4], minute: n[5], second: 0, of: start) else { return nil }
+        if end <= start { end = calendar.date(byAdding: .day, value: 1, to: end) ?? end }
+        let day = DateFormatter(); day.calendar = calendar; day.timeZone = calendar.timeZone; day.setLocalizedDateFormatFromTemplate("EEEMMMd")
+        let time = DateFormatter(); time.calendar = calendar; time.timeZone = calendar.timeZone; time.dateStyle = .none; time.timeStyle = .short
+        return "\(day.string(from: start)) · \(time.string(from: start)) – \(time.string(from: end))"
     }
 }
 
-// The rows: the action, then what the Mac said.
+// The rows: the action, then what the Mac said. Each row keeps one identity whatever the phase, so the answer comes in as
+// one list spring while the action row changes in place.
 struct ShiftImportRows: View {
     @ObservedObject private var store = ShiftImport.shared
     @State private var picking = false
+    var sending: Bool { store.phase == .sending }
+    var added: (say: String, shifts: [String])? { if case .added(let say, let list) = store.phase { return (say, list) }; return nil }
+    var failure: String? { if case .failed(let say) = store.phase { return say }; return nil }
     var body: some View {
+        Group { rows }.animation(.snappy, value: store.phase)
+    }
+    @ViewBuilder private var rows: some View {
         Button { picking = true } label: {
             HStack(spacing: 12) {
-                TwoLine("Add work schedule", store.phase == .sending ? "Sending it to your Mac…" : "Your Mac puts the week’s shifts on your Calendar.")
-                    .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 3) {
+                    // An action, tinted as the app's other actions are.
+                    Text("Add work schedule").foregroundStyle(.tint)
+                    Text(sending ? "Sending it to your Mac…" : "Your Mac adds the shifts to Calendar.").font(.subheadline).foregroundStyle(.secondary)
+                }
                 Spacer(minLength: 8)
-                if store.phase == .sending { ProgressView() } else { Image(systemName: "tablecells.badge.ellipsis").foregroundStyle(.tint).imageScale(.large) }
+                if sending { ProgressView() } else { Image(systemName: "tablecells.badge.ellipsis").foregroundStyle(.tint).imageScale(.large) }
             }
             .contentShape(Rectangle())
+            // The row's own words switch at once, never cross-faded under the rows springing in below.
+            .transaction { $0.animation = nil }
         }
         .buttonStyle(.plain)
-        .disabled(store.phase == .sending)
+        .disabled(sending)
         .fileImporter(isPresented: $picking, allowedContentTypes: [ShiftImport.xlsx]) { r in
             if case .success(let url) = r { store.send(file: url) }
         }
         .accessibilityLabel("Add work schedule")
-        .accessibilityValue(store.phase == .sending ? "Sending it to your Mac" : "")
+        .accessibilityValue(sending ? "Sending it to your Mac" : "")
         .accessibilityHint("Opens Files to choose the spreadsheet")
-        switch store.phase {
-        case .added(let say, let shifts):
-            Label { Text(say).fontWeight(.semibold) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
-            ForEach(Array(shifts.enumerated()), id: \.offset) { _, line in
+        if let added {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Label { Text(added.say).fontWeight(.semibold) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                Spacer(minLength: 8)
+                ShiftDismiss { store.clear() }
+            }
+            ForEach(Array(added.shifts.enumerated()), id: \.offset) { _, line in
                 let s = ShiftImport.split(line)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(s.what)
@@ -106,11 +143,21 @@ struct ShiftImportRows: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-        case .failed(let say):
-            FailNote(text: say)
-        default:
-            EmptyView()
         }
+        if let failure { FailNote(text: failure, dismiss: { store.clear() }, retry: { store.retry() }) }
+    }
+}
+// The ✕ that puts the answer away, drawn as a FailNote's.
+struct ShiftDismiss: View {
+    @Environment(\.colorScheme) private var scheme
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark.circle.fill").font(.body).symbolRenderingMode(.palette).foregroundStyle(.white, ChumbyPalette.acc(scheme == .dark))
+                .frame(minWidth: 44, minHeight: 32, alignment: .trailing).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Dismiss")
     }
 }
 
@@ -130,12 +177,14 @@ struct ShiftImportSheet: View {
     var body: some View {
         NavigationStack {
             List { ShiftImportRows().listRowBackground(GlassRow()) }
-                .seaList().background { SeaBackground().ignoresSafeArea() }
+                .seaList()
+                .contentMargins(.top, 8, for: .scrollContent).background { SeaBackground().ignoresSafeArea() }
                 .navigationTitle("Work schedule").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.fontWeight(.semibold).foregroundStyle(.tint) } }
         }
         .tint(ChumbyPalette.acc(scheme == .dark))
-        .presentationDetents([.medium, .large])
+        // Full height: edge to edge on the Duo, as its sheets are, never the floating half sheet.
+        .presentationDetents([.large])
     }
 }
 
