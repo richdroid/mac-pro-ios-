@@ -1075,6 +1075,12 @@ do {
     expect(back.cancel.count == 1 && back.add.map(\.fireAt) == [pressed.addingTimeInterval(3)] && back.add.first?.ringAt == ringAt, "a failed Stop puts the alarm back up in 3 s")
     expect(BackupPlan.reshown(shown.entries, backups: main.entries + early.entries, now: ringAt.addingTimeInterval(95), name: nil, makeID: mk).add.isEmpty, "not while a backup for the ring is sounding (it has the keys)")
     expect(BackupPlan.reshown(sShown.entries, backups: [], now: pressed, name: nil, makeID: mk).add.isEmpty, "nor for one already moved ahead")
+    let again = BackupPlan.reshown(back.entries, backups: [], now: pressed.addingTimeInterval(10), name: nil, makeID: mk)
+    expect(again.add.isEmpty && again.cancel.isEmpty, "once only: a second press that doesn't land, backups off, doesn't bring it back again")
+    // A Stop from a loud backup (which has the same keys): the quiet one has already gone and doesn't come back.
+    expect(BackupPlan.reshown(y1.entries, backups: main.entries + early.entries, now: ringAt.addingTimeInterval(100), name: nil, makeID: mk).add.isEmpty, "a Stop from the backup leaves no quiet alarm to come back")
+    let oldSaved = try? JSONDecoder().decode(BackupPlan.Entry.self, from: Data(#"{"id":"00000000-0000-0000-0000-000000000001","ringAt":0,"name":"x","fireAt":60}"#.utf8))
+    expect(oldSaved?.reshown == nil, "a backup saved before 12-11 still reads back")
     // A week of wakes at every alarm's second never cancels one: a ledger of every lane through a ring nobody stops.
     var kept = (main: main.entries, early: early.entries, shown: shown.entries), cancelled = 0
     for sec in stride(from: 0.0, through: 1800, by: 15) {

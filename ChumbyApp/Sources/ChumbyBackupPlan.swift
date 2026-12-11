@@ -41,7 +41,8 @@ enum BackupPlan {
     }
     // One backup kept for one ring: `fireAt` is when the phone rings (the Chumby's loud beep plus the delay, or a snooze's
     // end, its beep and the delay). `again`: seconds from a snooze's end to the beep (nil in one saved before 11-19: 60).
-    struct Entry: Codable, Equatable { var id: UUID; var ringAt: Date; var name: String; var fireAt: Date; var again: Double? = nil }
+    // `reshown`: the ring's own alarm put back up after a press that didn't land (once only per ring).
+    struct Entry: Codable, Equatable { var id: UUID; var ringAt: Date; var name: String; var fireAt: Date; var again: Double? = nil; var reshown: Bool? = nil }
 
     static func shown(_ name: String) -> String {
         name.hasPrefix(Alarm.calendarPrefix) ? String(name.dropFirst(Alarm.calendarPrefix.count)) : name
@@ -281,12 +282,13 @@ enum BackupPlan {
     }
     // His Stop or Snooze on the ring's own alarm didn't land (the Chumby didn't answer, or hasn't confirmed): iOS has already
     // taken its alarm down, so it is put back up `after` seconds on, for the ring in progress, so the keys are there again.
-    // Not when a backup for that ring is already sounding (that one has the keys).
+    // Not when a backup for that ring is already sounding (it has the same keys), and once only: a second press that
+    // doesn't land ends it, so a Chumby out of reach can't keep a silent alarm coming back.
     static func reshown(_ shown: [Entry], backups: [Entry], now: Date, name: String?, after: TimeInterval = 3, makeID: () -> UUID = UUID.init) -> Result {
-        guard let e = current(shown, now: now, name: name), e.fireAt <= now,
+        guard let e = current(shown, now: now, name: name), e.fireAt <= now, e.reshown != true,
               !backups.contains(where: { $0.fireAt <= now && alive($0, now) && abs($0.ringAt.timeIntervalSince(e.ringAt)) <= 120 })
         else { return Result(entries: shown, cancel: [], add: []) }
-        var n = e; n.id = makeID(); n.fireAt = now.addingTimeInterval(after)
+        var n = e; n.id = makeID(); n.fireAt = now.addingTimeInterval(after); n.reshown = true
         return Result(entries: shown.map { $0.id == e.id ? n : $0 }, cancel: [e], add: [n])
     }
 

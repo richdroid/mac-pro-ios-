@@ -58,15 +58,21 @@ private enum Kit {
     static func schedule(_ e: BackupPlan.Entry) async throws {
         let name = BackupPlan.shown(e.name)
         let title = name.isEmpty ? "Backup alarm" : "Backup alarm · \(name)"
+        // 12-11 (gate): the same keys as the ring's own alarm, which goes once this sounds (one alarm up per ring): its Stop
+        // and Snooze stop or snooze the Chumby too. Its sound stays the loud default.
+        let snooze = AlarmButton(text: "Snooze", textColor: .white, systemImageName: "zzz")
         let alert: AlarmPresentation.Alert
         if #available(iOS 26.1, *) {
-            alert = AlarmPresentation.Alert(title: LocalizedStringResource(stringLiteral: title))
+            alert = AlarmPresentation.Alert(title: LocalizedStringResource(stringLiteral: title), secondaryButton: snooze, secondaryButtonBehavior: .custom)
         } else {
             alert = AlarmPresentation.Alert(title: LocalizedStringResource(stringLiteral: title),
-                                            stopButton: AlarmButton(text: "Stop", textColor: .white, systemImageName: "stop.fill"))
+                                            stopButton: AlarmButton(text: "Stop", textColor: .white, systemImageName: "stop.fill"),
+                                            secondaryButton: snooze, secondaryButtonBehavior: .custom)
         }
         let attributes = AlarmAttributes<ChumbyBackupMeta>(presentation: AlarmPresentation(alert: alert), metadata: nil, tintColor: .orange)
-        _ = try await AlarmManager.shared.schedule(id: e.id, configuration: .alarm(schedule: .fixed(e.fireAt), attributes: attributes))
+        let config = AlarmManager.AlarmConfiguration<ChumbyBackupMeta>.alarm(schedule: .fixed(e.fireAt), attributes: attributes,
+                                                                              stopIntent: ChumbyPhoneAlarmStopIntent(), secondaryIntent: ChumbyPhoneAlarmSnoozeIntent())
+        _ = try await AlarmManager.shared.schedule(id: e.id, configuration: config)
     }
     #else
     static var state: Auth { .denied }
@@ -298,6 +304,8 @@ final class ChumbyBackupAlarm: ObservableObject {
             await report()
         }
         await settle()
+        // put back once only: a second press that doesn't land ends it (the backups and the card stay)
+        if !shownList.contains(where: { $0.fireAt > Date() }) { await endShownSounding() }
     }
 
     // CI (-pose phonealarm): the ring's own alarm, for the build. It is scheduled for real (AlarmKit says "denied" in the
@@ -316,8 +324,10 @@ final class ChumbyBackupAlarm: ObservableObject {
         do { try await Kit.scheduleShown(e); note("AlarmKit: scheduled") } catch { note("AlarmKit (\(auth.rawValue)): \(error.localizedDescription)") }
         shownList = [e]
         note("armed: " + lane())
+        do { let r = try await chumbyTry { try await $0.raw("ring") }; note("reach: a=ring \(String(data: r.data, encoding: .utf8) ?? "?")") } catch { note("reach: a=ring failed: \(error)") }
         try? await Task.sleep(nanoseconds: 6_000_000_000)
         do { _ = try await ChumbyPhoneAlarmSnoozeIntent().perform() } catch { note("Snooze threw: \(error)") }
+        if case .failed? = ChumbyRingActions.lastOut { do { let a = try await chumbyTry { try await $0.ring("ringsnooze") }; note("direct ringsnooze: \(a)") } catch { note("direct ringsnooze failed: \(error)") } }
         note("after Snooze (\(String(describing: ChumbyRingActions.lastOut)), \(await RingDesk.shared.lastHow), routes \(chumbyRoutes(nil).map(\.absoluteString))): " + (shownList.isEmpty ? "none" : lane()))
         try? await Task.sleep(nanoseconds: 8_000_000_000)
         do { _ = try await ChumbyPhoneAlarmStopIntent().perform() } catch { note("Stop threw: \(error)") }
