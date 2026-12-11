@@ -2,6 +2,7 @@ import SwiftUI
 #if os(iOS)
 import UIKit
 import QuartzCore
+import GameController
 
 // Typing on the TV from the Remote (round 3 of tv-pass-1209). Three things made typing move what it must not:
 // 1. Every SwiftUI host above the Remote made room for the keyboard: the tab's page went 644 → 374 pt as it came, and
@@ -82,6 +83,12 @@ import QuartzCore
         guard !warmer, let r = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let screen = window?.screen.bounds.height ?? UIScreen.main.bounds.height
         if r.height > 100, r.minY < screen - 100 { shownAt = Date() }
+        // The keys row alone on screen with no full keyboard since the ask (reopening after a fold: 903+48, the keyboard
+        // itself never came, 2.6 s until the keeper's 1.5 s retake brought it): taken afresh after 0.3 s. Not on the cover
+        // display's blips, which come after the full keyboard has shown.
+        else if allowFocus, isFirstResponder, pending == nil, r.height > 0, r.height <= 100, r.minY < screen, shownAt < askedAt {
+            expectKeyboard("keys row alone", within: 0.3)
+        }
     }
     // Ready to take the keyboard: in a window that is key, in a scene that is in front. Asked before that, iOS made the
     // field first responder and never brought the keyboard (reopening after a fold, round 3: two asks, "taken", no
@@ -157,6 +164,8 @@ import QuartzCore
     private var notReady = 0
     private var retakes: [Date] = []
     func expectKeyboard(_ why: String, within: Double = 1.5) {
+        // A hardware keyboard shows the keys row alone by design: nothing to bring back.
+        if GCKeyboard.coalesced != nil { return }
         expectGen += 1
         let gen = expectGen, since = Date()
         DispatchQueue.main.asyncAfter(deadline: .now() + within) { [weak self] in
