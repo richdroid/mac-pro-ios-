@@ -12,9 +12,8 @@ import GameController
 // it. Now:
 // - What typing shows is TypingLook, read only by the small views it changes (the keyboard key, the field, the typing keys
 //   and the modifier on each piece that steps away). Turning typing on or off works out those views alone.
-// - The change itself is one dissolve run by Core Animation (RemoteTyping.dissolve): a still of the Remote as it is is laid
-//   over it, the change is made under the still with no animation, and the still fades. The render server runs the fade,
-//   so a main thread held by the keyboard can't stall it, and there is never a ghost or a snap.
+// - The change itself is one short fade of those views alone (RemoteTyping.dissolve), and nothing holds the main thread
+//   while it runs: the keyboard is asked for after the fade in and let go after the fade out.
 // - The keys he needs while typing (left, right, OK, Back, Done) are the Remote's own, in the pad's place, five on the
 //   transport's five places; not a row riding on the keyboard, which iOS showed after the keyboard (upright, sideways) or
 //   alone (after a fold).
@@ -49,7 +48,7 @@ struct ShownWhileTyping: ViewModifier {
     private(set) var on = UserDefaults.standard.string(forKey: "pose") == "type"
     // Opened by the TV wanting text: closed by itself when the TV lets go.
     private(set) var auto = false
-    // Where the Remote and its picture are on screen (SwiftUI's global space, the window's), for the dissolve's still.
+    // Where the Remote and its picture are on screen (SwiftUI's global space), for the build's log.
     var remote = CGRect.zero
     var pic = CGRect.zero
     // Where the keyboard's top is (infinity while it is down), for the build's frame log.
@@ -79,9 +78,9 @@ struct ShownWhileTyping: ViewModifier {
         KeyboardRoom.leaveOut(from: KeyboardRoomSpot.Spot.current, why)
         #endif
         let look = TypingLook.shared
-        dissolve(animated ? 0.2 : 0, "in") { look.on = true; look.away = true }
+        dissolve(animated ? Self.fadeIn : 0, "in") { look.on = true; look.away = true }
         #if os(iOS)
-        RemoteField.shared.focus(why, afterFade: animated ? 0.02 : 0)
+        RemoteField.shared.focus(why, afterFade: animated ? Self.fadeIn * RemoteTab.slow : 0)
         #endif
     }
     // Typing off: the pad back and the field and typing keys gone in one dissolve, the keyboard let go once its first frame
@@ -92,11 +91,17 @@ struct ShownWhileTyping: ViewModifier {
         endedAt = Date()
         TypingLog.note("typing off (\(why))")
         let look = TypingLook.shared
-        dissolve(animated ? 0.25 : 0, "out") { look.on = false; look.away = false }
+        dissolve(animated ? Self.fadeOut : 0, "out") { look.on = false; look.away = false }
         #if os(iOS)
-        RemoteField.shared.unfocus(afterFrame: animated)
+        RemoteField.shared.unfocus(after: animated ? Self.fadeOut * RemoteTab.slow : 0)
         #endif
     }
+    // Round 5b: a window still faded by Core Animation cost 130-330 ms to make on CI and drew nothing (the films showed a
+    // cut). The fade is SwiftUI's, which is cheap now that it redraws only the few views TypingLook changes, and nothing
+    // holds the main thread while it runs: the keyboard is asked for once the fade in is over (the field and the keys are
+    // already there, so the keyboard rises into a Remote that has said it is typing), and let go once the fade out is over
+    // (the pad is back whole under the keyboard as it leaves).
+    static let fadeIn = 0.18, fadeOut = 0.2
     func toggle(_ why: String) { if on { end(why) } else { begin(why) } }
     // The Remote's tab is shown again with typing still on (a pose's launch): the keyboard asked for.
     func retake(_ why: String) {
@@ -104,50 +109,13 @@ struct ShownWhileTyping: ViewModifier {
         if on, !RemoteField.shared.isFirstResponder { RemoteField.shared.focus(why, afterFade: 0) }
         #endif
     }
-    // The change made under a still of the Remote as it was, the still faded by Core Animation.
+    // The change, faded: only the small views TypingLook changes take part.
     private func dissolve(_ d: Double, _ why: String, _ change: () -> Void) {
-        var t = Transaction(); t.disablesAnimations = true
-        #if os(iOS)
-        if d > 0, let still = still(why) {
-            withTransaction(t, change)
-            UIView.animate(withDuration: d * RemoteTab.slow, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
-                still.alpha = 0
-            } completion: { [weak self] _ in
-                still.removeFromSuperview()
-                self?.stills.removeAll { $0 === still }
-            }
-            return
-        }
-        #endif
-        withTransaction(t, change)
+        TypingLog.note("fade \(why) \(Int(d * 1000)) ms")
+        if d > 0 { withAnimation(.easeInOut(duration: d * RemoteTab.slow), change) }
+        else { var t = Transaction(); t.disablesAnimations = true; withTransaction(t, change) }
     }
     #if os(iOS)
-    private var stills: [UIView] = []
-    // What the Remote shows now, as a still in the window over it: all of it but the picture above its foot (the TV's live
-    // picture keeps running; the foot is where the field and the bar trade places).
-    private func still(_ why: String) -> UIView? {
-        guard remote.width > 1, remote.height > 1, let w = KeyboardRoomSpot.Spot.current?.window ?? RemoteField.shared.window else { return nil }
-        let r = remote.intersection(w.bounds)
-        guard !r.isEmpty, let snap = w.resizableSnapshotView(from: r, afterScreenUpdates: false, withCapInsets: .zero) else { return nil }
-        snap.frame = r
-        snap.isUserInteractionEnabled = false
-        snap.accessibilityElementsHidden = true
-        let live = CGRect(x: pic.minX, y: pic.minY, width: pic.width, height: max(0, pic.height - 64)).intersection(r)
-        if !live.isEmpty {
-            let m = CAShapeLayer()
-            let p = UIBezierPath(rect: CGRect(origin: .zero, size: r.size))
-            p.append(UIBezierPath(rect: live.offsetBy(dx: -r.minX, dy: -r.minY)))
-            m.path = p.cgPath
-            m.fillRule = .evenOdd
-            snap.layer.mask = m
-        }
-        // A dissolve still running is in this still already.
-        for s in stills { s.removeFromSuperview() }
-        stills = [snap]
-        w.addSubview(snap)
-        TypingLog.note("dissolve \(why) over \(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))x\(Int(r.height)) pic \(Int(pic.minX)),\(Int(pic.minY)) \(Int(pic.width))x\(Int(pic.height)) window \(Int(w.bounds.width))x\(Int(w.bounds.height))")
-        return snap
-    }
     private var ours: Bool { on || RemoteField.shared.allowFocus || Date().timeIntervalSince(endedAt) < 1.5 }
     @objc private func frameChanged(_ n: Notification) {
         guard ours, let r = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, r.height > 0 else { return }
@@ -372,34 +340,19 @@ struct ShownWhileTyping: ViewModifier {
             self.focus("taken afresh")
         }
     }
-    // Typing off: the keyboard goes now, or once the next frame is drawn (the dissolve's first, so letting the keyboard go
-    // never holds its start). Nothing can take it again in between.
-    func unfocus(afterFrame: Bool = false) {
+    // Typing off: the keyboard goes now, or after `after` seconds (once the pad's fade back is over). Nothing can take it
+    // again in between.
+    func unfocus(after: Double = 0) {
         allowFocus = false
         pending = nil; link?.invalidate(); link = nil
         expectGen += 1
         guard isFirstResponder else { return }
-        guard afterFrame else { resignFirstResponder(); return }
+        guard after > 0 else { resignFirstResponder(); return }
         let gen = expectGen
-        let l = CADisplayLink(target: FrameOnce { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in
             guard let self, gen == self.expectGen, !self.allowFocus, self.isFirstResponder else { return }
             self.resignFirstResponder()
-        }, selector: #selector(FrameOnce.fire(_:)))
-        l.add(to: .main, forMode: .common)
-    }
-}
-
-// Runs once, at the next display frame, then lets its link go.
-final class FrameOnce: NSObject {
-    private let run: () -> Void
-    private var frames = 0
-    init(_ run: @escaping () -> Void) { self.run = run }
-    @objc func fire(_ l: CADisplayLink) {
-        frames += 1
-        // The second frame: the first is the one being drawn as the link starts, the change not yet on screen.
-        guard frames >= 2 else { return }
-        l.invalidate()
-        MainActor.assumeIsolated { run() }
+        }
     }
 }
 

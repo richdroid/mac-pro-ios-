@@ -132,8 +132,9 @@ jobs:
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/tv-second-open-$p.mp4 > /dev/null 2>&1 & REC=$!
             sleep 2
-            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0
-            sleep 7
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 -typeLog YES
+            # Open, the runner takes 8-15 s to draw a launch's first frame (r4 and r5 films): long enough to see the picture.
+            sleep 18
             kill -INT $REC; wait $REC
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
             shot episodes-$p $d 12 $M/repisode -tab 0 -pose episodes
