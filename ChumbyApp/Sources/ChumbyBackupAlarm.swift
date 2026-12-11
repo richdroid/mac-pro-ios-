@@ -296,7 +296,8 @@ final class ChumbyBackupAlarm: ObservableObject {
         let auth = Kit.state == .notDetermined ? await Kit.request() : Kit.state
         let now = Date(), e = BackupPlan.Entry(id: BackupPlan.stableID(ringAt: now, gen: 0, shown: true), ringAt: now, name: "Calendar: CR Shift: Screener", fireAt: now.addingTimeInterval(20), again: 3)
         do { try await Kit.scheduleShown(e); shownList = [e] } catch { failures.append("ci: \(error.localizedDescription)") }
-        print("phonealarm: auth \(auth.rawValue), armed \(shownList.count), listed \(Kit.ids.count), \(failures)")
+        let line = "phonealarm: auth \(auth.rawValue), armed \(shownList.count) for \(e.fireAt), listed \(Kit.ids.count), failures \(failures)\n"
+        if let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first { try? line.write(to: dir.appendingPathComponent("phonealarm.txt"), atomically: true, encoding: .utf8) }
     }
 
     func refreshStatus() {
