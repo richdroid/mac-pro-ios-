@@ -78,7 +78,7 @@ jobs:
             xcrun simctl io "$DEVICE" screenshot --display=$display dist/ref-$name.png > /dev/null 2>&1
             kill -INT $REC; wait $REC
             echo "dist/tv-$name.mp4 dist/ref-$name.png -1" >> dist/orient.txt
-            xcrun simctl spawn "$DEVICE" log show --last 34s --style compact --predicate 'category == "typing"' 2>/dev/null | grep -E 'typing|keyboard|wants text|asks for text|remote at|page at|frame typing|warmed|tick |letter|pose:|field:|layers ' > dist/log-typing-$name.txt
+            xcrun simctl spawn "$DEVICE" log show --last 34s --style compact --predicate 'category == "typing"' 2>/dev/null | grep -E 'typing|keyboard|wants text|asks for text|remote at|page at|frame typing|warmed|tick |letter|pose:|field:|layers |dissolve' > dist/log-typing-$name.txt
             grep -q 'typing on' dist/log-typing-$name.txt && ! grep -q 'keyboard [0-9]' dist/log-typing-$name.txt && echo "typing-$name" >> dist/NOKB.txt
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
           }
@@ -127,6 +127,15 @@ jobs:
             shot type-long-$p $d 10 $M/repisode -tab 0 -pose type -typeText "the grand budapest hotel extended edition"
             shot type-idle-$p $d 10 $M/ridle -tab 0 -pose type
             for S in repisode ridle rmint roffline rfilm; do shot $S-$p $d 9 $M/$S -tab 0; done
+            # A second launch (the picture kept on disk from the launches before), filmed from before it opens: the
+            # picture is never an empty box or a glyph (gate on f244ef2, HOLD 5).
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/tv-second-open-$p.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 2
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0
+            sleep 7
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
             shot episodes-$p $d 12 $M/repisode -tab 0 -pose episodes
             # Typing over a film playing; typing then leaving the tab (the keyboard must go); a word a letter at a time,
             # each letter's send timed ("letter sent N ms after it was typed").
@@ -180,10 +189,12 @@ jobs:
             xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-typing-fold-cover.png > dist/shot-cover.log 2>&1
             echo "dist/tv-typing-fold-2-cover.mp4 dist/tv-typing-fold-cover.png 6" >> dist/orient.txt
             sleep 3
-            $D "$DEVICE" pose open || true; sleep 1
             kill -INT $REC; wait $REC
-            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=3 --force dist/tv-typing-fold-3-reopen.mp4 > /dev/null 2>&1 & REC=$!
-            sleep 1
+            # The reopen filmed from before the open (gate on f244ef2: the film began with the keyboard already up).
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=3 --force dist/tv-typing-fold-3-reopen.mp4 > dist/rec-reopen.log 2>&1 & REC=$!
+            sleep 2
+            echo "reopen at $(date +%H:%M:%S.%N)" >> dist/rec-reopen.log
+            $D "$DEVICE" pose open || true; sleep 1
             # Back to open upright, the posture it was folded from, so before and after are the same shape (gate on 3ddc7a8).
             sleep 4; ensure_turn 3 portrait; sleep 4
             xcrun simctl io "$DEVICE" screenshot --display=3 dist/tv-typing-fold-reopen.png

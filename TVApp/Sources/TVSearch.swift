@@ -390,6 +390,9 @@ final class SearchStore: ObservableObject {
         }
         // Words of one letter only find what's his or what starts with it.
         if q.count < 2 { hits.removeAll { $0.match < 90 && $0.mine == 0 } }
+        // Slips of a key only when nothing is found for the words he typed: "Heat" listed "Heart of the Beast", "Robin
+        // Hood" and "Heartstopper" above the show Heat (whole-app review 12-11; 12-03 "rank by relevance across kinds").
+        if hits.contains(where: { $0.match >= 90 }) { hits.removeAll { $0.match <= 55 && $0.mine == 0 } }
         // Stable: on a full tie the order the sources gave.
         hits = hits.enumerated().sorted { a, b in a.element.rank != b.element.rank ? a.element.rank > b.element.rank : a.offset < b.offset }.map(\.element)
         // The one he most likely means, when it's clear enough: an exact or strong match, or one of his own.

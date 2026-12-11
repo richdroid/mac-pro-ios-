@@ -3,6 +3,208 @@ import SwiftUI
 import UIKit
 import QuartzCore
 import GameController
+#endif
+
+// Typing on the Remote, round 5 of tv-pass-1209 (gate of 2026-12-11 on f244ef2: the arrival came in two steps with a blank
+// Remote between, the keys row arrived late open upright and sideways, the leave showed an empty Remote, a ghost and a
+// snap). The cause was the same in each: typing was SwiftUI state on the whole Remote, so every change re-laid the whole
+// Remote while the keyboard request held the main thread, and SwiftUI's fades (which the main thread drives) stalled with
+// it. Now:
+// - What typing shows is TypingLook, read only by the small views it changes (the keyboard key, the field, the typing keys
+//   and the modifier on each piece that steps away). Turning typing on or off works out those views alone.
+// - The change itself is one dissolve run by Core Animation (RemoteTyping.dissolve): a still of the Remote as it is is laid
+//   over it, the change is made under the still with no animation, and the still fades. The render server runs the fade,
+//   so a main thread held by the keyboard can't stall it, and there is never a ghost or a snap.
+// - The keys he needs while typing (left, right, OK, Back, Done) are the Remote's own, in the pad's place, five on the
+//   transport's five places; not a row riding on the keyboard, which iOS showed after the keyboard (upright, sideways) or
+//   alone (after a fold).
+
+// What typing shows. Read only by the small views it changes, never by the Remote's own body.
+@MainActor @Observable final class TypingLook {
+    static let shared = TypingLook()
+    // Typing is on: the keyboard key lit.
+    var on = UserDefaults.standard.string(forKey: "pose") == "type"
+    // The pad, the transport, the keys by the pad and the tiles stepped away; the field on the picture's foot and the typing
+    // keys in the pad's place.
+    var away = UserDefaults.standard.string(forKey: "pose") == "type"
+}
+// Gone while typing: the pad, the transport, the keys by the pad, the tiles, the bar on the picture's foot.
+struct AwayWhileTyping: ViewModifier {
+    private let look = TypingLook.shared
+    func body(content: Content) -> some View {
+        content.opacity(look.away ? 0 : 1).allowsHitTesting(!look.away).accessibilityHidden(look.away)
+    }
+}
+// There only while typing: the field and the typing keys.
+struct ShownWhileTyping: ViewModifier {
+    private let look = TypingLook.shared
+    func body(content: Content) -> some View {
+        content.opacity(look.away ? 1 : 0).allowsHitTesting(look.away).accessibilityHidden(!look.away)
+    }
+}
+
+// Typing's one owner: on and off, the keyboard asked for and let go, the system's own hides (a fold), and the dissolve.
+@MainActor final class RemoteTyping: NSObject {
+    static let shared = RemoteTyping()
+    private(set) var on = UserDefaults.standard.string(forKey: "pose") == "type"
+    // Opened by the TV wanting text: closed by itself when the TV lets go.
+    private(set) var auto = false
+    // Where the Remote and its picture are on screen (SwiftUI's global space, the window's), for the dissolve's still.
+    var remote = CGRect.zero
+    var pic = CGRect.zero
+    // Where the keyboard's top is (infinity while it is down), for the build's frame log.
+    private(set) var keyboardTop = CGFloat.infinity
+    private var pressedAt = Date.distantPast
+    private var endedAt = Date.distantPast
+    private var refocusTimes: [Date] = []
+    private var refocusGen = 0
+    override private init() {
+        super.init()
+        #if os(iOS)
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(frameChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        nc.addObserver(self, selector: #selector(willShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
+        nc.addObserver(self, selector: #selector(willHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        RemoteField.shared.onLost = { RemoteTyping.shared.end("keyboard lost") }
+        #endif
+    }
+    // Typing on: the field and the typing keys in, the pad away, in one dissolve; the keyboard asked for once the
+    // dissolve's first frame is drawn, so the request (150-360 ms of a held main thread on CI) never holds its start.
+    func begin(_ why: String, auto: Bool = false, animated: Bool = true) {
+        guard !on else { return }
+        on = true; self.auto = auto
+        pressedAt = Date()
+        TypingLog.note("typing on (\(why))")
+        #if os(iOS)
+        KeyboardRoom.leaveOut(from: KeyboardRoomSpot.Spot.current, why)
+        #endif
+        let look = TypingLook.shared
+        dissolve(animated ? 0.2 : 0, "in") { look.on = true; look.away = true }
+        #if os(iOS)
+        RemoteField.shared.focus(why, afterFade: animated ? 0.02 : 0)
+        #endif
+    }
+    // Typing off: the pad back and the field and typing keys gone in one dissolve, the keyboard let go once its first frame
+    // is drawn. The pad is whole under the keyboard as the keyboard leaves: no empty Remote, no ghost, no snap.
+    func end(_ why: String, animated: Bool = true) {
+        guard on else { return }
+        on = false; auto = false
+        endedAt = Date()
+        TypingLog.note("typing off (\(why))")
+        let look = TypingLook.shared
+        dissolve(animated ? 0.25 : 0, "out") { look.on = false; look.away = false }
+        #if os(iOS)
+        RemoteField.shared.unfocus(afterFrame: animated)
+        #endif
+    }
+    func toggle(_ why: String) { if on { end(why) } else { begin(why) } }
+    // The Remote's tab is shown again with typing still on (a pose's launch): the keyboard asked for.
+    func retake(_ why: String) {
+        #if os(iOS)
+        if on, !RemoteField.shared.isFirstResponder { RemoteField.shared.focus(why, afterFade: 0) }
+        #endif
+    }
+    // The change made under a still of the Remote as it was, the still faded by Core Animation.
+    private func dissolve(_ d: Double, _ why: String, _ change: () -> Void) {
+        var t = Transaction(); t.disablesAnimations = true
+        #if os(iOS)
+        if d > 0, let still = still(why) {
+            withTransaction(t, change)
+            UIView.animate(withDuration: d * RemoteTab.slow, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                still.alpha = 0
+            } completion: { [weak self] _ in
+                still.removeFromSuperview()
+                self?.stills.removeAll { $0 === still }
+            }
+            return
+        }
+        #endif
+        withTransaction(t, change)
+    }
+    #if os(iOS)
+    private var stills: [UIView] = []
+    // What the Remote shows now, as a still in the window over it: all of it but the picture above its foot (the TV's live
+    // picture keeps running; the foot is where the field and the bar trade places).
+    private func still(_ why: String) -> UIView? {
+        guard remote.width > 1, remote.height > 1, let w = KeyboardRoomSpot.Spot.current?.window ?? RemoteField.shared.window else { return nil }
+        let r = remote.intersection(w.bounds)
+        guard !r.isEmpty, let snap = w.resizableSnapshotView(from: r, afterScreenUpdates: false, withCapInsets: .zero) else { return nil }
+        snap.frame = r
+        snap.isUserInteractionEnabled = false
+        snap.accessibilityElementsHidden = true
+        let live = CGRect(x: pic.minX, y: pic.minY, width: pic.width, height: max(0, pic.height - 64)).intersection(r)
+        if !live.isEmpty {
+            let m = CAShapeLayer()
+            let p = UIBezierPath(rect: CGRect(origin: .zero, size: r.size))
+            p.append(UIBezierPath(rect: live.offsetBy(dx: -r.minX, dy: -r.minY)))
+            m.path = p.cgPath
+            m.fillRule = .evenOdd
+            snap.layer.mask = m
+        }
+        // A dissolve still running is in this still already.
+        for s in stills { s.removeFromSuperview() }
+        stills = [snap]
+        w.addSubview(snap)
+        TypingLog.note("dissolve \(why) over \(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))x\(Int(r.height)) pic \(Int(pic.minX)),\(Int(pic.minY)) \(Int(pic.width))x\(Int(pic.height)) window \(Int(w.bounds.width))x\(Int(w.bounds.height))")
+        return snap
+    }
+    private var ours: Bool { on || RemoteField.shared.allowFocus || Date().timeIntervalSince(endedAt) < 1.5 }
+    @objc private func frameChanged(_ n: Notification) {
+        guard ours, let r = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, r.height > 0 else { return }
+        RemoteTab.slowWindows()
+        let screen = UIScreen.main.bounds
+        keyboardTop = r.minY < screen.height - 1 ? r.minY : .infinity
+        // How far the keyboard reaches up at this screen size, kept once it has gone (folded sideways the picture is sized
+        // to end above it).
+        if r.minY < screen.height - 1, r.height > 100 { RemoteTab.reachSeen[RemoteTab.screenKey] = screen.height - r.minY }
+        TypingLog.note("keyboard \(Int(r.minY))+\(Int(r.height)) after \(Int(Date().timeIntervalSince(pressedAt) * 1000)) ms (asked \(Int(Date().timeIntervalSince(RemoteField.shared.askedAt) * 1000)) ms ago)")
+    }
+    @objc private func willShow(_ n: Notification) {
+        guard on else { return }
+        LayerWatch.shared.watch("show")
+    }
+    @objc private func willHide(_ n: Notification) {
+        // The reach measured while it was up, taken in now it has gone, so the picture never changes size while it is up.
+        // A change under 4 pt is not taken (fresh install, folded sideways: 241 against 242 grew the picture 1-2 pt).
+        for (k, v) in RemoteTab.reachSeen {
+            let old = RemoteTab.keyboardReach[k] ?? RemoteTab.defaultReach(UIScreen.main.bounds.height)
+            if abs(v - old) >= 4 { RemoteTab.keyboardReach[k] = v }
+        }
+        UserDefaults.standard.set(RemoteTab.keyboardReach.mapValues { Double($0) }, forKey: RemoteTab.reachKey)
+        guard ours else { return }
+        let f = RemoteField.shared
+        // The field letting the keyboard go to take it again at once (its keeper): not a hide.
+        if f.cycling { return }
+        // Put away by the system while the field keeps its focus (the cover display): the system's to bring back; the
+        // field's keeper takes it afresh if it has not come back within a second.
+        if on, f.isFirstResponder {
+            let r = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+            TypingLog.note("keyboard hidden by the system (\(Int(r?.minY ?? -1))+\(Int(r?.height ?? -1))) with the field still focused: left to come back")
+            f.expectKeyboard("hidden by the system", within: 1.0)
+            return
+        }
+        keyboardTop = .infinity
+        LayerWatch.shared.watch("hide")
+        keyboardWent("keyboard hidden")
+    }
+    // The keyboard went with typing still on and the field without its focus (a fold built the Remote afresh): asked again
+    // 150 ms after the last hide of a burst, at most four times in 3 s, so nothing can loop.
+    private func keyboardWent(_ why: String) {
+        guard on else { TypingLog.note("\(why): typing was off"); return }
+        refocusGen += 1
+        let gen = refocusGen, now = Date()
+        refocusTimes = refocusTimes.filter { now.timeIntervalSince($0) < 3 } + [now]
+        guard refocusTimes.count <= 4 else { TypingLog.note("\(why): keyboard NOT asked again (four in 3 s): typing ends"); end("keyboard kept going"); return }
+        TypingLog.note("\(why): typing kept, keyboard asked again")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self, self.on, gen == self.refocusGen, !RemoteField.shared.isFirstResponder else { return }
+            RemoteField.shared.focus("asked again", afterFade: 0)
+        }
+    }
+    #endif
+}
+
+#if os(iOS)
 
 // Typing on the TV from the Remote (round 3 of tv-pass-1209). Three things made typing move what it must not:
 // 1. Every SwiftUI host above the Remote made room for the keyboard: the tab's page went 644 → 374 pt as it came, and
@@ -47,7 +249,7 @@ import GameController
         attributedPlaceholder = NSAttributedString(string: "Type on the TV", attributes: [.foregroundColor: UIColor.white.withAlphaComponent(0.55)])
         accessibilityLabel = "Type on the TV"
         addTarget(self, action: #selector(edited), for: .editingChanged)
-        inputAccessoryView = Self.bar(self)
+        inputAccessoryView = Self.canary()
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(becameKey(_:)), name: UIWindow.didBecomeKeyNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(sceneActive(_:)), name: UIScene.didActivateNotification, object: nil)
@@ -56,27 +258,15 @@ import GameController
     override var canBecomeFirstResponder: Bool { allowFocus || warmer }
     @objc private func edited() { onEdit(text ?? "") }
     func textFieldShouldReturn(_ textField: UITextField) -> Bool { onReturn(); return false }
-    // The keys still wanted while typing, on the keyboard itself (rework spec 1202, 5.4.3): left, right, OK, Back, and
-    // Done at the end. A toolbar as the field's accessory: drawn by iOS in its glass groups, and it arrives and leaves
-    // in the keyboard's own move, in step, because it is part of the keyboard.
-    private static func bar(_ f: RemoteField) -> UIToolbar {
-        let t = UIToolbar(frame: CGRect(x: 0, y: 0, width: 400, height: 44))
-        func key(_ symbol: String, _ label: String, _ name: String) -> UIBarButtonItem {
-            let i = UIBarButtonItem(image: UIImage(systemName: symbol), primaryAction: UIAction { [weak f] _ in f?.onKey(name) })
-            i.accessibilityLabel = label
-            return i
-        }
-        let ok = UIBarButtonItem(title: "OK", primaryAction: UIAction { [weak f] _ in f?.onKey("ok") })
-        ok.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: 17, weight: .semibold)], for: .normal)
-        ok.accessibilityLabel = "OK"
-        let done = UIBarButtonItem(title: "Done", primaryAction: UIAction { [weak f] _ in f?.onDone() })
-        done.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: 17, weight: .semibold)], for: .normal)
-        t.items = [key("chevron.left", "Left", "left"), key("chevron.right", "Right", "right"), ok,
-                   key("arrow.uturn.backward", "Back", "back"), .flexibleSpace(), done]
-        t.tintColor = UIColor(TVLook.accent)
-        t.sizeToFit()
-        t.autoresizingMask = [.flexibleWidth]
-        return t
+    // No keys row on the keyboard any more (round 5): the typing keys are the Remote's own, in the pad's place. One clear
+    // point is left as the field's accessory, so a keyboard that comes back as its accessory alone (reopening after a
+    // fold: 903+48, the keyboard itself never came) is still seen, and taken afresh after 0.3 s (keyboardFrame).
+    private static func canary() -> UIView {
+        let v = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 1))
+        v.backgroundColor = .clear
+        v.isUserInteractionEnabled = false
+        v.autoresizingMask = [.flexibleWidth]
+        return v
     }
     // The full keyboard on its way up (taller than the keys row, its top on screen), whoever asked.
     @objc private func keyboardFrame(_ n: Notification) {
@@ -163,7 +353,7 @@ import GameController
     private var expectGen = 0
     private var notReady = 0
     private var retakes: [Date] = []
-    func expectKeyboard(_ why: String, within: Double = 1.5) {
+    func expectKeyboard(_ why: String, within: Double = 1.0) {
         // A hardware keyboard shows the keys row alone by design: nothing to bring back.
         if GCKeyboard.coalesced != nil { return }
         expectGen += 1
@@ -182,12 +372,34 @@ import GameController
             self.focus("taken afresh")
         }
     }
-    // Typing off: the keyboard goes now, its accessory row with it.
-    func unfocus() {
+    // Typing off: the keyboard goes now, or once the next frame is drawn (the dissolve's first, so letting the keyboard go
+    // never holds its start). Nothing can take it again in between.
+    func unfocus(afterFrame: Bool = false) {
         allowFocus = false
         pending = nil; link?.invalidate(); link = nil
         expectGen += 1
-        if isFirstResponder { resignFirstResponder() }
+        guard isFirstResponder else { return }
+        guard afterFrame else { resignFirstResponder(); return }
+        let gen = expectGen
+        let l = CADisplayLink(target: FrameOnce { [weak self] in
+            guard let self, gen == self.expectGen, !self.allowFocus, self.isFirstResponder else { return }
+            self.resignFirstResponder()
+        }, selector: #selector(FrameOnce.fire(_:)))
+        l.add(to: .main, forMode: .common)
+    }
+}
+
+// Runs once, at the next display frame, then lets its link go.
+final class FrameOnce: NSObject {
+    private let run: () -> Void
+    private var frames = 0
+    init(_ run: @escaping () -> Void) { self.run = run }
+    @objc func fire(_ l: CADisplayLink) {
+        frames += 1
+        // The second frame: the first is the one being drawn as the link starts, the change not yet on screen.
+        guard frames >= 2 else { return }
+        l.invalidate()
+        MainActor.assumeIsolated { run() }
     }
 }
 

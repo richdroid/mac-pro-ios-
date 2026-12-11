@@ -639,7 +639,7 @@ struct SeasonPivot: View {
         .frame(maxWidth: .infinity).frame(height: max(height, 44))
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { span = $0 }
         // The edge fades the peeking titles out instead of cutting a letter square.
-        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.07), .init(color: .black, location: 0.93), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.16), .init(color: .black, location: 0.84), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Seasons")
     }
