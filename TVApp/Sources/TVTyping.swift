@@ -19,12 +19,20 @@ import QuartzCore
     static let shared = RemoteField()
     // Only while typing is on may the field have the keyboard: the system can't hand it back after typing ended.
     private(set) var allowFocus = false
+    // A copy that only loads the keyboard as this field has it (dark, its keys row), out of sight (KeyboardWarm).
+    var warmer = false
+    // True while the field lets the keyboard go and takes it again itself: the Remote's notices ignore that hide.
+    private(set) var cycling = false
     var onKey: (String) -> Void = { _ in }
     var onDone: () -> Void = {}
     var onReturn: () -> Void = {}
     var onEdit: (String) -> Void = { _ in }
+    // The keeper gave up (three retakes in 5 s and still no keyboard): typing ends, so the pad and its keyboard key come back.
+    var onLost: () -> Void = {}
     // When the last ask for the keyboard was made (the build's timing: ask to the keyboard's notice).
     var askedAt = Date.distantPast
+    // When the full keyboard was last seen on its way up (not the keys row alone): what the keeper below checks.
+    private(set) var shownAt = Date.distantPast
     override init(frame: CGRect) {
         super.init(frame: frame)
         delegate = self
@@ -39,9 +47,12 @@ import QuartzCore
         accessibilityLabel = "Type on the TV"
         addTarget(self, action: #selector(edited), for: .editingChanged)
         inputAccessoryView = Self.bar(self)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(becameKey(_:)), name: UIWindow.didBecomeKeyNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(sceneActive(_:)), name: UIScene.didActivateNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError("not from a storyboard") }
-    override var canBecomeFirstResponder: Bool { allowFocus }
+    override var canBecomeFirstResponder: Bool { allowFocus || warmer }
     @objc private func edited() { onEdit(text ?? "") }
     func textFieldShouldReturn(_ textField: UITextField) -> Bool { onReturn(); return false }
     // The keys still wanted while typing, on the keyboard itself (rework spec 1202, 5.4.3): left, right, OK, Back, and
@@ -66,18 +77,107 @@ import QuartzCore
         t.autoresizingMask = [.flexibleWidth]
         return t
     }
+    // The full keyboard on its way up (taller than the keys row, its top on screen), whoever asked.
+    @objc private func keyboardFrame(_ n: Notification) {
+        guard !warmer, let r = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let screen = window?.screen.bounds.height ?? UIScreen.main.bounds.height
+        if r.height > 100, r.minY < screen - 100 { shownAt = Date() }
+    }
+    // Ready to take the keyboard: in a window that is key, in a scene that is in front. Asked before that, iOS made the
+    // field first responder and never brought the keyboard (reopening after a fold, round 3: two asks, "taken", no
+    // keyboard notice); the ask now waits for the window or the scene, and the keeper checks it came.
+    private var ready: Bool {
+        guard let w = window else { return false }
+        return w.isKeyWindow && w.windowScene?.activationState == .foregroundActive
+    }
+    @objc private func becameKey(_ n: Notification) {
+        guard allowFocus, let w = n.object as? UIWindow, w === window else { return }
+        settle("window key")
+    }
+    @objc private func sceneActive(_ n: Notification) {
+        guard allowFocus, let sc = n.object as? UIScene, sc === window?.windowScene else { return }
+        settle("scene in front")
+    }
+    // The window or the scene became ready: the keyboard asked for now if it is not up.
+    private func settle(_ why: String) {
+        guard allowFocus, pending == nil else { return }
+        if !isFirstResponder { focus(why) } else if shownAt < askedAt { expectKeyboard(why, within: 0.15) }
+    }
     // Typing on: the keyboard, now. Asked again by the Remote after the system put it away (a fold).
     func focus(_ why: String) {
         allowFocus = true
         guard !isFirstResponder else { return }
         guard window != nil else { TypingLog.note("field: \(why), not in a window yet"); return }
+        // Not ready: asked when the window or scene says so, or after 0.9 s whatever they say (three looks 0.3 s apart).
+        if !ready && notReady < 3 {
+            notReady += 1
+            TypingLog.note("field: \(why), window not key or not in front yet: asked once it is")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self, self.allowFocus, !self.isFirstResponder, self.pending == nil else { return }
+                self.focus(why)
+            }
+            return
+        }
+        notReady = 0
         askedAt = Date()
         let ok = becomeFirstResponder()
-        TypingLog.note("field: \(why), asked for the keyboard (\(ok ? "taken" : "refused"))")
+        TypingLog.note("field: \(why), asked for the keyboard (\(ok ? "taken" : "refused")) in \(Int(Date().timeIntervalSince(askedAt) * 1000)) ms")
+        if ok { expectKeyboard(why) }
+    }
+    // Typing on, from the Remote (HOLD 1 of round 3): the Remote fades its pad at once, and the keyboard is asked for only
+    // once a frame drawn at or after the fade's end is on screen. Asking at once blocked the app 140-450 ms inside
+    // becomeFirstResponder while the system keyboard already moved, so the pad's fade started late and the keys row rode
+    // over the pad and the transport for 100-200 ms.
+    private var pending: (why: String, at: CFTimeInterval)?
+    private var link: CADisplayLink?
+    func focus(_ why: String, afterFade fade: Double) {
+        allowFocus = true
+        guard !isFirstResponder else { return }
+        // One ask at a time: typing's own turn on after the key's touch-down keeps the first.
+        if pending != nil { return }
+        pending = (why, CACurrentMediaTime() + fade)
+        if link == nil {
+            let l = CADisplayLink(target: self, selector: #selector(frameDrawn(_:)))
+            l.add(to: .main, forMode: .common)
+            link = l
+        }
+    }
+    // l.timestamp is when the last frame went on screen.
+    @objc private func frameDrawn(_ l: CADisplayLink) {
+        guard let p = pending, allowFocus else { pending = nil; link?.invalidate(); link = nil; return }
+        guard l.timestamp >= p.at else { return }
+        pending = nil; link?.invalidate(); link = nil
+        focus(p.why)
+    }
+    var asking: Bool { pending != nil }
+    // The keeper (HOLD 2 and 3 of round 3): after an ask, or after a hide the system made while the field kept its focus,
+    // the full keyboard must show within a moment. If it does not, the field lets the keyboard go and takes it again,
+    // at most three times in 5 s, so neither the system nor the app can keep the other going.
+    private var expectGen = 0
+    private var notReady = 0
+    private var retakes: [Date] = []
+    func expectKeyboard(_ why: String, within: Double = 1.5) {
+        expectGen += 1
+        let gen = expectGen, since = Date()
+        DispatchQueue.main.asyncAfter(deadline: .now() + within) { [weak self] in
+            guard let self, gen == self.expectGen, self.allowFocus, self.pending == nil, self.window != nil else { return }
+            guard self.shownAt < since else { return }
+            let now = Date()
+            self.retakes = self.retakes.filter { now.timeIntervalSince($0) < 5 } + [now]
+            guard self.retakes.count <= 3 else { TypingLog.note("keyboard still away (\(why)): not taken again, three in 5 s; typing ends"); self.onLost(); return }
+            guard self.ready else { TypingLog.note("keyboard still away (\(why)): waiting for the window to be key"); return }
+            TypingLog.note("keyboard never came (\(why)): the field takes it afresh")
+            self.cycling = true
+            if self.isFirstResponder { self.resignFirstResponder() }
+            self.cycling = false
+            self.focus("taken afresh")
+        }
     }
     // Typing off: the keyboard goes now, its accessory row with it.
     func unfocus() {
         allowFocus = false
+        pending = nil; link?.invalidate(); link = nil
+        expectGen += 1
         if isFirstResponder { resignFirstResponder() }
     }
 }
@@ -108,7 +208,8 @@ struct RemoteFieldHost: UIViewRepresentable {
         override func didMoveToWindow() {
             super.didMoveToWindow()
             if window != nil, RemoteField.shared.superview === self, RemoteField.shared.allowFocus, !RemoteField.shared.isFirstResponder {
-                RemoteField.shared.focus("window")
+                // Not from inside the layout pass that moved it: the next turn, once the window is ready (RemoteField.ready).
+                DispatchQueue.main.async { let f = RemoteField.shared; if f.allowFocus, !f.isFirstResponder, f.superview === self { f.focus("window") } }
             }
         }
     }

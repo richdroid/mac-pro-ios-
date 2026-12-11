@@ -505,6 +505,7 @@ final class TVModel {
     func warmBanners() {
         let urls = (status?.apps ?? []).filter(\.hasIcon).compactMap { url("/api/tv/icon?pkg=\($0.pkg)&v=2") }
         ImageStore.shared.warm(urls)
+        ImageStore.shared.warmKept()
     }
     func url(_ path: String) -> URL? { URL(string: address.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path) }
     func start() {

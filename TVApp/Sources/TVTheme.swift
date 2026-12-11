@@ -94,10 +94,25 @@ final class ImageStore {
         return dir
     }()
     nonisolated static func bannerFile(_ url: URL) -> URL? {
+        // A picture asked to be kept (the Remote's episode still): kept beside the banners, by its whole address.
+        if let dir = bannerDir, kept().contains(url.absoluteString) {
+            let name = url.absoluteString.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : "_" }.joined()
+            return dir.appendingPathComponent("kept-" + String(name.suffix(120)))
+        }
         guard url.path.hasSuffix("/icon"), let q = url.query, let dir = bannerDir else { return nil }
         let name = q.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : "_" }.joined()
         return dir.appendingPathComponent(name)
     }
+    // Pictures kept on disk like the banners, so a cold launch draws them from its first frame: the Remote's episode still
+    // (round 3, HOLD 6: open flat, the picture box was empty and dark for about 0.5 s on first open while it was fetched).
+    nonisolated static func kept() -> [String] { UserDefaults.standard.stringArray(forKey: "keptPictures") ?? [] }
+    static func keep(_ url: URL) {
+        var k = kept()
+        guard !k.contains(url.absoluteString) else { return }
+        k.append(url.absoluteString)
+        UserDefaults.standard.set(Array(k.suffix(12)), forKey: "keptPictures")
+    }
+    func warmKept() { warm(Self.kept().compactMap(URL.init(string:))) }
     // Pictures with nothing in them, like a white logo flattened onto white: known as soon as the picture is, so a
     // banner never draws the blank first.
     private var flats: Set<URL> = []
@@ -133,7 +148,7 @@ final class ImageStore {
                 if let (d, resp) = try? await Self.session.data(from: url), (resp as? HTTPURLResponse)?.statusCode == 200 { got = d; break }
             }
             guard let d = got, let i = Self.decode(d, maxPixels: 1400) else { return nil }
-            if icon, let file = Self.bannerFile(url) { try? d.write(to: file, options: .atomic) }
+            if let file = Self.bannerFile(url) { try? d.write(to: file, options: .atomic) }
             #if canImport(UIKit)
             // The same renderer the pages used before, at the screen's own scale, so the stretched blur looks the same.
             func shrink(_ side: Int) -> TVImage {

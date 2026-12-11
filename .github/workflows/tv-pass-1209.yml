@@ -189,7 +189,7 @@ jobs:
             xcrun simctl io "$DEVICE" screenshot --display=3 dist/tv-typing-fold-reopen.png
             echo "dist/tv-typing-fold-3-reopen.mp4 dist/tv-typing-fold-reopen.png -1" >> dist/orient.txt
             kill -INT $REC; wait $REC
-            xcrun simctl spawn "$DEVICE" log show --last 60s --style compact --predicate 'category == "typing"' 2>/dev/null | grep -E "typing|keyboard|frame typing|posture|remote at|letter" > dist/log-fold.txt
+            xcrun simctl spawn "$DEVICE" log show --last 150s --style compact --predicate 'category == "typing"' 2>/dev/null | grep -E "typing|keyboard|field|frame typing|posture|remote at|letter" > dist/log-fold.txt
             fi
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
           fi

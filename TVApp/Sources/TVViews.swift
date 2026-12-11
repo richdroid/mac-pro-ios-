@@ -1142,9 +1142,14 @@ struct EpisodeStill: View {
     @State private var looked = false
     // The still already known, so a return to the Remote draws it from the first frame.
     var known: String? {
-        guard let s = nextUp.series, let e = NextUp.cached(s.imdb)?.episodes.first(where: { $0.id == s.current }), !e.thumb.isEmpty else { return nil }
+        guard let s = nextUp.series else { return nil }
+        guard let e = NextUp.cached(s.imdb)?.episodes.first(where: { $0.id == s.current }), !e.thumb.isEmpty else {
+            // Kept from the last launch with its picture (ImageStore.keep), so a cold open draws the still at once.
+            return UserDefaults.standard.string(forKey: Self.keptKey(s))
+        }
         return e.thumb
     }
+    static func keptKey(_ s: NextUp.Series) -> String { "still." + s.imdb + "." + s.current }
     var body: some View {
         ZStack {
             if let u = (still ?? known).flatMap(URL.init(string:)) {
@@ -1162,6 +1167,7 @@ struct EpisodeStill: View {
         .task(id: nextUp.series) {
             guard let s = nextUp.series, let m = await NextUp.meta(s.imdb),
                   let e = m.episodes.first(where: { $0.id == s.current }), !e.thumb.isEmpty else { still = nil; looked = true; return }
+            if let u = URL(string: e.thumb) { ImageStore.keep(u); UserDefaults.standard.set(e.thumb, forKey: Self.keptKey(s)) }
             if still != e.thumb { withAnimation(.easeOut(duration: 0.25)) { still = e.thumb } }
         }
     }
@@ -1805,13 +1811,17 @@ struct RemoteTab: View {
             .accessibilityAction { typing.toggle() }
     }
     // Typing begins: the field asks for the keyboard at once, in the touch's own turn, before any view is worked out again.
+    // Round 3, HOLD 1: the pad, the transport and the keys by the pad fade at the ask (80 ms), and the keyboard is asked
+    // for once that faded frame is on screen (RemoteField.focus(_:afterFade:)), so its keys row never rides over them.
     func takeKeyboard(_ why: String) {
-        pressedAt = Date()
         #if os(iOS)
+        if pressedAt < Date().addingTimeInterval(-1) || !RemoteField.shared.asking { pressedAt = Date() }
         KeyboardRoom.leaveOut(from: KeyboardRoomSpot.Spot.current, why)
-        RemoteField.shared.focus(why)
+        if !kbUp { withAnimation(.easeOut(duration: Self.padFade)) { kbUp = true } }
+        RemoteField.shared.focus(why, afterFade: Self.padFade)
         #endif
     }
+    static let padFade = 0.08 * slow
     // One of the four keys by the pad: Back, Home, the keyboard key (lit while typing), Menu.
     @ViewBuilder func boardKey(_ i: Int, _ size: CGFloat) -> some View {
         switch i {
@@ -1945,12 +1955,12 @@ struct RemoteTab: View {
         let gen = refocusGen
         let now = Date()
         refocusTimes = refocusTimes.filter { now.timeIntervalSince($0) < 3 } + [now]
-        guard refocusTimes.count <= 4 else { TypingLog.note("\(why): typing kept, keyboard NOT asked again (four in 3 s)"); return }
+        guard refocusTimes.count <= 4 else { TypingLog.note("\(why): keyboard NOT asked again (four in 3 s): typing ends"); typing = false; return }
         TypingLog.note("\(why): typing kept, keyboard asked again")
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 150_000_000)
             #if os(iOS)
-            if typing, gen == refocusGen { KeyboardRoom.leaveOut(from: KeyboardRoomSpot.Spot.current, "refocus"); RemoteField.shared.focus("asked again") }
+            if typing, gen == refocusGen, !RemoteField.shared.isFirstResponder { takeKeyboard("asked again") }
             #endif
         }
     }
@@ -2103,14 +2113,34 @@ struct RemoteTab: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { n in
             guard kbUp || typing else { return }
+            let f = RemoteField.shared
+            // The field letting the keyboard go to take it again at once (its keeper): not a hide.
+            if f.cycling { return }
+            // Round 3, HOLD 3: on the cover display the system put the keyboard away (to the keys row alone, 48 pt) and
+            // brought it back every 0.5 s while the field kept its focus, and each hide asked for it again. While the field
+            // keeps its focus the keyboard is the system's to bring back: nothing here moves or asks, and the field's keeper
+            // takes it afresh only if it has not come back within a second.
+            if typing, f.isFirstResponder {
+                let r = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+                TypingLog.note("keyboard hidden by the system (\(Int(r?.minY ?? -1))+\(Int(r?.height ?? -1))) with the field still focused: left to come back")
+                f.expectKeyboard("hidden by the system", within: 1.0)
+                return
+            }
             keyboardTop = .infinity
             #if os(iOS)
             LayerWatch.shared.watch("hide")
             #endif
             // The pad, the transport and the keys come back as the keyboard goes, on its own move; the field fades with it.
             // Back only in the keyboard's last third, once its keys row has gone below them.
-            if kbUp { let d = Self.keyboardSeconds(n); withAnimation(.easeIn(duration: d / 3).delay(d * 2 / 3)) { kbUp = false } }
-            Self.keyboardReach.merge(Self.reachSeen) { _, new in new }
+            // While typing is still on (the field lost its focus: a fold rebuilt the Remote) the pad stays away, since the
+            // keyboard is asked for again at once; it comes back only if typing ends.
+            if kbUp, !typing { let d = Self.keyboardSeconds(n); withAnimation(.easeIn(duration: d / 3).delay(d * 2 / 3)) { kbUp = false } }
+            // Round 3, HOLD 5: a measured reach within 4 pt of the one in use is not taken (fresh install, folded sideways:
+            // 241 measured against the 242 assumed grew the picture 1-2 pt as the first keyboard left).
+            for (k, v) in Self.reachSeen {
+                let old = Self.keyboardReach[k] ?? (UIScreen.main.bounds.height * 0.52).rounded()
+                if abs(v - old) >= 4 { Self.keyboardReach[k] = v }
+            }
             UserDefaults.standard.set(Self.keyboardReach.mapValues { Double($0) }, forKey: "keyboardReach")
             // Put away by the system while typing is still on (a fold, the cover display taking over): taken again.
             keyboardWent("keyboard hidden")
@@ -2132,10 +2162,15 @@ struct RemoteTab: View {
         .onChange(of: typing) { _, t in
             TypingLog.note("typing \(t ? "on" : "off")")
             // The field takes the keyboard in this same turn, or lets it go: nothing waits for a view to be built.
-            if t { if pressedAt < Date().addingTimeInterval(-1) { pressedAt = Date() } } else { autoTyping = false }
+            if !t { autoTyping = false }
             #if os(iOS)
-            if t { KeyboardRoom.leaveOut(from: KeyboardRoomSpot.Spot.current, "typing"); RemoteField.shared.focus("typing on") }
-            else { RemoteField.shared.unfocus() }
+            if t { takeKeyboard("typing on") }
+            else {
+                // A keyboard that never came has no hide notice to bring the pad back on: brought back here.
+                let none = !RemoteField.shared.isFirstResponder
+                RemoteField.shared.unfocus()
+                if none, kbUp { withAnimation(.easeOut(duration: 0.12 * Self.slow)) { kbUp = false } }
+            }
             #endif
         }
         // The build's typing film ("-typeCycle YES"): the keyboard comes and goes every 5 s, as the keyboard key would
@@ -2453,6 +2488,7 @@ struct TypeBar: View {
             f.onEdit = { s in if draft.text != s { draft.text = s } }
             f.onKey = { k in model.key(k) }
             f.onDone = { sync(); open = false }
+            f.onLost = { open = false }
             // Sending ends typing and takes the keyboard down (F-TV-13); a TV that wants more text opens it again.
             f.onReturn = { sync(); model.key("enter"); text = ""; sent = ""; open = false }
             #endif
@@ -4029,9 +4065,11 @@ struct RemoteAppsKey: View {
     // Once the Remote's first frames are drawn (it blocked them for 0.25-1.1 s at the tab's appearance), and again a
     // little later if there is no key window yet (open upright the first keyboard of a launch still took 2.2 s, gate on
     // 3ddc7a8).
+    // 1.2 s on, not 0.6: the warm holds the app for 0.9-1.9 s on CI, and at 0.6 s it froze the open Remote's first picture
+    // as an empty box (round 3, HOLD 6).
     static func warmSoon(tries: Int = 8) {
         guard !done else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             guard !done, !RemoteField.shared.allowFocus else { return }
             #if os(iOS)
             if UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first == nil {
@@ -4047,11 +4085,15 @@ struct RemoteAppsKey: View {
         guard !done, let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
         done = true; warming = true
         let start = Date()
-        let f = UITextField(frame: CGRect(x: -400, y: -400, width: 10, height: 10))
+        // The Remote's own kind of field (dark keyboard, its traits, its keys row), so the ask loads nothing new: a plain
+        // field warmed the default keyboard, and open upright the TV's first ask still took 1.08 s (round 3, HOLD 4).
+        let f = RemoteField(frame: CGRect(x: -400, y: -400, width: 10, height: 10))
+        f.warmer = true
         f.alpha = 0
         w.addSubview(f)
         f.becomeFirstResponder()
         f.resignFirstResponder()
+        f.warmer = false
         f.removeFromSuperview()
         TypingLog.note("keyboard warmed in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
         Task { try? await Task.sleep(nanoseconds: 400_000_000); warming = false }
