@@ -35,6 +35,11 @@ struct MacSession: Decodable, Equatable {
     var remote: Bool?
     var ended: Ended?
     var endsIn: Int?
+    // 12-11, Keep Playing on Mac: the Mac's own Music plays the AirPlayed song on (a FaceTime call paused the phone), and
+    // whether it can be handed over now (AirPlay paused or stopped within the session).
+    struct Takeover: Decodable, Equatable { var title: String?; var artist: String?; var storeId: String?; var since: Double? }
+    var takeover: Takeover?
+    var canTakeover: Bool?
 }
 // The older bridge's answer (before 11-28).
 struct MacMusicNow: Decodable, Equatable {
@@ -44,6 +49,10 @@ struct MacMusicNow: Decodable, Equatable {
 struct MacAudioList: Decodable, Equatable {
     struct Output: Decodable, Equatable { let id: String; let name: String; var connected: Bool? }
     var outputs: [Output]; var preferred: String?
+}
+// POST /api/mac/music/takeover and /handback (12-11): the Mac's answer, with the song and place handed back.
+struct MacTakeoverAnswer: Decodable {
+    var ok: Bool?; var say: String?; var title: String?; var artist: String?; var position: Double?; var storeId: String?
 }
 struct MacContinue: Decodable {
     var ok: Bool?; var say: String?; var mode: String?; var storeId: String?; var title: String?; var position: Double?; var playing: Bool?
@@ -423,6 +432,13 @@ final class MacMusicStore: ObservableObject {
             }
             kick(model); return
         }
+        if s?.canTakeover == true, s?.airplay != true {
+            if await PhoneMusic.authorize(), phoneHasSong {
+                switch cmd { case "next": PhoneMusic.next(); case "previous": PhoneMusic.previous(); default: PhoneMusic.playPause() }
+                kick(model); return
+            }
+            unforesee(); tell(cmd, "Play it on your iPhone, or Keep Playing on Mac.", ok: false); return
+        }
         let a = try? await model.api.macDo("/api/mac/music/control", ["cmd": cmd], timeout: 10)
         if a?.done == true { if sayFor == cmd { say = nil }; kick(model); return }
         // The sender's remote didn't take it, and this iPhone is the one AirPlaying: its own Music does it instead.
@@ -461,6 +477,51 @@ final class MacMusicStore: ObservableObject {
         PhoneMusic.play(from: at)
         tell("continue", stop?.done == true ? "Playing on your iPhone." : "Playing on your iPhone. The Mac didn’t say it stopped.", ok: true)
         try? await Task.sleep(for: .seconds(1.5)); await read(model)
+    }
+
+    // MARK: Keep Playing on Mac (12-11)
+    // iOS pauses his AirPlayed music when a FaceTime call starts, and nothing can override that. Keep Playing on Mac hands
+    // the song to the Mac's own Music at the same place, on the same speaker; Back to iPhone pauses the Mac first (one Apple
+    // Music stream per account), then this iPhone's Music plays from the Mac's place and AirPlays to the Mac again.
+    var onMac: Bool { s?.takeover != nil }
+    func keepOnMac(_ model: AppModel) async {
+        guard !pending.contains("takeover") else { return }
+        pending.insert("takeover"); if sayFor == "takeover" { say = nil }
+        pressed += 1
+        let a: MacTakeoverAnswer? = try? await model.api.macPost("/api/mac/music/takeover", [:], timeout: 60)
+        pending.remove("takeover")
+        if a?.ok == true { answered += 1 } else { tell("takeover", a?.say ?? "Couldn’t reach the Mac.", ok: false) }
+        await read(model); kick(model)
+    }
+    func backToPhone(_ model: AppModel) async {
+        guard !pending.contains("handback") else { return }
+        pending.insert("handback"); if sayFor == "handback" { say = nil }
+        pressed += 1
+        defer { pending.remove("handback") }
+        guard await PhoneMusic.authorize() else { tell("handback", "Allow Mac Pro to use Apple Music (Settings › Apps › Mac Pro) to carry on here.", ok: false); return }
+        let title = s?.takeover?.title ?? s?.song?.title ?? ""
+        // The phone's Music still has the song (the call only paused it): it carries on there, its queue kept. Otherwise the
+        // song is loaded from Apple Music before the Mac stops, so a song the phone can't play leaves the Mac playing.
+        let onPhone = !title.isEmpty && PhoneMusic.title.map { Self.same($0, title) } == true
+        if !onPhone {
+            guard let id = s?.takeover?.storeId else { tell("handback", "Couldn’t find “\(title)” in Apple Music on this iPhone. The Mac plays on.", ok: false); return }
+            do { try await PhoneMusic.load(id) } catch { tell("handback", "Music on this iPhone couldn’t load “\(title)”. The Mac plays on.", ok: false); return }
+        }
+        let asked = Date()
+        guard let a: MacTakeoverAnswer = try? await model.api.macPost("/api/mac/music/handback", [:], timeout: 30), a.ok == true else {
+            tell("handback", "The Mac didn’t stop, so your iPhone waits. Try again in a moment.", ok: false); await read(model); return
+        }
+        // The Mac had moved on to another song since: that one, if Apple Music has it.
+        if let t = a.title, !Self.same(t, title) {
+            guard let id = a.storeId, (try? await PhoneMusic.load(id)) != nil else { tell("handback", "The Mac paused “\(t)”, but this iPhone couldn’t find it in Apple Music.", ok: false); await read(model); return }
+        }
+        PhoneMusic.play(from: a.position ?? 0)
+        MusicLog.note(String(format: "handed back in %.1f s", Date().timeIntervalSince(asked)))
+        answered += 1
+        try? await Task.sleep(for: .seconds(1.2))
+        if PhoneRoute.toMac { tell("handback", "Back on your iPhone, AirPlaying to the Mac.", ok: true) }
+        else { pickRoute += 1; tell("handback", "Back on your iPhone. Choose Mac Pro to hear it on \(MacMusicSection.plain(s?.speaker ?? speaker?.name)).", ok: true) }
+        await read(model); kick(model)
     }
 }
 
@@ -603,6 +664,9 @@ struct MacMusicSection: View {
     private var line: (text: String, warn: Bool) {
         if let say = store.say { return (Self.plain(say), !store.sayOK) }
         if store.busy("continue") { return ("Asking the Mac what’s playing…", false) }
+        if store.busy("takeover") { return ("Starting it on the Mac…", false) }
+        if store.busy("handback") { return ("Handing it back to your iPhone…", false) }
+        if store.onMac { return ("Playing on the Mac · \(speakerName)", false) }
         if store.busy("end") { return ("Ending…", false) }
         if store.s == nil { return ("Checking…", false) }
         let ran = s?.elapsed.map { " · " + Self.ran($0 + Int(Date().timeIntervalSince(store.readAt))) } ?? ""
@@ -615,7 +679,8 @@ struct MacMusicSection: View {
             return (s?.ended?.speakerFree == true ? "Disconnected · \(speakerName) is free" : "Ended · \(speakerName) still connected", false)
         case "idle": return ("Nothing playing. Tap to choose Mac Pro.", false)
         default:
-            if let e = s?.endsIn { return ("AirPlay stopped · ends in \(e) s unless it comes back", false) }
+            if let e = s?.endsIn { return ("AirPlay stopped · ends in \(e >= 60 ? "\((e + 59) / 60) min" : "\(e) s") unless it comes back", false) }
+            if s?.canTakeover == true, s?.airplay == true { return ("Paused on your iPhone", false) }
             // Only what the card's controls don't already say (gate on 4021970): the keys, Lyrics and the speaker say
             // their own state, so at rest the line is empty.
             var t: [String] = []
@@ -693,13 +758,13 @@ struct MacMusicSection: View {
             if wide {
                 HStack(alignment: .center, spacing: 26) {
                     art(min(250, (width - 56) * 0.4))
-                    VStack(spacing: 14) { titles; progress; transport; volume; foot }
+                    VStack(spacing: 14) { titles; progress; transport; handover; volume; foot }
                 }
                 .padding(.horizontal, 28).padding(.vertical, 26)
             } else {
                 VStack(spacing: 14) {
                     art(max(140, min(width - 140, 230))).padding(.bottom, 4)
-                    titles; progress; transport; volume; foot
+                    titles; progress; transport; handover; volume; foot
                 }
                 .padding(.horizontal, 22).padding(.top, 24).padding(.bottom, 16)
             }
@@ -708,6 +773,8 @@ struct MacMusicSection: View {
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .animation(.spring(response: 0.38, dampingFraction: 0.86), value: handoverShown)
+        .animation(.easeInOut(duration: 0.25), value: store.onMac)
         // The cover's colours as the row's own background, clipped to the list's card corner: as the list's row background
         // it kept the first one drawn (open flat, CI 4021970: the blue wash stayed under a cover that had arrived).
         .background { MusicBackdrop(cover: store.cover, key: store.shownCover, light: store.coverLight, under: store.underCover) }
@@ -773,13 +840,22 @@ struct MacMusicSection: View {
 
     private var more: some View {
         Menu {
-            Button { Task { await store.carryOn(model) } } label: { Label("Continue on iPhone", systemImage: "iphone") }
-                .accessibilityIdentifier("music.continue")
+            if store.onMac {
+                Button { Task { await store.backToPhone(model) } } label: { Label("Back to iPhone", systemImage: "iphone") }
+                    .accessibilityIdentifier("music.menu.handback")
+            } else {
+                if keepOffered {
+                    Button { Task { await store.keepOnMac(model) } } label: { Label("Keep Playing on Mac", systemImage: "macpro.gen3") }
+                        .accessibilityIdentifier("music.menu.takeover")
+                }
+                Button { Task { await store.carryOn(model) } } label: { Label("Continue on iPhone", systemImage: "iphone") }
+                    .accessibilityIdentifier("music.continue")
+            }
             Button(role: .destructive) { confirmEnd = true } label: { Label("End Session", systemImage: "stop.circle") }
                 .accessibilityIdentifier("music.end")
         } label: {
             Group {
-                if store.busy("continue") || store.busy("end") { ProgressView().controlSize(.small).tint(.white) }
+                if store.busy("continue") || store.busy("end") || store.busy("takeover") || store.busy("handback") { ProgressView().controlSize(.small).tint(.white) }
                 else { Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold)) }
             }
             .frame(width: 32, height: 32)
@@ -814,7 +890,7 @@ struct MacMusicSection: View {
 
     private var transport: some View {
         // Another device AirPlaying without a remote: skips dimmed, the line says where to skip.
-        let skips = s?.airplay != true || s?.remote == true || store.phoneHasSong || (PhoneRoute.toMac && PhoneMusic.undecided)
+        let skips = !store.onMac && (s?.airplay != true || s?.remote == true || store.phoneHasSong || (PhoneRoute.toMac && PhoneMusic.undecided))
         return HStack(spacing: 0) {
             key("backward.fill", "Previous", "previous", size: 30, enabled: skips)
             key(store.playing ? "pause.fill" : "play.fill", store.playing ? "Pause" : "Play", "playpause", size: 44, enabled: true)
@@ -833,6 +909,37 @@ struct MacMusicSection: View {
         .disabled(!enabled)
         .accessibilityLabel(label)
         .accessibilityIdentifier("music.\(cmd)")
+    }
+
+    // Keep Playing on Mac (12-11): the card's one big action while AirPlay is paused or stopped in the session (a FaceTime
+    // call paused it), and Back to iPhone while the Mac plays it. Also in More, where Keep Playing on Mac stays offered
+    // while the phone plays (the Mac pauses the phone first).
+    private var keepOffered: Bool { session && !store.onMac && (s?.canTakeover == true || (s?.airplay == true && s?.song?.title?.isEmpty == false)) }
+    private var handoverShown: Bool { store.onMac || (session && s?.canTakeover == true && !store.playing) || store.busy("takeover") }
+    @ViewBuilder private var handover: some View {
+        if handoverShown {
+            let back = store.onMac
+            let busy = store.busy("takeover") || store.busy("handback")
+            Button { Task { if back { await store.backToPhone(model) } else { await store.keepOnMac(model) } } } label: {
+                HStack(spacing: 8) {
+                    if busy { ProgressView().controlSize(.small).tint(.black) }
+                    else { Image(systemName: back ? "iphone" : "macpro.gen3").font(.body.weight(.semibold)) }
+                    Text(back ? "Back to iPhone" : "Keep Playing on Mac").lineLimit(1).minimumScaleFactor(0.85)
+                }
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.black.opacity(busy ? 0.5 : 0.85))
+                .frame(maxWidth: 300).frame(minHeight: 34)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .tint(.white.opacity(0.92))
+            .allowsHitTesting(!busy)
+            .contentTransition(.opacity)
+            .transition(.opacity.combined(with: .scale(scale: 0.94)))
+            .accessibilityIdentifier(back ? "music.handback" : "music.takeover")
+            .accessibilityHint(back ? "Pauses the Mac and carries on here from the same place" : "Plays this song on the Mac from the same place")
+        }
     }
 
     private var volume: some View {
