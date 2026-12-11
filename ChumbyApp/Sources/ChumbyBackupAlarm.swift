@@ -289,15 +289,28 @@ final class ChumbyBackupAlarm: ObservableObject {
         await settle()
     }
 
-    // CI (-pose phonealarm): the ring's own alarm, real, 20 s from launch, for the build's shots of iOS showing it and its
-    // keys pressed. Asks for alarms first (the build answers iOS's prompt).
+    // CI (-pose phonealarm): the ring's own alarm, for the build. It is scheduled for real (AlarmKit says "denied" in the
+    // simulator, which has no alarms, and the note says so); then its two keys' intents are run as iOS runs them, Snooze
+    // at 6 s and Stop at 14 s, against the stand-in Chumby that is ringing, and the lane is noted after each.
     func ciShow() async {
         guard ChumbyModel.pose == "phonealarm" else { return }
+        var notes: [String] = []
+        func note(_ s: String) {
+            notes.append(s)
+            if let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first { try? (notes.joined(separator: "\n") + "\n").write(to: dir.appendingPathComponent("phonealarm.txt"), atomically: true, encoding: .utf8) }
+        }
+        func lane() -> String { shownList.map { "ring \(Self.clock($0.ringAt)) shows \($0.fireAt.formatted(date: .omitted, time: .standard))" }.joined(separator: ", ") }
         let auth = Kit.state == .notDetermined ? await Kit.request() : Kit.state
-        let now = Date(), e = BackupPlan.Entry(id: BackupPlan.stableID(ringAt: now, gen: 0, shown: true), ringAt: now, name: "Calendar: CR Shift: Screener", fireAt: now.addingTimeInterval(20), again: 3)
-        do { try await Kit.scheduleShown(e); shownList = [e] } catch { failures.append("ci: \(error.localizedDescription)") }
-        let line = "phonealarm: auth \(auth.rawValue), armed \(shownList.count) for \(e.fireAt), listed \(Kit.ids.count), failures \(failures)\n"
-        if let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first { try? line.write(to: dir.appendingPathComponent("phonealarm.txt"), atomically: true, encoding: .utf8) }
+        let now = Date(), e = BackupPlan.Entry(id: BackupPlan.stableID(ringAt: now, gen: 0, shown: true), ringAt: now, name: "Calendar: CR Shift: Screener", fireAt: now.addingTimeInterval(1), again: 3)
+        do { try await Kit.scheduleShown(e); note("AlarmKit: scheduled") } catch { note("AlarmKit (\(auth.rawValue)): \(error.localizedDescription)") }
+        shownList = [e]
+        note("armed: " + lane())
+        try? await Task.sleep(nanoseconds: 6_000_000_000)
+        _ = try? await ChumbyPhoneAlarmSnoozeIntent().perform()
+        note("after Snooze: " + (shownList.isEmpty ? "none" : lane()))
+        try? await Task.sleep(nanoseconds: 8_000_000_000)
+        _ = try? await ChumbyPhoneAlarmStopIntent().perform()
+        note("after Stop: " + (shownList.isEmpty ? "none" : lane()))
     }
 
     func refreshStatus() {

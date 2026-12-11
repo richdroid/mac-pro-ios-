@@ -1,8 +1,7 @@
 name: Chumby ring on iPhone check (chumby-ringui-1211)
-# Branch-only: the alarm rules, the Chumby app built for the device (Release) and the simulator, then iOS's own alarm for a
-# Chumby ring (-pose phonealarm: the ring's own alarm, real, 20 s after launch, against a stand-in Chumby that is ringing),
-# shot and filmed as iOS shows it over another app and on the cover sheet, its Snooze (folded) and Stop (open upright)
-# pressed, every Stop and Snooze that reaches the stand-in logged. And the "On iPhone" settings in each posture.
+# Branch-only: the alarm rules, the Chumby app built for the device (Release) and the simulator, then the ring's own phone
+# alarm's Snooze and Stop intents run against a ringing stand-in Chumby (-pose phonealarm; the simulator has no AlarmKit to
+# show the alarm itself), every Stop and Snooze that reaches the stand-in logged. And the "On iPhone" settings in each posture.
 # Published to the chumby-ringui-1211-shots release. Removed before the branch merges.
 on:
   push:
@@ -62,41 +61,26 @@ jobs:
           open -a DeviceHub; sleep 10
           M=http://127.0.0.1:9000
           rm -f /tmp/chumby-ring-cmds.log
-          # The ring's own alarm, real: launched against a ringing stand-in, iOS's alarm prompt answered, the app put away
-          # (Settings in front), the alarm shot as it comes up, the cover sheet pulled down over it, then its key pressed.
-          alarmrun() { # posture name, display, key
-            local P=$1 d=$2 KEY=$3
-            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/chumby-phonealarm-$P.mp4 > /dev/null 2>&1 & REC=$!
-            sleep 2
-            xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/liveringing -tab 0 -pose phonealarm
-            sleep 4
-            xcrun simctl io "$DEVICE" screenshot --display=$d dist/chumby-phonealarm-$P-0-prompt.png
-            $D "$DEVICE" tap "Allow" || echo "no Allow to tap ($P)"
-            sleep 3
-            xcrun simctl launch "$DEVICE" com.apple.Preferences
-            sleep 15
-            for N in 1 2 3; do xcrun simctl io "$DEVICE" screenshot --display=$d dist/chumby-phonealarm-$P-1-up-$N.png; sleep 1.5; done
-            $D "$DEVICE" tree > dist/chumby-phonealarm-$P-tree.txt 2>&1 || true
-            $D "$DEVICE" drag 0.2 0.002 0.2 0.8 0.5 || echo "cover sheet drag failed"
-            sleep 3
-            xcrun simctl io "$DEVICE" screenshot --display=$d dist/chumby-phonealarm-$P-2-coversheet.png
-            $D "$DEVICE" tree > dist/chumby-phonealarm-$P-tree-coversheet.txt 2>&1 || true
-            $D "$DEVICE" tap "$KEY" || echo "no $KEY to tap ($P)"
-            sleep 5
-            xcrun simctl io "$DEVICE" screenshot --display=$d dist/chumby-phonealarm-$P-3-after-$KEY.png
-            sleep 2
-            kill -INT $REC; wait $REC; echo "phonealarm $P film exit $?"
-            xcrun simctl spawn "$DEVICE" log show --last 90s --style compact --predicate 'process == "Chumby" OR subsystem CONTAINS[c] "alarm" OR process CONTAINS[c] "alarm"' 2>/dev/null | tail -300 > dist/chumby-phonealarm-$P-system.log
-            cp /tmp/chumby-ring-cmds.log dist/chumby-ring-cmds.log 2>/dev/null || echo "no Stop or Snooze reached the stand-in" > dist/chumby-ring-cmds.log
-            curl -s "$M/liveringing/cgi?a=ring" > dist/chumby-phonealarm-$P-ring-after.json || true
-            C=$(xcrun simctl get_app_container "$DEVICE" local.macpro.Chumby data 2>/dev/null) && cp "$C/Library/Caches/phonealarm.txt" dist/chumby-phonealarm-$P-app.txt 2>/dev/null || echo "the app wrote nothing" > dist/chumby-phonealarm-$P-app.txt
-            xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
-            xcrun simctl terminate "$DEVICE" com.apple.Preferences || true
-          }
+          # The ring's own alarm: the simulator has no AlarmKit (it answers "denied", noted), so its two keys' intents are
+          # run by the app as iOS runs them (-pose phonealarm: Snooze at 6 s, Stop at 14 s) against a ringing stand-in;
+          # what reached the stand-in and what the phone's lane held after each key are logged, the app filmed meanwhile.
           $D "$DEVICE" pose closed || true; sleep 5
-          alarmrun closed 1 Snooze
-          $D "$DEVICE" rotate 1 || true; $D "$DEVICE" pose open || true; sleep 5
-          alarmrun openup 3 Stop
+          xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/chumby-phonealarm-keys.mp4 > /dev/null 2>&1 & REC=$!
+          sleep 2
+          xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/liveringing -tab 0 -pose phonealarm
+          sleep 4
+          xcrun simctl io "$DEVICE" screenshot --display=1 dist/chumby-phonealarm-0-ringing.png
+          sleep 6
+          xcrun simctl io "$DEVICE" screenshot --display=1 dist/chumby-phonealarm-1-snoozed.png
+          sleep 9
+          xcrun simctl io "$DEVICE" screenshot --display=1 dist/chumby-phonealarm-2-stopped.png
+          sleep 2
+          kill -INT $REC; wait $REC; echo "phonealarm film exit $?"
+          cp /tmp/chumby-ring-cmds.log dist/chumby-ring-cmds.log 2>/dev/null || echo "no Stop or Snooze reached the stand-in" > dist/chumby-ring-cmds.log
+          curl -s "$M/liveringing/cgi?a=ring" > dist/chumby-phonealarm-ring-after.json || true
+          C=$(xcrun simctl get_app_container "$DEVICE" local.macpro.Chumby data 2>/dev/null) && cp "$C/Library/Caches/phonealarm.txt" dist/chumby-phonealarm-app.txt 2>/dev/null || echo "the app wrote nothing" > dist/chumby-phonealarm-app.txt
+          cat dist/chumby-ring-cmds.log dist/chumby-phonealarm-app.txt
+          xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
           # The settings, in each posture, light and dark.
           for P in closed open openup; do
             case $P in
