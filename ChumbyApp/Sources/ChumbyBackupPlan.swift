@@ -78,16 +78,39 @@ enum BackupPlan {
         rings.map { var r = $0; r.lead = earlyLead; r.leadAgain = earlyLead; return r }
     }
 
+    // 12-11 (Richard: "the notification didn't come through as a dynamic island thing ... I couldn't actually take action
+    // on it from the phone"; 12-04: "do not disturb should not interrupt that"). The ring itself, shown on the phone as a
+    // system alarm at the Chumby's own second (RingSchedule.lateBy): iOS's full alarm on the Lock Screen and in the Dynamic
+    // Island, through Silent, Focus and Do Not Disturb, with Stop and Snooze that stop or snooze the Chumby. It sounds
+    // almost nothing (the Chumby is the sound); the backups above are the loud ones. A third lane, kept and moved by the
+    // same rules: lead and leadAgain `late` seconds, delay 0, so it comes up at the ring and again at a snooze's end.
+    static func shownRings(_ rings: [Ring], late: TimeInterval) -> [Ring] {
+        rings.map { var r = $0; r.lead = late; r.leadAgain = late; return r }
+    }
+
+    // 12-11: how long a phone alarm that has begun to sound is left to sound. Every wake of the app planned its alarms
+    // again, and one whose second had passed was cancelled as old, so the app, which iOS wakes as its alarm goes off,
+    // cancelled each backup within a second of its start (12-11: the 3:01:30 and 3:05 backups, both gone from AlarmManager
+    // 1 s and 0.3 s after their seconds, 15 then 14 listed; 12-09 the same at 3:26:30). Within this long of its second an
+    // alarm is only ever taken away by a Stop or Snooze (here, on the Chumby, or iOS's own Stop), never by a plan.
+    static let sounding: TimeInterval = 3600
+    // Begun and not yet past sounding: one whose second has come and gone within `sounding`, or one still ahead.
+    private static func alive(_ e: Entry, _ now: Date) -> Bool { e.fireAt > now.addingTimeInterval(-sounding) }
+
     // What the phone tells the Mac after every AlarmKit pass: its authorization, each backup it holds (the ring it is for,
     // when it sounds, whether AlarmManager still lists it) and every refusal, in words the Mac's log can print as they are:
     // "backup armed for 1:05 PM", "backup FAILED: <error>", "not authorized". `live`: ids AlarmManager lists (nil: unknown).
-    static func report(primary: [Entry], early: [Entry], live: [UUID]?, auth: String, failures: [String], enabled: Bool = true,
+    // `shown`: the ring's own alarms (shownRings), listed with "show" so the Mac never counts one as a backup.
+    static func report(primary: [Entry], early: [Entry], shown: [Entry] = [], live: [UUID]?, auth: String, failures: [String], enabled: Bool = true,
                        note: String? = nil, now: Date, clock: (Date) -> String = { $0.formatted(date: .omitted, time: .shortened) }) -> [String: Any] {
-        func row(_ e: Entry, _ isEarly: Bool) -> [String: Any] {
-            ["ring": Int(e.ringAt.timeIntervalSince1970), "fire": Int(e.fireAt.timeIntervalSince1970), "early": isEarly, "live": live?.contains(e.id) ?? true]
+        func row(_ e: Entry, _ isEarly: Bool, show: Bool = false) -> [String: Any] {
+            var r: [String: Any] = ["ring": Int(e.ringAt.timeIntervalSince1970), "fire": Int(e.fireAt.timeIntervalSince1970), "early": isEarly, "live": live?.contains(e.id) ?? true]
+            if show { r["show"] = true }
+            return r
         }
         let ahead = (primary.map { ($0, false) } + early.map { ($0, true) }).filter { $0.0.fireAt > now }
-        var armed = ahead.map { row($0.0, $0.1) }
+        let shownAhead = shown.filter { $0.fireAt > now }
+        var armed = ahead.map { row($0.0, $0.1) } + shownAhead.map { row($0, false, show: true) }
         armed.sort { ($0["fire"] as? Int ?? 0) < ($1["fire"] as? Int ?? 0) }
         let nextLive: Date? = ahead.filter { live?.contains($0.0.id) ?? true }.map { $0.0.fireAt }.min()
         var summary: String
@@ -98,6 +121,7 @@ enum BackupPlan {
         else if ahead.isEmpty { summary = "no backup to arm" + (note.map { ": " + $0 } ?? "") }
         else { summary = "backup FAILED: scheduled but not listed by AlarmManager" }
         if enabled, auth == "authorized", !failures.isEmpty, let next = nextLive { summary += ", still armed for " + clock(next) }
+        if auth == "authorized", let s = shownAhead.filter({ live?.contains($0.id) ?? true }).map(\.fireAt).min() { summary += "; ring shown " + clock(s) }
         return ["kind": "backup-report", "auth": auth, "enabled": enabled, "armed": armed, "failed": failures, "summary": summary,
                 "alarms": live?.count ?? -1, "at": Int(now.timeIntervalSince1970)]
     }
@@ -109,46 +133,50 @@ enum BackupPlan {
     // knows every id that ring's backup can have, and cancels those.
     static let idGens = 16
     private static let idMagic: [UInt8] = [0x43, 0x48, 0x42, 0x4B]           // "CHBK"
-    static func stableID(ringAt: Date, gen: Int) -> UUID {
+    // The ring's own alarm (shownRings) has ids of its own, so the extension can end the one sounding at a ring's end
+    // (a ring that played out, or a snooze on the Chumby) and leave the backups alone.
+    private static let showMagic: [UInt8] = [0x43, 0x48, 0x52, 0x47]         // "CHRG"
+    static func stableID(ringAt: Date, gen: Int, shown: Bool = false) -> UUID {
         let m = UInt32(clamping: Int((ringAt.timeIntervalSince1970 / 60).rounded(.down)))
-        var b = idMagic + [0, 0, 0x80, 0, 0x80, 0, 0, 0, 0, 0, 0, 0]          // version 8 (custom), RFC variant
+        var b = (shown ? showMagic : idMagic) + [0, 0, 0x80, 0, 0x80, 0, 0, 0, 0, 0, 0, 0]          // version 8 (custom), RFC variant
         b[9] = UInt8(m >> 24); b[10] = UInt8((m >> 16) & 0xFF); b[11] = UInt8((m >> 8) & 0xFF); b[12] = UInt8(m & 0xFF)
         b[13] = UInt8(gen & 0xFF)
         return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
     }
     // The ring minute (minutes since 1970) and number a stable id was made from; nil for any other id.
-    static func decode(_ id: UUID) -> (minute: Int, gen: Int)? {
+    static func decode(_ id: UUID, shown: Bool = false) -> (minute: Int, gen: Int)? {
         let u = id.uuid
         let b = [u.0, u.1, u.2, u.3, u.4, u.5, u.6, u.7, u.8, u.9, u.10, u.11, u.12, u.13, u.14, u.15]
-        guard Array(b[0..<4]) == idMagic, b[6] == 0x80, b[8] == 0x80 else { return nil }
+        guard Array(b[0..<4]) == (shown ? showMagic : idMagic), b[6] == 0x80, b[8] == 0x80 else { return nil }
         return (Int(b[9]) << 24 | Int(b[10]) << 16 | Int(b[11]) << 8 | Int(b[12]), Int(b[13]))
     }
     // New backups take the first stable id of their ring not in use (an old one being replaced stays scheduled until its
     // replacement is), else a random one.
-    static func rekeyed(_ r: Result, inUse: Set<UUID>) -> Result {
+    static func rekeyed(_ r: Result, inUse: Set<UUID>, shown: Bool = false) -> Result {
         var used = inUse.union(r.entries.filter { e in !r.add.contains { $0.id == e.id } }.map(\.id)).union(r.cancel.map(\.id))
         var map: [UUID: UUID] = [:]
         for e in r.add {
-            guard let g = (0..<idGens).first(where: { !used.contains(stableID(ringAt: e.ringAt, gen: $0)) }) else { continue }
-            let n = stableID(ringAt: e.ringAt, gen: g)
+            guard let g = (0..<idGens).first(where: { !used.contains(stableID(ringAt: e.ringAt, gen: $0, shown: shown)) }) else { continue }
+            let n = stableID(ringAt: e.ringAt, gen: g, shown: shown)
             used.insert(n); map[e.id] = n
         }
         func re(_ e: Entry) -> Entry { var x = e; if let n = map[e.id] { x.id = n }; return x }
         return Result(entries: r.entries.map(re), cancel: r.cancel, add: r.add.map(re))
     }
     // Every id the backup of a ring that began at `at` (as the Mac saw it: its minute, or up to 2 minutes into it) can have.
-    static func stopCandidates(at: Date) -> [UUID] {
+    static func stopCandidates(at: Date, shown: Bool = false) -> [UUID] {
         let m = Int((at.timeIntervalSince1970 / 60).rounded(.down))
-        return (m - 2...m + 1).flatMap { mm in (0..<idGens).map { stableID(ringAt: Date(timeIntervalSince1970: Double(mm) * 60), gen: $0) } }
+        return (m - 2...m + 1).flatMap { mm in (0..<idGens).map { stableID(ringAt: Date(timeIntervalSince1970: Double(mm) * 60), gen: $0, shown: shown) } }
     }
     // Of the ids scheduled now, those of the ring that began at `at`.
-    static func stopMatches(_ ids: [UUID], at: Date) -> [UUID] {
+    static func stopMatches(_ ids: [UUID], at: Date, shown: Bool = false) -> [UUID] {
         let m = Int((at.timeIntervalSince1970 / 60).rounded(.down))
-        return ids.filter { id in decode(id).map { (m - 2...m + 1).contains($0.minute) } ?? false }
+        return ids.filter { id in decode(id, shown: shown).map { (m - 2...m + 1).contains($0.minute) } ?? false }
     }
 
-    // Keeps exactly one backup per wanted ring. A ring that has begun and isn't wanted any more (it is past) keeps its backup
-    // only while that is still ahead (a snooze moved it); anything else unwanted or already past is cancelled.
+    // Keeps exactly one backup per wanted ring. A ring that has begun keeps its backup while that is still ahead (a snooze
+    // moved it) or sounding (its second passed less than `sounding` ago: 12-11, never cancelled as it rings); anything else
+    // unwanted or long past is cancelled.
     static func reconcile(kept: [Entry], wanted: [Ring], delay: Int, now: Date, makeID: () -> UUID = UUID.init) -> Result {
         var entries: [Entry] = [], cancel: [Entry] = [], add: [Entry] = []
         var used = Set<UUID>()
@@ -157,8 +185,8 @@ enum BackupPlan {
             if let e = kept.first(where: { !used.contains($0.id) && $0.ringAt == r.at && same($0.name, r.name) }) {
                 used.insert(e.id)
                 if e.fireAt == fire && fire > now && e.again == r.leadAgain { entries.append(e); continue }
-                // begun and moved by a snooze: it stays where the snooze put it
-                if e.ringAt <= now && e.fireAt > now && e.fireAt != fire { entries.append(e); continue }
+                // begun and moved by a snooze: it stays where the snooze put it; begun and sounding: it is left to sound
+                if e.ringAt <= now && alive(e, now) && (e.fireAt != fire || e.fireAt <= now) { entries.append(e); continue }
                 cancel.append(e)
             }
             guard fire > now else { continue }
@@ -166,7 +194,7 @@ enum BackupPlan {
             entries.append(n); add.append(n)
         }
         for e in kept where !used.contains(e.id) {
-            if e.ringAt <= now && e.fireAt > now { entries.append(e) } else { cancel.append(e) }
+            if e.ringAt <= now && alive(e, now) { entries.append(e) } else { cancel.append(e) }
         }
         return Result(entries: entries.sorted { $0.ringAt < $1.ringAt }, cancel: cancel, add: add)
     }
@@ -174,9 +202,10 @@ enum BackupPlan {
     // The backup of the ring in progress: one whose ring has begun and whose backup is still ahead, the alarm of that name if
     // several, else the latest to begin.
     // The alarm named may have begun up to a minute "early" by this phone's clock (a Chumby a little fast, a quick press).
+    // One already sounding counts (12-11): a Stop or Snooze anywhere silences the phone's alarm for that ring too.
     static func current(_ entries: [Entry], now: Date, name: String?) -> Entry? {
-        let live = entries.filter { $0.ringAt <= now && $0.fireAt > now }
-        if let name, !name.isEmpty, let e = entries.filter({ $0.ringAt <= now.addingTimeInterval(60) && $0.fireAt > now && same($0.name, name) }).max(by: { $0.ringAt < $1.ringAt }) { return e }
+        let live = entries.filter { $0.ringAt <= now && alive($0, now) }
+        if let name, !name.isEmpty, let e = entries.filter({ $0.ringAt <= now.addingTimeInterval(60) && alive($0, now) && same($0.name, name) }).max(by: { $0.ringAt < $1.ringAt }) { return e }
         return live.max { $0.ringAt < $1.ringAt }
     }
 
@@ -189,7 +218,7 @@ enum BackupPlan {
     // Stopped on the Chumby, as the Mac reports it: only the backup of the ring that began at `at` (within 2 minutes, which
     // a snooze doesn't change) and still ahead goes. No time, or no such backup: nothing is cancelled.
     static func stoppedRing(_ entries: [Entry], now: Date, at: Date?) -> Result {
-        guard let at, let e = entries.filter({ abs($0.ringAt.timeIntervalSince(at)) <= 120 && $0.fireAt > now })
+        guard let at, let e = entries.filter({ abs($0.ringAt.timeIntervalSince(at)) <= 120 && alive($0, now) })
             .min(by: { abs($0.ringAt.timeIntervalSince(at)) < abs($1.ringAt.timeIntervalSince(at)) })
         else { return Result(entries: entries, cancel: [], add: []) }
         return Result(entries: entries.filter { $0.id != e.id }, cancel: [e], add: [])
@@ -204,7 +233,7 @@ enum BackupPlan {
     // `length`: the alarm's minutes (duration; 30 when unknown).
     static func fromEnds(_ entries: [Entry], ends: [RingEnd], now: Date, delay: Int, length: (String) -> Int = { _ in 30 }, makeID: () -> UUID = UUID.init) -> Result {
         var r = Result(entries: entries, cancel: [], add: [])
-        for e in entries where e.ringAt <= now && e.fireAt > now {
+        for e in entries where e.ringAt <= now && alive(e, now) {
             let began = e.ringAt.timeIntervalSince1970
             let rows = ends.filter { same($0.name, e.name) && $0.t >= began - 5 }.sorted { $0.t > $1.t }
             guard let top = rows.first else { continue }
@@ -227,6 +256,22 @@ enum BackupPlan {
         return r
     }
 
+    // The ring that began at `at` is over without a Stop (it played out, died, or was snoozed on the Chumby where the phone
+    // wasn't told): the ring's own alarm, if it is sounding, goes. One still ahead (a snooze moved it) stays. Only for the
+    // shown lane: a backup outlives a ring that wasn't stopped (that is what it is for).
+    static func ringOver(_ entries: [Entry], now: Date, at: Date?) -> Result {
+        let gone = entries.filter { e in
+            e.fireAt <= now && alive(e, now) && (at.map { abs(e.ringAt.timeIntervalSince($0)) <= 120 } ?? (e.ringAt <= now))
+        }
+        return Result(entries: entries.filter { e in !gone.contains { $0.id == e.id } }, cancel: gone, add: [])
+    }
+    // A reading of the Chumby taken at `asOf` says nothing rings or snoozes: every ring's own alarm that came up before it
+    // (by more than half a minute, as ChumbyRingCard.sweep judges an old copy) has nothing left to show.
+    static func quiet(_ entries: [Entry], now: Date, asOf: Date) -> Result {
+        let gone = entries.filter { $0.fireAt <= now && $0.fireAt < asOf.addingTimeInterval(-30) }
+        return Result(entries: entries.filter { e in !gone.contains { $0.id == e.id } }, cancel: gone, add: [])
+    }
+
     // He snoozed it until `until`: its backup moves to then plus the delay.
     static func snoozed(_ entries: [Entry], now: Date, name: String?, until: Date, delay: Int, makeID: () -> UUID = UUID.init) -> Result {
         guard let e = current(entries, now: now, name: name) else { return Result(entries: entries, cancel: [], add: []) }
@@ -242,14 +287,15 @@ enum BackupPlan {
     // `stopped`: the ring is over and the Chumby logged a Stop for it (its own Stop key or the phone's), so the backup goes;
     // a plain `over` (a ring that died, played out, or a restart) keeps it.
     // `at`: when that ring began, so only its own backup goes, however late iOS hands the push over (gate, 11-19).
-    enum Signal: Equatable { case over, stopped(name: String?, at: Date?), snoozed(name: String?, until: Date) }
+    // An `over` carries its ring's `at` too since 12-11, so the ring's own alarm for it, and no other, ends.
+    enum Signal: Equatable { case over(at: Date?), stopped(name: String?, at: Date?), snoozed(name: String?, until: Date) }
     static func signal(_ userInfo: [AnyHashable: Any], now: Date) -> Signal? {
         guard let raw = userInfo["ring"] else { return nil }
-        guard let r = raw as? [String: Any] else { return raw is NSNull ? .over : nil }
+        guard let r = raw as? [String: Any] else { return raw is NSNull ? .over(at: nil) : nil }
         if (r["over"] as? Bool) == true || (r["over"] as? NSNumber)?.boolValue == true {
             let stopped = (r["stopped"] as? Bool) == true || (r["stopped"] as? NSNumber)?.boolValue == true
             let at = ((r["at"] as? NSNumber)?.doubleValue).flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil }
-            return stopped ? .stopped(name: r["name"] as? String, at: at) : .over
+            return stopped ? .stopped(name: r["name"] as? String, at: at) : .over(at: at)
         }
         guard (r["snoozed"] as? NSNumber)?.boolValue == true else { return nil }
         let name = r["name"] as? String

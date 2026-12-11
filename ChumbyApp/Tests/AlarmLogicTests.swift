@@ -464,8 +464,10 @@ do {
     expect(BackupPlan.handled(r1.entries, now: at(2026, 11, 11, 13).addingTimeInterval(-30), name: "Calendar: Dentist").cancel.count == 1, "a Stop up to a minute before the ring by this clock still finds it, by name")
     expect(BackupPlan.handled(r1.entries, now: at(2026, 11, 11, 13).addingTimeInterval(-30)).cancel.isEmpty, "but not without a name")
     expect(BackupPlan.reconcile(kept: sn.entries, wanted: [rs[1]], delay: 5, now: at(2026, 11, 11, 13, 3), makeID: mk).cancel.isEmpty, "a snoozed backup still ahead survives a sync")
-    expect(BackupPlan.reconcile(kept: sn.entries, wanted: [], delay: 5, now: at(2026, 11, 11, 13, 20), makeID: mk).entries.isEmpty, "and is dropped once it has passed")
-    expect(BackupPlan.signal(["ring": NSNull()], now: now) == .over && BackupPlan.signal(["ring": ["over": true]], now: now) == .over, "a push with ring null or over ends it")
+    expect(BackupPlan.reconcile(kept: sn.entries, wanted: [], delay: 5, now: at(2026, 11, 11, 13, 20), makeID: mk).entries.map(\.fireAt) == [at(2026, 11, 11, 13, 14)], "and is left to sound once its second has come (12-11)")
+    expect(BackupPlan.reconcile(kept: sn.entries, wanted: [], delay: 5, now: at(2026, 11, 11, 14, 20), makeID: mk).entries.isEmpty, "and is dropped once it has long passed")
+    expect(BackupPlan.signal(["ring": NSNull()], now: now) == .over(at: nil) && BackupPlan.signal(["ring": ["over": true]], now: now) == .over(at: nil), "a push with ring null or over ends it")
+    expect(BackupPlan.signal(["ring": ["over": true, "at": 1000.0]], now: now) == .over(at: Date(timeIntervalSince1970: 1000)), "an over carries its ring's time (12-11)")
     expect(BackupPlan.signal(["ring": ["snoozed": true, "name": "Work", "until": 1000.0]], now: now) == .snoozed(name: "Work", until: Date(timeIntervalSince1970: 1000)), "a snoozed push carries its end")
     expect(BackupPlan.signal(["ring": ["snoozed": false, "name": "Work"]], now: now) == nil && BackupPlan.signal([:], now: now) == nil, "a ringing push or none says nothing")
     expect(BackupPlan.signal(["ring": ["over": true, "stopped": true, "name": "Work", "at": 1000.0]], now: now) == .stopped(name: "Work", at: Date(timeIntervalSince1970: 1000)), "over with the Chumby's stop row is a Stop, for the ring that began at `at`")
@@ -499,7 +501,8 @@ do {
     expect(BackupPlan.stoppedRing(r1.entries, now: at(2026, 11, 11, 13, 1), at: dentist.addingTimeInterval(40)).cancel.map(\.ringAt) == [dentist], "a Stop on the Chumby takes that ring's backup")
     expect(BackupPlan.stoppedRing(r1.entries, now: at(2026, 11, 11, 13, 1), at: at(2026, 11, 11, 12, 50)).cancel.isEmpty, "a late push for an earlier ring takes no other ring's backup")
     expect(BackupPlan.stoppedRing(r1.entries, now: at(2026, 11, 11, 13, 1), at: nil).cancel.isEmpty, "and with no time it takes nothing")
-    expect(BackupPlan.stoppedRing(r1.entries, now: at(2026, 11, 11, 13, 6), at: dentist).cancel.isEmpty, "nor one that has already rung")
+    expect(BackupPlan.stoppedRing(r1.entries, now: at(2026, 11, 11, 13, 6), at: dentist).cancel.count == 1, "one already sounding goes too: the Chumby stopped, the phone stops (12-11)")
+    expect(BackupPlan.stoppedRing(r1.entries, now: at(2026, 11, 11, 14, 30), at: dentist).cancel.isEmpty, "but not one that rang over an hour ago")
     // 11-25: the Chumby's own record of ring ends, read with any state (a=state "ends"), not only the Mac's quiet push.
     func end(_ kind: String, _ d: Date, _ name: String = "Calendar: Dentist", until: Date? = nil) -> RingEnd { RingEnd(t: d.timeIntervalSince1970, kind: kind, name: name, until: until?.timeIntervalSince1970) }
     let t1 = at(2026, 11, 11, 13, 1)
@@ -997,6 +1000,80 @@ do {
     expect((none["summary"] as? String)?.contains("no rings read yet") == true, "a silent return says why")
     // kept across launches
     let enc = try? JSONEncoder().encode([ring]); expect((enc.flatMap { try? JSONDecoder().decode([BackupPlan.Ring].self, from: $0) }) == [ring], "rings survive being kept")
+}
+
+// 12-11: the 3:00 ring. The app is woken by iOS as each of its alarms goes off, and plans again; the 3:01:30 and 3:05
+// backups were cancelled by that plan within a second of starting (AlarmManager listed 15, then 14). Now an alarm that has
+// begun to sound is taken away only by a Stop or Snooze. And the ring's own alarm (shownRings) comes up at the Chumby's
+// second, silent, with Stop and Snooze, kept in step both ways.
+section("the phone's alarms at the ring (12-11)")
+do {
+    var n = 0
+    func mk() -> UUID { n += 1; return UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", n))! }
+    let ringAt = at(2026, 12, 11, 15), before = at(2026, 12, 11, 14, 0)
+    let ring = BackupPlan.Ring(at: ringAt, name: "Calendar: CR Shift: Screener", lead: 240, leadAgain: 60)
+    let main = BackupPlan.reconcile(kept: [], wanted: [ring], delay: 1, now: before, makeID: mk)
+    let early = BackupPlan.reconcile(kept: [], wanted: BackupPlan.earlyRings([ring]), delay: 0, now: before, makeID: mk)
+    let shownW = BackupPlan.shownRings([ring], late: 3)
+    let shown = BackupPlan.reconcile(kept: [], wanted: shownW, delay: 0, now: before, makeID: mk)
+    expect(shown.add.map(\.fireAt) == [ringAt.addingTimeInterval(3)], "the ring's own alarm comes up at the phone's second for the ring (3 s after its minute)")
+    // The app woken at 3:05:00.3 by the backup going off, the rings it kept still listing the 3:00 ring (kept an hour):
+    let woke = at(2026, 12, 11, 15, 5).addingTimeInterval(0.3)
+    let keptMain = BackupPlan.reconcile(kept: main.entries, wanted: [ring], delay: 1, now: woke, makeID: mk)
+    expect(keptMain.cancel.isEmpty && keptMain.add.isEmpty && keptMain.entries == main.entries, "the 3:05 backup, sounding, is not cancelled by the wake it causes")
+    let keptGone = BackupPlan.reconcile(kept: main.entries, wanted: [], delay: 1, now: woke, makeID: mk)
+    expect(keptGone.cancel.isEmpty, "nor once a newer read of the Chumby no longer lists the ring")
+    let wokeEarly = ringAt.addingTimeInterval(91)
+    expect(BackupPlan.reconcile(kept: early.entries, wanted: BackupPlan.earlyRings([ring]), delay: 0, now: wokeEarly, makeID: mk).cancel.isEmpty, "the 3:01:30 one either")
+    expect(BackupPlan.reconcile(kept: shown.entries, wanted: shownW, delay: 0, now: ringAt.addingTimeInterval(4), makeID: mk).cancel.isEmpty, "nor the ring's own alarm as it comes up")
+    expect(BackupPlan.reconcile(kept: main.entries, wanted: [], delay: 1, now: ringAt.addingTimeInterval(BackupPlan.sounding + 400), makeID: mk).cancel.count == 1, "an hour on it is tidied away")
+    // Stop anywhere while they sound: every lane for that ring goes, the ones sounding too.
+    let during = at(2026, 12, 11, 15, 6)
+    for (lane, e) in [("main", main.entries), ("early", early.entries), ("shown", shown.entries)] {
+        expect(BackupPlan.handled(e, now: during, name: ring.name).cancel.count == 1, "a Stop on the phone silences the \(lane) alarm though it is already sounding")
+        expect(BackupPlan.stoppedRing(e, now: during, at: ringAt).cancel.count == 1, "a Stop on the Chumby, told by the Mac, does too (\(lane))")
+        expect(BackupPlan.fromEnds(e, ends: [RingEnd(t: during.timeIntervalSince1970 - 20, kind: "stop", name: ring.name, until: nil)], now: during, delay: 0).cancel.count == 1, "and the Chumby's own Stop row read by the app (\(lane))")
+    }
+    // Snooze anywhere: the ring's own alarm moves to the snooze's end (and comes up again then); the backups move as before.
+    let until = at(2026, 12, 11, 15, 9)
+    let sShown = BackupPlan.snoozed(shown.entries, now: ringAt.addingTimeInterval(20), name: ring.name, until: until, delay: 0, makeID: mk)
+    expect(sShown.cancel.count == 1 && sShown.add.map(\.fireAt) == [until.addingTimeInterval(3)], "a Snooze ends the alarm showing and shows it again 3 s after the snooze's end")
+    let eShown = BackupPlan.fromEnds(shown.entries, ends: [RingEnd(t: ringAt.timeIntervalSince1970 + 15, kind: "snooze", name: ring.name, until: until.timeIntervalSince1970)], now: ringAt.addingTimeInterval(30), delay: 0, makeID: mk)
+    expect(eShown.add.map(\.fireAt) == [until.addingTimeInterval(3)], "a Snooze on the Chumby, read by the app, does the same")
+    // Over without a Stop: the ring's own alarm goes (nothing rings to show), the backups stay (that is what they are for).
+    let overAt = ringAt.addingTimeInterval(1800)
+    expect(BackupPlan.ringOver(shown.entries, now: overAt, at: ringAt).cancel.count == 1, "a ring that played out ends the ring's own alarm")
+    expect(BackupPlan.ringOver(shown.entries, now: overAt, at: ringAt.addingTimeInterval(-3600)).cancel.isEmpty, "an over for another ring doesn't")
+    expect(BackupPlan.ringOver(sShown.entries, now: ringAt.addingTimeInterval(60), at: ringAt).cancel.isEmpty, "nor one a snooze moved ahead (the extension's late notice of a Chumby snooze)")
+    expect(BackupPlan.ringOver(shown.entries, now: ringAt.addingTimeInterval(1), at: ringAt).cancel.isEmpty, "nor one that hasn't come up yet")
+    // A reading that says nothing rings, taken after the alarm came up.
+    expect(BackupPlan.quiet(shown.entries, now: ringAt.addingTimeInterval(120), asOf: ringAt.addingTimeInterval(110)).cancel.count == 1, "a reading 110 s in that says nothing rings ends it")
+    expect(BackupPlan.quiet(shown.entries, now: ringAt.addingTimeInterval(20), asOf: ringAt.addingTimeInterval(10)).cancel.isEmpty, "an older copy, from about when it came up, doesn't")
+    expect(BackupPlan.quiet(sShown.entries, now: ringAt.addingTimeInterval(120), asOf: ringAt.addingTimeInterval(110)).cancel.isEmpty, "nor does it end one still ahead")
+    // Its ids are its own: the extension ends it without touching a backup, and the reverse.
+    let bk = BackupPlan.stableID(ringAt: ringAt, gen: 0), sh = BackupPlan.stableID(ringAt: ringAt, gen: 0, shown: true)
+    expect(bk != sh && BackupPlan.decode(sh) == nil && BackupPlan.decode(sh, shown: true)?.gen == 0 && BackupPlan.decode(bk, shown: true) == nil, "the ring's own alarm has ids apart from the backups'")
+    expect(BackupPlan.stopMatches([bk, sh], at: ringAt) == [bk] && BackupPlan.stopMatches([bk, sh], at: ringAt, shown: true) == [sh], "matched by lane")
+    expect(BackupPlan.stopCandidates(at: ringAt.addingTimeInterval(40), shown: true).contains(sh), "and the extension's candidates hold it")
+    let rk = BackupPlan.rekeyed(shown, inUse: [], shown: true)
+    expect(rk.add.allSatisfy { BackupPlan.decode($0.id, shown: true) != nil }, "new ring alarms get the shown lane's ids")
+    // The report: listed with "show", never counted as a backup.
+    let rkMain = BackupPlan.rekeyed(main, inUse: [])
+    let rep = BackupPlan.report(primary: rkMain.entries, early: [], shown: rk.entries, live: rkMain.entries.map(\.id) + rk.entries.map(\.id), auth: "authorized", failures: [], now: before, clock: { $0 == ringAt.addingTimeInterval(3) ? "3:00 PM" : "3:05 PM" })
+    let rows = rep["armed"] as? [[String: Any]] ?? []
+    expect(rows.count == 2 && rows.filter { ($0["show"] as? Bool) == true }.count == 1, "the report lists the ring's own alarm, marked show")
+    expect((rep["summary"] as? String) == "backup armed for 3:05 PM; ring shown 3:00 PM", "and says both: \(rep["summary"] ?? "")")
+    // A week of wakes at every alarm's second never cancels one: a ledger of every lane through a ring nobody stops.
+    var kept = (main: main.entries, early: early.entries, shown: shown.entries), cancelled = 0
+    for sec in stride(from: 0.0, through: 1800, by: 15) {
+        let t = ringAt.addingTimeInterval(sec)
+        let m = BackupPlan.reconcile(kept: kept.main, wanted: [ring], delay: 1, now: t, makeID: mk)
+        let e = BackupPlan.reconcile(kept: kept.early, wanted: BackupPlan.earlyRings([ring]), delay: 0, now: t, makeID: mk)
+        let s = BackupPlan.reconcile(kept: kept.shown, wanted: shownW, delay: 0, now: t, makeID: mk)
+        cancelled += m.cancel.count + e.cancel.count + s.cancel.count + m.add.count + e.add.count + s.add.count
+        kept = (m.entries, e.entries, s.entries)
+    }
+    expect(cancelled == 0, "half an hour of wakes every 15 s cancels or re-arms nothing: \(cancelled)")
 }
 
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")

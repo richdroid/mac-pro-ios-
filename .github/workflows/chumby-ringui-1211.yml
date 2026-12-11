@@ -1,0 +1,128 @@
+name: Chumby ring on iPhone check (chumby-ringui-1211)
+# Branch-only: the alarm rules, the Chumby app built for the device (Release) and the simulator, then iOS's own alarm for a
+# Chumby ring (-pose phonealarm: the ring's own alarm, real, 20 s after launch, against a stand-in Chumby that is ringing),
+# shot and filmed as iOS shows it over another app and on the cover sheet, its Snooze (folded) and Stop (open upright)
+# pressed, every Stop and Snooze that reaches the stand-in logged. And the "On iPhone" settings in each posture.
+# Published to the chumby-ringui-1211-shots release. Removed before the branch merges.
+on:
+  push:
+    branches: [chumby-ringui-1211]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: chumby-ringui-1211-shots
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Alarm rules
+        run: |
+          mkdir -p dist
+          bash ci/chumby-tests.sh 2>&1 | tee dist/chumby-tests.txt
+      - name: Draw the Chumby launch sea and wordmark
+        run: swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the device (Release)
+        run: |
+          set -o pipefail
+          xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Release -sdk iphoneos \
+            -derivedDataPath build-dev CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build-device.log | tail -1
+          grep -E "error:" dist/build-device.log | sort -u | head -40 > dist/build-device-errors.txt || true
+          ls build-dev/Build/Products/Release-iphoneos/Chumby.app/ChumbyHush.caf && echo "hush sound bundled" | tee dist/hush.txt
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
+          grep -E "error:" dist/build.log | sort -u | head -40 > dist/build-notes.txt || true
+      - name: Shots and films
+        continue-on-error: true
+        timeout-minutes: 35
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/Chumby.app
+          node ci/mock-chumby.js &
+          sleep 2
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          open -a DeviceHub; sleep 10
+          M=http://127.0.0.1:9000
+          rm -f /tmp/chumby-ring-cmds.log
+          # The ring's own alarm, real: launched against a ringing stand-in, iOS's alarm prompt answered, the app put away
+          # (Settings in front), the alarm shot as it comes up, the cover sheet pulled down over it, then its key pressed.
+          alarmrun() { # posture name, display, key
+            local P=$1 d=$2 KEY=$3
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/chumby-phonealarm-$P.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 2
+            xcrun simctl launch --terminate-running-process --stdout=dist/chumby-phonealarm-$P-app.log "$DEVICE" local.macpro.Chumby -address $M/liveringing -tab 0 -pose phonealarm
+            sleep 4
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/chumby-phonealarm-$P-0-prompt.png
+            $D "$DEVICE" tap "Allow" || echo "no Allow to tap ($P)"
+            sleep 3
+            xcrun simctl launch "$DEVICE" com.apple.Preferences
+            sleep 15
+            for N in 1 2 3; do xcrun simctl io "$DEVICE" screenshot --display=$d dist/chumby-phonealarm-$P-1-up-$N.png; sleep 1.5; done
+            $D "$DEVICE" tree > dist/chumby-phonealarm-$P-tree.txt 2>&1 || true
+            $D "$DEVICE" drag 0.2 0.002 0.2 0.8 0.5 || echo "cover sheet drag failed"
+            sleep 3
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/chumby-phonealarm-$P-2-coversheet.png
+            $D "$DEVICE" tree > dist/chumby-phonealarm-$P-tree-coversheet.txt 2>&1 || true
+            $D "$DEVICE" tap "$KEY" || echo "no $KEY to tap ($P)"
+            sleep 5
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/chumby-phonealarm-$P-3-after-$KEY.png
+            sleep 2
+            kill -INT $REC; wait $REC; echo "phonealarm $P film exit $?"
+            xcrun simctl spawn "$DEVICE" log show --last 90s --style compact --predicate 'process == "Chumby" OR subsystem CONTAINS[c] "alarm" OR process CONTAINS[c] "alarm"' 2>/dev/null | tail -300 > dist/chumby-phonealarm-$P-system.log
+            cp /tmp/chumby-ring-cmds.log dist/chumby-ring-cmds.log 2>/dev/null || echo "no Stop or Snooze reached the stand-in" > dist/chumby-ring-cmds.log
+            curl -s $M/liveringing/ring > dist/chumby-phonealarm-$P-ring-after.json || true
+            xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+            xcrun simctl terminate "$DEVICE" com.apple.Preferences || true
+          }
+          $D "$DEVICE" pose closed || true; sleep 5
+          alarmrun closed 1 Snooze
+          $D "$DEVICE" rotate 1 || true; $D "$DEVICE" pose open || true; sleep 5
+          alarmrun openup 3 Stop
+          # The settings, in each posture, light and dark.
+          for P in closed open openup; do
+            case $P in
+              closed) $D "$DEVICE" rotate 0 || true; $D "$DEVICE" pose closed || true; d=1 ;;
+              open) $D "$DEVICE" rotate 0 || true; $D "$DEVICE" pose open || true; d=3 ;;
+              openup) $D "$DEVICE" rotate 1 || true; d=3 ;;
+            esac
+            sleep 5
+            for A in light dark; do
+              xcrun simctl ui "$DEVICE" appearance $A
+              xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -pose backup
+              sleep 9
+              xcrun simctl io "$DEVICE" screenshot --display=$d dist/chumby-oniphone-$A-$P.png
+              xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+            done
+            xcrun simctl ui "$DEVICE" appearance light
+          done
+          $D "$DEVICE" rotate 0 || true
+          ls dist
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && zip -qr ../shots.zip . -i '*.png' '*.mp4' '*.log' '*.txt' '*.json' || zip -q ../shots.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          gh release view chumby-ringui-1211-shots >/dev/null 2>&1 || gh release create chumby-ringui-1211-shots --prerelease --title "Chumby ring on iPhone check (chumby-ringui-1211)" --notes "Branch chumby-ringui-1211: the Chumby ring as iOS's own alarm."
+          for f in shots.zip status.txt; do
+            for i in 1 2 3; do gh release upload chumby-ringui-1211-shots "$f" --clobber && break; sleep 15; done
+          done

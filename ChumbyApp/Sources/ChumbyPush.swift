@@ -272,13 +272,15 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         if let first = plan.first, first.card, !front, waitingAt != first.at { plan[0].card = false }
         let cardID = await RingLink.schedule(plan.first(where: \.card), front: front)
         if cardID == nil, plan.first?.card == true { plan[0].card = false }
-        let sig = plan.map { "\($0.id)|\($0.name)|\($0.sound)|\($0.card)|\(Int($0.lateBy))" }.joined(separator: ",")
+        // A ring that comes up as an alarm here (12-11) has that for its alert: its notice waits quietly in Notification Center.
+        let shown = Set(plan.filter { ChumbyBackupAlarm.shared.shows($0.at) }.map(\.id))
+        let sig = plan.map { "\($0.id)|\($0.name)|\($0.sound)|\($0.card)|\(Int($0.lateBy))|\(shown.contains($0.id))" }.joined(separator: ",")
         if sig != placed {
             let pending = await c.pendingNotificationRequests().map(\.identifier)
             c.removePendingNotificationRequests(withIdentifiers: RingSchedule.stale(pending: pending, plan: plan))
             var ok = true
             for slot in plan {
-                do { try await c.add(request(slot)) } catch { ok = false }
+                do { try await c.add(request(slot, quiet: shown.contains(slot.id))) } catch { ok = false }
             }
             if ok { placed = sig }
         }
@@ -288,7 +290,7 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
             if await ChumbyNotify.shared.tellMac(RingSchedule.note(plan, cardID: cardID)) { told = note; toldAt = now }
         }
     }
-    private static func request(_ slot: RingSchedule.Slot) -> UNNotificationRequest {
+    private static func request(_ slot: RingSchedule.Slot, quiet: Bool = false) -> UNNotificationRequest {
         let w = RingSchedule.words(slot)
         let content = UNMutableNotificationContent()
         content.title = w.title
@@ -296,8 +298,8 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         content.threadIdentifier = "chumby"
         // As the Mac's: a tap opens the ringing page, and the ring is known by its second.
         content.userInfo = ["alert": ChumbyRingActions.noticeID, "ring": ["name": BackupPlan.shown(slot.name), "sound": slot.sound, "at": Int(slot.at.timeIntervalSince1970), "planned": true]]
-        if slot.card {
-            // The card comes up at the same second with the sound and the keys that work locked: this one waits quietly
+        if slot.card || quiet {
+            // The card (or the ring's own alarm) comes up at the same second with the sound and the keys that work locked: this one waits quietly
             // in Notification Center (two alerts for one ring: Richard, 11-22).
             content.interruptionLevel = .passive
         } else {

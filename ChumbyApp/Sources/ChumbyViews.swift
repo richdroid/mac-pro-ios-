@@ -37,6 +37,7 @@ struct ChumbyApp: App {
                 .onAppear {
                     model.start()
                     ChumbyApp.dressBars()
+                    if ChumbyModel.pose == "phonealarm" { Task { await ChumbyBackupAlarm.shared.ciShow() } }
                     // Calendar alarms follow the calendar from the start, not only once the Alarms tab has been opened.
                     if CalendarWake.shared.rules.enabled { CalendarWake.shared.startWatching() }
                     CalendarWake.shared.syncIfDue()
