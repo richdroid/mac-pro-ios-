@@ -272,6 +272,24 @@ enum BackupPlan {
         return Result(entries: entries.filter { e in !gone.contains { $0.id == e.id } }, cancel: gone, add: [])
     }
 
+    // One alarm for one ring (gate, 12-11): once a backup for a ring has begun to sound (its second has passed and nothing
+    // took it away), the ring's own quiet alarm for that ring, if it is sounding, goes, so only the loud one is up.
+    static func yielding(_ shown: [Entry], to backups: [Entry], now: Date) -> Result {
+        let loud = backups.filter { $0.fireAt <= now && alive($0, now) }
+        let gone = shown.filter { s in s.fireAt <= now && alive(s, now) && loud.contains { abs($0.ringAt.timeIntervalSince(s.ringAt)) <= 120 } }
+        return Result(entries: shown.filter { e in !gone.contains { $0.id == e.id } }, cancel: gone, add: [])
+    }
+    // His Stop or Snooze on the ring's own alarm didn't land (the Chumby didn't answer, or hasn't confirmed): iOS has already
+    // taken its alarm down, so it is put back up `after` seconds on, for the ring in progress, so the keys are there again.
+    // Not when a backup for that ring is already sounding (that one has the keys).
+    static func reshown(_ shown: [Entry], backups: [Entry], now: Date, name: String?, after: TimeInterval = 3, makeID: () -> UUID = UUID.init) -> Result {
+        guard let e = current(shown, now: now, name: name), e.fireAt <= now,
+              !backups.contains(where: { $0.fireAt <= now && alive($0, now) && abs($0.ringAt.timeIntervalSince(e.ringAt)) <= 120 })
+        else { return Result(entries: shown, cancel: [], add: []) }
+        var n = e; n.id = makeID(); n.fireAt = now.addingTimeInterval(after)
+        return Result(entries: shown.map { $0.id == e.id ? n : $0 }, cancel: [e], add: [n])
+    }
+
     // He snoozed it until `until`: its backup moves to then plus the delay.
     static func snoozed(_ entries: [Entry], now: Date, name: String?, until: Date, delay: Int, makeID: () -> UUID = UUID.init) -> Result {
         guard let e = current(entries, now: now, name: name) else { return Result(entries: entries, cancel: [], add: []) }

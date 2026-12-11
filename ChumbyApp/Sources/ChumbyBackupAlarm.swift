@@ -289,6 +289,17 @@ final class ChumbyBackupAlarm: ObservableObject {
         await settle()
     }
 
+    // His Stop or Snooze on the ring's own alarm didn't land: it comes back up in 3 s, keys and all (gate, 12-11).
+    func reshow() async {
+        queue { [self] in
+            let r = BackupPlan.reshown(shownList, backups: entries + early, now: Date(), name: nil)
+            guard !r.add.isEmpty else { return }
+            await commit(r, lane: .shown)
+            await report()
+        }
+        await settle()
+    }
+
     // CI (-pose phonealarm): the ring's own alarm, for the build. It is scheduled for real (AlarmKit says "denied" in the
     // simulator, which has no alarms, and the note says so); then its two keys' intents are run as iOS runs them, Snooze
     // at 6 s and Stop at 14 s, against the stand-in Chumby that is ringing, and the lane is noted after each.
@@ -348,6 +359,8 @@ final class ChumbyBackupAlarm: ObservableObject {
         await commit(BackupPlan.reconcile(kept: entries, wanted: wanted, delay: delay, now: Date()), keepSounding: true)
         await commit(BackupPlan.reconcile(kept: early, wanted: BackupPlan.earlyRings(wanted), delay: 0, now: Date()), lane: .early, keepSounding: true)
         if showing { await reconcileShown(wanted) }
+        // A backup sounding (the app is woken as it goes off): the quiet alarm for that ring goes, one alarm up at a time.
+        await commit(BackupPlan.yielding(shownList, to: entries + early, now: Date()), lane: .shown)
         // Anything of ours the list no longer knows (a reinstall, a lost save) goes too, unless it is sounding.
         let known = Set(entries.map(\.id) + early.map(\.id) + shownList.map(\.id)), sounding = Kit.alerting
         for id in Kit.ids where !known.contains(id) && !sounding.contains(id) { Kit.cancel(id) }
@@ -455,10 +468,10 @@ struct BackupAlarmSettings: View {
     var body: some View {
         Section {
             // 12-11: the ring itself, as iOS's own alarm, with the Chumby's Stop and Snooze (BackupPlan.shownRings).
-            Toggle(isOn: $showing) { TwoLine("Show the alarm on iPhone", "When the Chumby rings: Stop and Snooze on the Lock Screen and in the Dynamic Island, even in Focus. Silent; the Chumby is the sound.") }
+            Toggle(isOn: $showing) { TwoLine("Show the alarm", "Stop and Snooze on the Lock Screen and Dynamic Island, even in Focus. Silent.") }
                 .padding(.trailing, 2)
                 .onChange(of: showing) { _, _ in ChumbyBackupAlarm.shared.settingsChanged() }
-            Toggle(isOn: $enabled) { TwoLine("iPhone backup alarm", (backup.status == .on && enabled ? backup.next : nil).map { "Next: " + Self.when($0) } ?? "Rings through Silent if the Chumby alarm isn’t stopped.") }
+            Toggle(isOn: $enabled) { TwoLine("Backup alarm", (backup.status == .on && enabled ? backup.next : nil).map { "Next: " + Self.when($0) } ?? "Rings through Silent if the Chumby alarm isn’t stopped.") }
                 .padding(.trailing, 2)
                 .onChange(of: enabled) { _, _ in ChumbyBackupAlarm.shared.settingsChanged() }
             if enabled {
@@ -492,7 +505,11 @@ struct ChumbyPhoneAlarmStopIntent: ChumbyRingKey {
     static var supportedModes: IntentModes { .background }
     func perform() async throws -> some IntentResult {
         await ChumbyRingActions.stop(from: "alarm")
-        await ChumbyBackupAlarm.shared.endShownSounding()
+        switch ChumbyRingActions.lastOut {
+        // the Chumby still rings, or may: the alarm back up, so Stop is there again (gate, 12-11)
+        case .failed?, .unconfirmed?: await ChumbyBackupAlarm.shared.reshow()
+        default: await ChumbyBackupAlarm.shared.endShownSounding()
+        }
         return .result()
     }
 }
@@ -504,7 +521,11 @@ struct ChumbyPhoneAlarmSnoozeIntent: ChumbyRingKey {
     static var supportedModes: IntentModes { .background }
     func perform() async throws -> some IntentResult {
         await ChumbyRingActions.snooze(from: "alarm")
-        await ChumbyBackupAlarm.shared.endShownSounding()
+        switch ChumbyRingActions.lastOut {
+        case .failed?, .unconfirmed?: await ChumbyBackupAlarm.shared.reshow()
+        // landed: it has moved to the snooze's end; nothing ringing: the one showing goes
+        default: await ChumbyBackupAlarm.shared.endShownSounding()
+        }
         return .result()
     }
 }

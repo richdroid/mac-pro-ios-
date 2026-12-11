@@ -1063,6 +1063,18 @@ do {
     let rows = rep["armed"] as? [[String: Any]] ?? []
     expect(rows.count == 2 && rows.filter { ($0["show"] as? Bool) == true }.count == 1, "the report lists the ring's own alarm, marked show")
     expect((rep["summary"] as? String) == "backup armed for 3:05 PM; ring shown 3:00 PM", "and says both: \(rep["summary"] ?? "")")
+    // One alarm for one ring (gate, 12-11): the quiet one goes once a loud backup for the ring sounds.
+    let y0 = BackupPlan.yielding(shown.entries, to: main.entries + early.entries, now: ringAt.addingTimeInterval(60))
+    expect(y0.cancel.isEmpty, "before any backup sounds, the quiet alarm stays")
+    let y1 = BackupPlan.yielding(shown.entries, to: main.entries + early.entries, now: ringAt.addingTimeInterval(91))
+    expect(y1.cancel.map(\.id) == shown.entries.map(\.id), "the +90 s backup sounding takes the quiet alarm down: one alarm up")
+    expect(BackupPlan.yielding(sShown.entries, to: main.entries + early.entries, now: ringAt.addingTimeInterval(91)).cancel.isEmpty, "a quiet alarm moved to a snooze's end stays")
+    // A Stop or Snooze that didn't land: the quiet alarm comes back up 3 s on, for the same ring.
+    let pressed = ringAt.addingTimeInterval(40)
+    let back = BackupPlan.reshown(shown.entries, backups: main.entries + early.entries, now: pressed, name: nil, makeID: mk)
+    expect(back.cancel.count == 1 && back.add.map(\.fireAt) == [pressed.addingTimeInterval(3)] && back.add.first?.ringAt == ringAt, "a failed Stop puts the alarm back up in 3 s")
+    expect(BackupPlan.reshown(shown.entries, backups: main.entries + early.entries, now: ringAt.addingTimeInterval(95), name: nil, makeID: mk).add.isEmpty, "not while a backup for the ring is sounding (it has the keys)")
+    expect(BackupPlan.reshown(sShown.entries, backups: [], now: pressed, name: nil, makeID: mk).add.isEmpty, "nor for one already moved ahead")
     // A week of wakes at every alarm's second never cancels one: a ledger of every lane through a ring nobody stops.
     var kept = (main: main.entries, early: early.entries, shown: shown.entries), cancelled = 0
     for sec in stride(from: 0.0, through: 1800, by: 15) {

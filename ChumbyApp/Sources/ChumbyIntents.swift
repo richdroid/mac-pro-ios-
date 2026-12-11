@@ -592,10 +592,14 @@ enum ChumbyRingActions {
         default: return "backup kept"
         }
     }
+    // How the last press from here ended, for the phone alarm's keys (12-11: a Stop or Snooze that didn't land puts the
+    // alarm back up, so the keys are there again).
+    nonisolated(unsafe) static var lastOut: RingOutcome?
     @discardableResult static func stop(from: String = "card") async -> String? {
         let began = Date(), name = ChumbyRingCard.name
         await ChumbyRingCard.change { $0.working = "Stopping…"; $0.problem = nil }
         let out = await RingDesk.shared.press(.stop)
+        lastOut = out
         let backup = await backupAfter(out, stop: true, name: name)
         // The card next; the report to the Mac goes on its own, never holding the card (gate, 11-18).
         Task.detached { await report(from, "stop", out, since: began, backup: backup) }
@@ -617,6 +621,7 @@ enum ChumbyRingActions {
         let began = Date(), name = ChumbyRingCard.name
         await ChumbyRingCard.change { $0.working = "Snoozing…"; $0.problem = nil }
         let out = await RingDesk.shared.press(.snooze)
+        lastOut = out
         let backup = await backupAfter(out, stop: false, name: name)
         Task.detached { await report(from, "snooze", out, since: began, backup: backup) }
         switch out {
