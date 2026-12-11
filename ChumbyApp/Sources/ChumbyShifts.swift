@@ -28,11 +28,19 @@ import UniformTypeIdentifiers
     func upload(_ data: Data) async {
         guard phase != .sending else { return }
         withAnimation(.snappy) { phase = .sending }
+        Self.note("sending \(data.count) bytes")
         let result = await Self.post(data)
+        Self.note("answer \(result)")
         Haptic.fire(.tick)
         withAnimation(.snappy) { phase = result }
     }
 
+    // For the build's shots only: each step with its time, in Caches/shifts-log.txt, so a pose that never answers says why.
+    nonisolated static func note(_ line: String) {
+        guard !ChumbyModelPose.current.isEmpty, let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+        let url = dir.appendingPathComponent("shifts-log.txt"), text = "\(Date().timeIntervalSince1970) \(line)\n"
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(text.utf8)); try? h.close() } else { try? Data(text.utf8).write(to: url) }
+    }
     struct Answer: Decodable { var ok: Bool?, say: String?, shifts: [String]? }
     nonisolated static func post(_ data: Data) async -> Phase {
         let address = await MainActor.run { MacMusic.address }
@@ -44,8 +52,11 @@ import UniformTypeIdentifiers
         r.setValue("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", forHTTPHeaderField: "Content-Type")
         r.setValue("\(base.scheme ?? "https")://\(host)\(base.port.map { ":\($0)" } ?? "")", forHTTPHeaderField: "Origin")
         r.setValue("1", forHTTPHeaderField: "x-dash")
-        guard let (body, resp) = try? await URLSession.shared.data(for: r) else { return .failed("Can’t reach the Mac. Try again when it answers.") }
+        let body: Data, resp: URLResponse
+        do { (body, resp) = try await URLSession.shared.data(for: r) }
+        catch { note("error \(error)"); return .failed("Can’t reach the Mac. Try again when it answers.") }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        note("status \(code) \(body.count) bytes")
         let a = try? JSONDecoder().decode(Answer.self, from: body)
         if code == 200, a?.ok == true {
             let list = a?.shifts ?? []
@@ -69,7 +80,7 @@ struct ShiftImportRows: View {
     var body: some View {
         Button { picking = true } label: {
             HStack(spacing: 12) {
-                TwoLine("Add work schedule", store.phase == .sending ? "Sending it to your Mac…" : "Choose the week’s spreadsheet. Your Mac puts your shifts on your Calendar.")
+                TwoLine("Add work schedule", store.phase == .sending ? "Sending it to your Mac…" : "Your Mac puts the week’s shifts on your Calendar.")
                     .foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 if store.phase == .sending { ProgressView() } else { Image(systemName: "tablecells.badge.ellipsis").foregroundStyle(.tint).imageScale(.large) }
@@ -139,3 +150,6 @@ enum ShiftImportPose {
         }
     }
 }
+
+// The pose, readable off the main actor (UserDefaults is thread-safe).
+enum ChumbyModelPose { static var current: String { UserDefaults.standard.string(forKey: "pose") ?? "" } }
