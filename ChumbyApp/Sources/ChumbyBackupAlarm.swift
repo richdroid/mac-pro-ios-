@@ -317,11 +317,11 @@ final class ChumbyBackupAlarm: ObservableObject {
         shownList = [e]
         note("armed: " + lane())
         try? await Task.sleep(nanoseconds: 6_000_000_000)
-        _ = try? await ChumbyPhoneAlarmSnoozeIntent().perform()
-        note("after Snooze: " + (shownList.isEmpty ? "none" : lane()))
+        do { _ = try await ChumbyPhoneAlarmSnoozeIntent().perform() } catch { note("Snooze threw: \(error)") }
+        note("after Snooze (\(String(describing: ChumbyRingActions.lastOut)), \(await RingDesk.shared.lastHow), routes \(chumbyRoutes(nil).map(\.absoluteString))): " + (shownList.isEmpty ? "none" : lane()))
         try? await Task.sleep(nanoseconds: 8_000_000_000)
-        _ = try? await ChumbyPhoneAlarmStopIntent().perform()
-        note("after Stop: " + (shownList.isEmpty ? "none" : lane()))
+        do { _ = try await ChumbyPhoneAlarmStopIntent().perform() } catch { note("Stop threw: \(error)") }
+        note("after Stop (\(String(describing: ChumbyRingActions.lastOut)), \(await RingDesk.shared.lastHow)): " + (shownList.isEmpty ? "none" : lane()))
     }
 
     func refreshStatus() {
