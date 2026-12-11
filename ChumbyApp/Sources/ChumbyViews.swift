@@ -7,6 +7,7 @@ import UIKit.UIGestureRecognizerSubclass
 @main
 struct ChumbyApp: App {
     @StateObject private var model = ChumbyModel()
+    @ObservedObject private var shifts = ShiftImport.shared
     @Environment(\.scenePhase) private var phase
     #if canImport(UIKit)
     @UIApplicationDelegateAdaptor(ChumbyPushDelegate.self) private var pushDelegate
@@ -25,6 +26,7 @@ struct ChumbyApp: App {
     var body: some Scene {
         WindowGroup {
             RootView().environmentObject(model)
+                .sheet(isPresented: $shifts.sheet) { ShiftImportSheet() }
                 .font(.custom("Trebuchet MS", size: 16))
                 .toggleStyle(SwitchToggleStyle(tint: ChumbyPalette.on))
                 .onChange(of: phase) { _, p in
@@ -45,8 +47,11 @@ struct ChumbyApp: App {
                     Task { await model.loadSongs(); SongArt.shared.prefetch(model.songs, model.state.alarms, model.rings) }
                     TabTour.run([0, 1, 2, 3, 4]) { model.tab = $0 }
                     RingIslandPose.run()
+                    ShiftImportPose.run()
                 }
                 .onOpenURL {
+                    // A work schedule opened in the app from Files, Mail or the share sheet (12-11).
+                    if $0.isFileURL { ShiftImport.shared.send(file: $0, opened: true); return }
                     if $0.host == "tab", let t = Int($0.lastPathComponent) { model.tab = t }
                     // The ringing alarm's Lock Screen card, tapped.
                     if $0.host == "ring" { model.openRing(hint: nil) }

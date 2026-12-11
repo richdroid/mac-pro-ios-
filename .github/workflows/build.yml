@@ -275,6 +275,8 @@ jobs:
           # that day (calonce).
           # From 11-09: a nap set, as an alarm row with its ring time and what it plays (napset), and that nap open in its
           # editor (napeditor); both folded, open, and open in portrait.
+          # From 12-11: "Add work schedule" in Calendar settings with the Mac's answer (shifts) and its refusal (shiftsfail), and a
+          # schedule opened from another app, its answer in a sheet over Home (shiftsopen).
           chumby_poses() { # display, file suffix
             for V in "ringing 0 ringing" "ringing-alarms 2 ringing" "snoozed 0 snoozed" "dead 0 dead" "dead-alarms 2 dead" \
                      "firstrun 2 slow -pose firstrun" "firstrun-home 0 slow -pose firstrun" "calsettings 2 - -pose calsettings" \
@@ -285,7 +287,9 @@ jobs:
                      "caldayown 2 - -pose caldayown" "reskip 2 skipped -pose reskip" "orphan 0 orphan" "orphan-alarms 2 orphan" \
                      "moved 0 moved" "moved-alarms 2 moved" "calonce 2 - -pose calonce" \
                      "napset 2 nap -pose napset" "napeditor 2 nap -pose napeditor" "napset-home 0 nap" "missed 2 missed" "homecard 0 playing -pose homecard" \
-                     "pinned 4 - -mac http://127.0.0.1:9000/macpins" "pinned-empty 4 - -mac http://127.0.0.1:9000/macnopins"; do
+                     "pinned 4 - -mac http://127.0.0.1:9000/macpins" "pinned-empty 4 - -mac http://127.0.0.1:9000/macnopins" \
+                     "shifts 2 - -pose shifts -mac http://127.0.0.1:9000/macshifts" "shiftsfail 2 - -pose shifts -mac http://127.0.0.1:9000/macshiftsfail" \
+                     "shiftsopen 0 - -pose shiftsopen -mac http://127.0.0.1:9000/macshifts"; do
               set -- "$1" "$2" $V
               ADDR=http://127.0.0.1:9000; [ "$5" != "-" ] && ADDR=$ADDR/$5
               xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $ADDR -tab $4 "${@:6}"
@@ -420,7 +424,8 @@ jobs:
                      "skipped 0 skipped" "alarmsmine 2 - -pose alarmsmine" "calsettings 2 - -pose calsettings" \
                      "moved 0 moved" "moved-alarms 2 moved" "calonce 2 - -pose calonce" \
                      "napset 2 nap -pose napset" "napeditor 2 nap -pose napeditor" "editornew 2 - -pose editornew" "napset-home 0 nap" "missed 2 missed" \
-                     "failure 2 fail -pose failure" "homecard 0 playing -pose homecard"; do
+                     "failure 2 fail -pose failure" "homecard 0 playing -pose homecard" \
+                     "shifts 2 - -pose shifts -mac http://127.0.0.1:9000/macshifts" "shiftsopen 0 - -pose shiftsopen -mac http://127.0.0.1:9000/macshifts"; do
               set -- $V
               ADDR=http://127.0.0.1:9000; [ "$3" != "-" ] && ADDR=$ADDR/$3
               xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $ADDR -tab $2 "${@:4}"
