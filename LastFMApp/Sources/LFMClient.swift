@@ -81,6 +81,8 @@ final class TouchClock: @unchecked Sendable {
     private var travel: CGFloat = 0
     func touched(at t: TimeInterval = ProcessInfo.processInfo.systemUptime, _ p: CGPoint = .zero) {
         lock.lock(); last = Date()
+        // A lift never seen (the watcher reset mid-touch) never leaves a finger counted for good.
+        if down > 0, t - downAt > 20 { down = 0 }
         if down == 0 { downAt = t; upAt = nil; origin = p; travel = 0 } else { travel = .infinity }
         down += 1; lock.unlock()
     }

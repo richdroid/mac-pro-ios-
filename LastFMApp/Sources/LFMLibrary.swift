@@ -153,7 +153,7 @@ struct LibraryTab: View {
                       panels: LibShelf.allCases.map { sh in
                           Panel(sh.rawValue, sh.name.lowercased()) {
                               LazyVStack(alignment: .leading, spacing: 0) {
-                                  search(sh).padding(.horizontal, S.margin).padding(.bottom, S.section)
+                                  search(sh).padding(.horizontal, S.margin).clearOfStrip().padding(.bottom, S.section)
                                   if m.query.isEmpty { shelf(sh) } else { results }
                               }
                           }
