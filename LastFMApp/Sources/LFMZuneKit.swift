@@ -700,11 +700,14 @@ struct LiveTile<Front: View, Back: View>: View {
                 ZStack(alignment: .topLeading) {
                     // The words above the falling picture are on that picture darkened, never on a flat colour (run 130 gate:
                     // "Faultlines / Hollow Pines" on flat brown for seconds).
-                    ZStack { base; front().frame(width: g.size.width, height: h).clipped(); Color.black.opacity(0.6); back() }
+                    // Darkened to 0.8 (run 134 gate: the words read over the dot mosaics with no ground at 0.6).
+                    ZStack { base; front().frame(width: g.size.width, height: h).clipped(); Color.black.opacity(0.8); back() }
                         .frame(width: g.size.width, height: h)
                         .clipped()
                         .offset(y: fall - h)
-                    side(front: true, g)
+                    // The picture's own name goes while it is down: the words above already say it (run 134 gate: the
+                    // now-playing tile drew its song and artist twice mid-drop).
+                    side(front: true, g, named: drop == 0)
                         .offset(y: fall)
                 }
                 .frame(width: g.size.width, height: h, alignment: .topLeading)
@@ -713,7 +716,7 @@ struct LiveTile<Front: View, Back: View>: View {
         }
     }
     // One face: the picture (and, for the back, its words over it darkened) with the tile's name at its foot.
-    @ViewBuilder private func side(front isFront: Bool, _ g: GeometryProxy) -> some View {
+    @ViewBuilder private func side(front isFront: Bool, _ g: GeometryProxy, named: Bool = true) -> some View {
         ZStack(alignment: .bottomLeading) {
             (w8 && fill != .clear ? W8Theme.tile(id) : fill)
             front().frame(width: g.size.width, height: g.size.height).clipped()
@@ -731,6 +734,7 @@ struct LiveTile<Front: View, Back: View>: View {
             }
             Text(name).font(.zune(size: 17, .regular)).foregroundStyle(.white).lineLimit(1)
                 .padding(.leading, 10).padding(.bottom, 6)
+                .opacity(named ? 1 : 0)
         }
         .frame(width: g.size.width, height: g.size.height)
     }
@@ -771,7 +775,9 @@ struct LiveTile<Front: View, Back: View>: View {
                         .frame(width: size.width, height: max(1, size.height - 30 * s), alignment: .topLeading)
                         .clipped()
                         .frame(width: size.width, height: size.height, alignment: .topLeading)
-                        .background { if f.picture { ZStack { front().frame(width: size.width, height: size.height).clipped(); Color.black.opacity(0.6) } } else { colour } }
+                        // On the tile's own colour, a solid block, as WinJS's peek templates are (run 134 gate: "this month"'s
+                        // words over its darkened bars, words on the dot mosaics with no ground).
+                        .background { colour }
                         .offset(y: up ? 0 : size.height)
                 }
             }
@@ -784,7 +790,8 @@ struct LiveTile<Front: View, Back: View>: View {
             // The branding: the name bottom-left, the badge bottom-right; a small tile, the badge alone. A block template
             // carries its own number, so no badge beside it.
             HStack(alignment: .lastTextBaseline, spacing: 0) {
-                if !small { Text(name).font(.w8UI(14.67 * s)).foregroundStyle(.white).lineLimit(1) }
+                // The name stands down while the live words are up (run 134 gate: the peek over the name).
+                if !small { Text(name).font(.w8UI(14.67 * s)).foregroundStyle(.white).lineLimit(1).opacity(up ? 0 : 1) }
                 Spacer(minLength: 4 * s)
                 if let b = f.badge, b > 0 {
                     Text(b > 99 ? "99+" : "\(b)").font(.w8UI(small ? 13 * s : 14.67 * s)).foregroundStyle(.white).monospacedDigit()

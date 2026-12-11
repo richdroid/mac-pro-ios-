@@ -128,13 +128,43 @@ struct PanoramaStrip: UIViewControllerRepresentable {
             titleHost?.rootView = title
         }
         while hosts.count < sections.count { hosts.append(newHost(sections[hosts.count], in: strip)) }
-        for (i, s) in sections.enumerated() { hosts[i].rootView = s }
+        // A fold or a turn (run 134: posture-home 2.3 s, posture-unfold-home 2.4 s with every section made again in one
+        // main-thread turn): the section at rest and the one peeking in beside it are made at the new size now; the others,
+        // out of sight, keep their old view and size and are made again one per turn after it (drainStaged).
+        let stage = resized && !firstGeo && view.window != nil && sections.count > 2
+        let near: Set<Int> = [page, (page + 1) % max(1, sections.count)]
+        for (i, s) in sections.enumerated() {
+            if (stage && !near.contains(i)) || staged[i] != nil { staged[i] = s } else { hosts[i].rootView = s }
+        }
         activate()
         if resized {
             stopLanding()
             layAll(g, "update")
+            if !staged.isEmpty { drainStaged() }
         }
     }
+    private var firstGeo: Bool { laidIn == nil }
+    private var staged: [Int: AnyView] = [:]
+    private var stageGen = 0
+    private func drainStaged() {
+        stageGen += 1
+        let gen = stageGen
+        func next() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+                guard let self, gen == self.stageGen, let g = self.geo else { return }
+                guard let i = self.staged.keys.sorted(by: { self.ringDistance($0) < self.ringDistance($1) }).first, let v = self.staged.removeValue(forKey: i) else { return }
+                let h = self.hosts[i]
+                h.rootView = v
+                h.view.layer.anchorPoint = .zero
+                h.view.bounds = CGRect(x: 0, y: 0, width: g.sec, height: max(1, g.H - g.sectionsTop))
+                self.apply(self.p, span: (self.p, self.p))
+                if self.view.window != nil { h.view.setNeedsLayout(); h.view.layoutIfNeeded() }
+                if !self.staged.isEmpty { next() } else { HitchLog.shared.note("pano staged done") }
+            }
+        }
+        next()
+    }
+    private func ringDistance(_ i: Int) -> Int { let n = max(1, hosts.count); let d = abs(i - page) % n; return min(d, n - d) }
 
     // Every part placed for the geometry, and each hosted view laid out at once at its size. Laid out by bounds and position
     // (anchor at the top left): a frame under a transform is undefined.
@@ -153,12 +183,13 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         lay(clip, CGRect(x: 0, y: 0, width: max(1, g.W - g.trailing), height: g.H))
         lay(titleHost?.view, CGRect(x: g.leading + 10, y: g.titleTop, width: g.titleW + 40, height: g.titleH))
         lay(strip, CGRect(x: 0, y: g.sectionsTop, width: g.ring * 3, height: max(1, g.H - g.sectionsTop)))
-        for h in hosts { h.view.layer.anchorPoint = .zero; h.view.bounds = CGRect(x: 0, y: 0, width: g.sec, height: max(1, g.H - g.sectionsTop)) }
+        for (i, h) in hosts.enumerated() where staged[i] == nil { h.view.layer.anchorPoint = .zero; h.view.bounds = CGRect(x: 0, y: 0, width: g.sec, height: max(1, g.H - g.sectionsTop)) }
         apply(p, span: (p, p))
         // Laid out at once only at the size it is drawn at, never at a turn's passing size.
         if view.window != nil, abs(view.bounds.width - g.W) < 1, abs(view.bounds.height - g.H) < 1 {
             laidIn = view.bounds.size
-            for v in ([bgHost?.view, titleHost?.view] + hosts.map { $0.view as UIView? }).compactMap({ $0 }) { v.setNeedsLayout(); v.layoutIfNeeded() }
+            let live = hosts.enumerated().filter { staged[$0.offset] == nil }.map { $0.element.view as UIView? }
+            for v in ([bgHost?.view, titleHost?.view] + live).compactMap({ $0 }) { v.setNeedsLayout(); v.layoutIfNeeded() }
         }
         HitchLog.shared.note(String(format: "pano %@ view %.0fx%.0f W %.0f H %.0f sec %.0f top %.0f title %.0f p %.0f page %d window %@",
                                     why, view.bounds.width, view.bounds.height, g.W, g.H, g.sec, g.sectionsTop, g.titleTop, p, page,

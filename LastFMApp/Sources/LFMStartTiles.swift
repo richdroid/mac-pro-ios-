@@ -123,7 +123,10 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             // Never under a finger: wait for the glass to be clear.
             while TouchClock.shared.fingers > 0, pending == id { try? await Task.sleep(nanoseconds: 100_000_000) }
-            if pending == id { pending = nil; begin(id) }
+            // Only a press that really stayed still on the glass (a pan or a scroll that took the touch over is no hold).
+            guard pending == id else { return }
+            pending = nil
+            if TouchClock.shared.held() { begin(id) }
         }
     }
     // When the edit state began: the lift that began it can land again as a tap on the tile's edit form, and chose it off
@@ -293,7 +296,7 @@ struct StartGrid: View {
                     // tilt's touch recogniser still reported the touch, and SwiftUI aborted (run 112, start-edit crash).
                     // Not while the hub pans under the finger (run 134 gate, blocker 2: open flat a pan began the edit state).
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-                        guard !HomeSwipe.moving, !Store.shared.scrolling else { return }
+                        guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving, TouchClock.shared.held() else { return }
                         layout.hold(t.id)
                     })
             }
@@ -341,8 +344,12 @@ struct StartGrid: View {
     }
 
     private func tap(_ t: StartTile) {
-        // The release of a hold: the edit state begins now, with the finger off the glass.
-        if let p = layout.pending { layout.begin(p); return }
+        // The release of a hold: the edit state begins now, with the finger off the glass. Only if this press itself was
+        // the hold (its own touch times): a quick tap never begins it (run 134 gate, blocker 2: a 0.05 s tap open flat did).
+        if let p = layout.pending {
+            layout.pending = nil
+            if TouchClock.shared.held() { layout.begin(p); return }
+        }
         if layout.swallowNextTap { layout.swallowNextTap = false; return }
         if layout.editing { layout.choose(t.id); return }
         if t.kind == .pin, let p = t.pin { open.go(Go(route: p.route, zoom: nil)); return }

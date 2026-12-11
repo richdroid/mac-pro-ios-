@@ -466,9 +466,8 @@ struct Pager: View {
                     .padding(.leading, side.leading)
             }
             .contentMargins(.top, max(0, head - cut), for: .scrollContent)
-            // Scrolled rows pass under the strip's glyphs and Back hidden, never over them (fable-audit fix 2). The panel
-            // starts at the cut, so the box's height is measured from there.
-            .mask { StripMask(width: under > 0 ? under + 8 : 0, height: under > 0 ? max(0, StripBox.bottom - cut) : 0) }
+                // No mask (the keep-out box's): pages stay inside the strip's inset since 12-10, and a mask on every page's
+                // scroll was an offscreen pass in every frame, folds and turns included.
             .padding(.top, cut)
             .contentMargins(.bottom, foot, for: .scrollContent)
             // WP7's pivot: the page's rows trail its edge as it comes in and lead it as it goes ("the new page's rows arrive

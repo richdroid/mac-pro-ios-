@@ -151,7 +151,17 @@ struct Loved: Identifiable, Hashable, Sendable {
     let title: String
     let image: String?
     let when: Date?
-    static func kept() -> [Loved] { (LastFM.shared.kept("user.getlovedtracks", ["limit": "500", "page": "1"])?.0).map(parse) ?? [] }
+    // Read from the disk and parsed at most once a minute: a tile's @State seeded with it ran this (500 songs' JSON) in every
+    // init of its view, and a fold or turn made every Start tile again (run 134 posture stalls: Loved.kept under DiskCache).
+    nonisolated(unsafe) private static var memo: (at: Date, list: [Loved])?
+    private static let memoLock = NSLock()
+    static func kept() -> [Loved] {
+        memoLock.lock(); defer { memoLock.unlock() }
+        if let m = memo, Date().timeIntervalSince(m.at) < 60 { return m.list }
+        let list = (LastFM.shared.kept("user.getlovedtracks", ["limit": "500", "page": "1"])?.0).map(parse) ?? []
+        memo = (Date(), list)
+        return list
+    }
     static func parse(_ j: J) -> [Loved] {
         j["lovedtracks"]["track"].array.compactMap { t in
             let artist = t["artist"]["name"].text, title = t["name"].text

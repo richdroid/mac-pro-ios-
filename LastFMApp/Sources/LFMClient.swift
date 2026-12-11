@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import CoreGraphics
 
 // Last.fm's JSON is loose: numbers come as strings, a list of one comes as a bare object, text hides under "#text" and
 // attributes under "@attr". J reads it the forgiving way, so a reply that changes shape never crashes a screen.
@@ -70,8 +71,29 @@ final class TouchClock: @unchecked Sendable {
     private let lock = NSLock()
     private var last = Date.distantPast
     private var down = 0
-    func touched() { lock.lock(); last = Date(); down += 1; lock.unlock() }
-    func lifted() { lock.lock(); down = max(0, down - 1); lock.unlock() }
+    // The current (or last) press, in the touches' own hardware times (ProcessInfo uptime) and the finger's travel on the
+    // glass in window points: a hold is a finger still on the glass for half a second, whatever the content under it did
+    // (run 134 gate: a slow scroll or a pivot swipe carried the item with the finger and opened the pin menu; a tap queued
+    // behind a busy main thread read as a hold and began Start's edit state).
+    private var downAt: TimeInterval = 0
+    private var upAt: TimeInterval?
+    private var origin = CGPoint.zero
+    private var travel: CGFloat = 0
+    func touched(at t: TimeInterval = ProcessInfo.processInfo.systemUptime, _ p: CGPoint = .zero) {
+        lock.lock(); last = Date()
+        if down == 0 { downAt = t; upAt = nil; origin = p; travel = 0 } else { travel = .infinity }
+        down += 1; lock.unlock()
+    }
+    func moved(_ p: CGPoint) { lock.lock(); travel = max(travel, hypot(p.x - origin.x, p.y - origin.y)); lock.unlock() }
+    func lifted(at t: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        lock.lock(); down = max(0, down - 1); if down == 0 { upAt = t }; lock.unlock()
+    }
+    // A real hold: one finger, still on the glass (or lifted) at least `minimum` after it came down, moved under 10 pt.
+    func held(_ minimum: TimeInterval = 0.45) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let end = upAt ?? ProcessInfo.processInfo.systemUptime
+        return downAt > 0 && end - downAt >= minimum && travel < 10
+    }
     // Fingers on the glass now (counted by MotionProbe's watcher; 0 where it doesn't run).
     var fingers: Int { lock.lock(); defer { lock.unlock() }; return down }
     var lastTouch: Date { lock.lock(); defer { lock.unlock() }; return last }

@@ -150,6 +150,7 @@ struct ScrobbleSettingsPage: View {
                 }
                 .toggleStyle(WPToggle())
                 .disabled(!account.signedIn)
+                .clearOfStrip()
             }
             .padding(.horizontal, S.margin)
             VStack(alignment: .leading, spacing: S.head) {

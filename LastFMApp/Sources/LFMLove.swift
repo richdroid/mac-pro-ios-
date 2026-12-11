@@ -146,34 +146,46 @@ struct WPToggle: ToggleStyle {
     }
 }
 
-// A fold, an unfold or a turn (fable-audit-1209 fix 4): the screen as it was stays over the window while the new layout is
-// built behind it, then fades into it over 167 ms (WinJS crossFade), so no half-built frame is ever seen.
+// The touch clock's watcher (TouchClock, LFMClient.swift): every touch on the window, timed by its own hardware stamps,
+// for the holds (pin menus, Start's edit state). It never recognises, cancels or delays anything.
+// (Was PostureCrossFade, fable-audit-1209 fix 4: its window snapshot forced a render-server capture inside every fold and
+// turn, a quarter of run 134's posture-artist stall, and the gate found it hid nothing.)
 #if canImport(UIKit)
-struct PostureCrossFade: UIViewControllerRepresentable {
-    final class Watcher: UIViewController {
-        private var cover: UIView?
-        override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
-            super.viewWillTransition(to: size, with: coordinator)
-            guard let win = view.window, cover == nil, let still = win.snapshotView(afterScreenUpdates: false) else { return }
-            still.frame = win.bounds
-            still.isUserInteractionEnabled = false
-            win.addSubview(still)
-            cover = still
-            HitchLog.shared.note("posture cover")
-            coordinator.animate(alongsideTransition: { _ in still.frame = CGRect(origin: .zero, size: size) }) { [weak self] _ in
-                // Two turns of the main loop for the new layout's first draw, then the fade.
-                DispatchQueue.main.async {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                        UIView.animate(withDuration: 0.167, delay: 0, options: [.curveLinear]) { still.alpha = 0 } completion: { _ in
-                            still.removeFromSuperview()
-                            if self?.cover === still { self?.cover = nil }
-                        }
-                    }
-                }
-            }
+struct TouchHook: UIViewControllerRepresentable {
+    final class Hook: UIViewController {
+        private var installed = false
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard !installed, let win = view.window else { return }
+            installed = true
+            win.addGestureRecognizer(HoldWatch(target: nil, action: nil))
         }
     }
-    func makeUIViewController(context: Context) -> Watcher { let w = Watcher(); w.view.isUserInteractionEnabled = false; w.view.backgroundColor = .clear; return w }
-    func updateUIViewController(_ w: Watcher, context: Context) {}
+    func makeUIViewController(context: Context) -> Hook { let h = Hook(); h.view.isUserInteractionEnabled = false; h.view.backgroundColor = .clear; return h }
+    func updateUIViewController(_ h: Hook, context: Context) {}
+}
+private final class HoldWatch: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        for t in touches { TouchClock.shared.touched(at: t.timestamp, t.location(in: nil)) }
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let t = touches.first { TouchClock.shared.moved(t.location(in: nil)) }
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        for t in touches { TouchClock.shared.lifted(at: t.timestamp) }
+        if event.allTouches?.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) ?? true { state = .failed }
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        for t in touches { TouchClock.shared.lifted(at: t.timestamp) }
+        if event.allTouches?.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) ?? true { state = .failed }
+    }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
 }
 #endif

@@ -124,7 +124,6 @@ import MetricKit
     }
 
     fileprivate func touchBegan(at p: CGPoint) {
-        TouchClock.shared.touched()
         let now = CACurrentMediaTime()
         if let e = ep {
             // A second touch inside an episode's tail (a flick then a flick): the old one ends, a new one begins.
@@ -330,13 +329,11 @@ private final class TouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
         if let t = touches.first { let p = t.location(in: view); MainActor.assumeIsolated { probe?.touchMoved(to: p) } }
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        for _ in touches { TouchClock.shared.lifted() }
         let p = touches.first?.location(in: view)
         MainActor.assumeIsolated { for _ in touches { probe?.touchEnded(at: p) } }
         if event.allTouches?.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) ?? true { state = .failed }
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        for _ in touches { TouchClock.shared.lifted() }
         MainActor.assumeIsolated { for _ in touches { probe?.touchEnded(at: nil) } }
         if event.allTouches?.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) ?? true { state = .failed }
     }

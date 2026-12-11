@@ -125,7 +125,7 @@ struct PinsToStart<Owner: View>: ViewModifier {
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
                 // Never under a scroll or a pivot swipe (run 134 gate, blocker 1: a slow scroll or a pivot swipe opened the
                 // menu: the item travels with the finger, so the long press saw no movement).
-                guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving else { return }
+                guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving, TouchClock.shared.held() else { return }
                 PinMenu.shared.show(item, frame: box.frame, owner: AnyView(owner()), source: me)
             })
             .accessibilityAction(named: item.pinnedLabel) { item.toggle() }

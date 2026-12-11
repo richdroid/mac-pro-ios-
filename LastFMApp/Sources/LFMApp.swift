@@ -152,7 +152,7 @@ struct RootView: View {
         .overlay(alignment: .top) { RefreshDots() }
         .onOpenURL { links.open($0) }
         #if canImport(UIKit)
-        .background { PostureCrossFade().frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true) }
+        .background { TouchHook().frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true) }
         #endif
         // The window's size, for the bar's settled place (BarClock): read again once a turn or a fold has settled.
         .background {

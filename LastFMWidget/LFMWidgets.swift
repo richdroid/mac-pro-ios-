@@ -33,7 +33,20 @@ struct WArt: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
     }
-    private var stand: some View {
+    @Environment(\.widgetRenderingMode) private var mode
+    @ViewBuilder private var stand: some View {
+        // Accented, an opaque stand-in is drawn as a solid white block: a faint glass square with its record instead.
+        if mode == .accented {
+            ZStack {
+                Color.white.opacity(0.14)
+                GeometryReader { g in
+                    Circle().strokeBorder(.white.opacity(0.5), lineWidth: max(1, g.size.width * 0.02))
+                        .frame(width: g.size.width * 0.56).position(x: g.size.width / 2, y: g.size.height / 2)
+                }
+            }
+        } else { colourStand }
+    }
+    private var colourStand: some View {
         let h = Self.hue((cover?.artist ?? "") + (cover?.album ?? ""))
         return ZStack {
             LinearGradient(colors: [Color(hue: h, saturation: 0.55, brightness: 0.62), Color(hue: (h + 0.08).truncatingRemainder(dividingBy: 1), saturation: 0.6, brightness: 0.26)],
@@ -128,8 +141,52 @@ struct WTitle: View {
 struct NowBody: View {
     let family: WidgetFamily
     let entry: LFMEntry
+    @Environment(\.widgetRenderingMode) private var mode
     var body: some View {
         let s = entry.song
+        if mode == .accented, family == .systemSmall || family == .systemMedium {
+            glass(s)
+        } else {
+            full(s)
+        }
+    }
+    // Tinted and clear Home Screens (accented): every colour but a full-colour picture is drawn as the tint's white by its
+    // alpha, so the dark fade under the words became a white sheet over the cover and the words vanished into it (run 134
+    // gate: the now-playing widgets blank white on the clear Home Screen). Here the cover is a small full-colour square and
+    // the words sit on the glass itself, as the streak widget's do.
+    @ViewBuilder private func glass(_ s: WCover?) -> some View {
+        if family == .systemMedium {
+            HStack(alignment: .center, spacing: 14) {
+                WArt(cover: s, data: entry.image(s), corner: 10).aspectRatio(1, contentMode: .fit).frame(maxHeight: .infinity)
+                VStack(alignment: .leading, spacing: 2) {
+                    WStatus(entry: entry).font(.zune(size: 13)).opacity(0.85)
+                    Spacer(minLength: 4)
+                    if entry.seen != nil {
+                        WLine(text: s?.title ?? "").font(.zune(size: 20, .semibold)).widgetAccentable()
+                        WLine(text: s?.artist ?? "").font(.zune(size: 14)).opacity(0.8)
+                        if let y = entry.yours {
+                            Text("\(y.formatted()) \(y == 1 ? "play" : "plays") of yours").font(.zune(size: 12)).opacity(0.7).lineLimit(1).padding(.top, 2)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(14)
+        } else {
+            VStack(alignment: .leading, spacing: 1) {
+                WArt(cover: s, data: entry.image(s), corner: 8).frame(width: 56, height: 56)
+                Spacer(minLength: 4)
+                WStatus(entry: entry).font(.zune(size: 11, .semibold)).opacity(0.85).padding(.bottom, 2)
+                if entry.seen != nil {
+                    WLine(text: s?.title ?? "").font(.zune(size: 15, .bold)).widgetAccentable()
+                    WLine(text: s?.artist ?? "").font(.zune(size: 13)).opacity(0.85)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(12)
+        }
+    }
+    @ViewBuilder private func full(_ s: WCover?) -> some View {
         switch family {
         case .accessoryRectangular:
             HStack(spacing: 6) {

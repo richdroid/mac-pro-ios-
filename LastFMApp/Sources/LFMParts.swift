@@ -428,8 +428,8 @@ struct Page<C: View>: View {
                 .contentMargins(.top, max(0, first), for: .scrollContent)
                 .contentMargins(.bottom, Win.foot(g), for: .scrollContent)
                 .ignoresSafeArea(.container, edges: [.horizontal, .top])
-                // Under the strip's glyphs and Back nothing is drawn (fable-audit fix 2): the scroll starts at the display's top.
-                .mask { StripMask(width: under > 0 ? under + 8 : 0, height: under > 0 ? StripBox.bottom : 0) }
+                // No mask (the keep-out box's): pages stay inside the strip's inset since 12-10, and a mask on every page's
+                // scroll was an offscreen pass in every frame, folds and turns included.
                 .padding(.bottom, -Win.foot(g))
                 // Only at a real edge of the screen: open flat a page is a pane and its edge the seam (Richard, 11-26).
                 .scrollIndicators(paned || side.trailing > 0 ? .hidden : .automatic)
@@ -498,9 +498,16 @@ func ago(_ uts: Int) -> String {
     }
 }
 // A row near a page's top that must stay out of the box: drawn short of the strip by its width plus 8 pt.
+// Inside the strip's inset (pages since 12-10) the strip's Back and Wi-Fi rings still stand about 7 pt out past its edge
+// (run 134 gate: the scrobble toggle's thumb under Back, Rediscover's first year, the search field's end at the Wi-Fi
+// ring, the sort button's corner): a top row stays 16 pt further in when the strip is beside it.
 struct ClearOfStrip: ViewModifier {
     @Environment(\.stripInset) private var strip
-    func body(content: Content) -> some View { content.padding(.trailing, strip > 0 ? strip + 8 : 0) }
+    @Environment(\.pageBleed) private var bleed
+    static let backOverhang: CGFloat = 16
+    func body(content: Content) -> some View {
+        content.padding(.trailing, strip > 0 ? strip + 8 : (bleed.trailing > 0 ? Self.backOverhang : 0))
+    }
 }
 extension View {
     func clearOfStrip() -> some View { modifier(ClearOfStrip()) }
