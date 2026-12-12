@@ -1215,6 +1215,8 @@ struct W8Hub: View {
     var width: (Int) -> CGFloat = { _ in 480 }
     @Environment(\.restSide) private var restSide
     @State private var rest = RestInsets()
+    // The strip's foot read again once the push has placed the bar's buttons (read in the first body it was often unread).
+    @State private var stripFoot: CGFloat?
     var body: some View {
         GeometryReader { out in
             let insets = rest.read(out.safeAreaInsets, held: restSide)
@@ -1260,7 +1262,7 @@ struct W8Hub: View {
                     .onScrollPhaseChange { _, ph in Store.shared.scrolling = ph != .idle }
                     // Nothing drawn under the strip's clock and Back (fable-audit-1209 fix 2's box, here too; run 133: "lately"
                     // and the tide ran under Back open flat).
-                    .mask { StripMask(width: insets.trailing > 0 ? insets.trailing + 8 : 0, height: insets.trailing > 0 ? StripBox.bottom : 0) }
+                    .mask { StripMask(width: insets.trailing > 0 ? insets.trailing + 8 : 0, height: insets.trailing > 0 ? (stripFoot ?? StripBox.bottom) : 0) }
                     // The system's Back swipe starts at the left edge: a strip there the hub never takes.
                     Color.clear.contentShape(Rectangle())
                         .frame(width: insets.leading + 24).frame(maxHeight: .infinity)
@@ -1275,6 +1277,12 @@ struct W8Hub: View {
             .ignoresSafeArea()
         }
         .environment(\.paneLayout, false)
+        .task {
+            for wait in [0.05, 0.6, 1.5] {
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
+                if let f = StripBox.measured, f != stripFoot { stripFoot = f }
+            }
+        }
     }
 }
 

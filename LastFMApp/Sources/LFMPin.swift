@@ -264,6 +264,20 @@ extension PinItem {
             out.append((on ? "unlove" : "love", on ? "Unlove" : "Love", { Loves.shared.toggle(s.artist, s.title, from: on) }))
         }
         out.append((words, pinnedLabel, { self.toggle() }))
+        // Play it in Apple Music, from any artist, album or song's hold (run 140 whole-app review: a lone Apple glyph on
+        // Discover's rows; power list: "play in Apple Music anywhere"). WP7's menus hold a thing's commands; the row stays words.
+        if case .page(let p) = self {
+            let what: AppleMusic.What = p.kind == .artist ? .artist : p.kind == .album ? .album : .song
+            let title = p.kind == .album ? p.album : p.title
+            out.append(("play in apple music", "Play in Apple Music", {
+                Task { @MainActor in
+                    let u = await AppleMusic.shared.link(what, artist: p.artist, title: title)
+                    #if canImport(UIKit)
+                    _ = await UIApplication.shared.open(u)
+                    #endif
+                }
+            }))
+        }
         return out
     }
 }

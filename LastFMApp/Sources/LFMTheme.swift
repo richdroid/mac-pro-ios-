@@ -154,15 +154,21 @@ struct Figure: View {
     let label: String
     var size: CGFloat = 30
     var body: some View {
+        // Not known yet ("–"): its place held but empty and its label faint, then the value fades in (WinJS fadeIn), never a
+        // row of dashes for seconds that cut to figures (run 140 whole-app review: the album page's "–" for ~4 s).
+        let pending = value == "–"
         VStack(alignment: .leading, spacing: S.pair) {
             // A value that lands later cross-fades in its place (run 107 gate: figures popped in one frame after a push).
             Text(value).font(.zune(size: size, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
                 .contentTransition(.opacity)
+                .opacity(pending ? 0 : 1)
                 // One height whatever the shrink, so labels in a row of figures share a line.
                 .frame(height: ceil(size * 1.2), alignment: .bottom)
             // What it counts, as Zune labels a figure: small bold capitals.
             Text(label).textCase(.uppercase).font(.zuneCaps(.caption, .semibold)).tracking(0.8).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.75)
+                .opacity(pending ? 0.45 : 1)
         }
+        .animation(.linear(duration: 0.25), value: pending)
         .accessibilityElement(children: .combine)
     }
 }

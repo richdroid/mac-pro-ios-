@@ -524,6 +524,12 @@ struct ArtistPage: View {
 struct AlbumPage: View {
     let artist: String
     let album: String
+    // His story with an album, kept from the last visit: opened again, its figures are there in the first frame.
+    @MainActor static var kept: [String: Story] = [:]
+    init(artist: String, album: String) {
+        self.artist = artist; self.album = album
+        _story = State(initialValue: Self.kept[artist.lowercased() + "|" + album.lowercased()])
+    }
     @State private var story: Story?
     @State private var info: AlbumInfo?
     @State private var image: String?
@@ -619,6 +625,7 @@ struct AlbumPage: View {
         // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
         // set at once so the turn-in's picture already has them (run 110).
         if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { story = story0 } } else { story = story0 }
+        Self.kept[artist.lowercased() + "|" + album.lowercased()] = story0
         PushTurn.shared.pageReady()
         let i = await inf
         var link = ArtStore.shared.appleMusic(ArtRef(artist: artist, album: album, url: image ?? i.image))

@@ -480,8 +480,11 @@ func ago(_ uts: Int) -> String {
 // the camera, the clock, Wi-Fi and the system Back: no text or control may sit under those. The box is that corner: the
 // strip's width plus 8 pt, from the display's top to Back's foot plus 8 pt, read from the strip's real frames.
 @MainActor enum StripBox {
-    // How far down the strip's glyphs and Back reach, in window points.
-    static var bottom: CGFloat {
+    // How far down the strip's glyphs and Back reach, in window points. Unread (a page's first layout inside its push, the
+    // bar's buttons not yet placed), 196: Back's foot measured open flat is ~181 (run 140 lfm-track-open); the old 232
+    // stood 50 pt below it and its fade flattened "your tide"'s peaks (run 140 whole-app review blocker 5).
+    static var bottom: CGFloat { measured ?? 196 }
+    static var measured: CGFloat? {
         #if canImport(UIKit)
         if let n = TopBar.navigation(), let w = n.view.window {
             let b = n.navigationBar
@@ -502,7 +505,7 @@ func ago(_ uts: Int) -> String {
             }
         }
         #endif
-        return 232
+        return nil
     }
 }
 // A row near a page's top that must stay out of the box: drawn short of the strip by its width plus 8 pt.

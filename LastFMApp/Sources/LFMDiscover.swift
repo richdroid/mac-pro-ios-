@@ -196,7 +196,6 @@ struct ArtistRec: View {
                     Spacer(minLength: 0)
                 }
             }
-            AppleMusicButton(what: .artist, artist: r.name).padding(.leading, 84 + S.inner)
         }
         .card()
         .accessibilityElement(children: .contain)
@@ -218,7 +217,7 @@ struct TrackRec: View {
                     Spacer(minLength: 0)
                 }
             }
-            AppleMusicButton(what: .song, artist: r.name, title: r.track ?? "")
+            // Apple Music is in the row's hold menu ("play in apple music"), not a lone glyph at its end (run 140 review).
         }
         .padding(.vertical, S.row / 2)
     }
