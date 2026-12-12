@@ -151,15 +151,17 @@ struct Loved: Identifiable, Hashable, Sendable {
     let title: String
     let image: String?
     let when: Date?
-    // Read from the disk and parsed at most once a minute: a tile's @State seeded with it ran this (500 songs' JSON) in every
-    // init of its view, and a fold or turn made every Start tile again (run 134 posture stalls: Loved.kept under DiskCache).
-    nonisolated(unsafe) private static var memo: (at: Date, list: [Loved])?
+    // Read from the disk and parsed once, then kept until load() brings a fresh page: a tile's @State seeded with it ran this
+    // (500 songs' JSON) in every init of its view, and a fold or turn made every Start tile again (run 134 posture stalls:
+    // Loved.kept under DiskCache; run 137: still there a minute in, when a 60 s memo had lapsed). Loves and unloves don't
+    // touch the kept page (Loves.shared overlays them), so nothing else makes it stale.
+    nonisolated(unsafe) private static var memo: [Loved]?
     private static let memoLock = NSLock()
     static func kept() -> [Loved] {
         memoLock.lock(); defer { memoLock.unlock() }
-        if let m = memo, Date().timeIntervalSince(m.at) < 60 { return m.list }
+        if let m = memo { return m }
         let list = (LastFM.shared.kept("user.getlovedtracks", ["limit": "500", "page": "1"])?.0).map(parse) ?? []
-        memo = (Date(), list)
+        memo = list
         return list
     }
     static func parse(_ j: J) -> [Loved] {
@@ -172,6 +174,7 @@ struct Loved: Identifiable, Hashable, Sendable {
     static func load() async -> [Loved]? {
         guard let j = try? await LastFM.shared.call("user.getlovedtracks", ["limit": "500", "page": "1"]) else { return nil }
         var all = parse(j)
+        memoLock.withLock { memo = all }
         let pages = j["lovedtracks"]["@attr"]["totalPages"].int ?? 1
         if pages > 1 {
             for p in 2...min(pages, 20) {
