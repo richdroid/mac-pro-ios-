@@ -565,12 +565,16 @@ struct ReportLiveTile: View {
         let name = days == 7 ? "this week" : "this month"
         let today = LocalDay.today
         let bars = (0..<days).reversed().map { store.insights.days[today - $0] ?? 0 }
+        // Behind the live words, the week's leader (the month: the week's second, so the two tiles side by side differ).
+        let w = store.insights.week
+        let lead = days == 7 ? w.first : (w.count > 1 ? w[1] : w.first)
+        let backdrop = lead.map { ArtistPhotos.shared.plain($0.name) ?? ArtRef(artist: $0.name, album: $0.album, url: $0.image) }
         LiveTile(id: "report\(days)", name: name, fill: days == 7 ? Z.magenta : Color(red: 0.36, green: 0.16, blue: 0.62),
                  w8Face: W8Face(icon: days == 7 ? "chart.bar.xaxis" : "calendar",
                                 header: number(s.now) + " plays",
                                 body: (s.before > 0 ? change(s.now, s.before) + " on the " + (days == 7 ? "week" : "month") + " before" : "")
                                     + (days == 7 ? store.insights.week.first.map { "\nled by \($0.name)" } ?? "" : ""),
-                                picture: true)) {
+                                picture: true, backdrop: backdrop)) {
             TileBars(values: bars, figure: number(s.now))
         } back: {
             if days == 7, let a = store.insights.week.first {
@@ -590,7 +594,8 @@ struct TrendLiveTile: View {
         let today = LocalDay.today
         let weeks = (0..<12).reversed().map { w in (0..<7).reduce(0) { $0 + (store.insights.days[today - w * 7 - $1] ?? 0) } }
         LiveTile(id: "trend", name: "scrobbles", fill: Color(red: 0.0, green: 0.45, blue: 0.47),
-                 w8Face: W8Face(icon: "chart.line.uptrend.xyaxis", header: number(s.now), body: "this week" + (s.before > 0 ? "\n" + change(s.now, s.before) : ""), picture: true)) {
+                 w8Face: W8Face(icon: "chart.line.uptrend.xyaxis", header: number(s.now), body: "this week" + (s.before > 0 ? "\n" + change(s.now, s.before) : ""), picture: true,
+                                backdrop: store.recent.first?.art ?? store.insights.week.first.map { ArtRef(artist: $0.name, album: $0.album, url: $0.image) })) {
             TileBars(values: weeks, figure: store.profile.map { compact($0.playcount) } ?? "–")
         } back: {
             TileWords(big: number(s.now), line: "this week" + (s.before > 0 ? " · " + change(s.now, s.before) : ""))

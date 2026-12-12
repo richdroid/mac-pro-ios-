@@ -758,7 +758,7 @@ struct LiveTile<Front: View, Back: View>: View {
         // A back to peek to: the live content behind a picture, a logo or a block (a text template is its own content).
         // Every tile with live words peeks to them; its static face is its picture or its logo, never words (12-04, 12-08:
         // "the colored text only tiles r literally knockoff territory", "the text only tiles look stupid").
-        let peeks = !small && f.header != nil
+        let peeks = !small && f.header != nil && (f.picture || f.backdrop != nil)
         let up = peeks && face % 2 == 1
         let colour = w8 ? W8Theme.tile(id) : (fill == .clear ? Z.magenta : fill)
         ZStack(alignment: .topLeading) {
@@ -783,9 +783,20 @@ struct LiveTile<Front: View, Back: View>: View {
                         .frame(width: size.width, height: max(1, size.height - 30 * s), alignment: .topLeading)
                         .clipped()
                         .frame(width: size.width, height: size.height, alignment: .topLeading)
-                        // On the tile's own colour, a solid block, as WinJS's peek templates are (run 134 gate: "this month"'s
-                        // words over its darkened bars, words on the dot mosaics with no ground).
-                        .background { colour }
+                        // Over a picture, darkened, never words on a flat colour (run 140 whole-app review blocker 6; Richard
+                        // 12-04 "the colored text only tiles r literally knockoff territory", 12-09 words over the darkened
+                        // picture): the face's backdrop (a bars face lends an artist's photo, so no words over bars, run 134
+                        // gate), else the tile's own picture; black 0.62 over it, deepening to 0.78 under the header.
+                        .background {
+                            ZStack {
+                                colour
+                                if let b = f.backdrop { TileCover(ref: b, px: 300) } else if f.picture { front() }
+                                if f.backdrop != nil || f.picture {
+                                    LinearGradient(colors: [.black.opacity(0.78), .black.opacity(0.62)], startPoint: .top, endPoint: .bottom)
+                                }
+                            }
+                            .frame(width: size.width, height: size.height).clipped()
+                        }
                         .offset(y: up ? 0 : size.height)
                 }
             }
@@ -1200,6 +1211,8 @@ struct W8Face {
     var header: String? = nil
     var body: String? = nil
     var picture = false
+    // The picture behind the live words when the face itself is no photo (bars): an artist's photo or a cover.
+    var backdrop: ArtRef? = nil
     var block: (big: String, label: String)? = nil
     var text = false
 }
