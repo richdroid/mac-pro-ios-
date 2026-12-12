@@ -31,6 +31,7 @@ struct Status: Decodable {
         var signingIn: Bool?; var signInEndsAt: Double?
         var needed: Bool { state == "needed" }
         var expiring: Bool { state == "expiring" }
+        var untilShort: String? { expiresAt.map { Date(timeIntervalSince1970: $0 / 1000).formatted(.dateTime.month(.abbreviated).day()) } }
         var untilText: String? { expiresAt.map { Date(timeIntervalSince1970: $0 / 1000).formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) } }
     }
     struct Tally: Decodable { let input: Int; let output: Int; let cache: Int; let messages: Int; let models: [String: ModelTally]

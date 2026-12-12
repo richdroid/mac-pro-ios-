@@ -46,7 +46,13 @@ struct ClaudeSignInCard: View {
             } else {
                 HStack(spacing: 12) {
                     Image(systemName: "clock.badge.exclamationmark").font(.title3).foregroundStyle(.orange).frame(width: 28)
-                    Text("Sign-in ends \(auth.untilText ?? "soon")").font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.85)
+                    // Its one fact whole, never cut off: shorter words before an ellipsis (rule 11-13).
+                    ViewThatFits(in: .horizontal) {
+                        Text("Sign-in ends \(auth.untilText ?? "soon")").fixedSize()
+                        Text("Ends \(auth.untilText ?? "soon")").fixedSize()
+                        Text("Ends \(auth.untilShort ?? "soon")").fixedSize()
+                    }
+                    .font(.body.weight(.semibold))
                     Spacer(minLength: 8)
                     Button("Sign In") { model.claudeSignIn = true }
                         .buttonStyle(.bordered).tint(macBlue).font(.body.weight(.semibold))
@@ -92,6 +98,7 @@ struct ClaudeSignInSheet: View {
     @State private var clipCount = -1
     @State private var restarted = false
     @State private var slow = false
+    @State private var flat = false
     @FocusState private var typing: Bool
 
     private var valid: Bool { ClaudeCode.clean(code) != nil }
@@ -102,17 +109,27 @@ struct ClaudeSignInSheet: View {
             GeometryReader { g in
                 // Open flat the sheet spans the hinge: what it says in the left pane, what to do in the right, nothing on
                 // the fold (checklist 26, as Settings does it).
-                if let fold = Self.fold(g) {
-                    HStack(spacing: 0) {
-                        Form { info }.frame(width: max(fold.minX - 12, 200))
-                        Spacer(minLength: 0)
-                        Form { actions }.frame(width: max(g.size.width - fold.maxX - 12, 200))
+                Group {
+                    if let fold = Self.fold(g) {
+                        HStack(spacing: 0) {
+                            // The bar's centred title would sit on the hinge: the left pane carries the name instead.
+                            Form {
+                                Section { Text("Sign in to Claude").font(.title2.weight(.bold)) }
+                                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0))
+                                info
+                            }
+                            .frame(width: max(fold.minX - 12, 200))
+                            Spacer(minLength: 0)
+                            Form { actions }.frame(width: max(g.size.width - fold.maxX - 12, 200))
+                        }
+                    } else {
+                        Form { info; actions }
                     }
-                } else {
-                    Form { info; actions }
                 }
+                .onAppear { flat = Self.fold(g) != nil }
+                .onChange(of: g.size) { _, _ in flat = Self.fold(g) != nil }
             }
-            .navigationTitle("Sign in to Claude")
+            .navigationTitle(flat ? "" : "Sign in to Claude")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 // The slot always holds one button, so the title never moves: Cancel, and Done once signed in.
@@ -164,7 +181,7 @@ struct ClaudeSignInSheet: View {
     // ---- Steps -------------------------------------------------------------------------------------------------------
     @ViewBuilder private var startInfo: some View {
         Section {
-            stepRow(1, "Open Claude’s sign-in page", "It opens in Safari.")
+            stepRow(1, "Open Claude’s sign\u{2011}in page", "It opens in Safari.")
             stepRow(2, "Sign in with your email", knownEmail)
             stepRow(3, "Copy the code it shows", "Then come back here. The code fills in by itself.")
         } footer: {
