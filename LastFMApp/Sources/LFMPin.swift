@@ -128,8 +128,14 @@ extension Route {
         let timing = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.45, y: 0.05), controlPoint2: CGPoint(x: 0.55, y: 0.95))
         if zoomIn {
             picture?.removeFromSuperview(); picture = nil
-            guard let nav = TopBar.navigation(), let win = nav.view.window,
-                  let snap = nav.view.snapshotView(afterScreenUpdates: true) else { return }
+            guard let nav = TopBar.navigation(), let win = nav.view.window else { return }
+            // The bar left out of the picture: its Back stays where it is, live, over the zoomed page (run 137: a shrunken
+            // Back drawn beside the real one).
+            let bar = nav.navigationBar.alpha
+            nav.navigationBar.alpha = 0
+            let shot = nav.view.snapshotView(afterScreenUpdates: true)
+            nav.navigationBar.alpha = bar
+            guard let snap = shot else { return }
             let holder = UIView(frame: nav.view.bounds)
             holder.backgroundColor = .black
             holder.isUserInteractionEnabled = false
