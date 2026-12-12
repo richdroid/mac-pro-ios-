@@ -118,7 +118,7 @@ stop_rec() {
 hitches() {
   local c
   c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null) || return
-  if [ "$1" = clear ]; then rm -f "$c/Library/Caches/hitches.txt" "$c/Library/Caches/stalls.txt"; return; fi
+  if [ "$1" = clear ]; then rm -f "$c/Library/Caches/hitches.txt" "$c/Library/Caches/stalls.txt" "$c/Library/Caches/ready.txt"; return; fi
   cp "$c/Library/Caches/hitches.txt" dist/hitches-$1.txt 2>/dev/null || echo "no hitch log: $1"
   # What the main thread was doing in each stall (LFMStalls.swift), named later by ci/lfm-stall-stacks.py.
   cp "$c/Library/Caches/stalls.txt" dist/stalls-$1.txt 2>/dev/null || true
@@ -153,6 +153,11 @@ film() {
       # A deep, slow pull from just under the pivot's names (run 135 gate: pull's list moved ~25 pt, no refresh).
       pulllong) $D "$DEVICE" drag ${X:-0.5} 0.24 ${X:-0.5} 0.97 1.6 || echo "drag failed";;
       slow) $D "$DEVICE" drag ${X:-0.5} 0.75 ${X:-0.5} 0.35 0.9 || echo "drag failed";;
+      # After its wait, waits (up to 45 s more) for the app to say a page is up with its content (Caches/ready.txt,
+      # FilmReady.mark), so a slow host's gestures never come before the page (run 140: Charts' pans hit the launch).
+      ready) c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null); n=0
+        while ! grep -qx "${arg}" "$c/Library/Caches/ready.txt" 2>/dev/null && [ $n -lt 90 ]; do sleep 0.5; n=$((n + 1)); done
+        echo "ready $name $arg after $((n / 2)) s"; [ $n -ge 90 ] && echo "::warning::READY TIMEOUT $name $arg";;
       side) $D "$DEVICE" drag 0.8 ${Y:-0.75} 0.2 ${Y:-0.75} 0.25 || echo "drag failed";;
       sideback) $D "$DEVICE" drag 0.2 ${Y:-0.75} 0.8 ${Y:-0.75} 0.25 || echo "drag failed";;
       sideslow) $D "$DEVICE" drag 0.75 ${Y:-0.75} 0.35 ${Y:-0.75} 1.2 || echo "drag failed";;

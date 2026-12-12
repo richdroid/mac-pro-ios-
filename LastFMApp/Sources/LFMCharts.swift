@@ -260,8 +260,15 @@ struct ChartsTab: View {
                         }
                     },
                     Panel(1, "top \(m.kind.noun)") {
-                        // The section's own header names it (run 133: "top albums" twice).
-                        VStack(alignment: .leading, spacing: S.section) { list(m.entries, titled: false); BumpSection() }
+                        // The section's own header names it (run 133: "top albums" twice). Until the list is in, dots, and
+                        // the 12 weeks' chart only under the list: it stood alone at the top, then the list arrived over it and
+                        // pushed it down ~3 s in (run 140 whole-app review blocker 3).
+                        if m.entries.isEmpty {
+                            WPDots().padding(.vertical, S.head).frame(maxWidth: .infinity)
+                        } else {
+                            VStack(alignment: .leading, spacing: S.section) { list(m.entries, titled: false); BumpSection() }
+                                .onAppear { FilmReady.mark("charts-list") }
+                        }
                     },
                     Panel(2, "world") { WorldChart(kind: m.kind) },
                 ], width: { $0 == 0 ? 440 : 520 })

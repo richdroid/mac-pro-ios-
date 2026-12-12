@@ -550,6 +550,18 @@ enum LaunchLog {
     }
 }
 
+// For the build's films (-launchLog YES): a page says it is up with its content (Caches/ready.txt, one word a line), so a
+// film's gestures wait for it instead of a fixed sleep (run 140: on a slow host Charts' pans came before the hub was up).
+enum FilmReady {
+    static func mark(_ what: String) {
+        guard LaunchLog.on else { return }
+        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("ready.txt")
+        let line = what + "\n"
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+        else { try? Data(line.utf8).write(to: url) }
+    }
+}
+
 // For the build's films (-hitchLog YES, never on the phone): the frame times, so a film's smoothness is read in numbers
 // rather than from the runner's own recording (run 39 review, F-B). A display link counts every frame later than one
 // and a half refresh intervals. Caches/hitches.txt gets one line a second (that second's frames, late frames, frames
