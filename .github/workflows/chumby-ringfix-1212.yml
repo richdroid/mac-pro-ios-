@@ -96,6 +96,37 @@ jobs:
           done
           $D "$DEVICE" rotate 0 || true; $D "$DEVICE" pose closed || true; sleep 5
           xcrun simctl ui "$DEVICE" appearance dark
+          # The real card on the Lock Screen, its real Snooze pressed against the ringing stand-in (-pose ringpress): first
+          # by its label, then a second launch pressed at the key's outer edge (4 pt in, 6 pt above its touch's bottom).
+          # simctl films a frame for every change of the screen (up to 60 a second), so a still stretch has few frames.
+          press() { # name, how
+            local N=$1 HOW=$2
+            rm -f /tmp/chumby-ring-cmds.log
+            xcrun simctl launch --terminate-running-process --stdout=dist/ringpress-$N-app.log "$DEVICE" local.macpro.Chumby -address $M/liveringing -tab 0 -pose ringpress
+            sleep 4
+            xcrun simctl launch "$DEVICE" com.apple.Preferences
+            sleep 42
+            $D "$DEVICE" drag 0.2 0.002 0.2 0.8 0.5 || echo "cover sheet drag failed"
+            sleep 3
+            xcrun simctl io "$DEVICE" screenshot --display=1 dist/ringpress-$N-0-card.png
+            $D "$DEVICE" tree > dist/ringpress-$N-tree.txt 2>&1 || true
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/ringpress-$N.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 2
+            if [ "$HOW" = label ]; then $D "$DEVICE" tap "Snooze" || echo "no Snooze to tap"
+            else
+              XY=$(python3 ci/ringfix-edge.py dist/ringpress-$N-tree.txt) && $D "$DEVICE" drag $XY $XY 0.05 || echo "no edge found: $XY"
+            fi
+            for T in 0 1 2 3 5 8; do xcrun simctl io "$DEVICE" screenshot --display=1 dist/ringpress-$N-1-at$T.png; sleep 1; done
+            sleep 2
+            kill -INT $REC; wait $REC
+            cp /tmp/chumby-ring-cmds.log dist/ringpress-$N-cmds.log 2>/dev/null || echo "no Stop or Snooze reached the stand-in" > dist/ringpress-$N-cmds.log
+            xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+            xcrun simctl terminate "$DEVICE" com.apple.Preferences || true
+            $D "$DEVICE" drag 0.5 0.995 0.5 0.3 0.3 || true
+            sleep 3
+          }
+          press label label
+          press edge edge
           # The simulator's real Dynamic Island: a ringing card at 8 s and a snoozed one at 22 s, the app behind Settings.
           xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/island-real.mp4 > /dev/null 2>&1 & REC=$!
           sleep 2
@@ -113,7 +144,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          (cd dist && zip -qr ../shots.zip . -i '*.png' '*.log' '*.txt' || zip -q ../shots.zip /dev/null)
+          (cd dist && zip -qr ../shots.zip . -i '*.png' '*.log' '*.txt' '*.json' || zip -q ../shots.zip /dev/null)
           (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
           echo "$GITHUB_SHA ${{ job.status }}" > status.txt
           gh release view chumby-ringfix-1212-shots >/dev/null 2>&1 || gh release create chumby-ringfix-1212-shots --prerelease --title "Chumby ring fix check (chumby-ringfix-1212)" --notes "Branch chumby-ringfix-1212: the card back as the ring, instant pressed keys, bigger touch, true times."
