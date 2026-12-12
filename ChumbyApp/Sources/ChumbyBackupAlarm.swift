@@ -37,10 +37,15 @@ private enum Kit {
     // Island, its Stop and Snooze the Chumby's own (ChumbyPhoneAlarmStopIntent, ChumbyPhoneAlarmSnoozeIntent), and all but
     // silent (ChumbyHush.caf: two seconds a few steps above nothing, looped), so the Chumby is what he hears.
     static let hush = "ChumbyHush.caf"
+    // Drawn in the Chumby's own hand as far as iOS lets an alarm be (12-11, Richard: "maintain the general aesthetic of
+    // the notif"): the orange of the app's Stop key (ChumbyGel.stop) as the alarm's tint, and the waves the app's Snooze
+    // key and the ring notification's Snooze wear. iOS draws the alarm itself; the Lock Screen card beside it is ours.
+    static let stopOrange = ChumbyPalette.hex(0xfc5825)
+    static let snoozeGlyph = "water.waves"
     static func scheduleShown(_ e: BackupPlan.Entry) async throws {
         let name = BackupPlan.shown(e.name)
         let title = name.isEmpty ? "Chumby alarm" : name
-        let snooze = AlarmButton(text: "Snooze", textColor: .white, systemImageName: "zzz")
+        let snooze = AlarmButton(text: "Snooze", textColor: .white, systemImageName: Kit.snoozeGlyph)
         let alert: AlarmPresentation.Alert
         if #available(iOS 26.1, *) {
             alert = AlarmPresentation.Alert(title: LocalizedStringResource(stringLiteral: title), secondaryButton: snooze, secondaryButtonBehavior: .custom)
@@ -49,7 +54,7 @@ private enum Kit {
                                             stopButton: AlarmButton(text: "Stop", textColor: .white, systemImageName: "stop.fill"),
                                             secondaryButton: snooze, secondaryButtonBehavior: .custom)
         }
-        let attributes = AlarmAttributes<ChumbyBackupMeta>(presentation: AlarmPresentation(alert: alert), metadata: nil, tintColor: .orange)
+        let attributes = AlarmAttributes<ChumbyBackupMeta>(presentation: AlarmPresentation(alert: alert), metadata: nil, tintColor: Kit.stopOrange)
         let config = AlarmManager.AlarmConfiguration<ChumbyBackupMeta>.alarm(schedule: .fixed(e.fireAt), attributes: attributes,
                                                                               stopIntent: ChumbyPhoneAlarmStopIntent(), secondaryIntent: ChumbyPhoneAlarmSnoozeIntent(),
                                                                               sound: .named(hush))
@@ -60,7 +65,7 @@ private enum Kit {
         let title = name.isEmpty ? "Backup alarm" : "Backup alarm · \(name)"
         // 12-11 (gate): the same keys as the ring's own alarm, which goes once this sounds (one alarm up per ring): its Stop
         // and Snooze stop or snooze the Chumby too. Its sound stays the loud default.
-        let snooze = AlarmButton(text: "Snooze", textColor: .white, systemImageName: "zzz")
+        let snooze = AlarmButton(text: "Snooze", textColor: .white, systemImageName: Kit.snoozeGlyph)
         let alert: AlarmPresentation.Alert
         if #available(iOS 26.1, *) {
             alert = AlarmPresentation.Alert(title: LocalizedStringResource(stringLiteral: title), secondaryButton: snooze, secondaryButtonBehavior: .custom)
@@ -69,7 +74,7 @@ private enum Kit {
                                             stopButton: AlarmButton(text: "Stop", textColor: .white, systemImageName: "stop.fill"),
                                             secondaryButton: snooze, secondaryButtonBehavior: .custom)
         }
-        let attributes = AlarmAttributes<ChumbyBackupMeta>(presentation: AlarmPresentation(alert: alert), metadata: nil, tintColor: .orange)
+        let attributes = AlarmAttributes<ChumbyBackupMeta>(presentation: AlarmPresentation(alert: alert), metadata: nil, tintColor: Kit.stopOrange)
         let config = AlarmManager.AlarmConfiguration<ChumbyBackupMeta>.alarm(schedule: .fixed(e.fireAt), attributes: attributes,
                                                                               stopIntent: ChumbyPhoneAlarmStopIntent(), secondaryIntent: ChumbyPhoneAlarmSnoozeIntent())
         _ = try await AlarmManager.shared.schedule(id: e.id, configuration: config)
@@ -310,7 +315,7 @@ final class ChumbyBackupAlarm: ObservableObject {
 
     // CI (-pose phonealarm): the ring's own alarm, for the build. It is scheduled for real (AlarmKit says "denied" in the
     // simulator, which has no alarms, and the note says so); then its two keys' intents are run as iOS runs them, Snooze
-    // at 6 s and Stop at 14 s, against the stand-in Chumby that is ringing, and the lane is noted after each.
+    // at 15 s and Stop at 25 s, against the stand-in Chumby that is ringing, and the lane is noted after each.
     func ciShow() async {
         guard ChumbyModel.pose == "phonealarm" else { return }
         var notes: [String] = []
@@ -325,11 +330,12 @@ final class ChumbyBackupAlarm: ObservableObject {
         shownList = [e]
         note("armed: " + lane())
         do { let r = try await chumbyTry { try await $0.raw("ring") }; note("reach: a=ring \(String(data: r.data, encoding: .utf8) ?? "?")") } catch { note("reach: a=ring failed: \(error)") }
-        try? await Task.sleep(nanoseconds: 6_000_000_000)
+        // past the launch's own burst of readings (the stand-in timed the first ones out, CI 4cfd498)
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
         do { _ = try await ChumbyPhoneAlarmSnoozeIntent().perform() } catch { note("Snooze threw: \(error)") }
         if case .failed? = ChumbyRingActions.lastOut { do { let a = try await chumbyTry { try await $0.ring("ringsnooze") }; note("direct ringsnooze: \(a)") } catch { note("direct ringsnooze failed: \(error)") } }
         note("after Snooze (\(String(describing: ChumbyRingActions.lastOut)), \(await RingDesk.shared.lastHow), routes \(chumbyRoutes(nil).map(\.absoluteString))): " + (shownList.isEmpty ? "none" : lane()))
-        try? await Task.sleep(nanoseconds: 8_000_000_000)
+        try? await Task.sleep(nanoseconds: 10_000_000_000)
         do { _ = try await ChumbyPhoneAlarmStopIntent().perform() } catch { note("Stop threw: \(error)") }
         note("after Stop (\(String(describing: ChumbyRingActions.lastOut)), \(await RingDesk.shared.lastHow)): " + (shownList.isEmpty ? "none" : lane()))
     }

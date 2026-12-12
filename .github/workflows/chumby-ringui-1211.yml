@@ -62,7 +62,7 @@ jobs:
           M=http://127.0.0.1:9000
           rm -f /tmp/chumby-ring-cmds.log
           # The ring's own alarm: the simulator has no AlarmKit (it answers "denied", noted), so its two keys' intents are
-          # run by the app as iOS runs them (-pose phonealarm: Snooze at 6 s, Stop at 14 s) against a ringing stand-in;
+          # run by the app as iOS runs them (-pose phonealarm: Snooze at 15 s, Stop at 25 s) against a ringing stand-in;
           # what reached the stand-in and what the phone's lane held after each key are logged, the app filmed meanwhile.
           $D "$DEVICE" pose closed || true; sleep 5
           xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/chumby-phonealarm-keys.mp4 > /dev/null 2>&1 & REC=$!
@@ -70,9 +70,9 @@ jobs:
           xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/liveringing -tab 0 -pose phonealarm
           sleep 4
           xcrun simctl io "$DEVICE" screenshot --display=1 dist/chumby-phonealarm-0-ringing.png
-          sleep 6
+          sleep 18
           xcrun simctl io "$DEVICE" screenshot --display=1 dist/chumby-phonealarm-1-snoozed.png
-          sleep 9
+          sleep 10
           xcrun simctl io "$DEVICE" screenshot --display=1 dist/chumby-phonealarm-2-stopped.png
           sleep 2
           kill -INT $REC; wait $REC; echo "phonealarm film exit $?"
