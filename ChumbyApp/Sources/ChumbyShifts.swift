@@ -24,18 +24,38 @@ import UniformTypeIdentifiers
         if scoped { url.stopAccessingSecurityScopedResource() }
         if opened { try? FileManager.default.removeItem(at: url); sheet = true }
         // Never the last schedule again under this one's Retry.
-        guard let data else { last = nil; withAnimation(.snappy) { phase = .failed("That file couldn’t be opened.", retry: false) }; return }
+        guard let data else { last = nil; Task { await settle(.failed("That file couldn’t be opened.", retry: false)) }; return }
         Task { await upload(data) }
     }
 
     // The last schedule sent, kept in memory for Retry.
     private var last: Data?
+    private var busy = false
     func retry() { if let last { Task { await upload(last) } } }
-    func clear() { withAnimation(.snappy) { phase = .idle } }
+    // The answer's words, held back while its rows open and taken away before they close, so the section under them never
+    // passes over words mid-spring (as the app's notes do, model.arriving/fading; seen in gate 2's film, 12-12).
+    @Published private(set) var hidden = false
+    private var answered: Bool { switch phase { case .added, .failed: return true; default: return false } }
+    // To a new phase: words out first if an answer is showing, then the rows in one spring, then new words in.
+    private func settle(_ next: Phase) async {
+        if answered && !hidden {
+            withAnimation(.easeOut(duration: 0.15)) { hidden = true }
+            try? await Task.sleep(nanoseconds: 160_000_000)
+        }
+        let showing: Bool = { switch next { case .added, .failed: return true; default: return false } }()
+        hidden = showing
+        withAnimation(.snappy) { phase = next }
+        guard showing else { return }
+        try? await Task.sleep(nanoseconds: 520_000_000)
+        if phase == next { withAnimation(.easeIn(duration: 0.18)) { hidden = false } }
+    }
+    func clear() { Task { await settle(.idle) } }
     func upload(_ data: Data) async {
-        guard phase != .sending else { return }
+        // One at a time, from the first tap (the words' fade comes before the phase says so).
+        guard !busy else { return }
+        busy = true; defer { busy = false }
         last = data
-        withAnimation(.snappy) { phase = .sending }
+        await settle(.sending)
         Self.note("sending \(data.count) bytes")
         #if canImport(UIKit)
         // Sent from Mail, he may go straight back to it: the answer is still waited for while the app is away.
@@ -46,7 +66,7 @@ import UniformTypeIdentifiers
         let result = await Self.post(data)
         Self.note("answer \(result)")
         Haptic.fire(.tick)
-        withAnimation(.snappy) { phase = result }
+        await settle(result)
     }
 
     // For the build's shots only: each step with its time, in Caches/shifts-log.txt, so a pose that never answers says why.
@@ -154,7 +174,7 @@ struct ShiftImportRows: View {
                 if !inSheet { ShiftDismiss { store.clear() } }
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-            .accessibilityElement(children: .contain)
+            .opacity(store.hidden ? 0 : 1)
             ForEach(Array(added.shifts.enumerated()), id: \.offset) { _, line in
                 let s = ShiftImport.split(line)
                 VStack(alignment: .leading, spacing: 2) {
@@ -162,9 +182,10 @@ struct ShiftImportRows: View {
                     if !s.when.isEmpty { Text(s.when).font(.subheadline).foregroundStyle(.secondary).monospacedDigit() }
                 }
                 .accessibilityElement(children: .combine)
+                .opacity(store.hidden ? 0 : 1)
             }
         }
-        if let failure { FailNote(text: failure.say, dismiss: inSheet ? nil : { store.clear() }, retry: failure.retry ? { store.retry() } : nil) }
+        if let failure { FailNote(text: failure.say, dismiss: inSheet ? nil : { store.clear() }, retry: failure.retry ? { store.retry() } : nil).opacity(store.hidden ? 0 : 1) }
     }
 }
 // The ✕ that puts the answer away, drawn as a FailNote's beside Retry (a 21 pt disc, a 44 pt target adding no height).
