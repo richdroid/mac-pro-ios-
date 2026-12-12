@@ -44,7 +44,8 @@ private enum Kit {
     static let snoozeGlyph = "water.waves"
     static func scheduleShown(_ e: BackupPlan.Entry) async throws {
         let name = BackupPlan.shown(e.name)
-        let title = name.isEmpty ? "Chumby alarm" : name
+        // Put back after a press that didn't land: it says why it's back, in the card's words (gate, 12-11).
+        let title = e.reshown == true ? "Chumby hasn’t confirmed. Try again." : name.isEmpty ? "Chumby alarm" : name
         let snooze = AlarmButton(text: "Snooze", textColor: .white, systemImageName: Kit.snoozeGlyph)
         let alert: AlarmPresentation.Alert
         if #available(iOS 26.1, *) {
@@ -317,6 +318,25 @@ final class ChumbyBackupAlarm: ObservableObject {
         if !putBack { await endShownSounding() }
     }
 
+    // His Snooze on a loud backup that the Chumby didn't take: the phone's own alarm snoozes (BackupPlan.snoozedHere).
+    // True when one was sounding and moved.
+    private var movedHere = false
+    func snoozeHere(minutes: Int) async -> Bool {
+        queue { [self] in
+            movedHere = false
+            let now = Date(), until = now.addingTimeInterval(Double(minutes) * 60), sounding = Kit.alerting
+            let m = BackupPlan.snoozedHere(entries, sounding: sounding, now: now, until: until)
+            let e = BackupPlan.snoozedHere(early, sounding: sounding, now: now, until: until)
+            guard !m.add.isEmpty || !e.add.isEmpty else { return }
+            movedHere = true
+            if !m.add.isEmpty { await commit(m, keepOldOnFail: true) }
+            if !e.add.isEmpty { await commit(e, keepOldOnFail: true, lane: .early) }
+            await report()
+        }
+        await settle()
+        return movedHere
+    }
+
     // CI (-pose phonealarm): the ring's own alarm, for the build. It is scheduled for real (AlarmKit says "denied" in the
     // simulator, which has no alarms, and the note says so); then its two keys' intents are run as iOS runs them, Snooze
     // at 15 s and Stop at 25 s, against the stand-in Chumby that is ringing, and the lane is noted after each.
@@ -540,7 +560,14 @@ struct ChumbyPhoneAlarmSnoozeIntent: ChumbyRingKey {
     static var supportedModes: IntentModes { .background }
     func perform() async throws -> some IntentResult {
         await ChumbyRingActions.snooze(from: "alarm")
-        switch ChumbyRingActions.lastOut {
+        let out = ChumbyRingActions.lastOut
+        // A loud backup sounding that the Chumby didn't snooze (not answering, not confirmed, or its ring died): the phone
+        // snoozes it itself, and the quiet one isn't put back over it (gate, 12-11).
+        if case .confirmed? = out {} else if await ChumbyBackupAlarm.shared.snoozeHere(minutes: ChumbyRingCard.snooze ?? 9) {
+            await ChumbyBackupAlarm.shared.endShownSounding()
+            return .result()
+        }
+        switch out {
         case .failed?, .unconfirmed?: await ChumbyBackupAlarm.shared.reshow()
         // landed: it has moved to the snooze's end; nothing ringing: the one showing goes
         default: await ChumbyBackupAlarm.shared.endShownSounding()

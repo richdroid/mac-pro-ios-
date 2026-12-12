@@ -292,6 +292,19 @@ enum BackupPlan {
         return Result(entries: shown.map { $0.id == e.id ? n : $0 }, cancel: [e], add: [n])
     }
 
+    // His Snooze on a loud backup the Chumby couldn't take (not answering, not confirmed, or nothing ringing: the ring died,
+    // which is what the backup is for): the phone snoozes its own alarm, as any alarm's Snooze does, to `until`. Only the
+    // ones iOS says are sounding (`sounding`) move; iOS leaves an alarm sounding after a custom key until the app ends it
+    // (gate, 12-11), so without this his Snooze did nothing and the backup kept blaring.
+    static func snoozedHere(_ entries: [Entry], sounding: Set<UUID>, now: Date, until: Date, makeID: () -> UUID = UUID.init) -> Result {
+        var r = Result(entries: entries, cancel: [], add: [])
+        for e in entries where sounding.contains(e.id) && e.fireAt <= now && alive(e, now) {
+            var n = e; n.id = makeID(); n.fireAt = until
+            r.entries = r.entries.map { $0.id == e.id ? n : $0 }; r.cancel.append(e); r.add.append(n)
+        }
+        return r
+    }
+
     // He snoozed it until `until`: its backup moves to then plus the delay.
     static func snoozed(_ entries: [Entry], now: Date, name: String?, until: Date, delay: Int, makeID: () -> UUID = UUID.init) -> Result {
         guard let e = current(entries, now: now, name: name) else { return Result(entries: entries, cancel: [], add: []) }

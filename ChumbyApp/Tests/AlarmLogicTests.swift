@@ -1084,6 +1084,13 @@ do {
     expect(BackupPlan.reshown(withNext.entries, backups: [], now: pressed.addingTimeInterval(10), name: nil, makeID: mk).add.isEmpty, "and only once, with tomorrow's still in the list")
     // A Stop from a loud backup (which has the same keys): the quiet one has already gone and doesn't come back.
     expect(BackupPlan.reshown(y1.entries, backups: main.entries + early.entries, now: ringAt.addingTimeInterval(100), name: nil, makeID: mk).add.isEmpty, "a Stop from the backup leaves no quiet alarm to come back")
+    // A Snooze on a loud backup the Chumby didn't take (its ring died, or it isn't answering): the phone snoozes it itself.
+    let at91 = ringAt.addingTimeInterval(95), nine = at91.addingTimeInterval(540)
+    let soundingEarly = Set(early.entries.map(\.id))
+    let here = BackupPlan.snoozedHere(early.entries, sounding: soundingEarly, now: at91, until: nine, makeID: mk)
+    expect(here.cancel.map(\.id) == early.entries.map(\.id) && here.add.map(\.fireAt) == [nine] && here.add.first?.ringAt == ringAt, "the sounding +90 s backup moves 9 min on")
+    expect(BackupPlan.snoozedHere(main.entries, sounding: soundingEarly, now: at91, until: nine, makeID: mk).add.isEmpty, "the +5 min one, not yet sounding, stays where it is")
+    expect(BackupPlan.snoozedHere(early.entries, sounding: [], now: at91, until: nine, makeID: mk).add.isEmpty, "one iOS doesn't call sounding (already stopped) isn't brought back")
     let oldSaved = try? JSONDecoder().decode(BackupPlan.Entry.self, from: Data(#"{"id":"00000000-0000-0000-0000-000000000001","ringAt":0,"name":"x","fireAt":60}"#.utf8))
     expect(oldSaved?.reshown == nil, "a backup saved before 12-11 still reads back")
     // A week of wakes at every alarm's second never cancels one: a ledger of every lane through a ring nobody stops.
