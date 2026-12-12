@@ -49,6 +49,7 @@ struct ChumbyApp: App {
                     Task { await model.loadSongs(); SongArt.shared.prefetch(model.songs, model.state.alarms, model.rings) }
                     TabTour.run([0, 1, 2, 3, 4]) { model.tab = $0 }
                     RingIslandPose.run()
+                    RingPressPose.run()
                     ShiftImportPose.run()
                 }
                 .onOpenURL {

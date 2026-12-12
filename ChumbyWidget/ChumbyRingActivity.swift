@@ -13,15 +13,16 @@ enum RingCardLook {
     static func time(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
     // "Ringing", "Snoozed", and for a card nothing has reached in a long while, only what is known. A snooze with time
     // left says how long, live, in its own line (RingHeadline): "Snoozed · rings again in 4:32".
+    // A press on its way is said once, in the key pressed (gate, 12-12): the line over the name says what the Chumby is
+    // doing, which is still ringing (or snoozed) until it answers.
     static func headline(_ s: ChumbyRingAttributes.ContentState, stale: Bool) -> String {
         if stale { return "Rang at \(time(s.rang))" }
-        if let w = s.working { return w }
         if s.snoozed { return "Snoozed" }
         return "Ringing"
     }
     // A snooze still counting down: when it rings again (nil once that time has come, or with no word of it).
     static func again(_ s: ChumbyRingAttributes.ContentState, stale: Bool) -> Date? {
-        guard s.snoozed, !stale, s.working == nil, let a = s.again, a > Date() else { return nil }
+        guard s.snoozed, !stale, let a = s.again, a > Date() else { return nil }
         return a
     }
     // Under the name, whole or not at all (never cut short): the time it's for and what it plays, then the sound alone.
@@ -153,7 +154,8 @@ struct RingKeys: View {
     #if GALLERY
     @Environment(\.ringShowReach) private var showReach
     #endif
-    func dim(_ k: Kind) -> Double { pressed == nil || pressed == k ? 1 : 0.4 }
+    // The key not pressed waits: its colour drained rather than darkened, so it reads as waiting, not broken (gate, 12-12).
+    func waiting(_ k: Kind) -> Bool { pressed != nil && pressed != k }
     var body: some View {
         HStack(spacing: 0) {
             if !snoozed {
@@ -163,7 +165,7 @@ struct RingKeys: View {
                             RingSnoozeMark(size: size * 1.05)
                             Text("Snooze")
                         }
-                    }.opacity(dim(.snooze)), first: true, last: false)
+                    }.saturation(waiting(.snooze) ? 0.15 : 1).opacity(waiting(.snooze) ? 0.6 : 1), first: true, last: false)
                 }
                 .buttonStyle(.plain)
             }
@@ -173,7 +175,7 @@ struct RingKeys: View {
                         Image(systemName: "stop.fill").font(.system(size: size * 0.8, weight: .bold))
                         Text("Stop")
                     }
-                }.opacity(dim(.stop)), first: snoozed, last: true)
+                }.saturation(waiting(.stop) ? 0.15 : 1).opacity(waiting(.stop) ? 0.6 : 1), first: snoozed, last: true)
             }
             .buttonStyle(.plain)
         }
@@ -267,6 +269,7 @@ struct RingIslandBottom: View {
         VStack(spacing: 8) {
             if let p = state.problem, !stale {
                 Text(p).font(RingCardLook.face(13, bold: false)).foregroundStyle(ChumbyPalette.warn(true)).fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
             }
             if !stale { RingKeys(snoozed: state.snoozed, height: 44, size: 17, working: state.working, reach: EdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0)) }
         }

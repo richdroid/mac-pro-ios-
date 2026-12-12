@@ -627,8 +627,7 @@ enum ChumbyRingActions {
     // again (a key pressed twice before the card redrew, or the notification's after the card's). 12-12: sent again it
     // found nothing ringing, and the card, snooze countdown and all, was ended.
     static func snoozeStands(_ now: Date = Date()) -> Bool {
-        guard let t = RingDesk.confirmed(RingDesk.snoozedKey), now.timeIntervalSince(t) < 60 else { return false }
-        return (ChumbyRingCard.again ?? .distantPast) > now
+        RingPress.snoozeStands(confirmedAt: RingDesk.confirmed(RingDesk.snoozedKey), cardAgain: ChumbyRingCard.again, now: now)
     }
     @discardableResult static func snooze(from: String = "card") async -> String? {
         let began = Date(), name = ChumbyRingCard.name

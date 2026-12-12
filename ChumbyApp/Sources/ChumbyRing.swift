@@ -601,3 +601,26 @@ final class OctoRattle {
         #endif
     }
 }
+
+// For the build's films (12-12): a real ringing card on the simulator's Lock Screen whose keys run the real intents
+// against the stand-in Chumby ("-pose ringpress -address …/liveringing"), so CI can press Snooze on the card itself and
+// film it going "Snoozing…" then snoozed. Kept awake two minutes. Nothing reaches a Mac.
+@MainActor enum RingPressPose {
+    static func run() {
+        #if os(iOS)
+        guard ChumbyModel.pose == "ringpress", ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        #if canImport(UIKit)
+        let awake = UIApplication.shared.beginBackgroundTask(withName: "ringpress", expirationHandler: nil)
+        #endif
+        Task {
+            let now = Date()
+            let ringing = ChumbyRingAttributes.ContentState(name: "CR Shift: Screener", sound: "Here’s Where The Story Ends Radio", at: now.timeIntervalSince1970, snoozed: false, snooze: 9)
+            _ = try? Activity.request(attributes: ChumbyRingAttributes(id: "pose-press"), content: ActivityContent(state: ringing, staleDate: nil), pushType: nil)
+            try? await Task.sleep(nanoseconds: 120_000_000_000)
+            #if canImport(UIKit)
+            UIApplication.shared.endBackgroundTask(awake)
+            #endif
+        }
+        #endif
+    }
+}
