@@ -518,15 +518,26 @@ extension View {
     func clearOfStrip() -> some View { modifier(ClearOfStrip()) }
 }
 // Scrolled content passes under the box hidden, never drawn over the strip's glyphs: the page less its top-right corner.
-struct StripMask: Shape {
+// The box's left edge fades over 36 pt instead of slicing through letters: a hub at rest left a section's words cut
+// mid-glyph there ("Disconnect", "8:37 – 8:4", run 136 whole-app review item 5); faded, they read as running on under
+// the strip, as the covers below it do, and as a Windows 8 hub's sections run off the screen's edge.
+struct StripMask: View {
     let width: CGFloat
     let height: CGFloat
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        guard width > 0, height > 0 else { p.addRect(r.insetBy(dx: 0, dy: -2000)); return p }
-        let x = r.maxX - width
-        p.addRect(CGRect(x: r.minX, y: r.minY - 2000, width: x - r.minX, height: r.height + 4000))
-        p.addRect(CGRect(x: x, y: r.minY + height, width: width, height: r.height + 2000 - height))
-        return p
+    static let fade: CGFloat = 36
+    var body: some View {
+        Rectangle().padding(.vertical, -2000)
+            .overlay(alignment: .topTrailing) {
+                if width > 0, height > 0 {
+                    HStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: Self.fade)
+                        Rectangle().frame(width: width)
+                    }
+                    .frame(height: height)
+                    .blendMode(.destinationOut)
+                }
+            }
+            .compositingGroup()
+            .allowsHitTesting(false)
     }
 }
