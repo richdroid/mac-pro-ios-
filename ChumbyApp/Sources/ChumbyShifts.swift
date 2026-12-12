@@ -7,7 +7,9 @@ import UniformTypeIdentifiers
 // the share sheet; the Mac's own sentence is the answer, with the shifts it added under it.
 @MainActor final class ShiftImport: ObservableObject {
     static let shared = ShiftImport()
-    enum Phase: Equatable { case idle, sending, added(String, [String]), failed(String) }
+    // A failure carries whether sending the same file again could help: the Mac not reached, or its Calendar not taking
+    // the shifts. "Not an .xlsx" or "not on that schedule" would only say the same again, so those get the ✕ alone.
+    enum Phase: Equatable { case idle, sending, added(String, [String]), failed(String, retry: Bool) }
     @Published private(set) var phase: Phase = .idle
     // A schedule opened from another app: its answer over whatever page is showing.
     @Published var sheet = false
@@ -21,7 +23,8 @@ import UniformTypeIdentifiers
         let data = try? Data(contentsOf: url)
         if scoped { url.stopAccessingSecurityScopedResource() }
         if opened { try? FileManager.default.removeItem(at: url); sheet = true }
-        guard let data else { withAnimation(.snappy) { phase = .failed("That file couldn’t be opened.") }; return }
+        // Never the last schedule again under this one's Retry.
+        guard let data else { last = nil; withAnimation(.snappy) { phase = .failed("That file couldn’t be opened.", retry: false) }; return }
         Task { await upload(data) }
     }
 
@@ -34,6 +37,12 @@ import UniformTypeIdentifiers
         last = data
         withAnimation(.snappy) { phase = .sending }
         Self.note("sending \(data.count) bytes")
+        #if canImport(UIKit)
+        // Sent from Mail, he may go straight back to it: the answer is still waited for while the app is away.
+        var hold = UIBackgroundTaskIdentifier.invalid
+        hold = UIApplication.shared.beginBackgroundTask(withName: "Chumby work schedule") { if hold != .invalid { UIApplication.shared.endBackgroundTask(hold); hold = .invalid } }
+        defer { if hold != .invalid { UIApplication.shared.endBackgroundTask(hold) } }
+        #endif
         let result = await Self.post(data)
         Self.note("answer \(result)")
         Haptic.fire(.tick)
@@ -50,7 +59,7 @@ import UniformTypeIdentifiers
     nonisolated static func post(_ data: Data) async -> Phase {
         let address = await MainActor.run { MacMusic.address }
         guard let base = URL(string: address), let host = base.host,
-              let url = URL(string: address.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/shifts/import") else { return .failed("This app doesn’t know your Mac.") }
+              let url = URL(string: address.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/shifts/import") else { return .failed("This app doesn’t know your Mac.", retry: false) }
         var r = URLRequest(url: url); r.httpMethod = "POST"; r.httpBody = data
         // Reading the sheet and adding to Calendar can take the Mac a while.
         r.timeoutInterval = 90; r.cachePolicy = .reloadIgnoringLocalCacheData
@@ -59,7 +68,9 @@ import UniformTypeIdentifiers
         r.setValue("1", forHTTPHeaderField: "x-dash")
         let body: Data, resp: URLResponse
         do { (body, resp) = try await URLSession.shared.data(for: r) }
-        catch { note("error \(error)"); return .failed("Can’t reach the Mac. Try again when it answers.") }
+        // Out of time after it was sent, the Mac may still be adding them: never said as unreachable.
+        catch let e as URLError where e.code == .timedOut { note("error \(e)"); return .failed("Your Mac didn’t answer in time. Check Calendar before sending it again.", retry: true) }
+        catch { note("error \(error)"); return .failed("Can’t reach the Mac. Try again when it answers.", retry: true) }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         note("status \(code) \(body.count) bytes")
         let a = try? JSONDecoder().decode(Answer.self, from: body)
@@ -67,8 +78,10 @@ import UniformTypeIdentifiers
             let list = a?.shifts ?? []
             return .added(a?.say ?? "Added \(list.count) shift\(list.count == 1 ? "" : "s") to your Calendar.", list)
         }
-        if let say = a?.say, !say.isEmpty { return .failed(say) }
-        return .failed(code == 403 ? "The Mac turned the schedule away." : "The Mac answered with an error (\(code)).")
+        // Shifts read but not added is Calendar's refusal (its permission, or Calendar not answering): worth sending again.
+        let again = code >= 500 || (a?.shifts?.isEmpty == false)
+        if let say = a?.say, !say.isEmpty { return .failed(say, retry: again) }
+        return .failed(code == 403 ? "The Mac turned the schedule away." : "The Mac answered with an error (\(code)).", retry: code >= 500)
     }
 
     // "Sun 12-06 18:00 → Mon 02:00  CR Shift: Screener" as the app says dates: "Screener" over "Sun, Dec 6 · 6:00 PM –
@@ -98,11 +111,13 @@ import UniformTypeIdentifiers
 // The rows: the action, then what the Mac said. Each row keeps one identity whatever the phase, so the answer comes in as
 // one list spring while the action row changes in place.
 struct ShiftImportRows: View {
+    // In the sheet, Done puts the answer away: no second ✕ beside it.
+    var inSheet = false
     @ObservedObject private var store = ShiftImport.shared
     @State private var picking = false
     var sending: Bool { store.phase == .sending }
     var added: (say: String, shifts: [String])? { if case .added(let say, let list) = store.phase { return (say, list) }; return nil }
-    var failure: String? { if case .failed(let say) = store.phase { return say }; return nil }
+    var failure: (say: String, retry: Bool)? { if case .failed(let say, let retry) = store.phase { return (say, retry) }; return nil }
     var body: some View {
         Group { rows }.animation(.snappy, value: store.phase)
     }
@@ -112,7 +127,7 @@ struct ShiftImportRows: View {
                 VStack(alignment: .leading, spacing: 3) {
                     // An action, tinted as the app's other actions are.
                     Text("Add work schedule").foregroundStyle(.tint)
-                    Text(sending ? "Sending it to your Mac…" : "Your Mac adds the shifts to Calendar.").font(.subheadline).foregroundStyle(.secondary)
+                    Text(sending ? "Your Mac is adding the shifts…" : "Your Mac adds the shifts to Calendar.").font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
                 if sending { ProgressView() } else { Image(systemName: "tablecells.badge.ellipsis").foregroundStyle(.tint).imageScale(.large) }
@@ -127,14 +142,19 @@ struct ShiftImportRows: View {
             if case .success(let url) = r { store.send(file: url) }
         }
         .accessibilityLabel("Add work schedule")
-        .accessibilityValue(sending ? "Sending it to your Mac" : "")
+        .accessibilityValue(sending ? "Your Mac is adding the shifts" : "")
         .accessibilityHint("Opens Files to choose the spreadsheet")
         if let added {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Label { Text(added.say).fontWeight(.semibold) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+            // The tick on the words' first line, as a FailNote's mark is, and the row's line from the card's margin like the rows
+            // under it (a Label centred the tick on two lines and started the line under the words).
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                Text(added.say).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                ShiftDismiss { store.clear() }
+                if !inSheet { ShiftDismiss { store.clear() } }
             }
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+            .accessibilityElement(children: .contain)
             ForEach(Array(added.shifts.enumerated()), id: \.offset) { _, line in
                 let s = ShiftImport.split(line)
                 VStack(alignment: .leading, spacing: 2) {
@@ -144,17 +164,19 @@ struct ShiftImportRows: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        if let failure { FailNote(text: failure, dismiss: { store.clear() }, retry: { store.retry() }) }
+        if let failure { FailNote(text: failure.say, dismiss: inSheet ? nil : { store.clear() }, retry: failure.retry ? { store.retry() } : nil) }
     }
 }
-// The ✕ that puts the answer away, drawn as a FailNote's.
+// The ✕ that puts the answer away, drawn as a FailNote's beside Retry (a 21 pt disc, a 44 pt target adding no height).
 struct ShiftDismiss: View {
     @Environment(\.colorScheme) private var scheme
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Image(systemName: "xmark.circle.fill").font(.body).symbolRenderingMode(.palette).foregroundStyle(.white, ChumbyPalette.acc(scheme == .dark))
-                .frame(minWidth: 44, minHeight: 32, alignment: .trailing).contentShape(Rectangle())
+            Image(systemName: "xmark.circle.fill").font(.system(size: 21)).symbolRenderingMode(.palette).foregroundStyle(.white, ChumbyPalette.acc(scheme == .dark))
+                .frame(width: 21, height: 21)
+                .frame(width: 44, height: 44, alignment: .trailing).contentShape(Rectangle())
+                .padding(.vertical, -11.5)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel("Dismiss")
@@ -176,7 +198,7 @@ struct ShiftImportSheet: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         NavigationStack {
-            List { ShiftImportRows().listRowBackground(GlassRow()) }
+            List { ShiftImportRows(inSheet: true).listRowBackground(GlassRow()) }
                 .seaList()
                 .contentMargins(.top, 8, for: .scrollContent).background { SeaBackground().ignoresSafeArea() }
                 .navigationTitle("Work schedule").navigationBarTitleDisplayMode(.inline)
