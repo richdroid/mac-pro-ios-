@@ -608,14 +608,17 @@ final class OctoRattle {
 @MainActor enum RingPressPose {
     static func run() {
         #if os(iOS)
-        guard ChumbyModel.pose == "ringpress", ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard ChumbyModel.pose == "ringpress" else { return }
+        // Said in the app's log (CI keeps it), so a card that never shows is told apart from one iOS refused (gate, 12-12).
+        print("ringpress: activities enabled \(ActivityAuthorizationInfo().areActivitiesEnabled)")
         #if canImport(UIKit)
         let awake = UIApplication.shared.beginBackgroundTask(withName: "ringpress", expirationHandler: nil)
         #endif
         Task {
             let now = Date()
             let ringing = ChumbyRingAttributes.ContentState(name: "CR Shift: Screener", sound: "Here’s Where The Story Ends Radio", at: now.timeIntervalSince1970, snoozed: false, snooze: 9)
-            _ = try? Activity.request(attributes: ChumbyRingAttributes(id: "pose-press"), content: ActivityContent(state: ringing, staleDate: nil), pushType: nil)
+            do { let a = try Activity.request(attributes: ChumbyRingAttributes(id: "pose-press"), content: ActivityContent(state: ringing, staleDate: nil), pushType: nil); print("ringpress: card \(a.id) \(a.activityState)") }
+            catch { print("ringpress: card refused: \(error)") }
             try? await Task.sleep(nanoseconds: 120_000_000_000)
             #if canImport(UIKit)
             UIApplication.shared.endBackgroundTask(awake)
