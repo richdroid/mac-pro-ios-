@@ -1509,7 +1509,23 @@ const macSongs = [
 const macNow = {};
 // Pinned articles (mac-dash chumby-pins.js): /mac<name>/api/chumby/pins. A Mac named "macpins" has five, "macnopins" none.
 const macPins = () => { const now = Date.now(), m = 60000; return [['NYT', 'Why the Fed held rates, and what it says about spring', 22 * m], ['The Hill', 'House passes stopgap bill hours before the deadline', 3.5 * 60 * m], ['Wikipedia', 'Cephalopod', 26 * 60 * m], ['Politico', 'Inside the quiet fight over the farm bill and a very long headline that has to wrap', 3 * 24 * 60 * m], ['The Nation', 'The case for slow mail', 9 * 24 * 60 * m]].map(([source, title, ago], i) => ({ id: 'a1b2c3d4e' + i, t: now - ago, source, title, url: 'https://example.com/' + i })); };
+// His work schedule sent to the Mac (mac-dash shifts-import.js, 12-11): /mac<name>/api/shifts/import takes the .xlsx and,
+// after about the 4 s the real one takes, answers with the shifts it added. A Mac named "macshiftsfail" says he isn't on it.
+function macShifts(q, s) {
+  const m = q.url.match(/^\/(mac[\w-]*)\/api\/shifts\/import/);
+  if (!m) return false;
+  const parts = []; q.on('data', c => parts.push(c)); q.on('end', () => setTimeout(() => {
+    const body = Buffer.concat(parts); s.setHeader('content-type', 'application/json');
+    if (q.method !== 'POST' || q.headers['x-dash'] !== '1') { s.statusCode = 403; return s.end('{"error":"bad origin"}'); }
+    if (body.length < 100 || body.slice(0, 2).toString() !== 'PK') { s.statusCode = 400; return s.end(JSON.stringify({ ok: false, say: 'That is not an .xlsx spreadsheet.' })); }
+    if (m[1] === 'macshiftsfail') { s.statusCode = 422; return s.end(JSON.stringify({ ok: false, say: 'You are not on that schedule: no shifts with your name were found.' })); }
+    const shifts = ['Sun 12-13 18:00 → Mon 02:00  CR Shift: Screener', 'Mon 12-14 18:00 → Tue 02:00  CR Shift: Screener', 'Wed 12-16 14:00 → Wed 22:00  CR Shift: Front Desk', 'Thu 12-17 18:00 → Fri 02:00  CR Shift: Screener', 'Sat 12-19 10:00 → Sat 18:00  CR Shift: Training'];
+    s.end(JSON.stringify({ ok: true, say: `Added ${shifts.length} shifts to your Calendar.`, shifts }));
+  }, 4000));
+  return true;
+}
 function macMusic(q, s) {
+  if (macShifts(q, s)) return true;
   const pins = q.url.match(/^\/(mac[\w-]*)\/api\/chumby\/pins/);
   if (pins) { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ ok: true, pins: pins[1] === 'macnopins' ? [] : macPins() })), true; }
   const m = q.url.match(/^\/(mac[\w-]*)\/api\/music\/(\w+)/);

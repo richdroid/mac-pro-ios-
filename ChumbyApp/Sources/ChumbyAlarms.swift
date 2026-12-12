@@ -1052,7 +1052,7 @@ struct AlarmsTab: View {
             switch ChumbyModel.pose {
             // A moment late: on the first appearance the posture isn't read yet (PaneReader starts wide), and open
             // upright the pose opened the pane that isn't shown there instead of pushing the page.
-            case "calsettings": Task { try? await Task.sleep(nanoseconds: 1_200_000_000); openSettings() }
+            case "calsettings", "shifts": Task { try? await Task.sleep(nanoseconds: 1_200_000_000); openSettings() }
             // For the build's timings of the push: once the launch has settled, Calendar settings opened, taken back and
             // opened again twice, so the first open and the later ones are each timed in the swipe log.
             case "calpushes":
