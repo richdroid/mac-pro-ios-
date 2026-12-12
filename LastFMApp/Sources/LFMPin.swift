@@ -195,8 +195,16 @@ struct PinsToStart<Owner: View>: ViewModifier {
                 // Never under a scroll or a pivot swipe (run 134 gate, blocker 1: a slow scroll or a pivot swipe opened the
                 // menu: the item travels with the finger, so the long press saw no movement). Nor when the item itself has
                 // moved since the finger came down (run 136: a hub's side swipe and a pivot's sideback still opened it).
-                guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving, TouchClock.shared.held(), box.still else { return }
-                PinMenu.shared.show(item, frame: box.frame, owner: AnyView(owner()), source: me)
+                guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving, box.still else { return }
+                // Confirmed a beat later, once any queued lift or travel of this press has been read (run 140's slow host:
+                // a pan showed the menu 0.6 s).
+                let pressed = box.frame
+                TouchClock.shared.confirmHold {
+                    guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving else { return }
+                    let f = box.frame
+                    guard abs(f.minX - pressed.minX) < 8, abs(f.minY - pressed.minY) < 8 else { return }
+                    PinMenu.shared.show(item, frame: f, owner: AnyView(owner()), source: me)
+                }
             })
             .accessibilityAction(named: item.pinnedLabel) { item.toggle() }
     }

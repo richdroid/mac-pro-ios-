@@ -79,33 +79,82 @@ final class TouchClock: @unchecked Sendable {
     private var upAt: TimeInterval?
     private var origin = CGPoint.zero
     private var travel: CGFloat = 0
+    // The longest the main thread went without a turn while this press was down (and how late its first touch came in):
+    // on a busy main thread a tap's lift or a pan's travel sits queued while the clock runs, and the press reads as a hold
+    // (run 140's slow host: taps began Start's edit state, a pan showed the pin menu). A press measured across a stall of
+    // more than 0.3 s is never trusted as a hold: he holds again, rather than a tap or a pan doing the wrong thing.
+    private var gap: TimeInterval = 0
+    private var beatAt: TimeInterval = 0
+    private var beat: Timer?
+    static let stallLimit: TimeInterval = 0.3
     func touched(at t: TimeInterval = ProcessInfo.processInfo.systemUptime, _ p: CGPoint = .zero) {
+        let now = ProcessInfo.processInfo.systemUptime
         lock.lock(); last = Date()
         // A lift never seen (the watcher reset mid-touch) never leaves a finger counted for good.
         if down > 0, t - downAt > 20 { down = 0 }
-        if down == 0 { downAt = t; upAt = nil; origin = p; travel = 0 } else { travel = .infinity }
+        let first = down == 0
+        if first { downAt = t; upAt = nil; origin = p; travel = 0; gap = max(0, now - t); beatAt = now } else { travel = .infinity }
         down += 1; lock.unlock()
+        if first, Thread.isMainThread { startBeat() }
+    }
+    // A main-run-loop tick every 50 ms while a finger is down, timing the main thread's turns.
+    private func startBeat() {
+        beat?.invalidate()
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] tm in
+            guard let self else { tm.invalidate(); return }
+            let now = ProcessInfo.processInfo.systemUptime
+            self.lock.lock()
+            self.gap = max(self.gap, now - self.beatAt); self.beatAt = now
+            let done = self.down == 0
+            self.lock.unlock()
+            if done { tm.invalidate() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        beat = timer
     }
     func moved(_ p: CGPoint) { lock.lock(); travel = max(travel, hypot(p.x - origin.x, p.y - origin.y)); lock.unlock() }
     func lifted(at t: TimeInterval = ProcessInfo.processInfo.systemUptime) {
-        lock.lock(); down = max(0, down - 1); if down == 0 { upAt = t }; lock.unlock()
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock(); down = max(0, down - 1)
+        if down == 0 { upAt = t; gap = max(gap, now - beatAt, now - t) }
+        lock.unlock()
     }
-    // A real hold: one finger, still on the glass (or lifted) at least `minimum` after it came down, moved under 10 pt.
-    func held(_ minimum: TimeInterval = 0.45) -> Bool {
+    // A real hold: one finger, still on the glass (or lifted) at least `minimum` after it came down, moved under 10 pt, timed
+    // on a main thread that kept up (no stall over 0.3 s while it was down, nor since the last tick).
+    func held(_ minimum: TimeInterval = 0.5) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        let end = upAt ?? ProcessInfo.processInfo.systemUptime
-        return downAt > 0 && end - downAt >= minimum && travel < 10
+        let now = ProcessInfo.processInfo.systemUptime
+        let end = upAt ?? now
+        let g = upAt == nil ? max(gap, now - beatAt) : gap
+        return downAt > 0 && end - downAt >= minimum && travel < 10 && g <= Self.stallLimit
+    }
+    // A hold confirmed once the main thread has caught up: checked now, and again a beat later (0.12 s, then one more turn of
+    // the main queue) with whatever touches UIKit delivered meanwhile; the same press must still be a still hold.
+    @MainActor func confirmHold(_ minimum: TimeInterval = 0.5, _ go: @escaping @MainActor () -> Void) {
+        guard held(minimum) else { return }
+        let at = press.at
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard self.press.at == at, self.held(minimum) else { return }
+                    go()
+                }
+            }
+        }
     }
     // Fingers on the glass now (counted by MotionProbe's watcher; 0 where it doesn't run).
     var fingers: Int { lock.lock(); defer { lock.unlock() }; return down }
     // The current press (its down time, as its identity) and how far its finger has gone, for a menu that a press opened
     // and the same press then dragged away (run 136: a swipe left the pin menu up).
     var press: (at: TimeInterval, travel: CGFloat, fingers: Int) { lock.lock(); defer { lock.unlock() }; return (downAt, travel, down) }
+    // The last press travelled over 12 pt on the glass: a pan or a swipe, never a tap, whatever the content under it did
+    // (run 140's slow host: a pan pushed an album; its travel was queued behind the stall and the lift read as a tap).
+    var swiped: Bool { lock.lock(); defer { lock.unlock() }; return travel > 12 }
     // For the hitch log at a hold: how long the press has been down, how far it went, how many fingers.
     var summary: String {
         lock.lock(); defer { lock.unlock() }
         let end = upAt ?? ProcessInfo.processInfo.systemUptime
-        return String(format: "press %.2f s travel %.0f fingers %d%@", end - downAt, travel.isFinite ? travel : -1, down, upAt == nil ? "" : " lifted")
+        return String(format: "press %.2f s travel %.0f fingers %d stall %.2f s%@", end - downAt, travel.isFinite ? travel : -1, down, gap, upAt == nil ? "" : " lifted")
     }
     var lastTouch: Date { lock.lock(); defer { lock.unlock() }; return last }
 }

@@ -115,10 +115,12 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     // A tile held: the edit state is due once the finger lifts (the tile's tap begins it), or after 2 s whatever happens.
     @ObservationIgnored var pending: String?
     func hold(_ id: String) {
-        pending = id
         #if canImport(UIKit)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         #endif
+        // Confirmed after the finger already lifted (a hold just over half a second): its release has passed, so now.
+        if TouchClock.shared.fingers == 0 { if TouchClock.shared.held() { begin(id) }; return }
+        pending = id
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             // Never under a finger: wait for the glass to be clear.
@@ -296,8 +298,11 @@ struct StartGrid: View {
                     // tilt's touch recogniser still reported the touch, and SwiftUI aborted (run 112, start-edit crash).
                     // Not while the hub pans under the finger (run 134 gate, blocker 2: open flat a pan began the edit state).
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-                        guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving, TouchClock.shared.held() else { return }
-                        layout.hold(t.id)
+                        guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving else { return }
+                        TouchClock.shared.confirmHold {
+                            guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving else { return }
+                            layout.hold(t.id)
+                        }
                     })
             }
         }
@@ -351,6 +356,9 @@ struct StartGrid: View {
             if TouchClock.shared.held() { layout.begin(p); return }
         }
         if layout.swallowNextTap { layout.swallowNextTap = false; return }
+        // A hold let go before its confirmation (0.12 s after the long press) set it pending: the edit state follows from
+        // the hold's own timer; the lift opens nothing. A pan's lift opens nothing either (run 140 blocker 2).
+        if !layout.editing, TouchClock.shared.held() || TouchClock.shared.swiped { return }
         if layout.editing { layout.choose(t.id); return }
         if t.kind == .pin, let p = t.pin { open.go(Go(route: p.route, zoom: nil)); return }
         // The week's and month's tiles open their report (fable-audit-1209 §2 item 5).

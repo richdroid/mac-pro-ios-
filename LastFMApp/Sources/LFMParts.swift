@@ -40,6 +40,9 @@ struct Opens<C: View>: View {
         Button {
             // The lift of a hold that opened its menu opens nothing (LFMPin.swift).
             if PinMenu.shared.swallowsTap() { return }
+            // A pan's lift, or a hold's whose menu is still being confirmed, opens nothing (run 140 whole-app review,
+            // blocker 2: on a slow host a pan pushed an album).
+            if TouchClock.shared.swiped || TouchClock.shared.held() { return }
             if case .artist(let a) = route, let seed { Seed.art[a] = seed }
             // The row itself lifts out as the page grows in (continuum, LFMTransit.swift).
             #if canImport(UIKit)
