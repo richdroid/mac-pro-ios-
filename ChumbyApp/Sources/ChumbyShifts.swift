@@ -46,7 +46,8 @@ import UniformTypeIdentifiers
         hidden = showing
         withAnimation(.snappy) { phase = next }
         guard showing else { return }
-        try? await Task.sleep(nanoseconds: 520_000_000)
+        // The List opens the rows in about 0.1 s (gate 3's film); longer held back, the card stood empty for 0.4 s.
+        try? await Task.sleep(nanoseconds: 250_000_000)
         if phase == next { withAnimation(.easeIn(duration: 0.18)) { hidden = false } }
     }
     func clear() { Task { await settle(.idle) } }
@@ -142,7 +143,9 @@ struct ShiftImportRows: View {
         Group { rows }.animation(.snappy, value: store.phase)
     }
     @ViewBuilder private var rows: some View {
-        Button { picking = true } label: {
+        // Dimmed by the phase itself, not .disabled: in the List the disabled look stayed on for 0.45 s after the answer and
+        // then snapped back (gate 3's film).
+        Button { if !sending { picking = true } } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     // An action, tinted as the app's other actions are.
@@ -152,12 +155,12 @@ struct ShiftImportRows: View {
                 Spacer(minLength: 8)
                 if sending { ProgressView() } else { Image(systemName: "tablecells.badge.ellipsis").foregroundStyle(.tint).imageScale(.large) }
             }
+            .opacity(sending ? 0.45 : 1)
             .contentShape(Rectangle())
             // The row's own words switch at once, never cross-faded under the rows springing in below.
             .transaction { $0.animation = nil }
         }
         .buttonStyle(.plain)
-        .disabled(sending)
         .fileImporter(isPresented: $picking, allowedContentTypes: [ShiftImport.xlsx]) { r in
             if case .success(let url) = r { store.send(file: url) }
         }
@@ -188,16 +191,15 @@ struct ShiftImportRows: View {
         if let failure { FailNote(text: failure.say, dismiss: inSheet ? nil : { store.clear() }, retry: failure.retry ? { store.retry() } : nil).opacity(store.hidden ? 0 : 1) }
     }
 }
-// The ✕ that puts the answer away, drawn as a FailNote's beside Retry (a 21 pt disc, a 44 pt target adding no height).
+// The ✕ that puts the answer away, drawn as the one on a FailNote with no Retry ("not on that schedule"), so the same spot
+// shows the same ✕ whatever the answer.
 struct ShiftDismiss: View {
     @Environment(\.colorScheme) private var scheme
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Image(systemName: "xmark.circle.fill").font(.system(size: 21)).symbolRenderingMode(.palette).foregroundStyle(.white, ChumbyPalette.acc(scheme == .dark))
-                .frame(width: 21, height: 21)
-                .frame(width: 44, height: 44, alignment: .trailing).contentShape(Rectangle())
-                .padding(.vertical, -11.5)
+            Image(systemName: "xmark.circle.fill").font(.body).symbolRenderingMode(.palette).foregroundStyle(.white, ChumbyPalette.acc(scheme == .dark))
+                .frame(minWidth: 44, minHeight: 32, alignment: .trailing).contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
         .accessibilityLabel("Dismiss")
