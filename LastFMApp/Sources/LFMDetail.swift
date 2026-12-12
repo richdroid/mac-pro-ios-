@@ -105,7 +105,7 @@ struct SourceIf: ViewModifier {
 // His figures with it, then Last.fm's. "–" until each is known.
 struct StoryFigures: View {
     let story: Story?
-    let noun: String               // "artists", "albums", "tracks"
+    let noun: String               // "artists", "albums", "songs"
     var extra: [(String, String)] = []
     // The big "your plays" alone, the grid alone, or both (beside a cover upright the grid goes under it, full width).
     enum Part { case all, hero, grid }
@@ -135,7 +135,7 @@ struct StoryFigures: View {
             } else if let st, st.plays > 0 {
                 FigureGrid(items: [
                     // "of 1,071 artists": "of your …" was the longest label and set one column folded (run 88's artist page).
-                    st.rank.map { ("#\(number($0))", "of \(number(st.of)) \(noun)") },
+                    st.rank.map { ("#\(number($0))", "of your \(number(st.of)) \(noun)") },
                     st.first.map { (dateShort($0), "first played") },
                     st.last.map { (ago($0), "last played") },
                     st.secs.map { (duration($0), "listening") },
@@ -576,7 +576,7 @@ struct AlbumPage: View {
             let peak = max(mine.values.max() ?? 1, 1)
             let tint = ArtStore.shared.palette(ref)?.vivid.color ?? S.accent
             VStack(alignment: .leading, spacing: S.head) {
-                SectionHead(text: "tracks", trailing: "\(names.count)")
+                SectionHead(text: "songs", trailing: "\(names.count)")
                 VStack(spacing: 0) {
                     ForEach(Array(names.enumerated()), id: \.offset) { k, t in
                         let n = mine[t.title.lowercased()] ?? 0
@@ -646,7 +646,7 @@ struct TrackPage: View {
     var body: some View {
         // As the album page: the artist's photo, else the visit's ground (audit item 16).
         PageLayout(ref: ArtistPhotos.shared.photo(s.artist) ?? Ground.hubs.pick?.ref, title: s.title, photoOf: s.artist) { wide in
-            PageHead(title: s.title, ref: s.art, wide: wide, story: story, noun: "tracks", extra: [
+            PageHead(title: s.title, ref: s.art, wide: wide, story: story, noun: "songs", extra: [
                 (info?.listeners.map(compact) ?? "–", "listeners"),
                 (info?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) } ?? "–", "length"),
             ]) { titles }

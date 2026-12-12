@@ -427,7 +427,7 @@ struct ChartsTab: View {
                         s.secs.map { (duration($0), "listening") },
                         (number(s.artists), "artists"),
                         (number(s.albums), "albums"),
-                        (number(s.tracks), "tracks"),
+                        (number(s.tracks), "songs"),
                     ].compactMap { $0 }.enumerated()), id: \.offset) { _, f in
                         Figure(value: f.0, label: f.1, size: figuresWidth < 440 ? 21 : 24).frame(maxWidth: .infinity, alignment: .leading)
                     }

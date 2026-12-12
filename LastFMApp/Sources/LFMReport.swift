@@ -48,7 +48,7 @@ struct ReportPage: View {
         var out: [(String, String)] = [(number(r.plays), "plays")]
         if r.before > 0 {
             let p = Int((Double(r.plays - r.before) / Double(r.before) * 100).rounded())
-            out.append(((p >= 0 ? "↑ " : "↓ ") + "\(abs(p)) %", "on the " + (days == 7 ? "week" : "month") + " before"))
+            out.append(((p >= 0 ? "↑ " : "↓ ") + "\(abs(p)) %", "vs the " + (days == 7 ? "week" : "month") + " before"))
         }
         if let s = r.secs { out.append(("\(s / 3600) h", "listening")) }
         out.append((number(r.distinct.artists), "artists"))

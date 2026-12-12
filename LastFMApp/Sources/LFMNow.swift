@@ -299,7 +299,7 @@ struct NowHero: View {
             (Self.ordinal(max(n, 1)), "play of this song"),
             t > 1 ? (Self.ordinal(t), "time today") : nil,
             d.artist > 0 ? (number(d.artist), "plays of the artist") : nil,
-            d.first.map { (dateShort($0), "first heard") },
+            d.first.map { (dateShort($0), "first played") },
         ].compactMap { $0 }
     }
     private func depthLine(_: Scrobble, _: Bool) -> String? {

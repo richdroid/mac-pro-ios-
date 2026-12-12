@@ -193,7 +193,7 @@ struct LibraryTab: View {
             FigureGrid(items: [
                 m.count(.artists).map { (number($0), "artists") },
                 m.count(.albums).map { (number($0), "albums") },
-                m.count(.tracks).map { (number($0), "tracks") },
+                m.count(.tracks).map { (number($0), "songs") },
                 (number(m.loved.count), "loved"),
             ].compactMap { $0 })
             if top.count == 9 {

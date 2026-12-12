@@ -954,12 +954,15 @@ struct HistoryLiveTile: View {
 struct ScrobbleLiveTile: View {
     private var account: LFMAccount { LFMAccount.shared }
     var body: some View {
-        let on = account.signedIn
-        LiveTile(id: "scrobbling", name: on ? "scrobbling" : "scrobbling off", fill: on ? Z.magenta : Color(white: 0.2),
-                 w8Face: W8Face(icon: on ? "dot.radiowaves.left.and.right" : "pause.circle")) {
-            TileIcon(name: on ? "dot.radiowaves.left.and.right" : "pause.circle")
+        // The same state the scrobbling hub's switch shows (run 136 gate: "scrobbling off" here, "On" there): live only
+        // connected with the switch on; connected with it off, off; not connected, says so.
+        let connected = account.signedIn, on = connected && Scrobbler.shared.enabled
+        let icon = on ? "dot.radiowaves.left.and.right" : connected ? "pause.circle" : "link"
+        LiveTile(id: "scrobbling", name: on ? "scrobbling" : connected ? "scrobbling off" : "not connected", fill: on ? Z.magenta : Color(white: 0.2),
+                 w8Face: W8Face(icon: icon)) {
+            TileIcon(name: icon)
         } back: {
-            TileIcon(name: on ? "dot.radiowaves.left.and.right" : "pause.circle")
+            TileIcon(name: icon)
         }
     }
 }

@@ -174,10 +174,10 @@ struct NowFigures: View {
     var body: some View {
         BigFigures(items: [
             stats.track?.listeners.map { (compact($0), "listeners") },
-            stats.track?.plays.map { (compact($0), "scrobbles") },
+            stats.track?.plays.map { (compact($0), "plays on Last.fm") },
             // His plays of it and of the artist are the hero's own line; here his place and his first time with it.
             stats.trackStory.flatMap { st in st.rank.map { ("#\(number($0))", "of your \(number(st.of)) songs") } },
-            stats.trackStory?.last.map { (ago($0), "last scrobble") },
+            stats.trackStory?.last.map { (ago($0), "last played") },
         ].compactMap { $0 })
         .animation(.easeOut(duration: 0.2), value: stats.key)
     }
@@ -216,8 +216,8 @@ private struct WhenFigures {
         guard let st, st.plays > 0 else { return [] }
         return [
             st.rank.map { ("#\(number($0))", "of your \(number(st.of)) \(noun)") },
-            st.first.map { (dateShort($0), "first scrobble") },
-            st.last.map { (ago($0), "last scrobble") },
+            st.first.map { (dateShort($0), "first played") },
+            st.last.map { (ago($0), "last played") },
             st.secs.map { (duration($0), "listening") },
         ].compactMap { $0 }
     }
@@ -231,11 +231,11 @@ struct SongStats: View {
             StatsPage(title: s.title, byline: s.artist, open: .track(s)) {
                 BigFigures(items: [
                     stats.track?.listeners.map { (compact($0), "listeners") },
-                    stats.track?.plays.map { (compact($0), "scrobbles") },
+                    stats.track?.plays.map { (compact($0), "plays on Last.fm") },
                     (stats.track?.userPlays ?? stats.trackStory?.plays).map { (number($0), $0 == 1 ? "your play" : "your plays") },
                     stats.track?.duration.map { (String(format: "%d:%02d", $0 / 60, $0 % 60), "length") },
                 ].compactMap { $0 }).padding(.horizontal, S.margin)
-                let when = WhenFigures.items(stats.trackStory, noun: "tracks")
+                let when = WhenFigures.items(stats.trackStory, noun: "songs")
                 if !when.isEmpty { BigFigures(items: when).padding(.horizontal, S.margin) }
                 if let t = stats.track, t.listeners.map({ $0 > 0 }) == true, let mine = t.userPlays, mine > 0, let all = t.plays, all > 0 {
                     // How much of the world's listening to it is his.
@@ -266,7 +266,7 @@ struct ArtistStats: View {
             StatsPage(title: s.artist, byline: stats.artist?.tags.prefix(3).joined(separator: " · "), open: .artist(s.artist)) {
                 BigFigures(items: [
                     stats.artist?.listeners.map { (compact($0), "listeners") },
-                    stats.artist?.plays.map { (compact($0), "scrobbles") },
+                    stats.artist?.plays.map { (compact($0), "plays on Last.fm") },
                     mine.map { (number($0), "your plays") },
                     mine.flatMap { m in share(m, of: store.profile?.playcount ?? 0).map { ($0, "of your scrobbles") } },
                 ].compactMap { $0 }).padding(.horizontal, S.margin)
@@ -298,7 +298,7 @@ struct AlbumStats: View {
             StatsPage(title: s.album, byline: s.artist, open: .album(s.artist, s.album)) {
                 BigFigures(items: [
                     stats.album?.listeners.map { (compact($0), "listeners") },
-                    stats.album?.plays.map { (compact($0), "scrobbles") },
+                    stats.album?.plays.map { (compact($0), "plays on Last.fm") },
                     mine.map { (number($0), "your plays") },
                     mine.flatMap { m in share(m, of: store.profile?.playcount ?? 0).map { ($0, "of your scrobbles") } },
                 ].compactMap { $0 }).padding(.horizontal, S.margin)
@@ -308,7 +308,7 @@ struct AlbumStats: View {
                     let counts = Dictionary((stats.albumStory?.top ?? []).map { ($0.track.lowercased(), $0.plays) }) { a, _ in a }
                     let peak = max(counts.values.max() ?? 1, 1)
                     VStack(alignment: .leading, spacing: S.head) {
-                        SectionHead(text: "tracks")
+                        SectionHead(text: "songs")
                         VStack(spacing: 10) {
                             ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
                                 let n = counts[t.title.lowercased()] ?? 0

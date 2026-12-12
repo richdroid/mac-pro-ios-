@@ -142,7 +142,8 @@ struct ScrobbleSettingsPage: View {
             if account.state == .noSecret { WaitingNote() }
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "scrobbler", restatesHub: true)
-                Toggle(isOn: $sc.enabled) {
+                // Off while not connected, as the Start tile says (run 136 gate: "On" here beside "scrobbling off" there).
+                Toggle(isOn: Binding(get: { sc.enabled && account.signedIn }, set: { sc.enabled = $0 })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Scrobble Apple Music").font(.zune(.body, .semibold)).foregroundStyle(.white)
                         Text("Live while open, caught up from your library").font(.zune(.subheadline)).foregroundStyle(Z.subtle)

@@ -355,6 +355,8 @@ struct StartGrid: View {
         if t.kind == .pin, let p = t.pin { open.go(Go(route: p.route, zoom: nil)); return }
         // The week's and month's tiles open their report (fable-audit-1209 §2 item 5).
         if t.kind == .week || t.kind == .month { open.report(t.kind == .week ? 7 : 30); return }
+        // The loved tile opens Library on its loved shelf (run 136 gate: it opened on whatever shelf was last left, artists).
+        if t.kind == .loved { LibraryModel.shared.shelf = .loved }
         if let (h, panel) = t.kind.hub { go(t.id, h, panel) }
     }
 }
