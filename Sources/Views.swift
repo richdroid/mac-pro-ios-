@@ -66,6 +66,8 @@ struct MacProApp: App {
         // New apps waiting while he's away: straight to Apps, where the waiting ones start installing over the air (Richard,
         // 2026-11-07: "a method to remotely push updates").
         // Usage near its limit: the Claude tab, scrolled to the usage.
+        // Claude needs signing in (claude-auth.js): the Claude tab, with the sign-in sheet over it.
+        if id.hasPrefix("claude:") || id == "claude-auth" { model.tab = 2; model.claudeSignIn = true; return }
         if id.hasPrefix("session:") { model.openSession(key: String(id.dropFirst(8))) } else if id.hasPrefix("usage:") { model.show(tab: 3) } else if id == "ios:waiting" { model.tab = 1 } else { model.tab = 0 }
     }
     // The build's tour of the five tabs (-pose tour), once the Mac has first answered, so each first visit draws the tab
@@ -639,6 +641,8 @@ struct RootView: View {
         .onChange(of: model.address) { _, _ in MacPrefs.shareWithWidgets() }
         .screenCover(isPresented: $model.screenOpen) { NavigationStack { RemoteScreenView(model: model) }.modifier(ReportsScreen(model: model)) }
         .screenCover(isPresented: $model.signInSheet) { SignInView().environmentObject(model) }
+        // Claude's sign-in, up here for the same reason: a fold mid-sign-in keeps the code and the step.
+        .sheet(isPresented: $model.claudeSignIn) { ClaudeSignInSheet().environmentObject(model) }
         // Up here, so unfolding doesn't close it and lose what's typed.
         .sheet(isPresented: $model.signingIn) {
             LoginSheet { u, p in
@@ -1983,6 +1987,8 @@ struct ClaudeTab: View {
     // on the left, the figures on the right.
     var body: some View {
         if side != .right {
+            // Claude's sign-in needs him, or soon will: above everything, since nothing below runs without it.
+            if let a = s.claude.auth, a.needed || a.expiring { ClaudeSignInCard(auth: a) }
             LimitsSection(s: s)
             Section("Sessions on this Mac (\(s.claude.sessions.count))") {
                 if s.claude.sessions.isEmpty { Text("None running").foregroundStyle(.secondary) }
@@ -2014,6 +2020,7 @@ struct ClaudeTab: View {
                 StateRow(label: "Desktop app", good: s.claude.desktop, value: s.claude.desktop ? "Running" : "Stopped")
                 LabeledContent("Version", value: s.claude.version.replacingOccurrences(of: " (Claude Code)", with: ""))
                 LabeledContent("Its service on the Mac", value: sentenceCase(s.claude.service ?? "Unknown"))
+                if let a = s.claude.auth, a.state != "unknown" { ClaudeSignInRows(auth: a) }
                 Link(destination: URL(string: "https://claude.ai/code")!) {
                     HStack { Text("Open in the Claude app"); Spacer(); Image(systemName: "arrow.up.forward").font(.footnote.weight(.semibold)) }
                 }

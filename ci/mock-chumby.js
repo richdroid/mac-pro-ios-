@@ -235,6 +235,31 @@ http.createServer((q, s) => { if (q.url.startsWith('/ios/icon/')) return appIcon
 // A Mac with Apple Music's lyrics up (ci/mock-macpower.js reads the port): the Dashboard's Music section with its card aside.
 // 9061 also has nothing left on the Mac's screen, for Status without its notifications row.
 for (const p of [9061, 9062, 9063, 9064, 9065, 9066, 9067, 9068, 9069, 9070]) http.createServer((q, s) => macRoutes(q, s, () => p === 9061 ? macStatus.replace(/"macNotifications":\s*\d+/, '"macNotifications":0') : macStatus)).listen(p, '127.0.0.1');
+// 12-12, Claude's sign-in (claude-auth.js on the bridge): 9081 signed in, 9082 ending in two days, 9083 needing sign-in
+// (with its Status banner row), 9084 the sheet's sign-in going through (signed in after the code), 9085 a code that didn't work.
+const authSignedAt = {};
+const claudeAuthMac = p => {
+  const j = JSON.parse(macStatus), now = Date.now(), D = 864e5;
+  const st = p === 9081 || (p === 9084 && authSignedAt[p] && now - authSignedAt[p] < 30000) ? 'ok' : p === 9082 ? 'expiring' : 'needed';
+  j.claude.auth = { state: st, email: 'name@example.com', expiresAt: now + (st === 'ok' ? 27 * D : st === 'expiring' ? 2 * D : -3600e3), checkedAt: now };
+  if (st !== 'ok') j.alerts = [{ id: 'claude:signin', level: st === 'needed' ? 'critical' : 'warning', kind: 'claude', metric: null, since: now - 600e3, pushed: true,
+    title: st === 'needed' ? 'Claude needs you to sign in' : 'Claude’s sign-in ends ' + new Date(now + 2 * D).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }),
+    detail: st === 'needed' ? 'Sessions on the Mac can’t run until you do.' : 'Sign in again before then.' }];
+  return JSON.stringify(j);
+};
+const claudeLoginMock = (q, s, p) => {
+  if (q.method !== 'POST' || !q.url.startsWith('/api/claude/login/')) return false;
+  s.setHeader('content-type', 'application/json');
+  const step = q.url.slice('/api/claude/login/'.length);
+  console.log('claude login', p, step);
+  if (step === 'start') { authSignedAt[p] = 0; setTimeout(() => s.end(JSON.stringify({ ok: true, url: 'https://claude.com/cai/oauth/authorize?code=true&sample=1', email: 'name@example.com', endsAt: Date.now() + 600e3 })), 700); return true; }
+  if (step === 'code') {
+    if (p === 9085) { setTimeout(() => { s.statusCode = 400; s.end(JSON.stringify({ ok: false, say: 'That code didn’t work. Codes only work once, so start again.', restart: true })); }, 1500); return true; }
+    setTimeout(() => { authSignedAt[p] = Date.now(); s.end(JSON.stringify({ ok: true, email: 'name@example.com', expiresAt: Date.now() + 30 * 864e5 })); }, 2200); return true;
+  }
+  s.end('{"ok":true}'); return true;
+};
+for (const p of [9081, 9082, 9083, 9084, 9085]) http.createServer((q, s) => { if (!claudeLoginMock(q, s, p)) macRoutes(q, s, () => claudeAuthMac(p)); }).listen(p, '127.0.0.1');
 http.createServer((q, s) => macRoutes(q, s, () => macStatus)).listen(9014, '127.0.0.1').on('upgrade', (q, k) => mockScreen(q, k, false, false, true));
 // A Mac that wants its access code, for the Mac Pro app's shot of the sign-in row.
 http.createServer((q, s) => { s.statusCode = 401; s.setHeader('content-type', 'application/json'); s.end('{"error":"Sign in to the Mac Pro."}'); }).listen(9003, '127.0.0.1');

@@ -16,6 +16,7 @@ import UIKit
 //   macproapp://health[/<part>]             Everything on the Mac
 //   macproapp://control[/<section>]         Control; links, fans, updates, storage, startup, restart
 //   macproapp://macos                       the macOS page, on Status (a tab until 2026-11-28)
+//   macproapp://claude[/signin]             the Claude tab; with its sign-in sheet over it (12-12)
 enum MacDeepLink {
     @MainActor static func open(_ url: URL, _ model: AppModel) -> Bool {
         guard url.scheme == "macproapp", let host = url.host else { return false }
@@ -56,6 +57,9 @@ enum MacDeepLink {
             model.tab = 0; model.history = nil; model.processes = nil; model.nav.settingsTab = 0; model.nav.settingsOpen = true
         case "console":
             model.tab = 6
+        case "claude":
+            model.tab = 2
+            if parts.first == "signin" { model.claudeSignIn = true }
         case "music":
             model.tab = 6; model.musicAsked += 1
             // The session read at once, not once the Dashboard has drawn after the Mac's status (gate on 195ffde: the card

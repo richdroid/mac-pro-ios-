@@ -96,6 +96,8 @@ final class AppModel: ObservableObject {
         withTransaction(t) { screenOpen = true }
     }
     @Published var signingIn = false
+    // Claude's sign-in sheet (ClaudeSignIn.swift): from its push, the Status banner, the Claude tab or macproapp://claude/signin.
+    @Published var claudeSignIn = false
     var status: Status? {
         get { statusStore.status }
         set { statusStore.status = newValue; seedStore.set(newValue?.iosApps); sessionStore.set(newValue?.claude.sessions ?? []) }

@@ -15,6 +15,7 @@ extension Status.Alert {
         case "temp": return "thermometer.high"
         case "disk": return "internaldrive.fill"
         case "usage": return "gauge.with.dots.needle.67percent"
+        case "claude": return "person.crop.circle.badge.exclamationmark"
         default: return "exclamationmark.triangle.fill"
         }
     }
@@ -87,6 +88,8 @@ struct AlertBanner: View {
         else if a.id == OTAInstaller.alertID { model.tab = 1; OTAInstaller.shared.wanted = true }
         // Claude usage near its limit: the usage itself, on the Claude tab.
         else if a.kind == "usage" { model.show(tab: 3) }
+        // Claude needs signing in: the sign-in sheet, over Status.
+        else if a.kind == "claude" { model.claudeSignIn = true }
         else if let m = a.metric.flatMap(HistoryMetric.named) { model.history = m } else { model.tab = 5 }
     }
     func what(_ a: Status.Alert) -> some View {
