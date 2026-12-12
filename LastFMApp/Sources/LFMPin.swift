@@ -129,25 +129,23 @@ extension Route {
         if zoomIn {
             picture?.removeFromSuperview(); picture = nil
             guard let nav = TopBar.navigation(), let win = nav.view.window else { return }
-            // The bar left out of the picture: its Back stays where it is, live, over the zoomed page (run 137: a shrunken
-            // Back drawn beside the real one).
-            let bar = nav.navigationBar.alpha
-            nav.navigationBar.alpha = 0
-            let shot = nav.view.snapshotView(afterScreenUpdates: true)
-            nav.navigationBar.alpha = bar
-            guard let snap = shot else { return }
+            // The page alone in the picture, never the bar: its Back stays where it is, live, over the zoomed page. Run 137
+            // showed a shrunken Back beside the real one; hiding the bar for a picture of the whole stack (2c75454) still
+            // drew it in run 139 (hold-song-8/-10), so the picture is now of the page's own view.
+            let page = nav.topViewController?.view ?? nav.view!
+            guard let snap = page.snapshotView(afterScreenUpdates: true) else { return }
             let holder = UIView(frame: nav.view.bounds)
             holder.backgroundColor = .black
             holder.isUserInteractionEnabled = false
             holder.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            snap.frame = holder.bounds
+            snap.frame = page === nav.view ? holder.bounds : page.convert(page.bounds, to: nav.view)
             holder.addSubview(snap)
-            nav.view.addSubview(holder)
+            if nav.navigationBar.superview === nav.view { nav.view.insertSubview(holder, belowSubview: nav.navigationBar) } else { nav.view.addSubview(holder) }
             picture = holder
             // 0.94 about the window's centre (run 130 gate: about the view's own it sat 12 px from the left, 100 from the right).
             let k: CGFloat = 0.94
             let c = nav.view.convert(CGPoint(x: win.bounds.midX, y: win.bounds.midY), from: win)
-            let m = CGPoint(x: holder.bounds.midX, y: holder.bounds.midY)
+            let m = snap.center
             let t = CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: (1 - k) * (c.x - m.x), ty: (1 - k) * (c.y - m.y))
             let a = UIViewPropertyAnimator(duration: Self.zoom, timingParameters: timing)
             a.addAnimations { snap.transform = t }
