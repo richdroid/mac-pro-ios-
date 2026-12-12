@@ -378,15 +378,26 @@ private struct PanIndicator: View {
 
 @MainActor enum HubWarm {
     private static var done: Set<Hub> = []
+    private static var quiet: Bool {
+        guard !Store.shared.scrolling, !HomeSwipe.moving, HomeLeave.shared.chosen == nil, !NavTransit.shared.inFlight,
+              TouchClock.shared.fingers == 0, Date().timeIntervalSince(TouchClock.shared.lastTouch) > 1 else { return false }
+        #if canImport(UIKit)
+        if let nav = TopBar.navigation(), nav.viewControllers.count > 1 || nav.transitionCoordinator != nil { return false }
+        #endif
+        return true
+    }
     static func run() async {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         for h in [Hub.profile, .nowPlaying, .charts, .library, .discover, .history, .scrobbling] where !done.contains(h) {
-            // Only while home is at rest and on screen.
+            // Only while home is at rest, in front, and no finger is on the glass or was in the last second: an edge swipe
+            // Back to home let go while a hub was drawn here lost its last 18 % in one frame (run 137 edge-back-open: this
+            // ImageRenderer inside the 885 ms stall at the release).
             for _ in 0..<40 {
-                if !Store.shared.scrolling, !HomeSwipe.moving, HomeLeave.shared.chosen == nil, !NavTransit.shared.inFlight { break }
+                if quiet { break }
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
             guard !Task.isCancelled, HomeLeave.shared.chosen == nil else { return }
+            guard quiet else { continue }
             let r = ImageRenderer(content: HubView(hub: h, panel: nil).environment(\.turnstileArrived, true).environment(\.offscreen, true).frame(width: 390, height: 844))
             r.scale = 0.05
             _ = r.cgImage
