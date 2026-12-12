@@ -76,7 +76,7 @@ struct Totals: View {
                 FigureGrid(items: [
                     (number(own?.artists ?? p.artists), "artists"),
                     (number(own?.albums ?? p.albums), "albums"),
-                    (number(own?.tracks ?? p.tracks), "tracks"),
+                    (number(own?.tracks ?? p.tracks), "songs"),
                 ])
             }
         }

@@ -150,7 +150,7 @@ struct NowStrip: View {
                             } else if s.nowPlaying {
                                 // Last.fm gone: what it last said was playing, not live.
                                 Image(systemName: "clock.arrow.circlepath")
-                                Text("Last heard")
+                                Text("Last played")
                             } else {
                                 Image(systemName: "clock.arrow.circlepath")
                                 Text("Played \(when(s.date))")

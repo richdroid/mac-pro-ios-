@@ -8,7 +8,7 @@ enum LibSort: String, CaseIterable, Sendable {
 }
 enum LibShelf: Int, CaseIterable, Sendable {
     case artists, albums, tracks, loved
-    var name: String { ["Artists", "Albums", "Tracks", "Loved"][rawValue] }
+    var name: String { ["Artists", "Albums", "Songs", "Loved"][rawValue] }
 }
 
 @MainActor @Observable final class LibraryModel {
@@ -215,7 +215,7 @@ struct LibraryTab: View {
     private func search(_ sh: LibShelf) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(S.soft)
-            TextField("Artists, albums and tracks", text: Binding(get: { m.query }, set: { m.query = $0 }))
+            TextField("Artists, albums and songs", text: Binding(get: { m.query }, set: { m.query = $0 }))
                 .focused($typing, equals: sh)
                 .submitLabel(.search)
                 .onSubmit { typing = nil }

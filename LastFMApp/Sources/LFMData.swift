@@ -9,7 +9,7 @@ private let TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 enum Kind: Int, CaseIterable, Codable, Sendable {
     case artists, albums, tracks
-    var name: String { ["Artists", "Albums", "Tracks"][rawValue] }
+    var name: String { ["Artists", "Albums", "Songs"][rawValue] }
     var noun: String { ["artists", "albums", "songs"][rawValue] }
 }
 

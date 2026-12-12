@@ -604,7 +604,7 @@ struct LovedLiveTile: View {
     var body: some View {
         let covers = loved.compactMap { l in l.image.map { ArtRef(artist: l.artist, album: l.title, url: $0) } }.prefix(4)
         LiveTile(id: "loved", name: "loved", fill: tileColor(covers.first),
-                 w8Face: W8Face(icon: "heart", header: loved.isEmpty ? nil : number(loved.count), body: loved.first.map { "latest: \($0.title)" } ?? "loved tracks", picture: covers.count == 4)) {
+                 w8Face: W8Face(icon: "heart", header: loved.isEmpty ? nil : number(loved.count), body: loved.first.map { "latest: \($0.title)" } ?? "loved songs", picture: covers.count == 4)) {
             if covers.count == 4 {
                 Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                     GridRow { TileCover(ref: covers[covers.startIndex], px: 160); TileCover(ref: covers[covers.startIndex + 1], px: 160) }
@@ -612,7 +612,7 @@ struct LovedLiveTile: View {
                 }
             } else { TileIcon(name: "heart") }
         } back: {
-            TileWords(big: loved.isEmpty ? "–" : number(loved.count), line: loved.first.map { "latest: \($0.title)" } ?? "loved tracks")
+            TileWords(big: loved.isEmpty ? "–" : number(loved.count), line: loved.first.map { "latest: \($0.title)" } ?? "loved songs")
         }
         .task {
             guard loved.isEmpty else { return }

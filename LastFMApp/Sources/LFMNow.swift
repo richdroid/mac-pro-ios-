@@ -321,7 +321,7 @@ struct NowHero: View {
                 } else if playing {
                     // Last.fm gone: what it last said was playing, not live bars over a song that may have ended (run 34).
                     Image(systemName: "clock.arrow.circlepath")
-                    Text("Last heard")
+                    Text("Last played")
                 } else {
                     Image(systemName: "clock.arrow.circlepath")
                     Text("Played \(when(s.date))")
