@@ -101,6 +101,9 @@ struct HistoryView: View {
     @State private var hours = 24
     @State private var picked: Date?
 
+    // 12-12 preview (Richard: "the spacing and the level of detail"): a calmer line and more room; -histClassic YES draws
+    // the page as his phone has it, for the side-by-side.
+    static var classic: Bool { UserDefaults.standard.bool(forKey: "histClassic") }
     struct Mark: Identifiable { let date: Date; let value: Double; let run: Int; var peak: Double?; var id: Date { date } }
 
     var shown: [TrendPoint] {
@@ -113,7 +116,7 @@ struct HistoryView: View {
     var marksKey: Int { hours &* 1_000_003 &+ points.count &+ Int(points.last?.t ?? 0) }
     var marks: [Mark] { marksCache.key == marksKey && marksKey != 0 ? marksCache.marks : computeMarks() }
     func computeMarks() -> [Mark] {
-        let bucket = Double(hours) * 3600 / 240
+        let bucket = Double(hours) * 3600 / (Self.classic ? 240 : 96)
         var out: [Mark] = [], run = 0
         let groups = Dictionary(grouping: shown) { floor($0.t / 1000 / bucket) }
         for key in groups.keys.sorted() {
@@ -126,7 +129,7 @@ struct HistoryView: View {
     // Round steps up past the highest figure shown, for sizes (whole GB) and speeds (whole KB/s or MB/s).
     var ticks: [Double]? {
         guard metric.kind == .bytes || metric.kind == .rate else { return nil }
-        let top = (marks + nowMark).map { max($0.value, $0.peak ?? 0) }.max() ?? 0
+        let top = (marks + nowMark).map { max($0.value, Self.classic ? ($0.peak ?? 0) : 0) }.max() ?? 0
         guard top > 0 else { return nil }
         let unit: Double = metric.kind == .bytes ? 1_073_741_824 : (top < 1024 ? 1 : top < 1_048_576 ? 1024 : 1_048_576)
         let raw = top / unit / 3
@@ -168,7 +171,7 @@ struct HistoryView: View {
                 LineMark(x: .value("Time", m.date), y: .value(metric.title, m.value), series: .value("Run", "\(m.run)"))
                     .foregroundStyle(macBlue).lineStyle(StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
                 // Each minute's short spikes, as a soft band above the line, so the highest figure below shows on the chart too.
-                if let peak = m.peak {
+                if Self.classic, let peak = m.peak {
                     AreaMark(x: .value("Time", m.date), yStart: .value(metric.title, m.value), yEnd: .value(metric.title, peak), series: .value("Run", "peak \(m.run)"))
                         .foregroundStyle(macBlue.opacity(0.15))
                 }
@@ -245,11 +248,11 @@ struct HistoryView: View {
         } label: { Text(title) }
     }
     var stats: some View {
-        let list = shown, top = list.max { ($0.peak ?? $0.v) < ($1.peak ?? $1.v) }, low = list.min { $0.v < $1.v }
+        let c = Self.classic, list = shown, top = list.max { (c ? $0.peak ?? $0.v : $0.v) < (c ? $1.peak ?? $1.v : $1.v) }, low = list.min { $0.v < $1.v }
         return VStack(spacing: 0) {
             stat("Average", list.isEmpty ? nil : list.map(\.v).reduce(0, +) / Double(list.count)).padding(14)
             Divider()
-            stat("Highest", top.map { $0.peak ?? $0.v }, at: top?.date).padding(14)
+            stat("Highest", top.map { c ? $0.peak ?? $0.v : $0.v }, at: top?.date).padding(14)
             Divider()
             stat("Lowest", low?.v, at: low?.date).padding(14)
         }
@@ -292,7 +295,7 @@ struct HistoryView: View {
                 }
             } else {
                 ScrollView {
-                    VStack(spacing: 14) { PaneHeading(title: metric.title, nudge: 5).place("title"); staleLine; readout.place("readout"); range.place("range"); chart.frame(height: 260).opacity(stale ? staleDim : 1).place("chart"); stats.place("stats"); processes.place("procs"); coverage.place("coverage") }
+                    VStack(spacing: Self.classic ? 14 : 22) { PaneHeading(title: metric.title, nudge: 5).place("title"); staleLine; readout.place("readout"); range.place("range"); chart.frame(height: 260).opacity(stale ? staleDim : 1).place("chart"); stats.place("stats"); processes.place("procs"); coverage.place("coverage") }
                         // 20 pt from the display's edge like every list and tab title (16 put the title at 17).
                         .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 8)
                 }
