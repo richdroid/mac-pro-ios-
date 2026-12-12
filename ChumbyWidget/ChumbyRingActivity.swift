@@ -120,47 +120,78 @@ struct RingKeyFace<Label: View>: View {
 
 // Snooze and Stop, each a whole gel key: Stop in the app's orange, alone once it's snoozed. On the Lock Screen they are
 // 54 pt tall across the card's width (12-02: a thumb half asleep, on a locked phone, must land on one).
+// 12-12 (Richard: the snooze "was kind of difficult to press"): each key's touch reaches past its face to the card's
+// edges and halfway across the gap between them (`reach`), so the whole lower part of the card is the two keys, and a
+// press shows on the key pressed at once ("Snoozing…" in its own face), the other dimmed.
 struct RingKeys: View {
     let snoozed: Bool
     var height: CGFloat = 54
     var size: CGFloat = 19
-    // A key pressed and not yet answered: both dim, so the press is seen to have landed. They stay pressable: a second
-    // press joins the first (RingDesk), and a card whose app was ended mid-press must never be left with dead keys.
-    var working = false
-    var body: some View { keys.opacity(working ? 0.45 : 1) }
+    // The card's "Snoozing…" or "Stopping…" while a press waits on the Chumby. The keys stay pressable: a second press
+    // joins the first (RingDesk), and a card whose app was ended mid-press must never be left with dead keys.
+    var working: String? = nil
+    // Room around the faces that still presses them: the card's own margins, given over to the keys.
+    var reach = EdgeInsets()
+    static let gap: CGFloat = 10
+    enum Kind { case snooze, stop }
+    var pressed: Kind? { working.map { $0.hasPrefix("Snooz") ? .snooze : .stop } }
     // The CI gallery draws the card in a plain app, where the Lock Screen's intent keys have nothing to run in.
     #if GALLERY
     func key<L: View>(_ intent: some AppIntent, @ViewBuilder _ label: () -> L) -> some View { Button {} label: { label() } }
     #else
     func key<L: View>(_ intent: some AppIntent, @ViewBuilder _ label: () -> L) -> some View { Button(intent: intent) { label() } }
     #endif
-    var keys: some View {
-        HStack(spacing: 10) {
+    // A face with its reach, all of it the key's touch.
+    func reached<V: View>(_ face: V, first: Bool, last: Bool) -> some View {
+        face.padding(EdgeInsets(top: reach.top, leading: first ? reach.leading : Self.gap / 2, bottom: reach.bottom, trailing: last ? reach.trailing : Self.gap / 2))
+            .contentShape(Rectangle())
+            #if GALLERY
+            // CI only: each key's whole touch outlined, so the shots show where a thumb lands.
+            .overlay { if showReach { Rectangle().strokeBorder(Color.yellow, style: StrokeStyle(lineWidth: 1, dash: [4, 3])).background(Color.yellow.opacity(0.12)) } }
+            #endif
+    }
+    #if GALLERY
+    @Environment(\.ringShowReach) private var showReach
+    #endif
+    func dim(_ k: Kind) -> Double { pressed == nil || pressed == k ? 1 : 0.4 }
+    var body: some View {
+        HStack(spacing: 0) {
             if !snoozed {
                 key(ChumbyRingSnoozeIntent()) {
-                    RingKeyFace(gel: ChumbyGel.snooze, height: height, size: size) {
-                        RingSnoozeMark(size: size * 1.05)
-                        Text("Snooze")
-                    }
+                    reached(RingKeyFace(gel: ChumbyGel.snooze, height: height, size: size) {
+                        if pressed == .snooze { Text(working ?? "Snoozing…") } else {
+                            RingSnoozeMark(size: size * 1.05)
+                            Text("Snooze")
+                        }
+                    }.opacity(dim(.snooze)), first: true, last: false)
                 }
                 .buttonStyle(.plain)
             }
             key(ChumbyRingStopIntent()) {
-                RingKeyFace(gel: ChumbyGel.stop, height: height, size: size) {
-                    Image(systemName: "stop.fill").font(.system(size: size * 0.8, weight: .bold))
-                    Text("Stop")
-                }
+                reached(RingKeyFace(gel: ChumbyGel.stop, height: height, size: size) {
+                    if pressed == .stop { Text(working ?? "Stopping…") } else {
+                        Image(systemName: "stop.fill").font(.system(size: size * 0.8, weight: .bold))
+                        Text("Stop")
+                    }
+                }.opacity(dim(.stop)), first: snoozed, last: true)
             }
             .buttonStyle(.plain)
         }
     }
 }
 
+#if GALLERY
+private struct RingShowReachKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues { var ringShowReach: Bool { get { self[RingShowReachKey.self] } set { self[RingShowReachKey.self] = newValue } } }
+#endif
+
 struct RingLockCard: View {
     let state: ChumbyRingAttributes.ContentState
     let stale: Bool
+    // The card's margins (16 at the sides, 14 top and bottom); below the words they belong to the keys' touch (RingKeys.reach).
+    static let side: CGFloat = 16, edge: CGFloat = 14
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 RingOctopus(snoozed: state.snoozed || stale).frame(width: 44)
                 VStack(alignment: .leading, spacing: 1) {
@@ -184,11 +215,10 @@ struct RingLockCard: View {
                 }
                 Spacer(minLength: 4)
             }
+            .padding(.horizontal, Self.side).padding(.top, Self.edge).padding(.bottom, stale ? Self.edge : 0)
             // A card nothing has reached in half an hour can't say what the Chumby is doing: no keys that may do nothing.
-            if !stale { RingKeys(snoozed: state.snoozed, working: state.working != nil) }
+            if !stale { RingKeys(snoozed: state.snoozed, working: state.working, reach: EdgeInsets(top: 10, leading: Self.side, bottom: Self.edge, trailing: Self.side)) }
         }
-        // The card's 160 pt: the taller keys take the room from the edges.
-        .padding(.horizontal, 16).padding(.vertical, 14)
         // Under everything, the whole card: a touch that misses the keys does nothing (ChumbyRingCardIntent), where iOS
         // would open the app and ask for Face ID.
         .background { RingCardCatch() }
@@ -238,9 +268,8 @@ struct RingIslandBottom: View {
             if let p = state.problem, !stale {
                 Text(p).font(RingCardLook.face(13, bold: false)).foregroundStyle(ChumbyPalette.warn(true)).fixedSize(horizontal: false, vertical: true)
             }
-            if !stale { RingKeys(snoozed: state.snoozed, height: 42, size: 17, working: state.working != nil) }
+            if !stale { RingKeys(snoozed: state.snoozed, height: 44, size: 17, working: state.working, reach: EdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0)) }
         }
-        .padding(.top, 4)
     }
 }
 struct RingCompactLeading: View {
