@@ -420,7 +420,7 @@ struct API {
     // Claude's sign-in, run on the Mac (claude-auth.js): "start" gives the sign-in page's link, "code" hands over the code
     // that page shows (once, never kept), "cancel" ends it. The Mac's answer comes back whatever its status, with `say`
     // when something went wrong.
-    struct ClaudeLogin: Decodable { var ok: Bool; var url: String?; var email: String?; var endsAt: Double?; var expiresAt: Double?; var say: String?; var restart: Bool? }
+    struct ClaudeLogin: Decodable { var ok: Bool; var url: String?; var email: String?; var endsAt: Double?; var expiresAt: Double?; var say: String?; var restart: Bool?; var restarted: Bool? }
     func claudeLogin(_ step: String, _ body: [String: Any] = [:]) async throws -> ClaudeLogin {
         var r = request("/api/claude/login/\(step)", method: "POST")
         r.setValue("\(base.scheme ?? "https")://\(base.host ?? "")\(base.port.map { ":\($0)" } ?? "")", forHTTPHeaderField: "Origin")

@@ -82,7 +82,7 @@ jobs:
             done
             # The sheet, each step, opened as a tapped push opens it.
             PORT=9083 shot sheet-start$x $d 9 -tab 2 -openLink macproapp://claude/signin -openLinkDelay 0
-            for stage in code filled checking done failed; do
+            for stage in code filled checking slow done failed; do
               PORT=9084 shot sheet-$stage$x $d 9 -tab 2 -openLink macproapp://claude/signin -openLinkDelay 0 -signInStage $stage
             done
             # A code going through (the Mac answers 2.2 s later), then Done: the Claude tab signed in.
@@ -91,6 +91,8 @@ jobs:
             PRE=9 PORT=9085 film sheet-fail$x $d 4 "tap claude.send" -tab 2 -openLink macproapp://claude/signin -openLinkDelay 0 -signInStage filled
             # The Claude tab's Sign In: the sheet, then its page opening in Safari.
             PRE=9 GAP=3 PORT=9083 film sheet-open$x $d 5 "tap claude.signin;tap claude.open" -tab 2
+            # Turned with the sheet up (open upright to flat and back): the step and the code stay.
+            if [ "$x" = "-portrait" ]; then PRE=9 GAP=4 PORT=9084 film sheet-turn$x $d 4 "rotate 3;rotate 1" -tab 2 -openLink macproapp://claude/signin -openLinkDelay 0 -signInStage filled; fi
           }
           $D "$DEVICE" pose closed || true; sleep 5
           # The run's first launch is slow to its first read: once, unfilmed, so every film is an ordinary cold start.

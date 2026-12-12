@@ -23,25 +23,37 @@ enum ClaudeCode {
     }
 }
 
-// At the top of the Claude tab while the sign-in needs him (or soon will): what's wrong and the one thing to do.
+// At the top of the Claude tab while the sign-in needs him: what's wrong and the one thing to do. Ending soon is one
+// compact row, so the sessions stay where he expects them for those three days (Claude tab order, 2026-11-10).
 struct ClaudeSignInCard: View {
     @EnvironmentObject var model: AppModel
     let auth: Status.ClaudeAuth
     var body: some View {
         Section {
-            HStack(spacing: 12) {
-                Image(systemName: auth.needed ? "person.crop.circle.badge.exclamationmark" : "clock.badge.exclamationmark")
-                    .font(.title2).foregroundStyle(auth.needed ? .red : .orange).frame(width: 32)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(auth.needed ? "Claude needs you to sign in" : "Claude’s sign-in ends \(auth.untilText ?? "soon")").font(.body.weight(.semibold))
-                    Text(auth.needed ? "Sessions on the Mac can’t run until you do." : "Sign in again before then. It takes a minute from here.")
-                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if auth.needed {
+                HStack(spacing: 12) {
+                    Image(systemName: "person.crop.circle.badge.exclamationmark").font(.title2).foregroundStyle(.red).frame(width: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Claude needs you to sign in").font(.body.weight(.semibold))
+                        Text("Sessions on the Mac can’t run until you do.").font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 2)
+                Button { model.claudeSignIn = true } label: { Text("Sign In").font(.body.weight(.semibold)).frame(maxWidth: .infinity).frame(minHeight: 32) }
+                    .buttonStyle(.borderedProminent).tint(.red)
+                    .accessibilityIdentifier("claude.signin")
+            } else {
+                HStack(spacing: 12) {
+                    Image(systemName: "clock.badge.exclamationmark").font(.title3).foregroundStyle(.orange).frame(width: 28)
+                    Text("Sign-in ends \(auth.untilText ?? "soon")").font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.85)
+                    Spacer(minLength: 8)
+                    Button("Sign In") { model.claudeSignIn = true }
+                        .buttonStyle(.bordered).tint(macBlue).font(.body.weight(.semibold))
+                        .accessibilityIdentifier("claude.signin")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.vertical, 2)
-            Button { model.claudeSignIn = true } label: { Text("Sign In").font(.body.weight(.semibold)).frame(maxWidth: .infinity).frame(minHeight: 32) }
-                .buttonStyle(.borderedProminent).tint(auth.needed ? .red : macBlue)
-                .accessibilityIdentifier("claude.signin")
         }
         .place("claude-signin")
     }
@@ -59,7 +71,8 @@ struct ClaudeSignInRows: View {
             Text("Claude sign-in")
             if let e = auth.email { Text(e) }
         }
-        Button("Sign In Again") { model.claudeSignIn = true }.accessibilityIdentifier("claude.signin.again")
+        // Only while the card at the top isn't showing: one door to the sheet at a time.
+        if !(auth.needed || auth.expiring) { Button("Sign In Again") { model.claudeSignIn = true }.accessibilityIdentifier("claude.signin.again") }
     }
 }
 
@@ -77,6 +90,8 @@ struct ClaudeSignInSheet: View {
     @State private var note: String?
     @State private var until: Double?
     @State private var clipCount = -1
+    @State private var restarted = false
+    @State private var slow = false
     @FocusState private var typing: Bool
 
     private var valid: Bool { ClaudeCode.clean(code) != nil }
@@ -84,34 +99,70 @@ struct ClaudeSignInSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                switch step {
-                case .start: startSection
-                case .code: codeSection
-                case .checking: checkingSection
-                case .done: doneSection
-                case .failed: failedSection
+            GeometryReader { g in
+                // Open flat the sheet spans the hinge: what it says in the left pane, what to do in the right, nothing on
+                // the fold (checklist 26, as Settings does it).
+                if let fold = Self.fold(g) {
+                    HStack(spacing: 0) {
+                        Form { info }.frame(width: max(fold.minX - 12, 200))
+                        Spacer(minLength: 0)
+                        Form { actions }.frame(width: max(g.size.width - fold.maxX - 12, 200))
+                    }
+                } else {
+                    Form { info; actions }
                 }
             }
             .navigationTitle("Sign in to Claude")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                // The slot always holds one button, so the title never moves: Cancel, and Done once signed in.
                 ToolbarItem(placement: .cancellationAction) {
-                    if step != .done { Button("Cancel") { dismiss() }.disabled(step == .checking) }
+                    if step == .done { Button("Done") { dismiss() }.fontWeight(.semibold).accessibilityIdentifier("claude.done") }
+                    else { Button("Cancel") { dismiss() }.disabled(step == .checking && !slow) }
                 }
             }
             .animation(.snappy, value: step)
         }
-        .interactiveDismissDisabled(step == .checking)
+        .interactiveDismissDisabled(step == .checking && !slow)
         .onAppear(perform: stage)
         // Back from Safari with the code copied: filled in and sent, no paste needed.
         .onChange(of: phase) { _, p in if p == .active { pickUpCode() } }
         // A sign-in left open on the Mac is ended with the sheet; a finished one has nothing to end.
-        .onDisappear { if url != nil, step != .done, step != .checking { Task { _ = try? await model.api.claudeLogin("cancel") } } }
+        .onDisappear { if url != nil, step != .done { Task { _ = try? await model.api.claudeLogin("cancel") } } }
+    }
+
+    // Where the hinge is, in the sheet's own space, when the sheet lies across it (open flat); nil otherwise.
+    static func fold(_ g: GeometryProxy) -> CGRect? {
+        guard g.size.width > g.size.height else { return nil }
+        #if os(iOS)
+        if #available(iOS 27.1, *), let c = g.reservedRegions(kind: .division, options: .includeInactive).first?.frame, c.minX > 150, c.maxX < g.size.width - 150 {
+            return c.insetBy(dx: -max(0, 24 - c.width / 2), dy: 0)
+        }
+        #endif
+        return CGRect(x: g.size.width / 2 - 24, y: 0, width: 48, height: g.size.height)
+    }
+
+    @ViewBuilder private var info: some View {
+        switch step {
+        case .start: startInfo
+        case .code: codeInfo
+        case .checking: checkingInfo
+        case .done: doneInfo
+        case .failed: failedInfo
+        }
+    }
+    @ViewBuilder private var actions: some View {
+        switch step {
+        case .start: startActions
+        case .code: codeActions
+        case .checking: EmptyView()
+        case .done: EmptyView()
+        case .failed: failedActions
+        }
     }
 
     // ---- Steps -------------------------------------------------------------------------------------------------------
-    @ViewBuilder private var startSection: some View {
+    @ViewBuilder private var startInfo: some View {
         Section {
             stepRow(1, "Open Claude’s sign-in page", "It opens in Safari.")
             stepRow(2, "Sign in with your email", knownEmail)
@@ -119,6 +170,8 @@ struct ClaudeSignInSheet: View {
         } footer: {
             Text("The Mac stays signed in as it is until you finish.")
         }
+    }
+    @ViewBuilder private var startActions: some View {
         Section {
             Button { begin() } label: {
                 HStack { Spacer(); if busy { ProgressView().padding(.trailing, 6) }; Text(busy ? "Opening…" : "Open Sign-in Page").font(.body.weight(.semibold)); Spacer() }
@@ -131,7 +184,7 @@ struct ClaudeSignInSheet: View {
         }
     }
 
-    @ViewBuilder private var codeSection: some View {
+    @ViewBuilder private var codeInfo: some View {
         Section {
             TextField("Paste the code", text: $code, axis: .vertical)
                 .font(.body.monospaced()).lineLimit(1...3)
@@ -155,6 +208,8 @@ struct ClaudeSignInSheet: View {
             if !code.isEmpty && !valid { Text("That isn’t the whole code. Copy it again from the sign-in page.").foregroundStyle(.red) }
             else { Text("After you sign in, the page shows a code to copy.") }
         }
+    }
+    @ViewBuilder private var codeActions: some View {
         Section {
             Button { send() } label: { Text("Sign In").font(.body.weight(.semibold)).frame(maxWidth: .infinity).frame(minHeight: 34) }
                 .buttonStyle(.borderedProminent).disabled(!valid)
@@ -166,14 +221,16 @@ struct ClaudeSignInSheet: View {
         }
     }
 
-    @ViewBuilder private var checkingSection: some View {
+    @ViewBuilder private var checkingInfo: some View {
         Section {
-            HStack(spacing: 12) { ProgressView(); Text("Signing in on the Mac…").foregroundStyle(.secondary) }
+            HStack(spacing: 12) { ProgressView(); Text(slow ? "Still waiting for the Mac…" : "Signing in on the Mac…").foregroundStyle(.secondary) }
                 .frame(maxWidth: .infinity, minHeight: 60)
+        } footer: {
+            if slow { Text("Cancel ends this sign-in. The Mac stays signed in as it was.") }
         }
     }
 
-    @ViewBuilder private var doneSection: some View {
+    @ViewBuilder private var doneInfo: some View {
         Section {
             VStack(spacing: 10) {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 52)).foregroundStyle(.green).symbolRenderingMode(.hierarchical)
@@ -181,25 +238,22 @@ struct ClaudeSignInSheet: View {
                 VStack(spacing: 2) {
                     if let e = knownEmail { Text(e) }
                     if let until { Text("Good until \(Date(timeIntervalSince1970: until / 1000).formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))") }
+                    if restarted { Text("Sessions on the Mac are starting again.") }
                 }
-                .font(.subheadline).foregroundStyle(.secondary)
+                .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 18)
         }
-        Section {
-            Button { dismiss() } label: { Text("Done").font(.body.weight(.semibold)).frame(maxWidth: .infinity).frame(minHeight: 34) }
-                .buttonStyle(.borderedProminent)
-                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                .accessibilityIdentifier("claude.done")
-        }
     }
 
-    @ViewBuilder private var failedSection: some View {
+    @ViewBuilder private var failedInfo: some View {
         Section {
             Label { Text(note ?? "The sign-in didn’t finish.").fixedSize(horizontal: false, vertical: true) } icon: {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             }
         } footer: { Text("The Mac is still signed in as it was.") }
+    }
+    @ViewBuilder private var failedActions: some View {
         Section {
             Button { url = nil; code = ""; note = nil; step = .start; begin() } label: {
                 Text("Start Again").font(.body.weight(.semibold)).frame(maxWidth: .infinity).frame(minHeight: 34)
@@ -254,13 +308,17 @@ struct ClaudeSignInSheet: View {
     private func send() {
         guard let c = ClaudeCode.clean(code), step == .code else { return }
         typing = false
-        step = .checking
+        step = .checking; slow = false
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            if step == .checking { slow = true }
+        }
         Task { @MainActor in
             do {
                 let a = try await model.api.claudeLogin("code", ["code": c])
                 code = ""
                 if a.ok {
-                    email = a.email ?? email; until = a.expiresAt
+                    email = a.email ?? email; until = a.expiresAt; restarted = a.restarted == true
                     step = .done
                     Haptic.fire(.done)
                     await model.refresh()
@@ -283,7 +341,8 @@ struct ClaudeSignInSheet: View {
         case "code": url = sample; step = .code
         case "filled": url = sample; code = "Xy3kP9qL0aZt7RmW2bNc5VdE8fGh#q7Lm2Nx9Pz4Rt6Vb8Kc"; step = .code
         case "checking": url = sample; step = .checking
-        case "done": until = (Date().timeIntervalSince1970 + 30 * 86400) * 1000; step = .done
+        case "done": until = (Date().timeIntervalSince1970 + 30 * 86400) * 1000; restarted = true; step = .done
+        case "slow": url = sample; step = .checking; slow = true
         case "failed": url = nil; note = "That code didn’t work. Codes only work once, so start again."; step = .failed
         default: break
         }
