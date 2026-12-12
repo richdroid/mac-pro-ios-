@@ -1070,8 +1070,11 @@ struct WPScroll<Content: View>: View {
                 guard old == .interacting, new != .interacting else { return }
                 // Only if still pulled past 80 pt as the finger lifts (run 133 gate: a pull dragged back still refreshed); the
                 // page he pulled hears it too (PullRefresh) and asks its own calls afresh.
+                #if canImport(UIKit)
+                if pulled > 20 { HitchLog.shared.note(String(format: "pull release max %.0f now %.0f", pulled, ends.pull.by)) }
+                #endif
                 if pulled > 80, ends.pull.by > 80 {
-                    Task { await Store.shared.refreshAll() }
+                    Task { await Store.shared.refreshAll(pulled: true) }
                     NotificationCenter.default.post(name: PullRefresh.name, object: nil)
                 }
                 pulled = 0

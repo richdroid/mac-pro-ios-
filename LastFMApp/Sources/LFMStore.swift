@@ -222,16 +222,23 @@ struct Profile: Sendable, Equatable {
     // His refresh (the app bar's first button): every one of home's own calls asked afresh, in the interactive lane; WP7's
     // dots only if it takes over half a second (study 12-02 item 4: "progress … shown only for waits he would notice").
     var asking = false
-    func refreshAll() async {
+    // A pull shows the dots at once and for 0.8 s at least: the pull itself must be seen to have been heard (run 136 gate:
+    // a deep pull, no dots, no sign of a refresh, as the mock answers inside half a second).
+    func refreshAll(pulled: Bool = false) async {
         let started = Date()
         let dots = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 500_000_000)
+            if !pulled { try? await Task.sleep(nanoseconds: 500_000_000) }
             if !Task.isCancelled { withAnimation(.linear(duration: W8.fadeIn)) { asking = true } }
         }
         polled = true
         await refresh()
         await loadProfile(fresh: 0)
-        dots.cancel()
+        if pulled {
+            let left = 0.8 - Date().timeIntervalSince(started)
+            if left > 0 { try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000)) }
+        } else {
+            dots.cancel()
+        }
         if asking { withAnimation(.linear(duration: W8.fadeOut)) { asking = false } }
         Fresh.note("refresh", Date().timeIntervalSince(started) * 1000)
     }
