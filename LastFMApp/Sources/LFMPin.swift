@@ -63,6 +63,14 @@ extension Route {
     private(set) var held: Open?
     // A hold that opened the menu also lifts on the thing held: that lift opens nothing.
     @ObservationIgnored private var swallowUntil = Date.distantPast
+    // The press that opened it and how far it had gone then: the same press dragged on is a swipe, and closes it.
+    @ObservationIgnored private var openPress: (at: TimeInterval, travel: CGFloat)?
+    #if canImport(UIKit)
+    // WP7's picture of the page behind (the toolkit draws the page to a bitmap and zooms that): the navigation's view as the
+    // render server's snapshot, held item hidden, zoomed on its own layer. Zooming the live NavigationStack with a SwiftUI
+    // scale re-laid it out at 382x644 (run 136: the page shrank to the top left, Back jumped, the held copy sat a row off).
+    @ObservationIgnored private var picture: UIView?
+    #endif
     static let zoom = 0.42
     static let edge = 0.3
 
@@ -73,24 +81,81 @@ extension Route {
         #endif
         swallowUntil = Date().addingTimeInterval(1.5)
         let o = Open(item: item, frame: frame, owner: owner, w8: W8.on, at: Date(), source: source)
+        let p = TouchClock.shared.press
+        openPress = p.fingers > 0 ? (p.at, p.travel) : nil
         open = o
         held = o
         #if canImport(UIKit)
-        HitchLog.shared.note("pin menu open")
+        HitchLog.shared.note("pin menu open " + TouchClock.shared.summary)
         #endif
-        if !o.w8 { withAnimation(Self.zoomCurve) { zoomed = true } }
+        guard !o.w8 else { return }
+        #if canImport(UIKit)
+        // Two frames on, once the held item is hidden in the page and drawn again over it.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 34_000_000)
+            guard let self, self.open?.at == o.at else { return }
+            self.zoomPicture(in: true)
+            withAnimation(Self.zoomCurve) { self.zoomed = true }
+        }
+        #else
+        withAnimation(Self.zoomCurve) { zoomed = true }
+        #endif
     }
     func close() {
         guard let o = open else { return }
         open = nil
+        openPress = nil
         #if canImport(UIKit)
         HitchLog.shared.note("pin menu close")
         #endif
         if o.w8 { held = nil; return }
+        #if canImport(UIKit)
+        zoomPicture(in: false)
+        #endif
         withAnimation(Self.zoomCurve) { zoomed = false } completion: { [weak self] in
             if self?.open == nil { self?.held = nil }
         }
     }
+    // The finger that opened the menu went on moving (a swipe whose start read as a hold): the menu was never meant.
+    func pressMoved() {
+        guard open != nil, let op = openPress else { return }
+        let p = TouchClock.shared.press
+        guard p.fingers > 0, p.at == op.at else { openPress = nil; return }
+        if p.travel - op.travel > 40 { swallowUntil = .distantPast; close() }
+    }
+    #if canImport(UIKit)
+    private func zoomPicture(in zoomIn: Bool) {
+        let timing = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.45, y: 0.05), controlPoint2: CGPoint(x: 0.55, y: 0.95))
+        if zoomIn {
+            picture?.removeFromSuperview(); picture = nil
+            guard let nav = TopBar.navigation(), let win = nav.view.window,
+                  let snap = nav.view.snapshotView(afterScreenUpdates: true) else { return }
+            let holder = UIView(frame: nav.view.bounds)
+            holder.backgroundColor = .black
+            holder.isUserInteractionEnabled = false
+            holder.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            snap.frame = holder.bounds
+            holder.addSubview(snap)
+            nav.view.addSubview(holder)
+            picture = holder
+            // 0.94 about the window's centre (run 130 gate: about the view's own it sat 12 px from the left, 100 from the right).
+            let k: CGFloat = 0.94
+            let c = nav.view.convert(CGPoint(x: win.bounds.midX, y: win.bounds.midY), from: win)
+            let m = CGPoint(x: holder.bounds.midX, y: holder.bounds.midY)
+            let t = CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: (1 - k) * (c.x - m.x), ty: (1 - k) * (c.y - m.y))
+            let a = UIViewPropertyAnimator(duration: Self.zoom, timingParameters: timing)
+            a.addAnimations { snap.transform = t }
+            a.startAnimation()
+        } else {
+            guard let holder = picture, let snap = holder.subviews.first else { picture?.removeFromSuperview(); picture = nil; return }
+            picture = nil
+            let a = UIViewPropertyAnimator(duration: Self.zoom, timingParameters: timing)
+            a.addAnimations { snap.transform = .identity }
+            a.addCompletion { _ in holder.removeFromSuperview() }
+            a.startAnimation()
+        }
+    }
+    #endif
     func choose(_ act: () -> Void) {
         guard let o = open, Date().timeIntervalSince(o.at) > Self.edge else { return }
         _ = o
@@ -122,10 +187,11 @@ struct PinsToStart<Owner: View>: ViewModifier {
             // the word isn't drawn twice (run 130 gate: "library / library / discover" garbled).
             .modifier(HeldHidden(me: me))
             .background(FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true))
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onChanged { _ in box.pressedAt = box.frame }.onEnded { _ in
                 // Never under a scroll or a pivot swipe (run 134 gate, blocker 1: a slow scroll or a pivot swipe opened the
-                // menu: the item travels with the finger, so the long press saw no movement).
-                guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving, TouchClock.shared.held() else { return }
+                // menu: the item travels with the finger, so the long press saw no movement). Nor when the item itself has
+                // moved since the finger came down (run 136: a hub's side swipe and a pivot's sideback still opened it).
+                guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving, TouchClock.shared.held(), box.still else { return }
                 PinMenu.shared.show(item, frame: box.frame, owner: AnyView(owner()), source: me)
             })
             .accessibilityAction(named: item.pinnedLabel) { item.toggle() }
@@ -139,6 +205,14 @@ private struct HeldHidden: ViewModifier {
     }
 }
 @MainActor final class FrameBox {
+    // Where the item was as the finger came down; a hold only counts if it is still there (within 8 pt).
+    var pressedAt: CGRect?
+    var still: Bool {
+        defer { pressedAt = nil }
+        guard let p = pressedAt else { return true }
+        let f = frame
+        return abs(f.minX - p.minX) < 8 && abs(f.minY - p.minY) < 8
+    }
     #if canImport(UIKit)
     weak var view: UIView?
     var frame: CGRect { view.map { $0.convert($0.bounds, to: nil) } ?? .zero }
@@ -184,21 +258,6 @@ extension PinItem {
 extension View {
     func pinsToStart<O: View>(_ item: PinItem, @ViewBuilder owner: @escaping () -> O) -> some View {
         modifier(PinsToStart(item: item, owner: owner))
-    }
-}
-
-// The page behind the menu zoomed to 0.94 (read here alone, so the menu redraws nothing else).
-struct PinZoom: ViewModifier {
-    @State private var frame: CGRect = .zero
-    func body(content: Content) -> some View {
-        // About the window's centre, not the view's (run 130 gate: the zoomed page sat 12 px from the left, 100 from the right).
-        let w = Win.bounds
-        let anchor = frame.width > 0 && frame.height > 0
-            ? UnitPoint(x: (w.midX - frame.minX) / frame.width, y: (w.midY - frame.minY) / frame.height) : .center
-        content
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
-            .scaleEffect(PinMenu.shared.zoomed ? 0.94 : 1, anchor: anchor)
-            .animation(PinMenu.zoomCurve, value: PinMenu.shared.zoomed)
     }
 }
 

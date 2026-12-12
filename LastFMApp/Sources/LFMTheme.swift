@@ -129,7 +129,14 @@ extension SensoryFeedback {
 struct SectionHead: View {
     let text: String
     var trailing: String? = nil
+    // The section's own name again: inside a W8.1 hub section, whose header already names it, it is left out (run 136 gate:
+    // "for you / artists for you", "all plays / recent", "settings / scrobbler", "your tide" under "more").
+    var restatesHub = false
+    @Environment(\.w8Section) private var inSection
     var body: some View {
+        if restatesHub && inSection { EmptyView() } else { head }
+    }
+    private var head: some View {
         HStack(alignment: .firstTextBaseline) {
             // Zune's section name: large, light, lowercase, hung from the page's left edge.
             Text(text.lowercased()).font(.zuneLower(.title)).foregroundStyle(.white.opacity(0.96)).lineLimit(1).minimumScaleFactor(0.8)

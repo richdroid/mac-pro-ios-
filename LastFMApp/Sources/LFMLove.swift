@@ -177,6 +177,7 @@ private final class HoldWatch: UIGestureRecognizer, UIGestureRecognizerDelegate 
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         if let t = touches.first { TouchClock.shared.moved(t.location(in: nil)) }
+        PinMenu.shared.pressMoved()
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         for t in touches { TouchClock.shared.lifted(at: t.timestamp) }

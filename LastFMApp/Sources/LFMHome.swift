@@ -723,22 +723,29 @@ private struct MetroHero: View {
                     LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.55), location: 0.45),
                                            .init(color: .black.opacity(0.85), location: 1)], startPoint: .top, endPoint: .bottom)
                         .frame(height: g.size.height * 0.42)
-                    HStack(alignment: .bottom, spacing: 16 * u) {
+                    // The cover over the words, so the words have the hero's whole width: the song on up to two lines,
+                    // never cut (run 136 gate: "Little Vict…", "Nadia Sor…" beside the cover; F-ALL-05 "the cut off text").
+                    VStack(alignment: .leading, spacing: 14 * u) {
                         TileCover(ref: s.art, px: 300).frame(width: 96 * u, height: 96 * u)
                             .overlay { Rectangle().strokeBorder(.black.opacity(0.35), lineWidth: 1) }
                             // The now-playing band carries the accent (Xbox Music's), a bar under the cover.
                             .overlay(alignment: .bottom) { Rectangle().fill(W8Theme.shared.pair.accent).frame(height: 4 * u).offset(y: 8 * u) }
                             .id(s.art.key).transition(.opacity)
-                        // One line each, shrinking before they'd ever wrap (run 133 gate: "no / w / pl / ay" down a 20 pt column
-                        // once the hero narrowed).
+                            .padding(.bottom, 8 * u)
                         VStack(alignment: .leading, spacing: 2 * u) {
                             Text(s.nowPlaying ? "now playing" : "last played").font(.zuneLower(size: 22 * u)).foregroundStyle(.white.opacity(0.75))
-                                .lineLimit(1).minimumScaleFactor(0.7)
-                            Text(s.title).font(.zuneLower(size: 42 * u)).tracking(-0.6).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
-                            Text(s.album.isEmpty ? s.artist : "\(s.artist) · \(s.album)").font(.zune(size: 19 * u)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                                .lineLimit(1)
+                            Text(s.title).font(.zuneLower(size: 42 * u)).tracking(-0.6).foregroundStyle(.white)
+                                .lineLimit(2).minimumScaleFactor(0.75).fixedSize(horizontal: false, vertical: true)
+                            Text(s.artist).font(.zune(size: 22 * u)).foregroundStyle(.white.opacity(0.85))
+                                .lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
+                            if !s.album.isEmpty {
+                                Text(s.album).font(.zune(size: 19 * u)).foregroundStyle(.white.opacity(0.65))
+                                    .lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
+                            }
                         }
-                        .layoutPriority(1)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     // The hero is narrower since 12-09 (at most 0.42 W): its words start 40 u in, not at the page's 120 u.
                     .padding(.leading, g.size.width < 600 ? 40 * u : left)
                     .padding(.trailing, 24 * u)
@@ -759,6 +766,7 @@ private struct MetroHero: View {
 struct NowLiveTile: View {
     private var store: Store { Store.shared }
     private var stats: NowStats { NowStats.shared }
+    @Environment(\.w8Mode) private var w8
     var body: some View {
         if let s = store.shown {
             // The cover, peeking up now and then to show what it is (WP7's peek).
@@ -769,7 +777,9 @@ struct NowLiveTile: View {
                 GeometryReader { g in
                     ZStack(alignment: .bottomLeading) {
                         TileCover(ref: s.art, px: 600)
-                        if g.size.width > g.size.height * 1.5 || g.size.height > 250 {
+                        // Not open flat: W8.1's peek-image face is the picture alone, the words its peek (run 136 gate: the
+                        // song and artist drawn twice as the words rose over the cover's own).
+                        if !w8, g.size.width > g.size.height * 1.5 || g.size.height > 250 {
                             LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
                                 .frame(height: g.size.height * 0.55).frame(maxWidth: .infinity)
                             VStack(alignment: .leading, spacing: 0) {
@@ -1222,6 +1232,7 @@ struct W8Hub: View {
                                     .onScrollPhaseChange { _, ph in Store.shared.scrolling = ph != .idle }
                                     .frame(width: w, height: max(1, H - top - sub))
                                     .environment(\.pageWidth, w + S.margin * 2)
+                                    .environment(\.w8Section, true)
                                 }
                                 .frame(width: w, alignment: .topLeading)
                             }

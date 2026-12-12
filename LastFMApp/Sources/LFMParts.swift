@@ -385,6 +385,11 @@ private struct InW8HubKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     var inW8Hub: Bool { get { self[InW8HubKey.self] } set { self[InW8HubKey.self] = newValue } }
 }
+// Inside one of a W8.1 hub's sections, under its header (W8Hub).
+private struct W8SectionKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var w8Section: Bool { get { self[W8SectionKey.self] } set { self[W8SectionKey.self] = newValue } }
+}
 extension EnvironmentValues {
     // The Duo's side strip's width at the page's far edge (folded and open flat; 0 upright). Pages run under it; only type
     // at the top, beside its clock and Back, stops short of it.

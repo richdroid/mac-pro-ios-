@@ -96,7 +96,7 @@ enum DiscoverParts {
             // list for one question, not a text list over the covered one; run 48 gate, blocker 6).
             if let picks = Taste.shared.on ? Taste.shared.kept.discovery?.data : nil, !picks.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {
-                    SectionHead(text: "artists for you")
+                    SectionHead(text: "artists for you", restatesHub: true)
                     VStack(spacing: S.figures) {
                         ForEach(picks, id: \.self) { p in
                             let r = m.recs.first { $0.id == p.artist.lowercased() }
@@ -128,7 +128,7 @@ enum DiscoverParts {
                 .padding(.horizontal, S.margin)
             } else {
                 VStack(alignment: .leading, spacing: S.head) {
-                    SectionHead(text: "artists for you")
+                    SectionHead(text: "artists for you", restatesHub: true)
                     let mixed = m.recs.contains { $0.plays > 0 }
                     VStack(spacing: S.figures) { ForEach(m.recs) { r in ArtistRec(r: r, say: mixed) } }
                 }
@@ -166,7 +166,7 @@ enum DiscoverParts {
             let list = m.recs.filter { $0.track != nil }
             if !list.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {
-                    SectionHead(text: "songs to try")
+                    SectionHead(text: "songs to try", restatesHub: true)
                     VStack(spacing: 0) { ForEach(list) { r in TrackRec(r: r) } }
                 }
                 .padding(.horizontal, S.margin)

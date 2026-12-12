@@ -529,7 +529,7 @@ struct RecentSection: View {
         let days = groups.keys.sorted(by: >)
         let lastID = store.recent.last?.id
         LazyVStack(alignment: .leading, spacing: 0) {
-            SectionHead(text: skipFirst ? "earlier" : "recent").padding(.bottom, S.head)
+            SectionHead(text: skipFirst ? "earlier" : "recent", restatesHub: true).padding(.bottom, S.head)
             ForEach(days, id: \.self) { day in
                 Text(dayName(day)).font(.zune(.headline)).foregroundStyle(S.soft)
                     .padding(.top, day == days.first ? 0 : S.inner).padding(.bottom, S.pair)

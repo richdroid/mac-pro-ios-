@@ -145,8 +145,7 @@ struct RootView: View {
             .environment(\.openRoute, opener)
             .tint(.white)
         }
-        // WP7's ContextMenu (LFMPin.swift): the page behind zooms to 0.94 while an item's menu is open.
-        .modifier(PinZoom())
+        // WP7's ContextMenu (LFMPin.swift): the page behind, as a picture, zooms to 0.94 while an item's menu is open.
         .overlay { PinMenuLayer() }
         // WP's progress dots across the top edge while a refresh he asked for takes over half a second (Store.asking).
         .overlay(alignment: .top) { RefreshDots() }

@@ -98,6 +98,15 @@ final class TouchClock: @unchecked Sendable {
     }
     // Fingers on the glass now (counted by MotionProbe's watcher; 0 where it doesn't run).
     var fingers: Int { lock.lock(); defer { lock.unlock() }; return down }
+    // The current press (its down time, as its identity) and how far its finger has gone, for a menu that a press opened
+    // and the same press then dragged away (run 136: a swipe left the pin menu up).
+    var press: (at: TimeInterval, travel: CGFloat, fingers: Int) { lock.lock(); defer { lock.unlock() }; return (downAt, travel, down) }
+    // For the hitch log at a hold: how long the press has been down, how far it went, how many fingers.
+    var summary: String {
+        lock.lock(); defer { lock.unlock() }
+        let end = upAt ?? ProcessInfo.processInfo.systemUptime
+        return String(format: "press %.2f s travel %.0f fingers %d%@", end - downAt, travel.isFinite ? travel : -1, down, upAt == nil ? "" : " lifted")
+    }
     var lastTouch: Date { lock.lock(); defer { lock.unlock() }; return last }
 }
 

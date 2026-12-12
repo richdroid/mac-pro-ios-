@@ -55,7 +55,7 @@ struct PageLayout<Head: View, Rest: View>: View {
                 // head and the rest as sections side by side.
                 W8Hub(title: title, sections: [
                     Panel(0, "overview") { head(false) },
-                    Panel(1, "more") { VStack(alignment: .leading, spacing: S.section) { rest() } },
+                    Panel(1, "your listening") { VStack(alignment: .leading, spacing: S.section) { rest() } },
                 ], width: { $0 == 0 ? 440 : 520 })
                 .environment(\.inW8Hub, true)
             } else if pane {

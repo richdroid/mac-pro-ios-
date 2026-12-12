@@ -141,7 +141,7 @@ struct ScrobbleSettingsPage: View {
         VStack(alignment: .leading, spacing: S.section) {
             if account.state == .noSecret { WaitingNote() }
             VStack(alignment: .leading, spacing: S.head) {
-                SectionHead(text: "scrobbler")
+                SectionHead(text: "scrobbler", restatesHub: true)
                 Toggle(isOn: $sc.enabled) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Scrobble Apple Music").font(.zune(.body, .semibold)).foregroundStyle(.white)
