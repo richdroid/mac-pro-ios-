@@ -40,7 +40,7 @@ private enum Kit {
     // Drawn in the Chumby's own hand as far as iOS lets an alarm be (12-11, Richard: "maintain the general aesthetic of
     // the notif"): the orange of the app's Stop key (ChumbyGel.stop) as the alarm's tint, and the waves the app's Snooze
     // key and the ring notification's Snooze wear. iOS draws the alarm itself; the Lock Screen card beside it is ours.
-    static let stopOrange = ChumbyPalette.hex(0xfc5825)
+    static let stopOrange = ChumbyPalette.orange
     static let snoozeGlyph = "water.waves"
     static func scheduleShown(_ e: BackupPlan.Entry) async throws {
         let name = BackupPlan.shown(e.name)
@@ -301,16 +301,20 @@ final class ChumbyBackupAlarm: ObservableObject {
     }
 
     // His Stop or Snooze on the ring's own alarm didn't land: it comes back up in 3 s, keys and all (gate, 12-11).
+    private var putBack = false
     func reshow() async {
         queue { [self] in
+            putBack = false
             let r = BackupPlan.reshown(shownList, backups: entries + early, now: Date(), name: nil)
             guard !r.add.isEmpty else { return }
             await commit(r, lane: .shown)
+            putBack = shownList.contains { e in r.add.contains { $0.id == e.id } }
             await report()
         }
         await settle()
-        // put back once only: a second press that doesn't land ends it (the backups and the card stay)
-        if !shownList.contains(where: { $0.fireAt > Date() }) { await endShownSounding() }
+        // Put back once only (or iOS refused it): the one showing ends, so a second press that doesn't land never leaves
+        // a silent alarm up (the backups and the card stay).
+        if !putBack { await endShownSounding() }
     }
 
     // CI (-pose phonealarm): the ring's own alarm, for the build. It is scheduled for real (AlarmKit says "denied" in the
@@ -333,7 +337,6 @@ final class ChumbyBackupAlarm: ObservableObject {
         // past the launch's own burst of readings (the stand-in timed the first ones out, CI 4cfd498)
         try? await Task.sleep(nanoseconds: 15_000_000_000)
         do { _ = try await ChumbyPhoneAlarmSnoozeIntent().perform() } catch { note("Snooze threw: \(error)") }
-        if case .failed? = ChumbyRingActions.lastOut { do { let a = try await chumbyTry { try await $0.ring("ringsnooze") }; note("direct ringsnooze: \(a)") } catch { note("direct ringsnooze failed: \(error)") } }
         note("after Snooze (\(String(describing: ChumbyRingActions.lastOut)), \(await RingDesk.shared.lastHow), routes \(chumbyRoutes(nil).map(\.absoluteString))): " + (shownList.isEmpty ? "none" : lane()))
         try? await Task.sleep(nanoseconds: 10_000_000_000)
         do { _ = try await ChumbyPhoneAlarmStopIntent().perform() } catch { note("Stop threw: \(error)") }

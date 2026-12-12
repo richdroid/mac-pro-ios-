@@ -1077,6 +1077,11 @@ do {
     expect(BackupPlan.reshown(sShown.entries, backups: [], now: pressed, name: nil, makeID: mk).add.isEmpty, "nor for one already moved ahead")
     let again = BackupPlan.reshown(back.entries, backups: [], now: pressed.addingTimeInterval(10), name: nil, makeID: mk)
     expect(again.add.isEmpty && again.cancel.isEmpty, "once only: a second press that doesn't land, backups off, doesn't bring it back again")
+    // With tomorrow's ring in the list too (his real list always has one), only the ring in progress is put back, once.
+    let tomorrow = BackupPlan.Entry(id: mk(), ringAt: ringAt.addingTimeInterval(86400), name: ring.name, fireAt: ringAt.addingTimeInterval(86403))
+    let withNext = BackupPlan.reshown(shown.entries + [tomorrow], backups: [], now: pressed, name: nil, makeID: mk)
+    expect(withNext.add.count == 1 && withNext.add[0].ringAt == ringAt && withNext.entries.contains(tomorrow), "a later ring in the list: only today's is put back, tomorrow's untouched")
+    expect(BackupPlan.reshown(withNext.entries, backups: [], now: pressed.addingTimeInterval(10), name: nil, makeID: mk).add.isEmpty, "and only once, with tomorrow's still in the list")
     // A Stop from a loud backup (which has the same keys): the quiet one has already gone and doesn't come back.
     expect(BackupPlan.reshown(y1.entries, backups: main.entries + early.entries, now: ringAt.addingTimeInterval(100), name: nil, makeID: mk).add.isEmpty, "a Stop from the backup leaves no quiet alarm to come back")
     let oldSaved = try? JSONDecoder().decode(BackupPlan.Entry.self, from: Data(#"{"id":"00000000-0000-0000-0000-000000000001","ringAt":0,"name":"x","fireAt":60}"#.utf8))
