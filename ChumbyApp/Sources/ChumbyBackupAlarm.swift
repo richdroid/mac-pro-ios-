@@ -339,7 +339,7 @@ final class ChumbyBackupAlarm: ObservableObject {
 
     // CI (-pose phonealarm): the ring's own alarm, for the build. It is scheduled for real (AlarmKit says "denied" in the
     // simulator, which has no alarms, and the note says so); then its two keys' intents are run as iOS runs them, Snooze
-    // at 15 s and Stop at 25 s, against the stand-in Chumby that is ringing, and the lane is noted after each.
+    // at ~45 s and Stop ~12 s later, against the stand-in Chumby that is ringing, and the lane is noted after each.
     func ciShow() async {
         guard ChumbyModel.pose == "phonealarm" else { return }
         var notes: [String] = []
@@ -354,11 +354,13 @@ final class ChumbyBackupAlarm: ObservableObject {
         shownList = [e]
         note("armed: " + lane())
         do { let r = try await chumbyTry { try await $0.raw("ring") }; note("reach: a=ring \(String(data: r.data, encoding: .utf8) ?? "?")") } catch { note("reach: a=ring failed: \(error)") }
-        // past the launch's own burst of readings (the stand-in timed the first ones out, CI 4cfd498)
-        try? await Task.sleep(nanoseconds: 15_000_000_000)
+        // past the launch's own burst of readings: the stand-in times out what is asked in the first ~40 s after launch
+        // (CI 4cfd498, de1c793), so the keys are pressed once it answers again, and that is noted first
+        try? await Task.sleep(nanoseconds: 45_000_000_000)
+        do { let r = try await chumbyTry { try await $0.raw("ring") }; note("reach at 45 s: a=ring \(String(data: r.data, encoding: .utf8) ?? "?")") } catch { note("reach at 45 s: a=ring failed: \(error.localizedDescription)") }
         do { _ = try await ChumbyPhoneAlarmSnoozeIntent().perform() } catch { note("Snooze threw: \(error)") }
         note("after Snooze (\(String(describing: ChumbyRingActions.lastOut)), \(await RingDesk.shared.lastHow), routes \(chumbyRoutes(nil).map(\.absoluteString))): " + (shownList.isEmpty ? "none" : lane()))
-        try? await Task.sleep(nanoseconds: 10_000_000_000)
+        try? await Task.sleep(nanoseconds: 12_000_000_000)
         do { _ = try await ChumbyPhoneAlarmStopIntent().perform() } catch { note("Stop threw: \(error)") }
         note("after Stop (\(String(describing: ChumbyRingActions.lastOut)), \(await RingDesk.shared.lastHow)): " + (shownList.isEmpty ? "none" : lane()))
     }
