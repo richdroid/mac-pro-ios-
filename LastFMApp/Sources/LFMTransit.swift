@@ -327,10 +327,13 @@ struct AfterTurn<C: View>: View {
         // the turn-out's swing isn't spent on frames that never show (run 109 gate: home → hub showed one turning frame).
         // Two on-time frames before the turn, 80 ms at most (run 113: up to 150 ms cost the home tap 0.19 s; run 114: with
         // none the home turn-out showed one frame and Back froze mid-turn on a still-busy main thread).
-        // Windows 8 brings the page in right after its exit (run 120 gate: 0.45-0.85 s of bare ground after the fade): the
-        // page enters as soon as it's in the stack, its late parts fading in after (AfterTurn).
-        if w8 { turn(top, now); return }
         if found !== top { found = top; foundAt = now; lastTick = now; onTime = 0; return }
+        // Windows 8 brings the page in right after its exit (run 120 gate: 0.45-0.85 s of bare ground after the fade): the
+        // page enters once it's in the stack and one frame has gone by, its late parts fading in after (AfterTurn). That one
+        // frame is the page's first layout committed: turned at the tick that found it, the enterPage ran in the render
+        // server over a layer with nothing drawn yet while the main thread laid the page out (run 137 tap-artist-open:
+        // 0.3 s of bare indigo, then the page already at rest — a cut, no slide).
+        if w8 { turn(top, now); return }
         let period = max(l.targetTimestamp - l.timestamp, 1.0 / 120)
         onTime = now - lastTick < period * 1.6 ? onTime + 1 : 0
         lastTick = now
