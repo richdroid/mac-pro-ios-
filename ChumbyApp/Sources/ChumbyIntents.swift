@@ -595,54 +595,73 @@ enum ChumbyRingActions {
     // How the last press from here ended, for the phone alarm's keys (12-11: a Stop or Snooze that didn't land puts the
     // alarm back up, so the keys are there again).
     nonisolated(unsafe) static var lastOut: RingOutcome?
+    // 12-12 (Richard: the snooze "didn't work a few times … took me a few times of pressing for it to go through"): the
+    // Chumby takes 4 to 6 s to answer while it rings (the proxy's log: its POST 6073 ms, the hook's poll 2 s of that),
+    // and the card said "Snoozing…" only after the backup's re-plan and its report to the Mac too. Now the card says the
+    // press at once, alongside the send (never after it), and shows the Chumby's answer the moment it comes; the backup
+    // and the Mac's word follow.
     @discardableResult static func stop(from: String = "card") async -> String? {
         let began = Date(), name = ChumbyRingCard.name
-        await ChumbyRingCard.change { $0.working = "Stopping…"; $0.problem = nil }
+        async let shown: Void = ChumbyRingCard.change { $0.working = "Stopping…"; $0.problem = nil }
         let out = await RingDesk.shared.press(.stop)
+        await shown
         lastOut = out
-        let backup = await backupAfter(out, stop: true, name: name)
-        // The card next; the report to the Mac goes on its own, never holding the card (gate, 11-18).
-        Task.detached { await report(from, "stop", out, since: began, backup: backup) }
+        var said: String?
         switch out {
         case .confirmed, .nothingRinging:
             await ChumbyRingCard.over()
-            await ChumbyRingCard.handled()
-            return nil
         case .unconfirmed:
             // It may well have stopped (the Mac ends the card when it sees so); the keys are back in case it didn't.
             await ChumbyRingCard.change { $0.working = nil; $0.problem = "Sent. The Chumby hasn’t confirmed yet." }
-            return nil
         case .failed(let why):
             await ChumbyRingCard.change { $0.working = nil; $0.problem = "Didn’t stop. Try again." }
-            return why
+            said = why
         }
+        let backup = await backupAfter(out, stop: true, name: name)
+        // The report to the Mac goes on its own, never holding anything (gate, 11-18).
+        Task.detached { await report(from, "stop", out, since: began, backup: backup) }
+        switch out { case .confirmed, .nothingRinging: await ChumbyRingCard.handled(); default: break }
+        return said
+    }
+    // A Snooze the Chumby confirmed in the last minute, its snooze still running on the card: a second Snooze is that one
+    // again (a key pressed twice before the card redrew, or the notification's after the card's). 12-12: sent again it
+    // found nothing ringing, and the card, snooze countdown and all, was ended.
+    static func snoozeStands(_ now: Date = Date()) -> Bool {
+        RingPress.snoozeStands(confirmedAt: RingDesk.confirmed(RingDesk.snoozedKey), cardAgain: ChumbyRingCard.again, now: now)
     }
     @discardableResult static func snooze(from: String = "card") async -> String? {
         let began = Date(), name = ChumbyRingCard.name
-        await ChumbyRingCard.change { $0.working = "Snoozing…"; $0.problem = nil }
+        if snoozeStands(began) {
+            Task.detached { await ChumbyRingCard.diag(["from": from, "press": "snooze", "outcome": "already snoozed, not sent again", "ms": 0]) }
+            return nil
+        }
+        async let shown: Void = ChumbyRingCard.change { $0.working = "Snoozing…"; $0.problem = nil }
         let out = await RingDesk.shared.press(.snooze)
+        await shown
         lastOut = out
-        let backup = await backupAfter(out, stop: false, name: name)
-        Task.detached { await report(from, "snooze", out, since: began, backup: backup) }
+        var said: String?
         switch out {
         case .confirmed(let until):
             // Until when: the Chumby's own time; failing that, this alarm's snooze length from now (9 minutes is the
             // Chumby's usual), and the Mac's next word carries the panel's time.
             let now = Date()
             await ChumbyRingCard.change { $0.working = nil; $0.problem = nil; $0.snoozed = true; $0.until = until ?? now.addingTimeInterval(Double($0.snooze ?? 9) * 60).timeIntervalSince1970 }
-            await ChumbyRingCard.clearNotice()
-            await ChumbyRingCard.handled()
-            return nil
         case .nothingRinging:
-            await ChumbyRingCard.over()
-            return nil
+            // Nothing ringing because a snooze from another door just landed: the card keeps it; else the ring is over.
+            if snoozeStands() { await ChumbyRingCard.change { $0.working = nil; $0.problem = nil } } else { await ChumbyRingCard.over() }
         case .unconfirmed:
             await ChumbyRingCard.change { $0.working = nil; $0.problem = "Sent. The Chumby hasn’t confirmed yet." }
-            return nil
         case .failed(let why):
             await ChumbyRingCard.change { $0.working = nil; $0.problem = "Didn’t snooze. Try again." }
-            return why
+            said = why
         }
+        let backup = await backupAfter(out, stop: false, name: name)
+        Task.detached { await report(from, "snooze", out, since: began, backup: backup) }
+        if case .confirmed = out {
+            await ChumbyRingCard.clearNotice()
+            await ChumbyRingCard.handled()
+        }
+        return said
     }
 }
 

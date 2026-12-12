@@ -1106,5 +1106,19 @@ do {
     expect(cancelled == 0, "half an hour of wakes every 15 s cancels or re-arms nothing: \(cancelled)")
 }
 
+section("a Snooze pressed again (12-12)")
+do {
+    let t0 = Date(timeIntervalSince1970: 1_797_107_558), end = t0.addingTimeInterval(540)
+    expect(RingPress.snoozeStands(confirmedAt: t0, cardAgain: end, now: t0.addingTimeInterval(2)), "a second Snooze 2 s after one confirmed sends nothing")
+    expect(RingPress.snoozeStands(confirmedAt: t0, cardAgain: end, now: t0.addingTimeInterval(59)), "nor 59 s after")
+    expect(!RingPress.snoozeStands(confirmedAt: t0, cardAgain: end, now: t0.addingTimeInterval(61)), "a minute on it is a press of its own and goes")
+    expect(!RingPress.snoozeStands(confirmedAt: t0, cardAgain: t0.addingTimeInterval(1), now: t0.addingTimeInterval(5)), "the snooze over (ringing again): it goes")
+    expect(!RingPress.snoozeStands(confirmedAt: t0, cardAgain: nil, now: t0.addingTimeInterval(5)), "no snooze on the card: it goes")
+    expect(!RingPress.snoozeStands(confirmedAt: nil, cardAgain: end, now: t0), "never confirmed: it goes")
+    expect(!RingPress.snoozeStands(confirmedAt: t0.addingTimeInterval(30), cardAgain: end, now: t0), "a confirmation from the future (a clock change) counts for nothing")
+    // another door's snooze landed while this one was on its way: the card keeps the countdown (nothingRinging, stands)
+    expect(RingPress.snoozeStands(confirmedAt: t0, cardAgain: end, now: t0.addingTimeInterval(6)), "another door's snooze just landed: the countdown stays")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

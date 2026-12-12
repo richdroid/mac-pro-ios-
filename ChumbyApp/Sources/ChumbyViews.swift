@@ -18,6 +18,7 @@ struct ChumbyApp: App {
         UIWindow.appearance().backgroundColor = GroundPaint.Painter.ground
         #endif
         ChumbyBackupAlarm.migrateDelay()
+        ChumbyBackupAlarm.migrateShow()
         // Stop and Snooze pressed outside the app's page (Lock Screen card, notification, Siri) reach the backup alarm too.
         RingBackup.stopped = { name in await ChumbyBackupAlarm.shared.stopNow(name: name) }
         RingBackup.snoozed = { name, until in await ChumbyBackupAlarm.shared.snoozeNow(name: name, until: until) }
@@ -48,6 +49,7 @@ struct ChumbyApp: App {
                     Task { await model.loadSongs(); SongArt.shared.prefetch(model.songs, model.state.alarms, model.rings) }
                     TabTour.run([0, 1, 2, 3, 4]) { model.tab = $0 }
                     RingIslandPose.run()
+                    RingPressPose.run()
                     ShiftImportPose.run()
                 }
                 .onOpenURL {

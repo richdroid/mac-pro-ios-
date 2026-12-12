@@ -97,8 +97,16 @@ final class ChumbyBackupAlarm: ObservableObject {
     static let shared = ChumbyBackupAlarm()
     // delayKey: minutes after the Chumby's loud beep (11-19 on); oldDelayKey: minutes after the ring, as saved before
     static let onKey = "backupAlarmOn", delayKey = "backupAlarmAfterBeep", oldDelayKey = "backupAlarmDelay"
-    // The ring shown as an alarm on this phone (12-11), on unless he turns it off.
-    static let showKey = "ringAlarmOn"
+    // The ring shown as iOS's own full-screen alarm on this phone (12-11). Off unless he turns it on (12-12, Richard after
+    // the first real ring: "the full screen notif was kind of in my way … I would prefer just the notif as it was before").
+    static let showKey = "ringAlarmOn", showOffKey = "ringAlarmOff1212"
+    // Once: every install goes back to the card and notification, whatever 12-11 left on; his choice after that stands.
+    static func migrateShow() {
+        let d = UserDefaults.standard
+        guard !d.bool(forKey: showOffKey) else { return }
+        d.set(false, forKey: showKey)
+        d.set(true, forKey: showOffKey)
+    }
     // Once: a delay saved from the ring becomes one from the beep that rings the phone when it did (or just after the beep).
     static func migrateDelay() {
         let d = UserDefaults.standard
@@ -115,7 +123,7 @@ final class ChumbyBackupAlarm: ObservableObject {
     @Published private(set) var escalation = BackupPlan.Escalation.standard
 
     var enabled: Bool { UserDefaults.standard.object(forKey: Self.onKey) as? Bool ?? true }
-    var showing: Bool { UserDefaults.standard.object(forKey: Self.showKey) as? Bool ?? true }
+    var showing: Bool { Self.migrateShow(); return UserDefaults.standard.object(forKey: Self.showKey) as? Bool ?? false }
     var delay: Int {
         Self.migrateDelay()
         let d = UserDefaults.standard.object(forKey: Self.delayKey) as? Int ?? BackupPlan.defaultDelay
@@ -491,8 +499,8 @@ struct BackupAlarmSettings: View {
     @ObservedObject private var backup = ChumbyBackupAlarm.shared
     @AppStorage(ChumbyBackupAlarm.onKey) private var enabled = true
     @AppStorage(ChumbyBackupAlarm.delayKey) private var delay = BackupPlan.defaultDelay
-    @AppStorage(ChumbyBackupAlarm.showKey) private var showing = true
-    init() { ChumbyBackupAlarm.migrateDelay() }
+    @AppStorage(ChumbyBackupAlarm.showKey) private var showing = false
+    init() { ChumbyBackupAlarm.migrateDelay(); ChumbyBackupAlarm.migrateShow() }
     var denied: Bool { (enabled || showing) && backup.status == .denied }
     // Plainly, in the order it happens (Richard, 11-19: music, then the Chumby's loud beep, then the phone).
     var order: String {
@@ -509,7 +517,8 @@ struct BackupAlarmSettings: View {
     var body: some View {
         Section {
             // 12-11: the ring itself, as iOS's own alarm, with the Chumby's Stop and Snooze (BackupPlan.shownRings).
-            Toggle(isOn: $showing) { TwoLine("Show the alarm", "Stop and Snooze on the Lock Screen and Dynamic Island, even in Focus. Silent.") }
+            // Off by default since 12-12: the ring is the card and its notification, as before 12-11.
+            Toggle(isOn: $showing) { TwoLine("Full-screen alarm", "Shows the ring as an iPhone alarm over everything, even in Focus. Silent.") }
                 .padding(.trailing, 2)
                 .onChange(of: showing) { _, _ in ChumbyBackupAlarm.shared.settingsChanged() }
             Toggle(isOn: $enabled) { TwoLine("Backup alarm", (backup.status == .on && enabled ? backup.next : nil).map { "Next: " + Self.when($0) } ?? "Rings through Silent if the Chumby alarm isn’t stopped.") }
