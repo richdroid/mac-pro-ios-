@@ -665,6 +665,8 @@ function chumbyScene(q, s) {
         // to the first Stop and takes the second.
         if (a === 'cmd' && /^ring(off|snooze)$/.test(qs.get('c') || '')) {
           const c = qs.get('c'), idle = live.sys.ring === '';
+          // every Stop and Snooze that reaches the Chumby, for the build's log (12-11: the phone alarm's keys)
+          try { require('fs').appendFileSync('/tmp/chumby-ring-cmds.log', `${new Date().toISOString()} ${scene} ${c} (was ${JSON.stringify(live.sys.ring)})\n`); } catch {}
           const apply = () => {
             if (c === 'ringoff') live.sys.ring = '';
             else if (/^r/.test(live.sys.ring)) live.sys.ring = live.sys.ring.replace(/^r/, 's') + '\t' + (Math.floor(Date.now() / 1000) + 540);   // the hook's line: rings again at EPOCH

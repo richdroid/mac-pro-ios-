@@ -404,6 +404,8 @@ final class ChumbyModel: ObservableObject {
                     ringSwept = true; ringHint = nil
                     let asOf = readingAt
                     Task { await ChumbyRingCard.sweep(asOf: asOf) }
+                    // and the ring's own alarm, should it still be up (12-11)
+                    ChumbyBackupAlarm.shared.quiet(asOf: asOf)
                 }
                 ringReadings += 1
             }

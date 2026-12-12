@@ -17,11 +17,17 @@ final class NotificationService: UNNotificationServiceExtension {
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
         handler = contentHandler
         content = request.content
-        guard case .stopped(_, let at?)? = BackupPlan.signal(request.content.userInfo, now: Date()) else { finish(); return }
         let t0 = Date()
-        let outcome = BackupStop.cancel(ringAt: at)
+        // 12-11: a ring over by any road (a Stop, played out, snoozed on the Chumby: push.js ringRestate, all with `at`) ends
+        // the ring's own alarm still showing for it; a Stop takes the backups too.
+        let outcome: String
+        switch BackupPlan.signal(request.content.userInfo, now: Date()) {
+        case .stopped(_, let at?)?: outcome = BackupStop.cancel(ringAt: at) + "; " + BackupStop.endShown(ringAt: at, all: true)
+        case .over(let at?)?: outcome = BackupStop.endShown(ringAt: at)
+        default: finish(); return
+        }
         Task {
-            await MacLog.diag(["from": "extension", "press": "stop on the Chumby", "outcome": outcome, "ms": Int(Date().timeIntervalSince(t0) * 1000)])
+            await MacLog.diag(["from": "extension", "press": outcome.hasPrefix("shown") ? "ring over" : "stop on the Chumby", "outcome": outcome, "ms": Int(Date().timeIntervalSince(t0) * 1000)])
             self.finish()
         }
     }
@@ -34,6 +40,21 @@ final class NotificationService: UNNotificationServiceExtension {
 }
 
 enum BackupStop {
+    // The ring's own alarm for the ring that began at `at`: after a Stop (`all`) every one, else only one sounding (one a
+    // snooze moved to its end, still to come, stays: the app put it there).
+    static func endShown(ringAt at: Date, all wholeRing: Bool = false) -> String {
+        #if canImport(AlarmKit) && !targetEnvironment(macCatalyst)
+        let m = AlarmManager.shared
+        guard let all = try? m.alarms else { return "shown: list unreadable" }
+        let mine = Set(BackupPlan.stopMatches(all.map(\.id), at: at, shown: true))
+        let sounding = all.filter { mine.contains($0.id) && (wholeRing || $0.state == .alerting) }
+        var gone = 0
+        for a in sounding { do { try m.cancel(id: a.id); gone += 1 } catch {} }
+        return "shown: \(mine.count) for the ring, \(gone) ended"
+        #else
+        return "shown: no AlarmKit"
+        #endif
+    }
     // "backup 15:30 cancelled" style words for the log; never throws.
     static func cancel(ringAt at: Date) -> String {
         #if canImport(AlarmKit) && !targetEnvironment(macCatalyst)
