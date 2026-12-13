@@ -558,6 +558,8 @@ const chumbyLive = { live: { sys: { ...data.sys, ring: '' }, state: JSON.parse(J
     chlist: { ...data.chlist, channels: [{ id: 'A', conf: [['W1', '1', '30'], ['W2', '1', '15'], ['W5', '1', '45'], ['W6', '1', '30'], ['W7', '1', '30'], ['W8', '1', '20']],
       list: [['#', 'Default'], ['W1', 'Clock', '30'], ['W2', 'Weather', '15'], ['W5', 'NYT Top Headlines', '45'], ['W6', 'Flickr Interesting', '30'], ['W7', 'Stock Ticker', '30'], ['W8', 'Word of the Day', '20']] }, data.chlist.channels[1]] } },
   livelate: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) },
+  // 12-13: a ringing Chumby that answers a Stop or Snooze in 5.5 s, as his does while it rings (12-12: 4 to 6 s).
+  liveslow: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) },
   livestill: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) } };
 // Sounds as Richard's looks (build 281, 11-13): long Pandora station names on every alarm and on calendar alarms, and
 // "Woke up to" with three one-song rings whose artists run to two lines (soundsreal), or the five rings of the sample
@@ -653,7 +655,7 @@ function chumbyScene(q, s) {
     return false;
   }
   if (a === 'shot' && !/^\/slow\//.test(q.url)) return shot();
-  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|livestill|livemany|skipped|playing|night|songchange|orphan|moved|precedencedaily|precedencepast|precedence|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused)\//);
+  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|moved|precedencedaily|precedencepast|precedence|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused)\//);
   if (!m) return false;
   const scene = m[1];
   // failonce…: a live copy of the sample whose first save is turned down after 3 s ("can't write") and whose next is
@@ -700,7 +702,7 @@ function chumbyScene(q, s) {
           if (idle) return json({ ok: true, done: true, how: 'nothing ringing', ring: '' });
           if (scene === 'livelate') { setTimeout(apply, 2500); setTimeout(() => json({ ok: true, done: false, how: 'tap sent', ring: live.sys.ring }), 1000); return; }
           if (scene === 'livestill' && c === 'ringoff' && !live.refused) { live.refused = true; setTimeout(() => json({ ok: false, error: 'still ringing' }), 1500); return; }
-          setTimeout(() => { apply(); json({ ok: true, done: true, how: 'hook', ring: live.sys.ring }); }, 700);
+          setTimeout(() => { apply(); json({ ok: true, done: true, how: 'hook', ring: live.sys.ring }); }, scene === 'liveslow' ? 5500 : 700);
           return;
         }
         // The panel's own skip, as the Chumby answers it: pinned by name (and the ring at or after `at`, epoch minutes)

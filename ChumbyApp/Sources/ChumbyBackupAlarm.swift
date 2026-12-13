@@ -61,11 +61,14 @@ private enum Kit {
                                                                               sound: .named(hush))
         _ = try await AlarmManager.shared.schedule(id: e.id, configuration: config)
     }
+    // 12-13 (Richard: "the full screen notification, which I don't want"): iOS shows every alarm full screen, and an alarm
+    // is the one thing that sounds through Silent and Focus. So a backup comes up only when nobody has stopped or snoozed
+    // the Chumby (90 s in, and again after its loud beep), loud, and its title says why it is there.
+    static let backupTitle = "Chumby alarm not stopped"
     static func schedule(_ e: BackupPlan.Entry) async throws {
-        let name = BackupPlan.shown(e.name)
-        let title = name.isEmpty ? "Backup alarm" : "Backup alarm · \(name)"
+        let title = backupTitle
         // 12-11 (gate): the same keys as the ring's own alarm, which goes once this sounds (one alarm up per ring): its Stop
-        // and Snooze stop or snooze the Chumby too. Its sound stays the loud default.
+        // and Snooze stop or snooze the Chumby too. Its sound stays the loud default (never ChumbyHush.caf).
         let snooze = AlarmButton(text: "Snooze", textColor: .white, systemImageName: Kit.snoozeGlyph)
         let alert: AlarmPresentation.Alert
         if #available(iOS 26.1, *) {
@@ -383,11 +386,28 @@ final class ChumbyBackupAlarm: ObservableObject {
         }
     }
 
+    // 12-13: whatever AlarmManager lists that the phone doesn't plan goes (BackupPlan.unplanned), read from AlarmManager's
+    // own list, so a full-screen alarm left by an older build or a lost save can't outlive a launch, a background refresh
+    // or the Mac's quiet push. Answers how many it couldn't take away (for the report).
+    @discardableResult private func sweep() -> Int {
+        guard Kit.state == .authorized, let listed = Kit.listed else { return 0 }
+        let gone = unplanned(listed)
+        for id in gone { Kit.cancel(id) }
+        if !gone.isEmpty, let after = Kit.listed { return unplanned(after).count }
+        return 0
+    }
+    private func unplanned(_ listed: [UUID]) -> [UUID] {
+        let planned = Set(entries.map(\.id) + early.map(\.id) + (showing ? shownList.map(\.id) : []))
+        return BackupPlan.unplanned(listed: listed, alerting: Kit.alerting, planned: planned, handled: Self.handledRings, now: Date())
+    }
+
     private func apply() async {
         failures = []
         guard !ChumbyNotify.shared.staged else { return }
-        // Switched off: what is planned goes, never one sounding now (that is iOS's Stop, or the Chumby's).
-        if !showing, !shownList.isEmpty { await commit(BackupPlan.Result(entries: [], cancel: shownList, add: []), lane: .shown, keepSounding: true) }
+        // Full-screen alarm off: the ring's own lane empties, one sounding too (commit, BackupPlan.shownOff), then anything
+        // AlarmManager lists that isn't planned goes, before anything else can return early.
+        if !showing, !shownList.isEmpty { await commit(BackupPlan.Result(entries: [], cancel: shownList, add: []), lane: .shown) }
+        sweep()
         guard enabled else {
             await commit(BackupPlan.Result(entries: [], cancel: entries, add: []), keepSounding: true)
             await commit(BackupPlan.Result(entries: [], cancel: early, add: []), lane: .early, keepSounding: true)
@@ -410,9 +430,8 @@ final class ChumbyBackupAlarm: ObservableObject {
         if showing { await reconcileShown(wanted) }
         // A backup sounding (the app is woken as it goes off): the quiet alarm for that ring goes, one alarm up at a time.
         await commit(BackupPlan.yielding(shownList, to: entries + early, now: Date()), lane: .shown)
-        // Anything of ours the list no longer knows (a reinstall, a lost save) goes too, unless it is sounding.
-        let known = Set(entries.map(\.id) + early.map(\.id) + shownList.map(\.id)), sounding = Kit.alerting
-        for id in Kit.ids where !known.contains(id) && !sounding.contains(id) { Kit.cancel(id) }
+        // And once more with this pass's own alarms set: anything the lists don't plan goes (BackupPlan.unplanned).
+        sweep()
         await report(note: wanted.isEmpty ? "no rings coming up" : nil)
     }
     // The ring's own alarms alone (the backup switched off).
@@ -434,8 +453,10 @@ final class ChumbyBackupAlarm: ObservableObject {
     // Tell the Mac what AlarmKit holds and what it refused (push.js "backup-report"), at the end of every pass. A pass with
     // nothing new is not repeated within 5 minutes.
     private func report(note: String? = nil) async {
-        let rep = BackupPlan.report(primary: entries, early: early, shown: shownList, live: Kit.listed, auth: enabled ? Kit.state.rawValue : "off",
-                                    failures: failures, enabled: enabled, note: note, now: Date())
+        let live = Kit.listed
+        let rep = BackupPlan.report(primary: entries, early: early, shown: shownList, live: live, auth: enabled ? Kit.state.rawValue : "off",
+                                    failures: failures, enabled: enabled, sounding: Kit.alerting, unplanned: live.map { unplanned($0).count } ?? 0,
+                                    showing: showing, note: note, now: Date())
         let key = ((rep["summary"] as? String) ?? "") + "|" + String(describing: (rep["armed"] as? [[String: Any]])?.map { "\($0["fire"] ?? 0)\($0["live"] ?? "")" } ?? [])
         guard key != lastTold.0 || Date().timeIntervalSince(lastTold.1) > 300 else { return }
         if await ChumbyNotify.shared.tellMac(rep) { lastTold = (key, Date()) }
@@ -454,7 +475,11 @@ final class ChumbyBackupAlarm: ObservableObject {
     private static var handledRings: Set<Double> { Set(UserDefaults.standard.array(forKey: handledKey) as? [Double] ?? []) }
     private enum Lane { case main, early, shown }
     // `keepSounding`: a plan (not a Stop or Snooze) never cancels an alarm iOS says is sounding; it stays in the list.
-    private func commit(_ r0: BackupPlan.Result, keepOldOnFail: Bool = false, lane: Lane = .main, ends: Bool = false, keepSounding: Bool = false) async {
+    private func commit(_ r00: BackupPlan.Result, keepOldOnFail: Bool = false, lane: Lane = .main, ends: Bool = false, keepSounding k0: Bool = false) async {
+        // 12-13: the ring's own full-screen alarm is never armed or put back with the setting off, from any door (a plan, a
+        // Snooze moving it, a Stop that didn't land, a Snooze read from the Chumby), and one sounding goes.
+        let off = lane == .shown && !showing
+        let r0 = off ? BackupPlan.shownOff(r00) : r00, keepSounding = k0 && !off
         // stable ids (the ring's minute and a number), so the notification extension can cancel one with the app closed
         let r = BackupPlan.rekeyed(r0, inUse: Set(entries.map(\.id) + early.map(\.id) + shownList.map(\.id)).union(Kit.ids), shown: lane == .shown)
         var kept = r.entries
@@ -478,7 +503,8 @@ final class ChumbyBackupAlarm: ObservableObject {
             kept.append(contentsOf: old)
         }
         // a ring he stopped must not be armed again by a later wake from the rings kept
-        if ends && r.add.isEmpty { Self.markHandled(cancel.map(\.ringAt)) }
+        // (with the ring's own alarm off, only what the press itself ended: never the later rings that lane emptied of)
+        if ends && r00.add.isEmpty { Self.markHandled((off ? r00.cancel : cancel).map(\.ringAt)) }
         for e in cancel { Kit.cancel(e.id) }
         switch lane { case .early: early = kept; case .shown: shownList = kept; case .main: entries = kept }
         next = (entries + early).map(\.fireAt).filter { $0 > Date() }.min()
@@ -521,7 +547,7 @@ struct BackupAlarmSettings: View {
             Toggle(isOn: $showing) { TwoLine("Full-screen alarm", "Shows the ring as an iPhone alarm over everything, even in Focus. Silent.") }
                 .padding(.trailing, 2)
                 .onChange(of: showing) { _, _ in ChumbyBackupAlarm.shared.settingsChanged() }
-            Toggle(isOn: $enabled) { TwoLine("Backup alarm", (backup.status == .on && enabled ? backup.next : nil).map { "Next: " + Self.when($0) } ?? "Rings through Silent if the Chumby alarm isn’t stopped.") }
+            Toggle(isOn: $enabled) { TwoLine("Backup alarm", (backup.status == .on && enabled ? backup.next : nil).map { "Next: " + Self.when($0) } ?? "If the Chumby alarm isn’t stopped, iPhone rings full screen, through Silent.") }
                 .padding(.trailing, 2)
                 .onChange(of: enabled) { _, _ in ChumbyBackupAlarm.shared.settingsChanged() }
             if enabled {

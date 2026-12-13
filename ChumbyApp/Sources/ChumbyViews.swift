@@ -50,6 +50,7 @@ struct ChumbyApp: App {
                     TabTour.run([0, 1, 2, 3, 4]) { model.tab = $0 }
                     RingIslandPose.run()
                     RingPressPose.run()
+                    RingKeysPose.run()
                     ShiftImportPose.run()
                 }
                 .onOpenURL {

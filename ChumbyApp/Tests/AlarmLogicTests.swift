@@ -1120,5 +1120,51 @@ do {
     expect(RingPress.snoozeStands(confirmedAt: t0, cardAgain: end, now: t0.addingTimeInterval(6)), "another door's snooze just landed: the countdown stays")
 }
 
+// 12-13, the 3:25 PM ring he slept through (late for work): AlarmManager listed 16 with 15, then 14, held. Those two were
+// the +90 s and +5 min backups sounding (a report counts only alarms still ahead), not leftovers; but anything AlarmManager
+// lists that the phone doesn't plan now goes, from AlarmManager's own list, and the ring's own full-screen alarm is never
+// armed with the setting off.
+section("nothing on the phone it doesn't plan (12-13)")
+do {
+    let ringAt = Date(timeIntervalSince1970: 1_797_193_500)              // 2026-12-13 15:25 New York
+    let now = ringAt.addingTimeInterval(330)                               // 3:30:30, both backups sounding
+    let early = BackupPlan.stableID(ringAt: ringAt, gen: 0), main = BackupPlan.stableID(ringAt: ringAt, gen: 1)
+    let tomorrow = BackupPlan.stableID(ringAt: ringAt.addingTimeInterval(70_200), gen: 0)
+    let hush = BackupPlan.stableID(ringAt: ringAt, gen: 0, shown: true), hushNext = BackupPlan.stableID(ringAt: ringAt.addingTimeInterval(70_200), gen: 0, shown: true)
+    let stray = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
+    let planned: Set<UUID> = [early, main, tomorrow]
+    expect(BackupPlan.unplanned(listed: [early, main, tomorrow], alerting: [early, main], planned: planned, handled: [], now: now).isEmpty, "the two backups sounding and tomorrow's: all planned, nothing goes")
+    expect(BackupPlan.unplanned(listed: [early, main, tomorrow, hushNext], alerting: [early, main], planned: planned, handled: [], now: now) == [hushNext], "a 12-11 ring alarm waiting for tomorrow goes")
+    expect(BackupPlan.unplanned(listed: [early, hush], alerting: [early, hush], planned: [early], handled: [], now: now) == [hush], "the silent ring alarm goes even as it sounds")
+    expect(BackupPlan.unplanned(listed: [stray], alerting: [stray], planned: [], handled: [], now: now) == [stray], "an id from no scheme of ours goes, sounding or not")
+    expect(BackupPlan.unplanned(listed: [main], alerting: [main], planned: [], handled: [], now: now).isEmpty, "a loud backup sounding for this ring, its record lost, is left to wake him")
+    expect(BackupPlan.unplanned(listed: [main], alerting: [main], planned: [], handled: [ringAt.timeIntervalSince1970], now: now) == [main], "unless he already stopped that ring")
+    expect(BackupPlan.unplanned(listed: [main], alerting: [main], planned: [], handled: [], now: ringAt.addingTimeInterval(BackupPlan.sounding + 60)) == [main], "or it has sounded past the hour")
+    expect(BackupPlan.unplanned(listed: [tomorrow], alerting: [], planned: [], handled: [], now: now) == [tomorrow], "a backup the lists don't plan, not sounding, goes")
+    // The report counts what sounds and what is left over.
+    var n = 0
+    func mk() -> UUID { n += 1; return UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", n))! }
+    let ring = BackupPlan.Ring(at: ringAt, name: "Calendar: CR Shift: Screener / Backup Ex", lead: 240, leadAgain: 60)
+    let m = BackupPlan.rekeyed(BackupPlan.reconcile(kept: [], wanted: [ring], delay: 1, now: ringAt.addingTimeInterval(-3600), makeID: mk), inUse: [early])
+    let e = BackupPlan.Entry(id: early, ringAt: ringAt, name: ring.name, fireAt: ringAt.addingTimeInterval(90), again: 90)
+    let rep = BackupPlan.report(primary: m.entries, early: [e], live: m.entries.map(\.id) + [early], auth: "authorized", failures: [], sounding: Set(m.entries.map(\.id) + [early]), unplanned: 0, showing: false, now: now)
+    expect(rep["alarms"] as? Int == 2 && rep["sounding"] as? Int == 2 && rep["unplanned"] as? Int == 0 && (rep["armed"] as? [Any])?.count == 0, "3:30:30: two listed, both sounding, none ahead, none left over")
+    expect(rep["showing"] as? Bool == false, "and the full-screen setting is told")
+    let left = BackupPlan.report(primary: [], early: [], live: [hushNext], auth: "authorized", failures: [], unplanned: 1, now: now)
+    expect((left["summary"] as? String)?.hasSuffix("; 1 not planned") == true && left["unplanned"] as? Int == 1, "one it couldn't take away is said: \(left["summary"] ?? "")")
+    // The ring's own lane with the setting off: it only ever empties.
+    let s = BackupPlan.Entry(id: hush, ringAt: ringAt, name: ring.name, fireAt: ringAt.addingTimeInterval(3))
+    let snz = BackupPlan.snoozed([s], now: ringAt.addingTimeInterval(20), name: ring.name, until: ringAt.addingTimeInterval(560), delay: 0, makeID: mk)
+    let off = BackupPlan.shownOff(snz)
+    expect(off.add.isEmpty && off.entries.isEmpty && off.cancel.map(\.id) == [hush], "a Snooze never moves a ring alarm with the setting off; the one up goes")
+    let back = BackupPlan.shownOff(BackupPlan.reshown([s], backups: [], now: ringAt.addingTimeInterval(40), name: nil, makeID: mk))
+    expect(back.add.isEmpty && back.entries.isEmpty && back.cancel.map(\.id) == [hush], "nor is one put back after a press that didn't land")
+    let plan = BackupPlan.shownOff(BackupPlan.reconcile(kept: [], wanted: BackupPlan.shownRings([ring], late: 3), delay: 0, now: ringAt.addingTimeInterval(-600), makeID: mk))
+    expect(plan.add.isEmpty && plan.entries.isEmpty && plan.cancel.isEmpty, "nor planned")
+    let kept = BackupPlan.Entry(id: hushNext, ringAt: ringAt.addingTimeInterval(70_200), name: ring.name, fireAt: ringAt.addingTimeInterval(70_203))
+    let stop = BackupPlan.shownOff(BackupPlan.handled([s, kept], now: ringAt.addingTimeInterval(30), name: ring.name))
+    expect(stop.entries.isEmpty && Set(stop.cancel.map(\.id)) == [hush, hushNext] && stop.cancel.count == 2, "a Stop takes every ring alarm away, each once")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)
