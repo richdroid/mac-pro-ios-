@@ -15,7 +15,7 @@ concurrency:
 jobs:
   build:
     runs-on: xcode-27
-    timeout-minutes: 200
+    timeout-minutes: 260
     steps:
       - uses: actions/checkout@v4
         # The job can write to the repo and its release; no later step, or code it builds, gets the token from disk.
