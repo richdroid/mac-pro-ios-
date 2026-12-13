@@ -22,6 +22,17 @@ struct Status: Decodable {
     }
     struct Claude: Decodable {
         let remoteControl: Bool; let desktop: Bool; let version: String; let keepAlive: Bool; let service: String?; let sessions: [Session]
+        // Claude's sign-in on the Mac (claude-auth.js, 12-12). Nil from an older bridge.
+        var auth: ClaudeAuth?
+    }
+    // ok, expiring (under three days left), needed, or unknown (not read yet). Times in ms since 1970.
+    struct ClaudeAuth: Decodable, Hashable {
+        let state: String; var email: String?; var expiresAt: Double?; var checkedAt: Double?; var failedAt: Double?
+        var signingIn: Bool?; var signInEndsAt: Double?
+        var needed: Bool { state == "needed" }
+        var expiring: Bool { state == "expiring" }
+        var untilShort: String? { expiresAt.map { Date(timeIntervalSince1970: $0 / 1000).formatted(.dateTime.month(.abbreviated).day()) } }
+        var untilText: String? { expiresAt.map { Date(timeIntervalSince1970: $0 / 1000).formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) } }
     }
     struct Tally: Decodable { let input: Int; let output: Int; let cache: Int; let messages: Int; let models: [String: ModelTally]
         var tokens: Int { input + output } }
@@ -407,6 +418,25 @@ struct API {
     }
 
     func login(code: String) async throws { try await post("/login", body: ["code": code]) }
+    // Claude's sign-in, run on the Mac (claude-auth.js): "start" gives the sign-in page's link, "code" hands over the code
+    // that page shows (once, never kept), "cancel" ends it. The Mac's answer comes back whatever its status, with `say`
+    // when something went wrong.
+    struct ClaudeLogin: Decodable { var ok: Bool; var url: String?; var email: String?; var endsAt: Double?; var expiresAt: Double?; var say: String?; var restart: Bool?; var restarted: Bool? }
+    func claudeLogin(_ step: String, _ body: [String: Any] = [:]) async throws -> ClaudeLogin {
+        var r = request("/api/claude/login/\(step)", method: "POST")
+        r.setValue("\(base.scheme ?? "https")://\(base.host ?? "")\(base.port.map { ":\($0)" } ?? "")", forHTTPHeaderField: "Origin")
+        r.setValue("1", forHTTPHeaderField: "x-dash")
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        // The code step waits for Claude on the Mac to finish signing in (up to a minute).
+        r.timeoutInterval = step == "code" ? 75 : 40
+        let (data, response) = try await session.data(for: r)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 { throw APIError.signInNeeded }
+        if code == 404 { throw APIError.message("The Mac’s bridge can’t sign Claude in yet.") }
+        if let a = try? JSONDecoder().decode(ClaudeLogin.self, from: data) { return a }
+        throw APIError.status(code)
+    }
     func action(_ name: String, _ body: [String: Any] = [:]) async throws { try await post("/api/action/\(name)", body: body) }
     // Where the Mac sends this iPhone's notifications, or `off` to have it forget.
     func pushToken(_ token: String, bundle: String, celsius: Bool, off: Bool) async throws {
