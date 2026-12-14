@@ -1239,8 +1239,13 @@ struct W8Hub: View {
                 ZStack(alignment: .topLeading) {
                     ScrollView(.horizontal) {
                         HStack(alignment: .top, spacing: 80 * u) {
+                            // Two sections or fewer: both whole on the screen at rest, never the last one's controls cut by
+                            // its edge (run 144 whole-app review, blocker 5: scrobbling's "Disconnect" read "Disc").
+                            let room = g.size.width - left - insets.trailing - 40 * u - 80 * u * CGFloat(max(0, sections.count - 1))
+                            let want = sections.reduce(CGFloat(0)) { $0 + width($1.id) * u }
+                            let fit: CGFloat = sections.count <= 2 && want > room ? max(0.6, room / want) : 1
                             ForEach(sections) { p in
-                                let w = min(width(p.id) * u, g.size.width - left - 40 * u)
+                                let w = min(width(p.id) * u * fit, g.size.width - left - 40 * u)
                                 VStack(alignment: .leading, spacing: 0) {
                                     Text(p.header).font(.zuneLower(size: 27 * u)).foregroundStyle(.white).lineLimit(1).fixedSize()
                                         .frame(height: sub, alignment: .topLeading)

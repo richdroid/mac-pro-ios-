@@ -142,6 +142,11 @@ enum DiscoverParts {
         private var re: RediscoverModel { RediscoverModel.shared }
         var body: some View {
             VStack(alignment: .leading, spacing: S.section) {
+                // Nothing to show and Last.fm away: say so, as the other columns do, never a bare header (run 144 whole-app
+                // review, blocker 6: discover-down-open's "songs" empty).
+                if m.recs.allSatisfy({ $0.track == nil }), re.likeFavourites.isEmpty {
+                    TroubleNote(nothing: true).padding(.horizontal, S.margin).opacity(Store.shared.trouble ? 1 : 0)
+                }
                 Tries()
                 if !re.likeFavourites.isEmpty {
                     VStack(alignment: .leading, spacing: S.head) {
@@ -150,7 +155,7 @@ enum DiscoverParts {
                             ForEach(re.likeFavourites) { e in
                                 VStack(alignment: .leading, spacing: 0) {
                                     EntryRow(e: e, showRank: false, context: "likefav", trailing: "new")
-                                    if let b = e.because { Text("Because you play \(b)").font(.zune(.footnote)).foregroundStyle(.white.opacity(0.45)).lineLimit(1).padding(.leading, S.art + S.gap).padding(.bottom, 6) }
+                                    if let b = e.because { Text("because you play \(b)").font(.zune(size: 17)).foregroundStyle(Z.subtle).lineLimit(1).padding(.leading, 60 + S.gap).padding(.bottom, 6) }
                                 }
                             }
                         }
@@ -204,16 +209,17 @@ struct ArtistRec: View {
 }
 
 struct TrackRec: View {
+    @Environment(\.w8Section) private var w8
     let r: Rec
     var body: some View {
         let s = Scrobble.song(artist: r.name, title: r.track ?? "", album: r.album, image: r.image)
         HStack(spacing: S.gap) {
             Opens(route: .track(s), zoom: "try|\(s.id)") {
                 HStack(spacing: S.gap) {
-                    ArtView(s.art, px: 156, corner: 6).frame(width: S.art).zoomSource("try|\(s.id)")
+                    ArtView(s.art, px: 156, corner: 0).frame(width: ListItem.art(w8)).zoomSource("try|\(s.id)")
                     VStack(alignment: .leading, spacing: S.pair / 2) {
-                        Text(s.title).font(.zune(.title3)).foregroundStyle(.white).lineLimit(2)
-                        Text(s.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(2)
+                        Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85)
+                        Text(s.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }

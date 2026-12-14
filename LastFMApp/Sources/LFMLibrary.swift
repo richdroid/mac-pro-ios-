@@ -222,7 +222,7 @@ struct LibraryTab: View {
                 .autocorrectionDisabled()
                 .foregroundStyle(.white)
             if !m.query.isEmpty {
-                Button { m.query = "" } label: { Image(systemName: "xmark.circle.fill").font(.zune(.body)).foregroundStyle(S.soft).frame(width: 44, height: 44) }
+                Button { m.query = "" } label: { Text("clear").font(.zune(size: 18)).foregroundStyle(Z.subtle).frame(minWidth: 44, minHeight: 44) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Clear")
             }

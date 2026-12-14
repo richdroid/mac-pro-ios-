@@ -15,7 +15,37 @@ struct ReportPage: View {
     }
     private var store: Store { Store.shared }
     private var name: String { days == 7 ? "this week" : "this month" }
+    @Environment(\.paneLayout) private var pane
     var body: some View {
+        // Open flat, a Windows 8.1 hub like every other page there (run 144 whole-app review, blocker 2: the report was the
+        // one open-flat page in the phone's language, small capitals over a pivot title).
+        if pane { hub } else { phone }
+    }
+    private var hub: some View {
+        W8Hub(title: name, sections: [
+            Panel(0, "overview") {
+                if let r { FigureGrid(items: figures(r), size: 40).padding(.horizontal, S.margin) } else { WPDots().padding(.horizontal, S.margin) }
+            },
+            Panel(1, "top") {
+                if let r {
+                    VStack(alignment: .leading, spacing: S.section) { lead("artist", r.artists.first); lead("album", r.albums.first); lead("song", r.tracks.first) }
+                }
+            },
+            Panel(2, days == 7 && !store.insights.discoveries.isEmpty ? "new to you" : "who else") {
+                if let r {
+                    let list: [Entry] = days == 7 && !store.insights.discoveries.isEmpty
+                        ? store.insights.discoveries.prefix(10).map { a in Entry(kind: .artists, artist: a.name, album: a.album, track: "", plays: a.plays, image: a.image) }
+                        : Array(r.artists.dropFirst().prefix(10))
+                    LazyVStack(spacing: 0) { ForEach(list) { e in EntryRow(e: e, showRank: false, context: "report") } }.padding(.horizontal, S.margin)
+                }
+            },
+        ], width: { $0 == 0 ? 440 : 480 })
+        .background { Backdrop(ref: r?.albums.first.map { ArtRef(artist: $0.artist, album: $0.album, url: $0.image) } ?? Ground.hubs.pick?.ref) }
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+    }
+    private var phone: some View {
         Page {
             VStack(alignment: .leading, spacing: S.section) {
                 VStack(alignment: .leading, spacing: 0) {

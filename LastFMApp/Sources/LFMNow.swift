@@ -577,8 +577,8 @@ struct RunRow: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Image(systemName: "chevron.down").font(.zune(.footnote, .semibold)).foregroundStyle(.white.opacity(0.85))
-                        .rotationEffect(.degrees(open ? 180 : 0))
+                    // WP's words, not iOS's disclosure arrow (fidelity-audit-1214 F18).
+                    Text(open ? "less" : "more").font(.zune(size: 18)).foregroundStyle(Z.subtle)
                 }
                 .padding(.vertical, S.row / 2)
                 .contentShape(Rectangle())

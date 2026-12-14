@@ -583,7 +583,12 @@ struct ReportLiveTile: View {
                                 body: (s.before > 0 ? change(s.now, s.before) + " on the " + (days == 7 ? "week" : "month") + " before" : "")
                                     + (days == 7 ? store.insights.week.first.map { "\nled by \($0.name)" } ?? "" : ""),
                                 picture: true, backdrop: backdrop)) {
-            TileBars(values: bars, figure: number(s.now))
+            // The bars over the week's artist, darkened, never a big number on flat colour (Richard 12-04 "knockoff
+            // territory"; fidelity-audit-1214 F28, run 144 home-open: "769" on flat magenta).
+            ZStack {
+                if let backdrop { TileCover(ref: backdrop, px: 300).overlay(Color.black.opacity(0.5)) }
+                TileBars(values: bars, figure: number(s.now))
+            }
         } back: {
             if days == 7, let a = store.insights.week.first {
                 TileWords(big: a.name, line: "led the week, \(number(a.plays)) plays", small: "week")

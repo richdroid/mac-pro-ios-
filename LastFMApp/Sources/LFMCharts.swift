@@ -695,7 +695,7 @@ struct WeekPicker: View {
             .modifier(BarFade())
             .background { Backdrop(ref: Ground.hubs.pick?.ref, dim: 0.2) }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Label("Close", systemImage: "xmark") } }
+                ToolbarItem(placement: .cancellationAction) { Button("close") { dismiss() } }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
         }
@@ -708,7 +708,6 @@ struct WeekPicker: View {
                 Text(String(y)).font(.zune(size: 44, .thin)).monospacedDigit().foregroundStyle(.white.opacity(on ? 1 : 0.55))
                 Text(weeks == 1 ? "1 week" : "\(weeks) weeks").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft)
                 Spacer(minLength: 0)
-                if on { Image(systemName: "chevron.right").font(.zune(.subheadline, .semibold)).foregroundStyle(.white.opacity(0.85)) }
             }
             .padding(.vertical, S.pair)
             .contentShape(Rectangle())
