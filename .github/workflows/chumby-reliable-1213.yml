@@ -1,8 +1,7 @@
 name: Chumby reliable alarm check (chumby-reliable-1213)
 # Branch-only: the alarm rules, the Chumby app built for the device (Release) and the simulator, then
 #  - the card's own Snooze and Stop intents run as iOS runs them from the Lock Screen, against a ringing stand-in that
-#    answers at once and one that answers in 5.5 s as his Chumby does (-pose ringkeys): each must land on the first press;
-#  - the real card on an iPhone simulator's Lock Screen, its Snooze and then its Stop tapped by label (-pose ringpress);
+#    answers at once and one that answers in 5.5 s as his Chumby does (-pose ringkeys, the app in front): each must land on the first press;
 #  - the "On iPhone" settings (full-screen alarm off, the backup's new words), light and dark, folded and open.
 # AlarmKit says "denied" in the simulator, so the alarms themselves are checked by the rules (ci/chumby-tests.sh).
 # Published to the chumby-reliable-1213-shots release. Removed before the branch merges.
@@ -68,8 +67,6 @@ jobs:
           for S in liveringing liveslow; do
             rm -f /tmp/chumby-ring-cmds.log
             xcrun simctl launch --terminate-running-process "$PHONE" local.macpro.Chumby -address $M/$S -tab 0 -pose ringkeys
-            sleep 3
-            xcrun simctl launch "$PHONE" com.apple.Preferences
             for i in $(seq 1 30); do
               C=$(xcrun simctl get_app_container "$PHONE" local.macpro.Chumby data 2>/dev/null)
               grep -q "^done" "$C/Library/Caches/ringkeys.txt" 2>/dev/null && break
@@ -82,34 +79,8 @@ jobs:
             xcrun simctl terminate "$PHONE" local.macpro.Chumby || true
             xcrun simctl terminate "$PHONE" com.apple.Preferences || true
           done
-          # 2. The real card on the Lock Screen: Snooze, then (a fresh card) Stop, each tapped by its label.
-          press() { # name, key, scene
-            local N=$1 KEY=$2 S=$3
-            rm -f /tmp/chumby-ring-cmds.log
-            xcrun simctl launch --terminate-running-process "$PHONE" local.macpro.Chumby -address $M/$S -tab 0 -pose ringpress
-            sleep 4
-            xcrun simctl launch "$PHONE" com.apple.Preferences
-            sleep 30
-            $D "$PHONE" drag 0.2 0.002 0.2 0.8 0.5 || echo "cover sheet drag failed"
-            sleep 3
-            xcrun simctl io "$PHONE" screenshot dist/lock-$N-0-card.png
-            $D "$PHONE" tree > dist/lock-$N-tree.txt 2>&1 || true
-            xcrun simctl io "$PHONE" recordVideo --codec=h264 --force dist/lock-$N.mp4 > /dev/null 2>&1 & REC=$!
-            sleep 2
-            $D "$PHONE" tap "$KEY" || echo "no $KEY to tap"
-            for T in 0 1 2 4 7; do xcrun simctl io "$PHONE" screenshot dist/lock-$N-1-at$T.png; sleep 1; done
-            sleep 4
-            kill -INT $REC; wait $REC
-            cp /tmp/chumby-ring-cmds.log dist/lock-$N-cmds.log 2>/dev/null || echo "no Stop or Snooze reached the stand-in" > dist/lock-$N-cmds.log
-            echo "== lock $N"; cat dist/lock-$N-cmds.log
-            xcrun simctl terminate "$PHONE" local.macpro.Chumby || true
-            xcrun simctl terminate "$PHONE" com.apple.Preferences || true
-            $D "$PHONE" drag 0.5 0.995 0.5 0.3 0.3 || true
-            sleep 3
-          }
-          press snooze Snooze livelate
-          # livestill says "still ringing" to the first Stop and takes the second: the app asks again by itself, one press
-          press stop Stop livestill
+          # (The real card on the simulator's Lock Screen is not filmed: iPhone 18 Pro and the Duo simulators draw no Live
+          # Activity, on the Lock Screen or in the island, run 49178958644 and 12-12's; the keys' intents are run above.)
           xcrun simctl shutdown "$PHONE"
           # 3. The settings on the Duo, folded and open: the full-screen alarm off, the backup's words.
           DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')

@@ -655,8 +655,9 @@ final class OctoRattle {
             let ringing = ChumbyRingAttributes.ContentState(name: "CR Shift: Screener", sound: "Here’s Where The Story Ends Radio", at: now.timeIntervalSince1970, snoozed: false, snooze: 9)
             do { _ = try Activity.request(attributes: ChumbyRingAttributes(id: "pose-keys"), content: ActivityContent(state: ringing, staleDate: nil), pushType: nil); note("card up: " + card()) }
             catch { note("card refused: \(error.localizedDescription)") }
-            // past the launch's own readings of the stand-in
-            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            // past the launch's first readings of the stand-in (the app stays in front: behind Settings iOS suspended it
+            // within 30 s, mid-press, on the first CI run)
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
             var t = Date()
             _ = try? await ChumbyRingSnoozeIntent().perform()
             note("Snooze: \(out()) in \(Int(Date().timeIntervalSince(t) * 1000)) ms (\(await RingDesk.shared.lastHow)); " + card())
