@@ -266,8 +266,9 @@ private struct MetroHub: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(h.word).font(.zuneLower(size: size)).tracking(-1.2).foregroundStyle(.white)
                             .lineLimit(1).fixedSize().padding(.leading, -3)
-                        Text(MenuWords.inside(h)).font(.zuneCaps(size: 12, .semibold)).tracking(0.6)
-                            .foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                        Text(MenuWords.inside(h)).textCase(.uppercase).font(.zuneCaps(size: 14))
+                            // Zune HD's small grey capitals of what's inside, regular, untracked (fidelity-audit-1214 F27).
+                            .foregroundStyle(Z.subtle).lineLimit(1)
                     }
                     .frame(width: colW, height: t, alignment: .topLeading)
                     .contentShape(Rectangle())
@@ -1049,8 +1050,9 @@ struct MenuWords: View {
                             .foregroundStyle(.white)
                             .lineLimit(1).fixedSize()
                             .padding(.leading, -3)
-                        Text(Self.inside(h)).font(.zuneCaps(size: 12, .semibold)).tracking(0.6)
-                            .foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                        Text(Self.inside(h)).textCase(.uppercase).font(.zuneCaps(size: 14))
+                            // Zune HD's small grey capitals of what's inside, regular, untracked (fidelity-audit-1214 F27).
+                            .foregroundStyle(Z.subtle).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, minHeight: size * 1.3, alignment: .leading)
                     .contentShape(Rectangle())

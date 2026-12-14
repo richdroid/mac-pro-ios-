@@ -117,8 +117,10 @@ struct RankShade: View {
 // Light 30 pt) and one line under it in PhoneTextSubtleStyle (20 px, 19 pt, the subtle colour), no bold; open flat, in a
 // Windows 8 hub section, the phone ramp is too big, so the old 20/15 there.
 enum ListItem {
-    static func title(_ w8: Bool) -> Font { w8 ? .zune(.title3) : .zune(size: 30, .light) }
-    static func line(_ w8: Bool) -> Font { w8 ? .zune(.subheadline) : .zune(size: 19) }
+    // Open flat, Windows 8's list item (F30): the title Semibold and the line under it Regular, one size (its 11 pt, scaled
+    // to the phone's page), the line in the subtle colour.
+    static func title(_ w8: Bool) -> Font { w8 ? .zune(size: 15, .semibold) : .zune(size: 30, .light) }
+    static func line(_ w8: Bool) -> Font { w8 ? .zune(size: 15) : .zune(size: 19) }
     static func art(_ w8: Bool) -> CGFloat { w8 ? S.art : 60 }
 }
 

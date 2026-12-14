@@ -1278,14 +1278,14 @@ struct WPListPicker<T: Hashable>: View {
     var body: some View {
         let i = CGFloat(items.firstIndex(of: selection) ?? 0)
         VStack(alignment: .leading, spacing: 4) {
-            Text(header).font(.zune(size: 17)).foregroundStyle(.white.opacity(0.6))
+            Text(header).font(.zune(size: 20)).foregroundStyle(Z.subtle)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(items, id: \.self) { t in
                     Button {
                         if open { selection = t; withAnimation(Self.ease) { open = false } }
                         else { withAnimation(Self.ease) { open = true } }
                     } label: {
-                        Text(label(t)).font(.zune(size: 22))
+                        Text(label(t)).font(.zune(size: 25))
                             .foregroundStyle(open && t == selection ? S.accent : .black)
                             .frame(maxWidth: .infinity, minHeight: row, maxHeight: row, alignment: .leading)
                             .padding(.horizontal, 10)
