@@ -124,7 +124,10 @@ struct StoryFigures: View {
                     .lineLimit(1).minimumScaleFactor(0.6)
                 Text(st?.plays == 1 ? "your play" : "your plays").font(.zune(.title3, .light)).foregroundStyle(S.soft).opacity(st?.plays == 0 ? 0 : 1)
             }
-            .opacity(st == nil ? 0 : 1).animation(.easeOut(duration: 0.2), value: st == nil)
+            // No fade of its own: the page sets it at once before its turn-in is pictured, and with WinJS's fadeIn when it
+            // lands after (fidelity-audit-1214 F24: a 0.2 s fade here was mid-way when the turn-in's picture was taken 50 ms
+            // after the story came, so the page turned in with a hole and the figure popped in at the swap).
+            .opacity(st == nil ? 0 : 1)
             .accessibilityElement(children: .combine)
     }
     @ViewBuilder private func grid(_ st: Story?) -> some View {
