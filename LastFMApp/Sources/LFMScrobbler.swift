@@ -231,6 +231,11 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         var announced: Date?
         // The app went to the back during this play: what it heard of it stopped there (function-audit-1214 S10).
         var lapsed = false
+        // The position stopped moving while the player still said "playing" (a pause from the Lock Screen it never reported,
+        // function-audit-1214 S6): since when, so only real listening counts.
+        var frozen: Date?
+        // A reading near the start once: a restart only if the next reading agrees (S8: a route change reads 0 for a moment).
+        var restartSeen = false
         var progress: Double { played + (since.map { Date().timeIntervalSince($0) } ?? 0) }
         // Last.fm's rule: longer than 30 s, and played half its length or four minutes, whichever comes first.
         var threshold: Double { min(duration / 2, 240) }
@@ -381,7 +386,10 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         guard let p = player, var l = live else { return }
         let pos = p.currentPlaybackTime
         // Played again from the top (repeat one, or started over): the last play is done and a new one begins.
-        if pos.isFinite, pos + 5 < l.position, pos < 15, l.progress > 30 {
+        if pos.isFinite, pos + 5 < l.position, pos < 15, l.progress > 30, !l.restartSeen {
+            l.restartSeen = true; live = l; return
+        }
+        if pos.isFinite, pos + 5 < l.position, pos < 15, pos > 0.5, l.progress > 30, l.restartSeen {
             if !l.sent, l.counts { enqueue(l, how: "live") }
             l = Live(item: l.item, artist: l.artist, title: l.title, album: l.album, albumArtist: l.albumArtist, duration: l.duration,
                      started: Date().addingTimeInterval(-pos), since: p.playbackState == .playing ? Date() : nil, position: pos,
@@ -389,6 +397,19 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
             live = l
             nowPlaying()
             return
+        }
+        l.restartSeen = false
+        if pos.isFinite {
+            if abs(pos - l.position) < 0.5 {
+                // Not moving: once for 5 s with "playing" still said, the time since it froze isn't listening.
+                if let s = l.since {
+                    if l.frozen == nil { l.frozen = Date() }
+                    else if let f = l.frozen, Date().timeIntervalSince(f) >= 5 { l.played += max(0, f.timeIntervalSince(s)); l.since = nil }
+                }
+            } else {
+                l.frozen = nil
+                if l.since == nil, p.playbackState == .playing { l.since = Date() }
+            }
         }
         l.position = pos.isFinite ? pos : l.position
         if !l.sent, l.counts {
