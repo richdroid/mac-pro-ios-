@@ -459,7 +459,17 @@ struct QuickLookPresenter: UIViewControllerRepresentable {
         let q = QLPreviewController()
         q.dataSource = c; q.delegate = c
         c.shown = q
-        DispatchQueue.main.async { host.present(q, animated: true) }
+        // From the front-most controller of the window this page is in (a controller placed in a background isn't one
+        // UIKit presents from: CI ea30674 showed nothing). Tried again for a moment if the window isn't there yet.
+        func show(_ tries: Int) {
+            guard var top = host.view.window?.rootViewController else {
+                if tries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { show(tries - 1) } } else { c.shown = nil; url = nil }
+                return
+            }
+            while let p = top.presentedViewController, !p.isBeingDismissed { top = p }
+            top.present(q, animated: true)
+        }
+        DispatchQueue.main.async { show(10) }
     }
 }
 #endif

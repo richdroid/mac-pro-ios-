@@ -918,6 +918,8 @@ struct Screen<Content: View>: View {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                     // The Sound card whole, clear of the bar at the top (gate 12-14).
                     proxy.scrollTo(to, anchor: to == "sound" ? UnitPoint(x: 0.5, y: 0.35) : .top)
+                    // A list's first scroll lands on estimated heights far down Control; the second lands true.
+                    if to == "sound" { try? await Task.sleep(nanoseconds: 700_000_000); proxy.scrollTo(to, anchor: UnitPoint(x: 0.5, y: 0.35)) }
                     return
                 }
                 guard model.pose != "scrolled" || tab == 0 else {
