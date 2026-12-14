@@ -259,11 +259,6 @@ private struct FileIcon: View {
 }
 
 struct MacFilesView: View {
-    #if os(iOS)
-    static let card = Color(uiColor: .secondarySystemGroupedBackground)
-    #else
-    static let card = Color(white: 0.11)
-    #endif
     let model: AppModel
     let folder: MacFolder
     @ObservedObject private var store = MacFilesStore.shared
@@ -353,11 +348,11 @@ struct MacFilesView: View {
             Spacer(minLength: 8)
             trailing
         }
-        .frame(minHeight: 52)
+        // One whole-point height for every row, insets included: rows of fractional height left a 1 px black gap
+        // between two cells (gate 12-14, y=2015 then 2063; a background drawn past the cell didn't cover it).
+        .frame(height: 64)
         .contentShape(Rectangle())
-        // The card's colour drawn a point past each cell: rows of fractional height left a 1 px black gap between two
-        // cells (gate 12-14, y=2015 then 2063).
-        .listRowBackground(Self.card.padding(.vertical, -1))
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
     }
     func folderRow(_ e: MacFolderList.Entry) -> some View {
         let next = MacFolder(place: folder.place, path: MacFilesStore.join(folder.path, e.name), name: e.name)
