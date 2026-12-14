@@ -1268,7 +1268,8 @@ struct W8Hub: View {
                         Store.shared.scrolling = ph != .idle
                         // "land N" for the films (ci/lfm-sim.sh lands): a hub pans freely, so a pan that came to rest
                         // over 40 pt on is 1, back is -1, none 0 (runs 139-141: no line, so LANDS NONE said nothing).
-                        if old == .idle, ph == .interacting { panFrom = hubX }
+                        HitchLog.shared.note("phase hub \(old) > \(ph) x \(Int(hubX))")
+                        if panFrom == nil, ph != .idle { panFrom = hubX }
                         if ph == .idle, let from = panFrom {
                             panFrom = nil
                             let d = hubX - from

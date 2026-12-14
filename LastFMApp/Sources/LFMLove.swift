@@ -201,6 +201,9 @@ private final class HoldWatch: UIGestureRecognizer, UIGestureRecognizerDelegate 
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         for t in touches { TouchClock.shared.lifted(at: t.timestamp) }
+        // For the films: every lift, with its travel, so a swipe that reached the app is told from one that never did
+        // (runs 140-143: pivot and hub swipes begun on list rows never moved the page).
+        MainActor.assumeIsolated { HitchLog.shared.note("touch " + TouchClock.shared.summary) }
         if event.allTouches?.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) ?? true { state = .failed }
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
