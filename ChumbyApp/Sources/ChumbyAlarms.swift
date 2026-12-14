@@ -482,7 +482,10 @@ struct NapSection: View {
     // and nothing to change. The time left is said in whole minutes and moves once a minute, so the row never flickers.
     func napRow(_ due: Date) -> some View {
         let nap = model.napAlarm
-        let own = nap == nil
+        // The Chumby's own nap (cmd nap) only while the Chumby says one is set: with neither, the nap is gone and the row is
+        // leaving (it read "Set on the Chumby" as it faded after being turned off: gate 12-14).
+        let own = nap == nil && model.sys.nap > 0
+        let gone = nap == nil && !own
         return TimelineView(.periodic(from: .now, by: 30)) { ctx in
             let left = max(due.timeIntervalSince(ctx.date), 0)
             // Its whole length, from when this phone set it; set elsewhere, an hour stands in, so the tide still falls.
@@ -491,7 +494,8 @@ struct NapSection: View {
             AlarmRow(clock: clockParts(due), title: "Nap",
                      // The hero above counts the time down to the second; this row says only the sound (never a second, rounded
                      // countdown that disagrees with it), and "Rings any moment" for the last minute.
-                     detail: left < 60 ? "Rings any moment" : own ? "Set on the Chumby" : nap?.soundText ?? "",
+                     // Turned off: "Turning off…" while the Chumby works (as Stopping… and Snoozing… say, 12-12), "Off" as it leaves.
+                     detail: model.napSwitch.cancelling ? "Turning off…" : gone ? "Off" : left < 60 ? "Rings any moment" : own ? "Set on the Chumby" : nap?.soundText ?? "",
                      on: model.napSwitch.shown(napSet: true), mark: "nap",
                      tile: AnyView(NapTile(left: min(left / total, 1))),
                      // Off at the flick, held while the Chumby works (NapSwitch); it was a constant on, so it snapped back.
@@ -798,6 +802,7 @@ struct WokeUpTo: View {
             let fits = width > 0 && n * Self.smallest + spacing <= avail
             let side = fits ? min(Self.largest, (avail - spacing) / n) : Self.peeking(list, avail: avail)
             Section {
+                ScrollViewReader { strip in
                 ScrollView(.horizontal, showsIndicators: false) {
                     // Not lazy: the card is as tall as its tallest tile always, not the leading group's (a one-song ring
                     // arriving shrank it and cut the captions under its edge, gate 11-12). At most 8 rings.
@@ -814,6 +819,15 @@ struct WokeUpTo: View {
                 }
                 .contentMargins(.horizontal, Self.inset, for: .scrollContent)
                 .scrollDisabled(fits)
+                // For the build's film: the strip carried to its end and back, as a drag would.
+                .task {
+                    guard ChumbyModel.pose == "wokescroll" else { return }
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    if let last = shown.last?.id { withAnimation(.smooth(duration: 1.2)) { strip.scrollTo(last, anchor: .trailing) } }
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    if let first = shown.first?.id { withAnimation(.smooth(duration: 1.2)) { strip.scrollTo(first, anchor: .leading) } }
+                }
+                }
                 // Which ends have more past them, read from where the covers themselves sit in the strip's visible
                 // bounds (the scroll geometry's own sums left the far end faded with the last cover whole on the line:
                 // gate on 1075bc4).

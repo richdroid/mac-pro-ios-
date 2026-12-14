@@ -2846,6 +2846,13 @@ struct SoundsTab: View {
                     .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
                     // For the build (the mock's fail scene): an alarm's sound, the alarm volume and the fade each turned
                     // down, so their notes are seen under their rows (soundsfail).
+                    // For the build's film: Fade in's list page pushed, and back (here, on a card always drawn: the row itself
+                    // is off screen folded until scrolled to).
+                    .task {
+                        guard ChumbyModel.pose == "fadepage" else { return }
+                        try? await Task.sleep(nanoseconds: 6_000_000_000); choosing = SoundChooser(id: "fade", title: "Fade in")
+                        try? await Task.sleep(nanoseconds: 4_000_000_000); choosing = nil
+                    }
                     .task {
                         guard ChumbyModel.pose == "soundsfail" else { return }
                         for _ in 0..<60 where mine.isEmpty || model.state.volume < 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
@@ -2876,6 +2883,9 @@ struct SoundsTab: View {
                     .task { await MacMusicPose.sounds(model) { openPicker() } }
                 }
             } header: { SectionHead(icon: "speaker.wave.2.fill", text: "Now") }
+            // Straight under Now, above the stations (Richard, 12-02: "woke up to farther up"; the gate on 12-14 found it
+            // back under Pandora on main).
+            WokeUpTo()
             // His Pandora stations, each played now with a tap (11-25); the Now card above shows it starting, playing, and
             // its Stop. The stations themselves are kept under Stations, beside the alarms that play them.
             if !model.state.pandora.isEmpty {
@@ -2889,7 +2899,6 @@ struct SoundsTab: View {
                 } header: { SectionHead(icon: "radio", text: "Pandora") }
                     .task { await PandoraPose.run(model) }
             }
-            WokeUpTo()
         } right: {
             Section {
                 // A row arriving with a fresher reading slides into its place rather than reshuffling the list in a frame.
@@ -2926,7 +2935,7 @@ struct SoundsTab: View {
                 // Fade in opens its list page, so it's a navigation row: name, value, › (Richard, 12-14).
                 Button { choosing = SoundChooser(id: "fade", title: "Fade in") } label: {
                     HStack(spacing: 12) {
-                        Text("Fade in")
+                        Text("Fade in").font(.body.weight(.semibold))
                         Spacer(minLength: 8)
                         Text(picked["fade"] ?? Self.fades.first { $0.0 == model.state.fade }?.1 ?? "\(model.state.fade) seconds")
                             .foregroundStyle(.secondary).multilineTextAlignment(.trailing).transaction { $0.animation = nil }
@@ -2937,12 +2946,6 @@ struct SoundsTab: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Fade in, \(picked["fade"] ?? Self.fades.first { $0.0 == model.state.fade }?.1 ?? "\(model.state.fade) seconds")")
                 .accessibilityHint("Opens the fade lengths")
-                // For the build's film: Fade in's list page pushed from its row, and back.
-                .task {
-                    guard ChumbyModel.pose == "fadepage" else { return }
-                    try? await Task.sleep(nanoseconds: 6_000_000_000); choosing = SoundChooser(id: "fade", title: "Fade in")
-                    try? await Task.sleep(nanoseconds: 4_000_000_000); choosing = nil
-                }
                 MarkNote(mark: "fade").noteRow(lead: 0)
             } header: { SectionHead(icon: "alarm", text: "Alarms play", color: ChumbyPalette.sub(dark)) }
             .animation(.snappy, value: mine.map(\.key))

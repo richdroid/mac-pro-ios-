@@ -78,7 +78,8 @@ jobs:
               up; sleep 2; up; sleep 2; snap napeditor-after-$MODE-$P; quit
               # Sounds: Woke up to and Alarms play (folded, scrolled down to Alarms play too).
               launch soundsmany 3 none macpins; sleep 14; snap sounds-$MODE-$P
-              if [ $P = closed ]; then up; sleep 2; snap sounds-mid-$MODE-$P; up; sleep 2; snap sounds-low-$MODE-$P; fi
+              if [ $P = closed ]; then up; sleep 2; snap sounds-mid-$MODE-$P; up; sleep 2; snap sounds-low-$MODE-$P; up; sleep 2; snap sounds-lower-$MODE-$P; fi
+              if [ $P = openup ]; then up; sleep 2; snap sounds-low-$MODE-$P; up; sleep 2; snap sounds-lower-$MODE-$P; fi
               quit
               # Tinker's Pinned with no pins: the calm empty state.
               launch "" 4 none macnopins; sleep 10; snap pinsnone-$MODE-$P; quit
@@ -88,20 +89,26 @@ jobs:
             rec chumby-napswitch-film-$P
             launch livenap 2 napswitch macpins; sleep 7; snap napswitch-flicked-$P; sleep 9; snap napswitch-after-$P
             stoprec napswitch-$P; quit
+            # The same on a Chumby that turns the save down: back on, with the note saying why.
+            rec chumby-napfail-film-$P
+            launch livenapfail 2 napswitch macpins; sleep 6.5; snap napfail-flicked-$P; sleep 7; snap napfail-after-$P
+            stoprec napfail-$P; quit
             # Fade in's page pushed from its row (6 s in) and back (10 s in).
             rec chumby-fadepage-film-$P
             launch soundsmany 3 fadepage macpins
-            if [ $P = closed ]; then sleep 2; up; sleep 1; up; sleep 4; else sleep 7.5; fi
-            snap fadepage-pushed-$P; sleep 6
+            sleep 9; snap fadepage-pushed-$P; sleep 6
             stoprec fadepage-$P; quit
             # Woke up to scrolled sideways (folded and open portrait, where it scrolls).
             rec chumby-woke-film-$P
-            launch soundsmany 3 none macpins; sleep 10
-            for i in 1 2; do $D "$DEVICE" drag 0.85 0.42 0.2 0.42 0.5 || echo "drag failed"; sleep 1.5; done
+            # (the strip carried to its end at 5 s and back at 8 s by the wokescroll pose; folded, the page is first
+            # drawn up a little so the strip is on screen)
+            launch soundsmany 3 wokescroll macpins
+            if [ $P = closed ]; then sleep 2; $D "$DEVICE" drag 0.5 0.75 0.5 0.45 0.6 || echo "drag failed"; sleep 4.5; else sleep 6.5; fi
+            snap woke-end-$P; sleep 5; snap woke-back-$P
             stoprec woke-$P; quit
             # Pins from a Mac still waking: "Looking for your pins…", then the list, never "Can't reach".
             rec chumby-pinslate-film-$P
-            launch "" 4 none macpinslate; sleep 4; snap pinslate-early-$P; sleep 10; snap pinslate-late-$P
+            launch "" 4 none macpinslate; sleep 6; snap pinslate-early-$P; sleep 10; snap pinslate-late-$P
             stoprec pinslate-$P; quit
             # A Mac that never answers: still looking at 8 s, said calmly only after 25 s.
             xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -mac http://127.0.0.1:9

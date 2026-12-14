@@ -33,6 +33,8 @@ struct Pin: Decodable, Identifiable, Equatable {
     func load() async {
         asking += 1
         let mine = asking, began = Date()
+        // A new ask has its own patience: an earlier one's "Can't reach the Mac" goes back to looking (gate 12-14).
+        if failed { failed = false; loaded = pins.isEmpty ? false : loaded }
         while !Task.isCancelled, mine == asking {
             if await fetch() { return }
             if Task.isCancelled || mine != asking { return }
