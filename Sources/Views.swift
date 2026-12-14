@@ -2998,6 +2998,8 @@ struct ControlTab: View {
             }
         }
         if side != .left {
+            // The Mac's output, volume and mute, whether or not music plays (macpro-remote-1214).
+            MacSoundSection()
             if let list = s.services {
                 Section("Services") {
                     ForEach(list) { v in

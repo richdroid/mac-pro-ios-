@@ -56,7 +56,7 @@ const consoleState = { running: true, frontmost: true, fullscreen: true, page: '
 let filmAt = 0, filmAsked = 0, cycleAt = 0, cycleAsked = 0;
 const clocks = {};
 let pressed9061 = { n: 0, playing: true, vol: 50, lyricsOff: false, pos: 74, posAt: 0 }, last9061 = 0;   // back to the first song after 8 s without a read (a new film)
-const coverAsked = { n: 0, at: 0 };
+const coverAsked = { n: 0, at: 0 }, soundNow = { level: 62, muted: false, out: '' };
 module.exports = (q, s) => {
   const u = new URL(q.url, 'http://x');
   // Music on the Mac (the Dashboard's Music section), one state per port (ci/mock-chumby.js listens on each):
@@ -147,7 +147,9 @@ module.exports = (q, s) => {
     s.end(JSON.stringify({ ok: true })); return true;
   }
   if (u.pathname === '/api/mac/music/now') { if (mp === 9066) { setTimeout(() => s.end(JSON.stringify(musicNow)), 8000); return true; } s.end(JSON.stringify(musicNow)); return true; }
-  if (u.pathname === '/api/mac/audio') { s.end(JSON.stringify({ outputs: [{ id: 'hk', name: 'HK Invoke_C20142', connected: lyricsOn && mp !== 9063 }, { id: 'mbp', name: 'Mac Pro Speakers', connected: false }], preferred: 'hk' })); return true; }
+  // 12-14: as the bridge answers now, with kinds, the current output and the volume (Control's Sound card).
+  if (u.pathname === '/api/mac/audio') { const hk = lyricsOn && mp !== 9063; s.end(JSON.stringify({ outputs: [{ id: 'hk', name: 'HK Invoke_C20142', kind: 'bluetooth', paired: true, connected: hk, current: hk && soundNow.out !== 'mbp' }, { id: 'mbp', name: 'Mac Pro Speakers', kind: 'builtin', connected: false, current: !hk || soundNow.out === 'mbp' }], preferred: 'hk', volume: { level: soundNow.level, muted: soundNow.muted } })); return true; }
+  if (q.method === 'POST' && u.pathname === '/api/mac/audio/volume') { let b = ''; q.on('data', c => { b += c; }); q.on('end', () => { let j = {}; try { j = JSON.parse(b); } catch {} if (j.level != null) soundNow.level = j.level; if (typeof j.muted === 'boolean') soundNow.muted = j.muted; setTimeout(() => s.end(JSON.stringify({ ok: true, volume: { level: soundNow.level, muted: soundNow.muted } })), 250); }); return true; }
   if (q.method === 'POST' && (u.pathname === '/api/mac/music/session' || u.pathname.startsWith('/api/mac/audio/'))) {
     if (mp === 9064) { setTimeout(() => s.end(JSON.stringify({ ok: true })), 40000); return true; }
     if (mp === 9065) { s.end(JSON.stringify({ ok: false, say: 'Apple Music didn’t open on the Mac. Try again in a moment.' })); return true; }

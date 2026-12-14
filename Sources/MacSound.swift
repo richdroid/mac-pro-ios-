@@ -1,0 +1,155 @@
+import SwiftUI
+
+// Control's Sound card (macpro-remote-1214): the Mac's output, its volume and mute, there whether or not music plays (the
+// Dashboard's Music card has them only during a session). Each change shows at the touch and the Mac's answer confirms
+// it; the last reading shows at once on arrival. GET /api/mac/audio, POST /api/mac/audio/{select,volume}.
+
+struct MacAudio: Decodable, Equatable {
+    struct Output: Decodable, Equatable, Identifiable {
+        let id: String
+        let name: String
+        var kind: String?
+        var paired: Bool?
+        var connected: Bool?
+        var current: Bool?
+    }
+    struct Volume: Decodable, Equatable { var level: Double; var muted: Bool }
+    var outputs: [Output]
+    var volume: Volume?
+}
+
+struct MacSoundSection: View {
+    @EnvironmentObject var model: AppModel
+    @StateObject private var feed = FeedReader<MacAudio>("/api/mac/audio")
+    // What his finger set, shown until the Mac's reading agrees (or a few seconds pass).
+    @State private var level: Double?
+    @State private var muted: Bool?
+    @State private var picked: String?
+    @State private var busy: String?
+    @State private var fail: String?
+    @State private var sendAt = Date.distantPast
+    @State private var settleTask: Task<Void, Never>?
+
+    private var outputs: [MacAudio.Output] { feed.value?.outputs ?? [] }
+    private var current: MacAudio.Output? { outputs.first { $0.id == (picked ?? "") } ?? outputs.first { $0.current == true } }
+    private var shownLevel: Double { level ?? feed.value?.volume?.level ?? 0 }
+    private var shownMuted: Bool { muted ?? feed.value?.volume?.muted ?? false }
+    private static func symbol(_ o: MacAudio.Output) -> String {
+        switch o.kind {
+        case "bluetooth": return o.name.localizedCaseInsensitiveContains("airpods") ? "airpods" : "hifispeaker.fill"
+        case "hdmi": return "tv"
+        default: return "speaker.wave.2.fill"
+        }
+    }
+
+    var body: some View {
+        Section {
+            if feed.value == nil {
+                if feed.away { Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary) }
+                else { HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Asking the Mac…").foregroundStyle(.secondary) } }
+            } else {
+                outputRow
+                if feed.value?.volume != nil { volumeRow }
+                if let fail { FailText(fail) }
+            }
+        } header: { Text("Sound") }
+        .disabled(feed.away)
+        .taskInFront { await feed.loop(model, every: 10) }
+    }
+
+    private var outputRow: some View {
+        Menu {
+            // Connected first, as the Mac's own Sound menu lists them; a paired speaker that's off connects when picked.
+            ForEach(outputs) { o in
+                Button { choose(o) } label: {
+                    if o.id == current?.id { Label(MacMusicSection.plain(o.name), systemImage: "checkmark") }
+                    else { Text(MacMusicSection.plain(o.name) + (o.connected == true ? "" : " (connects)")) }
+                }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: current.map(Self.symbol) ?? "speaker.wave.2.fill").foregroundStyle(macBlue).frame(width: 26)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Output").foregroundStyle(Color.primary)
+                    Text(busy == "output" ? "Switching…" : MacMusicSection.plain(current?.name ?? "None")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if busy == "output" { ProgressView().controlSize(.small) }
+                else { Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3)) }
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("sound.output")
+    }
+
+    private var volumeRow: some View {
+        HStack(spacing: 12) {
+            Button { setMuted(!shownMuted) } label: {
+                Image(systemName: shownMuted ? "speaker.slash.fill" : "speaker.wave.1.fill")
+                    .foregroundStyle(shownMuted ? Color.red : macBlue).frame(width: 26, height: 30).contentShape(Rectangle())
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(shownMuted ? "Unmute the Mac" : "Mute the Mac")
+            .accessibilityIdentifier("sound.mute")
+            Slider(value: Binding(get: { shownLevel }, set: { slide($0) }), in: 0...100) { editing in if !editing { send(final: true) } }
+                .tint(shownMuted ? Color.secondary : macBlue)
+                .accessibilityLabel("The Mac’s volume")
+                .accessibilityIdentifier("sound.volume")
+            Text("\(Int(shownLevel.rounded()))").font(.footnote).foregroundStyle(.secondary).monospacedDigit().frame(width: 30, alignment: .trailing)
+                .contentTransition(.numericText())
+        }
+        .opacity(shownMuted ? 0.75 : 1)
+    }
+
+    // MARK: Changes: shown at once, sent, confirmed by the Mac's answer.
+
+    private func choose(_ o: MacAudio.Output) {
+        guard o.id != current?.id, busy == nil else { return }
+        let before = picked
+        withAnimation(Motion.quick) { picked = o.id; busy = "output"; fail = nil }
+        let api = model.api
+        Task {
+            let r = try? await api.macDo("/api/mac/audio/select", ["id": o.id], timeout: 30)
+            await feed.read(api, query: "?fresh")
+            withAnimation(Motion.quick) {
+                busy = nil
+                if r?.done != true { picked = before; fail = r?.error ?? r?.say ?? "The Mac didn’t switch to \(MacMusicSection.plain(o.name))." }
+                else { picked = nil }
+            }
+        }
+    }
+    private func setMuted(_ m: Bool) {
+        withAnimation(Motion.quick) { muted = m; fail = nil }
+        post(["muted": m])
+    }
+    private func slide(_ v: Double) {
+        level = v
+        // While sliding, a step every 0.15 s at most: the Mac follows the finger without a queue of stale levels.
+        if Date().timeIntervalSince(sendAt) > 0.15 { send(final: false) }
+    }
+    private func send(final: Bool) {
+        guard let l = level else { return }
+        sendAt = Date()
+        var body: [String: Any] = ["level": Int(l.rounded())]
+        // Moving the slider on a muted Mac unmutes it, as the Mac's own volume keys do.
+        if shownMuted, l > 0 { body["muted"] = false; muted = false }
+        post(body, settle: final)
+    }
+    private func post(_ body: [String: Any], settle: Bool = true) {
+        let api = model.api
+        Task {
+            let r = try? await api.macDo("/api/mac/audio/volume", body, timeout: 10)
+            if r?.done != true { withAnimation(Motion.quick) { fail = r?.error ?? r?.say ?? "The Mac didn’t take that." } }
+            guard settle else { return }
+            // The Mac's reading takes over once it has had a moment to agree.
+            settleTask?.cancel()
+            settleTask = Task {
+                await feed.read(api)
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(Motion.quick) { level = nil; muted = nil }
+            }
+        }
+    }
+}
