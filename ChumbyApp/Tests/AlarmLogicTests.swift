@@ -1173,6 +1173,12 @@ do {
     let kept = BackupPlan.Entry(id: hushNext, ringAt: ringAt.addingTimeInterval(70_200), name: ring.name, fireAt: ringAt.addingTimeInterval(70_203))
     let stop = BackupPlan.shownOff(BackupPlan.handled([s, kept], now: ringAt.addingTimeInterval(30), name: ring.name))
     expect(stop.entries.isEmpty && Set(stop.cancel.map(\.id)) == [hush, hushNext] && stop.cancel.count == 2, "a Stop takes every ring alarm away, each once")
+    // One loud alarm up per ring (gate 12-13: from 3:30 to 4:00 both were up): the second backup sounding takes the first.
+    let mainE = BackupPlan.Entry(id: main, ringAt: ringAt, name: ring.name, fireAt: ringAt.addingTimeInterval(300), again: 60)
+    expect(BackupPlan.yielding([e], to: [mainE], now: ringAt.addingTimeInterval(200)).cancel.isEmpty, "3:28: only the +90 s backup sounds, it stays")
+    expect(BackupPlan.yielding([e], to: [mainE], now: ringAt.addingTimeInterval(301)).cancel.map(\.id) == [early], "3:30: the second sounds, the first goes")
+    let movedMain = BackupPlan.Entry(id: main, ringAt: ringAt, name: ring.name, fireAt: ringAt.addingTimeInterval(900), again: 60)
+    expect(BackupPlan.yielding([e], to: [movedMain], now: ringAt.addingTimeInterval(301)).cancel.isEmpty, "a second backup moved on by a snooze takes nothing yet")
 }
 
 // 12-13: the week's calendar wake-ups on his real list (three of his own), the Sat 12-19 10 AM overtime among them.
