@@ -21,6 +21,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # Scrobbling's rules on their own (LastFMApp/Tests): a failing case stops the build.
+      - name: Scrobble rules tests
+        run: ci/lfm-rules-test.sh
       - name: Generate Xcode project
         run: |
           brew install xcodegen

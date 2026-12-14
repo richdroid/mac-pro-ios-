@@ -189,16 +189,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     var detail: String? = nil
 }
 
-struct PendingScrobble: Codable, Hashable {
-    let artist: String
-    let title: String
-    let album: String
-    let albumArtist: String
-    let started: Int
-    let duration: Int?
-    let how: String
-    let item: UInt64
-}
+// PendingScrobble and the rules: LFMScrobbleRules.swift.
 
 // MARK: - The scrobbler
 
@@ -431,7 +422,7 @@ struct PendingScrobble: Codable, Hashable {
         // library's last-played time (function-audit-1214 S1: a paused song was scrobbled live and again by catch-up).
         if how == "live" {
             var c = loadCounts()
-            if !c.isEmpty { c[l.item] = max(c[l.item] ?? 0, l.base + 1); saveCounts(c) }
+            if !c.isEmpty { c[l.item] = ScrobbleRules.liveBaseline(stored: c[l.item], base: l.base); saveCounts(c) }
         }
     }
 
@@ -444,10 +435,11 @@ struct PendingScrobble: Codable, Hashable {
         for (k, v) in c.plays { if let id = UInt64(k) { out[id] = v } }
         return out
     }
-    private nonisolated static func readLibrary() -> [(id: UInt64, plays: Int, last: Date?, artist: String, title: String, album: String, albumArtist: String, duration: Double)] {
+    private nonisolated static func readLibrary() -> [LibraryPlay] {
         (MPMediaQuery.songs().items ?? []).compactMap { it in
             guard it.playCount > 0, let t = it.title, let a = it.artist ?? it.albumArtist else { return nil }
-            return (it.persistentID, it.playCount, it.lastPlayedDate, a, t, it.albumTitle ?? "", it.albumArtist ?? "", it.playbackDuration)
+            return LibraryPlay(id: it.persistentID, plays: it.playCount, last: it.lastPlayedDate, artist: a, title: t,
+                               album: it.albumTitle ?? "", albumArtist: it.albumArtist ?? "", duration: it.playbackDuration)
         }
     }
     private func snapshotCounts() async {
@@ -468,37 +460,10 @@ struct PendingScrobble: Codable, Hashable {
         let before = loadCounts()
         guard !before.isEmpty else { await snapshotCounts(); markCaughtUp(Date()); return }
         let items = await Task.detached(priority: .utility) { Self.readLibrary() }.value
-        let floor = Date().addingTimeInterval(-14 * 86400 + 600)
-        var found: [PendingScrobble] = []
-        for it in items {
-            // A song not seen at the last look (new to the library) counts as one play, never its whole count.
-            let new = before[it.id].map { it.plays - $0 } ?? 1
-            guard new > 0, let last = it.last, last > floor else { continue }
-            let len = it.duration > 30 ? it.duration : 210
-            for k in 0..<min(new, 20) {
-                let start = last.addingTimeInterval(-len * Double(k + 1))
-                guard start > floor else { break }
-                found.append(PendingScrobble(artist: it.artist, title: it.title, album: it.album, albumArtist: it.albumArtist, started: Int(start.timeIntervalSince1970),
-                                             duration: it.duration > 0 ? Int(it.duration) : nil, how: "caught up", item: it.id))
-            }
-        }
         // Not twice what the live watch already queued or sent.
-        let sent = log.filter { $0.kind == .scrobbled || $0.kind == .duplicate }
-        found = found.filter { f in
-            !queue.contains { $0.item == f.item && abs($0.started - f.started) < Self.window(f.duration) } &&
-            !sent.contains { $0.artist.lowercased() == f.artist.lowercased() && $0.title.lowercased() == f.title.lowercased() && abs(Int($0.played) - f.started) < Self.window(f.duration) }
-        }
-        // Plays can't overlap: sorted newest first, each one moved to end before the next one began.
-        found.sort { $0.started > $1.started }
-        var next = Int.max
-        found = found.compactMap { f in
-            let len = f.duration ?? 210
-            let s = min(f.started, next - len)
-            guard Double(s) > floor.timeIntervalSince1970 else { return nil }
-            next = s
-            return PendingScrobble(artist: f.artist, title: f.title, album: f.album, albumArtist: f.albumArtist, started: s, duration: f.duration, how: f.how, item: f.item)
-        }
-        queue.append(contentsOf: found.reversed())
+        let sent = log.filter { $0.kind == .scrobbled || $0.kind == .duplicate }.map { (artist: $0.artist, title: $0.title, started: Int($0.played)) }
+        let found = ScrobbleRules.caughtUp(items, before: before, now: Date(), queue: queue, sent: sent)
+        queue.append(contentsOf: found)
         saveQueue()
         saveCounts(Dictionary(items.map { ($0.id, $0.plays) }) { a, _ in a })
         markCaughtUp(Date())
@@ -508,10 +473,33 @@ struct PendingScrobble: Codable, Hashable {
 
     // What's waiting, checked against Last.fm's own list around those moments, sent fifty at a time.
     func flush() async {
-        guard ready, !sending, !queue.isEmpty, let sk = LFMAccount.shared.sessionKey else { return }
+        guard ready, !sending, !queue.isEmpty, LFMAccount.shared.sessionKey != nil else { return }
+        // Backing off after a failure (function-audit-1214 S4): every live scrobble asked again 5 s later.
+        if let r = retryAt, r > Date() { return }
         sending = true
         defer { sending = false }
-        let batch = Array(queue.sorted { $0.started < $1.started }.prefix(50))
+        // Every batch in this one go (S3: only the first 50 went per trigger), oldest first, while each makes progress.
+        while ready, let sk = LFMAccount.shared.sessionKey {
+            let batch = ScrobbleRules.batch(queue, now: Int(Date().timeIntervalSince1970))
+            guard !batch.isEmpty, await send(batch, sk) else { break }
+        }
+    }
+    @ObservationIgnored private var retryAt: Date? = UserDefaults.standard.object(forKey: "scrobble.retryAt") as? Date
+    @ObservationIgnored private var failures = UserDefaults.standard.integer(forKey: "scrobble.failures")
+    private func failed() {
+        failures += 1
+        retryAt = Date().addingTimeInterval(ScrobbleRules.backoff(attempt: failures))
+        UserDefaults.standard.set(failures, forKey: "scrobble.failures"); UserDefaults.standard.set(retryAt, forKey: "scrobble.retryAt")
+    }
+    private func succeeded() {
+        guard failures > 0 || retryAt != nil else { return }
+        failures = 0; retryAt = nil
+        UserDefaults.standard.removeObject(forKey: "scrobble.failures"); UserDefaults.standard.removeObject(forKey: "scrobble.retryAt")
+    }
+    private static func key(_ p: PendingScrobble) -> String { "\(p.item)|\(p.started)" }
+
+    // One call's worth, checked against Last.fm's own list around those moments first. True when the queue moved on.
+    private func send(_ batch: [PendingScrobble], _ sk: String) async -> Bool {
         let lo = (batch.map(\.started).min() ?? 0) - 900, hi = (batch.map(\.started).max() ?? 0) + 900
         // What Last.fm already has then (another scrobbler, a second device): never counted twice.
         var there: [(String, String, Int)] = []
@@ -521,62 +509,89 @@ struct PendingScrobble: Codable, Hashable {
                 return (Self.norm(t["artist"]["#text"].string ?? t["artist"].text), Self.norm(t["name"].text), u)
             }
         }
-        var send: [PendingScrobble] = []
+        var out: [PendingScrobble] = []
         for p in batch {
-            let window = Self.window(p.duration)
-            if there.contains(where: { $0.0 == Self.norm(p.artist) && $0.1 == Self.norm(p.title) && abs($0.2 - p.started) < window }) {
+            if there.contains(where: { $0.0 == Self.norm(p.artist) && $0.1 == Self.norm(p.title) && abs($0.2 - p.started) < Self.window(p.duration) }) {
                 note(ScrobbleNote(at: Date().timeIntervalSince1970, played: Double(p.started), artist: p.artist, title: p.title, album: p.album, kind: .duplicate, how: p.how, detail: "Already on Last.fm"))
-            } else { send.append(p) }
+            } else { out.append(p) }
         }
-        var done = Set(batch.map { "\($0.item)|\($0.started)" })
-        if !send.isEmpty {
-            var params = ["sk": sk]
-            for (i, p) in send.enumerated() {
-                params["artist[\(i)]"] = p.artist; params["track[\(i)]"] = p.title; params["timestamp[\(i)]"] = "\(p.started)"
-                if !p.album.isEmpty { params["album[\(i)]"] = p.album }
-                if !p.albumArtist.isEmpty, p.albumArtist != p.artist { params["albumArtist[\(i)]"] = p.albumArtist }
-                if let d = p.duration { params["duration[\(i)]"] = "\(d)" }
-            }
+        var done = Set(batch.map(Self.key))
+        var held: [String: Int] = [:]
+        if !out.isEmpty {
             do {
-                let j = try await LFMSigned.call("track.scrobble", params, post: true)
-                let results = j["scrobbles"]["scrobble"].array
-                for (i, p) in send.enumerated() {
-                    let r = i < results.count ? results[i] : J(nil)
-                    let code = r["ignoredMessage"]["code"].int ?? 0
-                    if code == 0 {
-                        note(ScrobbleNote(at: Date().timeIntervalSince1970, played: Double(p.started), artist: p.artist, title: p.title, album: p.album, kind: .scrobbled, how: p.how))
-                    } else {
-                        let why = [1: "Artist ignored by Last.fm", 2: "Track ignored by Last.fm", 3: "Too old for Last.fm", 4: "Time in the future", 5: "Daily limit reached"][code] ?? "Ignored by Last.fm"
-                        note(ScrobbleNote(at: Date().timeIntervalSince1970, played: Double(p.started), artist: p.artist, title: p.title, album: p.album, kind: .ignored, how: p.how, detail: why))
+                try await scrobble(out, sk, held: &held)
+                succeeded()
+            } catch {
+                let code: Int? = { if case LFMError.api(let c, _) = error { return c }; return nil }()
+                switch ScrobbleRules.failure(apiCode: code) {
+                case .reauth:
+                    // The session was revoked on last.fm: connect again; nothing is lost from the queue.
+                    LFMAccount.shared.signOut()
+                    return false
+                case .retry:
+                    // Offline, Last.fm away or busy, rate-limited: kept, tried again after a growing wait.
+                    failed()
+                    return false
+                case .isolate:
+                    // One bad scrobble fails the whole call: each alone, and only the one Last.fm refuses is let go.
+                    for (i, p) in out.enumerated() {
+                        do { try await scrobble([p], sk, held: &held); succeeded() }
+                        catch {
+                            let c: Int? = { if case LFMError.api(let c, _) = error { return c }; return nil }()
+                            if ScrobbleRules.failure(apiCode: c) == .isolate {
+                                note(ScrobbleNote(at: Date().timeIntervalSince1970, played: Double(p.started), artist: p.artist, title: p.title, album: p.album, kind: .failed, how: p.how, detail: "Not taken by Last.fm"))
+                            } else {
+                                // Last.fm away again: this one and the rest stay queued.
+                                for q in out[i...] { done.remove(Self.key(q)) }
+                                if c == 9 { LFMAccount.shared.signOut() } else { failed() }
+                                break
+                            }
+                        }
                     }
                 }
-            } catch LFMError.api(let code, _) where code == 9 {
-                // The session was revoked on last.fm: connect again; nothing is lost from the queue.
-                LFMAccount.shared.signOut()
-                done = []
-            } catch {
-                // Offline or Last.fm away: kept for next time.
-                done = []
             }
         }
-        if !done.isEmpty {
-            queue.removeAll { done.contains("\($0.item)|\($0.started)") }
+        // Held for tomorrow (the daily limit): kept, with the time it may go again.
+        for (k, until) in held {
+            done.remove(k)
+            if let i = queue.firstIndex(where: { Self.key($0) == k }) { queue[i].notBefore = until }
+        }
+        if !done.isEmpty || !held.isEmpty {
+            queue.removeAll { done.contains(Self.key($0)) }
             saveQueue()
             // A new scrobble changes his figures: the store's next look picks it up.
             WidgetCenter.shared.reloadTimelines(ofKind: "now")
         }
-        // The rest, now: `sending` is let go first, or the call below found it held and returned at once, so only 50 went
-        // per trigger (function-audit-1214 S3).
-        if !queue.isEmpty, !done.isEmpty { sending = false; await flush() }
+        return !done.isEmpty
+    }
+    private func scrobble(_ send: [PendingScrobble], _ sk: String, held: inout [String: Int]) async throws {
+        var params = ["sk": sk]
+        for (i, p) in send.enumerated() {
+            params["artist[\(i)]"] = p.artist; params["track[\(i)]"] = p.title; params["timestamp[\(i)]"] = "\(p.started)"
+            if !p.album.isEmpty { params["album[\(i)]"] = p.album }
+            if !p.albumArtist.isEmpty, p.albumArtist != p.artist { params["albumArtist[\(i)]"] = p.albumArtist }
+            if let d = p.duration { params["duration[\(i)]"] = "\(d)" }
+        }
+        let j = try await LFMSigned.call("track.scrobble", params, post: true)
+        let results = j["scrobbles"]["scrobble"].array
+        let now = Int(Date().timeIntervalSince1970)
+        for (i, p) in send.enumerated() {
+            let r = i < results.count ? results[i] : J(nil)
+            let code = r["ignoredMessage"]["code"].int ?? 0
+            if code == 0 {
+                note(ScrobbleNote(at: Date().timeIntervalSince1970, played: Double(p.started), artist: p.artist, title: p.title, album: p.album, kind: .scrobbled, how: p.how))
+            } else {
+                let v = ScrobbleRules.ignored(code, now: now)
+                if let u = v.keepUntil { held[Self.key(p)] = u }
+                note(ScrobbleNote(at: Date().timeIntervalSince1970, played: Double(p.started), artist: p.artist, title: p.title, album: p.album, kind: .ignored, how: p.how, detail: v.why))
+            }
+        }
     }
 
     // Two plays of one song closer than this are one play: half its length, at least 90 s. A live scrobble and the
     // library's later count of the same play land seconds apart; the same song played twice in a row lands a length apart.
-    nonisolated static func window(_ duration: Int?) -> Int { max((duration ?? 210) / 2, 90) }
-
-    nonisolated static func norm(_ s: String) -> String {
-        s.lowercased().folding(options: [.diacriticInsensitive], locale: nil).replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: .whitespaces)
-    }
+    nonisolated static func window(_ duration: Int?) -> Int { ScrobbleRules.window(duration) }
+    nonisolated static func norm(_ s: String) -> String { ScrobbleRules.norm(s) }
 
     private func note(_ n: ScrobbleNote) {
         // Last.fm has it now: the app shows it now, not at the next 12 s poll.
