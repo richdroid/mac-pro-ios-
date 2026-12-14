@@ -191,11 +191,15 @@ struct PinsToStart<Owner: View>: ViewModifier {
             // the word isn't drawn twice (run 130 gate: "library / library / discover" garbled).
             .modifier(HeldHidden(me: me))
             .background(FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true))
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onChanged { _ in box.pressedAt = box.frame }.onEnded { _ in
+            // No .onChanged: a long press that reports its start is active from the touch-down, and in a scroll inside a scroll
+            // it held every sideways pan begun on a row (runs 137-144: pivot and hub swipes on list rows never moved the page,
+            // the panorama's wrap stopped after one; this .onChanged came in 0ea4ea0, the first commit after run 136, the
+            // last run whose hub panned). The window's own touch clock says whether the finger travelled instead.
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
                 // Never under a scroll or a pivot swipe (run 134 gate, blocker 1: a slow scroll or a pivot swipe opened the
                 // menu: the item travels with the finger, so the long press saw no movement). Nor when the item itself has
                 // moved since the finger came down (run 136: a hub's side swipe and a pivot's sideback still opened it).
-                guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving, box.still else { return }
+                guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving, !TouchClock.shared.swiped else { return }
                 // Confirmed a beat later, once any queued lift or travel of this press has been read (run 140's slow host:
                 // a pan showed the menu 0.6 s).
                 let pressed = box.frame
