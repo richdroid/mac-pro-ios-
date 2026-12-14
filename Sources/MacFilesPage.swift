@@ -423,14 +423,15 @@ struct MacFilesView: View {
     }
 }
 
-// Quick Look presented by UIKit from a controller inside the page, as Files presents it: the system's slide up, its own
-// bar with Done and Share, its own margins. (SwiftUI's quickLookPreview drew black in CI; a cover with a wrapped
-// QLPreviewController put a second bar and lost the margins: gate 12-14.)
+// Quick Look in a full-screen cover: QLPreviewController in its own navigation controller, so it has the system's
+// bar with Done and Share, drawn edge to edge like Files' preview. (UIKit present from inside the page presented nothing
+// in CI ea30674 and 236abc0; SwiftUI's quickLookPreview drew black.)
+struct LookItem: Identifiable { let url: URL; var id: String { url.path } }
 private struct LookCover: ViewModifier {
     @Binding var look: URL?
     func body(content: Content) -> some View {
         #if os(iOS)
-        content.background(QuickLookPresenter(url: $look).frame(width: 0, height: 0))
+        content.fullScreenCover(item: Binding(get: { look.map(LookItem.init) }, set: { look = $0?.url })) { QuickLookView(url: $0.url).ignoresSafeArea() }
         #else
         content
         #endif
@@ -438,38 +439,27 @@ private struct LookCover: ViewModifier {
 }
 
 #if os(iOS)
-struct QuickLookPresenter: UIViewControllerRepresentable {
-    @Binding var url: URL?
-    final class Coordinator: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
-        var url: URL?
-        var clear: () -> Void = {}
-        weak var shown: QLPreviewController?
-        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { url == nil ? 0 : 1 }
-        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { (url ?? URL(fileURLWithPath: "/")) as NSURL }
-        func previewControllerDidDismiss(_ controller: QLPreviewController) { clear() }
+struct QuickLookView: UIViewControllerRepresentable {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+        var url: URL; let done: () -> Void
+        init(_ url: URL, done: @escaping () -> Void) { self.url = url; self.done = done }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as NSURL }
+        @objc func close() { done() }
     }
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
-    func updateUIViewController(_ host: UIViewController, context: Context) {
-        let c = context.coordinator
-        c.clear = { url = nil }
-        guard let u = url, c.shown == nil || c.url != u else { return }
-        c.url = u
-        if let q = c.shown { q.reloadData(); return }
-        let q = QLPreviewController()
-        q.dataSource = c; q.delegate = c
-        c.shown = q
-        // From the front-most controller of the window this page is in (a controller placed in a background isn't one
-        // UIKit presents from: CI ea30674 showed nothing). Tried again for a moment if the window isn't there yet.
-        func show(_ tries: Int) {
-            guard var top = host.view.window?.rootViewController else {
-                if tries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { show(tries - 1) } } else { c.shown = nil; url = nil }
-                return
-            }
-            while let p = top.presentedViewController, !p.isBeingDismissed { top = p }
-            top.present(q, animated: true)
-        }
-        DispatchQueue.main.async { show(10) }
+    func makeCoordinator() -> Coordinator { Coordinator(url) { dismiss() } }
+    func makeUIViewController(context: Context) -> UINavigationController {
+        let ql = QLPreviewController()
+        ql.dataSource = context.coordinator
+        ql.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: context.coordinator, action: #selector(Coordinator.close))
+        return UINavigationController(rootViewController: ql)
+    }
+    func updateUIViewController(_ nav: UINavigationController, context: Context) {
+        guard context.coordinator.url != url else { return }
+        context.coordinator.url = url
+        (nav.viewControllers.first as? QLPreviewController)?.reloadData()
     }
 }
 #endif
