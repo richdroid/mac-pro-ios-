@@ -1004,6 +1004,12 @@ final class ChumbyModel: ObservableObject {
         if let why { fail("nap", why) }
         return why
     }
+    // The nap row's switch (NapSwitch): off at the flick, the cancel sent once, the truth shown when the Chumby answers.
+    @Published private(set) var napSwitch = NapSwitch()
+    func switchNap(_ on: Bool) {
+        guard napSwitch.flick(on) else { return }
+        Task { await cancelNap(); napSwitch.answered() }
+    }
     func cancelNap() async {
         tick()
         if sys.nap > 0 { try? await api?.cmd("nap", "0"); sys.nap = 0 }

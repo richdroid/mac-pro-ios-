@@ -1212,5 +1212,30 @@ do {
     expect(ChumbyAPI.form(full.alarmForm()) == crowdSent, "and asked again it saves nothing (no save every pass for the ones that don't fit)")
 }
 
+// 12-14: a nap made, then switched off in the list. The switch was a constant "on": it snapped back and sat there
+// through the Chumby's save (his 3:24 PM nap, 15:03:52 to 15:04:02), so it looked stuck.
+section("the nap's switch goes off at the first flick (12-14)")
+do {
+    var sw = NapSwitch()
+    expect(sw.shown(napSet: true), "a nap set shows its switch on")
+    expect(sw.flick(false), "the first flick off sends the cancel")
+    expect(!sw.shown(napSet: true), "and the switch shows off at once, while the Chumby still holds the nap")
+    expect(!sw.flick(false) && !sw.flick(true), "a second flick while the Chumby works sends nothing more")
+    sw.answered()
+    expect(!sw.shown(napSet: false), "the Chumby took it: the switch stays off (no flash of on as the row leaves)")
+    var refused = NapSwitch()
+    _ = refused.flick(false); refused.answered()
+    expect(refused.shown(napSet: true), "the Chumby turned it down: the switch shows the nap on again")
+    expect(refused.flick(false), "and the next flick sends the cancel again")
+    var on = NapSwitch()
+    expect(!on.flick(true) && !on.cancelling, "a flick to on (no change) sends nothing")
+    // What the cancel does to the list: the Nap alarm to come goes, his own one-off and the nap that already rang stay.
+    let now = Int(Date().timeIntervalSince1970 / 60)
+    var st = ChumbyState()
+    st.alarms = [alarm("Nap", "once", String(now + 21)), alarm("Nap", "once", String(now - 30)), alarm("dentist", "once", String(now + 600))]
+    AlarmChange.cancelNap.apply(&st)
+    expect(st.alarms.filter { !$0.isPlaceholder }.map(\.name) == ["Nap", "dentist"] && st.alarms.contains { $0.time == String(now - 30) }, "cancelling takes only the nap to come")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

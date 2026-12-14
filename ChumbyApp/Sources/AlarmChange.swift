@@ -1,5 +1,21 @@
 import Foundation
 
+// The nap row's switch. It was bound to a constant "on", so a flick snapped straight back and stayed on through the
+// Chumby's whole save, about 10 s (Richard, 12-14: "pressed nap made alarm tried to switch off and switch was 'stuck'").
+// Now it goes off at the flick and stays off while the Chumby works; then it shows what the Chumby holds: the nap gone
+// (the row leaves) or still set (back on, with the note saying why). A flick while it works sends nothing more.
+struct NapSwitch: Equatable {
+    private(set) var cancelling = false
+    func shown(napSet: Bool) -> Bool { napSet && !cancelling }
+    // Whether this flick sends the cancel: only the first flick off.
+    mutating func flick(_ on: Bool) -> Bool {
+        guard !on, !cancelling else { return false }
+        cancelling = true
+        return true
+    }
+    mutating func answered() { cancelling = false }
+}
+
 // One change to the alarms, said in a way that can be applied to any copy of the list, fresh from the Chumby or not, and
 // that does nothing the second time. That's what lets a save re-read the list and change only this.
 enum AlarmChange {
