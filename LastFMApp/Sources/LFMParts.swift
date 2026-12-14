@@ -240,15 +240,17 @@ struct Segments<T: Hashable>: View {
             }
         }
     }
-    // Zune's way of choosing among siblings: the words themselves, lowercase, the chosen one white and the rest dimmed,
+    // Zune's way of choosing among siblings: the words themselves, lowercase, the chosen one in the accent,
     // no box round them (gate 1: iOS glass capsules sat oddly under WP7 type).
     private var bar: some View {
         HStack(alignment: .firstTextBaseline, spacing: 20) {
             ForEach(items, id: \.self) { t in
                 let on = t == selection
                 Button { withAnimation(.snappy(duration: 0.25)) { selection = t } } label: {
-                    Text(label(t).lowercased()).font(.zuneLower(.title2))
-                        .foregroundStyle(.white.opacity(on ? 1 : 0.4))
+                    // WP's filter words (Mail's "all unread flagged"): PhoneTextLargeStyle, the chosen one in the accent,
+                    // the rest white, so the row never reads as a second pivot under the first (fidelity-audit-1214 F12).
+                    Text(label(t).lowercased()).font(.zuneLower(size: 31))
+                        .foregroundStyle(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white))
                         .lineLimit(1).fixedSize()
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
