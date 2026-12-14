@@ -535,7 +535,7 @@ struct BackupAlarmSettings: View {
     var denied: Bool { (enabled || showing) && backup.status == .denied }
     // Plainly, in the order it happens (gate 12-13: his Chumby gets louder at 90 seconds, its beep is only a last resort
     // when the music is silent; the iPhone rings at 90 seconds, then again at the time chosen here).
-    let order = "If the alarm isn’t stopped, the Chumby gets louder and the iPhone rings at 90\u{00A0}seconds, then again at the time set here."
+    let order = "The Chumby gets louder and the iPhone rings at 90\u{00A0}seconds, then again at the time set here."
     // The second ring, said as minutes from the ring's start (the Chumby's escalation lead plus the delay, as BackupPlan
     // times it for a music alarm): "5 min in".
     func secondRing(_ d: Int) -> String { "\(backup.escalation.first / 60 + d)\u{00A0}min in" }
@@ -551,7 +551,7 @@ struct BackupAlarmSettings: View {
             Toggle(isOn: $showing) { TwoLine("Silent alarm while it rings", "Shows the ring as a silent iPhone alarm, even in Focus. The Chumby is the sound.") }
                 .padding(.trailing, 2)
                 .onChange(of: showing) { _, _ in ChumbyBackupAlarm.shared.settingsChanged() }
-            Toggle(isOn: $enabled) { TwoLine("Backup alarm", (backup.status == .on && enabled ? backup.next : nil).map { "Next: " + Self.when($0) } ?? "If the Chumby alarm isn’t stopped, iPhone rings full screen, through Silent.") }
+            Toggle(isOn: $enabled) { TwoLine("Backup alarm", (backup.status == .on && enabled ? backup.next : nil).map { "Next: " + Self.when($0) } ?? "Rings full screen through Silent if the Chumby isn’t stopped.") }
                 .padding(.trailing, 2)
                 .onChange(of: enabled) { _, _ in ChumbyBackupAlarm.shared.settingsChanged() }
             if enabled {

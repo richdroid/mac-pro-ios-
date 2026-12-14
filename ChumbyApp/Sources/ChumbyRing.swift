@@ -651,6 +651,9 @@ final class OctoRattle {
             }
             func out() -> String { ChumbyRingActions.lastOut.map { String(describing: $0) } ?? "nothing" }
             note("activities enabled \(ActivityAuthorizationInfo().areActivitiesEnabled), routes \(chumbyRoutes(nil).map(\.absoluteString))")
+            // every card left from an earlier round goes first, so each round presses one card (gate 12-13)
+            for a in Activity<ChumbyRingAttributes>.activities { await a.end(nil, dismissalPolicy: .immediate) }
+            note("cards left from before: ended; now \(ChumbyRingCard.all.count)")
             let now = Date()
             let ringing = ChumbyRingAttributes.ContentState(name: "CR Shift: Screener", sound: "Here’s Where The Story Ends Radio", at: now.timeIntervalSince1970, snoozed: false, snooze: 9)
             do { _ = try Activity.request(attributes: ChumbyRingAttributes(id: "pose-keys"), content: ActivityContent(state: ringing, staleDate: nil), pushType: nil); note("card up: " + card()) }
