@@ -797,8 +797,8 @@ struct NowLiveTile: View {
                             LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
                                 .frame(height: g.size.height * 0.55).frame(maxWidth: .infinity)
                             VStack(alignment: .leading, spacing: 0) {
-                                Text(s.title).font(.zune(size: 20, .semibold)).foregroundStyle(.white).lineLimit(1)
-                                Text(s.artist).font(.zune(size: 14)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                                Text(s.title).font(.zune(size: 20)).foregroundStyle(.white).lineLimit(1)
+                                Text(s.artist).font(.zune(size: 15)).foregroundStyle(Z.subtle).lineLimit(1)
                             }
                             .padding(.leading, 10).padding(.trailing, 10).padding(.bottom, 28)
                         }
@@ -835,7 +835,7 @@ private struct NowWords: View {
     let small: CGFloat
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.zune(size: big, .semibold)).foregroundStyle(.white).lineLimit(1)
+            Text(title).font(.zune(size: big, .light)).foregroundStyle(.white).lineLimit(1)
             if let artist { Text(artist).font(.zune(size: small)).foregroundStyle(.white.opacity(0.85)).lineLimit(1) }
         }
         .fixedSize(horizontal: false, vertical: true)
