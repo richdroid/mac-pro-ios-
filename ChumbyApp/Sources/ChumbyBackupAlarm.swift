@@ -531,9 +531,10 @@ struct BackupAlarmSettings: View {
     // Plainly, in the order it happens (Richard, 11-19: music, then the Chumby's loud beep, then the phone).
     var order: String {
         let e = backup.escalation
-        guard e.first > 0 else { return "The Chumby’s loud beep is off, so this counts from when the alarm starts." }
+        // 12-13: both of the phone's rings said, the +90 s one first (it is the one he meets first), and only if unstopped.
+        guard e.first > 0 else { return "If the alarm isn’t stopped, the iPhone rings 90 s in, and again this long after it starts (the Chumby’s loud beep is off)." }
         func m(_ s: Int) -> String { s % 60 == 0 ? "\(s / 60) min" : "\(s) s" }
-        return "The alarm plays, the Chumby beeps loudly after \(m(e.first)), then the iPhone rings."
+        return "If the alarm isn’t stopped, the iPhone rings 90 s in, and again this long after the Chumby’s loud beep at \(m(e.first))."
     }
     // "7:05 AM" today, "Sat 7:05 AM" on another day
     static func when(_ d: Date) -> String {
