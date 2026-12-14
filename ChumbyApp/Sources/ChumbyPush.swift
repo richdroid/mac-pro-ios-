@@ -382,8 +382,8 @@ final class ChumbyPushDelegate: NSObject, UIApplicationDelegate {
         // iOS lets it, and the next wake or opening finishes it.
         if userInfo["calendar"] != nil, CalendarWake.shared.rules.enabled {
             let job = Task { @MainActor in _ = await CalendarWake.shared.sync() }
-            _ = await chumbyWithin(20) { await job.value }
-            await ChumbyBackupAlarm.shared.settle()
+            // the backup queue's wait inside the same 20 s (its report to the Mac can take 15 s when the Mac is out of reach)
+            _ = await chumbyWithin(20) { await job.value; await ChumbyBackupAlarm.shared.settle() }
             if userInfo["ring"] == nil && userInfo["ringPlan"] == nil { return .newData }
         }
         // a ring the phone planned that the Chumby's own list no longer has (push.js ringPlanCheck)
