@@ -426,6 +426,12 @@ final class RemoteScreen: ObservableObject {
         return nil
     }
 
+    // The picture as it is now, whole (Copy a picture of the screen, macpro-remote-1214).
+    func currentPicture() -> CGImage? {
+        var fresh = ScreenLayerMark(source: nil, generation: -2)
+        return newerPicture(than: &fresh)
+    }
+
     private func send(_ bytes: [UInt8], written: (() -> Void)? = nil) {
         // Nothing of ours goes out until the handshake is done: a touch or key sent mid-handshake landed where the bridge
         // expected the phone's version, and the Mac ended the session at once ("mac side error … up 644", 2026-11-06).

@@ -869,6 +869,13 @@ struct RemoteScreenView: View {
         }
     }
     // ⌘C on the Mac, then what it copied onto this iPhone.
+    func copyPicture() {
+        #if canImport(UIKit)
+        guard let cg = screen.currentPicture() else { setClip(false, .failed("No picture of the screen yet")); return }
+        UIPasteboard.general.image = UIImage(cgImage: cg)
+        setClip(false, .done)
+        #endif
+    }
     func copyToPhone() {
         guard copyState != .working else { return }
         setClip(false, .working)
@@ -1470,6 +1477,8 @@ struct RemoteScreenView: View {
         Menu {
             Button { copyToPhone() } label: { Label("Copy from the Mac", systemImage: "doc.on.doc") }
             Button { pasteFromPhone() } label: { Label("Paste on the Mac", systemImage: "doc.on.clipboard") }.disabled(!phoneHasText)
+            // The Mac's screen as a picture on the iPhone's clipboard, ready to paste into Messages, Notes or Photos.
+            Button { copyPicture() } label: { Label("Copy a picture of the screen", systemImage: "camera.viewfinder") }.disabled(!screen.pictureShown)
         } label: {
             Image(systemName: clipIcon).font(.system(size: 17, weight: .medium))
                 .frame(width: Self.dockKey, height: Self.dockKey).contentShape(Rectangle())
