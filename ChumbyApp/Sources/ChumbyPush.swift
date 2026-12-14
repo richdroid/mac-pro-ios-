@@ -362,6 +362,13 @@ final class ChumbyPushDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         // the Mac's wake at a ring (and any other) arms the backup again from the rings kept
         ChumbyBackupAlarm.shared.rearm()
+        // 12-13: the Mac's daily wake, and its wake when a work event in the coming week has no wake-up on the Chumby
+        // (push.js calendarWake): the week's calendar wake-ups are planned and sent now, not when he next opens the app.
+        if userInfo["calendar"] != nil, CalendarWake.shared.rules.enabled {
+            _ = await CalendarWake.shared.sync()
+            await ChumbyBackupAlarm.shared.settle()
+            if userInfo["ring"] == nil && userInfo["ringPlan"] == nil { return .newData }
+        }
         // a ring the phone planned that the Chumby's own list no longer has (push.js ringPlanCheck)
         if let drop = (userInfo["ringPlan"] as? [String: Any])?["drop"] as? [NSNumber], !drop.isEmpty {
             await RingPlanner.drop(drop.map(\.doubleValue))

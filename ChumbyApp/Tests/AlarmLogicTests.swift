@@ -304,8 +304,17 @@ do {
     p = WakePlanner.plan([party, event("z2", "Afters", at(2026, 11, 12, 3, 30), hours: 1)], rules: r, now: now, calendar: ny)
     expect(p.count == 1 && p[0].title == "Party", "something at 3:30 AM that the night runs into belongs to the night before")
     // How far ahead.
-    let many = (0..<6).map { event("m\($0)", "Shift", at(2026, 11, 12 + $0, 18)) }
-    expect(WakePlanner.plan(many, rules: r, now: now, calendar: ny).count == 3, "three wake-ups ahead by default")
+    // 12-13: every wake-up in the next week, not the next three (his Sat 12-19 overtime reached the Chumby only once
+    // Wednesday's ring had passed and the app happened to run).
+    let many = (0..<9).map { event("m\($0)", "Shift", at(2026, 11, 12 + $0, 18)) }
+    let week = WakePlanner.plan(many, rules: r, now: now, calendar: ny)
+    expect(week.count == 6 && week.last?.wake == at(2026, 11, 17, 15, 20), "every wake-up in the next 7 days (11-18 15:20 is 7 days 6 h off): \(week.count)")
+    var three = r; three.daysAhead = 3
+    expect(WakePlanner.plan(many, rules: three, now: now, calendar: ny).count == 6, "a \"plan ahead 3\" saved by an older build no longer cuts the week")
+    expect(!WakePlanner.plan(many, rules: r, now: now, calendar: ny).contains { $0.wake > now.addingTimeInterval(WakePlanner.window) }, "nothing past the week")
+    // The Chumby holds 16: his own alarms stay, two slots stay free, and the soonest wake-ups take the rest.
+    expect(WakePlanner.fit(week, others: 3).count == 6 && WakePlanner.fit(week, others: 9).count == 5 && WakePlanner.fit(week, others: 9).last?.wake == week[4].wake, "the soonest that fit beside his own")
+    expect(WakePlanner.fit(week, others: 15).isEmpty && WakePlanner.room(others: 20) == 0, "a full Chumby gets none, never a negative room")
     // A day's own choices.
     var e = r; let key = WakePlanner.key(shift)
     e.leadOverrides[key] = 200
@@ -1164,6 +1173,37 @@ do {
     let kept = BackupPlan.Entry(id: hushNext, ringAt: ringAt.addingTimeInterval(70_200), name: ring.name, fireAt: ringAt.addingTimeInterval(70_203))
     let stop = BackupPlan.shownOff(BackupPlan.handled([s, kept], now: ringAt.addingTimeInterval(30), name: ring.name))
     expect(stop.entries.isEmpty && Set(stop.cancel.map(\.id)) == [hush, hushNext] && stop.cancel.count == 2, "a Stop takes every ring alarm away, each once")
+}
+
+// 12-13: the week's calendar wake-ups on his real list (three of his own), the Sat 12-19 10 AM overtime among them.
+section("a week of calendar wake-ups on the Chumby (12-13)")
+do {
+    let t0 = at(2026, 12, 13, 18, 30)
+    var r = WakeRules(); r.enabled = true; r.daysAhead = 3
+    let days: [(Int, Int, Int, String)] = [(14, 18, 0, "CR Shift: Screener"), (15, 18, 0, "CR Shift: Screener"), (16, 18, 0, "CR Shift: Screener"),
+                                            (19, 10, 0, "CR Shift: Screener (OT)"), (20, 18, 0, "CR Shift: Screener"), (22, 18, 0, "CR Shift: Screener")]
+    let evs = days.enumerated().map { i, d in event("w\(i)", d.3, at(2026, 12, d.0, d.1, d.2)) }
+    let plan = WakePlanner.plan(evs, rules: r, now: t0, calendar: ny)
+    expect(plan.count == 5 && plan.contains { $0.title == "CR Shift: Screener (OT)" && $0.wake == at(2026, 12, 19, 7, 20) }, "Saturday's overtime wake (7:20 AM) is planned on Sunday, with the other four of the week")
+    expect(!plan.contains { $0.start == at(2026, 12, 22, 18) }, "the 12-22 shift, past the week, waits for a later plan")
+    let own = [alarm("hell nah", "weekday", "885", on: false), alarm("omg", "daily", "660"), alarm("", "daily", "420", on: false)]
+    var st = state(own, clock: t0)
+    var tpl = Alarm(); tpl.type = "audio"; tpl.arg = "pandora"; tpl.param = "1##Station"; tpl.param_description = "Station"; tpl.snooze = "9"
+    let permit = st.applyCalendar(plan, settings: tpl, keep: CalendarKeep(plan: plan, events: evs))
+    expect(st.alarms.filter(\.isCalendar).count == 5 && st.alarms.count == 8, "all five go to the Chumby beside his three")
+    expect(!refused { _ = try AlarmWriter.check(saved: own, sending: st.alarms, permit: permit, clock: t0) }, "and pass the safety net")
+    let sent = ChumbyAPI.form(st.alarmForm())
+    _ = st.applyCalendar(plan, settings: tpl, keep: CalendarKeep(plan: plan, events: evs))
+    expect(ChumbyAPI.form(st.alarmForm()) == sent, "the same week again changes nothing")
+    // A crowded Chumby: twelve of his own leave room for two wake-ups (two slots stay free), never past 16.
+    let crowd = (0..<12).map { alarm("mine \($0)", "daily", String(300 + $0)) }
+    var full = state(crowd, clock: t0)
+    _ = full.applyCalendar(plan, settings: tpl, keep: CalendarKeep(plan: plan, events: evs))
+    let cal = full.alarms.filter(\.isCalendar)
+    expect(cal.count == 2 && full.alarms.count == 14 && cal.map(\.time).sorted() == plan.prefix(2).map { WakePlanner.minutes($0.wake) }.sorted(), "twelve of his own: the two soonest wake-ups, 14 in all")
+    let crowdSent = ChumbyAPI.form(full.alarmForm())
+    _ = full.applyCalendar(plan, settings: tpl, keep: CalendarKeep(plan: plan, events: evs))
+    expect(ChumbyAPI.form(full.alarmForm()) == crowdSent, "and asked again it saves nothing (no save every pass for the ones that don't fit)")
 }
 
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")

@@ -94,7 +94,7 @@ final class CalendarWake: ObservableObject {
     private var calendarCache: [EKCalendar]?
     func events() -> [CalEvent] {
         let now = Date()
-        guard allowed, let end = Calendar.current.date(byAdding: .day, value: max(rules.daysAhead, 1) + 8, to: now) else { return [] }
+        guard allowed, let end = Calendar.current.date(byAdding: .day, value: 9, to: now) else { return [] }
         // From a day back, so the night before can be seen.
         let from = now.addingTimeInterval(-86400)
         return store.events(matching: store.predicateForEvents(withStart: from, end: end, calendars: nil)).map { e in
@@ -464,12 +464,6 @@ struct CalendarSettingsSections: View {
                 leadRow("Work", $wake.rules.workLead, WakeRules().workLead)
                 leadRow("Anything else", $wake.rules.otherLead, WakeRules().otherLead)
                 leadRow("Extra for a location", $wake.rules.travelExtra, WakeRules().travelExtra)
-                Stepper(value: $wake.rules.daysAhead, in: 1...7) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Plan ahead")
-                        Text("\(wake.rules.daysAhead) wake-up\(wake.rules.daysAhead == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
             } header: { SectionHead(icon: "clock", text: "Awake before it starts") }
             Section {
                 CalendarSoundRow(autoOpen: ChumbyModel.pose == "template")
