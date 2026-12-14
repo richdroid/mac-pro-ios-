@@ -46,8 +46,11 @@ struct MacSoundSection: View {
     var body: some View {
         Section {
             if feed.value == nil {
+                // Before the first answer: the card at its full two-row height, so nothing under it moves when it lands
+                // (gate 12-14). The Mac out of reach says so in the first row.
                 if feed.away { Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary) }
-                else { HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Asking the Mac…").foregroundStyle(.secondary) } }
+                else { outputRow.redacted(reason: .placeholder).disabled(true) }
+                volumeRow.redacted(reason: .placeholder).disabled(true)
             } else {
                 outputRow
                 if feed.value?.volume != nil { volumeRow }

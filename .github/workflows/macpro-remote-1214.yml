@@ -1,5 +1,5 @@
 name: Mac Pro Downloads on the Mac (macpro-remote-1214)
-# Temporary, branch-only: Downloads, Desktop and Documents on the Mac; the AirPlay cover after failed loads; Control's Sound card; Screen's Copy a picture of the screen. Control's Files card; the page cold from -pose files (folders, files, an
+# Temporary, branch-only: Downloads, Desktop and Documents on the Mac; the AirPlay cover after failed loads; Control's Sound card. Control's Files card; the page cold from -pose files (folders, files, an
 # app that only opens on the Mac); a film pushing into From iPhone and back, and one fetching a file into Quick Look.
 on:
   push:
@@ -79,9 +79,7 @@ jobs:
             PRE=9 GAP=4 film files-fetch$x $d 9 "tap 'files.file.setlist.txt'" -tab 5 -pose files
             PRE=9 GAP=4 film files-image$x $d 9 "tap 'files.file.Screenshot 2026-12-13 at 22.14.06.png'" -tab 5 -pose files
             # Control's Sound card: the output, the volume and mute, pressed (scrolled to on one column).
-            PORT=9001 PRE=12 GAP=2.5 film sound$x $d 3 "tap sound.mute;tap sound.mute;drag 0.62 0.355 0.82 0.355 1.2;tap sound.output" -tab 5 -pose sound
-            # Screen: the clipboard key's menu with Copy a picture of the screen, then pressed (the key ticks).
-            PORT=9001 PRE=10 GAP=2.5 film screen-picture$x $d 4 "drag 0.3 0.98 0.3 0.85 0.2;longpress 'Copy from the Mac to the iPhone' 0.8;tap 'Copy a picture of the screen';tap screen.clipboard;tap 'Copy a picture of the screen'" -tab 0 -pose screen -openScreen YES
+            PORT=9001 PRE=12 GAP=2.5 film sound$x $d 3 "tap sound.mute;tap sound.mute;drag 0.74 0.355 0.6 0.355 1.2;tap sound.output" -tab 5 -pose sound
             # The AirPlay card's cover, which the Mac fails twice before it has it: it must arrive by itself.
             PORT=9091 PRE=4 film cover-retry$x $d 10 "" -tab 6 -pose consoleboard -openLink macproapp://music
           }

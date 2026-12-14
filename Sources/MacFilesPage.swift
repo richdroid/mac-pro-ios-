@@ -259,6 +259,11 @@ private struct FileIcon: View {
 }
 
 struct MacFilesView: View {
+    #if os(iOS)
+    static let card = Color(uiColor: .secondarySystemGroupedBackground)
+    #else
+    static let card = Color(white: 0.11)
+    #endif
     let model: AppModel
     let folder: MacFolder
     @ObservedObject private var store = MacFilesStore.shared
@@ -348,9 +353,11 @@ struct MacFilesView: View {
             Spacer(minLength: 8)
             trailing
         }
-        // Whole-point rows: fractional heights left a 1 px black gap between two cells (gate 12-14, y=2015).
         .frame(minHeight: 52)
         .contentShape(Rectangle())
+        // The card's colour drawn a point past each cell: rows of fractional height left a 1 px black gap between two
+        // cells (gate 12-14, y=2015 then 2063).
+        .listRowBackground(Self.card.padding(.vertical, -1))
     }
     func folderRow(_ e: MacFolderList.Entry) -> some View {
         let next = MacFolder(place: folder.place, path: MacFilesStore.join(folder.path, e.name), name: e.name)
@@ -455,7 +462,7 @@ struct QuickLookView: UIViewControllerRepresentable {
         ql.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: context.coordinator, action: #selector(Coordinator.close))
         // Asked again once the cover is up: a preview asked for while the cover was still arriving sometimes stayed on
         // a black page or "Loading…" (CI 68c0745, two postures of three).
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak ql] in ql?.reloadData() }
+        for t in [0.45, 1.2, 2.5] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak ql] in ql?.reloadData() } }
         return UINavigationController(rootViewController: ql)
     }
     func updateUIViewController(_ nav: UINavigationController, context: Context) {
