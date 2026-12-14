@@ -206,7 +206,9 @@ struct PendingScrobble: Codable, Hashable {
 
     // His switch (Settings in the scrobbling hub). On by default once he has connected.
     var enabled: Bool {
-        didSet { UserDefaults.standard.set(enabled, forKey: "scrobble.on"); enabled ? start() : stop() }
+        // Switched on again: nothing played while it was off is sent (function-audit-1214 S2: catch-up scrobbled every play
+        // of the switched-off days), as connected() starts from the counts as they stand.
+        didSet { UserDefaults.standard.set(enabled, forKey: "scrobble.on"); if enabled, !oldValue { connected() } else if !enabled { stop() } }
     }
     private(set) var log: [ScrobbleNote] = []
     private(set) var queue: [PendingScrobble] = []
@@ -228,6 +230,9 @@ struct PendingScrobble: Codable, Hashable {
         var since: Date?            // playing since (nil while paused)
         var sent = false
         var position: Double = 0
+        // The library's play count for the song as this play began: the play, once scrobbled live, is base + 1 in the counts
+        // the next catch-up compares with (function-audit-1214 S1).
+        var base: Int = 0
         var progress: Double { played + (since.map { Date().timeIntervalSince($0) } ?? 0) }
         // Last.fm's rule: longer than 30 s, and played half its length or four minutes, whichever comes first.
         var threshold: Double { min(duration / 2, 240) }
@@ -354,7 +359,7 @@ struct PendingScrobble: Codable, Hashable {
         let playing = p.playbackState == .playing
         live = Live(item: it.persistentID, artist: artist, title: title, album: it.albumTitle ?? "", albumArtist: it.albumArtist ?? "",
                     duration: it.playbackDuration, started: Date().addingTimeInterval(-max(0, p.currentPlaybackTime)),
-                    since: playing ? Date() : nil, position: p.currentPlaybackTime)
+                    since: playing ? Date() : nil, position: p.currentPlaybackTime, base: it.playCount)
         if playing { nowPlaying() }
         handOff(item: it)
         // On screen now, before any round trip (study 2026-12-02, item 1).
@@ -380,7 +385,8 @@ struct PendingScrobble: Codable, Hashable {
         if pos.isFinite, pos + 5 < l.position, pos < 15, l.progress > 30 {
             if !l.sent, l.counts { enqueue(l, how: "live") }
             l = Live(item: l.item, artist: l.artist, title: l.title, album: l.album, albumArtist: l.albumArtist, duration: l.duration,
-                     started: Date().addingTimeInterval(-pos), since: p.playbackState == .playing ? Date() : nil, position: pos)
+                     started: Date().addingTimeInterval(-pos), since: p.playbackState == .playing ? Date() : nil, position: pos,
+                     base: l.base + 1)
             live = l
             nowPlaying()
             return
@@ -411,6 +417,12 @@ struct PendingScrobble: Codable, Hashable {
         guard !queue.contains(where: { $0.item == p.item && abs($0.started - p.started) < 30 }) else { return }
         queue.append(p)
         saveQueue()
+        // This play is in the counts now: the next catch-up never finds it again, whatever a pause or a seek did to the
+        // library's last-played time (function-audit-1214 S1: a paused song was scrobbled live and again by catch-up).
+        if how == "live" {
+            var c = loadCounts()
+            if !c.isEmpty { c[l.item] = max(c[l.item] ?? 0, l.base + 1); saveCounts(c) }
+        }
     }
 
     // MARK: Catch-up from the library
@@ -543,7 +555,9 @@ struct PendingScrobble: Codable, Hashable {
             // A new scrobble changes his figures: the store's next look picks it up.
             WidgetCenter.shared.reloadTimelines(ofKind: "now")
         }
-        if !queue.isEmpty, !done.isEmpty { await flush() }
+        // The rest, now: `sending` is let go first, or the call below found it held and returned at once, so only 50 went
+        // per trigger (function-audit-1214 S3).
+        if !queue.isEmpty, !done.isEmpty { sending = false; await flush() }
     }
 
     // Two plays of one song closer than this are one play: half its length, at least 90 s. A live scrobble and the

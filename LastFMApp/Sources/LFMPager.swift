@@ -132,6 +132,8 @@ struct PagerTick: View {
     var body: some View { Color.clear.frame(width: 0, height: 0).sensoryFeedback(.tick, trigger: motion.landed).accessibilityHidden(true) }
 }
 
+// The pager's visible window, named for its pages' trail (a global: read in a nonisolated visualEffect).
+let pagerViewport = "pager-viewport"
 struct Pager: View {
     enum Look { case pivot }
     let look: Look
@@ -277,6 +279,10 @@ struct Pager: View {
                     .background(alignment: .topLeading) { FastSettle(lander: motion.lander, pivot: true) }
                 }
                 .scrollTargetBehavior(WPPaging(width: W, count: slotCount, motion: motion))
+                // The visible window, for the incoming page's trail (panel's visualEffect): measured in the scroll's own
+                // `.scrollView` space the page at rest read one slot over, so folded every page sat 0.1 x W = 42 pt right of
+                // its names (fidelity-audit-1214 F1; run 142 lfm-charts "798" at 66 pt under "week" at 24).
+                .coordinateSpace(.named(pagerViewport))
                 .scrollPosition($pos)
                 .defaultScrollAnchor(UnitPoint(x: slotCount > 1 ? CGFloat(mid) / CGFloat(slotCount - 1) : 0, y: 0))
                 .scrollIndicators(.hidden)
@@ -475,7 +481,7 @@ struct Pager: View {
             // from the scroll's geometry: no body runs for it.
             // Only the page coming in, and only behind its edge (audit item 6): rows led the leaving page by a tenth too, and
             // the two pages' rows were drawn over each other mid-swipe ("Elec|rizons", pivot-charts 22.9 s).
-            .visualEffect { c, g in c.offset(x: max(0, g.frame(in: .scrollView(axis: .horizontal)).minX) * 0.1) }
+            .visualEffect { c, g in c.offset(x: max(0, g.frame(in: .named(pagerViewport)).minX) * 0.1) }
             // A scroll bar only at a real edge of the screen (Richard, 11-26 on build 81 open flat: "the way this scroll bar
             // is placed is retarded"): a pane's edge is the seam, so open flat none.
             // Folded the side strip owns the right edge: a bar there ran down beside the clock (his song page, 11-27).
