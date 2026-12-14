@@ -607,7 +607,7 @@ struct TrackRow: View {
             HStack(spacing: S.gap) {
                 ArtView(s.art, px: 156, corner: 6).frame(width: ListItem.art(w8)).zoomSource("recent|\(s.id)")
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(w8 ? 2 : 1).minimumScaleFactor(0.8)
+                    Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85)
                     Text(s.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -623,7 +623,7 @@ struct TrackRow: View {
             HStack(spacing: S.gap) {
                 ArtView(s.art, px: 156, corner: 6).frame(width: ListItem.art(w8))
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(w8 ? 2 : 1).minimumScaleFactor(0.8)
+                    Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85)
                     Text(s.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1)
                 }
                 Spacer(minLength: 8)

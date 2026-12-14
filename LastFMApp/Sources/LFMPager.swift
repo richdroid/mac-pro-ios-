@@ -473,6 +473,9 @@ struct Pager: View {
                     .padding(.bottom, S.section)
                     .frame(width: pw, alignment: .topLeading)
                     .padding(.leading, side.leading)
+                    // Held to the scroll's leading edge: narrower than the scroll by the strip's width folded, the content
+                    // was centred in it, half the strip (42 pt) right of the names (fidelity-audit-1214 F1, run 144 still).
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .contentMargins(.top, max(0, head - cut), for: .scrollContent)
                 // No mask (the keep-out box's): pages stay inside the strip's inset since 12-10, and a mask on every page's

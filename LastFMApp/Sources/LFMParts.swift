@@ -144,8 +144,8 @@ struct EntryRow: View {
                 }
                 ArtView(e.art, px: 156, corner: 6).frame(width: ListItem.art(w8)).zoomSource("\(context)|\(e.id)")
                 VStack(alignment: .leading, spacing: 0) {
-                    // One line each, as WP's items: the title shrinks a little before it is cut (review 2026-11-14, item 6).
-                    Text(e.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(w8 ? 2 : 1).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
+                    // Two lines before a name is ever cut short (review 2026-11-14, item 6: run 144 cut "Glass Har…" at WP's 32 px).
+                    Text(e.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.leading)
                     if e.kind != .artists { Text(e.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
                     else if let s = e.secs { Text(duration(s)).font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle).lineLimit(1) }
                     if let peak, peak > 0, e.plays > 0 {
@@ -252,7 +252,8 @@ struct Segments<T: Hashable>: View {
                     // WP's filter words (Mail's "all unread flagged"): PhoneTextLargeStyle, the chosen one in the accent,
                     // the rest white, so the row never reads as a second pivot under the first (fidelity-audit-1214 F12).
                     Text(label(t).lowercased()).font(.zuneLower(size: 31))
-                        .foregroundStyle(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white))
+                        .foregroundStyle(on ? Z.magenta.mix(with: .white, by: 0.3) : .white)
+                        // (the accent lifted a little: Light strokes in pure magenta all but vanished over a warm cover, run 144)
                         .lineLimit(1).fixedSize()
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
