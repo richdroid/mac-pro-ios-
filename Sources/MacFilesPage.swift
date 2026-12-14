@@ -274,9 +274,8 @@ struct MacFilesView: View {
 
     var body: some View {
         ConsolePage(title: folder.name, place: "macfiles:" + key, away: store.away.contains(key), lastRead: store.readAt[key]) { foldersSection } right: { filesSection }
-            // Quick Look the UIKit way, presented over whatever is in front: SwiftUI's quickLookPreview drew a black page with
-            // no content in CI 18a1e56 and 10ee34c.
-            .onChange(of: look) { _, u in if let u { QuickLook.show(u); look = nil } }
+            // Quick Look over the page, as Files does: its own Done, and Share to save to the iPhone.
+            .modifier(LookCover(look: $look))
             // Each level pushes the next itself, as the app's other pages do (a value link found no destination: CI 18a1e56).
             .navigationDestination(item: $open) { MacFilesView(model: model, folder: $0) }
             .taskInFront(id: key) {
@@ -288,27 +287,43 @@ struct MacFilesView: View {
     }
 }
 
-// One file in Quick Look, presented from the front-most view controller. Its Share button saves to the iPhone.
-@MainActor
-enum QuickLook {
-    #if canImport(UIKit)
-    private final class Source: NSObject, QLPreviewControllerDataSource {
-        let url: URL
-        init(_ url: URL) { self.url = url }
+struct LookItem: Identifiable { let url: URL; var id: String { url.path } }
+private struct LookCover: ViewModifier {
+    @Binding var look: URL?
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.fullScreenCover(item: Binding(get: { look.map(LookItem.init) }, set: { look = $0?.url })) { QuickLookView(url: $0.url).ignoresSafeArea() }
+        #else
+        content
+        #endif
+    }
+}
+
+// One file in Quick Look, in a navigation controller so it has its title bar, Done and Share.
+#if canImport(UIKit)
+struct QuickLookView: UIViewControllerRepresentable {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+        var url: URL; let done: () -> Void
+        init(_ url: URL, done: @escaping () -> Void) { self.url = url; self.done = done }
         func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as NSURL }
+        @objc func close() { done() }
     }
-    private static var source: Source?
-    static func show(_ url: URL) {
-        guard let root = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first?.rootViewController else { return }
-        var top = root
-        while let p = top.presentedViewController, !p.isBeingDismissed { top = p }
+    func makeCoordinator() -> Coordinator { Coordinator(url) { dismiss() } }
+    func makeUIViewController(context: Context) -> UINavigationController {
         let ql = QLPreviewController()
-        let s = Source(url); source = s
-        ql.dataSource = s
-        top.present(ql, animated: true)
+        ql.dataSource = context.coordinator
+        ql.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: context.coordinator, action: #selector(Coordinator.close))
+        return UINavigationController(rootViewController: ql)
     }
-    #else
-    static func show(_ url: URL) {}
-    #endif
+    func updateUIViewController(_ nav: UINavigationController, context: Context) {
+        guard context.coordinator.url != url else { return }
+        context.coordinator.url = url
+        (nav.viewControllers.first as? QLPreviewController)?.reloadData()
+    }
 }
+#else
+struct QuickLookView: View { let url: URL; var body: some View { EmptyView() } }
+#endif
