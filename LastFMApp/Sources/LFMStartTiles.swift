@@ -636,27 +636,36 @@ struct LovedLiveTile: View {
 }
 
 // What his friends last played (Last.fm no longer sends it with the friends list: each friend's latest scrobble is asked
-// for, six at most, every fifteen minutes).
+// for, every one of them, in the background lane, every fifteen minutes). All his friends, every page (function-audit-1214
+// F2: 6 of his 55, in Last.fm's order): who's listening now first, then the most recent.
 @MainActor @Observable final class Friends {
     static let shared = Friends()
-    struct Heard: Identifiable, Sendable { var id: String { name }; let name: String; let track: String; let artist: String; let image: String?; let now: Bool }
+    struct Heard: Identifiable, Sendable { var id: String { name }; let name: String; let track: String; let artist: String; let image: String?; let now: Bool; var when: Int = 0 }
     private(set) var heard: [Heard] = []
     @ObservationIgnored private var asked: Date = .distantPast
     func load() async {
         guard Date().timeIntervalSince(asked) > 900 else { return }
         asked = Date()
-        guard let j = try? await LastFM.shared.call("user.getfriends", ["user": LastFM.shared.user, "limit": "50"], fresh: 3600, lane: .background) else { return }
-        let names = j["friends"]["user"].array.compactMap { $0["name"].string }.prefix(6)
+        var names: [String] = []
+        var page = 1
+        while page <= 10 {
+            guard let j = try? await LastFM.shared.call("user.getfriends", ["user": LastFM.shared.user, "limit": "200", "page": "\(page)"], fresh: 3600, lane: .background) else { break }
+            names += j["friends"]["user"].array.compactMap { $0["name"].string }
+            if page >= (j["friends"]["@attr"]["totalPages"].int ?? 1) { break }
+            page += 1
+        }
         var out: [Heard] = []
-        for n in names {
+        for (i, n) in names.enumerated() {
             guard let r = try? await LastFM.shared.call("user.getrecenttracks", ["user": n, "limit": "1"], fresh: 600, lane: .background),
                   let t = r["recenttracks"]["track"].array.first else { continue }
             let img = t["image"].array.last?["#text"].string
+            let now = t["@attr"]["nowplaying"].string == "true"
             out.append(Heard(name: n, track: t["name"].string ?? "", artist: t["artist"]["#text"].string ?? t["artist"]["name"].string ?? "",
-                             image: (img?.isEmpty ?? true) ? nil : img, now: t["@attr"]["nowplaying"].string == "true"))
+                             image: (img?.isEmpty ?? true) ? nil : img, now: now, when: now ? Int.max : (t["date"]["uts"].int ?? 0)))
+            // Shown as they come, a few at a time, not after 55 calls.
+            if i % 8 == 7 || i == names.count - 1 { heard = out.sorted { $0.when > $1.when } }
         }
-        // Who's listening now first, then the rest as Last.fm listed them.
-        heard = out.sorted { $0.now && !$1.now }
+        heard = out.sorted { $0.when > $1.when }
     }
 }
 struct FriendsLiveTile: View {

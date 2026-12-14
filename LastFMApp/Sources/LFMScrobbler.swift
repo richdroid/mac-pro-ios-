@@ -482,8 +482,13 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         while ready, let sk = LFMAccount.shared.sessionKey {
             let batch = ScrobbleRules.batch(queue, now: Int(Date().timeIntervalSince1970))
             guard !batch.isEmpty, await send(batch, sk) else { break }
+            if let b = batch.filter({ $0.how != "live" }).map(\.started).min() { sentFrom = min(sentFrom ?? .max, b) }
         }
+        // Backdated plays (catch-up) land behind newer ones the phone already keeps: that stretch is read again so the
+        // history, streak and charts have them (function-audit-1214 S5).
+        if let from = sentFrom { sentFrom = nil; Task { await HistorySync.shared.recheck(since: from - 1) } }
     }
+    @ObservationIgnored private var sentFrom: Int?
     @ObservationIgnored private var retryAt: Date? = UserDefaults.standard.object(forKey: "scrobble.retryAt") as? Date
     @ObservationIgnored private var failures = UserDefaults.standard.integer(forKey: "scrobble.failures")
     private func failed() {

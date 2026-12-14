@@ -259,8 +259,8 @@ extension PinItem {
         if let s = song {
             // What Last.fm says of it (his recent plays carry the flag), unless he changed it here (run 133 gate: "love" on a
             // song already loved).
-            let known = Store.shared.recent.first { Store.key($0.artist, $0.title) == Store.key(s.artist, s.title) }?.loved ?? false
-            let on = Loves.shared.loved(s.artist, s.title, fallback: known)
+            // His loved list too: a loved song held in a chart, search or a friend's row said "love" (function-audit-1214 F1).
+            let on = Loves.shared.loved(s.artist, s.title, fallback: Loves.known(s.artist, s.title))
             out.append((on ? "unlove" : "love", on ? "Unlove" : "Love", { Loves.shared.toggle(s.artist, s.title, from: on) }))
         }
         out.append((words, pinnedLabel, { self.toggle() }))

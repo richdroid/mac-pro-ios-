@@ -9,14 +9,34 @@ import MediaPlayer
 
 @MainActor @Observable final class Loves {
     static let shared = Loves()
-    // What he loved or unloved here, ahead of Last.fm's lists catching up.
-    private(set) var set: [String: Bool] = [:]
+    // What he loved or unloved here, ahead of Last.fm's lists catching up; kept on disk for two days, so a relaunch inside
+    // the hour Last.fm's kept replies live never shows the old heart again (function-audit-1214 F1).
+    private(set) var set: [String: Bool] = [:] { didSet { save() } }
+    @ObservationIgnored private var when: [String: Double] = [:]
+    private init() {
+        let now = Date().timeIntervalSince1970
+        if let d = UserDefaults.standard.dictionary(forKey: "loves.here") as? [String: [Double]] {
+            for (k, v) in d where v.count == 2 && now - v[1] < 2 * 86400 { set[k] = v[0] == 1; when[k] = v[1] }
+        }
+    }
+    private func save() {
+        let now = Date().timeIntervalSince1970
+        for k in set.keys where when[k] == nil { when[k] = now }
+        UserDefaults.standard.set(set.reduce(into: [String: [Double]]()) { $0[$1.key] = [$1.value ? 1 : 0, when[$1.key] ?? now] }, forKey: "loves.here")
+    }
+    // Loved as Last.fm last said: his recent plays' flag, else his loved list.
+    static func known(_ artist: String, _ title: String) -> Bool {
+        let k = Store.key(artist, title)
+        if let r = Store.shared.recent.first(where: { Store.key($0.artist, $0.title) == k }) , r.loved { return true }
+        return Loved.kept().contains { Store.key($0.artist, $0.title) == k }
+    }
     static func key(_ artist: String, _ title: String) -> String { Store.key(artist, title) }
     func loved(_ artist: String, _ title: String, fallback: Bool) -> Bool { set[Self.key(artist, title)] ?? fallback }
     // The heart fills at once; the call follows; on failure it goes back, with the warning haptic.
     func toggle(_ artist: String, _ title: String, from was: Bool) {
         let k = Self.key(artist, title)
         let now = !was
+        when[k] = Date().timeIntervalSince1970
         set[k] = now
         #if canImport(UIKit)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()

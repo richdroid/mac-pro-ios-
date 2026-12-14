@@ -126,6 +126,16 @@ actor HistoryDB {
         return added
     }
 
+    // A stretch read again whole from Last.fm: what's kept for it is replaced, so a play he deleted or edited on the
+    // website leaves the phone too (function-audit-1214 F3). Returns the change in the count.
+    @discardableResult func replace(from: Int, to: Int, with rs: [Row]) -> Int {
+        let before = count()
+        guard let d = prepare("DELETE FROM plays WHERE uts >= ? AND uts <= ?") else { return 0 }
+        sqlite3_bind_int64(d, 1, sqlite3_int64(from)); sqlite3_bind_int64(d, 2, sqlite3_int64(to))
+        sqlite3_step(d); sqlite3_finalize(d)
+        insert(rs)
+        return count() - before
+    }
     func count() -> Int { var n = 0; rows("SELECT COUNT(*) FROM plays") { n = int($0, 0) }; return n }
     func newest() -> Int? { var n: Int?; rows("SELECT MAX(uts) FROM plays") { n = sqlite3_column_type($0, 0) == SQLITE_NULL ? nil : int($0, 0) }; return n }
     func dayCounts() -> [Int: Int] { var d: [Int: Int] = [:]; rows("SELECT day, COUNT(*) FROM plays GROUP BY day") { d[int($0, 0)] = int($0, 1) }; return d }
@@ -231,6 +241,9 @@ actor HistoryDB {
             onProgress?()
             if !complete { await firstRead() }
             if complete { await catchUp() }
+            // The last two weeks read again whole: deleted or edited scrobbles leave, and backdated ones (the scrobbler's
+            // catch-up) arrive even when newer plays were kept first (function-audit-1214 S5, F3).
+            if complete { await recheck(since: Int(Date().timeIntervalSince1970) - 14 * 86400) }
             running = false
         }
     }
@@ -360,6 +373,26 @@ actor HistoryDB {
         caughtUp = true
         save()
         onProgress?()
+    }
+
+    // Everything from `since` to now read again from Last.fm and put in place of what's kept for that stretch; only when
+    // every page came, so a failed read never empties a stretch. The scrobbler asks for it after sending backdated plays.
+    func recheck(since: Int) async {
+        guard complete else { return }
+        let to = Int(Date().timeIntervalSince1970)
+        var all: [Row] = []
+        var page = 1
+        while page < 60 {
+            guard let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "\(page)", "from": "\(since)", "to": "\(to)"], keep: false, lane: .background) else { return }
+            let rows = parse(j)
+            all += rows
+            let pages = j["recenttracks"]["@attr"]["totalPages"].int ?? 1
+            if page >= pages || rows.isEmpty { break }
+            page += 1
+        }
+        guard page < 60 else { return }
+        let change = await HistoryDB.shared.replace(from: since, to: to, with: all)
+        if change != 0 { read = max(0, read + change); save(); onProgress?() }
     }
 
     // Plays the app saw arrive while it was open. Only once the history has caught up since the last opening: the
