@@ -356,7 +356,7 @@ struct AfterTurn<C: View>: View {
         // main thread 305 ms and swallowed the whole turn-out); the screen is still the leaving still meanwhile.
         let preShot = w8 ? nil : vc?.view.snapshotView(afterScreenUpdates: false)
         // The page's bands, for the feathered turn-in (top first, 50 ms apart).
-        let preBands: [(UIView, CGRect)] = (w8 || vc == nil) ? [] : Self.bands(vc!.view.bounds).compactMap { r in
+        let preBands: [(UIView, CGRect)] = (w8 || vc == nil || !Self.feathered) ? [] : Self.bands(vc!.view.bounds).compactMap { r in
             vc!.view.resizableSnapshotView(from: r, afterScreenUpdates: false, withCapInsets: .zero).map { ($0, r) }
         }
         let t0 = CACurrentMediaTime() + 0.02
@@ -414,9 +414,11 @@ struct AfterTurn<C: View>: View {
             }
             box.layer.add(anim("transform.scale", 1, 1.1, t0, 0.12, CAMediaTimingFunction(name: .easeIn)), forKey: "cOut")
             box.layer.add(anim("opacity", 1, 0, t0, 0.12, CAMediaTimingFunction(name: .linear)), forKey: "cFade")
+            // The tapped item stays whole while the page around it goes (fidelity-audit-1214 F25: it faded with the page, so
+            // the eye lost the name), then leaves on its own once the page has gone.
             if let item = itemShot {
-                item.layer.add(anim("transform.translation.y", 0, 40, t0, 0.152, CAMediaTimingFunction(name: .easeIn)), forKey: "cItem")
-                item.layer.add(anim("opacity", 1, 0, t0, 0.152, CAMediaTimingFunction(name: .linear)), forKey: "cItemFade")
+                item.layer.add(anim("transform.translation.y", 0, 40, t0 + 0.12, 0.152, CAMediaTimingFunction(name: .easeIn)), forKey: "cItem")
+                item.layer.add(anim("opacity", 1, 0, t0 + 0.12, 0.152, CAMediaTimingFunction(name: .linear)), forKey: "cItemFade")
             }
             sh?.removeFromSuperview()
             let r = v.convert(v.bounds, to: win)
@@ -426,7 +428,7 @@ struct AfterTurn<C: View>: View {
                 pic.frame = nav.view.convert(r, from: win)
                 nav.view.insertSubview(pic, belowSubview: nav.navigationBar)
             } else { win.addSubview(pic) }
-            let begin = t0 + 0.152
+            let begin = t0 + 0.12 + 0.152
             pic.layer.opacity = 0
             pic.layer.add(anim("transform.scale", 0.5, 1, begin, 0.35, ease), forKey: "cIn")
             pic.layer.add(anim("opacity", 0, 1, begin, 0.35, ease), forKey: "cInFade")
@@ -553,7 +555,13 @@ struct AfterTurn<C: View>: View {
 
     // The feathered turnstile's bands: the top 30 % (the page's head: small capitals, title, pivot names) as one, then the
     // rest in three, so the head leaves first and the rows follow it, 50 ms apart.
+    // One plane since 12-14 (fidelity-audit-1214 F23): each band was a picture of the screen with its slice of the cover
+    // behind, so the bands swung as hard-edged slabs of the backdrop. A page's ground isn't a feathered element in WP (the
+    // Toolkit's plain turnstile turns the page as one), and a band can't be pictured without its ground, so the page turns
+    // whole. `feathered` keeps the old cut for a page with no picture behind it, should one want it.
+    static let feathered = false
     static func bands(_ b: CGRect) -> [CGRect] {
+        guard feathered else { return [b] }
         let headH = (b.height * 0.3).rounded()
         let rest = b.height - headH
         var out = [CGRect(x: b.minX, y: b.minY, width: b.width, height: headH)]
