@@ -287,8 +287,6 @@ struct MacFilesView: View {
             .disabled(asking || list?.asking == true)
             .accessibilityIdentifier("files.ask")
             Button { model.openScreen() } label: { Label("Open Screen to choose Allow", systemImage: "macwindow") }
-        } footer: {
-            if list?.asking == true { Text("The Mac is asking on its screen now.") }
         }
     }
     func ask() {
@@ -316,9 +314,8 @@ struct MacFilesView: View {
     @ViewBuilder var filesPane: some View {
         if let l = list {
             if l.denied == true {
+                // Said once: open flat the left pane's card has it (gate 12-14: three sayings of one thing).
                 if !panes { deniedNote }
-                // Open flat the right pane says what will be here, the system's own empty state.
-                else { Section { ContentUnavailableView(placeName, systemImage: "lock", description: Text("Its files show here once the Mac allows it.")).frame(minHeight: 320) }.listRowBackground(Color.clear) }
             }
             else if l.files.isEmpty {
                 Section { Text("Nothing here").foregroundStyle(.secondary) }
@@ -351,6 +348,8 @@ struct MacFilesView: View {
             Spacer(minLength: 8)
             trailing
         }
+        // Whole-point rows: fractional heights left a 1 px black gap between two cells (gate 12-14, y=2015).
+        .frame(minHeight: 52)
         .contentShape(Rectangle())
     }
     func folderRow(_ e: MacFolderList.Entry) -> some View {
@@ -454,6 +453,9 @@ struct QuickLookView: UIViewControllerRepresentable {
         let ql = QLPreviewController()
         ql.dataSource = context.coordinator
         ql.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: context.coordinator, action: #selector(Coordinator.close))
+        // Asked again once the cover is up: a preview asked for while the cover was still arriving sometimes stayed on
+        // a black page or "Loading…" (CI 68c0745, two postures of three).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak ql] in ql?.reloadData() }
         return UINavigationController(rootViewController: ql)
     }
     func updateUIViewController(_ nav: UINavigationController, context: Context) {
