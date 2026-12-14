@@ -373,7 +373,7 @@ struct ChartsTab: View {
     private func anyWeek(words: Bool) -> some View {
         Button { picking = true } label: {
             Group {
-                if words { Label("Any week", systemImage: "calendar").padding(.horizontal, 16) }
+                if words { Text("Any week").padding(.horizontal, 12) }
                 else { Image(systemName: "calendar").frame(width: 44) }
             }
             .font(.zune(.subheadline, .semibold)).foregroundStyle(.white).lineLimit(1).fixedSize()
@@ -527,13 +527,13 @@ private struct CollageShare: View {
             }
         } else if current, let img = m.shareImage {
             ShareLink(item: img, preview: SharePreview("Your \(m.period.name.lowercased()) in \(m.kind.noun)", image: img)) {
-                Label("Share", systemImage: "square.and.arrow.up").font(.zune(.subheadline, .semibold)).foregroundStyle(.white)
+                Text("Share").font(.zune(.subheadline, .semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 16).frame(height: 44)
                     .wpButton()
             }
             .buttonStyle(Press())
         } else {
-            Label("Share", systemImage: "square.and.arrow.up").font(.zune(.subheadline, .semibold))
+            Text("Share").font(.zune(.subheadline, .semibold))
                 .padding(.horizontal, 16).frame(height: 44).foregroundStyle(S.soft)
                 .wpButton()
                 .accessibilityLabel("Share, getting the picture ready")

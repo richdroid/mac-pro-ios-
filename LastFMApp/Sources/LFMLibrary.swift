@@ -247,7 +247,7 @@ struct LibraryTab: View {
                         ForEach(LibSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                 } label: {
-                    Label(m.sort.rawValue, systemImage: "arrow.up.arrow.down").font(.zune(.subheadline, .semibold)).foregroundStyle(.white)
+                    Text(m.sort.rawValue).font(.zune(.subheadline, .semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 14).frame(height: 36)
                         .wpButton()
                 }

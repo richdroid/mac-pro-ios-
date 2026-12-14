@@ -327,7 +327,8 @@ private struct TouchDown: UIGestureRecognizerRepresentable {
 }
 #endif
 
-// WP7's buttons: a square outline, 2 pt of white, black inside (no glass, no capsule).
+// WP7's buttons: a square outline, 3 px of white, the page showing through, words only, no glyph inside (fidelity-audit-1214
+// F10: "Any week", "Share" and the sort carried SF Symbols).
 extension View {
     func wpButton() -> some View {
         // WP7's Button (PhoneButtonBase): no fill, the theme foreground as a 3 px border (PhoneBorderThickness), square
