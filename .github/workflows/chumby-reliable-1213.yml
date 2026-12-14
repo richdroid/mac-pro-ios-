@@ -102,6 +102,11 @@ jobs:
               sleep 9
               xcrun simctl io "$DEVICE" screenshot --display=$d dist/oniphone-$A-$P.png
               xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+              # the calendar's settings, its "Plan ahead" count gone (every wake-up of the week is sent)
+              xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 2 -pose calsettings
+              sleep 10
+              xcrun simctl io "$DEVICE" screenshot --display=$d dist/calsettings-$A-$P.png
+              xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
             done
           done
           ls dist
