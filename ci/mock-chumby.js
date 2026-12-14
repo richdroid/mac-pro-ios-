@@ -47,6 +47,8 @@ function saveProblem(f) {
   return null;
 }
 http.createServer((q, s) => {
+  // /reset (12-14): each posture's nap films start from a Nap that is set, and the pins from a Mac still waking.
+  if (q.url === '/reset') { delete chumbyLive.livenap; delete chumbyLive.livenapfail; delete macPinsLate.n; s.end('ok'); return; }
   if (macMusic(q, s)) return;      // a stand-in Mac's Music, for Sounds' "Play a song from the Mac"
   if (chumbyScene(q, s)) return;   // the Chumby app's poses; see the block at the end
   const a = new URL(q.url, 'http://x').searchParams.get('a');

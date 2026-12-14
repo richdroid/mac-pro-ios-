@@ -87,16 +87,18 @@ jobs:
             xcrun simctl ui "$DEVICE" appearance light
             # The nap switched off in the list: off at the flick, the row gone once the Chumby answers (4 s later).
             rec chumby-napswitch-film-$P
+            curl -s $M/reset; echo
             launch livenap 2 napswitch macpins; sleep 7; snap napswitch-flicked-$P; sleep 9; snap napswitch-after-$P
             stoprec napswitch-$P; quit
             # The same on a Chumby that turns the save down: back on, with the note saying why.
             rec chumby-napfail-film-$P
-            launch livenapfail 2 napswitch macpins; sleep 6.5; snap napfail-flicked-$P; sleep 7; snap napfail-after-$P
+            curl -s $M/reset; echo
+            launch livenapfail 2 napswitch macpins; sleep 6.5; snap napfail-flicked-$P; sleep 4; snap napfail-after-$P; sleep 3
             stoprec napfail-$P; quit
             # Fade in's page pushed from its row (6 s in) and back (10 s in).
             rec chumby-fadepage-film-$P
             launch soundsmany 3 fadepage macpins
-            sleep 9; snap fadepage-pushed-$P; sleep 6
+            sleep 7.5; snap fadepage-pushed-$P; sleep 7.5
             stoprec fadepage-$P; quit
             # Woke up to scrolled sideways (folded and open portrait, where it scrolls).
             rec chumby-woke-film-$P
@@ -108,6 +110,7 @@ jobs:
             stoprec woke-$P; quit
             # Pins from a Mac still waking: "Looking for your pins…", then the list, never "Can't reach".
             rec chumby-pinslate-film-$P
+            curl -s $M/reset; echo
             launch "" 4 none macpinslate; sleep 6; snap pinslate-early-$P; sleep 10; snap pinslate-late-$P
             stoprec pinslate-$P; quit
             # A Mac that never answers: still looking at 8 s, said calmly only after 25 s.
