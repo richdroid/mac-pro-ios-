@@ -56,6 +56,7 @@ const consoleState = { running: true, frontmost: true, fullscreen: true, page: '
 let filmAt = 0, filmAsked = 0, cycleAt = 0, cycleAsked = 0;
 const clocks = {};
 let pressed9061 = { n: 0, playing: true, vol: 50, lyricsOff: false, pos: 74, posAt: 0 }, last9061 = 0;   // back to the first song after 8 s without a read (a new film)
+const coverAsked = { n: 0, at: 0 };
 module.exports = (q, s) => {
   const u = new URL(q.url, 'http://x');
   // Music on the Mac (the Dashboard's Music section), one state per port (ci/mock-chumby.js listens on each):
@@ -93,12 +94,21 @@ module.exports = (q, s) => {
     9064: on({ song: { ...song, title: 'Everything Now (Continued) [Live at Madison Square Garden, New York, 2018] – 2024 Remaster', artist: 'Arcade Fire', cover: 'http://127.0.0.1:9002/square.png' } }),   // a pale cover (12-05 gate: white type on a light sleeve)
     9065: on({ song: { ...song, playing: false }, phase: 'lyrics' }),
     9067: { on: false, phase: 'ended', ended: { why: 'the AirPlay session closed', speaker: 'HK Invoke_C20142', speakerFree: true, ago: 3 } },
+    // 9091 (12-14): a cover the Mac fails twice before it has it, as it did for his AirPlay songs; the card must get it.
+    9091: on({ song: { ...song, cover: '/api/mac/airplay/cover?flaky=1' } }),
     9068: on({ phase: 'airplay', music: 'airplay', lyrics: false, airplay: true, remote: false, sender: 'Living Room iPad', volume: { level: 50, of: 'mac' } }),
   }[mp] || { on: false, phase: 'idle' };
   // 9069: a whole session in about a minute, for the film: connecting 0–8 s, finding the song 8–12, lyrics 12–55,
   // ending 55–59, ended after.
   // 9070: nothing playing for 15 s, a session with lyrics 15–40 s, then nothing again: the Dashboard's Music rows come
   // in and go, for the Mac Pro film (gate on macpro-polish-1202).
+  if (u.pathname === '/api/mac/airplay/cover' && mp === 9091) {
+    if (Date.now() - coverAsked.at > 30000) coverAsked.n = 0;
+    coverAsked.at = Date.now();
+    if (++coverAsked.n <= 2) { s.statusCode = 503; s.end(); return true; }
+    require('http').get('http://127.0.0.1:9002/art.png', r => { s.setHeader('content-type', 'image/png'); r.pipe(s); }).on('error', () => { s.statusCode = 502; s.end(); });
+    return true;
+  }
   if (u.pathname === '/api/mac/music/session' && q.method === 'GET' && mp === 9070) {
     if (!cycleAt || Date.now() - cycleAsked > 60000) cycleAt = Date.now(); cycleAsked = Date.now();
     const t = (Date.now() - cycleAt) / 1000;

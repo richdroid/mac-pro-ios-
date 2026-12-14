@@ -7,10 +7,18 @@ import SwiftUI
 // Tailscale only, like sending (GET /api/files/list, /api/files/get). What was read last is shown at once, refreshed
 // behind; a file fetched before and unchanged opens at once from the phone's copy.
 
-struct MacFolder: Hashable { let path: String; let name: String }
+// A place on the Mac (Downloads, Desktop, Documents) and a folder under it, as the bridge names them.
+struct MacFolder: Hashable, Identifiable {
+    let place: String
+    let path: String
+    let name: String
+    var id: String { MacFilesStore.key(place, path) }
+    static let places: [(id: String, name: String, symbol: String)] = [("downloads", "Downloads", "arrow.down.circle"), ("desktop", "Desktop", "menubar.dock.rectangle"), ("documents", "Documents", "doc")]
+    static func root(_ place: String) -> MacFolder { MacFolder(place: place, path: "", name: places.first { $0.id == place }?.name ?? "Downloads") }
+}
 
-struct MacFolderList: Decodable, Equatable {
-    struct Entry: Decodable, Equatable, Identifiable {
+struct MacFolderList: Codable, Equatable {
+    struct Entry: Codable, Equatable, Identifiable {
         let name: String
         let size: Double?
         let at: Double
@@ -18,58 +26,69 @@ struct MacFolderList: Decodable, Equatable {
         var pkg: Bool?
         var id: String { name }
     }
+    var place: String?
     let path: String
     let name: String
     var total: Int?
     var denied: Bool?
+    // macOS is asking on the Mac's screen whether the dashboard may read this place (or was, and nobody answered).
+    var asking: Bool?
     let files: [Entry]
 }
 
 @MainActor
 final class MacFilesStore: ObservableObject {
     static let shared = MacFilesStore()
-    // Each folder as last read, so going back into one is instant. Downloads itself is also kept on disk (FeedCache).
+    // Each folder as last read, so going back into one is instant. Each place's top is also kept on disk.
     @Published private(set) var lists: [String: MacFolderList] = [:]
     @Published private(set) var readAt: [String: Date] = [:]
     @Published private(set) var away: Set<String> = []
     @Published private(set) var failed: [String: String] = [:]
-    // A file being fetched: its path under Downloads and how far (0…1, nil before the first bytes).
+    // A file being fetched: its key and how far (0…1, nil before the first bytes).
     @Published private(set) var fetching: [String: Double?] = [:]
     @Published private(set) var fetchFailed: [String: String] = [:]
     private var misses: [String: MissClock] = [:]
 
-    static func feedPath(_ folder: String) -> String {
-        folder.isEmpty ? "/api/files/list" : "/api/files/list?path=" + MacFiles.query(folder)
+    nonisolated static func key(_ place: String, _ path: String) -> String { path.isEmpty ? place : place + "/" + path }
+    static func feedPath(_ place: String, _ folder: String) -> String {
+        if place == "downloads", folder.isEmpty { return "/api/files/list" }
+        return "/api/files/list?place=" + place + (folder.isEmpty ? "" : "&path=" + MacFiles.query(folder))
     }
+    static func diskKey(_ place: String) -> String { "/api/files/list/" + place }
     static func join(_ folder: String, _ name: String) -> String { folder.isEmpty ? name : folder + "/" + name }
 
     init() {
-        if MacConsole.pose.isEmpty, let d = FeedCache.load(Self.feedPath("")), let l = try? JSONDecoder().decode(MacFolderList.self, from: d) { lists[""] = l }
+        guard MacConsole.pose.isEmpty else { return }
+        for p in MacFolder.places.map(\.id) {
+            if let d = FeedCache.load(Self.diskKey(p)), let l = try? JSONDecoder().decode(MacFolderList.self, from: d) { lists[p] = l }
+        }
     }
 
-    func read(_ api: API, _ folder: String) async {
+    func read(_ api: API, _ f: MacFolder) async {
+        let k = f.id
         do {
-            let l: MacFolderList? = try await api.macFeed(Self.feedPath(folder), timeout: 15)
-            misses[folder, default: MissClock()].hit()
-            away.remove(folder)
-            guard let l else { failed[folder] = "This Mac’s dashboard needs an update to show its files."; return }
-            failed[folder] = nil
-            if lists[folder] != l { withAnimation(Motion.quick) { lists[folder] = l } }
-            readAt[folder] = Date()
+            let l: MacFolderList? = try await api.macFeed(Self.feedPath(f.place, f.path), timeout: 15)
+            misses[k, default: MissClock()].hit()
+            away.remove(k)
+            guard let l else { failed[k] = "This Mac’s dashboard needs an update to show its files."; return }
+            failed[k] = nil
+            if lists[k] != l { withAnimation(Motion.quick) { lists[k] = l } }
+            readAt[k] = Date()
+            if f.path.isEmpty, let d = try? JSONEncoder().encode(l) { FeedCache.save(Self.diskKey(f.place), d) }
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {
         } catch APIError.status(400) {
-            failed[folder] = "That folder isn’t there any more."
+            failed[k] = "That folder isn’t there any more."
         } catch {
-            if misses[folder, default: MissClock()].miss() { away.insert(folder) }
+            if misses[k, default: MissClock()].miss() { away.insert(k) }
         }
     }
 
     // The phone's copy of a file: Caches/MacFiles/<path under Downloads>, dated as the Mac's, so an unchanged file is
     // never fetched twice.
-    static func local(_ path: String) -> URL {
+    static func local(_ place: String, _ path: String) -> URL {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("MacFiles", isDirectory: true)
-        return path.split(separator: "/").reduce(base) { $0.appendingPathComponent(String($1)) }
+        return path.split(separator: "/").reduce(base.appendingPathComponent(place, isDirectory: true)) { $0.appendingPathComponent(String($1)) }
     }
     static func fresh(_ url: URL, _ e: MacFolderList.Entry) -> Bool {
         guard let a = try? FileManager.default.attributesOfItem(atPath: url.path),
@@ -78,14 +97,14 @@ final class MacFilesStore: ObservableObject {
     }
 
     // Fetches one file (or finds the phone's copy) and hands back its URL for Quick Look.
-    func fetch(_ api: API, folder: String, entry e: MacFolderList.Entry) async -> URL? {
-        let path = Self.join(folder, e.name), dest = Self.local(path)
+    func fetch(_ api: API, folder f: MacFolder, entry e: MacFolderList.Entry) async -> URL? {
+        let rel = Self.join(f.path, e.name), path = Self.key(f.place, rel), dest = Self.local(f.place, rel)
         if Self.fresh(dest, e) { return dest }
         guard fetching[path] == nil else { return nil }
         fetchFailed[path] = nil
         withAnimation(Motion.quick) { fetching[path] = .some(nil) }
         defer { withAnimation(Motion.quick) { _ = fetching.removeValue(forKey: path) } }
-        guard let u = URL(string: "/api/files/get?path=" + MacFiles.query(path), relativeTo: api.base) else { return nil }
+        guard let u = URL(string: "/api/files/get?place=" + f.place + "&path=" + MacFiles.query(rel), relativeTo: api.base) else { return nil }
         var r = URLRequest(url: u)
         r.cachePolicy = .reloadIgnoringLocalCacheData
         // Without a byte for a minute it has stalled; a big file keeps going as long as bytes move.
@@ -96,7 +115,7 @@ final class MacFilesStore: ObservableObject {
             }
             guard code == 200 else {
                 try? FileManager.default.removeItem(at: tmp)
-                fetchFailed[path] = code == 404 ? "That file isn’t on the Mac any more." : code == 401 ? "The Mac didn’t accept this iPhone. Sign in again." : "The Mac couldn’t send it (error \(code))."
+                fetchFailed[path] = code == 404 ? "That file isn’t on the Mac any more." : code == 403 ? "macOS hasn’t let the Mac’s dashboard into this folder yet." : code == 401 ? "The Mac didn’t accept this iPhone. Sign in again." : "The Mac couldn’t send it (error \(code))."
                 return nil
             }
             let fm = FileManager.default
@@ -143,21 +162,36 @@ final class MacFilesStore: ObservableObject {
 
 struct MacFilesView: View {
     let model: AppModel
-    var folder: MacFolder? = nil
+    let folder: MacFolder
     @ObservedObject private var store = MacFilesStore.shared
     @State private var look: URL?
+    @State private var open: MacFolder?
 
-    private var path: String { folder?.path ?? "" }
-    private var title: String { folder?.name ?? "Downloads" }
-    private var list: MacFolderList? { store.lists[path] }
+    private var key: String { folder.id }
+    private var list: MacFolderList? { store.lists[key] }
     private var publicLink: Bool { model.route == "public link" }
     private var folders: [MacFolderList.Entry] { (list?.files ?? []).filter(\.dir).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
     private var files: [MacFolderList.Entry] { (list?.files ?? []).filter { !$0.dir } }
+    private var placeName: String { MacFolder.root(folder.place).name }
+
+    // Desktop and Documents until he lets the dashboard in, in System Settings (we never change it for him).
+    @ViewBuilder var deniedNote: some View {
+        Section {
+            Label {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("macOS hasn’t let the Mac’s dashboard into \(placeName) yet.")
+                    Text(list?.asking == true ? "If the Mac asks whether “node” may read \(placeName), choose Allow. Or on the Mac: System Settings › Privacy & Security › Files and Folders › node › \(placeName)."
+                         : "On the Mac: System Settings › Privacy & Security › Files and Folders › node › \(placeName).")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            } icon: { Image(systemName: "lock").foregroundStyle(.secondary) }
+        }
+    }
 
     @ViewBuilder var filesSection: some View {
         if let l = list {
             if l.denied == true {
-                Section { Label("macOS hasn’t let the Mac’s dashboard read this folder.", systemImage: "lock").foregroundStyle(.secondary) }
+                deniedNote
             } else if l.files.isEmpty {
                 Section { Text("Nothing here").foregroundStyle(.secondary) } header: { Text("Files") }
             } else if !files.isEmpty {
@@ -167,12 +201,12 @@ struct MacFilesView: View {
                     if let t = l.total, t > l.files.count { Text("The newest \(l.files.count) of \(t).") }
                 }
             }
-        } else if let f = store.failed[path] {
+        } else if let f = store.failed[key] {
             Section { FailText(f) }
         } else if publicLink {
             Section { Label("Files come over Tailscale only. Connect through Tailscale in Settings to see them.", systemImage: "lock.shield").font(.footnote).foregroundStyle(.secondary) }
-        } else if !store.away.contains(path) {
-            Section { HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Reading \(title)…").foregroundStyle(.secondary) } }
+        } else if !store.away.contains(key) {
+            Section { HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Reading \(folder.name)…").foregroundStyle(.secondary) } }
         }
     }
     @ViewBuilder var foldersSection: some View {
@@ -180,14 +214,20 @@ struct MacFilesView: View {
             if !folders.isEmpty {
                 Section {
                     ForEach(folders) { e in
-                        NavigationLink(value: MacFolder(path: MacFilesStore.join(path, e.name), name: e.name)) {
-                            Label {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(e.name).lineLimit(1).truncationMode(.middle)
-                                    Text(Format.ago(ms: e.at)).font(.footnote).foregroundStyle(.secondary)
-                                }
-                            } icon: { Image(systemName: "folder.fill").foregroundStyle(macBlue) }
+                        Button { open = MacFolder(place: folder.place, path: MacFilesStore.join(folder.path, e.name), name: e.name) } label: {
+                            HStack {
+                                Label {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(e.name).foregroundStyle(Color.primary).lineLimit(1).truncationMode(.middle)
+                                        Text(Format.ago(ms: e.at)).font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                } icon: { Image(systemName: "folder.fill").foregroundStyle(macBlue) }
+                                Spacer(minLength: 8)
+                                RowChevron()
+                            }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                         .accessibilityIdentifier("files.folder.\(e.name)")
                     }
                 } header: { Text("Folders") }
@@ -204,19 +244,19 @@ struct MacFilesView: View {
     }
 
     func fileRow(_ e: MacFolderList.Entry) -> some View {
-        let p = MacFilesStore.join(path, e.name)
-        let progress = store.fetching[p]
+        let k = MacFilesStore.key(folder.place, MacFilesStore.join(folder.path, e.name))
+        let progress = store.fetching[k]
         let busy = progress != nil
         return Button {
             guard e.pkg != true, !busy else { return }
-            let api = model.api, folder = path
-            Task { if let u = await store.fetch(api, folder: folder, entry: e) { look = u } }
+            let api = model.api, f = folder
+            Task { if let u = await store.fetch(api, folder: f, entry: e) { look = u } }
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: e.pkg == true ? "app.dashed" : MacFiles.symbol(e.name)).foregroundStyle(macBlue).frame(width: 26)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(e.name).foregroundStyle(Color.primary).lineLimit(1).truncationMode(.middle)
-                    if let f = store.fetchFailed[p] { FailText(f) }
+                    if let f = store.fetchFailed[k] { FailText(f) }
                     else { Text(e.pkg == true ? "Opens on the Mac only · \(Format.ago(ms: e.at))" : "\(MacFiles.bytes(e.size ?? 0)) · \(Format.ago(ms: e.at))").font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
                 }
                 Spacer(minLength: 8)
@@ -233,23 +273,15 @@ struct MacFilesView: View {
     }
 
     var body: some View {
-        ConsolePage(title: title, place: "macfiles:" + path, away: store.away.contains(path), lastRead: store.readAt[path]) { foldersSection } right: { filesSection }
+        ConsolePage(title: folder.name, place: "macfiles:" + key, away: store.away.contains(key), lastRead: store.readAt[key]) { foldersSection } right: { filesSection }
             .quickLookPreview($look)
-            .modifier(FolderDestination(model: model, root: folder == nil))
-            .taskInFront(id: path) {
+            // Each level pushes the next itself, as the app's other pages do (a value link found no destination: CI 18a1e56).
+            .navigationDestination(item: $open) { MacFilesView(model: model, folder: $0) }
+            .taskInFront(id: key) {
                 while !Task.isCancelled {
-                    if !model.screenOpen, model.route != "public link" { await store.read(model.api, path) }
+                    if !model.screenOpen, model.route != "public link" { await store.read(model.api, folder) }
                     try? await Task.sleep(nanoseconds: 15_000_000_000)
                 }
             }
-    }
-}
-
-// Folders push from the first page only: one destination for the whole stack.
-private struct FolderDestination: ViewModifier {
-    let model: AppModel
-    let root: Bool
-    func body(content: Content) -> some View {
-        if root { content.navigationDestination(for: MacFolder.self) { MacFilesView(model: model, folder: $0) } } else { content }
     }
 }

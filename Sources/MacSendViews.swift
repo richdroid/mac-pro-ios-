@@ -142,19 +142,22 @@ struct SendSection: View {
                 SendJobRow(job: job, retry: { queue.retry(job) }, tint: macBlue, remove: { withAnimation(Motion.quick) { queue.remove(job) } })
                     .transition(.opacity)
             }
-            // The other way: the Mac's Downloads, each file to look at or share on the iPhone (macpro-remote-1214).
-            Button { model.macPage = .files } label: {
-                HStack {
-                    Label { Text("Downloads on the Mac").foregroundStyle(Color.primary) } icon: { Image(systemName: "arrow.down.circle") }
-                    Spacer(minLength: 8)
-                    RowChevron()
+            // The other way: the Mac's Downloads, Desktop and Documents, each file to look at or share on the iPhone
+            // (macpro-remote-1214), as Finder's sidebar has them.
+            ForEach(MacFolder.places, id: \.id) { p in
+                Button { model.macPage = p.id == "desktop" ? .desktop : p.id == "documents" ? .documents : .files } label: {
+                    HStack {
+                        Label { Text(p.name).foregroundStyle(Color.primary) } icon: { Image(systemName: p.symbol) }
+                        Spacer(minLength: 8)
+                        RowChevron()
+                    }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .disabled(route == "public link")
+                .accessibilityIdentifier("files.open.\(p.id)")
             }
-            .disabled(route == "public link")
-            .accessibilityIdentifier("files.open")
         } header: { Text("Files") } footer: {
-            Text("Files land in Downloads › From iPhone on the Mac. In other apps, Share › Send to Mac Pro does the same.")
+            Text("Sent files land in Downloads › From iPhone on the Mac. In other apps, Share › Send to Mac Pro does the same.")
         }
         // Only while Control is the tab in front (CI 1bed5e1: three /api/files/recent in 40 s on Status after a visit).
         .taskInFront {

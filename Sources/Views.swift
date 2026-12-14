@@ -1089,7 +1089,9 @@ struct StackPages: ViewModifier {
                 case .macos: MacOSPage(model: model)
                 case .notifications: MacNotifsView(model: model)
                 // Downloads on the Mac (MacFilesPage.swift), from Control's Files card.
-                case .files: MacFilesView(model: model)
+                case .files: MacFilesView(model: model, folder: .root("downloads"))
+                case .desktop: MacFilesView(model: model, folder: .root("desktop"))
+                case .documents: MacFilesView(model: model, folder: .root("documents"))
                 } }
             }
     }

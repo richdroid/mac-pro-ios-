@@ -14,7 +14,7 @@ import UIKit
 //   macproapp://status[/temps[/<sensor>]]   Status; a sensor's day
 //   macproapp://disk                        the disk's day
 //   macproapp://health[/<part>]             Everything on the Mac
-//   macproapp://control[/<section>]         Control; links, fans, updates, storage, startup, restart, files
+//   macproapp://control[/<section>]         Control; links, fans, updates, storage, startup, restart, downloads, desktop, documents
 //   macproapp://macos                       the macOS page, on Status (a tab until 2026-11-28)
 //   macproapp://claude[/signin]             the Claude tab; with its sign-in sheet over it (12-12)
 enum MacDeepLink {
@@ -50,6 +50,8 @@ enum MacDeepLink {
             case "restart": model.macPage = .restart
             case "actions": model.macPage = .actions
             case "files", "downloads": model.macPage = .files
+            case "desktop": model.macPage = .desktop
+            case "documents": model.macPage = .documents
             default: model.macPage = nil
             }
         case "macos", "updates":

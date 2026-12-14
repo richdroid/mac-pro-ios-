@@ -1,5 +1,5 @@
 name: Mac Pro Downloads on the Mac (macpro-remote-1214)
-# Temporary, branch-only: Downloads on the Mac. Control's Files card; the page cold from -pose files (folders, files, an
+# Temporary, branch-only: Downloads, Desktop and Documents on the Mac; the AirPlay cover after failed loads. Control's Files card; the page cold from -pose files (folders, files, an
 # app that only opens on the Mac); a film pushing into From iPhone and back, and one fetching a file into Quick Look.
 on:
   push:
@@ -73,8 +73,12 @@ jobs:
             date; echo "posture $x"
             shot control$x $d 10 -tab 5
             shot files$x $d 10 -tab 5 -pose files
+            shot files-desktop$x $d 10 -tab 5 -pose filesdesktop
+            shot files-documents$x $d 10 -tab 5 -pose filesdocuments
             PRE=9 GAP=3 film files-folder$x $d 3 "tap 'files.folder.From iPhone';drag 0.005 0.5 0.7 0.5 0.4" -tab 5 -pose files
-            PRE=9 GAP=4 film files-fetch$x $d 4 "tap 'files.file.Lease renewal.pdf'" -tab 5 -pose files
+            PRE=9 GAP=4 film files-fetch$x $d 4 "tap 'files.file.setlist.txt'" -tab 5 -pose files
+            # The AirPlay card's cover, which the Mac fails twice before it has it: it must arrive by itself.
+            PORT=9091 PRE=4 film cover-retry$x $d 10 "" -tab 6 -pose consoleboard -openLink macproapp://music
           }
           $D "$DEVICE" pose closed || true; sleep 5
           # The run's first launch is slow to its first read: once, unfilmed, so every film is an ordinary cold start.

@@ -300,6 +300,8 @@ extension MacPage {
         case "actions": return .actions
         case "notifs", "notifsempty": return .notifications
         case "files", "filesfolder", "filesfetch": return .files
+        case "filesdesktop": return .desktop
+        case "filesdocuments": return .documents
         case let p where p.hasPrefix("upgrade-"): return .upgrade
         default: return nil
         }

@@ -262,17 +262,26 @@ final class MacMusicStore: ObservableObject {
     private func loadCover(_ model: AppModel, _ path: String?) async {
         guard let path, let u = URL(string: path, relativeTo: model.api.base) else { show(nil, 0.3, nil); return }
         if let c = covers[path] { show(c.0, c.1, path); return }
-        let d = try? await model.api.session.data(from: u).0
-        guard coverPath == path else { return }
-        #if os(iOS)
-        let ui = d.flatMap(UIImage.init(data:))
-        let img = ui.map { Image(uiImage: $0) }
-        let light = ui.map(Self.lightness) ?? 0.3
-        #else
-        let img: Image? = nil, light = 0.3; _ = d
-        #endif
-        if let img { if covers.count > 12 { covers.removeAll() }; covers[path] = (img, light) }
-        show(img, light, path)
+        // Asked again after a failed load (the AirPlay agent, 12-14: the cover was asked once, as the song changed, and a
+        // read that failed or came before the Mac had the art left the card without it for the whole song): 1, 2, 4, 8
+        // and then every 15 s while this song's cover is still the one wanted, for about three minutes.
+        var wait: UInt64 = 1
+        for _ in 0..<14 {
+            let r = try? await model.api.session.data(from: u)
+            guard coverPath == path, !Task.isCancelled else { return }
+            let d = (r?.1 as? HTTPURLResponse)?.statusCode == 200 ? r?.0 : nil
+            #if os(iOS)
+            let ui = d.flatMap(UIImage.init(data:))
+            let img = ui.map { Image(uiImage: $0) }
+            let light = ui.map(Self.lightness) ?? 0.3
+            #else
+            let img: Image? = nil, light = 0.3; _ = d
+            #endif
+            if let img { if covers.count > 12 { covers.removeAll() }; covers[path] = (img, light); show(img, light, path); return }
+            if wait == 1 { show(nil, light, path) }
+            try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
+            wait = min(wait * 2, 15)
+        }
     }
     #if os(iOS)
     // The cover's average lightness (Rec. 709 luma of it drawn into one pixel), 0 dark to 1 white.
