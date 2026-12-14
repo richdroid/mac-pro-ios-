@@ -916,7 +916,8 @@ struct Screen<Content: View>: View {
                     if to == "mac-music" { for _ in 0..<40 where !MacMusicStore.shared.available { try? await Task.sleep(nanoseconds: 250_000_000) } }
                     if to == "macctl" { for _ in 0..<40 where ConsoleSummary.shared.links.value == nil { try? await Task.sleep(nanoseconds: 250_000_000) } }
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    proxy.scrollTo(to, anchor: .top)
+                    // The Sound card whole, clear of the bar at the top (gate 12-14).
+                    proxy.scrollTo(to, anchor: to == "sound" ? UnitPoint(x: 0.5, y: 0.35) : .top)
                     return
                 }
                 guard model.pose != "scrolled" || tab == 0 else {

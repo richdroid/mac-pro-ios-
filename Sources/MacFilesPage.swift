@@ -191,9 +191,18 @@ extension MacFilesStore {
     func thumb(_ api: API, folder f: MacFolder, entry e: MacFolderList.Entry) async -> Image? {
         let rel = Self.join(f.path, e.name), key = "\(f.place)/\(rel)|\(e.at)" as NSString
         if let b = thumbs.object(forKey: key) { return b.image }
-        guard let u = URL(string: "/api/files/thumb?place=" + f.place + "&path=" + MacFiles.query(rel), relativeTo: api.base) else { return nil }
-        var r = URLRequest(url: u); r.timeoutInterval = 15
-        guard let (d, resp) = try? await api.session.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        // Kept on disk too, so a page opened again draws its pictures at once.
+        let file = Self.thumbFile(key as String)
+        var d: Data
+        if let kept = try? Data(contentsOf: file) { d = kept }
+        else {
+            guard let u = URL(string: "/api/files/thumb?place=" + f.place + "&path=" + MacFiles.query(rel), relativeTo: api.base) else { return nil }
+            var r = URLRequest(url: u); r.timeoutInterval = 15
+            guard let (got, resp) = try? await api.session.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            d = got
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? d.write(to: file, options: .atomic)
+        }
         #if canImport(UIKit)
         guard let ui = UIImage(data: d) else { return nil }
         let img = Image(uiImage: ui)
@@ -202,6 +211,16 @@ extension MacFilesStore {
         #endif
         thumbs.setObject(UIImageBox(img), forKey: key)
         return img
+    }
+    nonisolated static func thumbFile(_ key: String) -> URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("MacThumbs", isDirectory: true)
+        let name = key.unicodeScalars.reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1.value)) &* 1099511628211 }
+        return base.appendingPathComponent(String(name, radix: 16) + ".jpg")
+    }
+    // Whether this picture is already on the phone (memory or disk): drawn at once, else faded in when it lands.
+    func hasThumb(_ f: MacFolder, _ e: MacFolderList.Entry) -> Bool {
+        let key = "\(f.place)/\(Self.join(f.path, e.name))|\(e.at)"
+        return thumbs.object(forKey: key as NSString) != nil || FileManager.default.fileExists(atPath: Self.thumbFile(key).path)
     }
     // Dates as Finder gives them: "Today 22:14", "Yesterday 22:14", "Dec 13", "Dec 13, 2025".
     nonisolated static func when(_ ms: Double) -> String {
@@ -223,13 +242,17 @@ private struct FileIcon: View {
     static let side: CGFloat = 34
     var body: some View {
         Group {
-            if let image { image.resizable().scaledToFill().frame(width: Self.side, height: Self.side).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)) }
-            else { Image(systemName: entry.dir ? "folder.fill" : entry.pkg == true ? "app" : MacFiles.symbol(entry.name)).font(.title3).foregroundStyle(macBlue) }
+            if let image, entry.pkg == true { image.resizable().scaledToFit() }   // an app's own icon keeps its shape
+            else if let image { image.resizable().scaledToFill().frame(width: Self.side, height: Self.side).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)) }
+            else { Image(systemName: entry.dir ? "folder.fill" : entry.pkg == true ? "app.fill" : MacFiles.symbol(entry.name)).font(.title3).foregroundStyle(macBlue) }
         }
         .frame(width: Self.side, height: Self.side)
         .task(id: entry.at) {
             guard entry.thumb == true, image == nil else { return }
-            if let i = await MacFilesStore.shared.thumb(model.api, folder: folder, entry: entry) { image = i }
+            let kept = MacFilesStore.shared.hasThumb(folder, entry)
+            if let i = await MacFilesStore.shared.thumb(model.api, folder: folder, entry: entry) {
+                if kept { image = i } else { withAnimation(.easeIn(duration: 0.2)) { image = i } }
+            }
         }
         .accessibilityHidden(true)
     }
@@ -259,9 +282,9 @@ struct MacFilesView: View {
         Section {
             Label("The Mac needs your OK to show \(placeName).", systemImage: "lock").foregroundStyle(Color.primary)
             Button { ask() } label: {
-                HStack { Label("Ask the Mac", systemImage: "questionmark.bubble"); Spacer(); if asking { ProgressView().controlSize(.small) } }
+                HStack { Label(asking || list?.asking == true ? "Asking…" : "Ask the Mac", systemImage: "questionmark.bubble"); Spacer(); if asking { ProgressView().controlSize(.small) } }
             }
-            .disabled(asking)
+            .disabled(asking || list?.asking == true)
             .accessibilityIdentifier("files.ask")
             Button { model.openScreen() } label: { Label("Open Screen to choose Allow", systemImage: "macwindow") }
         } footer: {
@@ -284,7 +307,7 @@ struct MacFilesView: View {
                     LabeledContent("Size", value: MacFiles.bytes(files.reduce(0) { $0 + ($1.size ?? 0) }))
                     if let n = l.files.first { LabeledContent("Newest", value: MacFilesStore.when(n.at)) }
                     ForEach(folders) { e in folderRow(e) }
-                } header: { Text("In \(folder.name)") }
+                }
                 .monospacedDigit()
             }
         } else { waiting }
@@ -292,7 +315,11 @@ struct MacFilesView: View {
     // The files (and, in one column, the folders above them).
     @ViewBuilder var filesPane: some View {
         if let l = list {
-            if l.denied == true { if !panes { deniedNote } }
+            if l.denied == true {
+                if !panes { deniedNote }
+                // Open flat the right pane says what will be here, the system's own empty state.
+                else { Section { ContentUnavailableView(placeName, systemImage: "lock", description: Text("Its files show here once the Mac allows it.")).frame(minHeight: 320) }.listRowBackground(Color.clear) }
+            }
             else if l.files.isEmpty {
                 Section { Text("Nothing here").foregroundStyle(.secondary) }
             } else if panes && files.isEmpty {
@@ -301,7 +328,7 @@ struct MacFilesView: View {
                 Section {
                     if !panes { ForEach(folders) { e in folderRow(e) } }
                     ForEach(files) { e in fileRow(e) }
-                } header: { Text(panes ? "Files" : "In \(folder.name)") } footer: {
+                } header: { Text("Files") } footer: {
                     if let t = l.total, t > l.files.count { Text("The newest \(l.files.count) of \(t).") }
                 }
             }
@@ -396,43 +423,43 @@ struct MacFilesView: View {
     }
 }
 
-struct LookItem: Identifiable { let url: URL; var id: String { url.path } }
+// Quick Look presented by UIKit from a controller inside the page, as Files presents it: the system's slide up, its own
+// bar with Done and Share, its own margins. (SwiftUI's quickLookPreview drew black in CI; a cover with a wrapped
+// QLPreviewController put a second bar and lost the margins: gate 12-14.)
 private struct LookCover: ViewModifier {
     @Binding var look: URL?
     func body(content: Content) -> some View {
         #if os(iOS)
-        content.fullScreenCover(item: Binding(get: { look.map(LookItem.init) }, set: { look = $0?.url })) { QuickLookView(url: $0.url) }
+        content.background(QuickLookPresenter(url: $look).frame(width: 0, height: 0))
         #else
         content
         #endif
     }
 }
 
-// One file in Quick Look, in a navigation controller so it has its title bar, Done and Share.
-#if canImport(UIKit)
-struct QuickLookView: UIViewControllerRepresentable {
-    let url: URL
-    @Environment(\.dismiss) private var dismiss
-    final class Coordinator: NSObject, QLPreviewControllerDataSource {
-        var url: URL; let done: () -> Void
-        init(_ url: URL, done: @escaping () -> Void) { self.url = url; self.done = done }
-        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
-        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as NSURL }
-        @objc func close() { done() }
+#if os(iOS)
+struct QuickLookPresenter: UIViewControllerRepresentable {
+    @Binding var url: URL?
+    final class Coordinator: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
+        var url: URL?
+        var clear: () -> Void = {}
+        weak var shown: QLPreviewController?
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { url == nil ? 0 : 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { (url ?? URL(fileURLWithPath: "/")) as NSURL }
+        func previewControllerDidDismiss(_ controller: QLPreviewController) { clear() }
     }
-    func makeCoordinator() -> Coordinator { Coordinator(url) { dismiss() } }
-    func makeUIViewController(context: Context) -> UINavigationController {
-        let ql = QLPreviewController()
-        ql.dataSource = context.coordinator
-        ql.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: context.coordinator, action: #selector(Coordinator.close))
-        return UINavigationController(rootViewController: ql)
-    }
-    func updateUIViewController(_ nav: UINavigationController, context: Context) {
-        guard context.coordinator.url != url else { return }
-        context.coordinator.url = url
-        (nav.viewControllers.first as? QLPreviewController)?.reloadData()
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
+    func updateUIViewController(_ host: UIViewController, context: Context) {
+        let c = context.coordinator
+        c.clear = { url = nil }
+        guard let u = url, c.shown == nil || c.url != u else { return }
+        c.url = u
+        if let q = c.shown { q.reloadData(); return }
+        let q = QLPreviewController()
+        q.dataSource = c; q.delegate = c
+        c.shown = q
+        DispatchQueue.main.async { host.present(q, animated: true) }
     }
 }
-#else
-struct QuickLookView: View { let url: URL; var body: some View { EmptyView() } }
 #endif

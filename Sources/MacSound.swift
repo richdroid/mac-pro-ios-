@@ -65,7 +65,8 @@ struct MacSoundSection: View {
             ForEach(outputs) { o in
                 Button { choose(o) } label: {
                     if o.id == current?.id { Label(MacMusicSection.plain(o.name), systemImage: "checkmark") }
-                    else { Text(MacMusicSection.plain(o.name) + (o.connected == true ? "" : " (connects)")) }
+                    else if o.connected == true { Text(MacMusicSection.plain(o.name)) }
+                    else { Text(MacMusicSection.plain(o.name)); Text("Not connected") }
                 }
             }
         } label: {
