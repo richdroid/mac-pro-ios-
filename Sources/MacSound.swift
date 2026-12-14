@@ -53,6 +53,7 @@ struct MacSoundSection: View {
                 if let fail { FailText(fail) }
             }
         } header: { Text("Sound") }
+        .id("sound")
         .disabled(feed.away)
         .taskInFront { await feed.loop(model, every: 10) }
     }

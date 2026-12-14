@@ -1478,7 +1478,7 @@ struct RemoteScreenView: View {
             Button { copyToPhone() } label: { Label("Copy from the Mac", systemImage: "doc.on.doc") }
             Button { pasteFromPhone() } label: { Label("Paste on the Mac", systemImage: "doc.on.clipboard") }.disabled(!phoneHasText)
             // The Mac's screen as a picture on the iPhone's clipboard, ready to paste into Messages, Notes or Photos.
-            Button { copyPicture() } label: { Label("Copy a picture of the screen", systemImage: "camera.viewfinder") }.disabled(!screen.pictureShown)
+            Button { copyPicture() } label: { Label("Copy a picture of the screen", systemImage: "camera.viewfinder") }.disabled(!screen.pictureShown).accessibilityIdentifier("screen.picture")
         } label: {
             Image(systemName: clipIcon).font(.system(size: 17, weight: .medium))
                 .frame(width: Self.dockKey, height: Self.dockKey).contentShape(Rectangle())
