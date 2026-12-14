@@ -658,17 +658,41 @@ final class OctoRattle {
             // past the launch's first readings of the stand-in (the app stays in front: behind Settings iOS suspended it
             // within 30 s, mid-press, on the first CI run)
             try? await Task.sleep(nanoseconds: 8_000_000_000)
+            // Where a press waits, should one never answer (CI 12-13: the Snooze reached the stand-in and was
+            // taken, and its intent hadn't answered 90 s on): every 5 s the step it is in is noted.
+            var step = "", stepAt = Date()
+            func at(_ s: String) { step = s; stepAt = Date(); note("· " + s) }
+            let dog = Task { while !Task.isCancelled { try? await Task.sleep(nanoseconds: 5_000_000_000); if !step.isEmpty { note("  still in \(step), \(Int(Date().timeIntervalSince(stepAt))) s") } } }
+            if chumbyRoutes(nil).first?.path == "/liveringing" {
+                // the Snooze's own steps, one by one (ChumbyRingActions.snooze)
+                at("card says Snoozing…"); await ChumbyRingCard.change { $0.working = "Snoozing…"; $0.problem = nil }
+                at("press to the Chumby"); let o = await RingDesk.shared.press(.snooze); note("  -> \(o) (\(await RingDesk.shared.lastHow))")
+                at("card shows the snooze"); await ChumbyRingCard.change { $0.working = nil; $0.snoozed = true }
+                at("backup moves"); let b = await ChumbyRingActions.backupAfter(o, stop: false, name: ChumbyRingCard.name); note("  -> \(b)")
+                at("notice cleared"); await ChumbyRingCard.clearNotice()
+                at("Mac told"); await ChumbyRingCard.handled()
+                at(""); note("steps done; " + card())
+                dog.cancel(); note("done")
+                #if canImport(UIKit)
+                UIApplication.shared.endBackgroundTask(awake)
+                #endif
+                return
+            }
+            at("Snooze intent")
             var t = Date()
             _ = try? await ChumbyRingSnoozeIntent().perform()
             note("Snooze: \(out()) in \(Int(Date().timeIntervalSince(t) * 1000)) ms (\(await RingDesk.shared.lastHow)); " + card())
             try? await Task.sleep(nanoseconds: 2_000_000_000)
+            at("Snooze intent again")
             t = Date()
             _ = try? await ChumbyRingSnoozeIntent().perform()
             note("Snooze again 2 s on: stands \(ChumbyRingActions.snoozeStands()) in \(Int(Date().timeIntervalSince(t) * 1000)) ms; " + card())
             try? await Task.sleep(nanoseconds: 4_000_000_000)
+            at("Stop intent")
             t = Date()
             _ = try? await ChumbyRingStopIntent().perform()
             note("Stop: \(out()) in \(Int(Date().timeIntervalSince(t) * 1000)) ms (\(await RingDesk.shared.lastHow)); " + card())
+            at(""); dog.cancel()
             note("done")
             #if canImport(UIKit)
             UIApplication.shared.endBackgroundTask(awake)

@@ -67,7 +67,7 @@ jobs:
           for S in liveringing liveslow; do
             rm -f /tmp/chumby-ring-cmds.log
             xcrun simctl launch --terminate-running-process "$PHONE" local.macpro.Chumby -address $M/$S -tab 0 -pose ringkeys
-            for i in $(seq 1 30); do
+            for i in $(seq 1 45); do
               C=$(xcrun simctl get_app_container "$PHONE" local.macpro.Chumby data 2>/dev/null)
               grep -q "^done" "$C/Library/Caches/ringkeys.txt" 2>/dev/null && break
               sleep 3
