@@ -165,7 +165,7 @@ struct RemoteScreenView: View {
             screen.heldModifiers = []
             showPadTip()
             switch model.pose {
-            case "screen", "screenkeys", "transitions", "screenhint", "screenfold", "screenpadtip": screen.showSample()
+            case "screen", "screenkeys", "transitions", "screenhint", "screenfold", "screenpadtip", "screenpicture": screen.showSample()
             case "screentyping": screen.showSample(); typing = true
             // The build's film of the keyboard key pressed, as the toolbar's key does it: up at 4 s, away at 7 s, twice.
             case "screenkbfilm":
@@ -218,6 +218,8 @@ struct RemoteScreenView: View {
             }
             front.start(model.api)
             if model.pose == "screenfold" { foldDemo() }
+            // The build's film of Copy a picture: pressed once the picture is up, its tick on the clipboard key.
+            if model.pose == "screenpicture" { Task { try? await Task.sleep(nanoseconds: 7_000_000_000); copyPicture() } }
             keepAwake(true)
             checkPhoneClipboard()
             ScreenHaptics.prepare()
@@ -839,6 +841,8 @@ struct RemoteScreenView: View {
                           tint: state == .done ? macBlue : state.failed ? .red : .white, compact: compact, side: side) {
             if paste { pasteFromPhone() } else { copyToPhone() }
         }
+        // Copy's long press: a picture of the screen instead of its text (open flat it is in the clipboard key's menu).
+        .contextMenu { if !paste { Button { copyPicture() } label: { Label("Copy a picture of the screen", systemImage: "camera.viewfinder") } } }
         .disabled(empty)
         .opacity(state == .working || empty ? 0.45 : 1)
         .contentTransition(.symbolEffect(.replace))
