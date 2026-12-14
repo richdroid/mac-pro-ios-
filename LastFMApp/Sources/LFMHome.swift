@@ -459,14 +459,11 @@ private struct HomePanorama: View {
                 // WP7's panorama title (study §1): FontSize 187 on a 480 px screen (0.39 of the width), Light, plain white,
                 // Margin 10,-76,0,9 in its row under the 32 px tray: the letters' x-height starts 0.18 of the size below
                 // the tray and the items begin 0.97 of the size below it. Placed here from the face's own metrics.
-                let T0 = min(300, max(112, titleRoom * 0.39)) * min(max(k, 0.9), 1.1)
-                // Fitted so the whole word reads on the first screen: "last.fm" is short, and stretched past the screen its
-                // "m" sat under the side strip's clock folded and was cut to "last.fn" upright (gate on build 83). It ends
-                // 12 pt inside the page, still WP7's size or near it, and slides away slowest as the panorama pans.
-                let w0 = textWidth(Home.title, size: T0, tracking: -3, weight: -0.4, face: Z.lower())
-                // Never past WP7's own size (build 85 stretched it to x1.4, so its letters rose past the top edge); only
-                // stepped down to fit.
-                let T = w0 > 0 ? T0 * max(0.8, min(1.0, (titleRoom - 10 - 12) / w0)) : T0
+                // Richard, 12-14 (fidelity-audit-1214 F8, "true WP size"): PhoneTextHugeStyle, 186.667 px of a 480 px screen,
+                // at the face's own spacing, never fitted: wider than the screen and cut by its right edge (under the strip's
+                // clock folded, as WP7 drew the tray over its title), sliding slowest as the panorama pans, so its end comes
+                // into view only toward the last section. Not grown by Dynamic Type (WP's chrome wasn't).
+                let T = min(300, max(112, W * 186.667 / 480))
                 let m = Self.metrics(T)
                 let across = TopBar.across()
                 let tray = across?.maxY ?? insets.top
@@ -478,7 +475,7 @@ private struct HomePanorama: View {
                 let titleTop = clear - (m.ascender - m.glyphTop)
                 let baseline = titleTop + m.ascender
                 let sectionsTop = baseline + T * 0.79 - m.xHeight
-                let titleW = textWidth(Home.title, size: T, tracking: -3, weight: -0.4, face: Z.lower())
+                let titleW = textWidth(Home.title, size: T, tracking: 0, weight: -0.4, face: Z.lower())
                 let travel = max(1, sec * CGFloat(count - 1))
                 // The layers' rates from their widths (study §2: "the speed relates to the ratio of the content's width to
                 // the background's"): each crosses its own overhang once over the panorama's travel. The title, shorter,
@@ -571,7 +568,7 @@ private struct PanoramaTitle: View {
     let size: CGFloat
     var body: some View {
         Text(text)
-            .font(.zuneLower(size: size)).tracking(-3)
+            .font(.zuneLower(size: size))
             .foregroundStyle(.white)
             .lineLimit(1).fixedSize()
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
