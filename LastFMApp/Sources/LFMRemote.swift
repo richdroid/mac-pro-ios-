@@ -124,7 +124,7 @@ actor AppleMusic {
         let key = "\(what.rawValue)|\(artist.lowercased())|\(title.lowercased())"
         if let u = known[key] { return u }
         let term = title.isEmpty ? artist : "\(artist) \(title)"
-        let search = URL(string: "https://music.apple.com/search?term=" + (term.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""))!
+        let search = URL(string: "https://music.apple.com/search?term=" + (term.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")) ?? ""))!
         guard !LastFM.shared.mock else { return search }
         let slot = max(Date(), next); next = slot.addingTimeInterval(1.5)
         let wait = slot.timeIntervalSinceNow

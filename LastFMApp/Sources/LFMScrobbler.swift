@@ -82,7 +82,9 @@ enum LFMSigned {
         return j
     }
     private static func form(_ p: [String: String]) -> String {
-        var allowed = CharacterSet.alphanumerics; allowed.insert(charactersIn: "-._~")
+        // RFC 3986's unreserved set in ASCII only: `.alphanumerics` is Unicode, so "Björk" went out as raw UTF-8 bytes
+        // (function-audit-1214 S11).
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
         return p.map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }.joined(separator: "&")
     }
 }
@@ -233,6 +235,11 @@ struct PendingScrobble: Codable, Hashable {
         // The library's play count for the song as this play began: the play, once scrobbled live, is base + 1 in the counts
         // the next catch-up compares with (function-audit-1214 S1).
         var base: Int = 0
+        // Now playing told to Last.fm for this play, and when: once per play, again only if it may have lapsed (a resume
+        // after a long pause), never on every seek, route change or resume (function-audit-1214 S7).
+        var announced: Date?
+        // The app went to the back during this play: what it heard of it stopped there (function-audit-1214 S10).
+        var lapsed = false
         var progress: Double { played + (since.map { Date().timeIntervalSince($0) } ?? 0) }
         // Last.fm's rule: longer than 30 s, and played half its length or four minutes, whichever comes first.
         var threshold: Double { min(duration / 2, 240) }
@@ -293,7 +300,7 @@ struct PendingScrobble: Codable, Hashable {
     }
     // The app went to the back: what's played so far is counted where it stands, and a refresh is asked for.
     func stop() {
-        if var l = live, let s = l.since { l.played += Date().timeIntervalSince(s); l.since = nil; live = l }
+        if var l = live { if let s = l.since { l.played += Date().timeIntervalSince(s); l.since = nil }; l.lapsed = true; live = l }
         ticker?.cancel(); ticker = nil
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers = []
@@ -350,7 +357,8 @@ struct PendingScrobble: Codable, Hashable {
         // The song that was on ends here: it was sent already if it counted.
         if let l = live, !l.sent {
             if l.counts { enqueue(l, how: "live"); Task { await flush() } }
-            else if l.progress > 10, ready {
+            // One that played on in the back isn't "skipped": catch-up sends it if it finished (S10).
+            else if l.progress > 10, ready, !l.lapsed {
                 note(ScrobbleNote(at: Date().timeIntervalSince1970, played: l.started.timeIntervalSince1970, artist: l.artist, title: l.title, album: l.album,
                                   kind: .tooShort, how: "live", detail: l.duration <= 30 ? "Under 30 seconds" : "Skipped before half way"))
             }
@@ -400,11 +408,13 @@ struct PendingScrobble: Codable, Hashable {
         live = l
     }
     private func nowPlaying() {
-        guard ready, let l = live, let sk = LFMAccount.shared.sessionKey else { return }
+        guard ready, var l = live, let sk = LFMAccount.shared.sessionKey else { return }
+        if let a = l.announced, Date().timeIntervalSince(a) < max(120, min(l.duration, 600)) { return }
+        l.announced = Date(); live = l
         var p = ["artist": l.artist, "track": l.title, "sk": sk]
         if !l.album.isEmpty { p["album"] = l.album }
         if l.duration > 0 { p["duration"] = "\(Int(l.duration))" }
-        Task {
+        Task { [l, p] in
             if (try? await LFMSigned.call("track.updatenowplaying", p, post: true)) != nil {
                 self.note(ScrobbleNote(at: Date().timeIntervalSince1970, played: l.started.timeIntervalSince1970, artist: l.artist, title: l.title, album: l.album, kind: .nowPlaying, how: "live"))
             }
