@@ -24,6 +24,8 @@ struct MacFolderList: Codable, Equatable {
         let at: Double
         let dir: Bool
         var pkg: Bool?
+        // The Mac can draw a small picture of it (images and PDFs).
+        var thumb: Bool?
         var id: String { name }
     }
     var place: String?
@@ -48,6 +50,11 @@ final class MacFilesStore: ObservableObject {
     @Published private(set) var fetching: [String: Double?] = [:]
     @Published private(set) var fetchFailed: [String: String] = [:]
     private var misses: [String: MissClock] = [:]
+    private var reading: Set<String> = []
+    // The one fetch under way (a second tap on its row stops it; a tap on another row replaces it).
+    private var fetchTask: (key: String, task: Task<Void, Never>)?
+    // Small pictures of images and PDFs, as the Mac drew them.
+    let thumbs = NSCache<NSString, UIImageBox>()
 
     nonisolated static func key(_ place: String, _ path: String) -> String { path.isEmpty ? place : place + "/" + path }
     static func feedPath(_ place: String, _ folder: String) -> String {
@@ -64,17 +71,23 @@ final class MacFilesStore: ObservableObject {
         }
     }
 
-    func read(_ api: API, _ f: MacFolder) async {
+    func read(_ api: API, _ f: MacFolder, ask: Bool = false) async {
         let k = f.id
         do {
-            let l: MacFolderList? = try await api.macFeed(Self.feedPath(f.place, f.path), timeout: 15)
+            let l: MacFolderList? = try await api.macFeed(Self.feedPath(f.place, f.path) + (ask ? (f.path.isEmpty && f.place == "downloads" ? "?ask" : "&ask") : ""), timeout: 15)
             misses[k, default: MissClock()].hit()
             away.remove(k)
             guard let l else { failed[k] = "This Mac’s dashboard needs an update to show its files."; return }
             failed[k] = nil
-            if lists[k] != l { withAnimation(Motion.quick) { lists[k] = l } }
+            // A first arrival is simply there (no fade over a ghost of the waiting row: gate 12-14); later changes move.
+            if lists[k] == nil { lists[k] = l } else if lists[k] != l { withAnimation(Motion.quick) { lists[k] = l } }
             readAt[k] = Date()
             if f.path.isEmpty, let d = try? JSONEncoder().encode(l) { FeedCache.save(Self.diskKey(f.place), d) }
+            // Its folders read ahead, so opening one lands on its list.
+            for e in l.files.filter(\.dir).prefix(8) {
+                let sub = MacFolder(place: f.place, path: Self.join(f.path, e.name), name: e.name)
+                if lists[sub.id] == nil, !reading.contains(sub.id) { reading.insert(sub.id); Task { await read(api, sub); reading.remove(sub.id) } }
+            }
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {
         } catch APIError.status(400) {
@@ -94,6 +107,17 @@ final class MacFilesStore: ObservableObject {
         guard let a = try? FileManager.default.attributesOfItem(atPath: url.path),
               let size = a[.size] as? NSNumber, let date = a[.modificationDate] as? Date else { return false }
         return size.doubleValue == (e.size ?? -1) && abs(date.timeIntervalSince1970 * 1000 - e.at) < 1500
+    }
+
+    // His tap on a file: fetch it and hand it to Quick Look; on the row being fetched, stop.
+    func tap(_ api: API, folder f: MacFolder, entry e: MacFolderList.Entry, open: @escaping (URL) -> Void) {
+        let k = Self.key(f.place, Self.join(f.path, e.name))
+        if let t = fetchTask { t.task.cancel(); fetchTask = nil; if t.key == k { return } }
+        let task = Task { if let u = await fetch(api, folder: f, entry: e), !Task.isCancelled { open(u) } }
+        fetchTask = (k, task)
+    }
+    func openOnMac(_ api: API, folder f: MacFolder, entry e: MacFolderList.Entry) async -> MacActionResult? {
+        try? await api.macDo("/api/files/open", ["place": f.place, "path": Self.join(f.path, e.name)], timeout: 20)
     }
 
     // Fetches one file (or finds the phone's copy) and hands back its URL for Quick Look.
@@ -160,12 +184,67 @@ final class MacFilesStore: ObservableObject {
     private final class TaskBox: @unchecked Sendable { var task: URLSessionDownloadTask?; var watch: Task<Void, Never>? }
 }
 
+final class UIImageBox { let image: Image; init(_ i: Image) { image = i } }
+
+extension MacFilesStore {
+    // The Mac's small picture of an image or PDF, kept for the session.
+    func thumb(_ api: API, folder f: MacFolder, entry e: MacFolderList.Entry) async -> Image? {
+        let rel = Self.join(f.path, e.name), key = "\(f.place)/\(rel)|\(e.at)" as NSString
+        if let b = thumbs.object(forKey: key) { return b.image }
+        guard let u = URL(string: "/api/files/thumb?place=" + f.place + "&path=" + MacFiles.query(rel), relativeTo: api.base) else { return nil }
+        var r = URLRequest(url: u); r.timeoutInterval = 15
+        guard let (d, resp) = try? await api.session.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        #if canImport(UIKit)
+        guard let ui = UIImage(data: d) else { return nil }
+        let img = Image(uiImage: ui)
+        #else
+        let img = Image(systemName: "photo"); _ = d
+        #endif
+        thumbs.setObject(UIImageBox(img), forKey: key)
+        return img
+    }
+    // Dates as Finder gives them: "Today 22:14", "Yesterday 22:14", "Dec 13", "Dec 13, 2025".
+    nonisolated static func when(_ ms: Double) -> String {
+        let d = Date(timeIntervalSince1970: ms / 1000), c = Calendar.current
+        let time = d.formatted(date: .omitted, time: .shortened)
+        if c.isDateInToday(d) { return "Today \(time)" }
+        if c.isDateInYesterday(d) { return "Yesterday \(time)" }
+        if c.isDate(d, equalTo: Date(), toGranularity: .year) { return d.formatted(.dateTime.month(.abbreviated).day()) }
+        return d.formatted(.dateTime.month(.abbreviated).day().year())
+    }
+}
+
+// A row's picture: the Mac's thumbnail when it has one, else the kind's glyph; one frame for folders and files.
+private struct FileIcon: View {
+    let model: AppModel
+    let folder: MacFolder
+    let entry: MacFolderList.Entry
+    @State private var image: Image?
+    static let side: CGFloat = 34
+    var body: some View {
+        Group {
+            if let image { image.resizable().scaledToFill().frame(width: Self.side, height: Self.side).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)) }
+            else { Image(systemName: entry.dir ? "folder.fill" : entry.pkg == true ? "app" : MacFiles.symbol(entry.name)).font(.title3).foregroundStyle(macBlue) }
+        }
+        .frame(width: Self.side, height: Self.side)
+        .task(id: entry.at) {
+            guard entry.thumb == true, image == nil else { return }
+            if let i = await MacFilesStore.shared.thumb(model.api, folder: folder, entry: entry) { image = i }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 struct MacFilesView: View {
     let model: AppModel
     let folder: MacFolder
     @ObservedObject private var store = MacFilesStore.shared
+    @Environment(\.paneLayout) private var panes
     @State private var look: URL?
     @State private var open: MacFolder?
+    @State private var opening: String?
+    @State private var asking = false
+    @State private var said: (name: String, text: String, ok: Bool)?
 
     private var key: String { folder.id }
     private var list: MacFolderList? { store.lists[key] }
@@ -174,106 +253,136 @@ struct MacFilesView: View {
     private var files: [MacFolderList.Entry] { (list?.files ?? []).filter { !$0.dir } }
     private var placeName: String { MacFolder.root(folder.place).name }
 
-    // Desktop and Documents until he lets the dashboard in, in System Settings (we never change it for him).
+    // Until macOS lets the dashboard in (he allows it on the Mac; we never change it for him): one plain line and what
+    // he can do about it here.
     @ViewBuilder var deniedNote: some View {
         Section {
-            Label {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("macOS hasn’t let the Mac’s dashboard into \(placeName) yet.")
-                    Text(list?.asking == true ? "If the Mac asks whether “node” may read \(placeName), choose Allow. Or on the Mac: System Settings › Privacy & Security › Files and Folders › node › \(placeName)."
-                         : "On the Mac: System Settings › Privacy & Security › Files and Folders › node › \(placeName).")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            } icon: { Image(systemName: "lock").foregroundStyle(.secondary) }
+            Label("The Mac needs your OK to show \(placeName).", systemImage: "lock").foregroundStyle(Color.primary)
+            Button { ask() } label: {
+                HStack { Label("Ask the Mac", systemImage: "questionmark.bubble"); Spacer(); if asking { ProgressView().controlSize(.small) } }
+            }
+            .disabled(asking)
+            .accessibilityIdentifier("files.ask")
+            Button { model.openScreen() } label: { Label("Open Screen to choose Allow", systemImage: "macwindow") }
+        } footer: {
+            if list?.asking == true { Text("The Mac is asking on its screen now.") }
         }
+    }
+    func ask() {
+        asking = true
+        let api = model.api, f = folder
+        Task { await store.read(api, f, ask: true); asking = false }
     }
 
-    @ViewBuilder var filesSection: some View {
+    // Open flat, the left pane: what the place holds, then its folders, in one card.
+    @ViewBuilder var leftPane: some View {
         if let l = list {
-            if l.denied == true {
-                deniedNote
-            } else if l.files.isEmpty {
-                Section { Text("Nothing here").foregroundStyle(.secondary) } header: { Text("Files") }
-            } else if !files.isEmpty {
-                Section {
-                    ForEach(files) { e in fileRow(e) }
-                } header: { Text("Files") } footer: {
-                    if let t = l.total, t > l.files.count { Text("The newest \(l.files.count) of \(t).") }
-                }
-            }
-        } else if let f = store.failed[key] {
-            Section { FailText(f) }
-        } else if publicLink {
-            Section { Label("Files come over Tailscale only. Connect through Tailscale in Settings to see them.", systemImage: "lock.shield").font(.footnote).foregroundStyle(.secondary) }
-        } else if !store.away.contains(key) {
-            Section { HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Reading \(folder.name)…").foregroundStyle(.secondary) } }
-        }
-    }
-    @ViewBuilder var foldersSection: some View {
-        if let l = list, l.denied != true {
-            if !folders.isEmpty {
-                Section {
-                    ForEach(folders) { e in
-                        Button { open = MacFolder(place: folder.place, path: MacFilesStore.join(folder.path, e.name), name: e.name) } label: {
-                            HStack {
-                                Label {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(e.name).foregroundStyle(Color.primary).lineLimit(1).truncationMode(.middle)
-                                        Text(Format.ago(ms: e.at)).font(.footnote).foregroundStyle(.secondary)
-                                    }
-                                } icon: { Image(systemName: "folder.fill").foregroundStyle(macBlue) }
-                                Spacer(minLength: 8)
-                                RowChevron()
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("files.folder.\(e.name)")
-                    }
-                } header: { Text("Folders") }
-            } else {
-                // Open flat with no folders, the left pane still says what the folder holds.
+            if l.denied == true { deniedNote }
+            else {
                 Section {
                     LabeledContent("Files", value: "\(files.count)")
                     LabeledContent("Size", value: MacFiles.bytes(files.reduce(0) { $0 + ($1.size ?? 0) }))
-                    if let n = files.first { LabeledContent("Newest", value: Format.ago(ms: n.at)) }
-                } header: { Text("On the Mac") }
+                    if let n = l.files.first { LabeledContent("Newest", value: MacFilesStore.when(n.at)) }
+                    ForEach(folders) { e in folderRow(e) }
+                } header: { Text("In \(folder.name)") }
                 .monospacedDigit()
             }
-        }
+        } else { waiting }
+    }
+    // The files (and, in one column, the folders above them).
+    @ViewBuilder var filesPane: some View {
+        if let l = list {
+            if l.denied == true { if !panes { deniedNote } }
+            else if l.files.isEmpty {
+                Section { Text("Nothing here").foregroundStyle(.secondary) }
+            } else if panes && files.isEmpty {
+                Section { Text("No files here, only folders").foregroundStyle(.secondary) } header: { Text("Files") }
+            } else {
+                Section {
+                    if !panes { ForEach(folders) { e in folderRow(e) } }
+                    ForEach(files) { e in fileRow(e) }
+                } header: { Text(panes ? "Files" : "In \(folder.name)") } footer: {
+                    if let t = l.total, t > l.files.count { Text("The newest \(l.files.count) of \(t).") }
+                }
+            }
+        } else if !panes { waiting }
+    }
+    @ViewBuilder var waiting: some View {
+        if let f = store.failed[key] { Section { FailText(f) } }
+        else if publicLink { Section { Label("Files come over Tailscale only. Connect through Tailscale in Settings to see them.", systemImage: "lock.shield").font(.footnote).foregroundStyle(.secondary) } }
+        else if !store.away.contains(key) { Section { HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Reading \(folder.name)…").foregroundStyle(.secondary) } } }
     }
 
+    // One shape for folders and files: the 34 pt picture, the name on up to two lines, its line under it.
+    func rowBody(_ e: MacFolderList.Entry, detail: String, fail: String? = nil, trailing: AnyView) -> some View {
+        HStack(spacing: 12) {
+            FileIcon(model: model, folder: folder, entry: e)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(e.name).foregroundStyle(Color.primary).lineLimit(2).truncationMode(.middle)
+                if let fail { FailText(fail) } else { Text(detail).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
+            }
+            Spacer(minLength: 8)
+            trailing
+        }
+        .contentShape(Rectangle())
+    }
+    func folderRow(_ e: MacFolderList.Entry) -> some View {
+        let next = MacFolder(place: folder.place, path: MacFilesStore.join(folder.path, e.name), name: e.name)
+        return Button {
+            // Pushed once its list is there (read ahead with this folder; else read now, a moment at most).
+            if store.lists[next.id] != nil { open = next; return }
+            opening = next.id
+            let api = model.api
+            Task {
+                await withTaskGroup(of: Void.self) { g in
+                    g.addTask { await MacFilesStore.shared.read(api, next) }
+                    g.addTask { try? await Task.sleep(nanoseconds: 2_500_000_000) }
+                    await g.next(); g.cancelAll()
+                }
+                if opening == next.id { opening = nil; open = next }
+            }
+        } label: {
+            rowBody(e, detail: MacFilesStore.when(e.at), trailing: AnyView(Group { if opening == next.id { ProgressView().controlSize(.small) } else { RowChevron() } }))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("files.folder.\(e.name)")
+    }
     func fileRow(_ e: MacFolderList.Entry) -> some View {
         let k = MacFilesStore.key(folder.place, MacFilesStore.join(folder.path, e.name))
         let progress = store.fetching[k]
-        let busy = progress != nil
-        return Button {
-            guard e.pkg != true, !busy else { return }
-            let api = model.api, f = folder
-            Task { if let u = await store.fetch(api, folder: f, entry: e) { look = u } }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: e.pkg == true ? "app.dashed" : MacFiles.symbol(e.name)).foregroundStyle(macBlue).frame(width: 26)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(e.name).foregroundStyle(Color.primary).lineLimit(1).truncationMode(.middle)
-                    if let f = store.fetchFailed[k] { FailText(f) }
-                    else { Text(e.pkg == true ? "Opens on the Mac only · \(Format.ago(ms: e.at))" : "\(MacFiles.bytes(e.size ?? 0)) · \(Format.ago(ms: e.at))").font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
-                }
-                Spacer(minLength: 8)
-                if let v = progress {
-                    if let v { ProgressView(value: v).progressViewStyle(.circular).controlSize(.small).accessibilityLabel("Fetching") }
-                    else { ProgressView().controlSize(.small).accessibilityLabel("Fetching") }
-                }
+        let detail = said?.name == e.name ? said!.text : e.pkg == true ? "App · \(MacFilesStore.when(e.at))" : "\(MacFiles.bytes(e.size ?? 0)) · \(MacFilesStore.when(e.at))"
+        let trailing: AnyView = AnyView(Group {
+            if let v = progress {
+                // A second tap stops it.
+                if let v { ProgressView(value: v).progressViewStyle(.circular).controlSize(.small) } else { ProgressView().controlSize(.small) }
             }
-            .contentShape(Rectangle())
+        }.accessibilityLabel("Fetching; tap to stop"))
+        return Button {
+            if e.pkg == true { openOnMac(e); return }
+            let api = model.api, f = folder
+            store.tap(api, folder: f, entry: e) { look = $0 }
+        } label: {
+            rowBody(e, detail: detail, fail: store.fetchFailed[k], trailing: trailing)
         }
         .buttonStyle(.plain)
-        .disabled(e.pkg == true)
+        .contextMenu {
+            Button { openOnMac(e) } label: { Label("Open on the Mac", systemImage: "desktopcomputer") }
+        }
         .accessibilityIdentifier("files.file.\(e.name)")
+    }
+    func openOnMac(_ e: MacFolderList.Entry) {
+        let api = model.api, f = folder
+        withAnimation(Motion.quick) { said = (e.name, "Opening on the Mac…", true) }
+        Task {
+            let r = await store.openOnMac(api, folder: f, entry: e)
+            withAnimation(Motion.quick) { said = (e.name, r?.done == true ? "Opened on the Mac" : (r?.say ?? r?.error ?? "The Mac couldn’t open it"), r?.done == true) }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if said?.name == e.name { withAnimation(Motion.quick) { said = nil } }
+        }
     }
 
     var body: some View {
-        ConsolePage(title: folder.name, place: "macfiles:" + key, away: store.away.contains(key), lastRead: store.readAt[key]) { foldersSection } right: { filesSection }
+        ConsolePage(title: folder.name, place: "macfiles:" + key, away: store.away.contains(key), lastRead: store.readAt[key]) { if panes { leftPane } } right: { filesPane }
             // Quick Look over the page, as Files does: its own Done, and Share to save to the iPhone.
             .modifier(LookCover(look: $look))
             // Each level pushes the next itself, as the app's other pages do (a value link found no destination: CI 18a1e56).
@@ -292,7 +401,7 @@ private struct LookCover: ViewModifier {
     @Binding var look: URL?
     func body(content: Content) -> some View {
         #if os(iOS)
-        content.fullScreenCover(item: Binding(get: { look.map(LookItem.init) }, set: { look = $0?.url })) { QuickLookView(url: $0.url).ignoresSafeArea() }
+        content.fullScreenCover(item: Binding(get: { look.map(LookItem.init) }, set: { look = $0?.url })) { QuickLookView(url: $0.url) }
         #else
         content
         #endif

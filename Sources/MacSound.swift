@@ -38,7 +38,8 @@ struct MacSoundSection: View {
         switch o.kind {
         case "bluetooth": return o.name.localizedCaseInsensitiveContains("airpods") ? "airpods" : "hifispeaker.fill"
         case "hdmi": return "tv"
-        default: return "speaker.wave.2.fill"
+        // The Mac's own speakers: the machine, so it never looks like the volume key under it.
+        default: return "macpro.gen3"
         }
     }
 
@@ -50,7 +51,7 @@ struct MacSoundSection: View {
             } else {
                 outputRow
                 if feed.value?.volume != nil { volumeRow }
-                if let fail { FailText(fail) }
+                if let fail { FailText(fail).task(id: fail) { try? await Task.sleep(nanoseconds: 4_000_000_000); withAnimation(Motion.quick) { self.fail = nil } } }
             }
         } header: { Text("Sound") }
         .id("sound")
@@ -94,13 +95,12 @@ struct MacSoundSection: View {
             .accessibilityLabel(shownMuted ? "Unmute the Mac" : "Mute the Mac")
             .accessibilityIdentifier("sound.mute")
             Slider(value: Binding(get: { shownLevel }, set: { slide($0) }), in: 0...100) { editing in if !editing { send(final: true) } }
-                .tint(shownMuted ? Color.secondary : macBlue)
+                .tint(macBlue)
                 .accessibilityLabel("The Mac’s volume")
                 .accessibilityIdentifier("sound.volume")
             Text("\(Int(shownLevel.rounded()))").font(.footnote).foregroundStyle(.secondary).monospacedDigit().frame(width: 30, alignment: .trailing)
                 .contentTransition(.numericText())
         }
-        .opacity(shownMuted ? 0.75 : 1)
     }
 
     // MARK: Changes: shown at once, sent, confirmed by the Mac's answer.
@@ -141,7 +141,7 @@ struct MacSoundSection: View {
         let api = model.api
         Task {
             let r = try? await api.macDo("/api/mac/audio/volume", body, timeout: 10)
-            if r?.done != true { withAnimation(Motion.quick) { fail = r?.error ?? r?.say ?? "The Mac didn’t take that." } }
+            if r?.done != true { withAnimation(Motion.quick) { fail = r?.error ?? r?.say ?? (body["muted"] != nil ? "The Mac didn’t change mute. Try again." : "The Mac didn’t change the volume. Try again.") } }
             guard settle else { return }
             // The Mac's reading takes over once it has had a moment to agree.
             settleTask?.cancel()

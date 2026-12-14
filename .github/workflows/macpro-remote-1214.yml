@@ -75,7 +75,7 @@ jobs:
             shot files$x $d 10 -tab 5 -pose files
             shot files-desktop$x $d 10 -tab 5 -pose filesdesktop
             shot files-documents$x $d 10 -tab 5 -pose filesdocuments
-            PRE=9 GAP=3 film files-folder$x $d 3 "tap 'files.folder.From iPhone';drag 0.005 0.5 0.7 0.5 0.4" -tab 5 -pose files
+            PRE=9 GAP=3 film files-folder$x $d 3 "tap 'files.folder.From iPhone';drag 0.02 0.5 0.75 0.5 0.4" -tab 5 -pose files
             PRE=9 GAP=4 film files-fetch$x $d 4 "tap 'files.file.setlist.txt'" -tab 5 -pose files
             PRE=9 GAP=4 film files-image$x $d 4 "tap 'files.file.Screenshot 2026-12-13 at 22.14.06.png'" -tab 5 -pose files
             # Control's Sound card: the output, the volume and mute, pressed (scrolled to on one column).
