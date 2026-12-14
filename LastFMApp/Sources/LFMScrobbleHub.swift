@@ -66,7 +66,7 @@ private struct LiveSong: View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             let p = l.progress, need = l.threshold
             VStack(alignment: .leading, spacing: S.pair + 2) {
-                Text("listening").font(.zuneCaps(.caption, .semibold)).textCase(.uppercase).tracking(1).foregroundStyle(.white.opacity(0.85))
+                Text("listening").font(.zune(size: 18)).foregroundStyle(Z.subtle)
                 Text(l.title).font(.zune(.title3, .semibold)).foregroundStyle(.white).lineLimit(1)
                 Text(l.artist).font(.zune(.body)).foregroundStyle(Z.subtle).lineLimit(1)
                 GeometryReader { g in

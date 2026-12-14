@@ -321,7 +321,7 @@ extension EnvironmentValues {
         let g = CAAnimationGroup()
         g.animations = [t, o]
         g.duration = time
-        g.timingFunction = CAMediaTimingFunction(controlPoints: 0.7, 0, 0.84, 0)
+        g.timingFunction = CAMediaTimingFunction(controlPoints: 0.62, 0, 0.84, 0.04)
         g.fillMode = .forwards
         g.isRemovedOnCompletion = false
         g.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)

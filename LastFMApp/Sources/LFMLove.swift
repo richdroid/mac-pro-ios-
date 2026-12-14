@@ -148,7 +148,7 @@ struct RefreshDots: View {
 struct WPToggle: ToggleStyle {
     func makeBody(configuration c: Configuration) -> some View {
         let on = c.isOn
-        return Button { withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.2)) { c.isOn.toggle() } } label: {
+        return Button { withAnimation(.timingCurve(0.17, 1, 0.42, 1, duration: 0.2)) { c.isOn.toggle() } } label: {
             HStack(alignment: .center, spacing: 14) {
                 c.label.frame(maxWidth: .infinity, alignment: .leading)
                 Text(on ? "On" : "Off").font(.zune(size: 20, .light)).foregroundStyle(.white).frame(width: 36, alignment: .trailing)

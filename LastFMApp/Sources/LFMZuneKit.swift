@@ -22,9 +22,10 @@ extension Z {
     static let subtle = Color.white.opacity(0.6)
 
     // WP7's motion [S4]: ExponentialEase, exponent 6. Ease out for what arrives (fast start, long settle), ease in for
-    // what leaves.
-    static func easeOut(_ d: Double = 0.35) -> Animation { .timingCurve(0.16, 1, 0.3, 1, duration: d) }
-    static func easeIn(_ d: Double = 0.25) -> Animation { .timingCurve(0.7, 0, 0.84, 0, duration: d) }
+    // what leaves. Fitted to the exponent-6 curve itself within 0.008 (fidelity-audit-1214 F15): (0.16, 1, 0.3, 1) was
+    // easings.net's easeOutExpo, 5 % steeper, off most in the turnstile's large-angle frames.
+    static func easeOut(_ d: Double = 0.35) -> Animation { .timingCurve(0.17, 1, 0.42, 1, duration: d) }
+    static func easeIn(_ d: Double = 0.25) -> Animation { .timingCurve(0.62, 0, 0.84, 0.04, duration: d) }
     static let feather = 0.05
     // How long home's turnstile out spreads its parts' starts over, first to last (the tapped one). 0.06 s, so the
     // tapped part is gone 0.31 s after the tap and the hub is pushed then (gate on build 71: 420 ms of wait and a bare
@@ -105,9 +106,10 @@ struct Later<C: View>: View {
 struct AppTitle: View {
     let text: String
     var body: some View {
-        // WP7's application title: PhoneTextNormalStyle, 20 px in capitals, regular weight, white.
+        // WP7's application title: PhoneTextNormalStyle, 20 px in capitals, regular weight, white, at the face's own
+        // spacing (fidelity-audit-1214 F5: it was 18 pt, tracked 0.6).
         Text(text.uppercased())
-            .font(.zuneCaps(size: 18)).tracking(0.6)
+            .font(.zuneCaps(size: 19.5))
             .foregroundStyle(.white)
             .lineLimit(1)
             .padding(.leading, S.margin)
@@ -509,18 +511,18 @@ struct WPPaging: ScrollTargetBehavior {
         return false
         #endif
     }
-    // The landing's curve: WP7's (0.16, 1, 0.3, 1) when the finger was fast or unknown; its first control point moved out
+    // The landing's curve: WP7's exponent-6 ease (0.17, 1, 0.42, 1) when the finger was fast or unknown; its first control point moved out
     // as the release slows, so the landing opens at about the finger's own speed (at most 0.6: a gentle ease out).
     struct Curve { let x1: Double; let duration: Double }
     static func curve(distance d: CGFloat, velocity v: CGFloat?) -> Curve {
-        guard let v, d > 1 else { return Curve(x1: 0.16, duration: duration) }
-        // Opening slope of (x1, 1, 0.3, 1) is 1 / x1 of the mean speed d / T.
+        guard let v, d > 1 else { return Curve(x1: 0.17, duration: duration) }
+        // Opening slope of (x1, 1, 0.42, 1) is 1 / x1 of the mean speed d / T.
         let T = duration
         let mean = Double(d) / T
-        let x1 = min(0.6, max(0.16, mean / max(Double(abs(v)), 1)))
+        let x1 = min(0.6, max(0.17, mean / max(Double(abs(v)), 1)))
         // Slower releases a little longer, so the gentle curve isn't hurried.
         // Capped near WP7's ~0.36-0.39 s (audit item 13: run 89's landings had crept to a 428 ms median).
-        return Curve(x1: x1, duration: min(0.38, T + (x1 - 0.16) * 0.06))
+        return Curve(x1: x1, duration: min(0.38, T + (x1 - 0.17) * 0.06))
     }
     #if canImport(UIKit)
     private var pending: (() -> Void)?
@@ -532,7 +534,7 @@ struct WPPaging: ScrollTargetBehavior {
     }
     private func begin(id: Int, from: CGFloat, to x: CGFloat, curve: Curve) {
         guard let sv = scroll, running?.id == id else { return }
-        starts?(x, .timingCurve(curve.x1, 1, 0.3, 1, duration: curve.duration))
+        starts?(x, .timingCurve(curve.x1, 1, 0.42, 1, duration: curve.duration))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { [weak self] in
@@ -547,7 +549,7 @@ struct WPPaging: ScrollTargetBehavior {
         a.fromValue = from
         a.toValue = x
         a.duration = curve.duration
-        a.timingFunction = CAMediaTimingFunction(controlPoints: Float(curve.x1), 1, 0.3, 1)
+        a.timingFunction = CAMediaTimingFunction(controlPoints: Float(curve.x1), 1, 0.42, 1)
         a.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         sv.layer.add(a, forKey: "land")
         CATransaction.commit()
@@ -1097,7 +1099,7 @@ struct WPScroll<Content: View>: View {
                 guard let s = section, let l, l.page != s.index else { return }
                 // The one peeking in beside where it lands moves with the landing; any other is out of sight.
                 if s.index == (l.page + 1) % max(s.count, 1), l.duration > 0 {
-                    withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: l.duration)) { proxy.scrollTo(WPScrollTop.id, anchor: .top) }
+                    withAnimation(.timingCurve(0.17, 1, 0.42, 1, duration: l.duration)) { proxy.scrollTo(WPScrollTop.id, anchor: .top) }
                 } else {
                     proxy.scrollTo(WPScrollTop.id, anchor: .top)
                 }
@@ -1309,7 +1311,7 @@ struct WPListPicker<T: Hashable>: View {
         }
     }
     // WP7's exponential ease out (exponent 6), a quarter second.
-    static var ease: Animation { .timingCurve(0.16, 1, 0.3, 1, duration: 0.25) }
+    static var ease: Animation { .timingCurve(0.17, 1, 0.42, 1, duration: 0.25) }
 }
 
 // Windows 8.1's drop-down (ComboBox), dark theme: a light field with its value and the chevron; a tap shows the list under it

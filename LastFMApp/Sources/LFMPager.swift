@@ -548,7 +548,9 @@ private struct PivotHeaders: View {
     // limit) a step smaller.
     // WP's pivot header runs off the edge with the current name and one or two more, never a row of tabs
     // (fable-audit-1209 fix 12): 64 pt upright whatever the count, 58 folded.
-    static func size(_ count: Int, _ k: CGFloat, width: CGFloat = 0) -> CGFloat { (width > 560 ? 64 : 58) * min(max(k, 0.9), 1.2) }
+    // One size, WP's 64 px header (62 pt on the folded 466 pt screen), never grown by Dynamic Type: WP's chrome didn't
+    // scale (fidelity-audit-1214 F6).
+    static func size(_ count: Int, _ k: CGFloat, width: CGFloat = 0) -> CGFloat { width > 560 ? 64 : 62 }
     var body: some View {
         let n = names.count
         let f = n > 1 ? motion.f : 0
@@ -584,15 +586,13 @@ private struct PivotHeaders: View {
         // From the screen's left edge to the page's right edge: names leave off the left edge and run off the right.
         .frame(width: pw + lead, alignment: .leading)
         .clipped()
-        // Beside the strip the row ends ClearOfStrip's 16 pt short of it and fades out over StripMask's 36 pt, as a W8 hub's
-        // words do at the box: run 142's folded Discover cut "r" mid-glyph against the clock and Back's ring.
+        // Beside the strip the row is cut hard ClearOfStrip's 16 pt short of it, as WP cut its header row at the screen's
+        // edge mid-letter (fidelity-audit-1214 F21: no fade), clear of Back's and Wi-Fi's rings (run 142's folded Discover
+        // ran "r" into the clock).
         .mask {
             HStack(spacing: 0) {
                 Rectangle()
-                if beside {
-                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: StripMask.fade)
-                    Color.clear.frame(width: ClearOfStrip.backOverhang)
-                }
+                if beside { Color.clear.frame(width: ClearOfStrip.backOverhang) }
             }
         }
         .padding(.leading, -lead)

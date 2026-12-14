@@ -463,7 +463,7 @@ struct AfterTurn<C: View>: View {
             let t = CABasicAnimation(keyPath: "transform.rotation.y")
             t.fromValue = 0
             t.toValue = outAngle * .pi / 180
-            t.timingFunction = CAMediaTimingFunction(controlPoints: 0.7, 0, 0.84, 0)
+            t.timingFunction = CAMediaTimingFunction(controlPoints: 0.62, 0, 0.84, 0.04)
             let o = CAKeyframeAnimation(keyPath: "opacity")
             // The fade only over the swing's last frame or so (run 103 gate: over the last 30 % it hid exactly where this
             // curve does its swing, and only 10-15° was seen).
@@ -510,7 +510,7 @@ struct AfterTurn<C: View>: View {
                 t.fromValue = inFrom * .pi / 180
                 t.toValue = 0
                 // ExponentialEase(6) EaseOut, WP7's landing curve.
-                t.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+                t.timingFunction = CAMediaTimingFunction(controlPoints: 0.17, 1, 0.42, 1)
                 // Full opacity from its first frame, held at −80° until it begins (run 103 gate: the curve's −60…−19° frames
                 // were never seen: an opacity ramp and a picture first drawn at its begin time).
                 b.layer.transform = CATransform3DMakeRotation(inFrom * .pi / 180, 0, 1, 0)

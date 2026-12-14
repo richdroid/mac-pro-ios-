@@ -156,7 +156,7 @@ struct NowStrip: View {
                                 Text("Played \(when(s.date))")
                             }
                         }
-                        .font(.zuneCaps(.caption, .bold)).textCase(.uppercase).tracking(0.8).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                        .font(.zune(size: 18)).textCase(.lowercase).foregroundStyle(Z.subtle).lineLimit(1)
                         Text(s.title).font(.zune(.title3, .semibold)).foregroundStyle(.white).lineLimit(1)
                         Text(s.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1)
                     }

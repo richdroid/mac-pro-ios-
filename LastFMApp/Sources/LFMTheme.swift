@@ -164,8 +164,9 @@ struct Figure: View {
                 .opacity(pending ? 0 : 1)
                 // One height whatever the shrink, so labels in a row of figures share a line.
                 .frame(height: ceil(size * 1.2), alignment: .bottom)
-            // What it counts, as Zune labels a figure: small bold capitals.
-            Text(label).textCase(.uppercase).font(.zuneCaps(.caption, .semibold)).tracking(0.8).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.75)
+            // What it counts, as WP labels a value: PhoneTextSmallStyle, 18.667 px, lowercase, in the subtle colour; never
+            // tracked bold capitals (fidelity-audit-1214 F3: two label systems side by side, "plays" beside "LISTENING").
+            Text(label.lowercased()).font(.zune(size: 18)).foregroundStyle(Z.subtle).lineLimit(1).minimumScaleFactor(0.75)
                 .opacity(pending ? 0.45 : 1)
         }
         .animation(.linear(duration: 0.25), value: pending)

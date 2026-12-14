@@ -537,8 +537,10 @@ private struct HomePanorama: View {
     private func section<C: View>(_ name: String, key: String, _ i: Int, _ w: CGFloat, _ h: CGFloat, _ side: (leading: CGFloat, trailing: CGFloat), @ViewBuilder _ content: () -> C) -> some View {
         // The header over its items with WP7's PanoramaItem air under it (its header's bottom margin, ~26 px), so a list
         // scrolled up under it reads as scrolled, not as a word jammed under "menu" (Richard's home shot, 11-27).
-        VStack(alignment: .leading, spacing: 22) {
-            Text(name).font(.zuneLower(size: 40)).tracking(-0.8).foregroundStyle(.white)
+        // WP7.5's music+videos hub measured (fidelity-audit-1214 F7): the section header ~67-72 px, the equal of the items
+        // under it, not 40 pt (the hierarchy read upside down under Zune HD's menu words); ~30 pt to the items.
+        VStack(alignment: .leading, spacing: 28) {
+            Text(name).font(.zuneLower(size: w > 520 ? 67 : 64)).tracking(-0.8).foregroundStyle(.white)
                 .lineLimit(1).fixedSize()
                 .padding(.leading, S.margin - 2)
                 .modifier(TurnstileOut(index: Home.order(key), count: Home.count))

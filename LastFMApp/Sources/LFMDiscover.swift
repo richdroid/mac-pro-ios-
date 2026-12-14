@@ -187,11 +187,12 @@ struct ArtistRec: View {
             Opens(route: .artist(r.name), zoom: "rec|\(r.id)") {
                 HStack(spacing: S.inner) {
                     ArtView(ArtRef(artist: r.name, album: r.album, url: r.image), px: 300, corner: 10).frame(width: 84).zoomSource("rec|\(r.id)")
-                    VStack(alignment: .leading, spacing: S.pair) {
-                        Text(r.name).font(.zune(.title3, .semibold)).foregroundStyle(.white).lineLimit(2)
-                        Text("Because you play \(r.because.joined(separator: " and "))").font(.zune(.subheadline)).foregroundStyle(S.soft).fixedSize(horizontal: false, vertical: true)
-                        if let why, !why.isEmpty { Text(why).font(.zune(.subheadline, .medium)).foregroundStyle(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true) }
-                        if say { Text(r.plays == 0 ? "New to you" : "You: \(plays(r.plays))").font(.zune(.subheadline, .medium)).foregroundStyle(.white.opacity(0.85)) }
+                    // WP's two-line item (fidelity-audit-1214 F2/F26): the name light and large, one subtle line under it,
+                    // no bold, never four lines; Claude's few words when there are some, else why it's here.
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(r.name).font(.zune(size: 30, .light)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(why.flatMap { $0.isEmpty ? nil : $0 } ?? "because you play \(r.because.joined(separator: " and "))")
+                            .font(.zune(size: 19)).foregroundStyle(Z.subtle).lineLimit(2)
                     }
                     Spacer(minLength: 0)
                 }

@@ -327,9 +327,9 @@ struct NowHero: View {
                     Text("Played \(when(s.date))")
                 }
             }
-            // Zune's label: small bold capitals. Then the song large and light, the artist under it in weight.
-            .font(.zuneCaps(.caption, .bold)).textCase(.uppercase).tracking(0.8)
-            .foregroundStyle(.white.opacity(0.85))
+            // WP's label over the song: 18.667 px subtle, lowercase (fidelity-audit-1214 F3).
+            .font(.zune(size: 18)).textCase(.lowercase)
+            .foregroundStyle(Z.subtle)
             .padding(.bottom, S.pair)
             }
             // The heart beside the song's name (fable-audit-1209 fix 7): love from here, at once.
@@ -603,19 +603,20 @@ struct RunRow: View {
 }
 
 struct TrackRow: View {
+    @Environment(\.w8Section) private var w8
     let s: Scrobble
     @Environment(\.openRoute) private var open
     var body: some View {
         Button { if PinMenu.shared.swallowsTap() { return }; open(Go(route: .track(s), zoom: "recent|\(s.id)")) } label: {
             HStack(spacing: S.gap) {
-                ArtView(s.art, px: 156, corner: 6).frame(width: S.art).zoomSource("recent|\(s.id)")
-                VStack(alignment: .leading, spacing: S.pair / 2) {
-                    Text(s.title).font(.zune(.title3)).foregroundStyle(.white).lineLimit(2)
-                    Text(s.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(2)
+                ArtView(s.art, px: 156, corner: 6).frame(width: ListItem.art(w8)).zoomSource("recent|\(s.id)")
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(w8 ? 2 : 1).minimumScaleFactor(0.8)
+                    Text(s.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 if Loves.shared.loved(s.artist, s.title, fallback: s.loved) { Image(systemName: "heart.fill").font(.zune(.footnote)).foregroundStyle(S.accent).accessibilityLabel("Loved") }
-                Text(s.date?.formatted(date: .omitted, time: .shortened).plainSpaces ?? "").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft)
+                Text(s.date?.formatted(date: .omitted, time: .shortened).plainSpaces ?? "").font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle)
             }
             .padding(.vertical, S.row / 2)
             .contentShape(Rectangle())
@@ -624,10 +625,10 @@ struct TrackRow: View {
         // Press and hold: "love" and "pin to start" (fable-audit-1209 fix 7; 12-08 pinning from the thing's own menu).
         .pinsToStart(.page(Route.track(s).pin())) {
             HStack(spacing: S.gap) {
-                ArtView(s.art, px: 156, corner: 6).frame(width: S.art)
-                VStack(alignment: .leading, spacing: S.pair / 2) {
-                    Text(s.title).font(.zune(.title3)).foregroundStyle(.white).lineLimit(2)
-                    Text(s.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(2)
+                ArtView(s.art, px: 156, corner: 6).frame(width: ListItem.art(w8))
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(w8 ? 2 : 1).minimumScaleFactor(0.8)
+                    Text(s.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1)
                 }
                 Spacer(minLength: 8)
             }

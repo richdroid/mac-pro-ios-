@@ -113,7 +113,17 @@ struct RankShade: View {
 }
 
 // One line of a chart or the library: rank and movement, the cover, its names, and his plays (and time).
+// A list item's type (fidelity-audit-1214 F2): WP's two-line item, the title in PhoneTextLargeStyle (Semilight 32 px, here
+// Light 30 pt) and one line under it in PhoneTextSubtleStyle (20 px, 19 pt, the subtle colour), no bold; open flat, in a
+// Windows 8 hub section, the phone ramp is too big, so the old 20/15 there.
+enum ListItem {
+    static func title(_ w8: Bool) -> Font { w8 ? .zune(.title3) : .zune(size: 30, .light) }
+    static func line(_ w8: Bool) -> Font { w8 ? .zune(.subheadline) : .zune(size: 19) }
+    static func art(_ w8: Bool) -> CGFloat { w8 ? S.art : 60 }
+}
+
 struct EntryRow: View {
+    @Environment(\.w8Section) private var w8
     let e: Entry
     var showRank = true
     var context = "row"
@@ -130,12 +140,12 @@ struct EntryRow: View {
                     }
                     .frame(width: 40)
                 }
-                ArtView(e.art, px: 156, corner: 6).frame(width: S.art).zoomSource("\(context)|\(e.id)")
-                VStack(alignment: .leading, spacing: S.pair / 2) {
-                    // Two lines before a name is ever cut short (review 2026-11-14, item 6).
-                    Text(e.title).font(.zune(.title3)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
-                    if e.kind != .artists { Text(e.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(2) }
-                    else if let s = e.secs { Text(duration(s)).font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1) }
+                ArtView(e.art, px: 156, corner: 6).frame(width: ListItem.art(w8)).zoomSource("\(context)|\(e.id)")
+                VStack(alignment: .leading, spacing: 0) {
+                    // One line each, as WP's items: the title shrinks a little before it is cut (review 2026-11-14, item 6).
+                    Text(e.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(w8 ? 2 : 1).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
+                    if e.kind != .artists { Text(e.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
+                    else if let s = e.secs { Text(duration(s)).font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle).lineLimit(1) }
                     if let peak, peak > 0, e.plays > 0 {
                         // His plays as a bar in the cover's colour against the list's most played: the row's width shows
                         // something (review 2026-11-14, item 17).
