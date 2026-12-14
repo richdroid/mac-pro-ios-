@@ -349,7 +349,10 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     private func itemChanged() {
         guard let p = player else { return }
         // The same song announced again without starting over (a resume, a route change): nothing ends.
-        if let l = live, let it = p.nowPlayingItem, it.persistentID == l.item, p.currentPlaybackTime + 2 >= l.position { stateChanged(); return }
+        // A catalog or radio song may have no library ID (0): then it's the same only with the same title (function-audit-1214
+        // S12: a skip in the first seconds kept the old title, and the next song was scrobbled under it).
+        if let l = live, let it = p.nowPlayingItem, it.persistentID == l.item, it.persistentID != 0 || it.title == l.title,
+           p.currentPlaybackTime + 2 >= l.position { stateChanged(); return }
         // The song that was on ends here: it was sent already if it counted.
         if let l = live, !l.sent {
             if l.counts { enqueue(l, how: "live"); Task { await flush() } }
