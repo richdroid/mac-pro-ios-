@@ -1217,6 +1217,8 @@ struct W8Hub: View {
     @State private var rest = RestInsets()
     // The strip's foot read again once the push has placed the bar's buttons (read in the first body it was often unread).
     @State private var stripFoot: CGFloat?
+    @State private var hubX: CGFloat = 0
+    @State private var panFrom: CGFloat?
     var body: some View {
         GeometryReader { out in
             let insets = rest.read(out.safeAreaInsets, held: restSide)
@@ -1259,7 +1261,20 @@ struct W8Hub: View {
                         .frame(height: H, alignment: .topLeading)
                     }
                     .scrollIndicators(.hidden)
-                    .onScrollPhaseChange { _, ph in Store.shared.scrolling = ph != .idle }
+                    .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in hubX = x }
+                    .onScrollPhaseChange { old, ph in
+                        Store.shared.scrolling = ph != .idle
+                        // "land N" for the films (ci/lfm-sim.sh lands): a hub pans freely, so a pan that came to rest
+                        // over 40 pt on is 1, back is -1, none 0 (runs 139-141: no line, so LANDS NONE said nothing).
+                        if old == .idle, ph == .interacting { panFrom = hubX }
+                        if ph == .idle, let from = panFrom {
+                            panFrom = nil
+                            let d = hubX - from
+                            #if canImport(UIKit)
+                            HitchLog.shared.note(String(format: "land %d drag %.0f hub x %.0f", d > 40 ? 1 : d < -40 ? -1 : 0, d, hubX))
+                            #endif
+                        }
+                    }
                     // Nothing drawn under the strip's clock and Back (fable-audit-1209 fix 2's box, here too; run 133: "lately"
                     // and the tide ran under Back open flat).
                     .mask { StripMask(width: insets.trailing > 0 ? insets.trailing + 8 : 0, height: insets.trailing > 0 ? (stripFoot ?? StripBox.bottom) : 0) }
