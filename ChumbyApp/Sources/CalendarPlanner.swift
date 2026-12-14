@@ -152,8 +152,9 @@ enum WakePlanner {
                 wake = Date(timeIntervalSince1970: at)
                 lead = Int((first.start.timeIntervalSince(wake) / 60).rounded())
             }
-            // Already past: you're either up already or it's too late for an alarm to help.
-            guard wake > now else { continue }
+            // Already past: you're either up already or it's too late for an alarm to help. More than a week off: the
+            // next plan has it (the Mac wakes the phone to plan every day, push.js calendarWake).
+            guard wake > now, wake <= now.addingTimeInterval(window) else { continue }
             var item = PlannedWake(key: key(first), title: first.title, start: first.start, wake: wake, lead: lead, isWork: work)
             item.skipped = r.skipped.contains(item.key)
             item.custom = r.edited(item.key)
@@ -169,9 +170,20 @@ enum WakePlanner {
                 if hours < 7 { item.shortNight = String(format: "%.1f h after %@", hours, before.title) }
             }
             out.append(item)
-            if out.count >= r.daysAhead { break }
         }
         return out
+    }
+    // 12-13 (the coordinator: his Sat 12-19 overtime wake reached the Chumby only once Wednesday's ring had passed and
+    // the app happened to run): every wake-up in the next week goes to the Chumby, not the next three, so a phone that
+    // isn't opened for days still has them all set. `daysAhead` (the old "Plan ahead" count) is kept only so saved
+    // settings still read; nothing counts by it.
+    static let window: TimeInterval = 7 * 86400
+    // The Chumby holds 16 alarms (chalarm MAX_ALARMS) and its own are never moved for these, with two slots left free for
+    // a nap or a just-this-once set from the phone: the soonest wake-ups that fit, `others` being the alarms of his own.
+    static let spare = 2
+    static func room(others: Int, max: Int = 16) -> Int { Swift.max(0, max - others - spare) }
+    static func fit(_ wakes: [PlannedWake], others: Int, max: Int = 16) -> [PlannedWake] {
+        Array(wakes.sorted { $0.wake < $1.wake }.prefix(room(others: others, max: max)))
     }
 }
 
@@ -377,6 +389,8 @@ extension ChumbyState {
         // A day with its own sound counts as different until the Chumby holds exactly that sound, marked as its own.
         func sound(_ a: Alarm) -> String { [a.type, a.arg, a.param, a.param_description, a.duration, a.snooze, a.auto_dismiss, a.action, a.action_param].joined(separator: "\u{1}") }
         func time(_ w: PlannedWake) -> String { WakePlanner.minutes(aside[w.key]?.at ?? w.wake) }
+        // As many as the Chumby has room for beside his own alarms, the soonest first (WakePlanner.fit).
+        let wakes = WakePlanner.fit(wakes, others: alarms.filter { !$0.isCalendar && !$0.isPlaceholder }.count, max: ChumbyState.maxAlarms)
         let have = Set(mine.map { $0.time + $0.name + ($0.isOn ? "" : "\u{3}") + ($0.isOwn ? "\u{2}" + sound($0) : "") })
         let wanted = wakes.map { w -> String in
             var own = Alarm(); if let o = w.own { own.takeSettings(from: o) }
@@ -415,7 +429,9 @@ extension ChumbyState {
         for a in held {
             if let free = alarms.firstIndex(where: { $0.isPlaceholder }) { alarms[free] = a } else { alarms.append(a) }
         }
-        for w in wakes {
+        // the alarms kept as they are come first; a wake that no longer fits beside them waits for the next plan
+        let free = ChumbyState.maxAlarms - alarms.filter { !$0.isPlaceholder }.count
+        for w in wakes.prefix(Swift.max(0, free)) {
             var a = sound ?? Alarm()
             if sound == nil, let tone = tones.first { a.type = "beep"; a.arg = tone; a.param_description = tone }
             if let settings { a.takeSettings(from: settings) }

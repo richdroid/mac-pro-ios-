@@ -205,6 +205,19 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     }
 }
 
+// True when `work` finished within `seconds`; false when the time ran out first (the work is left to run on).
+func chumbyWithin(_ seconds: Double, _ work: @escaping @Sendable () async -> Void) async -> Bool {
+    final class Once: @unchecked Sendable {
+        private var done = false; private let lock = NSLock()
+        func take() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+    }
+    let once = Once()
+    return await withCheckedContinuation { (k: CheckedContinuation<Bool, Never>) in
+        Task { await work(); if once.take() { k.resume(returning: true) } }
+        Task { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)); if once.take() { k.resume(returning: false) } }
+    }
+}
+
 // MARK: - One to one (Richard, 11-30: "can u get one to one")
 // The phone puts each ring's "Alarm ringing" on its own Lock Screen at the Chumby's own second (RingSchedule), and the
 // next ring's card with it when it can, planned again after every read of the Chumby's list, so a skip, an edit, a
@@ -362,6 +375,17 @@ final class ChumbyPushDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         // the Mac's wake at a ring (and any other) arms the backup again from the rings kept
         ChumbyBackupAlarm.shared.rearm()
+        // 12-13: the Mac's daily wake, and its wake when a work event in the coming week has no wake-up on the Chumby
+        // (push.js calendarWake): the week's calendar wake-ups are planned and sent now, not when he next opens the app.
+        // Bounded (gate 12-13): iOS gives a background push about 30 s, and one that overruns is killed and its later
+        // pushes rationed, the ring's own wake among them. The update gets 20 s; past that it goes on only as long as
+        // iOS lets it, and the next wake or opening finishes it.
+        if userInfo["calendar"] != nil, CalendarWake.shared.rules.enabled {
+            let job = Task { @MainActor in _ = await CalendarWake.shared.sync() }
+            // the backup queue's wait inside the same 20 s (its report to the Mac can take 15 s when the Mac is out of reach)
+            _ = await chumbyWithin(20) { await job.value; await ChumbyBackupAlarm.shared.settle() }
+            if userInfo["ring"] == nil && userInfo["ringPlan"] == nil { return .newData }
+        }
         // a ring the phone planned that the Chumby's own list no longer has (push.js ringPlanCheck)
         if let drop = (userInfo["ringPlan"] as? [String: Any])?["drop"] as? [NSNumber], !drop.isEmpty {
             await RingPlanner.drop(drop.map(\.doubleValue))

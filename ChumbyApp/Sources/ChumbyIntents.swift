@@ -384,11 +384,26 @@ enum ChumbyRingCard {
         r.httpBody = try? JSONSerialization.data(withJSONObject: fields.merging(["app": "chumby", "bundle": bundle]) { a, _ in a })
         _ = try? await URLSession.shared.data(for: r)
     }
+    // 12-13 (CI, -pose ringkeys): Notification Center's list of delivered notifications never answered, and a Snooze the
+    // Chumby had confirmed in under a second sat in clearNotice for minutes: its intent never returned, and on the phone
+    // a key whose intent hasn't returned is a key that seems not to work the next time. Asked with a limit now: no answer
+    // in `within` seconds is taken as nothing delivered (the notice is still taken away by its own id).
+    static func delivered(within: Double = 2) async -> [UNNotification] {
+        final class Once: @unchecked Sendable {
+            private var done = false; private let lock = NSLock()
+            func take() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+        }
+        let once = Once()
+        return await withCheckedContinuation { (k: CheckedContinuation<[UNNotification], Never>) in
+            UNUserNotificationCenter.current().getDeliveredNotifications { n in if once.take() { k.resume(returning: n) } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + within) { if once.take() { k.resume(returning: []) } }
+        }
+    }
     // The ring's notification, by what the Mac marked it with (its identifier is Apple's to choose).
     static func clearNotice() async {
         let c = UNUserNotificationCenter.current()
         // (each ring's own id since 12-02, "chumby-ring-<minute>": the phone's notice at the ring's second and the Mac's in its place)
-        let ids = await c.deliveredNotifications().filter { ($0.request.content.userInfo["alert"] as? String) == ChumbyRingActions.noticeID || $0.request.identifier == ChumbyRingActions.noticeID || $0.request.identifier.hasPrefix(ChumbyRingActions.noticeID + "-") }.map(\.request.identifier)
+        let ids = await delivered().filter { ($0.request.content.userInfo["alert"] as? String) == ChumbyRingActions.noticeID || $0.request.identifier == ChumbyRingActions.noticeID || $0.request.identifier.hasPrefix(ChumbyRingActions.noticeID + "-") }.map(\.request.identifier)
         c.removeDeliveredNotifications(withIdentifiers: ids + [ChumbyRingActions.noticeID])
     }
     // The Chumby, read at `asOf`, says nothing is ringing: whatever is left of a ring from before then goes. A ring is
@@ -398,7 +413,7 @@ enum ChumbyRingCard {
         let cut = asOf.timeIntervalSince1970 - 30
         for a in Activity<ChumbyRingAttributes>.activities where a.activityState != .pending && a.content.state.at < cut && (a.content.state.until ?? 0) < cut { await a.end(nil, dismissalPolicy: .immediate) }
         let c = UNUserNotificationCenter.current()
-        let old = await c.deliveredNotifications().filter { n in
+        let old = await delivered().filter { n in
             let info = n.request.content.userInfo
             guard (info["alert"] as? String) == ChumbyRingActions.noticeID else { return false }
             let at = ((info["ring"] as? [String: Any])?["at"] as? NSNumber)?.doubleValue ?? n.date.timeIntervalSince1970

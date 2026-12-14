@@ -89,6 +89,14 @@ enum BackupPlan {
         rings.map { var r = $0; r.lead = late; r.leadAgain = late; return r }
     }
 
+    // 12-13: with the full-screen alarm off (as it is unless he turns it on), the ring's own lane can only ever empty. What
+    // a plan, a Snooze, a Stop that didn't land (reshown) or a Snooze read from the Chumby would add to it is dropped, and
+    // everything in it goes, one sounding too: that is the silent full-screen alarm he doesn't want.
+    static func shownOff(_ r: Result) -> Result {
+        let added = Set(r.add.map(\.id)), cancelled = Set(r.cancel.map(\.id))
+        return Result(entries: [], cancel: r.cancel + r.entries.filter { !added.contains($0.id) && !cancelled.contains($0.id) }, add: [])
+    }
+
     // 12-11: how long a phone alarm that has begun to sound is left to sound. Every wake of the app planned its alarms
     // again, and one whose second had passed was cancelled as old, so the app, which iOS wakes as its alarm goes off,
     // cancelled each backup within a second of its start (12-11: the 3:01:30 and 3:05 backups, both gone from AlarmManager
@@ -102,7 +110,30 @@ enum BackupPlan {
     // when it sounds, whether AlarmManager still lists it) and every refusal, in words the Mac's log can print as they are:
     // "backup armed for 1:05 PM", "backup FAILED: <error>", "not authorized". `live`: ids AlarmManager lists (nil: unknown).
     // `shown`: the ring's own alarms (shownRings), listed with "show" so the Mac never counts one as a backup.
+    // 12-13 (Richard, late for work: "the full screen notification, which I don't want … make it reliable"): every pass
+    // takes away whatever AlarmManager itself lists that the phone doesn't plan now, not only what the app's own records
+    // know of: a ring's own full-screen alarm left by the 12-11 build, one from a lost save or a reinstall, one for a ring
+    // that is gone. `planned`: the ids of the alarms the phone plans (the ring's own alarms only while he has them on).
+    // One thing is left: a loud backup sounding for a ring under way (begun, within `sounding`, not stopped here) whose
+    // record was lost. It is waking him, and its Stop ends it. Never a ring's own alarm (its ids are apart), never one
+    // with an id from no scheme of ours.
+    static func unplanned(listed: [UUID], alerting: Set<UUID>, planned: Set<UUID>, handled: Set<Double>, now: Date) -> [UUID] {
+        let t = now.timeIntervalSince1970
+        return listed.filter { id in
+            guard !planned.contains(id) else { return false }
+            if alerting.contains(id), let d = decode(id) {
+                let ringAt = Double(d.minute) * 60
+                if ringAt <= t, ringAt > t - sounding, !handled.contains(where: { abs($0 - ringAt) < 60 }) { return false }
+            }
+            return true
+        }
+    }
+
+    // `sounding`: the ids iOS says are sounding now. `unplanned`: how many alarms AlarmManager lists that the phone doesn't
+    // plan and couldn't take away (BackupPlan.unplanned); the Mac wakes the phone to try again while there are any.
+    // `showing`: whether he has the ring's own full-screen alarm on.
     static func report(primary: [Entry], early: [Entry], shown: [Entry] = [], live: [UUID]?, auth: String, failures: [String], enabled: Bool = true,
+                       sounding: Set<UUID> = [], unplanned: Int = 0, showing: Bool = false,
                        note: String? = nil, now: Date, clock: (Date) -> String = { $0.formatted(date: .omitted, time: .shortened) }) -> [String: Any] {
         func row(_ e: Entry, _ isEarly: Bool, show: Bool = false) -> [String: Any] {
             var r: [String: Any] = ["ring": Int(e.ringAt.timeIntervalSince1970), "fire": Int(e.fireAt.timeIntervalSince1970), "early": isEarly, "live": live?.contains(e.id) ?? true]
@@ -123,8 +154,10 @@ enum BackupPlan {
         else { summary = "backup FAILED: scheduled but not listed by AlarmManager" }
         if enabled, auth == "authorized", !failures.isEmpty, let next = nextLive { summary += ", still armed for " + clock(next) }
         if auth == "authorized", let s = shownAhead.filter({ live?.contains($0.id) ?? true }).map(\.fireAt).min() { summary += "; ring shown " + clock(s) }
+        if unplanned > 0 { summary += "; \(unplanned) not planned" }
+        let soundingN = live?.filter { sounding.contains($0) }.count ?? 0
         return ["kind": "backup-report", "auth": auth, "enabled": enabled, "armed": armed, "failed": failures, "summary": summary,
-                "alarms": live?.count ?? -1, "at": Int(now.timeIntervalSince1970)]
+                "alarms": live?.count ?? -1, "sounding": soundingN, "unplanned": unplanned, "showing": showing, "at": Int(now.timeIntervalSince1970)]
     }
 
     // 11-26, gap: with the app force-quit, iOS hands the app neither the Mac's quiet push nor its shown notice, so a Stop on
