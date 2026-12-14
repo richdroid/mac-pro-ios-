@@ -803,8 +803,11 @@ struct LiveTile<Front: View, Back: View>: View {
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .clipped()
             if f.picture && !small && !up {
-                LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 36 * s).frame(maxHeight: .infinity, alignment: .bottom).allowsHitTesting(false)
+                // Deep enough that a cover's own lettering at its foot never reads through the tile's name (run 142: the
+                // charts tile's "charts" over "Winter Letters"), as W8's photo tiles shade their branding band.
+                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.55), location: 0.45),
+                                       .init(color: .black.opacity(0.78), location: 1)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 52 * s).frame(maxHeight: .infinity, alignment: .bottom).allowsHitTesting(false)
             }
             // The branding: the name bottom-left, the badge bottom-right; a small tile, the badge alone. A block template
             // carries its own number, so no badge beside it.

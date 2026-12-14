@@ -731,8 +731,11 @@ private struct MetroHero: View {
                                            .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
                         .frame(height: top * 1.35)
                         .frame(maxHeight: .infinity, alignment: .top)
-                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.55), location: 0.45),
-                                           .init(color: .black.opacity(0.85), location: 1)], startPoint: .top, endPoint: .bottom)
+                    // Deepest at the very foot, under the album line: the picture's own lettering there, grown to the hero's
+                    // height, read as ghost words under the song (run 142 lfm-home-open: "…lass Mornin…" under "Wild Satellites").
+                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.55), location: 0.4),
+                                           .init(color: .black.opacity(0.86), location: 0.7),
+                                           .init(color: .black.opacity(0.95), location: 1)], startPoint: .top, endPoint: .bottom)
                         .frame(height: g.size.height * 0.42)
                     // The cover over the words, so the words have the hero's whole width: the song on up to two lines,
                     // never cut (run 136 gate: "Little Vict…", "Nadia Sor…" beside the cover; F-ALL-05 "the cut off text").

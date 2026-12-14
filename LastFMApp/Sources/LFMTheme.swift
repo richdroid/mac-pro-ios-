@@ -254,7 +254,10 @@ struct Backdrop: View {
                                            .init(color: .black.opacity(0.8 + dim), location: 0.09),
                                            .init(color: .black.opacity(0.55 + dim), location: 0.2),
                                            .init(color: .black.opacity(0.62 + dim), location: 0.45),
-                                           .init(color: .black.opacity(0.86), location: 1)],
+                                           .init(color: .black.opacity(0.84), location: 0.8),
+                                           // The cover's own title at its foot, grown to the screen, read as ghost letters
+                                           // bottom-left (run 142 lfm-discover: "Mo…ings"): nearly black at the very foot.
+                                           .init(color: .black.opacity(0.95), location: 1)],
                                    startPoint: .top, endPoint: .bottom)
                 }
             }

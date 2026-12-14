@@ -370,7 +370,7 @@ struct Pager: View {
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     PivotHeaders(names: panels.map(\.header), motion: motion, pw: namesW, lead: side.leading, size: nameSize,
-                                 current: index) { i in go(i, W) }
+                                 current: index, beside: side.trailing > 0) { i in go(i, W) }
                         .frame(height: namesHeight)
                         .turnstile(0)
                     if let accessory { accessory.frame(height: accessoryHeight).padding(.top, S.head).padding(.trailing, side.trailing > 0 && !W8.on ? 8 : 0).turnstile(1) }
@@ -534,6 +534,8 @@ private struct PivotHeaders: View {
     let lead: CGFloat
     let size: CGFloat
     let current: Int
+    // The side strip beside the names' row (folded): its Back and Wi-Fi rings stand ~7 pt out past its edge.
+    var beside: Bool = false
     let choose: (Int) -> Void
     static let gap: CGFloat = 22
     // WP7's pivot names: 64 px Semilight on a 480 px screen (recalled), here 58 pt for four or fewer; past four (WP7's
@@ -576,6 +578,17 @@ private struct PivotHeaders: View {
         // From the screen's left edge to the page's right edge: names leave off the left edge and run off the right.
         .frame(width: pw + lead, alignment: .leading)
         .clipped()
+        // Beside the strip the row ends ClearOfStrip's 16 pt short of it and fades out over StripMask's 36 pt, as a W8 hub's
+        // words do at the box: run 142's folded Discover cut "r" mid-glyph against the clock and Back's ring.
+        .mask {
+            HStack(spacing: 0) {
+                Rectangle()
+                if beside {
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: StripMask.fade)
+                    Color.clear.frame(width: ClearOfStrip.backOverhang)
+                }
+            }
+        }
         .padding(.leading, -lead)
     }
     // Each name's width, measured once per set of names and size, never in a frame of a swipe.
