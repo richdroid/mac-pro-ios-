@@ -299,6 +299,7 @@ extension MacPage {
         case "startup", "startupconfirm": return .startup
         case "actions": return .actions
         case "notifs", "notifsempty": return .notifications
+        case "files", "filesfolder", "filesfetch": return .files
         case let p where p.hasPrefix("upgrade-"): return .upgrade
         default: return nil
         }

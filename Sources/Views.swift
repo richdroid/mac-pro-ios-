@@ -1088,6 +1088,8 @@ struct StackPages: ViewModifier {
                 // The macOS page, from its row on Status (it was a tab until 2026-11-28).
                 case .macos: MacOSPage(model: model)
                 case .notifications: MacNotifsView(model: model)
+                // Downloads on the Mac (MacFilesPage.swift), from Control's Files card.
+                case .files: MacFilesView(model: model)
                 } }
             }
     }
