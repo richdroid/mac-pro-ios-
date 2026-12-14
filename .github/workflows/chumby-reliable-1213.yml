@@ -66,6 +66,8 @@ jobs:
           # 1. The card's keys' own intents, run in the app as iOS runs them, against a quick and a slow ringing Chumby.
           for S in liveringing liveslow; do
             rm -f /tmp/chumby-ring-cmds.log
+            # the last round's notes go first, or its "done" ends this round at once
+            C=$(xcrun simctl get_app_container "$PHONE" local.macpro.Chumby data 2>/dev/null) && rm -f "$C/Library/Caches/ringkeys.txt"
             xcrun simctl launch --terminate-running-process "$PHONE" local.macpro.Chumby -address $M/$S -tab 0 -pose ringkeys
             for i in $(seq 1 45); do
               C=$(xcrun simctl get_app_container "$PHONE" local.macpro.Chumby data 2>/dev/null)
