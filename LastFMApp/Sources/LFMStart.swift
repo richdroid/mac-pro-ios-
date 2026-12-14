@@ -145,14 +145,11 @@ struct NowStrip: View {
                     VStack(alignment: .leading, spacing: S.pair / 2) {
                         HStack(spacing: 6) {
                             if s.nowPlaying, !store.trouble {
-                                Image(systemName: "waveform")
                                 Text("Now playing")
                             } else if s.nowPlaying {
                                 // Last.fm gone: what it last said was playing, not live.
-                                Image(systemName: "clock.arrow.circlepath")
                                 Text("Last played")
                             } else {
-                                Image(systemName: "clock.arrow.circlepath")
                                 Text("Played \(when(s.date))")
                             }
                         }
@@ -161,7 +158,6 @@ struct NowStrip: View {
                         Text(s.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.zune(.subheadline, .semibold)).foregroundStyle(S.soft)
                 }
                 // Flat, hung from the page's edge like everything under it: a line of the page, not a pane of glass.
                 .contentShape(Rectangle())

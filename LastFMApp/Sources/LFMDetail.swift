@@ -568,7 +568,6 @@ struct AlbumPage: View {
         Opens(route: .artist(artist)) {
             HStack(spacing: 6) {
                 Text(artist).font(.zune(.title2, .semibold)).foregroundStyle(.white).lineLimit(2)
-                Image(systemName: "chevron.right").font(.zune(.subheadline, .semibold)).foregroundStyle(S.soft)
             }
         }
         .accessibilityHint("Opens the artist")
@@ -592,7 +591,7 @@ struct AlbumPage: View {
                                 VStack(alignment: .leading, spacing: S.pair) {
                                     Text(t.title).font(.zune(.title3)).foregroundStyle(.white).lineLimit(2)
                                     GeometryReader { g in
-                                        Capsule().fill(n > 0 ? tint : .white.opacity(0.12)).frame(width: n > 0 ? max(4, g.size.width * CGFloat(n) / CGFloat(peak)) : 4, height: 4)
+                                        Rectangle().fill(n > 0 ? tint : .white.opacity(0.12)).frame(width: n > 0 ? max(4, g.size.width * CGFloat(n) / CGFloat(peak)) : 4, height: 4)
                                     }
                                     .frame(height: 4)
                                 }
@@ -691,7 +690,6 @@ struct TrackPage: View {
                 Opens(route: .artist(s.artist)) {
                     HStack(spacing: 6) {
                         Text(s.artist).font(.zune(.title2, .semibold)).foregroundStyle(.white).lineLimit(2)
-                        Image(systemName: "chevron.right").font(.zune(.subheadline, .semibold)).foregroundStyle(S.soft)
                     }
                 }
                 if info?.loved ?? s.loved { Image(systemName: "heart.fill").font(.zune(.title3)).foregroundStyle(S.accent).accessibilityLabel("Loved") }
@@ -701,7 +699,6 @@ struct TrackPage: View {
                 Opens(route: .album(s.artist, s.album)) {
                     HStack(spacing: 6) {
                         Text(s.album).font(.zune(.body)).foregroundStyle(S.soft)
-                        Image(systemName: "chevron.right").font(.zune(.caption, .semibold)).foregroundStyle(S.soft)
                     }
                 }
                 .accessibilityHint("Opens the album")
@@ -712,10 +709,8 @@ struct TrackPage: View {
             if live || s.date != nil {
                 HStack(spacing: 7) {
                     if live {
-                        Image(systemName: "waveform")
                         Text("Now playing")
                     } else if let d = s.date {
-                        Image(systemName: "clock.arrow.circlepath")
                         Text("Played \(dayName(d) == "today" ? "today" : dayName(d) == "yesterday" ? "yesterday" : dayName(d).capitalizedFirst) at \(d.formatted(date: .omitted, time: .shortened).plainSpaces)")
                     }
                 }

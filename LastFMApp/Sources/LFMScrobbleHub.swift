@@ -71,8 +71,8 @@ private struct LiveSong: View {
                 Text(l.artist).font(.zune(.body)).foregroundStyle(Z.subtle).lineLimit(1)
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.18))
-                        Capsule().fill(Z.accent).frame(width: g.size.width * CGFloat(min(1, p / max(need, 1))))
+                        Rectangle().fill(.white.opacity(0.18))
+                        Rectangle().fill(Z.accent).frame(width: g.size.width * CGFloat(min(1, p / max(need, 1))))
                     }
                 }
                 .frame(height: 3).padding(.top, 4)

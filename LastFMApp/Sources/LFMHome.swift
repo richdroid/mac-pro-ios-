@@ -366,7 +366,7 @@ private struct PanIndicator: View {
             let w = max(24, track * k)
             let travel = max(1, b.spot.content - b.spot.view)
             let f = min(1, max(0, b.spot.x / travel))
-            Capsule().fill(.white.opacity(0.55))
+            Rectangle().fill(.white.opacity(0.55))
                 .frame(width: w, height: 3)
                 .offset(x: left + (track - w) * f, y: g.size.height - bottom - 3)
                 .opacity(b.shown && k < 1 ? 1 : 0)

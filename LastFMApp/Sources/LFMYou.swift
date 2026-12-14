@@ -9,13 +9,13 @@ struct ProfileHead: View {
         let p = store.profile
         HStack(spacing: S.inner) {
             ZStack {
-                Circle().fill(.white.opacity(0.08))
+                Rectangle().fill(.white.opacity(0.08))
                 if let p {
-                    ArtView(ArtRef(artist: p.name, album: "avatar", url: p.image), px: 240, corner: 40)
+                    ArtView(ArtRef(artist: p.name, album: "avatar", url: p.image), px: 240, corner: 0)
                 }
             }
-            .frame(width: 72, height: 72).clipShape(Circle())
-            .overlay { Circle().strokeBorder(.white.opacity(0.18), lineWidth: 1) }
+            .frame(width: 72, height: 72).clipShape(Rectangle())
+            .overlay { Rectangle().strokeBorder(.white.opacity(0.18), lineWidth: 1) }
             VStack(alignment: .leading, spacing: S.pair) {
                 if let p {
                     Text("Scrobbling since \(p.registered.formatted(.dateTime.month(.wide).year()))").font(.zune(.title3, .semibold)).foregroundStyle(.white)
@@ -213,8 +213,8 @@ struct PaceCard: View {
                 .frame(height: 150)
                 .accessibilityLabel("This week's plays by day against your usual week")
                 HStack(spacing: 16) {
-                    legend(Capsule().fill(hero).frame(width: 16, height: 4), "this week")
-                    legend(RoundedRectangle(cornerRadius: 2).fill(.white.opacity(0.2)).frame(width: 16, height: 10), "usual, \(p.weeks) weeks")
+                    legend(Rectangle().fill(hero).frame(width: 16, height: 4), "this week")
+                    legend(Rectangle().fill(.white.opacity(0.2)).frame(width: 16, height: 10), "usual, \(p.weeks) weeks")
                 }
                 .font(.zune(.caption)).foregroundStyle(S.soft)
                 }
@@ -263,8 +263,8 @@ struct RisingCard: View {
                     .padding(S.inner)
                 }
                 .frame(height: 300)
-                .clipShape(RoundedRectangle(cornerRadius: S.square, style: .continuous))
-                .overlay { RoundedRectangle(cornerRadius: S.square, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 0.5) }
+                .clipShape(Rectangle())
+                .overlay { Rectangle().strokeBorder(.white.opacity(0.1), lineWidth: 0.5) }
                 .zoomSource("rising|\(r.artist)")
                 }
                 .accessibilityElement(children: .combine)
@@ -277,8 +277,8 @@ struct RisingCard: View {
                 .frame(width: 70, alignment: .leading)
             GeometryReader { g in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.15))
-                    Capsule().fill(.white.opacity(strong ? 1 : 0.55)).frame(width: max(4, g.size.width * min(1, v / 0.5)))
+                    Rectangle().fill(.white.opacity(0.15))
+                    Rectangle().fill(.white.opacity(strong ? 1 : 0.55)).frame(width: max(4, g.size.width * min(1, v / 0.5)))
                 }
             }
             .frame(height: strong ? 8 : 6)
@@ -350,8 +350,8 @@ struct YearsSection: View {
                     // 2026-11-18; run 32 still had this one).
                     GeometryReader { g in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.1))
-                            Capsule().fill(S.accent).frame(width: max(6, g.size.width * CGFloat(min(max(sync.fraction, 0), 1))))
+                            Rectangle().fill(.white.opacity(0.1))
+                            Rectangle().fill(S.accent).frame(width: max(6, g.size.width * CGFloat(min(max(sync.fraction, 0), 1))))
                         }
                     }
                     .frame(height: 6)
@@ -382,7 +382,7 @@ struct YearsSection: View {
                                 if waiting {
                                     WaitingBar().frame(width: w, height: (g.size.height - 40) * 0.42)
                                 } else {
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    Rectangle()
                                         .fill(LinearGradient(colors: [S.accent, S.accent.opacity(0.45)], startPoint: .top, endPoint: .bottom))
                                         .frame(width: w, height: max(3, (g.size.height - 40) * CGFloat(v) / CGFloat(peak)))
                                         .opacity(v == 0 ? 0.25 : 1)
@@ -418,9 +418,9 @@ struct YearsSection: View {
 private struct WaitingBar: View {
     @State private var glow = false
     var body: some View {
-        RoundedRectangle(cornerRadius: 4, style: .continuous)
+        Rectangle()
             .strokeBorder(.white.opacity(glow ? 0.34 : 0.16), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(.white.opacity(glow ? 0.06 : 0.02)))
+            .background(Rectangle().fill(.white.opacity(glow ? 0.06 : 0.02)))
             .animation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true), value: glow)
             .onAppear { glow = true }
             .accessibilityLabel("Not read yet")
@@ -443,8 +443,8 @@ struct CanonCard: View {
                     }
                     GeometryReader { g in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.12))
-                            Capsule().fill(S.accent).frame(width: max(6, g.size.width * c.share))
+                            Rectangle().fill(.white.opacity(0.12))
+                            Rectangle().fill(S.accent).frame(width: max(6, g.size.width * c.share))
                         }
                     }
                     .frame(height: 8)
@@ -536,8 +536,8 @@ struct ClockCard: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Your listening by hour. \(Int((late * 100).rounded())) percent of your plays are after midnight.")
                     HStack(spacing: 16) {
-                        HStack(spacing: 6) { Capsule().fill(tint).frame(width: 16, height: 3); Text("last 7 days") }
-                        HStack(spacing: 6) { RoundedRectangle(cornerRadius: 2).fill(.white.opacity(0.25)).frame(width: 14, height: 10); Text("all your years") }
+                        HStack(spacing: 6) { Rectangle().fill(tint).frame(width: 16, height: 3); Text("last 7 days") }
+                        HStack(spacing: 6) { Rectangle().fill(.white.opacity(0.25)).frame(width: 14, height: 10); Text("all your years") }
                         Spacer(minLength: 0)
                     }
                     .font(.zune(.caption)).foregroundStyle(S.soft)
@@ -633,8 +633,8 @@ struct MilestoneCard: View {
                     ], size: 40)
                     GeometryReader { g in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.12))
-                            Capsule().fill(S.accent).frame(width: max(6, g.size.width * CGFloat(step - left) / CGFloat(step)))
+                            Rectangle().fill(.white.opacity(0.12))
+                            Rectangle().fill(S.accent).frame(width: max(6, g.size.width * CGFloat(step - left) / CGFloat(step)))
                         }
                     }
                     .frame(height: 8)

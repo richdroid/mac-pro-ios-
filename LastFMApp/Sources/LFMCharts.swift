@@ -620,7 +620,7 @@ struct BumpSection: View {
                     HStack(spacing: 8) {
                         // Every name at full strength with its line's colour (dimmed read as switched off; review
                         // 2026-11-14, item 13); the one followed is bold with a heavier mark. Its rank now says what it is.
-                        Capsule().fill(colour(e)).frame(width: on ? 18 : 14, height: on ? 6 : 4).frame(width: 18)
+                        Rectangle().fill(colour(e)).frame(width: on ? 18 : 14, height: on ? 6 : 4).frame(width: 18)
                         Text(e.title).font(.zune(.subheadline, on ? .bold : .medium)).foregroundStyle(.white).lineLimit(1)
                         Spacer(minLength: 0)
                         Text(m.bumpRanks.last?[e.rankKey].map { "#\($0)" } ?? "off").font(.zune(.subheadline, on ? .semibold : .regular)).monospacedDigit().foregroundStyle(.white.opacity(0.85))
@@ -727,7 +727,7 @@ struct WeekRow: View {
             HStack(spacing: S.gap) {
                 ZStack {
                     if let t = top, !t.album.isEmpty { ArtView(ArtRef(artist: t.artist, album: t.album, url: t.url), px: 156, corner: 6) }
-                    else { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.white.opacity(0.06)) }
+                    else { Rectangle().fill(.white.opacity(0.06)) }
                 }
                 .frame(width: S.art, height: S.art)
                 VStack(alignment: .leading, spacing: S.pair / 2) {
@@ -736,7 +736,7 @@ struct WeekRow: View {
                     // The week's plays against twice his usual week: a long bar was a big week (review 2026-11-14, item 16).
                     if let usual = Store.shared.insights.pace?.usualBand.last?.mid, usual > 0 {
                         GeometryReader { g in
-                            Capsule().fill(S.accent.opacity(top == nil ? 0 : 0.9)).frame(width: max(4, g.size.width * min(1, CGFloat(top?.plays ?? 0) / CGFloat(usual * 2))), height: 4)
+                            Rectangle().fill(S.accent.opacity(top == nil ? 0 : 0.9)).frame(width: max(4, g.size.width * min(1, CGFloat(top?.plays ?? 0) / CGFloat(usual * 2))), height: 4)
                         }
                         .frame(height: 4).padding(.top, S.pair)
                         .accessibilityHidden(true)

@@ -114,7 +114,7 @@ enum DiscoverParts {
                         .wpButton()
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, S.section).padding(.horizontal, S.inner)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: S.square, style: .continuous))
+                .background(.white.opacity(0.08), in: Rectangle())
                 .padding(.horizontal, S.margin)
             } else if m.recs.isEmpty {
                 // The first time only: a record turning on glass while the first list is found.

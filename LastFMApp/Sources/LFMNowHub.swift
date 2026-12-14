@@ -196,7 +196,6 @@ private struct StatsPage<C: View>: View {
                     Opens(route: open) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(title).font(.zune(.title, .medium)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
-                            Image(systemName: "chevron.right").font(.zune(.subheadline, .semibold)).foregroundStyle(Z.subtle)
                         }
                     }
                     .accessibilityHint("Opens its page")
@@ -318,7 +317,7 @@ struct AlbumStats: View {
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(t.title).font(.zune(.body, on ? .semibold : .regular)).foregroundStyle(.white).lineLimit(1)
                                         GeometryReader { g in
-                                            Capsule().fill(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white.opacity(0.5)))
+                                            Rectangle().fill(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white.opacity(0.5)))
                                                 .frame(width: max(2, g.size.width * CGFloat(n) / CGFloat(peak)), height: 3)
                                         }.frame(height: 3)
                                     }

@@ -173,7 +173,7 @@ struct RotationMosaic: View {
             ZStack(alignment: .bottomLeading) {
                 ArtView(e.art, px: 600, corner: 12).zoomSource("rotation|\(e.id)")
                 LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .black.opacity(0.72), location: 1)], startPoint: .top, endPoint: .bottom)
-                    .clipShape(RoundedRectangle(cornerRadius: S.square, style: .continuous))
+                    .clipShape(Rectangle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(number(e.plays)).font(.zune(size: 34, .thin)).monospacedDigit().foregroundStyle(.white)
                     Text(e.album).font(.zune(.subheadline, .semibold)).foregroundStyle(.white).lineLimit(2)

@@ -107,7 +107,7 @@ struct RankShade: View {
     var corner: CGFloat = 10
     var body: some View {
         RadialGradient(colors: [.black.opacity(0.62), .black.opacity(0.3), .clear], center: .bottomLeading, startRadius: 0, endRadius: 96)
-            .clipShape(RoundedRectangle(cornerRadius: min(corner, S.square), style: .continuous))
+            .clipShape(Rectangle())
             .allowsHitTesting(false)
     }
 }
@@ -151,7 +151,7 @@ struct EntryRow: View {
                         // something (review 2026-11-14, item 17).
                         let tint = (ArtStore.shared.palette(e.art) ?? Palette.from(name: e.artist + e.album)).vivid.color
                         GeometryReader { g in
-                            Capsule().fill(tint).frame(width: max(4, g.size.width * CGFloat(e.plays) / CGFloat(peak)), height: 4)
+                            Rectangle().fill(tint).frame(width: max(4, g.size.width * CGFloat(e.plays) / CGFloat(peak)), height: 4)
                         }
                         .frame(height: 4).padding(.top, S.pair)
                         .accessibilityHidden(true)

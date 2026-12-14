@@ -39,7 +39,7 @@ struct RiverCard: View {
                         ForEach(bySize) { l in
                             Opens(route: .artist(l.artist), zoom: nil) {
                                 HStack(spacing: 8) {
-                                    Circle().fill(vivid(ArtRef(artist: l.artist, album: l.album, url: l.image))).frame(width: 10, height: 10)
+                                    Rectangle().fill(vivid(ArtRef(artist: l.artist, album: l.album, url: l.image))).frame(width: 10, height: 10)
                                     Text(l.artist).font(.zune(.subheadline, .medium)).foregroundStyle(.white).lineLimit(2)
                                     Spacer(minLength: 0)
                                     Text(compact(l.total)).font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft)
@@ -256,7 +256,7 @@ struct ErasSection: View {
                 .padding(S.inner)
             }
             .frame(height: 220)
-            .clipShape(RoundedRectangle(cornerRadius: S.square, style: .continuous))
+            .clipShape(Rectangle())
         }
         .accessibilityElement(children: .combine)
     }
@@ -330,8 +330,8 @@ struct RecordsSection: View {
                 .padding(S.inner)
             }
             .frame(width: 250, height: 250)
-            .clipShape(RoundedRectangle(cornerRadius: S.square, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: S.square, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 0.5) }
+            .clipShape(Rectangle())
+            .overlay { Rectangle().strokeBorder(.white.opacity(0.1), lineWidth: 0.5) }
         }
         .accessibilityElement(children: .combine)
     }
@@ -360,8 +360,8 @@ struct DiscoveriesSection: View {
                     .frame(height: 130)
                     .accessibilityLabel("New artists each year, and how many stuck")
                     HStack(spacing: 16) {
-                        HStack(spacing: 6) { RoundedRectangle(cornerRadius: 2).fill(.white.opacity(0.25)).frame(width: 12, height: 10); Text("new artists") }
-                        HStack(spacing: 6) { RoundedRectangle(cornerRadius: 2).fill(S.accent).frame(width: 12, height: 10); Text("still played a year on") }
+                        HStack(spacing: 6) { Rectangle().fill(.white.opacity(0.25)).frame(width: 12, height: 10); Text("new artists") }
+                        HStack(spacing: 6) { Rectangle().fill(S.accent).frame(width: 12, height: 10); Text("still played a year on") }
                     }
                     .font(.zune(.caption)).foregroundStyle(S.soft)
                     ForEach(years.reversed().filter { !$0.top.isEmpty }) { y in row(y) }
@@ -467,7 +467,7 @@ struct VolumeCard: View {
                     .accessibilityLabel("Plays each month. Your usual month is \(d.median) plays.")
                     HStack(spacing: 16) {
                         HStack(spacing: 6) { Rectangle().fill(.white.opacity(0.7)).frame(width: 14, height: 1.5); Text("your usual month") }
-                        HStack(spacing: 6) { RoundedRectangle(cornerRadius: 2).fill(S.accent).frame(width: 10, height: 10); Text("above it") }
+                        HStack(spacing: 6) { Rectangle().fill(S.accent).frame(width: 10, height: 10); Text("above it") }
                     }
                     .font(.zune(.caption)).foregroundStyle(S.soft)
                 }
@@ -511,8 +511,8 @@ struct CarryCard: View {
                     .frame(height: 150)
                     .accessibilityLabel("How much of each year's top 50 artists was in the year before's")
                     HStack(spacing: 16) {
-                        HStack(spacing: 6) { RoundedRectangle(cornerRadius: 2).fill(S.accent).frame(width: 12, height: 10); Text("from the year before") }
-                        HStack(spacing: 6) { RoundedRectangle(cornerRadius: 2).fill(.white.opacity(0.25)).frame(width: 12, height: 10); Text("new to the top 50") }
+                        HStack(spacing: 6) { Rectangle().fill(S.accent).frame(width: 12, height: 10); Text("from the year before") }
+                        HStack(spacing: 6) { Rectangle().fill(.white.opacity(0.25)).frame(width: 12, height: 10); Text("new to the top 50") }
                     }
                     .font(.zune(.caption)).foregroundStyle(S.soft)
                 }

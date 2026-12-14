@@ -310,7 +310,7 @@ struct TasteAsk: View {
                             else if v.count > Taste.askMax { q = String(v.prefix(Taste.askMax)) }
                         }
                         .padding(.vertical, 12).padding(.horizontal, 14)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(0.08)))
+                        .background(Rectangle().fill(.white.opacity(0.08)))
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { AskKeyboard.shared.field = $0 }
                         .onChange(of: focused) { _, f in AskKeyboard.shared.up = f }
                     if t.asking { ProgressView().tint(.white).frame(width: 44, height: 44) }

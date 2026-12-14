@@ -205,7 +205,7 @@ struct LibraryTab: View {
                                 .accessibilityLabel("\(e.rank). \(e.title)")
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: S.square, style: .continuous))
+                    .clipShape(Rectangle())
                 }
             }
         }

@@ -36,8 +36,8 @@ ArtView(s.art, px: 300, corner: 10).frame(width: 80).zoomSource("last|\(s.id)")
                 VStack(alignment: .leading, spacing: S.pair) {
                     // Whole on one line, never "Played 52 min…" (run 25, folded): the long way when it fits, else the time alone.
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) { Image(systemName: "clock.arrow.circlepath"); Text("Played \(when(s.date))") }
-                        HStack(spacing: 6) { Image(systemName: "clock.arrow.circlepath"); Text(when(s.date)) }
+                        HStack(spacing: 6) { Text("Played \(when(s.date))") }
+                        HStack(spacing: 6) { Text(when(s.date)) }
                         Text(when(s.date))
                     }
                     .lineLimit(1)
@@ -46,7 +46,6 @@ ArtView(s.art, px: 300, corner: 10).frame(width: 80).zoomSource("last|\(s.id)")
                     Text(s.artist).font(.zune(.body)).foregroundStyle(S.soft).lineLimit(2)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.zune(.subheadline, .semibold)).foregroundStyle(S.soft)
             }
             .card()
         }
@@ -124,7 +123,7 @@ struct TroubleNote: View {
             .padding(.leading, S.inner).padding(.trailing, 6).padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             // A plain band, as flat as the rest: a note, not a control.
-            .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: S.square, style: .continuous))
+            .background(.white.opacity(0.1), in: Rectangle())
             .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
@@ -257,7 +256,7 @@ struct NowHero: View {
                 Image(systemName: "opticaldisc").resizable().scaledToFit().foregroundStyle(.white.opacity(0.35))
                     .frame(width: 120).symbolEffect(.rotate, options: .repeating)
                     .frame(maxWidth: 400).aspectRatio(1, contentMode: .fit)
-                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: S.square, style: .continuous))
+                    .background(.white.opacity(0.06), in: Rectangle())
                 .padding(.horizontal, S.margin)
                 .accessibilityLabel("Waiting for your listening")
             }
@@ -316,14 +315,11 @@ struct NowHero: View {
             HStack(spacing: 7) {
                 if playing, !store.trouble {
                     // Under the hub's own "NOW PLAYING" the bars alone say it: the words once, not twice.
-                    Image(systemName: "waveform").symbolEffect(.variableColor.iterative, options: .repeating).foregroundStyle(Z.accent)
                     if titled { Text("Now playing") }
                 } else if playing {
                     // Last.fm gone: what it last said was playing, not live bars over a song that may have ended (run 34).
-                    Image(systemName: "clock.arrow.circlepath")
                     Text("Last played")
                 } else {
-                    Image(systemName: "clock.arrow.circlepath")
                     Text("Played \(when(s.date))")
                 }
             }
@@ -382,7 +378,7 @@ struct DaySection: View {
                     ZStack(alignment: .topLeading) {
                         // The hours after dark, a shade lighter behind, so a night owl's evening reads as one stretch.
                         ForEach(Array(Self.nightRuns(start: start).enumerated()), id: \.offset) { _, run in
-                            RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.04))
+                            Rectangle().fill(.white.opacity(0.04))
                                 .frame(width: CGFloat(run.count) * (w + gap) - gap, height: h + 6)
                                 .offset(x: CGFloat(run.first) * (w + gap), y: -3)
                         }
@@ -456,10 +452,10 @@ struct DaySection: View {
         VStack(spacing: 1.5) {
             if hour == now, let p = Store.shared.nowPlaying {
                 // The song on now, a bright bead on top. Still: a forever animation is main-thread work every frame (run 40).
-                Capsule().fill(colour(p)).frame(width: width, height: max(unit - 1.5, 3)).opacity(0.9)
+                Rectangle().fill(colour(p)).frame(width: width, height: max(unit - 1.5, 3)).opacity(0.9)
             }
             ForEach(Array(list.reversed().enumerated()), id: \.element.id) { i, s in
-                RoundedRectangle(cornerRadius: min(2.5, unit / 3), style: .continuous)
+                Rectangle()
                     .fill(colour(s))
                     .frame(width: width, height: max(unit - 1.5, 1.5))
                     .offset(y: landed ? 0 : -height - CGFloat(i) * 6)
