@@ -274,7 +274,9 @@ struct MacFilesView: View {
 
     var body: some View {
         ConsolePage(title: folder.name, place: "macfiles:" + key, away: store.away.contains(key), lastRead: store.readAt[key]) { foldersSection } right: { filesSection }
-            .quickLookPreview($look)
+            // Quick Look the UIKit way, presented over whatever is in front: SwiftUI's quickLookPreview drew a black page with
+            // no content in CI 18a1e56 and 10ee34c.
+            .onChange(of: look) { _, u in if let u { QuickLook.show(u); look = nil } }
             // Each level pushes the next itself, as the app's other pages do (a value link found no destination: CI 18a1e56).
             .navigationDestination(item: $open) { MacFilesView(model: model, folder: $0) }
             .taskInFront(id: key) {
@@ -284,4 +286,29 @@ struct MacFilesView: View {
                 }
             }
     }
+}
+
+// One file in Quick Look, presented from the front-most view controller. Its Share button saves to the iPhone.
+@MainActor
+enum QuickLook {
+    #if canImport(UIKit)
+    private final class Source: NSObject, QLPreviewControllerDataSource {
+        let url: URL
+        init(_ url: URL) { self.url = url }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as NSURL }
+    }
+    private static var source: Source?
+    static func show(_ url: URL) {
+        guard let root = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first?.rootViewController else { return }
+        var top = root
+        while let p = top.presentedViewController, !p.isBeingDismissed { top = p }
+        let ql = QLPreviewController()
+        let s = Source(url); source = s
+        ql.dataSource = s
+        top.present(ql, animated: true)
+    }
+    #else
+    static func show(_ url: URL) {}
+    #endif
 }
