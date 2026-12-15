@@ -205,6 +205,19 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     }
 }
 
+// True when `work` finished within `seconds`; false when the time ran out first (the work is left to run on).
+func chumbyWithin(_ seconds: Double, _ work: @escaping @Sendable () async -> Void) async -> Bool {
+    final class Once: @unchecked Sendable {
+        private var done = false; private let lock = NSLock()
+        func take() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+    }
+    let once = Once()
+    return await withCheckedContinuation { (k: CheckedContinuation<Bool, Never>) in
+        Task { await work(); if once.take() { k.resume(returning: true) } }
+        Task { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)); if once.take() { k.resume(returning: false) } }
+    }
+}
+
 // MARK: - One to one (Richard, 11-30: "can u get one to one")
 // The phone puts each ring's "Alarm ringing" on its own Lock Screen at the Chumby's own second (RingSchedule), and the
 // next ring's card with it when it can, planned again after every read of the Chumby's list, so a skip, an edit, a
@@ -272,13 +285,15 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         if let first = plan.first, first.card, !front, waitingAt != first.at { plan[0].card = false }
         let cardID = await RingLink.schedule(plan.first(where: \.card), front: front)
         if cardID == nil, plan.first?.card == true { plan[0].card = false }
-        let sig = plan.map { "\($0.id)|\($0.name)|\($0.sound)|\($0.card)|\(Int($0.lateBy))" }.joined(separator: ",")
+        // A ring that comes up as an alarm here (12-11) has that for its alert: its notice waits quietly in Notification Center.
+        let shown = Set(plan.filter { ChumbyBackupAlarm.shared.shows($0.at) }.map(\.id))
+        let sig = plan.map { "\($0.id)|\($0.name)|\($0.sound)|\($0.card)|\(Int($0.lateBy))|\(shown.contains($0.id))" }.joined(separator: ",")
         if sig != placed {
             let pending = await c.pendingNotificationRequests().map(\.identifier)
             c.removePendingNotificationRequests(withIdentifiers: RingSchedule.stale(pending: pending, plan: plan))
             var ok = true
             for slot in plan {
-                do { try await c.add(request(slot)) } catch { ok = false }
+                do { try await c.add(request(slot, quiet: shown.contains(slot.id))) } catch { ok = false }
             }
             if ok { placed = sig }
         }
@@ -288,7 +303,7 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
             if await ChumbyNotify.shared.tellMac(RingSchedule.note(plan, cardID: cardID)) { told = note; toldAt = now }
         }
     }
-    private static func request(_ slot: RingSchedule.Slot) -> UNNotificationRequest {
+    private static func request(_ slot: RingSchedule.Slot, quiet: Bool = false) -> UNNotificationRequest {
         let w = RingSchedule.words(slot)
         let content = UNMutableNotificationContent()
         content.title = w.title
@@ -296,8 +311,8 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         content.threadIdentifier = "chumby"
         // As the Mac's: a tap opens the ringing page, and the ring is known by its second.
         content.userInfo = ["alert": ChumbyRingActions.noticeID, "ring": ["name": BackupPlan.shown(slot.name), "sound": slot.sound, "at": Int(slot.at.timeIntervalSince1970), "planned": true]]
-        if slot.card {
-            // The card comes up at the same second with the sound and the keys that work locked: this one waits quietly
+        if slot.card || quiet {
+            // The card (or the ring's own alarm) comes up at the same second with the sound and the keys that work locked: this one waits quietly
             // in Notification Center (two alerts for one ring: Richard, 11-22).
             content.interruptionLevel = .passive
         } else {
@@ -360,6 +375,17 @@ final class ChumbyPushDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         // the Mac's wake at a ring (and any other) arms the backup again from the rings kept
         ChumbyBackupAlarm.shared.rearm()
+        // 12-13: the Mac's daily wake, and its wake when a work event in the coming week has no wake-up on the Chumby
+        // (push.js calendarWake): the week's calendar wake-ups are planned and sent now, not when he next opens the app.
+        // Bounded (gate 12-13): iOS gives a background push about 30 s, and one that overruns is killed and its later
+        // pushes rationed, the ring's own wake among them. The update gets 20 s; past that it goes on only as long as
+        // iOS lets it, and the next wake or opening finishes it.
+        if userInfo["calendar"] != nil, CalendarWake.shared.rules.enabled {
+            let job = Task { @MainActor in _ = await CalendarWake.shared.sync() }
+            // the backup queue's wait inside the same 20 s (its report to the Mac can take 15 s when the Mac is out of reach)
+            _ = await chumbyWithin(20) { await job.value; await ChumbyBackupAlarm.shared.settle() }
+            if userInfo["ring"] == nil && userInfo["ringPlan"] == nil { return .newData }
+        }
         // a ring the phone planned that the Chumby's own list no longer has (push.js ringPlanCheck)
         if let drop = (userInfo["ringPlan"] as? [String: Any])?["drop"] as? [NSNumber], !drop.isEmpty {
             await RingPlanner.drop(drop.map(\.doubleValue))

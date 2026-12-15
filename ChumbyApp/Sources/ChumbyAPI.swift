@@ -1002,3 +1002,13 @@ enum OctoSay {
         return max(3, 1.5 + 0.06 * Double(words))
     }
 }
+
+// The ring keys' rules that the card, the app and the plain tests share (this file is in all three).
+enum RingPress {
+    // A Snooze pressed again (12-12): the Chumby confirmed one less than a minute ago and its snooze still runs on the card,
+    // so this press is that one again and sends nothing (sent again, it found nothing ringing and ended the card).
+    static func snoozeStands(confirmedAt: Date?, cardAgain: Date?, now: Date) -> Bool {
+        guard let t = confirmedAt, now.timeIntervalSince(t) >= 0, now.timeIntervalSince(t) < 60 else { return false }
+        return (cardAgain ?? .distantPast) > now
+    }
+}

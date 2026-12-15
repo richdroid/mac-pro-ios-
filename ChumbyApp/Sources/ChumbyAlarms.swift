@@ -283,6 +283,8 @@ struct AlarmRow<Notes: View>: View {
     var tile: AnyView?
     // One line, shrinking a touch before it would wrap: "6:00 PM · 2 h 40 min before" never breaks mid-phrase.
     var oneLine = false
+    // The switch held still while its change is with the Chumby (the nap's cancel).
+    var locked = false
     let tap: () -> Void
     let toggle: Binding<Bool>
     @ViewBuilder var notes: () -> Notes
@@ -306,7 +308,7 @@ struct AlarmRow<Notes: View>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Toggle("On", isOn: toggle).labelsHidden()
+            Toggle("On", isOn: toggle).labelsHidden().disabled(locked)
                 .overlay(alignment: .top) { if let mark { LandBubble(mark: mark) } }
         }
     }
@@ -480,7 +482,10 @@ struct NapSection: View {
     // and nothing to change. The time left is said in whole minutes and moves once a minute, so the row never flickers.
     func napRow(_ due: Date) -> some View {
         let nap = model.napAlarm
-        let own = nap == nil
+        // The Chumby's own nap (cmd nap) only while the Chumby says one is set: with neither, the nap is gone and the row is
+        // leaving (it read "Set on the Chumby" as it faded after being turned off: gate 12-14).
+        let own = nap == nil && model.sys.nap > 0
+        let gone = nap == nil && !own
         return TimelineView(.periodic(from: .now, by: 30)) { ctx in
             let left = max(due.timeIntervalSince(ctx.date), 0)
             // Its whole length, from when this phone set it; set elsewhere, an hour stands in, so the tide still falls.
@@ -489,11 +494,14 @@ struct NapSection: View {
             AlarmRow(clock: clockParts(due), title: "Nap",
                      // The hero above counts the time down to the second; this row says only the sound (never a second, rounded
                      // countdown that disagrees with it), and "Rings any moment" for the last minute.
-                     detail: left < 60 ? "Rings any moment" : own ? "Set on the Chumby" : nap?.soundText ?? "",
-                     on: true, mark: "nap",
+                     // Turned off: "Turning off…" while the Chumby works (as Stopping… and Snoozing… say, 12-12), "Off" as it leaves.
+                     detail: model.napSwitch.cancelling ? "Turning off…" : gone ? "Off" : left < 60 ? "Rings any moment" : own ? "Set on the Chumby" : nap?.soundText ?? "",
+                     on: model.napSwitch.shown(napSet: true), mark: "nap",
                      tile: AnyView(NapTile(left: min(left / total, 1))),
+                     // Off at the flick, held while the Chumby works (NapSwitch); it was a constant on, so it snapped back.
+                     locked: model.napSwitch.cancelling,
                      tap: { if let nap { edit(nap) } },
-                     toggle: Binding(get: { true }, set: { on in if !on { Task { await model.cancelNap() } } })) { EmptyView() }
+                     toggle: Binding(get: { model.napSwitch.shown(napSet: model.napDue != nil) }, set: { on in model.switchNap(on) })) { EmptyView() }
         }
         .accessibilityHint(own ? "" : "Opens the nap to change it")
     }
@@ -794,6 +802,7 @@ struct WokeUpTo: View {
             let fits = width > 0 && n * Self.smallest + spacing <= avail
             let side = fits ? min(Self.largest, (avail - spacing) / n) : Self.peeking(list, avail: avail)
             Section {
+                ScrollViewReader { strip in
                 ScrollView(.horizontal, showsIndicators: false) {
                     // Not lazy: the card is as tall as its tallest tile always, not the leading group's (a one-song ring
                     // arriving shrank it and cut the captions under its edge, gate 11-12). At most 8 rings.
@@ -810,6 +819,15 @@ struct WokeUpTo: View {
                 }
                 .contentMargins(.horizontal, Self.inset, for: .scrollContent)
                 .scrollDisabled(fits)
+                // For the build's film: the strip carried to its end and back, as a drag would.
+                .task {
+                    guard ChumbyModel.pose == "wokescroll" else { return }
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    if let last = shown.last?.id { withAnimation(.smooth(duration: 1.2)) { strip.scrollTo(last, anchor: .trailing) } }
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    if let first = shown.first?.id { withAnimation(.smooth(duration: 1.2)) { strip.scrollTo(first, anchor: .leading) } }
+                }
+                }
                 // Which ends have more past them, read from where the covers themselves sit in the strip's visible
                 // bounds (the scroll geometry's own sums left the far end faded with the last cover whole on the line:
                 // gate on 1075bc4).
@@ -836,11 +854,13 @@ struct WokeUpTo: View {
     // One spacing system with the rows and headings around it: the card's 20 pt inset on both sides and 16 pt above and
     // below; 20 pt between rings and 10 pt between a ring's songs; the header 8 pt over its covers, captions 8 pt under.
     static let gap: CGFloat = 10, groupGap: CGFloat = 20, inset: CGFloat = SoloCard.inset, vertical: CGFloat = 16, fade: CGFloat = 28
-    static let smallest: CGFloat = 92, largest: CGFloat = 200
-    // Scrolling, the cover size (92 to 120 pt) at which the cover met at the inset line shows between a third and
+    // Richard, 12-14: "also woke up to is to small and such". The covers were 92 to 120 pt scrolling (most mornings), with
+    // captions at subheadline and footnote; now 132 to 168 pt, and every word a size up.
+    static let smallest: CGFloat = 132, largest: CGFloat = 220, peekLargest: CGFloat = 168
+    // Scrolling, the cover size (132 to 168 pt) at which the cover met at the inset line shows between a third and
     // two thirds of itself at rest: a real part of a cover that says "more", never a sliver of letters in the fade.
     static func peeking(_ list: [Waking], avail: CGFloat) -> CGFloat {
-        for side in stride(from: smallest, through: 120, by: 1) {
+        for side in stride(from: smallest, through: peekLargest, by: 1) {
             var x: CGFloat = 0
             search: for (gi, w) in list.enumerated() {
                 if gi > 0 { x += groupGap - gap }
@@ -872,7 +892,7 @@ struct WokeUpTo: View {
                 Text(when).lineLimit(1)
                 if dated { Text(day).lineLimit(1) }
             }
-            .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             .frame(width: wide, alignment: .leading)
             .accessibilityLabel(w.alarm.isEmpty ? when : "\(w.alarm), \(when)")
             HStack(alignment: .top, spacing: Self.gap) {
@@ -904,15 +924,15 @@ struct WokeUpTo: View {
                         GlassRow().transition(.opacity)
                     }
                 }
-                .frame(width: side, height: side).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .frame(width: side, height: side).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .padding(.bottom, 6)
                 // Every caption starts 8 pt under its cover, on the covers' one top line, the artist straight under its
                 // title (a grid reserving the tallest title's room left a blank line under every one-line title: CI
                 // 9fb78de). Never cut: a long name takes more lines.
-                Text(s.title).font(.subheadline.weight(.semibold)).lineLimit(3).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                Text(s.artist).font(.footnote).foregroundStyle(.secondary).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                Text(s.title).font(.body.weight(.semibold)).lineLimit(3).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Text(s.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 // The song's own time, after the first: the group's line already says when the ring began.
-                if time { Text(Date(timeIntervalSince1970: s.t).formatted(.dateTime.hour().minute())).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+                if time { Text(Date(timeIntervalSince1970: s.t).formatted(.dateTime.hour().minute())).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
             }
             .frame(width: side, alignment: .leading)
         }
@@ -1052,7 +1072,7 @@ struct AlarmsTab: View {
             switch ChumbyModel.pose {
             // A moment late: on the first appearance the posture isn't read yet (PaneReader starts wide), and open
             // upright the pose opened the pane that isn't shown there instead of pushing the page.
-            case "calsettings": Task { try? await Task.sleep(nanoseconds: 1_200_000_000); openSettings() }
+            case "calsettings", "shifts": Task { try? await Task.sleep(nanoseconds: 1_200_000_000); openSettings() }
             // For the build's timings of the push: once the launch has settled, Calendar settings opened, taken back and
             // opened again twice, so the first open and the later ones are each timed in the swipe log.
             case "calpushes":
@@ -1141,6 +1161,15 @@ struct AlarmsTab: View {
             case "newalarmdemo": Task { try? await Task.sleep(nanoseconds: 2_500_000_000); edit(nil) }
             // His own alarms and the nap brought on screen, folded, for their shot.
             case "alarmsmine", "napset": Task { try? await Task.sleep(nanoseconds: 1_500_000_000); scrollTo = "nap" }
+            // For the build's film (the mock's livenap scene, whose saves answer after 4 s): the nap brought on screen and
+            // switched off as he did on 12-14, then flicked again while the Chumby works, which must send nothing more.
+            case "napswitch":
+                Task {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000); scrollTo = "nap"
+                    for _ in 0..<50 where model.napAlarm == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+                    try? await Task.sleep(nanoseconds: 3_000_000_000); model.switchNap(false)
+                    try? await Task.sleep(nanoseconds: 600_000_000); model.switchNap(false)
+                }
             // The nap set (the mock's nap scene) opened in its editor.
             case "napeditor":
                 Task {
@@ -1430,7 +1459,7 @@ struct AlarmsTab: View {
                     Text("\(leadText(wake.rules.otherLead)) before anything else").font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                NavChevron()
             }
             .contentShape(Rectangle())
         }
@@ -1942,9 +1971,10 @@ struct AlarmEditor: View {
                 Section {
                     // No Backup beep switch: the Chumby saves every alarm with backup 0 whatever it's sent (do_save, since
                     // 11-05: the stock beeper killed the alarm panel), so turning it on here came back off after Save.
-                    // What it's for, said in the row: alone, "Then" was a one-row capsule (designer, 11-11).
+                    // No note under "Then": Richard, 12-14, of "What the screen does once it stops ringing.": "i dont like the
+                    // text at the bottom like just remove that". The same sheet edits naps and his other alarms, so it's gone from both.
                     // The value stays at the right whatever the width (the system's row stacked it under a long label).
-                    MenuRow(title: "Then", note: "What the screen does once it stops ringing.", selection: $after) {
+                    MenuRow(title: "Then", note: nil, selection: $after) {
                         ForEach(afterOptions, id: \.0) { Text($0.1).tag($0.0) }
                     }
                 } header: { SectionHead(icon: "arrow.turn.down.right", text: "Afterwards") }

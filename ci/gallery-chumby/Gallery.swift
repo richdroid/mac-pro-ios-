@@ -137,6 +137,17 @@ extension View { func flattened() -> some View { self.colorMultiply(.black).colo
                 ringCard(.init(name: "Work", sound: "Pandora: Today’s Hits", at: Date().timeIntervalSince1970 - 40, snoozed: false, working: "Snoozing…"))
                 ringCard(.init(name: "Work", sound: "Pandora: Today’s Hits", at: Date().timeIntervalSince1970 - 40, snoozed: false, problem: "Sent. The Chumby hasn’t confirmed yet."))
                 ringCard(.init(name: "Work", sound: "Pandora: Today’s Hits", at: Date().timeIntervalSince1970 - 60, snoozed: true, until: Date().timeIntervalSince1970 + 538))
+            case 8:
+                // 12-12: a press shows on the key pressed at once ("Snoozing…" in its face, the other dimmed), and each key's
+                // touch (outlined) reaches to the card's edges, so the lower part of the card is all keys.
+                let t = Date().timeIntervalSince1970
+                ringCard(.init(name: "CR Shift: Screener", sound: "Here’s Where The Story Ends Radio", at: t - 40, snoozed: false)).environment(\.ringShowReach, true)
+                ringCard(.init(name: "CR Shift: Screener", sound: "Here’s Where The Story Ends Radio", at: t - 40, snoozed: false, working: "Snoozing…"))
+                ringCard(.init(name: "CR Shift: Screener", sound: "Here’s Where The Story Ends Radio", at: t - 600, snoozed: true, until: t + 431, working: "Stopping…"))
+                island(.init(name: "CR Shift: Screener", sound: "Here’s Where The Story Ends Radio", at: t - 40, snoozed: false, working: "Snoozing…")).environment(\.ringShowReach, true)
+            case 9:
+                // Filmed: a press as it goes on the card and the island, ringing → Snoozing… → snoozed by the Chumby's time.
+                RingPressFilm(card: { ringCard($0) }, island: { island($0) })
             default:
                 HStack(spacing: 14) { card(158, 158) { AlarmBody(family: .systemSmall, entry: e) }; card(158, 158) { AlarmBody(family: .systemSmall, entry: skipped) } }
                 HStack(spacing: 14) { card(158, 158) { AlarmBody(family: .systemSmall, entry: lost) }; card(158, 158) { BuddyBody(entry: e) } }
@@ -148,4 +159,29 @@ extension View { func flattened() -> some View { self.colorMultiply(.black).colo
         .background(page >= 4 ? AnyShapeStyle(LinearGradient(colors: [Color(red: 0.16, green: 0.2, blue: 0.34), Color(red: 0.05, green: 0.06, blue: 0.12)], startPoint: .top, endPoint: .bottom)) : page == 3 ? AnyShapeStyle(LinearGradient(colors: [Color(red: 0.86, green: 0.55, blue: 0.72), Color(red: 0.72, green: 0.42, blue: 0.62)], startPoint: .top, endPoint: .bottom)) : page == 2 ? AnyShapeStyle(LinearGradient(colors: [Color(red: 0.12, green: 0.2, blue: 0.35), Color(red: 0.35, green: 0.25, blue: 0.4)], startPoint: .top, endPoint: .bottom)) : AnyShapeStyle(Color(white: 0.8)))
         }
     } }
+}
+
+// Page 9: the card and the island through a press, in the time it takes on his Chumby (12-12: the Chumby answers in 4 to 6 s).
+struct RingPressFilm<C: View, I: View>: View {
+    let card: (ChumbyRingAttributes.ContentState) -> C
+    let island: (ChumbyRingAttributes.ContentState) -> I
+    @State private var phase = 0
+    var state: ChumbyRingAttributes.ContentState {
+        let t = Date().timeIntervalSince1970
+        switch phase {
+        case 1: return .init(name: "CR Shift: Screener", sound: "Here’s Where The Story Ends Radio", at: t - 40, snoozed: false, working: "Snoozing…")
+        case 2: return .init(name: "CR Shift: Screener", sound: "Here’s Where The Story Ends Radio", at: t - 46, snoozed: true, until: t + 540)
+        case 3: return .init(name: "CR Shift: Screener", sound: "Here’s Where The Story Ends Radio", at: t - 50, snoozed: true, until: t + 536, working: "Stopping…")
+        default: return .init(name: "CR Shift: Screener", sound: "Here’s Where The Story Ends Radio", at: t - 40, snoozed: false)
+        }
+    }
+    var body: some View {
+        VStack(spacing: 14) { card(state); island(state) }
+            .task {
+                for (p, wait) in [(0, 2.5), (1, 5.0), (2, 3.5), (3, 4.0), (0, 2.0)] {
+                    phase = p
+                    try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                }
+            }
+    }
 }

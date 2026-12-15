@@ -47,6 +47,8 @@ function saveProblem(f) {
   return null;
 }
 http.createServer((q, s) => {
+  // /reset (12-14): each posture's nap films start from a Nap that is set, and the pins from a Mac still waking.
+  if (q.url === '/reset') { delete chumbyLive.livenap; delete chumbyLive.livenapfail; delete macPinsLate.n; s.end('ok'); return; }
   if (macMusic(q, s)) return;      // a stand-in Mac's Music, for Sounds' "Play a song from the Mac"
   if (chumbyScene(q, s)) return;   // the Chumby app's poses; see the block at the end
   const a = new URL(q.url, 'http://x').searchParams.get('a');
@@ -134,7 +136,7 @@ const ipaInfo = file => {
   return null;
 };
 const termWins = [{ id: 901, name: 'dot — -zsh — 80×24', visible: true }, { id: 877, name: 'dot — claude — 112×36', visible: false }, { id: 864, name: 'dot — Check Mac system and Tailscale | dot — codex — 112×36', visible: false }, { id: 812, name: 'dot — rc.command — 80×24', visible: false }];
-const macRoutes = (q, s, status, live) => { if (q.url.startsWith('/ios/icon/')) return appIcon(q, s); s.setHeader('content-type', 'application/json'); if (macPower(q, s)) return; if (q.url.startsWith('/api/trend')) { const now = Date.now(); if (new URL(q.url, 'http://x').searchParams.get('m') === 'disk') { /* The disk in bytes, filling slowly through a day as a real one does, with a cleanup at 4 AM-ish. */ return s.end(JSON.stringify({ points: Array.from({ length: 1440 }, (_, i) => { const v = i === 1439 ? macDisk.free : macDisk.free + (1440 - i) * 9e6 - (i > 900 ? 0 : 6e9) + 4e8 * Math.sin(i / 37); return { t: now - (1440 - i) * 60000, v, peak: v }; }) })); } const m = new URL(q.url, 'http://x').searchParams.get('m'); if (m && m.startsWith('temp:')) { const c = (JSON.parse(macStatus).temps.find(t => 'temp:' + t.name === m) || { c: 45 }).c; return s.end(JSON.stringify({ points: Array.from({ length: 1440 }, (_, i) => { const v = i === 1439 ? c : c - 4 + 3 * Math.sin(i / 90) + 1.5 * Math.sin(i / 11); return { t: now - (1440 - i) * 60000, v, peak: v + 1 }; }) })); } /* Speeds in bytes a second, ending at the figure the Status tile shows, so the two screens agree. */ const scale = m === 'rx' ? 1500 : m === 'tx' ? 260 : 1, end = m === 'rx' ? 52000 : m === 'tx' ? 9000 : null; return s.end(JSON.stringify({ points: Array.from({ length: 1440 }, (_, i) => { const v = 14 + 9 * Math.sin(i / 90) + 5 * Math.sin(i / 7) + (i % 211 < 12 ? 38 : 0); const pv = i === 1439 && end ? end : Math.max(1, v) * scale; return { t: now - (1440 - i) * 60000, v: pv, peak: scale === 1 ? Math.min(100, v + 12) : Math.max(pv, (v + 12) * scale) }; }).filter((_, i) => i < 600 || i > 660) })); } if (q.url.startsWith('/api/ios-history')) { const file = new URL(q.url, 'http://x').searchParams.get('file'), now = Date.now(), told = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', 'whats-new.json'), 'utf8'))[file] || {}; return s.end(JSON.stringify({ builds: Object.keys(told).sort((x, y) => y - x).map((b, i) => ({ build: b, at: now - (i < 3 ? (2 + 3 * i) : 26 + 20 * i) * 3600000, notes: told[b] })) })); } if (q.url.startsWith('/api/ios-info')) { /* A second late, as a Mac over Tailscale is: the first open must not fill in. */ const i = ipaInfo(new URL(q.url, 'http://x').searchParams.get('file')); return setTimeout(() => { if (!i) { s.statusCode = 404; return s.end('{"error":"not found"}'); } s.end(JSON.stringify(i)); }, 1000); } if (q.url.startsWith('/api/term')) return s.end(JSON.stringify({ running: true, text: '╭─ Claude Code ─╮\n\n> fix the widget\n\n⏺ Updated widget.swift\n\n  Teach auto mode about your environment?\n  ❯ 1. Yes\n    2. Not now\n    3. Don\'t show again\n\n  Enter to confirm · Esc to cancel' })); if (q.url.startsWith('/api/files/recent')) { const now = Date.now(); return s.end(JSON.stringify({ folder: '~/Downloads/From iPhone', files: [['IMG_4126.HEIC', 2.9e6, 4], ['Boarding pass.pdf', 310e3, 52], ['apple.com.webloc', 240, 190], ['Shopping list.txt', 1.2e3, 1500], ['Trip.mov', 48e6, 4000], ['IMG_4101.HEIC', 3.1e6, 9000]].map(([name, size, min]) => ({ name, size, at: now - min * 60000, dir: false })) })); } if (q.url.startsWith('/api/mac/health')) { const p = [['tailscale', 'Running'], ['serve', 'https → bridge'], ['bridge', 'Answering'], ['sessions', '6 of 6 kept running · 2 others'], ['tv', 'Connected'], ['letterboxd', 'Sign-in relay running'], ['chumby', 'Answering'], ['oclp', 'HEALTHY: macOS 26.7.2, OCLP 3.0.0'], ['stuck', 'Nothing stuck'], ['memory', 'Normal pressure · 6.4 GB swap in use']]; return s.end(JSON.stringify({ ok: true, at: Date.now(), parts: p.map(([part, say]) => ({ part, state: 'ok', say })) })); } if (q.url.startsWith('/api/mac/prerestart')) { const p = [['oclp', 'Patches healthy'], ['updates', 'No macOS update will install'], ['filevault', 'Off; no password at boot'], ['autologin', 'Logs in by itself'], ['tailscale', 'Starts at login'], ['work', 'Nothing long-running'], ['keep', 'Scripts from /tmp kept in ~/.local/share/keep-after-reboot']]; return s.end(JSON.stringify({ ok: true, at: Date.now(), parts: p.map(([part, say]) => ({ part, state: 'ok', say })) })); } if (q.url.startsWith('/api/action/show-all')) { termWins.forEach(w => { w.visible = true; }); return s.end('{"ok":true}'); } if (q.url.startsWith('/api/action/hide-others')) { termWins.forEach((w, i) => { if (i > 0) w.visible = false; }); return s.end('{"ok":true}'); } if (q.url.startsWith('/api/mac/terminal-windows')) { /* Terminal's windows as his Mac has them: the new one, and live sessions hidden behind it (Show All and Hide Others change them). */ return s.end(JSON.stringify({ windows: termWins })); } if (q.url.startsWith('/api/mac/windows')) { /* The Screen's sample picture (RemoteScreen.showSample): one Terminal window in front. */ return s.end(JSON.stringify({ display: { w: 1680, h: 1050 }, front: { name: 'Terminal', pid: 463, bundle: 'com.apple.Terminal' }, windows: [{ pid: 463, app: 'Terminal', x: 240, y: 230, w: 900, h: 620 }], apps: [['Terminal', 463, 'com.apple.Terminal', false, true], ['Safari', 498, 'com.apple.Safari', true, false], ['Finder', 519, 'com.apple.finder', true, false], ['Music', 530, 'com.apple.Music', true, false], ['MacPro Console', 81465, 'local.macpro.console', false, false]].map(([name, pid, bundle, hidden, front]) => ({ name, pid, bundle, hidden, front })) })); } if (q.url === '/api/live' && live) return s.end(live()); s.end(q.url === '/api/status' ? status() : q.url === '/api/procs' ? macProcs : '{}'); };
+const macRoutes = (q, s, status, live) => { if (q.url.startsWith('/ios/icon/')) return appIcon(q, s); s.setHeader('content-type', 'application/json'); /* A program quit from Everything's Programs card (12-09): gone after a moment, as on the Mac. */ if (q.url === '/api/procs/quit') { let b = ''; q.on('data', c => { b += c; }); q.on('end', () => { let j = {}; try { j = JSON.parse(b); } catch {} /* Finder (13) holds on when asked politely, so the Force Quit path can be filmed. */ setTimeout(() => s.end(JSON.stringify({ gone: !(j.pid === 13 && !j.force) })), j.pid === 13 && !j.force ? 2500 : 700); }); return; } if (macPower(q, s)) return; if (q.url.startsWith('/api/trend')) { const now = Date.now(); if (new URL(q.url, 'http://x').searchParams.get('m') === 'disk') { /* The disk in bytes, filling slowly through a day as a real one does, with a cleanup at 4 AM-ish. */ return s.end(JSON.stringify({ points: Array.from({ length: 1440 }, (_, i) => { const v = i === 1439 ? macDisk.free : macDisk.free + (1440 - i) * 9e6 - (i > 900 ? 0 : 6e9) + 4e8 * Math.sin(i / 37); return { t: now - (1440 - i) * 60000, v, peak: v }; }) })); } const m = new URL(q.url, 'http://x').searchParams.get('m'); if (m && m.startsWith('temp:')) { const c = (JSON.parse(macStatus).temps.find(t => 'temp:' + t.name === m) || { c: 45 }).c; return s.end(JSON.stringify({ points: Array.from({ length: 1440 }, (_, i) => { const v = i === 1439 ? c : c - 4 + 3 * Math.sin(i / 90) + 1.5 * Math.sin(i / 11); return { t: now - (1440 - i) * 60000, v, peak: v + 1 }; }) })); } /* Speeds in bytes a second, ending at the figure the Status tile shows, so the two screens agree. */ const scale = m === 'rx' ? 1500 : m === 'tx' ? 260 : 1, end = m === 'rx' ? 52000 : m === 'tx' ? 9000 : null; return s.end(JSON.stringify({ points: Array.from({ length: 1440 }, (_, i) => { const v = 14 + 9 * Math.sin(i / 90) + 5 * Math.sin(i / 7) + (i % 211 < 12 ? 38 : 0); const pv = i === 1439 && end ? end : Math.max(1, v) * scale; return { t: now - (1440 - i) * 60000, v: pv, peak: scale === 1 ? Math.min(100, v + 12) : Math.max(pv, (v + 12) * scale) }; }).filter((_, i) => i < 600 || i > 660) })); } if (q.url.startsWith('/api/ios-history')) { const file = new URL(q.url, 'http://x').searchParams.get('file'), now = Date.now(), told = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', 'whats-new.json'), 'utf8'))[file] || {}; return s.end(JSON.stringify({ builds: Object.keys(told).sort((x, y) => y - x).map((b, i) => ({ build: b, at: now - (i < 3 ? (2 + 3 * i) : 26 + 20 * i) * 3600000, notes: told[b] })) })); } if (q.url.startsWith('/api/ios-info')) { /* A second late, as a Mac over Tailscale is: the first open must not fill in. */ const i = ipaInfo(new URL(q.url, 'http://x').searchParams.get('file')); return setTimeout(() => { if (!i) { s.statusCode = 404; return s.end('{"error":"not found"}'); } s.end(JSON.stringify(i)); }, 1000); } if (q.url.startsWith('/api/term')) return s.end(JSON.stringify({ running: true, text: '╭─ Claude Code ─╮\n\n> fix the widget\n\n⏺ Updated widget.swift\n\n  Teach auto mode about your environment?\n  ❯ 1. Yes\n    2. Not now\n    3. Don\'t show again\n\n  Enter to confirm · Esc to cancel' })); if (q.url.startsWith('/api/files/recent')) { const now = Date.now(); return s.end(JSON.stringify({ folder: '~/Downloads/From iPhone', files: [['IMG_4126.HEIC', 2.9e6, 4], ['Boarding pass.pdf', 310e3, 52], ['apple.com.webloc', 240, 190], ['Shopping list.txt', 1.2e3, 1500], ['Trip.mov', 48e6, 4000], ['IMG_4101.HEIC', 3.1e6, 9000]].map(([name, size, min]) => ({ name, size, at: now - min * 60000, dir: false })) })); } if (q.url.startsWith('/api/mac/health')) { const p = [['tailscale', 'Running'], ['serve', 'https → bridge'], ['bridge', 'Answering'], ['sessions', '6 of 6 kept running · 2 others'], ['tv', 'Connected'], ['letterboxd', 'Sign-in relay running'], ['chumby', 'Answering'], ['oclp', 'HEALTHY: macOS 26.7.2, OCLP 3.0.0'], ['stuck', 'Nothing stuck'], ['memory', 'Normal pressure · 6.4 GB swap in use']]; return s.end(JSON.stringify({ ok: true, at: Date.now(), parts: p.map(([part, say]) => ({ part, state: 'ok', say })) })); } if (q.url.startsWith('/api/mac/prerestart')) { const p = [['oclp', 'Patches healthy'], ['updates', 'No macOS update will install'], ['filevault', 'Off; no password at boot'], ['autologin', 'Logs in by itself'], ['tailscale', 'Starts at login'], ['work', 'Nothing long-running'], ['keep', 'Scripts from /tmp kept in ~/.local/share/keep-after-reboot']]; return s.end(JSON.stringify({ ok: true, at: Date.now(), parts: p.map(([part, say]) => ({ part, state: 'ok', say })) })); } if (q.url.startsWith('/api/action/show-all')) { termWins.forEach(w => { w.visible = true; }); return s.end('{"ok":true}'); } if (q.url.startsWith('/api/action/hide-others')) { termWins.forEach((w, i) => { if (i > 0) w.visible = false; }); return s.end('{"ok":true}'); } if (q.url.startsWith('/api/mac/terminal-windows')) { /* Terminal's windows as his Mac has them: the new one, and live sessions hidden behind it (Show All and Hide Others change them). */ return s.end(JSON.stringify({ windows: termWins })); } if (q.url.startsWith('/api/mac/windows')) { /* The Screen's sample picture (RemoteScreen.showSample): one Terminal window in front. */ return s.end(JSON.stringify({ display: { w: 1680, h: 1050 }, front: { name: 'Terminal', pid: 463, bundle: 'com.apple.Terminal' }, windows: [{ pid: 463, app: 'Terminal', x: 240, y: 230, w: 900, h: 620 }], apps: [['Terminal', 463, 'com.apple.Terminal', false, true], ['Safari', 498, 'com.apple.Safari', true, false], ['Finder', 519, 'com.apple.finder', true, false], ['Music', 530, 'com.apple.Music', true, false], ['MacPro Console', 81465, 'local.macpro.console', false, false]].map(([name, pid, bundle, hidden, front]) => ({ name, pid, bundle, hidden, front })) })); } if (q.url === '/api/live' && live) return s.end(live()); s.end(q.url === '/api/status' ? status() : q.url === '/api/procs' ? macProcs : '{}'); };
 http.createServer((q, s) => macRoutes(q, s, () => macStatus.replace('"healthBad":0', '"healthBad":0,"healthAt":' + (Date.now() - 240e3)))).listen(9001, '127.0.0.1').on('upgrade', (q, k) => mockScreen(q, k));
 // The same Mac with its readings changing every second, as the real one's do, for the films of a page pulled past
 // its end and let go while readings land (Richard, 2026-11-08: "it doesnt bounce back naturally its like a sudden move
@@ -235,6 +237,31 @@ http.createServer((q, s) => { if (q.url.startsWith('/ios/icon/')) return appIcon
 // A Mac with Apple Music's lyrics up (ci/mock-macpower.js reads the port): the Dashboard's Music section with its card aside.
 // 9061 also has nothing left on the Mac's screen, for Status without its notifications row.
 for (const p of [9061, 9062, 9063, 9064, 9065, 9066, 9067, 9068, 9069, 9070]) http.createServer((q, s) => macRoutes(q, s, () => p === 9061 ? macStatus.replace(/"macNotifications":\s*\d+/, '"macNotifications":0') : macStatus)).listen(p, '127.0.0.1');
+// 12-12, Claude's sign-in (claude-auth.js on the bridge): 9081 signed in, 9082 ending in two days, 9083 needing sign-in
+// (with its Status banner row), 9084 the sheet's sign-in going through (signed in after the code), 9085 a code that didn't work.
+const authSignedAt = {};
+const claudeAuthMac = p => {
+  const j = JSON.parse(macStatus), now = Date.now(), D = 864e5;
+  const st = p === 9081 || (p === 9084 && authSignedAt[p] && now - authSignedAt[p] < 30000) ? 'ok' : p === 9082 ? 'expiring' : 'needed';
+  j.claude.auth = { state: st, email: 'name@example.com', expiresAt: now + (st === 'ok' ? 27 * D : st === 'expiring' ? 2 * D : -3600e3), checkedAt: now };
+  if (st !== 'ok') j.alerts = [{ id: 'claude:signin', level: st === 'needed' ? 'critical' : 'warning', kind: 'claude', metric: null, since: now - 600e3, pushed: true,
+    title: st === 'needed' ? 'Claude needs you to sign in' : 'Claude’s sign-in ends ' + new Date(now + 2 * D).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }),
+    detail: st === 'needed' ? 'Sessions on the Mac can’t run until you do.' : 'Sign in again before then.' }];
+  return JSON.stringify(j);
+};
+const claudeLoginMock = (q, s, p) => {
+  if (q.method !== 'POST' || !q.url.startsWith('/api/claude/login/')) return false;
+  s.setHeader('content-type', 'application/json');
+  const step = q.url.slice('/api/claude/login/'.length);
+  console.log('claude login', p, step);
+  if (step === 'start') { authSignedAt[p] = 0; setTimeout(() => s.end(JSON.stringify({ ok: true, url: 'https://claude.com/cai/oauth/authorize?code=true&sample=1', email: 'name@example.com', endsAt: Date.now() + 600e3 })), 700); return true; }
+  if (step === 'code') {
+    if (p === 9085) { setTimeout(() => { s.statusCode = 400; s.end(JSON.stringify({ ok: false, say: 'That code didn’t work. Codes only work once, so start again.', restart: true })); }, 1500); return true; }
+    setTimeout(() => { authSignedAt[p] = Date.now(); s.end(JSON.stringify({ ok: true, email: 'name@example.com', expiresAt: Date.now() + 30 * 864e5 })); }, 2200); return true;
+  }
+  s.end('{"ok":true}'); return true;
+};
+for (const p of [9081, 9082, 9083, 9084, 9085]) http.createServer((q, s) => { if (!claudeLoginMock(q, s, p)) macRoutes(q, s, () => claudeAuthMac(p)); }).listen(p, '127.0.0.1');
 http.createServer((q, s) => macRoutes(q, s, () => macStatus)).listen(9014, '127.0.0.1').on('upgrade', (q, k) => mockScreen(q, k, false, false, true));
 // A Mac that wants its access code, for the Mac Pro app's shot of the sign-in row.
 http.createServer((q, s) => { s.statusCode = 401; s.setHeader('content-type', 'application/json'); s.end('{"error":"Sign in to the Mac Pro."}'); }).listen(9003, '127.0.0.1');
@@ -533,6 +560,8 @@ const chumbyLive = { live: { sys: { ...data.sys, ring: '' }, state: JSON.parse(J
     chlist: { ...data.chlist, channels: [{ id: 'A', conf: [['W1', '1', '30'], ['W2', '1', '15'], ['W5', '1', '45'], ['W6', '1', '30'], ['W7', '1', '30'], ['W8', '1', '20']],
       list: [['#', 'Default'], ['W1', 'Clock', '30'], ['W2', 'Weather', '15'], ['W5', 'NYT Top Headlines', '45'], ['W6', 'Flickr Interesting', '30'], ['W7', 'Stock Ticker', '30'], ['W8', 'Word of the Day', '20']] }, data.chlist.channels[1]] } },
   livelate: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) },
+  // 12-13: a ringing Chumby that answers a Stop or Snooze in 5.5 s, as his does while it rings (12-12: 4 to 6 s).
+  liveslow: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) },
   livestill: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) } };
 // Sounds as Richard's looks (build 281, 11-13): long Pandora station names on every alarm and on calendar alarms, and
 // "Woke up to" with three one-song rings whose artists run to two lines (soundsreal), or the five rings of the sample
@@ -628,12 +657,17 @@ function chumbyScene(q, s) {
     return false;
   }
   if (a === 'shot' && !/^\/slow\//.test(q.url)) return shot();
-  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|livestill|livemany|skipped|playing|night|songchange|orphan|moved|precedencedaily|precedencepast|precedence|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused)\//);
+  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused)\//);
   if (!m) return false;
   const scene = m[1];
   // failonce…: a live copy of the sample whose first save is turned down after 3 s ("can't write") and whose next is
   // taken after 2 s, for a Retry that lands. Each name is its own copy, so each film starts fresh.
   if (scene.startsWith('failonce') && !chumbyLive[scene]) chumbyLive[scene] = { sys: { ...data.sys, ring: '' }, state: JSON.parse(JSON.stringify(data.state)), failsLeft: 1 };
+  // livenap (12-14, the nap switch that looked stuck): a live copy with the Nap set 21 minutes out, whose saves are taken
+  // but answered after 4 s, as his took about 10 s, for the film of the nap switched off in the list.
+  // livenapfail: the same, whose first save is turned down after 3 s ("can't write"), for the switch going back on with its note.
+  if ((scene === 'livenap' || scene === 'livenapfail') && !chumbyLive[scene]) { const st = JSON.parse(JSON.stringify(data.state)); st.alarms = [...st.alarms, alarm({ name: 'Nap', when: 'once', time: String(Math.floor(Date.now() / 60000) + 21), duration: '5' })]; chumbyLive[scene] = { sys: { ...data.sys, ring: '' }, state: st, ...(scene === 'livenapfail' ? { failsLeft: 1 } : {}) }; }
+  if (scene === 'livenap' && q.method === 'POST') { const end = s.end.bind(s); s.end = (...x) => { setTimeout(() => end(...x), 4000); return s; }; }
   const json = v => { s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(v)); return true; };
   if (scene.startsWith('sounds')) {
     if (a === 'hist') return json(soundsHist(scene));
@@ -665,6 +699,8 @@ function chumbyScene(q, s) {
         // to the first Stop and takes the second.
         if (a === 'cmd' && /^ring(off|snooze)$/.test(qs.get('c') || '')) {
           const c = qs.get('c'), idle = live.sys.ring === '';
+          // every Stop and Snooze that reaches the Chumby, for the build's log (12-11: the phone alarm's keys)
+          try { require('fs').appendFileSync('/tmp/chumby-ring-cmds.log', `${new Date().toISOString()} ${scene} ${c} (was ${JSON.stringify(live.sys.ring)})\n`); } catch {}
           const apply = () => {
             if (c === 'ringoff') live.sys.ring = '';
             else if (/^r/.test(live.sys.ring)) live.sys.ring = live.sys.ring.replace(/^r/, 's') + '\t' + (Math.floor(Date.now() / 1000) + 540);   // the hook's line: rings again at EPOCH
@@ -673,7 +709,7 @@ function chumbyScene(q, s) {
           if (idle) return json({ ok: true, done: true, how: 'nothing ringing', ring: '' });
           if (scene === 'livelate') { setTimeout(apply, 2500); setTimeout(() => json({ ok: true, done: false, how: 'tap sent', ring: live.sys.ring }), 1000); return; }
           if (scene === 'livestill' && c === 'ringoff' && !live.refused) { live.refused = true; setTimeout(() => json({ ok: false, error: 'still ringing' }), 1500); return; }
-          setTimeout(() => { apply(); json({ ok: true, done: true, how: 'hook', ring: live.sys.ring }); }, 700);
+          setTimeout(() => { apply(); json({ ok: true, done: true, how: 'hook', ring: live.sys.ring }); }, scene === 'liveslow' ? 5500 : 700);
           return;
         }
         // The panel's own skip, as the Chumby answers it: pinned by name (and the ring at or after `at`, epoch minutes)
@@ -1505,10 +1541,29 @@ const macSongs = [
   ['00000000000000C1', 'Blue Champagne', 'The Standards Trio', 'Blue Standards', 299],
 ].map(([id, name, artist, album, secs]) => ({ id, name, artist, album, secs }));
 const macNow = {};
+const macPinsLate = {};
 // Pinned articles (mac-dash chumby-pins.js): /mac<name>/api/chumby/pins. A Mac named "macpins" has five, "macnopins" none.
 const macPins = () => { const now = Date.now(), m = 60000; return [['NYT', 'Why the Fed held rates, and what it says about spring', 22 * m], ['The Hill', 'House passes stopgap bill hours before the deadline', 3.5 * 60 * m], ['Wikipedia', 'Cephalopod', 26 * 60 * m], ['Politico', 'Inside the quiet fight over the farm bill and a very long headline that has to wrap', 3 * 24 * 60 * m], ['The Nation', 'The case for slow mail', 9 * 24 * 60 * m]].map(([source, title, ago], i) => ({ id: 'a1b2c3d4e' + i, t: now - ago, source, title, url: 'https://example.com/' + i })); };
+// His work schedule sent to the Mac (mac-dash shifts-import.js, 12-11): /mac<name>/api/shifts/import takes the .xlsx and,
+// after about the 4 s the real one takes, answers with the shifts it added. A Mac named "macshiftsfail" says he isn't on it.
+function macShifts(q, s) {
+  const m = q.url.match(/^\/(mac[\w-]*)\/api\/shifts\/import/);
+  if (!m) return false;
+  const parts = []; q.on('data', c => parts.push(c)); q.on('end', () => setTimeout(() => {
+    const body = Buffer.concat(parts); s.setHeader('content-type', 'application/json');
+    if (q.method !== 'POST' || q.headers['x-dash'] !== '1') { s.statusCode = 403; return s.end('{"error":"bad origin"}'); }
+    if (body.length < 100 || body.slice(0, 2).toString() !== 'PK') { s.statusCode = 400; return s.end(JSON.stringify({ ok: false, say: 'That is not an .xlsx spreadsheet.' })); }
+    if (m[1] === 'macshiftsfail') { s.statusCode = 422; return s.end(JSON.stringify({ ok: false, say: 'You are not on that schedule: no shifts with your name were found.' })); }
+    const shifts = ['Sun 12-13 18:00 → Mon 02:00  CR Shift: Screener', 'Mon 12-14 18:00 → Tue 02:00  CR Shift: Screener', 'Wed 12-16 14:00 → Wed 22:00  CR Shift: Front Desk', 'Thu 12-17 18:00 → Fri 02:00  CR Shift: Screener', 'Sat 12-19 10:00 → Sat 18:00  CR Shift: Training'];
+    s.end(JSON.stringify({ ok: true, say: `Added ${shifts.length} shifts to your Calendar.`, shifts }));
+  }, 4000));
+  return true;
+}
 function macMusic(q, s) {
+  if (macShifts(q, s)) return true;
   const pins = q.url.match(/^\/(mac[\w-]*)\/api\/chumby\/pins/);
+  // "macpinslate" (12-14): a Mac still waking over Tailscale, its first four asks dropped, then the five pins.
+  if (pins && pins[1] === 'macpinslate' && (macPinsLate.n = (macPinsLate.n || 0) + 1) <= 4) { q.socket.destroy(); return true; }
   if (pins) { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ ok: true, pins: pins[1] === 'macnopins' ? [] : macPins() })), true; }
   const m = q.url.match(/^\/(mac[\w-]*)\/api\/music\/(\w+)/);
   if (!m) return false;

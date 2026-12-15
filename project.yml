@@ -102,6 +102,10 @@ targets:
       properties:
         CFBundleDisplayName: Chumby
         CFBundleURLTypes: [{ CFBundleURLName: chumbyapp, CFBundleURLSchemes: [chumbyapp] }]
+        # A work schedule (.xlsx) opened in the app from Files, Mail or the share sheet goes to the Mac (ChumbyShifts.swift).
+        # A copy is handed over, never the file in place.
+        CFBundleDocumentTypes: [{ CFBundleTypeName: Work schedule, LSHandlerRank: Alternate, LSItemContentTypes: [org.openxmlformats.spreadsheetml.sheet] }]
+        LSSupportsOpeningDocumentsInPlace: false
         CADisableMinimumFrameDurationOnPhone: true
         # The ringing alarm's card on the Lock Screen and in the Dynamic Island (ChumbyRingActivity.swift).
         NSSupportsLiveActivities: true

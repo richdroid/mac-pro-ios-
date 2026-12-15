@@ -25,18 +25,38 @@ struct Pin: Decodable, Identifiable, Equatable {
         r.setValue("1", forHTTPHeaderField: "x-dash")
         return r
     }
+    // Asked until it answers (Richard, 12-14, at 3:07 PM: "why cant pinned articles reach the mac pro rn"; it was one try,
+    // and a launch while Tailscale was still waking left "Can't reach the Mac" up for good). Asked again every 2 s, and only
+    // once nothing has answered for `MacMusic.patience` is it said; then asked on every 5 s while Tinker is open. Each
+    // call takes over from the one before; Tinker calls it as it appears and as the app comes to the front.
+    private var asking = 0
     func load() async {
-        guard let r = request("", method: "GET") else { loaded = true; failed = true; return }
+        asking += 1
+        let mine = asking, began = Date()
+        // A new ask has its own patience: an earlier one's "Can't reach the Mac" goes back to looking (gate 12-14).
+        if failed { failed = false; loaded = pins.isEmpty ? false : loaded }
+        while !Task.isCancelled, mine == asking {
+            if await fetch() { return }
+            if Task.isCancelled || mine != asking { return }
+            if Date().timeIntervalSince(began) >= MacMusic.patience {
+                if !failed { failed = true }
+                if !loaded { loaded = true }
+            }
+            try? await Task.sleep(nanoseconds: (failed ? 5 : 2) * 1_000_000_000)
+        }
+    }
+    // Pull to refresh: one ask. A miss says nothing; the patient ask above is still going.
+    func refresh() async { _ = await fetch() }
+    // One ask: true once the Mac has answered with the list.
+    private func fetch() async -> Bool {
+        guard let r = request("", method: "GET") else { return false }
         struct Answer: Decodable { var pins: [Pin]? }
-        do {
-            let (data, resp) = try await URLSession.shared.data(for: r)
-            guard (resp as? HTTPURLResponse)?.statusCode == 200, let a = try? JSONDecoder().decode(Answer.self, from: data), let list = a.pins else { throw URLError(.badServerResponse) }
-            if list != pins { withAnimation(.snappy) { pins = list } }
-            failed = false
-        } catch is CancellationError {
-            return
-        } catch { failed = true }
-        loaded = true
+        guard let (data, resp) = try? await URLSession.shared.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200,
+              let a = try? JSONDecoder().decode(Answer.self, from: data), let list = a.pins else { return false }
+        if list != pins { withAnimation(.snappy) { pins = list } }
+        if failed { failed = false }
+        if !loaded { loaded = true }
+        return true
     }
     func remove(_ p: Pin) {
         withAnimation(.snappy) { pins.removeAll { $0.id == p.id } }

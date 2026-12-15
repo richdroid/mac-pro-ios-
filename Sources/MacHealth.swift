@@ -12,8 +12,28 @@ struct MacPart: Decodable, Identifiable, Hashable {
     let part: String
     let state: String
     let say: String
+    // Programs (12-09, later list 20): when this run of being stuck was first seen (seconds since 1970), and each program
+    // by its process, so the page can say how long and quit that one. Nil from a Mac older than 12-09.
+    var since: Double?
+    var procs: [StuckProc]?
     var id: String { part }
     var bad: Bool { state == "bad" }
+}
+struct StuckProc: Decodable, Hashable, Identifiable {
+    let pid: Int
+    let start: String
+    let name: String
+    // The bridge's plain name ("Spotlight" for mds_stores), why it can't be quit from here, and whether it has ended since.
+    var title: String?
+    var locked: String?
+    var gone: Bool?
+    var id: Int { pid }
+}
+// Programs quit from Everything, kept past leaving the page: gone from the card until the Mac's next check agrees.
+@MainActor final class StuckQuit: ObservableObject {
+    static let shared = StuckQuit()
+    @Published var gone: Set<String> = []
+    static func key(_ pid: Int, _ start: String?) -> String { "\(pid)|\(start ?? "")" }
 }
 struct MacReport: Decodable, Equatable {
     let ok: Bool
@@ -401,6 +421,11 @@ struct MacHealthView: View {
     @State private var fixNote: String?
     @State private var quitting: Int?
     @State private var quitNote: String?
+    // Programs (12-09): quit and gone; asked to quit and still there (Force Quit is offered then); waited on.
+    @ObservedObject private var stuckQuit = StuckQuit.shared
+    @State private var quitRefused: Set<Int> = []
+    // Waited on: a state of the page, so Wait moves the card in one animated change; kept in the defaults as well.
+    @State private var stuckWaited: Double = UserDefaults.standard.double(forKey: "stuckWaited")
     @State private var now = Date()
     @State private var fixingWhat = ""
     // Folded and upright, the parts opened to say what they are; open flat, the one shown in the right pane.
@@ -465,11 +490,15 @@ struct MacHealthView: View {
     // The parts as he knows them: the Mac's own ids stay inside the app.
     var groups: [MacGroup] { MacGroup.groups(for: ids) }
     func parts(_ g: MacGroup) -> [MacPart] { g.parts.compactMap { id in report?.parts.first { $0.part == id } } }
-    func isBad(_ g: MacGroup) -> Bool { parts(g).contains(where: \.bad) }
+    // A program quit from here is gone at once, without waiting for the Mac's next check (which holds a change two minutes).
+    func isBad(_ g: MacGroup) -> Bool {
+        if g.id == "stuck", let p = parts(g).first(where: \.bad), let ps = p.procs, !ps.isEmpty, ps.allSatisfy({ $0.gone == true || stuckQuit.gone.contains(StuckQuit.key($0.pid, $0.start)) }) { return false }
+        return parts(g).contains(where: \.bad)
+    }
     var badGroups: [MacGroup] { groups.filter(isBad) }
     func dot(_ g: MacGroup) -> Color {
         if down || report == nil { return Color(white: 0.4) }
-        if isBad(g) { return startingWindow ? .orange : .red }
+        if isBad(g) { return startingWindow || stuckWaitedOn(g) ? .orange : .red }
         return .green
     }
 
@@ -505,6 +534,7 @@ struct MacHealthView: View {
     func needsRestart(_ g: MacGroup) -> Bool {
         let p = parts(g).first(where: \.bad)
         let fixable = parts(g).contains { $0.bad && MacParts.fixable.contains($0.part) }
+        if p?.part == "stuck", !stuckChoices(g).isEmpty { return false }
         return !fixable && (["stuck", "memory"].contains(p?.part ?? "") || p.flatMap { MacParts.hand($0.part) } == nil)
     }
     // What's said under a part that needs a look, beyond its state: what he can do himself.
@@ -513,6 +543,13 @@ struct MacHealthView: View {
         let fixPart = parts(g).first { $0.bad && MacParts.fixable.contains($0.part) }
         let hand = p.flatMap { MacParts.hand($0.part) }
         // The Restart button says what it does; a hand line that only says "restarting clears this" isn't said again.
+        if p?.part == "stuck", !stuckChoices(g).isEmpty {
+            // The same words waited on or not, so Wait changes no height (gate 2: the list jumped folded); the orange says it.
+            let one = stuckChoices(g).count == 1, quittable = stuckChoices(g).filter(\.canQuit).map(\.name)
+            let who = quittable.count == 1 ? quittable[0] : quittable.dropLast().joined(separator: ", ") + " or " + (quittable.last ?? "")
+            return (one ? "It may answer again by itself; this clears when it does." : "They may answer again by themselves; this clears when they do.")
+                + (quittable.isEmpty ? "" : " Quitting \(who) loses anything unsaved in it.")
+        }
         return startingWindow || fixPart != nil ? nil : needsRestart(g) && p?.part == "stuck" ? nil : hand ?? "A restart may bring it back."
     }
     // A program that isn't responding, open on the Mac, that quitting would clear without a restart.
@@ -525,7 +562,9 @@ struct MacHealthView: View {
     // 2026-11-19: Restart the Mac was offered for a single hung app); else Restart.
     @ViewBuilder func actions(_ g: MacGroup) -> some View {
         let fixPart = parts(g).first { $0.bad && MacParts.fixable.contains($0.part) }
-        if !startingWindow {
+        if !startingWindow, !stuckChoices(g).isEmpty {
+            stuckActions(g)
+        } else if !startingWindow {
             if let fixPart {
                 Button { Task { await fix() } } label: { Text(MacGroup.fixLabel(fixPart.part)) }
                     .buttonStyle(.borderedProminent).tint(macBlue)
@@ -545,13 +584,106 @@ struct MacHealthView: View {
     }
     func problem(_ g: MacGroup, actions shown: Bool = true) -> some View {
         let p = parts(g).first(where: \.bad)
-        return HeroCard(symbol: g.symbol, color: startingWindow ? .orange : .red, title: g.name,
+        let waited = stuckWaitedOn(g)
+        return HeroCard(symbol: g.symbol, color: startingWindow || waited ? .orange : .red, title: g.name,
                         // Open flat the right card says what's wrong; the hero beside it only names the part (third gate).
-                        detail: shown ? p.map { (startingWindow ? "Still starting: " : "") + MacGroup.human(g, $0) } : nil,
+                        detail: shown ? p.map { (startingWindow ? "Still starting: " : "") + (stuckLine(g, $0) ?? MacGroup.human(g, $0)) } : nil,
                         note: shown ? note(g) : nil, tintDetail: true) {
             if shown { actions(g) }
         }
     }
+    // MARK: Programs not responding (later list 20, 12-05: "1 program not responding" and a red Restart "tells me literally
+    // nothing"). The program by name and how long it has hung; waiting or quitting that program first; the one Restart
+    // stays at the foot of the page. It clears when the program answers again or quits.
+    struct StuckChoice: Identifiable, Hashable { let pid: Int; let start: String?; let name: String; var canQuit = true; var id: Int { pid } }
+    // Each program still hung: by process from a Mac of 12-09 on; from an older Mac, the open app of that name, if any.
+    func stuckChoices(_ g: MacGroup) -> [StuckChoice] {
+        guard g.id == "stuck", let p = parts(g).first(where: { $0.bad && $0.part == "stuck" }) else { return [] }
+        if let ps = p.procs, !ps.isEmpty {
+            return ps.filter { $0.gone != true && !stuckQuit.gone.contains(StuckQuit.key($0.pid, $0.start)) }.map { x in
+                StuckChoice(pid: x.pid, start: x.start, name: model.status?.apps.first { $0.pid == x.pid }?.name ?? x.title ?? x.name, canQuit: x.locked == nil)
+            }
+        }
+        return stuckApp(g).map { [StuckChoice(pid: $0.pid, start: nil, name: $0.name)] } ?? []
+    }
+    func stuckWaitedOn(_ g: MacGroup) -> Bool {
+        guard g.id == "stuck", let since = parts(g).first(where: \.bad)?.since else { return false }
+        return stuckWaited == since
+    }
+    // "Safari hasn’t responded for 4 minutes"; nil for a Mac that doesn't say since when (the old line stands).
+    func stuckLine(_ g: MacGroup, _ p: MacPart) -> String? {
+        guard p.part == "stuck", let since = p.since, since > 0 else { return nil }
+        let names = stuckChoices(g).map(\.name)
+        guard !names.isEmpty else { return nil }
+        let who = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names.last!
+        return "\(who) \(names.count == 1 ? "hasn’t" : "haven’t") responded for \(Self.howLong(now.timeIntervalSince1970 - since))"
+    }
+    static func howLong(_ s: Double) -> String {
+        let m = max(1, Int(s / 60))
+        if m < 60 { return m == 1 ? "a minute" : "\(m) minutes" }
+        let h = m / 60, r = m % 60
+        return (h == 1 ? "an hour" : "\(h) hours") + (r == 0 ? "" : r == 1 ? " and a minute" : " and \(r) minutes")
+    }
+    // Quit and Wait side by side where they fit (open), one over the other where they don't (folded, two programs).
+    // All in a row where they fit; else each Quit on its own line with Wait beside the last; else one over another.
+    @ViewBuilder func stuckActions(_ g: MacGroup) -> some View {
+        let quits = stuckChoices(g).filter(\.canQuit)
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { ForEach(quits) { quitButton($0) }; waitButton(g) }
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(quits.dropLast()) { quitButton($0) }
+                    HStack(spacing: 10) { if let last = quits.last { quitButton(last) }; waitButton(g) }
+                }
+                VStack(alignment: .leading, spacing: 8) { ForEach(quits) { quitButton($0) }; waitButton(g) }
+            }
+            if let quitNote { Text(quitNote).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+    func quitButton(_ c: StuckChoice) -> some View {
+        let force = quitRefused.contains(c.pid)
+        return Button { Task { await quit(c, force: force) } } label: {
+            HStack(spacing: 6) { Text(force ? "Force Quit \(c.name)" : "Quit \(c.name)").lineLimit(1); if quitting == c.pid { ProgressView().controlSize(.small) } }
+        }
+        .buttonStyle(.borderedProminent).tint(force ? .red : macBlue).disabled(quitting != nil)
+        .findSpot("stuck-quit-\(c.pid)")
+    }
+    // Wait stays where it is once tapped and reads "Waiting" (the width of the longer word either way), so nothing moves.
+    @ViewBuilder func waitButton(_ g: MacGroup) -> some View {
+        if let since = parts(g).first(where: \.bad)?.since {
+            let waited = stuckWaitedOn(g)
+            Button {
+                UserDefaults.standard.set(since, forKey: "stuckWaited")
+                withAnimation(Motion.quick) { stuckWaited = since }
+            } label: {
+                ZStack { Text("Waiting").opacity(waited ? 1 : 0); Text("Wait").opacity(waited ? 0 : 1) }
+            }
+            .buttonStyle(.bordered).tint(waited ? .orange : nil).disabled(quitting != nil || waited)
+            .findSpot("stuck-wait")
+        }
+    }
+    func quit(_ c: StuckChoice, force: Bool) async {
+        quitting = c.pid; quitNote = nil
+        defer { quitting = nil }
+        // A process by its start too, so a pid reused since is never touched; an older Mac's app by its pid alone.
+        if let start = c.start {
+            do {
+                let gone = try await model.api.quitProcess(MacProcess(pid: c.pid, start: start, name: c.name, cpu: 0, mem: 0, locked: nil), force: force)
+                if gone {
+                    // Open flat the right pane stays on Programs, now well, rather than jumping to the first part.
+                    withAnimation(Motion.quick) { _ = stuckQuit.gone.insert(StuckQuit.key(c.pid, c.start)); chosen = "stuck" }
+                    HealthSummary.shared.quitsChanged()
+                    // The Mac checks again at once after a quit (its last check is dropped), so Status's chip agrees.
+                    if Self.posed(model.pose) == nil, let r = try? await model.api.macHealth(fresh: true) { report = r; HealthSummary.shared.set(r) }
+                }
+                else { quitRefused.insert(c.pid); quitNote = "\(c.name) didn’t quit. Force Quit ends it at once." }
+            } catch { quitNote = "Didn’t quit: " + AppModel.say(error) }
+        } else {
+            quitNote = await model.run("app-quit", ["pid": c.pid]).map { "Didn’t quit: " + $0 }
+        }
+        await model.refresh()
+    }
+
     // The one way to a restart, in one look wherever it is: red, bordered.
     var restartAction: some View {
         Button(role: .destructive) { model.macPage = .restart } label: { Text("Restart the Mac…") }
@@ -578,7 +710,7 @@ struct MacHealthView: View {
                     }
                 }
                 if open, !flat {
-                    Text(stateLine(g)).font(.footnote).foregroundStyle(isBad(g) ? Color.red : Color.secondary)
+                    Text(stateLine(g)).font(.footnote).foregroundStyle(isBad(g) ? dot(g) : Color.secondary)
                         .padding(.leading, 38).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -593,7 +725,9 @@ struct MacHealthView: View {
         if down { return "Waiting for the Mac" }
         if report == nil { return "Checking…" }
         let ps = parts(g)
-        if let b = ps.first(where: \.bad) { return MacGroup.human(g, b) }
+        // Programs quit from here are well at once, whatever the Mac's last check said.
+        if g.id == "stuck", !isBad(g) { return "Nothing stuck" }
+        if let b = ps.first(where: \.bad) { return stuckLine(g, b) ?? MacGroup.human(g, b) }
         return ps.first.map { MacGroup.human(g, $0) } ?? "Running"
     }
     // Open flat: the part chosen on the left, said whole on the right.
@@ -721,6 +855,7 @@ struct MacHealthView: View {
     func poll() async {
         if let posed = Self.posed(model.pose) {
             report = posed.report
+            HealthSummary.shared.set(posed.report)
             if posed.fixing { fixing = Date().addingTimeInterval(-23); fixingWhat = "TV" }
             // "healthstuck": gone twelve minutes and not back.
             // "didntconfirm": the restart was sent and its answer never came.
@@ -787,6 +922,7 @@ struct MacHealthView: View {
 
     // The build's shots: every part up, two red (one the Mac can fix, one that needs him), a fix under way, and the Mac
     // back from a restart with two parts still starting. Only with a pose; never on the phone.
+    static let posedSince = Date().timeIntervalSince1970 - 7 * 60 - 20
     static func posed(_ pose: String) -> (report: MacReport, fixing: Bool)? {
         let says = ["tailscale": "Running", "serve": "https → bridge", "bridge": "Answering", "sessions": "6 of 6 kept running · 2 others", "tv": "Connected",
                     "letterboxd": "Sign-in relay running", "chumby": "Answering", "oclp": "HEALTHY: macOS 26.7.2, OCLP 3.0.0", "stuck": "Nothing stuck", "memory": "Normal pressure · 6.4 GB swap in use"]
@@ -802,6 +938,16 @@ struct MacHealthView: View {
         // One part that needs his hands, as in Richard's screenshot of 2026-11-12: named in the card, first in the list.
         // Google Chrome: a program open in the build's Mac, so the page can offer to quit it.
         case "healthone", "chipbad": return (r(["stuck": "1 program stuck: Google Chrome; a restart clears it"]), false)
+        // Programs as a Mac of 12-09 says them: by process, hung for seven minutes (later list 20). "healthprograms2": an
+        // app and a program in the background together.
+        case "healthprograms", "healthprograms2", "healthprogramsforce":
+            // Fixed for the launch, as the Mac's own since is fixed for a run of being stuck: a page opened again must find
+            // the same run (and his Wait on it).
+            let since = Self.posedSince
+            var procs = [pose == "healthprogramsforce" ? StuckProc(pid: 13, start: "Wed Dec  9 10:00:00 2026", name: "Finder") : StuckProc(pid: 12, start: "Wed Dec  9 10:00:00 2026", name: "Google Chrome")]
+            if pose == "healthprograms2" { procs.append(StuckProc(pid: 412, start: "Wed Dec  9 09:12:00 2026", name: "mds_stores", title: "Spotlight", locked: "System process")) }
+            let rep = r(["stuck": pose == "healthprograms2" ? "2 programs stuck: Google Chrome, mds_stores; a restart clears them" : "1 program stuck: \(procs[0].name); a restart clears it"])
+            return (MacReport(ok: false, at: rep.at, parts: rep.parts.map { $0.part == "stuck" ? MacPart(part: "stuck", state: "bad", say: $0.say, since: since, procs: procs) : $0 }), false)
         case "healthfixing": return (r(two), true)
         case "healthstuck", "didntconfirm": return (r([:]), false)
         case "healthback": return (r(["sessions": "3 of 6 kept running · 2 others"], fixed: ["letterboxd": "Sign-in relay started"]), false)

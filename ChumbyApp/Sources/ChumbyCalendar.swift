@@ -17,7 +17,7 @@ final class CalendarWake: ObservableObject {
     static let refreshID = "local.macpro.Chumby.calendar"
     nonisolated static let prefix = Alarm.calendarPrefix
     // The build's simulator shots, which have no calendar, show a sample plan in these.
-    static let samplePoses: Set<String> = ["calendar", "calsettings", "calday", "caldayedit", "caldayown", "template", "alarmsdemo", "calonce", "caldaylead", "caldayusual", "calpushes", "calaside", "caldayaside", "calasidefilm", "caldayasidefilm", "caldayback", "caldayskipped", "calskippedrow", "caldayplain", "caldaypast"]
+    static let samplePoses: Set<String> = ["calendar", "calsettings", "shifts", "calday", "caldayedit", "caldayown", "template", "alarmsdemo", "calonce", "caldaylead", "caldayusual", "calpushes", "calaside", "caldayaside", "calasidefilm", "caldayasidefilm", "caldayback", "caldayskipped", "calskippedrow", "caldayplain", "caldaypast"]
     static var sample: Bool { samplePoses.contains(ChumbyModel.pose) }
     // The build's shots of a day taken by his own alarm (ruling 12-04): the sample plan, decided on the mock's real list.
     static var asidePose: Bool { ["calaside", "caldayaside", "calasidefilm", "caldayasidefilm", "caldayback", "caldayskipped", "calskippedrow", "caldayplain", "caldaypast"].contains(ChumbyModel.pose) }
@@ -94,7 +94,7 @@ final class CalendarWake: ObservableObject {
     private var calendarCache: [EKCalendar]?
     func events() -> [CalEvent] {
         let now = Date()
-        guard allowed, let end = Calendar.current.date(byAdding: .day, value: max(rules.daysAhead, 1) + 8, to: now) else { return [] }
+        guard allowed, let end = Calendar.current.date(byAdding: .day, value: 9, to: now) else { return [] }
         // From a day back, so the night before can be seen.
         let from = now.addingTimeInterval(-86400)
         return store.events(matching: store.predicateForEvents(withStart: from, end: end, calendars: nil)).map { e in
@@ -458,16 +458,12 @@ struct CalendarSettingsSections: View {
                     .padding(.trailing, 2)
                     .soloCard()
             }
+            // His job's weekly spreadsheet, put on his Calendar by the Mac (12-11).
+            ShiftImportSection()
             Section {
                 leadRow("Work", $wake.rules.workLead, WakeRules().workLead)
                 leadRow("Anything else", $wake.rules.otherLead, WakeRules().otherLead)
                 leadRow("Extra for a location", $wake.rules.travelExtra, WakeRules().travelExtra)
-                Stepper(value: $wake.rules.daysAhead, in: 1...7) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Plan ahead")
-                        Text("\(wake.rules.daysAhead) wake-up\(wake.rules.daysAhead == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
             } header: { SectionHead(icon: "clock", text: "Awake before it starts") }
             Section {
                 CalendarSoundRow(autoOpen: ChumbyModel.pose == "template")
@@ -897,7 +893,7 @@ struct CalendarSoundRow: View {
                     else if let z = r.snooze { Text("Snooze \(z) min").font(.subheadline).foregroundStyle(.secondary) }
                 }
                 Spacer()
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                NavChevron()
             }
             .contentShape(Rectangle())
         }

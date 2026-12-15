@@ -197,20 +197,13 @@ struct HistoryView: View {
             }
         }
         .chartYAxis {
-            // 10 pt between the plot and its figures, so the "now" dot never touches one (designer, 2026-11-11).
-            // Round steps for sizes and speeds ("0, 100, 200, 300 GB"), not the chart's own (279, 186, 93) (designer,
-            // 2026-11-11).
+            // Grid lines only, no figures down the side: the line spans the whole width, as before (Richard, 2026-12-12:
+            // "its the percentages on the side thats it just make the graph span that whole area"). The scale's steps stay,
+            // so sizes and speeds still sit on round lines.
             if let ticks {
-                AxisMarks(position: .trailing, values: ticks) { v in
-                    AxisGridLine().foregroundStyle(.white.opacity(0.1))
-                    // Zero in the axis's own unit: "0 KB/s" under "50 KB/s", not "0 B/s".
-                    AxisValueLabel(horizontalSpacing: 10) { if let d = v.as(Double.self) { Text(d == 0 && ticks.count > 1 ? "0 " + (metric.axisText(ticks[1]).split(separator: " ").last.map(String.init) ?? "") : metric.axisText(d)).font(.caption2).monospacedDigit() } }
-                }
+                AxisMarks(position: .trailing, values: ticks) { _ in AxisGridLine().foregroundStyle(.white.opacity(0.1)) }
             } else {
-                AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { v in
-                    AxisGridLine().foregroundStyle(.white.opacity(0.1))
-                    AxisValueLabel(horizontalSpacing: 10) { if let d = v.as(Double.self) { Text(metric.text(d)).font(.caption2).monospacedDigit() } }
-                }
+                AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine().foregroundStyle(.white.opacity(0.1)) }
             }
         }
         .chartXAxis {
