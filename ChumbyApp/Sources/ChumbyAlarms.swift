@@ -280,6 +280,8 @@ func untilWords(_ d: Date, from now: Date, spoken: Bool = false) -> String {
         let m = (s + 59) / 60
         return "In " + u(m / 60, "h", "hour") + (m % 60 > 0 ? gap + u(m % 60, "min", "minute") : "")
     }
+    // Due and not yet read back as ringing (the page redraws on the next reading): the nap row's own words.
+    if s == 0 { return "Rings any moment" }
     if s < 60 { return "In " + u(s, "sec", "second") }
     return "In " + u(s / 60, "min", "minute") + gap + u(s % 60, "sec", "second")
 }
@@ -289,6 +291,11 @@ struct UntilText: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             Text(untilWords(at, from: ctx.date)).accessibilityLabel(untilWords(at, from: ctx.date, spoken: true))
+                .monospacedDigit()
+                // A new alarm in the hero: the count turns with the time and day above it, in the same spring, never
+                // ahead of them (gate A, 12-15).
+                .contentTransition(.numericText())
+                .animation(.snappy, value: at)
         }
     }
 }
@@ -1294,7 +1301,7 @@ struct AlarmsTab: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(dayWord(n.at)) · \((fromCalendar ? CalendarWake.shared.eventLine(name: shownAlarm.name, at: moved?.usual ?? n.at) : nil) ?? alarmLabel(shownAlarm).capitalizedFirst)" + (moved?.usual != nil ? " · just this once" : ""))
                             .foregroundStyle(.secondary).lineLimit(2).contentTransition(.numericText())
-                        UntilText(at: n.at).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).monospacedDigit().contentTransition(.numericText())
+                        UntilText(at: n.at).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     if let moved, let u = moved.usual {

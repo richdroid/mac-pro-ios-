@@ -511,13 +511,16 @@ struct ChumbyStatusBody: View {
             Circle().fill(entry.reachable ? Color.green : Color.white.opacity(0.4)).frame(width: 8, height: 8)
             // Not answering: "Last seen" over the time (with its day when not today), so it never reads as an alarm time.
             if entry.reachable {
-                // A shorter word before the figure is ever cut: small, beside the octopus, "Awake 3d…" was truncated (12-15).
+                // Never cut: small, beside the octopus, "Awake 3d…" was truncated (12-15); there the word goes over the figure.
                 ViewThatFits(in: .horizontal) {
-                    Text("Awake \(entryDuration(sys.up))")
-                    Text("Up \(entryDuration(sys.up))")
-                    Text(entryDuration(sys.up))
+                    Text("Awake \(entryDuration(sys.up))").font(.trebuchet(15, .bold))
+                    // Small: "Awake" over the figure, as "Last seen" sits over its time, so it never reads as a countdown.
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Awake").font(.trebuchet(11)).opacity(0.75)
+                        Text(entryDuration(sys.up)).font(.trebuchet(13, .bold))
+                    }
                 }
-                .font(.trebuchet(15, .bold)).monospacedDigit().lineLimit(1)
+                .monospacedDigit().lineLimit(1)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(entry.lastSeen == nil ? "Not answering" : "Last seen").font(.trebuchet(11)).opacity(0.75)

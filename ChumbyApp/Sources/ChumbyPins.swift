@@ -107,7 +107,9 @@ struct PinnedSection: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
             }
             ForEach(store.pins) { p in
-                HStack(spacing: 12) {
+                // No spacing of its own: the words sit where the heading's glyph and "Nothing pinned yet" start, and the
+                // disc's room (37 pt with its gap) opens only in Edit.
+                HStack(spacing: 0) {
                     LeadingRemove(editing: editing, label: "Remove \(p.title)") {
                         withAnimation(.easeOut(duration: 0.14)) { _ = leaving.insert(p.id) }
                         Task { @MainActor in
@@ -117,7 +119,7 @@ struct PinnedSection: View {
                             if store.pins.isEmpty { withAnimation(.snappy) { editing = false } }
                         }
                     }
-                    .padding(.trailing, editing ? -19 : -12)
+                    .padding(.trailing, editing ? -7 : 0)
                     Button {
                         if let u = URL(string: p.url), u.scheme?.hasPrefix("http") == true { reading = ReaderItem(url: u) }
                     } label: {
