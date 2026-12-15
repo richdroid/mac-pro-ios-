@@ -810,11 +810,13 @@ struct MacHealthView: View {
                         }
                     }
                     if side == .all, roomy { Section { detailCard } }
+                    if side == .all, !awaited, !down { cycleButton }
                     if side == .all, !awaited, !down, !badGroups.contains(where: needsRestart) { restartButton }
                 }
                 if side == .right {
                     // No heading over it, so its card starts level with the hero beside it.
                     Section { detailCard }
+                    if !awaited, !down { cycleButton }
                     if !awaited, !down, !badGroups.contains(where: needsRestart) { restartButton }
                 }
             }
@@ -827,6 +829,12 @@ struct MacHealthView: View {
             // The build's shot of the Memory row, the last part, wherever the posture puts it.
             .task { if model.pose == "healthmemory" { try? await Task.sleep(nanoseconds: 1_500_000_000); expanded.insert("memory"); chosen = "memory"; proxy.scrollTo("memory", anchor: .center) } }
         }
+    }
+    // Check & restart (MacCycle.swift, 12-15): the one button that runs every check and restarts what's down; the Mac
+    // shows the steps on its own screen, this says how it went.
+    var cycleButton: some View {
+        Section { MacCycleButton(model: model) }
+            .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
     }
     // An action, not a row: the way to a restart, under the parts.
     var restartButton: some View {
