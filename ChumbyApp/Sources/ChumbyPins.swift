@@ -133,12 +133,13 @@ struct PinnedSection: View {
                         .padding(.trailing, editing ? 0 : 37)
                         .contentShape(Rectangle())
                     }
-                    .opacity(leaving.contains(p.id) ? 0 : 1)
                     .buttonStyle(.plain)
                     // While editing, a tap on the words opens nothing: only the disc acts.
                     .allowsHitTesting(!editing)
                     .accessibilityHint(editing ? "" : "Opens the article")
                 }
+                // The disc goes with the words, so no lone disc shows and none fades over the next row's (gate B, 12-15).
+                .opacity(leaving.contains(p.id) ? 0 : 1)
             }
         } header: { EditHead(icon: "pin.fill", text: "Pinned to read", editing: $editing, shown: !store.pins.isEmpty) }
     }
