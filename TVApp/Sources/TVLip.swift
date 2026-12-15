@@ -53,6 +53,9 @@ struct TVNow: Equatable {
         let waited = Date().timeIntervalSince(st.since)
         if model.status?.screen == "asleep" || model.status?.comingOn == true { return "Waking the TV…" }
         if !model.reachable || (st.phase == nil && waited > 2) { return "Reaching the TV…" }
+        // 12-15: the Mac's own steps, as the Remote says them (StartingWords): from Watch or Search the lip said "Starting…"
+        // for the whole of Stremio's ten seconds, which read as nothing happening.
+        if st.phase != nil { return StartingWords.line(st, now: Date()) }
         return "Starting…"
     }
 }
