@@ -64,12 +64,16 @@ struct LoveHeart: View {
     let title: String
     var initial = false
     var size: CGFloat = 22
+    // In a WP ring as the transport's (48 pt, 2 pt stroke): WP had no loose glyphs on now playing (fidelity-audit-1214 F16).
+    var ringed = false
     var body: some View {
         let on = Loves.shared.loved(artist, title, fallback: initial)
         Button { Loves.shared.toggle(artist, title, from: on) } label: {
-            Image(systemName: on ? "heart.fill" : "heart").font(.system(size: size, weight: .light))
-                .foregroundStyle(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white.opacity(0.85)))
-                .frame(width: 44, height: 44).contentShape(Rectangle())
+            Image(systemName: on ? "heart.fill" : "heart").font(.system(size: ringed ? 17 : size, weight: ringed ? .regular : .light))
+                .foregroundStyle(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white.opacity(ringed ? 1 : 0.85)))
+                .frame(width: ringed ? 48 : 44, height: ringed ? 48 : 44)
+                .overlay { if ringed { Circle().strokeBorder(.white, lineWidth: 2) } }
+                .contentShape(Rectangle())
         }
         .buttonStyle(Tilt())
         .accessibilityLabel(on ? "Unlove" : "Love")

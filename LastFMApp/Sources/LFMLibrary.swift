@@ -117,9 +117,9 @@ struct LibraryTab: View {
     let top: Int
     @FocusState private var typing: LibShelf?
     @State private var shown: [LibShelf: Int] = [:]
-    @State private var grown: Set<Kind> = []
     private var m: LibraryModel { LibraryModel.shared }
     @Environment(\.paneLayout) private var pane
+    @Environment(\.openRoute) private var open
     var body: some View {
         Group {
             if pane {
@@ -149,12 +149,14 @@ struct LibraryTab: View {
                     Page(top: top) { LazyVStack(alignment: .leading, spacing: 0) { if m.query.isEmpty { shelf(m.shelf) } else { results } }.padding(.top, S.section) }
                 }
             } else {
-                Pager(.pivot, page: Binding(get: { m.shelf.rawValue }, set: { m.shelf = LibShelf(rawValue: $0) ?? .artists }), top: top, locked: !m.query.isEmpty,
+                Pager(.pivot, page: Binding(get: { m.shelf.rawValue }, set: { m.shelf = LibShelf(rawValue: $0) ?? .artists }), top: top,
                       panels: LibShelf.allCases.map { sh in
                           Panel(sh.rawValue, sh.name.lowercased()) {
                               LazyVStack(alignment: .leading, spacing: 0) {
-                                  search(sh).padding(.horizontal, S.margin).clearOfStrip().padding(.bottom, S.section)
-                                  if m.query.isEmpty { shelf(sh) } else { results }
+                                  // WP never put a text box in a pivot (fidelity-audit-1214 F11): a "search" row, as the
+                                  // music hub's "smart dj" row, that opens the search page with its box at the top.
+                                  SearchRow().padding(.horizontal, S.margin).clearOfStrip().padding(.bottom, S.section)
+                                  shelf(sh)
                               }
                           }
                       })
@@ -167,6 +169,8 @@ struct LibraryTab: View {
         .onDisappear { typing = nil }
         .task {
             guard Pose.name == "search" else { return }
+            // Folded and upright the search is its own page (F11): the shot opens it.
+            if !pane { for _ in 0..<20 { try? await Task.sleep(nanoseconds: 300_000_000); if !PushTurn.shared.busy { break } }; open.search(); return }
             // Once the lists are in, so the shot shows results, not the shelf loading.
             for _ in 0..<40 where m.lists[.tracks] == nil { try? await Task.sleep(nanoseconds: 250_000_000) }
             m.query = LastFM.shared.mock ? "glass" : ""
@@ -305,16 +309,20 @@ struct LibraryTab: View {
         }
         .accessibilityElement(children: .combine)
     }
+    private var results: some View { LibraryResults() }
+}
 
-    // As he types: artists, albums and tracks together, the most played first in each, more growing in place.
-    @ViewBuilder private var results: some View {
+// As he types: artists, albums and tracks together, the most played first in each, more growing in place (the library
+// open flat, and the search page folded and upright).
+struct LibraryResults: View {
+    @State private var grown: Set<Kind> = []
+    private var m: LibraryModel { LibraryModel.shared }
+    @ViewBuilder var body: some View {
         let groups = Kind.allCases.map { ($0, m.search($0)) }.filter { !$0.1.isEmpty }
         if groups.isEmpty {
-            VStack(spacing: S.pair) {
-                Image(systemName: "magnifyingglass").font(.zune(.largeTitle, .light)).foregroundStyle(S.soft)
-                Text("Nothing you've played matches").font(.zune(.body)).foregroundStyle(.white)
-            }
-            .frame(maxWidth: .infinity).padding(.top, S.section)
+            // Words only, as WP said it (F18: no SF glyph on the page).
+            Text("nothing you've played matches").font(.zune(.title3, .light)).foregroundStyle(Z.subtle)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, S.margin).padding(.top, S.head)
         }
         ForEach(groups, id: \.0) { k, list in
             let open = grown.contains(k)
@@ -337,6 +345,72 @@ struct LibraryTab: View {
         }
         // Then Last.fm itself (fable-audit-1209 §2 item 4: the field searched only his own history).
         OnLastFM(query: m.query).padding(.horizontal, S.margin).padding(.bottom, S.section)
+    }
+}
+
+// The library's "search" row folded and upright (fidelity-audit-1214 F11): WP7.5's music hub "smart dj" row's shape, a
+// ringed glyph and the word, opening the search page.
+struct SearchRow: View {
+    @Environment(\.openRoute) private var open
+    var body: some View {
+        Button { open.search() } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "magnifyingglass").font(.system(size: 19, weight: .regular)).foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .overlay { Circle().strokeBorder(.white, lineWidth: 2.25) }
+                Text("search").font(.zune(size: 28, .light)).foregroundStyle(.white)
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 56).contentShape(Rectangle())
+        }
+        .buttonStyle(Tilt())
+        .accessibilityLabel("Search your library")
+    }
+}
+
+// WP's search page: the box at the top (PhoneTextBox: a light box, black text, no glyph in it, white while focused), the
+// keyboard up on arrival, results under it as he types: his own plays first, then Last.fm.
+struct LibrarySearchPage: View {
+    @FocusState private var typing: Bool
+    @State private var arrived = false
+    private var m: LibraryModel { LibraryModel.shared }
+    var body: some View {
+        Page {
+            VStack(alignment: .leading, spacing: S.head) {
+                VStack(alignment: .leading, spacing: 0) { AppTitle(text: "library"); HubTitle(text: "search", size: 58) }
+                TextField("", text: Binding(get: { m.query }, set: { m.query = $0 }), prompt: Text("artists, albums and songs").foregroundStyle(.black.opacity(0.45)))
+                    .font(.zune(size: 20))
+                    .foregroundStyle(.black)
+                    .tint(S.accent)
+                    .focused($typing)
+                    .submitLabel(.search)
+                    .onSubmit { typing = false }
+                    .autocorrectionDisabled()
+                    .padding(.horizontal, 10).frame(height: 48)
+                    .background(Rectangle().fill(.white.opacity(typing ? 1 : 0.75)))
+                    .overlay { Rectangle().strokeBorder(typing ? S.accent : .white.opacity(0.75), lineWidth: 2.5) }
+                    .padding(.horizontal, S.margin).clearOfStrip()
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if !m.query.trimmingCharacters(in: .whitespaces).isEmpty { LibraryResults() }
+                }
+                .padding(.top, S.head)
+            }
+        }
+        .padding(.top, S.head)
+        .background { Backdrop(ref: Ground.hubs.pick?.ref) }
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.immediately)
+        .onAppear {
+            // Once per visit: a return from a result's page finds the search as he left it.
+            guard !arrived else { return }
+            arrived = true
+            m.appear()
+            m.query = Pose.name == "search" && LastFM.shared.mock ? "glass" : ""
+            // Up as the page arrives (after its turn-in, so the keyboard doesn't push the turn).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { if Pose.name != "search" { typing = true } }
+        }
+        .onDisappear { typing = false }
     }
 }
 

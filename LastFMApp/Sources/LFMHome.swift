@@ -1246,10 +1246,15 @@ struct W8Hub: View {
                             let fit: CGFloat = sections.count <= 2 && want > room ? max(0.6, room / want) : 1
                             ForEach(sections) { p in
                                 let w = min(width(p.id) * u * fit, g.size.width - left - 40 * u)
+                                // A section with no header of its own (""): its content's own section names head it, one
+                                // header per section as W8.1's hub has (fidelity-audit-1214 F13: "your listening" over "your tide").
+                                let hsub = p.header.isEmpty ? 0 : sub
                                 VStack(alignment: .leading, spacing: 0) {
-                                    Text(p.header).font(.zuneLower(size: 27 * u)).foregroundStyle(.white).lineLimit(1).fixedSize()
-                                        .frame(height: sub, alignment: .topLeading)
-                                        .accessibilityAddTraits(.isHeader)
+                                    if !p.header.isEmpty {
+                                        Text(p.header).font(.zuneLower(size: 27 * u)).foregroundStyle(.white).lineLimit(1).fixedSize()
+                                            .frame(height: sub, alignment: .topLeading)
+                                            .accessibilityAddTraits(.isHeader)
+                                    }
                                     ScrollView(.vertical) {
                                         // The pages were written with a 24 pt margin of their own: the section's edge is its column's.
                                         p.content.padding(.horizontal, -S.margin).padding(.bottom, foot)
@@ -1257,7 +1262,7 @@ struct W8Hub: View {
                                     }
                                     .scrollIndicators(.hidden)
                                     .onScrollPhaseChange { _, ph in Store.shared.scrolling = ph != .idle }
-                                    .frame(width: w, height: max(1, H - top - sub))
+                                    .frame(width: w, height: max(1, H - top - hsub))
                                     .environment(\.pageWidth, w + S.margin * 2)
                                     .environment(\.w8Section, true)
                                 }

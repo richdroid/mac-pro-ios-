@@ -15,6 +15,8 @@ final class OpenRoute: Equatable, @unchecked Sendable {
     var tag: (String) -> Void = { _ in }
     // The week's or month's report (ReportPage).
     var report: (Int) -> Void = { _ in }
+    // The library's search page (folded and upright; fidelity-audit-1214 F11).
+    var search: () -> Void = {}
     func callAsFunction(_ g: Go) { go(g) }
     static func == (a: OpenRoute, b: OpenRoute) -> Bool { a === b }
 }

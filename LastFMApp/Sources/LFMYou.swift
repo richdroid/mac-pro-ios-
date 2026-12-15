@@ -18,11 +18,12 @@ struct ProfileHead: View {
             .overlay { Rectangle().strokeBorder(.white.opacity(0.18), lineWidth: 1) }
             VStack(alignment: .leading, spacing: S.pair) {
                 if let p {
-                    Text("Scrobbling since \(p.registered.formatted(.dateTime.month(.wide).year()))").font(.zune(.title3, .semibold)).foregroundStyle(.white)
-                        .lineLimit(2).minimumScaleFactor(0.85)
+                    // WP's contact card: details in Semilight, one line, no Semibold (fidelity-audit-1214 F19).
+                    Text("scrobbling since \(p.registered.formatted(.dateTime.month(.wide).year()))").font(.zune(.title3, .light)).foregroundStyle(.white)
+                        .lineLimit(1).minimumScaleFactor(0.7)
                     if let pace = Self.pace(p) { Text(pace).font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft) }
                 } else {
-                    Text(" ").font(.zune(.title3, .semibold))
+                    Text(" ").font(.zune(.title3, .light))
                 }
             }
             Spacer(minLength: 0)

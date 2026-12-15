@@ -92,16 +92,17 @@ struct WStatus: View {
     private func line(short: Bool) -> some View {
         HStack(spacing: 4) {
             if entry.seen == nil {
-                Image(systemName: "opticaldisc"); Text(short ? "Waiting" : "Waiting for Last.fm")
+                Text(short ? "waiting" : "waiting for last.fm")
             } else if entry.stale, let s = entry.seen {
-                Image(systemName: "clock"); Text(short ? "Seen \(s.formatted(date: .omitted, time: .shortened))" : lastSeen(s, now: entry.date))
+                Text(short ? "Seen \(s.formatted(date: .omitted, time: .shortened))" : lastSeen(s, now: entry.date))
             } else if entry.playing {
-                Image(systemName: "waveform"); Text("Now playing")
+                Text("now playing")
             } else {
-                Image(systemName: "clock.arrow.circlepath")
                 Text(short ? String(playedWhen(entry.songAt, now: entry.date).dropFirst("Played ".count)) : playedWhen(entry.songAt, now: entry.date))
             }
         }
+        // WP8's tiles: words only, lowercase, never bold (fidelity-audit-1214 F20).
+        .textCase(.lowercase)
         .lineLimit(1)
         .fixedSize()
     }
@@ -110,8 +111,8 @@ struct WStatus: View {
 // The one calm line of a waiting widget (Last.fm hasn't answered yet): the layout stays, no dashes.
 struct WWait: View {
     var body: some View {
-        HStack(spacing: 4) { Image(systemName: "opticaldisc"); Text("Waiting for Last.fm") }
-            .font(.zune(size: 11, .semibold)).foregroundStyle(WS.soft).lineLimit(1).minimumScaleFactor(0.8)
+        HStack(spacing: 4) { Text("waiting for last.fm") }
+            .font(.zune(size: 11)).foregroundStyle(WS.soft).lineLimit(1).minimumScaleFactor(0.8)
     }
 }
 
@@ -125,11 +126,11 @@ struct WTitle: View {
         Group {
             if Self.width(text, size) <= width * 2 * 0.9 { Text(text).lineLimit(2) } else { WLine(text: text) }
         }
-        .font(.zune(size: size, .bold))
+        .font(.zune(size: size))
     }
     static func width(_ s: String, _ size: CGFloat) -> CGFloat {
         #if canImport(UIKit)
-        return (s as NSString).size(withAttributes: [.font: (UIFont(name: Z.name(.bold), size: size) ?? UIFont.systemFont(ofSize: size, weight: .bold))]).width
+        return (s as NSString).size(withAttributes: [.font: (UIFont(name: Z.name(.regular), size: size) ?? UIFont.systemFont(ofSize: size, weight: .regular))]).width
         #else
         return CGFloat(s.count) * size * 0.55
         #endif
@@ -162,7 +163,7 @@ struct NowBody: View {
                     WStatus(entry: entry).font(.zune(size: 13)).opacity(0.85)
                     Spacer(minLength: 4)
                     if entry.seen != nil {
-                        WLine(text: s?.title ?? "").font(.zune(size: 20, .semibold)).widgetAccentable()
+                        WLine(text: s?.title ?? "").font(.zune(size: 20)).widgetAccentable()
                         WLine(text: s?.artist ?? "").font(.zune(size: 14)).opacity(0.8)
                         if let y = entry.yours {
                             Text("\(y.formatted()) \(y == 1 ? "play" : "plays") of yours").font(.zune(size: 12)).opacity(0.7).lineLimit(1).padding(.top, 2)
@@ -176,9 +177,9 @@ struct NowBody: View {
             VStack(alignment: .leading, spacing: 1) {
                 WArt(cover: s, data: entry.image(s), corner: 8).frame(width: 56, height: 56)
                 Spacer(minLength: 4)
-                WStatus(entry: entry).font(.zune(size: 11, .semibold)).opacity(0.85).padding(.bottom, 2)
+                WStatus(entry: entry).font(.zune(size: 11)).opacity(0.85).padding(.bottom, 2)
                 if entry.seen != nil {
-                    WLine(text: s?.title ?? "").font(.zune(size: 15, .bold)).widgetAccentable()
+                    WLine(text: s?.title ?? "").font(.zune(size: 15)).widgetAccentable()
                     WLine(text: s?.artist ?? "").font(.zune(size: 13)).opacity(0.85)
                 }
             }
@@ -192,9 +193,9 @@ struct NowBody: View {
             HStack(spacing: 6) {
                 WArt(cover: s, data: entry.image(s), corner: 4).frame(width: 40, height: 40)
                 VStack(alignment: .leading, spacing: 0) {
-                    WStatus(entry: entry).font(.zune(size: 11, .semibold)).opacity(0.8)
+                    WStatus(entry: entry).font(.zune(size: 11)).opacity(0.8)
                     if entry.seen != nil {
-                        WLine(text: s?.title ?? "").font(.zune(size: 14, .bold)).widgetAccentable()
+                        WLine(text: s?.title ?? "").font(.zune(size: 14)).widgetAccentable()
                         WLine(text: s?.artist ?? "").font(.zune(size: 12))
                     }
                 }
@@ -220,7 +221,7 @@ struct NowBody: View {
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     if entry.seen != nil {
-                        WLine(text: s?.title ?? "").font(.zune(size: 20, .semibold)).widgetAccentable()
+                        WLine(text: s?.title ?? "").font(.zune(size: 20)).widgetAccentable()
                         WLine(text: s?.artist ?? "").font(.zune(size: 14)).foregroundStyle(.white.opacity(0.8))
                     }
                     WStatus(entry: entry).font(.zune(size: 13)).foregroundStyle(.white.opacity(0.85)).padding(.top, 4)
@@ -234,11 +235,11 @@ struct NowBody: View {
                 WArt(cover: s, data: entry.image(s))
                 LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .black.opacity(0.78), location: 1)], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 1) {
-                    WStatus(entry: entry).font(.zune(size: 11, .semibold)).foregroundStyle(.white.opacity(0.85)).padding(.bottom, 2)
+                    WStatus(entry: entry).font(.zune(size: 11)).foregroundStyle(.white.opacity(0.85)).padding(.bottom, 2)
                     if entry.seen != nil {
-                        WLine(text: s?.title ?? "").font(.zune(size: 15, .bold)).widgetAccentable()
+                        WLine(text: s?.title ?? "").font(.zune(size: 15)).widgetAccentable()
                         WLine(text: s?.artist ?? "").font(.zune(size: 13)).foregroundStyle(.white.opacity(0.85))
-                        if let l = entry.listeners { WLine(text: "\(WS.compact(l)) listeners").font(.zuneCaps(size: 11, .semibold)).textCase(.uppercase).foregroundStyle(.white.opacity(0.7)) }
+                        if let l = entry.listeners { WLine(text: "\(WS.compact(l)) listeners").font(.zune(size: 11)).foregroundStyle(.white.opacity(0.7)) }
                     }
                 }
                 .padding(12)
@@ -255,7 +256,7 @@ struct WFigure: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(value).font(.zune(size: 24, .light)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-            Text(label).font(.zuneCaps(size: 10, .semibold)).textCase(.uppercase).tracking(0.6).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+            Text(label.lowercased()).font(.zune(size: 11)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
         }
     }
 }
@@ -290,7 +291,7 @@ struct CollageBody: View {
         case .systemMedium:
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("this week").font(.zune(size: 17, .bold)).lineLimit(1).fixedSize().widgetAccentable()
+                    Text("this week").font(.zune(size: 17)).lineLimit(1).fixedSize().widgetAccentable()
                     Spacer(minLength: 6)
                     if entry.stale, let s = entry.seen { Text(lastSeen(s, now: entry.date)).font(.zune(.caption2)).foregroundStyle(WS.soft).lineLimit(1) }
                     else if entry.seen == nil { WWait() }
@@ -304,7 +305,7 @@ struct CollageBody: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 WArt(cover: c, data: entry.image(c), corner: 6).aspectRatio(1, contentMode: .fit)
                                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                                    Text("\(i + 1)").font(.zune(size: 17, .semibold)).monospacedDigit().foregroundStyle(.white).widgetAccentable()
+                                    Text("\(i + 1)").font(.zune(size: 17)).monospacedDigit().foregroundStyle(.white).widgetAccentable()
                                     Text(c.map { "\($0.plays)" } ?? " ").font(.zune(size: 12, .medium)).monospacedDigit().foregroundStyle(WS.soft)
                                 }
                                 .lineLimit(1)
@@ -342,7 +343,7 @@ struct CollageBody: View {
 struct StaleChip: View {
     let text: String
     var body: some View {
-        Text(text).font(.zune(size: 10, .semibold)).foregroundStyle(.white)
+        Text(text).font(.zune(size: 10)).foregroundStyle(.white)
             .padding(.horizontal, 7).padding(.vertical, 3).background(.black.opacity(0.55), in: Capsule()).padding(8)
     }
 }
@@ -367,8 +368,8 @@ struct StreakBody: View {
             ZStack {
                 AccessoryWidgetBackground()
                 VStack(spacing: -2) {
-                    Image(systemName: "flame.fill").font(.zune(size: 13, .semibold))
-                    Text(n).font(.zune(size: 20, .semibold)).monospacedDigit().minimumScaleFactor(0.5).lineLimit(1).padding(.horizontal, 6)
+                    Image(systemName: "flame.fill").font(.zune(size: 13))
+                    Text(n).font(.zune(size: 20)).monospacedDigit().minimumScaleFactor(0.5).lineLimit(1).padding(.horizontal, 6)
                 }
             }
             .widgetAccentable()
@@ -452,7 +453,7 @@ struct PaceChart: View {
             var mid = Path()
             mid.move(to: pt(0, pace.mid[0]))
             for d in 1..<7 { mid.addLine(to: pt(d, pace.mid[d])) }
-            ctx.stroke(mid, with: .color(.white.opacity(0.5)), style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
+            ctx.stroke(mid, with: .color(.white.opacity(0.5)), style: StrokeStyle(lineWidth: 1.2))
             let known = pace.line.enumerated().compactMap { d, v in v.map { (d, $0) } }
             if let first = known.first {
                 var p = Path()
@@ -478,17 +479,17 @@ struct PaceBody: View {
         case .accessoryRectangular:
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("this week").font(.zune(size: 12, .semibold)).lineLimit(1)
+                    Text("this week").font(.zune(size: 12)).lineLimit(1)
                     if entry.seen == nil { WWait() }
                     else { Text(plays.map { $0.formatted() } ?? " ").font(.zune(size: 22, .medium)).monospacedDigit().widgetAccentable() }
-                    if let p { Text(change(p)).font(.zune(size: 12, .semibold)).monospacedDigit() }
+                    if let p { Text(change(p)).font(.zune(size: 12)).monospacedDigit() }
                 }
                 if let p { PaceChart(pace: p, line: .white).frame(maxWidth: .infinity) }
             }
         default:
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("this week").font(.zune(size: 17, .bold)).lineLimit(1).fixedSize().widgetAccentable()
+                    Text("this week").font(.zune(size: 17)).lineLimit(1).fixedSize().widgetAccentable()
                     Spacer(minLength: 6)
                     if family == .systemMedium, entry.stale, let s = entry.seen { Text(lastSeen(s, now: entry.date)).font(.zune(.caption2)).foregroundStyle(WS.soft).lineLimit(1) }
                 }
@@ -521,7 +522,7 @@ struct PaceBody: View {
             Text("plays so far").font(.zune(.caption)).foregroundStyle(WS.soft).lineLimit(1)
             if let p {
                 HStack(spacing: 3) {
-                    Image(systemName: p.delta >= 0 ? "arrow.up.right" : "arrow.down.right").font(.zune(size: 12, .bold))
+                    Image(systemName: p.delta >= 0 ? "arrow.up.right" : "arrow.down.right").font(.zune(size: 12))
                     Text("\(Int((abs(p.delta) * 100).rounded()))%").font(.zune(size: 17, .medium)).monospacedDigit()
                 }
                 .padding(.top, 4)
@@ -549,7 +550,7 @@ struct ArtistBody: View {
                     WArt(cover: a, data: entry.image(a), corner: 10).frame(width: 126, height: 126).shadow(color: .black.opacity(0.4), radius: 10, y: 4)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("top artist this week").font(.zune(.caption, .semibold)).foregroundStyle(.white.opacity(0.85))
+                    Text("top artist this week").font(.zune(.caption)).foregroundStyle(.white.opacity(0.85))
                     if entry.seen == nil { WWait() }
                     if let a {
                         WTitle(text: a.artist, size: 20, width: 166).widgetAccentable()
@@ -563,7 +564,7 @@ struct ArtistBody: View {
                         Link(destination: LinkScheme.artist(r.artist)) {
                             HStack(spacing: 6) {
                                 Text("\(i + 2)").font(.zune(size: 13, .light)).monospacedDigit().foregroundStyle(WS.soft).frame(width: 12, alignment: .leading)
-                                WLine(text: r.artist).font(.zune(size: 13, .semibold))
+                                WLine(text: r.artist).font(.zune(size: 13))
                                 Text("\(r.plays)").font(.zune(size: 12)).monospacedDigit().foregroundStyle(WS.soft)
                             }
                         }
@@ -580,9 +581,9 @@ struct ArtistBody: View {
                 VStack(alignment: .leading, spacing: 1) {
                     if entry.seen == nil { WWait() }
                     else {
-                        Text(entry.stale ? entry.seen.map { lastSeen($0, now: entry.date) } ?? "" : "top artist this week").font(.zune(size: 11, .semibold)).foregroundStyle(.white.opacity(0.85))
+                        Text(entry.stale ? entry.seen.map { lastSeen($0, now: entry.date) } ?? "" : "top artist this week").font(.zune(size: 11)).foregroundStyle(.white.opacity(0.85))
                             .lineLimit(1).minimumScaleFactor(0.8)
-                        WLine(text: a?.artist ?? "").font(.zune(size: 16, .bold)).widgetAccentable()
+                        WLine(text: a?.artist ?? "").font(.zune(size: 16)).widgetAccentable()
                         Text(a.map { "\($0.plays) plays" } ?? " ").font(.zune(size: 12)).monospacedDigit().foregroundStyle(.white.opacity(0.85))
                     }
                 }

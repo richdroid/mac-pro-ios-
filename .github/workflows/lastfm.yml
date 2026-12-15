@@ -378,8 +378,9 @@ jobs:
           # Open flat, Windows 8.1's flyout: a chart row held on Charts' hub (its second section), "Pin to Start" under it.
           STEPS="shot:4 hold=0.70,0.45:1 shot:2 shot:2 tap=0.5,0.08:1 shot:2" film pin-open 3 16 -hub charts
           # Start's edit state open flat: the now-playing tile held, W8.1's check corner on it and its bar at the foot.
-          # Open flat, the hub walked: the hero (now playing), then profile and today on Start, each opened and Back by the strip's.
-          Y=0.55 STEPS="shot:5 tap=0.2,0.5:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.76,0.6:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.9,0.6:2 shot:3 tap=0.948,0.22:2 shot:3" film walk-hub-open 3 44 -hub home
+          # Open flat, the hub walked: the hero (now playing), then "this week" (the report hub: no freeze, run 144 blocker 1)
+          # and library on Start, each opened and Back by the strip's.
+          Y=0.55 STEPS="shot:5 tap=0.2,0.5:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.73,0.33:2 shot:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.9,0.6:2 shot:3 tap=0.948,0.22:2 shot:3" film walk-hub-open 3 44 -hub home
           # 12-09: W8.1's own customise bar (commands named, colour and done at the right), resize's flyout of the four sizes.
           STEPS="shot:4 hold=0.8,0.35:1 shot:3 tap=0.14,0.92:2 shot:2 tap=0.16,0.62:2 shot:3" film start-edit-open 3 20 -hub home
           # 12-09 (fable-audit fix 3): pages open flat are Windows 8.1 hubs: Charts panned through its sections and back.
