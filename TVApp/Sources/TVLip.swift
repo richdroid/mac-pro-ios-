@@ -23,7 +23,8 @@ struct TVNow: Equatable {
         // The player has answered and the TV hasn't said so yet: still starting, never "Home" for a moment in between
         // (gate on b97a5e7).
         if let st = model.starting, st.played, !st.failed, !(model.videoIsCurrent && !(model.status?.session?.showName.isEmpty ?? true)), !model.musicIsCurrent {
-            return TVNow(kind: .starting, title: st.title, line: "Starting…", art: st.art, playing: nil)
+            // "Loading…", the start's last word, held until the TV names it (12-15: "Starting…" here was a step back).
+            return TVNow(kind: .starting, title: st.title, line: "Loading…", art: st.art, playing: nil)
         }
         guard let s = model.status else { return TVNow(kind: .unknown, title: "TV", line: nil, art: nil, playing: nil) }
         // What the phone last knew stands until a reading says otherwise: never "Connecting…" over a known state (9.7).
@@ -55,7 +56,7 @@ struct TVNow: Equatable {
         if !model.reachable || (st.phase == nil && waited > 2) { return "Reaching the TV…" }
         // 12-15: the Mac's own steps, as the Remote says them (StartingWords): from Watch or Search the lip said "Starting…"
         // for the whole of Stremio's ten seconds, which read as nothing happening.
-        if st.phase != nil { return StartingWords.line(st, now: Date()) }
+        if st.phase != nil { return StartingWords.short(st) }
         return "Starting…"
     }
 }
@@ -104,7 +105,9 @@ struct Lip: View {
                             Text(l).font(.system(size: 14, weight: .medium)).foregroundStyle(starting || landed != nil ? TVLook.accent : .white.opacity(0.7)).lineLimit(1)
                         }
                     }
-                    .transaction { if starting || landed != nil { $0.animation = nil } }
+                    // And for a moment after the start is let go, so the clock replaces "Loading…" as a cut, never drawn
+                    // over its fading words (gates on 7893778).
+                    .transaction { if starting || landed != nil || model.starting != nil || Date().timeIntervalSince(model.startEndedAt) < 1 { $0.animation = nil } }
                     .animation(.easeOut(duration: 0.3), value: model.reachable)
                     Spacer(minLength: 0)
                 }

@@ -933,6 +933,24 @@ struct LoadingRing: View {
 // start ("Sending to the TV…", then "Loading the stream…"), never the name of the app doing the work, and a second try's
 // reason held until that try's player is up, so it can be read. "Still" counts from the step, not from the send.
 enum StartingWords {
+    // 12-15 (gates A and B on 7893778): the lip and a title card's chip say the step in a word or two, so it fits a folded
+    // card (~187 pt) and one lip line whole, and never goes backwards: from the player on it is "Loading…" until the TV's
+    // own word, never a bare "Playing" and never "Starting…" again. No time-based line here ("Still loading…" is the
+    // Remote's, which redraws every second).
+    static func short(_ s: TVModel.Starting) -> String {
+        switch s.phase {
+        case nil: return "Starting…"
+        case "waking": return "Waking the TV…"
+        case "player", "playing": return "Loading…"
+        default:
+            switch s.tryKind {
+            case "retry": return "Trying the next…"
+            case "again": return "Trying again…"
+            case "covered": return "Starting again…"
+            default: return "Sending…"
+            }
+        }
+    }
     static func line(_ s: TVModel.Starting, now: Date) -> String {
         let inStep = now.timeIntervalSince(s.phaseAt)
         switch s.phase {
