@@ -1098,7 +1098,9 @@ function tvFlickStart(kind, q, s, path, json) {
     const t = st.sent ? now - st.sent : -1;
     const playAt = kind === 'slow' ? 9000 : 3200;
     if (t < 0 || (st.result && st.result !== 'ok')) v.app = 'com.google.android.tvlauncher';
-    else if (st.result === 'ok' || t >= playAt) { v.app = 'com.stremio.one'; v.session = { ...film, playing: true, position: Math.round((st.resume || 0) * film.duration) + Math.max(0, t - playAt) }; }
+    // A failing start (ffail) never reads as playing on its own clock: it ends in its error (12-15, gate A on bee4e25:
+    // the status said playing at 3.2 s, before the 4 s failure, and the phone confirmed a start that failed).
+    else if (st.result === 'ok' || (t >= playAt && kind !== 'fail')) { v.app = 'com.stremio.one'; v.session = { ...film, playing: true, position: Math.round((st.resume || 0) * film.duration) + Math.max(0, t - playAt) }; }
     else { v.app = t >= 2000 ? 'com.stremio.one' : 'com.google.android.tvlauncher'; v.starting = { imdb: 'tt7654320', token: st.token, phase: st.phase || 'awake', since: st.sent }; }
     if (st.result && now - st.endedAt < 30000) v.lastStart = { result: st.result, token: st.token, at: st.endedAt };
     return json(v);
