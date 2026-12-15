@@ -5,12 +5,12 @@ name: TV quick checks
 # the tv-quick release.
 on:
   push:
-    branches: [tv-quick]
+    branches: [tv-quick, tv-polish-1215-ci]
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: tv-quick
+  group: tv-quick-${{ github.ref_name }}
   cancel-in-progress: true
 jobs:
   quick:
@@ -285,7 +285,7 @@ jobs:
         run: |
           (cd dist && zip -qr ../quick.zip . -i '*.png' '*.log' '*.mp4' || zip -q ../quick.zip /dev/null)
           echo "$GITHUB_SHA ${{ job.status }}" > status.txt
-          gh release view tv-quick >/dev/null 2>&1 || gh release create tv-quick --prerelease --title "TV quick checks" --notes "Work in progress on the TV app: shots and logs from the tv-quick branch."
+          gh release view tv-polish-1215 >/dev/null 2>&1 || gh release create tv-polish-1215 --prerelease --title "TV polish 1215 checks" --notes "Work in progress on the TV app: shots and logs from the tv-quick branch."
           for f in quick.zip status.txt; do
-            for i in 1 2 3; do gh release upload tv-quick "$f" --clobber && break; sleep 15; done
+            for i in 1 2 3; do gh release upload tv-polish-1215 "$f" --clobber && break; sleep 15; done
           done
