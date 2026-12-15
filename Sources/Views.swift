@@ -2026,7 +2026,11 @@ struct ClaudeTab: View {
                 StateRow(label: "Restarts by itself", good: s.claude.keepAlive, value: s.claude.keepAlive ? "On" : "Off").place("cc-restart")
                 StateRow(label: "Desktop app", good: s.claude.desktop, value: s.claude.desktop ? "Running" : "Stopped")
                 LabeledContent("Version", value: s.claude.version.replacingOccurrences(of: " (Claude Code)", with: ""))
-                LabeledContent("Its service on the Mac", value: sentenceCase(s.claude.service ?? "Unknown"))
+                // Claude's own status page (status.claude.com's description, read by the Mac every 2 min), not a service on
+                // the Mac as the row said; a dot like the rows above it, green while every part is up (polish 12-15).
+                if let sv = s.claude.service, !sv.isEmpty, !["unknown", "unreachable"].contains(sv.lowercased()) {
+                    StateRow(label: "Claude’s status", good: sv.lowercased() == "all systems operational", value: sentenceCase(sv))
+                } else { LabeledContent("Claude’s status", value: "Not read") }
                 if let a = s.claude.auth, a.state != "unknown" { ClaudeSignInRows(auth: a) }
                 Link(destination: URL(string: "https://claude.ai/code")!) {
                     HStack { Text("Open in the Claude app"); Spacer(); Image(systemName: "arrow.up.forward").font(.footnote.weight(.semibold)) }
@@ -2175,7 +2179,8 @@ struct LimitsSection: View {
             if model.apiSetup { APIKeyRow().transition(.opacity) }
             // The week's one model, said here rather than as a card of one row further down (UsageDetail).
             if let only = UsageDetail.models(u).first, UsageDetail.models(u).count == 1 {
-                Text("\(modelName(only.key)) · \(Format.count(only.value.tokens)) tokens · \(only.value.messages.formatted()) replies in 7 days")
+                // Its tokens are the Last 7 days figure beside the dial, so only what that figure doesn't say (polish 12-15).
+                Text("\(modelName(only.key)) · \(only.value.messages.formatted()) replies in 7 days")
                     .font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(2)
             }
     }

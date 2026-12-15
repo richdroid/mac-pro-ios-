@@ -134,6 +134,9 @@ final class MacMusicStore: ObservableObject {
     // The Now Playing card is on screen (the notification link's landing checks it).
     var cardSeen = false
     private var coverPath: String?
+    // The one cover read under way: a new song's path cancels the last one's retries (a path that went and came back
+    // started a second loop beside the first, 12-15).
+    private var coverTask: Task<Void, Never>?
     private var covers: [String: (Image, Double)] = [:]
     // Which control the answer is about: it's said by that control, where he is looking.
     @Published private(set) var sayFor: String?
@@ -252,7 +255,7 @@ final class MacMusicStore: ObservableObject {
             readAt = now
         }
         let path = g.on ? g.song?.cover : nil
-        if path != coverPath { coverPath = path; Task { await loadCover(model, path) } }
+        if path != coverPath { coverPath = path; coverTask?.cancel(); coverTask = Task { await loadCover(model, path) } }
     }
     private func show(_ img: Image?, _ light: Double, _ path: String?) {
         guard path != shownCover || img == nil else { return }
@@ -260,16 +263,17 @@ final class MacMusicStore: ObservableObject {
         withAnimation(.easeInOut(duration: 0.45)) { cover = img; shownCover = img == nil ? nil : path; coverLight = light }
     }
     private func loadCover(_ model: AppModel, _ path: String?) async {
-        guard let path, let u = URL(string: path, relativeTo: model.api.base) else { show(nil, 0.3, nil); return }
+        guard let path, URL(string: path, relativeTo: model.api.base) != nil else { show(nil, 0.3, nil); return }
         if let c = covers[path] { show(c.0, c.1, path); return }
         // Asked again after a failed load (the AirPlay agent, 12-14: the cover was asked once, as the song changed, and a
         // read that failed or came before the Mac had the art left the card without it for the whole song): 1, 2, 4, 8
         // and then every 15 s while this song's cover is still the one wanted, for about three minutes.
         var wait: UInt64 = 1
         for _ in 0..<14 {
-            let r = try? await model.api.session.data(from: u)
+            // The API's own request: never the URL cache (the cover is answered with a day's max-age, so a stale or
+            // wrong answer for this path would come back on every retry) and 15 s at most, not URLSession's 60.
+            let d = try? await model.api.data(path)
             guard coverPath == path, !Task.isCancelled else { return }
-            let d = (r?.1 as? HTTPURLResponse)?.statusCode == 200 ? r?.0 : nil
             #if os(iOS)
             let ui = d.flatMap(UIImage.init(data:))
             let img = ui.map { Image(uiImage: $0) }
@@ -280,6 +284,7 @@ final class MacMusicStore: ObservableObject {
             if let img { if covers.count > 12 { covers.removeAll() }; covers[path] = (img, light); show(img, light, path); return }
             if wait == 1 { show(nil, light, path) }
             try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
+            guard !Task.isCancelled else { return }
             wait = min(wait * 2, 15)
         }
     }

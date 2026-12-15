@@ -217,7 +217,9 @@ final class AppModel: ObservableObject {
         if UserDefaults.standard.integer(forKey: "startTab") == 3 { UserDefaults.standard.set(2, forKey: "startTab") }
         if UserDefaults.standard.integer(forKey: "startTab") == 9 { UserDefaults.standard.set(0, forKey: "startTab") }
         if UserDefaults.standard.integer(forKey: "startTab") == 4 { UserDefaults.standard.set(0, forKey: "startTab") }
-        if Self.firstTab == 9 { nav.settingsTab = 0; nav.settingsOpen = true }
+        // Pushed once the tab's stack is on screen: pushed from here, before the window drew, Settings came up a black
+        // page without its bar (CI 42052bf tab9, polish 12-15).
+        if Self.firstTab == 9 { Task { @MainActor [weak self] in try? await Task.sleep(nanoseconds: 300_000_000); self?.nav.settingsTab = 0; self?.nav.settingsOpen = true } }
         let h = UserDefaults.standard.string(forKey: "openHistory").flatMap(HistoryMetric.named)
         let p = UserDefaults.standard.string(forKey: "openProcesses").flatMap(ProcessSort.init(rawValue:))
         // The build's shots of the Control tab's pushed pages (health, a fix under way, back from a restart, the checks).

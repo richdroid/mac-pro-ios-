@@ -440,6 +440,13 @@ private struct LookCover: ViewModifier {
 }
 
 #if os(iOS)
+// Quick Look's navigation controller, which asks its preview again as soon as the cover is on screen.
+final class LookNav: UINavigationController {
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        (viewControllers.first as? QLPreviewController)?.reloadData()
+    }
+}
 struct QuickLookView: UIViewControllerRepresentable {
     let url: URL
     @Environment(\.dismiss) private var dismiss
@@ -451,16 +458,17 @@ struct QuickLookView: UIViewControllerRepresentable {
         @objc func close() { done() }
     }
     func makeCoordinator() -> Coordinator { Coordinator(url) { dismiss() } }
-    func makeUIViewController(context: Context) -> UINavigationController {
+    func makeUIViewController(context: Context) -> LookNav {
         let ql = QLPreviewController()
         ql.dataSource = context.coordinator
         ql.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: context.coordinator, action: #selector(Coordinator.close))
         // Asked again once the cover is up: a preview asked for while the cover was still arriving sometimes stayed on
-        // a black page or "Loading…" (CI 68c0745, two postures of three).
+        // a black page or "Loading…" (CI 68c0745, two postures of three). The first ask is the moment the cover has
+        // landed (CI 4c0481e: the text came 0.9 s after the slide, at the 0.45 s retry); the timed ones stay behind it.
         for t in [0.45, 1.2, 2.5] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak ql] in ql?.reloadData() } }
-        return UINavigationController(rootViewController: ql)
+        return LookNav(rootViewController: ql)
     }
-    func updateUIViewController(_ nav: UINavigationController, context: Context) {
+    func updateUIViewController(_ nav: LookNav, context: Context) {
         guard context.coordinator.url != url else { return }
         context.coordinator.url = url
         (nav.viewControllers.first as? QLPreviewController)?.reloadData()
