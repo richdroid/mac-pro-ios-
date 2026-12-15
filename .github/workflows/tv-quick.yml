@@ -221,7 +221,7 @@ jobs:
               rm -f /tmp/tv-home-applied.log
               xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$FD --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
               sleep 4
-              xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/fnormal -tab $tab -pose $pose
+              xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/${SCENE_F:-fnormal} -tab $tab -pose $pose
               sleep 10
               at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
               if [ -n "$at" ]; then
@@ -236,7 +236,8 @@ jobs:
               handlog $name
             }
             posefilm flick flick-starting 1
-            posefilm flicklink flick-link 0
+            SCENE_F=fslow posefilm flick-slow flick-starting 1
+            SCENE_F=ffail posefilm flick-fail flick-starting 1
             # A real finger on Watch's first shelf card (where the app says it is: what=card): held and thrown, held and put
             # back sideways, held and carried slowly into the lip and let go there, and dragged straight up with no hold
             # (the shelf's quick lift).
