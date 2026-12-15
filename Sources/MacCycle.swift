@@ -72,11 +72,12 @@ struct MacCycleButton: View {
         if c.running {
             let step = min(c.finished + 1, c.list.count)
             let now = c.list.first { $0.state == "running" }?.name
-            let base = c.list.isEmpty ? "Starting…" : "Checking · step \(step) of \(c.list.count)" + (now.map { " · \($0)" } ?? "")
+            // The run's own words when it has them ("Restarting the Mac dashboard…", "Waiting for AirPlay to end, then …").
+            let base = !(c.line ?? "").isEmpty ? c.line! : c.list.isEmpty ? "Starting…" : "Checking · step \(step) of \(c.list.count)" + (now.map { " · \($0)" } ?? "")
             return (missed > 0 ? base + " · reconnecting" : base, .secondary)
         }
-        let when = c.endedAt.map { " · " + Self.clock($0) } ?? ""
-        let words = (c.line ?? "Done") + when
+        // "Last check": the run's own result at its time, which Everything's parts above may have moved on from.
+        let words = "Last check" + (c.endedAt.map { " " + Self.clock($0) } ?? "") + ": " + (c.line ?? "done")
         return (words, !c.needs.isEmpty ? .red : !c.fixed.isEmpty ? .orange : .secondary)
     }
     var body: some View {

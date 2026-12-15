@@ -139,9 +139,14 @@ const termWins = [{ id: 901, name: 'dot — -zsh — 80×24', visible: true }, {
 // Check & restart (MacCycle.swift, 12-15), by port: 9091 the last run all in order (two hours ago); 9092 a run started
 // from the button, a step a second, with the bridge restarting at its end (three seconds of 503s, as the real one), then
 // all in order; 9093 the last run with two that need him and one fixed.
-const CYCLE_STEPS = [['network', 'Home network'], ['internet', 'Internet'], ['tailscale', 'Tailscale'], ['tunnel', 'Public link'], ['bridge', 'Bridge'], ['airplay', 'AirPlay receiver'], ['console', 'Console'], ['chumby', 'Chumby'], ['tv', 'TV box'], ['folio', 'Folio'], ['sessions', 'Claude sessions'], ['disk', 'Disk space']];
+const CYCLE_STEPS = [['network', 'Home Wi-Fi'], ['internet', 'Internet'], ['tailscale', 'Remote access'], ['tunnel', 'Public link'], ['bridge', 'Mac dashboard'], ['airplay', 'AirPlay to the Mac'], ['console', 'Console'], ['chumby', 'Chumby'], ['tv', 'TV'], ['folio', 'Folio'], ['sessions', 'Claude sessions'], ['disk', 'Disk space']];
 let cycleRunAt = 0;
 const cycleMock = (q, s) => {
+  // 9093: Everything's own parts agree with that run (the Chumby and the TV down), so the page never says both.
+  if (q.socket.localPort === 9093 && q.url.startsWith('/api/mac/health')) {
+    const p = [['tailscale', 'ok', 'Running'], ['serve', 'ok', 'https → bridge'], ['bridge', 'ok', 'Answering'], ['sessions', 'ok', '6 of 6 kept running · 2 others'], ['tv', 'bad', 'The TV isn’t answering on its adb port (asleep, off, or adb turned off at the TV)'], ['letterboxd', 'ok', 'Sign-in relay running'], ['chumby', 'bad', 'Not answering (asleep, off Wi-Fi, or chumby-remote down)'], ['oclp', 'ok', 'HEALTHY: macOS 26.7.2, OCLP 3.0.0'], ['stuck', 'ok', 'Nothing stuck'], ['memory', 'ok', 'Normal pressure · 6.4 GB swap in use']];
+    s.end(JSON.stringify({ ok: false, at: Date.now(), parts: p.map(([part, state, say]) => ({ part, state, say })) })); return true;
+  }
   if (!q.url.startsWith('/api/mac/cycle')) return false;
   const port = q.socket.localPort, now = Date.now();
   const steps = f => CYCLE_STEPS.map(([id, name], i) => ({ id, name, ...f(id, i) }));
@@ -150,9 +155,9 @@ const cycleMock = (q, s) => {
     const t = (now - cycleRunAt) / 1000;
     if (t > 12.5 && t < 15.5) { s.statusCode = 503; s.end('{"error":"The Mac’s bridge is restarting. Try again in a moment.","reason":"bridge-restarting"}'); return true; }
     if (t < 16) { s.end(JSON.stringify({ id: cycleRunAt, why: 'phone', state: 'running', startedAt: cycleRunAt, endedAt: 0, held: '', line: '', steps: steps((id, i) => ({ state: i < Math.floor(t) ? 'ok' : i === Math.floor(t) || (id === 'bridge' && t >= 5) ? 'running' : 'pending', say: '' })) })); return true; }
-    s.end(JSON.stringify({ id: cycleRunAt, why: 'phone', state: 'done', startedAt: cycleRunAt, endedAt: cycleRunAt + 16000, held: '', line: 'All in order · fixed Bridge', steps: steps(id => ({ state: id === 'bridge' ? 'fixed' : 'ok', say: '' })) })); return true;
+    s.end(JSON.stringify({ id: cycleRunAt, why: 'phone', state: 'done', startedAt: cycleRunAt, endedAt: cycleRunAt + 16000, held: '', line: 'All in order · fixed Mac dashboard', steps: steps(id => ({ state: id === 'bridge' ? 'fixed' : 'ok', say: '' })) })); return true;
   }
-  if (port === 9093) { s.end(JSON.stringify({ id: now - 900000, why: 'schedule', state: 'done', startedAt: now - 900000, endedAt: now - 891000, held: '', line: '2 need you: Chumby, TV box', steps: steps(id => ({ state: id === 'chumby' || id === 'tv' ? 'needs-you' : id === 'folio' ? 'fixed' : 'ok', say: '' })) })); return true; }
+  if (port === 9093) { s.end(JSON.stringify({ id: now - 900000, why: 'schedule', state: 'done', startedAt: now - 900000, endedAt: now - 891000, held: '', line: '2 need you: Chumby, TV', steps: steps(id => ({ state: id === 'chumby' || id === 'tv' ? 'needs-you' : id === 'folio' ? 'fixed' : 'ok', say: '' })) })); return true; }
   s.end(JSON.stringify({ id: now - 7200000, why: 'login', state: 'done', startedAt: now - 7200000, endedAt: now - 7192000, held: '', line: 'All 12 in order', steps: steps(() => ({ state: 'ok', say: '' })) }));
   return true;
 };
