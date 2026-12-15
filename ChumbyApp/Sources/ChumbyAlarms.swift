@@ -264,12 +264,14 @@ func clockParts(_ d: Date) -> (String, String) {
 // relative style said "4 hr, 50 min" and "19 min, 55 sec", in no other screen's words (polish 12-15).
 func untilWords(_ d: Date, from now: Date) -> String {
     let s = max(Int(d.timeIntervalSince(now).rounded(.up)), 0)
+    // Number and unit held together with no-break spaces, as leadText does ("2 h 40 min" never breaks inside).
+    let n = "\u{00A0}"
     if s >= 3600 {
         let m = (s + 59) / 60
-        return "In \(m / 60) h" + (m % 60 > 0 ? " \(m % 60) min" : "")
+        return "In \(m / 60)\(n)h" + (m % 60 > 0 ? "\(n)\(m % 60)\(n)min" : "")
     }
-    if s < 60 { return "In \(s) sec" }
-    return "In \(s / 60) min" + (s % 60 > 0 ? " \(s % 60) sec" : "")
+    if s < 60 { return "In \(s)\(n)sec" }
+    return "In \(s / 60)\(n)min" + (s % 60 > 0 ? "\(n)\(s % 60)\(n)sec" : "")
 }
 // The countdown, read each second (its words change by the minute until the last hour).
 struct UntilText: View {

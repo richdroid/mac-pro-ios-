@@ -101,7 +101,7 @@ jobs:
             sleep 3
             xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -mac $M/macpins
             sleep 9
-            $D "$DEVICE" tap "Edit" || echo "Edit tap failed ($P)"
+            $D "$DEVICE" tap "Edit#1" || echo "Edit tap failed ($P)"
             sleep 2
             $D "$DEVICE" tap "Remove Why the Fed held rates, and what it says about spring" || echo "remove tap failed ($P)"
             sleep 2
@@ -123,7 +123,8 @@ jobs:
               sleep 3
               xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 2 -pose calendar -swipeLog YES
               sleep 12
-              $D "$DEVICE" tap "Wakes you 2 h 40 min before work, 1 h 30 min before anything else" || $D "$DEVICE" tap "Wakes you 2 h 40 min before work" || echo "rule row tap failed"
+              # The lead times are written with no-break spaces (leadText).
+              $D "$DEVICE" tap "$(printf 'Wakes you 2\xc2\xa0h\xc2\xa040\xc2\xa0min before work')" || echo "rule row tap failed"
               sleep 20
               xcrun simctl io "$DEVICE" screenshot --display=$d dist/chumby-caltap-open-$P.png
               $D "$DEVICE" tap "Back" || echo "Back not found"
