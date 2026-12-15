@@ -71,6 +71,7 @@ enum Nav: Hashable, Sendable {
     case tag(String)
     case report(Int)
     case search
+    case weeks
 }
 
 // One navigation model (Richard, 2026-11-24: "The back button should work more consistently"; "I want the menus to make
@@ -105,7 +106,7 @@ struct RootView: View {
         }
         opener.report = { d in
             guard !PushTurn.shared.busy else { return }
-            PushTurn.shared.forward("hub") {
+            PushTurn.shared.forward("hub", waitsForPage: true) {
                 var tr = Transaction(); tr.disablesAnimations = true
                 withTransaction(tr) { stack.wrappedValue.append(.report(d)) }
             }
@@ -115,6 +116,13 @@ struct RootView: View {
             PushTurn.shared.forward("hub") {
                 var tr = Transaction(); tr.disablesAnimations = true
                 withTransaction(tr) { stack.wrappedValue.append(.search) }
+            }
+        }
+        opener.weeks = {
+            guard !PushTurn.shared.busy else { return }
+            PushTurn.shared.forward("hub") {
+                var tr = Transaction(); tr.disablesAnimations = true
+                withTransaction(tr) { stack.wrappedValue.append(.weeks) }
             }
         }
         opener.tag = { t in
@@ -143,6 +151,7 @@ struct RootView: View {
                             case .tag(let t): TagPage(tag: t)
                             case .report(let d): ReportPage(days: d)
                             case .search: LibrarySearchPage()
+                            case .weeks: WeekPicker()
                             }
                         }
                         // The whole page turns in (PushTurn); its parts don't swing again on their own.
@@ -239,6 +248,7 @@ struct RootView: View {
         case .tag?: return "tag"
         case .report?: return "report"
         case .search?: return "search"
+        case .weeks?: return "weeks"
         case .page(let g)?:
             switch g.route {
             case .artist: return "artist"

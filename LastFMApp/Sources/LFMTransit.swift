@@ -333,7 +333,14 @@ struct AfterTurn<C: View>: View {
         // frame is the page's first layout committed: turned at the tick that found it, the enterPage ran in the render
         // server over a layer with nothing drawn yet while the main thread laid the page out (run 137 tap-artist-open:
         // 0.3 s of bare indigo, then the page already at rest — a cut, no slide).
-        if w8 { turn(top, now); return }
+        // A page that says when its own figures are in waits for them (0.35 s at most) before it enters, so it enters whole
+        // rather than as a hole that fills (run 150 review B1: the report's header over a placeholder, then a cut; the
+        // album's "your tide" inserting under it). The ground stays W8's colour meanwhile, as Windows 8's own did.
+        if w8 {
+            if waits, readyAt == nil, now - foundAt < 0.35 { return }
+            if waits, let r = readyAt, now - r < 0.034 { return }
+            turn(top, now); return
+        }
         let period = max(l.targetTimestamp - l.timestamp, 1.0 / 120)
         onTime = now - lastTick < period * 1.6 ? onTime + 1 : 0
         lastTick = now

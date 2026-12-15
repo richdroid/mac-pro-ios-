@@ -126,6 +126,8 @@ struct ReportPage: View {
         if let best = (0..<days).map({ (today - $0, store.insights.days[today - $0] ?? 0) }).max(by: { $0.1 < $1.1 }), best.1 > 0 {
             x.busiest = (Clock.now.addingTimeInterval(-Double(today - best.0) * 86400), best.1)
         }
-        withAnimation(.linear(duration: W8.fadeIn)) { r = x }
+        // Before the turn: set at once and the turn told (it waits for this); after it, faded in.
+        if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { r = x } } else { r = x }
+        PushTurn.shared.pageReady()
     }
 }

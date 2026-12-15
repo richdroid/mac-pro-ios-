@@ -228,7 +228,7 @@ struct ChartSummary: Sendable {
 struct ChartsTab: View {
     let top: Int
     @Environment(\.paneLayout) private var pane
-    @State private var picking = false
+    @Environment(\.openRoute) private var open
     @State private var all = false
     // The width the figures have: folded, the plays are set smaller so the largest count he has ("33,022") fits beside
     // the change unshrunk.
@@ -325,11 +325,13 @@ struct ChartsTab: View {
         .onChange(of: page) { _, i in if i < pages.count, pages[i] != m.period { m.period = pages[i] } }
         .onChange(of: m.period) { _, p in all = false; if let i = pages.firstIndex(of: p), i != page { page = i } }
         .onChange(of: m.kind) { _, _ in all = false }
-        .cover(isPresented: $picking) { PaneReader { WeekPicker() } }
+        // A page of its own on the one stack (run 150 review B4: it was an iOS sheet with a "close" capsule): WP7's full-mode
+        // ListPicker folded and upright, a W8 page open flat; Back is the system's.
         .task {
             guard Pose.name == "weeks" else { return }
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            picking = true
+            for _ in 0..<20 where PushTurn.shared.busy { try? await Task.sleep(nanoseconds: 300_000_000) }
+            open.weeks()
         }
     }
 
@@ -371,7 +373,7 @@ struct ChartsTab: View {
     }
 
     private func anyWeek(words: Bool) -> some View {
-        Button { picking = true } label: {
+        Button { open.weeks() } label: {
             Group {
                 if words { Text("Any week").padding(.horizontal, 12) }
                 else { Image(systemName: "calendar").frame(width: 44) }
@@ -645,7 +647,7 @@ struct WeekPicker: View {
     var body: some View {
         let byYear = Dictionary(grouping: m.weeks, by: \.year)
         let years = byYear.keys.sorted(by: >)
-        NavigationStack {
+        Group {
             Group {
                 if pane {
                     // Open flat: his years on the left, the chosen year's weeks on the right, so no row runs across the
@@ -680,6 +682,7 @@ struct WeekPicker: View {
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0, pinnedViews: []) {
+                            AppTitle(text: "charts")
                             HubTitle(text: "any week", size: 72).padding(.bottom, S.head)
                             ForEach(years, id: \.self) { y in
                                 SectionHead(text: String(y)).padding(.horizontal, S.margin).padding(.top, y == years.first ? 0 : S.section).padding(.bottom, S.head)
@@ -694,10 +697,8 @@ struct WeekPicker: View {
             }
             .modifier(BarFade())
             .background { Backdrop(ref: Ground.hubs.pick?.ref, dim: 0.2) }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("close") { dismiss() } }
-            }
             .toolbarBackground(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
         }
         .task { if m.weeks.isEmpty { m.weeks = await ChartWeek.load() } }
     }
@@ -725,12 +726,12 @@ struct WeekRow: View {
         Button(action: pick) {
             HStack(spacing: S.gap) {
                 ZStack {
-                    if let t = top, !t.album.isEmpty { ArtView(ArtRef(artist: t.artist, album: t.album, url: t.url), px: 156, corner: 6) }
+                    if let t = top, !t.album.isEmpty { ArtView(ArtRef(artist: t.artist, album: t.album, url: t.url), px: 156, corner: 0) }
                     else { Rectangle().fill(.white.opacity(0.06)) }
                 }
                 .frame(width: S.art, height: S.art)
                 VStack(alignment: .leading, spacing: S.pair / 2) {
-                    Text(w.label).font(.zune(.body, .semibold)).foregroundStyle(.white)
+                    Text(w.label.lowercased()).font(.zune(.title3, .light)).foregroundStyle(.white)
                     Text(top.map { $0.artist.isEmpty ? " " : $0.artist } ?? " ").font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1)
                     // The week's plays against twice his usual week: a long bar was a big week (review 2026-11-14, item 16).
                     if let usual = Store.shared.insights.pace?.usualBand.last?.mid, usual > 0 {
@@ -743,7 +744,7 @@ struct WeekRow: View {
                 }
                 .layoutPriority(1)
                 Spacer(minLength: 8)
-                Text(top.map { number($0.plays) } ?? "").font(.zune(.body, .medium)).monospacedDigit().foregroundStyle(.white)
+                Text(top.map { number($0.plays) } ?? "").font(.zune(.body, .light)).monospacedDigit().foregroundStyle(.white)
             }
             .padding(.vertical, S.row / 2)
             .contentShape(Rectangle())
