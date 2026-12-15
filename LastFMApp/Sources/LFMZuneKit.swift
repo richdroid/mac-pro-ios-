@@ -1003,7 +1003,7 @@ struct TileGrid<Item: Identifiable, Cell: View>: View {
             }
             if items.count > cols * 2 {
                 Button { withAnimation(Z.easeOut(0.35)) { all.toggle() } } label: {
-                    Text(all ? "Show fewer" : "Show all \(items.count)").font(.zune(.subheadline, .semibold)).foregroundStyle(.white)
+                    Text(all ? "Show fewer" : "Show all \(items.count)").textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
                         .frame(maxWidth: .infinity).frame(height: 44).wpButton()
                 }
                 .buttonStyle(Press())

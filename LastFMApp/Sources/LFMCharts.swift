@@ -496,7 +496,7 @@ struct ChartsTab: View {
                 }
                 if entries.count > 10 {
                     Button { all.toggle() } label: {
-                        Text(open ? "Show the top 10" : "Show all \(entries.count)").font(.zune(.subheadline, .semibold)).foregroundStyle(.white)
+                        Text(open ? "Show the top 10" : "Show all \(entries.count)").textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(height: 44)
                             .wpButton()
                     }

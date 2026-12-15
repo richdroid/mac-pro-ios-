@@ -99,10 +99,9 @@ struct StreakCard: View {
         let peak = max(days.max() ?? 1, 1)
         VStack(alignment: .leading, spacing: S.inner) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: "flame.fill").font(.zune(.title2)).foregroundStyle(S.accent)
-                    .symbolEffect(.bounce, value: i.streak)
+                // No flame: WP said it in words (fidelity-audit-1214 F18); the figure in the accent instead.
                 Group { if let n = i.streak { Counting(n, key: "streak") { "\($0)" } } else { Text("–") } }
-                    .font(.zune(size: 44, .light)).monospacedDigit().foregroundStyle(.white)
+                    .font(.zune(size: 44, .light)).monospacedDigit().foregroundStyle(S.accent)
                 // One line, shrinking a little where the card is narrow, never "days in / a row".
                 Text(i.streak == 1 ? "day in a row" : "days in a row").font(.zune(.title3, .light)).foregroundStyle(S.soft)
                     .lineLimit(1).minimumScaleFactor(0.7).layoutPriority(-1)

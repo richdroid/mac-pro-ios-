@@ -333,7 +333,7 @@ struct LibraryResults: View {
                 }
                 if list.count > (k == .tracks ? 8 : 4) {
                     Button { withAnimation(.smooth) { if open { grown.remove(k) } else { grown.insert(k) } } } label: {
-                        Text(open ? "Show fewer" : "Show all \(number(min(list.count, 200)))").font(.zune(.subheadline, .semibold)).foregroundStyle(.white)
+                        Text(open ? "Show fewer" : "Show all \(number(min(list.count, 200)))").textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(height: 44)
                             .wpButton()
                     }
