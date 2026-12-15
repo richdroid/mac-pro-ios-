@@ -130,6 +130,8 @@ struct MacSoundSection: View {
         post(["muted": m])
     }
     private func slide(_ v: Double) {
+        // A new drag soon after the last one: the last one's settle mustn't hand the thumb back to the Mac mid-drag.
+        settleTask?.cancel(); settleTask = nil
         level = v
         // While sliding, a step every 0.15 s at most: the Mac follows the finger without a queue of stale levels.
         if Date().timeIntervalSince(sendAt) > 0.15 { send(final: false) }

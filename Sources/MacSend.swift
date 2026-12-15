@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 // whole file in memory, with real progress, a done tick, and a reason with Try again when it fails.
 
 // One file in ~/Downloads/From iPhone, as /api/files/recent lists it (newest first).
-struct SentFile: Decodable, Identifiable, Hashable {
+struct SentFile: Codable, Identifiable, Hashable {
     let name: String
     let size: Double
     let at: Double

@@ -320,12 +320,16 @@ struct MacFilesView: View {
             else if l.files.isEmpty {
                 Section { Text("Nothing here").foregroundStyle(.secondary) }
             } else if panes && files.isEmpty {
-                Section { Text("No files here, only folders").foregroundStyle(.secondary) } header: { Text("Files") }
+                Section { Text("No files here, only folders").foregroundStyle(.secondary) }
             } else {
                 Section {
                     if !panes { ForEach(folders) { e in folderRow(e) } }
                     ForEach(files) { e in fileRow(e) }
-                } header: { Text("Files") } footer: {
+                } header: {
+                    // One column only: open flat the left card has no heading and its first row already says Files, so a
+                    // heading here set the two cards on different edges (gate 12-15).
+                    if !panes { Text("Files") }
+                } footer: {
                     if let t = l.total, t > l.files.count { Text("The newest \(l.files.count) of \(t).") }
                 }
             }
@@ -338,7 +342,7 @@ struct MacFilesView: View {
     }
 
     // One shape for folders and files: the 34 pt picture, the name on up to two lines, its line under it.
-    func rowBody(_ e: MacFolderList.Entry, detail: String, fail: String? = nil, last: Bool = false, trailing: AnyView) -> some View {
+    func rowBody(_ e: MacFolderList.Entry, detail: String, fail: String? = nil, trailing: AnyView) -> some View {
         HStack(spacing: 12) {
             FileIcon(model: model, folder: folder, entry: e)
             VStack(alignment: .leading, spacing: 2) {
@@ -348,24 +352,13 @@ struct MacFilesView: View {
             Spacer(minLength: 8)
             trailing
         }
-        // One whole-point height for every row. Its List settings go on the row's outermost view (asRow): inside the
-        // Button's label they were never read, so the cell kept the system's insets (94 pt rows in CI b6a7d55) and the
-        // card colour drawn past the cell (4c0481e) was never drawn at all.
+        // One whole-point height for every row; its List insets go on the row's outermost view (folderRow, fileRow):
+        // inside the Button's label they were never read and the cell kept the system's (94 pt rows in CI b6a7d55).
+        // Still open (12-15): a 1 px black line between two rows open upright and folded (CI 9afe09f y=2099, 1967), two
+        // cells laid out a pixel apart; neither the cell's background nor a strip drawn by the row reached it.
         .frame(height: 72)
         .contentShape(Rectangle())
-        // The card's colour a point under the row, the cell's full width, drawn by the row itself (the cell's own
-        // background is clipped to it): two cells a pixel apart showed the page as a black line (CI b71b7df, rows 216,
-        // 215, 216 px apart, the same in every run however the rows were sized). Not under the card's last row.
-        .background(alignment: .bottom) {
-            if !last { Self.card.frame(height: 1).padding(.horizontal, -16).offset(y: 1).allowsHitTesting(false) }
-        }
     }
-    // The card's colour, for the strip each row draws under itself (rowBody).
-    #if os(iOS)
-    static let card = Color(uiColor: .secondarySystemGroupedBackground)
-    #else
-    static let card = Color(white: 0.11)
-    #endif
     func folderRow(_ e: MacFolderList.Entry) -> some View {
         let next = MacFolder(place: folder.place, path: MacFilesStore.join(folder.path, e.name), name: e.name)
         return Button {
@@ -382,7 +375,7 @@ struct MacFilesView: View {
                 if opening == next.id { opening = nil; open = next }
             }
         } label: {
-            rowBody(e, detail: MacFilesStore.when(e.at), last: e.id == folders.last?.id && (panes || files.isEmpty), trailing: AnyView(Group { if opening == next.id { ProgressView().controlSize(.small) } else { RowChevron() } }))
+            rowBody(e, detail: MacFilesStore.when(e.at), trailing: AnyView(Group { if opening == next.id { ProgressView().controlSize(.small) } else { RowChevron() } }))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("files.folder.\(e.name)")
@@ -403,7 +396,7 @@ struct MacFilesView: View {
             let api = model.api, f = folder
             store.tap(api, folder: f, entry: e) { look = $0 }
         } label: {
-            rowBody(e, detail: detail, fail: store.fetchFailed[k], last: e.id == files.last?.id, trailing: trailing)
+            rowBody(e, detail: detail, fail: store.fetchFailed[k], trailing: trailing)
         }
         .buttonStyle(.plain)
         .contextMenu {

@@ -16,12 +16,16 @@ final class AppSends: ObservableObject {
     let queue = SendQueue(base: { URL(string: SavedAddress.value).flatMap { $0.host == nil ? nil : $0 } })
     @Published var recent: [SentFile] = []
     @Published var recentFailed = false
+    private static let recentKey = "files-recent"
     private var misses = MissClock()
     #if canImport(UIKit)
     private var background: UIBackgroundTaskIdentifier = .invalid
     #endif
     private var watching: Any?
     private init() {
+        // Sent recently as last read, so Control arrives whole: read only after it opened, the card landed late and pushed
+        // Passwords and Sound 250 pt down (gate 12-15, sound-portrait 11.8 s).
+        if let d = FeedCache.load(Self.recentKey), let r = try? JSONDecoder().decode([SentFile].self, from: d) { recent = r }
         // A sent file joins the recent list once its tick has been seen; its row then leaves the sends in flight.
         queue.onSent = { [weak self] job in
             Task { @MainActor in
@@ -46,7 +50,10 @@ final class AppSends: ObservableObject {
 
     func loadRecent() async {
         guard let base = queue.base() else { return }
-        do { recent = try await MacFiles.recent(base); misses.hit(); recentFailed = false }
+        do {
+            let r = try await MacFiles.recent(base); misses.hit(); recentFailed = false
+            if r != recent { recent = r; if let d = try? JSONEncoder().encode(r) { FeedCache.save(Self.recentKey, d) } }
+        }
         catch is CancellationError {}
         catch { if misses.miss() { recentFailed = true } }
     }

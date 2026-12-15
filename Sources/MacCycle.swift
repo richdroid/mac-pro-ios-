@@ -30,8 +30,11 @@ extension API {
         let (d, resp) = try await session.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else { throw SendError.say(MacFiles.reason(code, d)) }
-        return try JSONDecoder().decode(MacCycle.self, from: d)
+        let c = try JSONDecoder().decode(MacCycle.self, from: d)
+        FeedCache.save(Self.cycleKey(base), d)
+        return c
     }
+    static func cycleKey(_ base: URL) -> String { "mac-cycle-\(base.host ?? "")-\(base.port ?? 0)" }
     func macCycleStart() async throws {
         var r = URLRequest(url: URL(string: "/api/mac/cycle/start", relativeTo: base)!)
         r.timeoutInterval = 15; r.httpMethod = "POST"
@@ -48,7 +51,15 @@ extension API {
 /// The button and its line, under Everything's parts (Control › Everything), beside Restart the Mac.
 struct MacCycleButton: View {
     let model: AppModel
+    // The last run as last read (this launch, else on disk for this Mac's address), so the page arrives with its line
+    // (gate 12-15: the description swapped to the result 0.4 s after arriving). A run kept mid-way isn't shown as running.
     @State private var cycle: MacCycle?
+    @MainActor static var kept: MacCycle?
+    init(model: AppModel) {
+        self.model = model
+        let disk = FeedCache.load(API.cycleKey(model.api.base)).flatMap { try? JSONDecoder().decode(MacCycle.self, from: $0) }
+        _cycle = State(initialValue: (Self.kept ?? disk).flatMap { $0.running ? nil : $0 })
+    }
     @State private var starting = false
     @State private var missed = 0
     @State private var fail: String?
@@ -74,11 +85,15 @@ struct MacCycleButton: View {
             let now = c.list.first { $0.state == "running" }?.name
             // The run's own words when it has them ("Restarting the Mac dashboard…", "Waiting for AirPlay to end, then …").
             let base = !(c.line ?? "").isEmpty ? c.line! : c.list.isEmpty ? "Starting…" : "Checking · step \(step) of \(c.list.count)" + (now.map { " · \($0)" } ?? "")
-            return (missed > 0 ? base + " · reconnecting" : base, .secondary)
+            // Reads fail mid-run while the Mac dashboard restarts: said as that, not "reconnecting" (gate 12-15).
+            return (missed > 0 ? base + " · waiting for the Mac dashboard" : base, .secondary)
         }
         // "Last check": the run's own result at its time, which Everything's parts above may have moved on from.
-        let words = "Last check" + (c.endedAt.map { " " + Self.clock($0) } ?? "") + ": " + (c.line ?? "done")
-        return (words, !c.needs.isEmpty ? .red : !c.fixed.isEmpty ? .orange : .secondary)
+        // All in order says so without the run's count of steps (12 under a list of 9 parts read as 12 of what?), and in
+        // grey with or without a fix: orange on an all-clear read as a warning (gate 12-15).
+        let result = c.needs.isEmpty && c.fixed.isEmpty ? "All in order" : (c.line ?? "done")
+        let words = "Last check" + (c.endedAt.map { " " + Self.clock($0) } ?? "") + ": " + result
+        return (words, !c.needs.isEmpty ? .red : .secondary)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -120,6 +135,7 @@ struct MacCycleButton: View {
                         if mine == -1, c.running { mine = c.id }
                         withAnimation(Motion.quick) { cycle = c }
                     }
+                    Self.kept = c
                 } catch { missed += 1 }
             }
             try? await Task.sleep(nanoseconds: running || missed > 0 ? 2_000_000_000 : 15_000_000_000)

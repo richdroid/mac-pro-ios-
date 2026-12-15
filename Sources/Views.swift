@@ -919,7 +919,7 @@ struct Screen<Content: View>: View {
                     // The Sound card whole, clear of the bar at the top (gate 12-14).
                     proxy.scrollTo(to, anchor: to == "sound" ? UnitPoint(x: 0.5, y: 0.35) : .top)
                     // A list's first scroll lands on estimated heights far down Control; the second lands true.
-                    if to == "sound" { try? await Task.sleep(nanoseconds: 700_000_000); proxy.scrollTo(to, anchor: UnitPoint(x: 0.5, y: 0.35)) }
+                    if to == "sound" { for _ in 0..<2 { try? await Task.sleep(nanoseconds: 1_000_000_000); proxy.scrollTo(to, anchor: UnitPoint(x: 0.5, y: 0.35)) } }
                     return
                 }
                 guard model.pose != "scrolled" || tab == 0 else {
@@ -1070,6 +1070,13 @@ struct StackPages: ViewModifier {
             .navigationDestination(item: tab == 0 ? $nav.history : tab == 6 ? $nav.dashHistory : Binding<HistoryMetric?>.constant(nil)) { HistoryView(metric: $0).environment(\.onDashboard, tab == 6) }
             // Settings, behind the gear in the bar, on the stack of the tab it was opened from.
             .navigationDestination(isPresented: Binding(get: { nav.settingsOpen && nav.settingsTab == tab }, set: { if !$0, nav.settingsTab == tab { nav.settingsOpen = false } })) { MacSettings(pushed: true) }
+            .task {
+                // Each Status stack that comes up in the launch's first seconds pushes it (the open layouts build theirs
+                // again as the posture settles), so the one he ends up with has Settings.
+                guard tab == 0, AppModel.settingsAtLaunch else { return }
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                nav.settingsTab = 0; nav.settingsOpen = true
+            }
             // All processes, from the tab itself; from a history, that page opens them over itself.
             .navigationDestination(item: tab == 0 && nav.history == nil ? $nav.processes : tab == 6 && nav.dashHistory == nil ? $nav.dashProcesses : Binding<ProcessSort?>.constant(nil)) { ProcessesView(first: $0, model: model) }
             .navigationDestination(item: tab == 2 ? $nav.sessionScreen : Binding<Status.Session?>.constant(nil)) { SessionTerminal(session: $0, model: model) }
