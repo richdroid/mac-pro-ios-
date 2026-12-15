@@ -268,6 +268,13 @@ struct MacFilesView: View {
     @State private var opening: String?
     @State private var asking = false
     @State private var said: (name: String, text: String, ok: Bool)?
+    // The Files card's rows start on a whole pixel. Above them sit text heights (the title, the "Files" heading) that
+    // leave the first row a fraction of a pixel off; cells at x.5 px then round either way, one a pixel up and the next
+    // down, and the page shows as a 1 px black line across the card (CI 4c0481e, b6a7d55, 590cc5b: rows 216, 216, 215 px
+    // apart, the line after the next). The heading takes that fraction above it, measured once with the card at rest.
+    @State private var rowNudge: CGFloat?
+    @Environment(\.displayScale) private var displayScale
+    private var firstRowID: String? { (panes ? files.first : folders.first ?? files.first)?.id }
 
     private var key: String { folder.id }
     private var list: MacFolderList? { store.lists[key] }
@@ -325,7 +332,7 @@ struct MacFilesView: View {
                 Section {
                     if !panes { ForEach(folders) { e in folderRow(e) } }
                     ForEach(files) { e in fileRow(e) }
-                } header: { Text("Files") } footer: {
+                } header: { Text("Files").padding(.top, rowNudge ?? 0) } footer: {
                     if let t = l.total, t > l.files.count { Text("The newest \(l.files.count) of \(t).") }
                 }
             }
@@ -353,6 +360,11 @@ struct MacFilesView: View {
         // card colour drawn past the cell (4c0481e) was never drawn at all.
         .frame(height: 72)
         .contentShape(Rectangle())
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
+            guard rowNudge == nil, e.id == firstRowID, displayScale > 1 else { return }
+            let px = y * displayScale, off = px.rounded(.up) - px
+            rowNudge = off > 0.02 && off < 0.98 ? off / displayScale : 0
+        }
     }
     // A 1 px black line between two cells (gate 12-14 y=2015, 2063; CI b6a7d55 y=2279) is the page showing between cells
     // laid out a third of a point apart: each row's card colour reaches a point under it, beneath the next row.
