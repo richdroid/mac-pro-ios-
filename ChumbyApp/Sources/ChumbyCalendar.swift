@@ -893,7 +893,7 @@ struct CalendarSoundRow: View {
                     else if let z = r.snooze { Text("Snooze \(z) min").font(.subheadline).foregroundStyle(.secondary) }
                 }
                 Spacer()
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                NavChevron()
             }
             .contentShape(Rectangle())
         }

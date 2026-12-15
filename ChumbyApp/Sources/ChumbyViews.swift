@@ -327,7 +327,7 @@ struct TwoLine: View {
 // width. Never the system's picker row, which stacked the value under a long label, and never the note squeezed into a
 // column beside a long value (the template's Afterwards, 11-11).
 struct MenuRow<V: Hashable, Options: View>: View {
-    let title: String, note: String
+    let title: String, note: String?
     @Binding var selection: V
     @ViewBuilder let options: () -> Options
     var body: some View {
@@ -338,10 +338,15 @@ struct MenuRow<V: Hashable, Options: View>: View {
                 Spacer(minLength: 8)
                 Picker(title, selection: $selection.ticking(), content: options).labelsHidden().pickerStyle(.menu).layoutPriority(1)
             }
-            Text(note).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let note { Text(note).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, note == nil ? 0 : 2)
     }
+}
+// The system's navigation chevron, for a row that opens another screen (a list page, a pushed page). Never on a menu,
+// whose mark is ⌃⌄ (Richard, 12-14).
+struct NavChevron: View {
+    var body: some View { Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true) }
 }
 // A section's footer: a note under the card, smaller and quieter than the rows, never read as content. The app's font and
 // ink are set for everything at its root, footers included, which drew them at body size in the rows' own colour.
@@ -2726,42 +2731,37 @@ struct SoundsTab: View {
     // starts at the row's inset and ends at the same trailing edge with its chevron, and a long station name takes a
     // second line rather than losing its words.
     @State private var picked: [String: String] = [:]
-    // A chosen value, as every menu on Sounds draws it: its words on a soft box with the menu's chevron, left on the
-    // row's inset under its label. Shrink-wrapped to its words, so the menu's target is only the value (a full-width box
-    // caught page drags that began on it, and the menu's press-and-drag picked a station: gate on b849752). A long
-    // name takes more lines, never "…". A new value is drawn in place, never crossfaded over the old.
-    func valueBox(_ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-            Image(systemName: "chevron.up.chevron.down").imageScale(.small).foregroundStyle(.secondary)
-        }
-        .font(.subheadline.weight(.medium))
-        .padding(.horizontal, 12).padding(.vertical, 7)
-        // 16 pt corners: a capsule on one line, and the same curve on two (not a 26 pt pill).
-        .background(Color.primary.opacity(dark ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .transaction { $0.animation = nil }
-    }
+    // A value that opens its list page is drawn as navigation, never as a menu (Richard, 12-14, of Fade in's "Chumby
+    // default ⌃⌄": "dont show a list indicator like the arrows when its another screen make a button that clearly
+    // communicate that options r on another screen"). The whole row is the button: what it is, the value in the tint
+    // (as Calendar's "How they ring" row draws its sound), and the system's › at the trailing edge. ⌃⌄ is kept for
+    // real in-place menus only. A long name takes more lines, never "…"; a new value is drawn in place, never crossfaded.
     func soundRow(_ title: String, _ detail: String, _ a: Alarm, mark: String?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-                Text(detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        // A tap opens the list page (never a Menu: a slow press-and-drag on a value opened the menu and picked on
+        // release, and the open menu hopped when the value resized). The value is what he picked, drawn at once, so
+        // it is already the new words when the page has gone back.
+        Button { choosing = SoundChooser(id: a.key, title: title, calendar: mark == nil) } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(picked[a.key] ?? a.soundText).foregroundStyle(.tint).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true).padding(.top, 2)
+                        .transaction { $0.animation = nil }
+                        .overlay(alignment: .topLeading) { if let mark { LandBubble(mark: mark) } }
+                }
+                Spacer(minLength: 8)
+                NavChevron()
             }
-            // A tap opens the list page (never a Menu: a slow press-and-drag on a value opened the menu and picked on
-            // release, and the open menu hopped when the value resized). The value is what he picked, drawn at once, so
-            // it is already the new words when the page has gone back.
-            Button { choosing = SoundChooser(id: a.key, title: title, calendar: mark == nil) } label: { valueBox(picked[a.key] ?? a.soundText) }
-                .buttonStyle(.plain)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel("What \(title) plays")
-                .overlay(alignment: .top) { if let mark { LandBubble(mark: mark) } }
+            .padding(.vertical, 4)
+            // Held to the row's top while the list grows or shrinks the row, so the alarm's time never jumps and drifts
+            // back on a pick that changes the value's lines (gate on cd1ebc6: it centred, 10 pt off, then settled).
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .contentShape(Rectangle())
         }
-        // A touch more under the value than over the time: the row reads level (the gate measured 23 pt over, 19 under).
-        .padding(.top, 4).padding(.bottom, 8)
-        // Held to the row's top while the list grows or shrinks the row, so the alarm's time never jumps and drifts
-        // back on a pick that changes the value's lines (gate on cd1ebc6: it centred, 10 pt off, then settled).
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title), plays \(picked[a.key] ?? a.soundText)")
+        .accessibilityHint("Opens the sounds to choose from")
     }
     // What he picked stays drawn until the model says it too (or a few seconds pass: a refused save goes back to what the
     // Chumby has), so a slow Chumby never shows new, old, new (gate, 11-14).
@@ -2846,6 +2846,13 @@ struct SoundsTab: View {
                     .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
                     // For the build (the mock's fail scene): an alarm's sound, the alarm volume and the fade each turned
                     // down, so their notes are seen under their rows (soundsfail).
+                    // For the build's film: Fade in's list page pushed, and back (here, on a card always drawn: the row itself
+                    // is off screen folded until scrolled to).
+                    .task {
+                        guard ChumbyModel.pose == "fadepage" else { return }
+                        try? await Task.sleep(nanoseconds: 6_000_000_000); choosing = SoundChooser(id: "fade", title: "Fade in")
+                        try? await Task.sleep(nanoseconds: 4_000_000_000); choosing = nil
+                    }
                     .task {
                         guard ChumbyModel.pose == "soundsfail" else { return }
                         for _ in 0..<60 where mine.isEmpty || model.state.volume < 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
@@ -2876,6 +2883,9 @@ struct SoundsTab: View {
                     .task { await MacMusicPose.sounds(model) { openPicker() } }
                 }
             } header: { SectionHead(icon: "speaker.wave.2.fill", text: "Now") }
+            // Straight under Now, above the stations (Richard, 12-02: "woke up to farther up"; the gate on 12-14 found it
+            // back under Pandora on main).
+            WokeUpTo()
             // His Pandora stations, each played now with a tap (11-25); the Now card above shows it starting, playing, and
             // its Stop. The stations themselves are kept under Stations, beside the alarms that play them.
             if !model.state.pandora.isEmpty {
@@ -2889,7 +2899,6 @@ struct SoundsTab: View {
                 } header: { SectionHead(icon: "radio", text: "Pandora") }
                     .task { await PandoraPose.run(model) }
             }
-            WokeUpTo()
         } right: {
             Section {
                 // A row arriving with a fresher reading slides into its place rather than reshuffling the list in a frame.
@@ -2923,18 +2932,20 @@ struct SoundsTab: View {
                 }
                 MarkNote(mark: "alarmVolume").noteRow(lead: 0)
                 }
-                // Fade in draws its value as the alarms' values do: label, then the value box under it (lead, 11-13).
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Fade in").font(.subheadline.weight(.semibold))
-                    Button { choosing = SoundChooser(id: "fade", title: "Fade in") } label: {
-                        valueBox(picked["fade"] ?? Self.fades.first { $0.0 == model.state.fade }?.1 ?? "\(model.state.fade) seconds")
+                // Fade in opens its list page, so it's a navigation row: name, value, › (Richard, 12-14).
+                Button { choosing = SoundChooser(id: "fade", title: "Fade in") } label: {
+                    HStack(spacing: 12) {
+                        Text("Fade in").font(.body.weight(.semibold))
+                        Spacer(minLength: 8)
+                        Text(picked["fade"] ?? Self.fades.first { $0.0 == model.state.fade }?.1 ?? "\(model.state.fade) seconds")
+                            .foregroundStyle(.secondary).multilineTextAlignment(.trailing).transaction { $0.animation = nil }
+                        NavChevron()
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Fade in")
-                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 34).contentShape(Rectangle())
                 }
-                .padding(.top, 4).padding(.bottom, 8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Fade in, \(picked["fade"] ?? Self.fades.first { $0.0 == model.state.fade }?.1 ?? "\(model.state.fade) seconds")")
+                .accessibilityHint("Opens the fade lengths")
                 MarkNote(mark: "fade").noteRow(lead: 0)
             } header: { SectionHead(icon: "alarm", text: "Alarms play", color: ChumbyPalette.sub(dark)) }
             .animation(.snappy, value: mine.map(\.key))
@@ -3035,6 +3046,7 @@ struct SoundsTab: View {
 // the rounded card ("looks fucked", 2026-11-05), so every removal is a control in the row itself.
 struct TinkerTab: View {
     @State private var editingX = false
+    @Environment(\.scenePhase) private var phase
     @Environment(\.paneLayout) private var wide
     @EnvironmentObject var model: ChumbyModel
     @Environment(\.colorScheme) private var scheme
@@ -3182,12 +3194,13 @@ struct TinkerTab: View {
         }
         .seaList()
         .onAppear { address = model.address; if model.unreachable { connection = true } }
-        .task { await PinStore.shared.load() }
+        // Pins asked for as Tinker appears and again each time the app comes to the front (PinStore.load is patient).
+        .task(id: phase) { if phase == .active { await PinStore.shared.load() } }
         #if canImport(SafariServices) && canImport(UIKit)
         .fullScreenCover(item: $reading) { ReaderSheet(url: $0.url).ignoresSafeArea() }
         #endif
         .onChange(of: model.unreachable) { _, gone in if gone { withAnimation(.snappy) { connection = true } } }
-        .refreshable { await model.loadSys(); await model.loadState(); await PinStore.shared.load() }
+        .refreshable { await model.loadSys(); await model.loadState(); await PinStore.shared.refresh() }
     }
 }
 

@@ -1004,9 +1004,19 @@ final class ChumbyModel: ObservableObject {
         if let why { fail("nap", why) }
         return why
     }
+    // The nap row's switch (NapSwitch): off at the flick, the cancel sent once, the truth shown when the Chumby answers.
+    @Published private(set) var napSwitch = NapSwitch()
+    func switchNap(_ on: Bool) {
+        guard napSwitch.flick(on) else { return }
+        Task { await cancelNap(); napSwitch.answered() }
+    }
     func cancelNap() async {
         tick()
-        if sys.nap > 0 { try? await api?.cmd("nap", "0"); sys.nap = 0 }
+        // The Chumby's own nap is said gone only once it has taken the command; otherwise the note says why (gate 12-14).
+        if sys.nap > 0 {
+            do { guard let api else { throw ChumbyError.message("No Chumby address set.") }; try await api.cmd("nap", "0"); sys.nap = 0 }
+            catch { fail("nap", AlarmWriter.explain(error)); return }
+        }
         if state.alarms.contains(where: { $0.name == "Nap" && $0.when == "once" }), let why = await save(.cancelNap) { fail("nap", why) }
     }
     // The Nap alarm still to come, if the nap was set as one (from the app, the widget or Control Center); a nap set on the
