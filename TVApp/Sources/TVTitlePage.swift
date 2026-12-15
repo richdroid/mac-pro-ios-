@@ -190,12 +190,13 @@ struct TitlePage: View {
         .task { await st.load(model) }
         // Called off while it was still starting (the lip pulled down, or Stop held): the card comes back out of the lip.
         .onChange(of: model.starting) { was, now in
-            guard now == nil, let w = was, !w.played, !w.failed, let tok = st.sentToken, w.token == tok else { return }
+            guard now == nil, let w = was, !w.played, !w.failed, let tok = st.sentToken, w.token == tok, w.title == st.cardItem.title else { return }
             st.sentToken = nil
             carry.dropBack()
         }
         .onChange(of: model.starting?.failed) { _, f in
-            guard f == true, let tok = st.sentToken, model.starting?.token == tok || model.startingAvoid.contains(tok) else { return }
+            // Tokens are positional (s0, s1): only this title's start (12-15, gate B).
+            guard f == true, let tok = st.sentToken, model.starting?.title == st.cardItem.title, model.starting?.token == tok || model.startingAvoid.contains(tok) else { return }
             st.failed.formUnion(model.startingAvoid.union([tok]))
             st.chosen = TitleState.preferred(st.streams, key: "", avoid: st.failed)?.token
             st.sentToken = nil
@@ -285,10 +286,16 @@ struct TitlePage: View {
         }
         .lineLimit(1)
     }
+    // The start's step on this card: only a start of this title (tokens are positional, s0, s1, so the title is checked
+    // too). Once the start is let go and before the TV names the film, "Loading…" stays (never back to "Starting…").
+    var startWord: String {
+        if let s = model.starting, s.token == st.sentToken, s.title == st.cardItem.title { return s.played ? "Loading…" : StartingWords.short(s) }
+        return Date().timeIntervalSince(st.sentAt) > 1 ? "Loading…" : "Starting…"
+    }
     @ViewBuilder func chips(onTV: Bool, starting: Bool) -> some View {
         if onTV { chipText("Playing on the TV", icon: "play.tv.fill", lit: true) }
         // 12-15: the start's own step in place of a bare "Starting…" for its ten seconds (the Remote's words, StartingWords).
-        else if starting { chipText(model.starting.flatMap { $0.phase == nil || $0.token != st.sentToken ? nil : StartingWords.line($0, now: Date()) } ?? "Starting…", icon: "tv", lit: true) }
+        else if starting { chipText(startWord, icon: "tv", lit: true) }
         else if st.ref != nil {
             // What the card does, said once on it: the ticked stream row under it already names the stream, and a pill with
             // the stream on the card read as a button that did nothing (designer audit, 12-09).
