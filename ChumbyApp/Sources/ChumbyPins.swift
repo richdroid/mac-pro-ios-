@@ -74,13 +74,28 @@ struct ReaderSheet: UIViewControllerRepresentable {
 #endif
 struct ReaderItem: Identifiable { let url: URL; var id: String { url.absoluteString } }
 
-// The Pinned section on Tinker: each row opens its article in Safari; swipe a row to take it off.
+// The Pinned section on Tinker: each row opens its article in Safari. Taken off the way every list in the app is (11-18):
+// Edit in the heading, the red disc at the row's start, never a swipe (it was a swipe, 12-08; polish 12-15).
 struct PinnedSection: View {
     @ObservedObject private var store = PinStore.shared
     @Environment(\.colorScheme) private var scheme
     @Binding var reading: ReaderItem?
+    @State private var editing = false
+    // A pin being taken off: its words fade first, then the row closes, so the next row never slides over them.
+    @State private var leaving: Set<String> = []
     var dark: Bool { scheme == .dark }
-    static let ago: RelativeDateTimeFormatter = { let f = RelativeDateTimeFormatter(); f.unitsStyle = .short; return f }()
+    // How long ago, in the app's own units ("22 min ago", "3 h ago", "Yesterday", "3 days ago"), never the formatter's
+    // "3 hr. ago" with its full stops (polish 12-15).
+    static func ago(_ d: Date, now: Date = Date()) -> String {
+        let s = max(now.timeIntervalSince(d), 0)
+        if s < 60 { return "Just now" }
+        if s < 3600 { return "\(Int(s / 60)) min ago" }
+        if s < 86400 { return "\(Int(s / 3600)) h ago" }
+        let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: d), to: Calendar.current.startOfDay(for: now)).day ?? 0
+        if days <= 1 { return "Yesterday" }
+        if days < 7 { return "\(days) days ago" }
+        return d.formatted(.dateTime.month(.abbreviated).day())
+    }
     var body: some View {
         Section {
             if store.pins.isEmpty {
@@ -92,22 +107,40 @@ struct PinnedSection: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
             }
             ForEach(store.pins) { p in
-                Button {
-                    if let u = URL(string: p.url), u.scheme?.hasPrefix("http") == true { reading = ReaderItem(url: u) }
-                } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(p.title).font(.body.weight(.semibold)).multilineTextAlignment(.leading).lineLimit(3)
-                        Text("\(p.source) · \(Self.ago.localizedString(for: p.when, relativeTo: Date()))").font(.footnote).foregroundStyle(ChumbyPalette.sub(dark))
+                // No spacing of its own: the words sit where the heading's glyph and "Nothing pinned yet" start, and the
+                // disc's room (37 pt with its gap) opens only in Edit.
+                HStack(spacing: 0) {
+                    LeadingRemove(editing: editing, label: "Remove \(p.title)") {
+                        withAnimation(.easeOut(duration: 0.14)) { _ = leaving.insert(p.id) }
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 150_000_000)
+                            store.remove(p)
+                            leaving.remove(p.id)
+                            if store.pins.isEmpty { withAnimation(.snappy) { editing = false } }
+                        }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3)
-                    .contentShape(Rectangle())
+                    .padding(.trailing, editing ? -7 : 0)
+                    Button {
+                        if let u = URL(string: p.url), u.scheme?.hasPrefix("http") == true { reading = ReaderItem(url: u) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(p.title).font(.body.weight(.semibold)).multilineTextAlignment(.leading).lineLimit(3)
+                            Text("\(p.source) · \(Self.ago(p.when))").font(.footnote).foregroundStyle(ChumbyPalette.sub(dark))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3)
+                        // The column keeps one width in and out of Edit (the disc's 37 pt are held at its end at rest), so
+                        // Edit and Done slide the words across and never wrap a headline again mid-move.
+                        .padding(.trailing, editing ? 0 : 37)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    // While editing, a tap on the words opens nothing: only the disc acts.
+                    .allowsHitTesting(!editing)
+                    .accessibilityHint(editing ? "" : "Opens the article")
                 }
-                .buttonStyle(.plain)
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    Button(role: .destructive) { Haptic.fire(.tick); store.remove(p) } label: { Label("Remove", systemImage: "trash") }
-                }
-                .accessibilityHint("Opens the article")
+                // The disc goes with the words, so no lone disc shows and none fades over the next row's (gate B, 12-15).
+                .opacity(leaving.contains(p.id) ? 0 : 1)
             }
-        } header: { SectionHead(icon: "pin.fill", text: "Pinned to read") }
+        } header: { EditHead(icon: "pin.fill", text: "Pinned to read", editing: $editing, shown: !store.pins.isEmpty) }
     }
 }

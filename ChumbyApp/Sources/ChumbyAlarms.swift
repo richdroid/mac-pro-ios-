@@ -259,6 +259,46 @@ func clockParts(_ d: Date) -> (String, String) {
     let h = c.hour ?? 0, m = c.minute ?? 0
     return (String(format: "%d:%02d", h % 12 == 0 ? 12 : h % 12, m), h < 12 ? "AM" : "PM")
 }
+// How long until it rings, in the app's own units ("In 4 h 50 min", "In 1 day 14 h", as the nap editor and the calendar's
+// lead times say it). In the last hour it counts the seconds too, always with its seconds ("In 19 min 0 sec", so the line
+// never changes width on the minute), as the hero always has for a nap. iOS's relative style said "4 hr, 50 min" and
+// "19 min, 55 sec", in no other screen's words (polish 12-15). `spoken`: the same in full words for VoiceOver.
+func untilWords(_ d: Date, from now: Date, spoken: Bool = false) -> String {
+    let s = max(Int(d.timeIntervalSince(now).rounded(.up)), 0)
+    // Number and unit held together with no-break spaces, as leadText does ("2 h 40 min" never breaks inside).
+    func u(_ v: Int, _ short: String, _ one: String) -> String {
+        spoken ? "\(v) \(one)\(v == 1 ? "" : "s")" : "\(v)\u{00A0}\(short)"
+    }
+    let gap = spoken ? " " : "\u{00A0}"
+    if s >= 86400 {
+        // A day or more away (a skipped tomorrow, a weekend): days and hours, the minutes left out.
+        let h = (s + 3599) / 3600
+        let days = u(h / 24, h / 24 == 1 ? "day" : "days", "day")
+        return "In " + days + (h % 24 > 0 ? gap + u(h % 24, "h", "hour") : "")
+    }
+    if s >= 3600 {
+        let m = (s + 59) / 60
+        return "In " + u(m / 60, "h", "hour") + (m % 60 > 0 ? gap + u(m % 60, "min", "minute") : "")
+    }
+    // Due and not yet read back as ringing (the page redraws on the next reading): the nap row's own words.
+    if s == 0 { return "Rings any moment" }
+    if s < 60 { return "In " + u(s, "sec", "second") }
+    return "In " + u(s / 60, "min", "minute") + gap + u(s % 60, "sec", "second")
+}
+// The countdown, read each second (its words change by the minute until the last hour).
+struct UntilText: View {
+    let at: Date
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            Text(untilWords(at, from: ctx.date)).accessibilityLabel(untilWords(at, from: ctx.date, spoken: true))
+                .monospacedDigit()
+                // A new alarm in the hero: the count turns with the time and day above it, in the same spring, never
+                // ahead of them (gate A, 12-15).
+                .contentTransition(.numericText())
+                .animation(.snappy, value: at)
+        }
+    }
+}
 func dayWord(_ d: Date) -> String {
     let cal = Calendar.current
     if cal.isDateInToday(d) { return "Today" }
@@ -1261,7 +1301,7 @@ struct AlarmsTab: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(dayWord(n.at)) · \((fromCalendar ? CalendarWake.shared.eventLine(name: shownAlarm.name, at: moved?.usual ?? n.at) : nil) ?? alarmLabel(shownAlarm).capitalizedFirst)" + (moved?.usual != nil ? " · just this once" : ""))
                             .foregroundStyle(.secondary).lineLimit(2).contentTransition(.numericText())
-                        Text(n.at, style: .relative).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).monospacedDigit().contentTransition(.numericText())
+                        UntilText(at: n.at).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     if let moved, let u = moved.usual {

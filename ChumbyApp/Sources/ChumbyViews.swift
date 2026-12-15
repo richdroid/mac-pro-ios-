@@ -1502,7 +1502,7 @@ struct HomeTab: View {
                         Text(n.at.formatted(.dateTime.weekday(.abbreviated).hour().minute())).font(.custom("Trebuchet MS", size: 19).weight(.bold))
                     }
                     Spacer(minLength: 8)
-                    Text(n.at, style: .relative).font(.custom("Trebuchet MS", size: 15)).foregroundStyle(ChumbyPalette.sub(dark)).lineLimit(1)
+                    UntilText(at: n.at).font(.custom("Trebuchet MS", size: 15)).foregroundStyle(ChumbyPalette.sub(dark)).lineLimit(1)
                 }
                 .padding(.horizontal, 18).padding(.vertical, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
