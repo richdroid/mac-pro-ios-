@@ -78,7 +78,8 @@ jobs:
             sleep 5
             # name, address path ("-" for none), wait in seconds, then the launch arguments.
             # (Calendar settings, Add work schedule and a failed change were shot at 0e2d6d2 and 2f5b538: fine in every posture.)
-            for V in "alarms - 9 -tab 2" "napset nap 9 -tab 2 -pose napset" \
+            # skipped: tomorrow's alarm skipped, so the hero counts more than a day ("In 1 day 14 h").
+            for V in "alarms - 9 -tab 2" "napset nap 9 -tab 2 -pose napset" "skipped skipped 9 -tab 2" "skipped-home skipped 9 -tab 0" \
                      "pinned - 10 -tab 4 -mac $M/macpins-$P" "pinsedit - 10 -tab 4 -pose tinkeredit -mac $M/macpins-$P"; do
               set -- $V
               ADDR=$M; [ "$2" != "-" ] && ADDR=$M/$2
