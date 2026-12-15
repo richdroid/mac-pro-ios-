@@ -268,13 +268,6 @@ struct MacFilesView: View {
     @State private var opening: String?
     @State private var asking = false
     @State private var said: (name: String, text: String, ok: Bool)?
-    // The Files card's rows start on a whole pixel. Above them sit text heights (the title, the "Files" heading) that
-    // leave the first row a fraction of a pixel off; cells at x.5 px then round either way, one a pixel up and the next
-    // down, and the page shows as a 1 px black line across the card (CI 4c0481e, b6a7d55, 590cc5b: rows 216, 216, 215 px
-    // apart, the line after the next). The heading takes that fraction above it, measured once with the card at rest.
-    @State private var rowNudge: CGFloat?
-    @Environment(\.displayScale) private var displayScale
-    private var firstRowID: String? { (panes ? files.first : folders.first ?? files.first)?.id }
 
     private var key: String { folder.id }
     private var list: MacFolderList? { store.lists[key] }
@@ -332,7 +325,7 @@ struct MacFilesView: View {
                 Section {
                     if !panes { ForEach(folders) { e in folderRow(e) } }
                     ForEach(files) { e in fileRow(e) }
-                } header: { Text("Files").padding(.top, rowNudge ?? 0) } footer: {
+                } header: { Text("Files") } footer: {
                     if let t = l.total, t > l.files.count { Text("The newest \(l.files.count) of \(t).") }
                 }
             }
@@ -345,7 +338,7 @@ struct MacFilesView: View {
     }
 
     // One shape for folders and files: the 34 pt picture, the name on up to two lines, its line under it.
-    func rowBody(_ e: MacFolderList.Entry, detail: String, fail: String? = nil, trailing: AnyView) -> some View {
+    func rowBody(_ e: MacFolderList.Entry, detail: String, fail: String? = nil, last: Bool = false, trailing: AnyView) -> some View {
         HStack(spacing: 12) {
             FileIcon(model: model, folder: folder, entry: e)
             VStack(alignment: .leading, spacing: 2) {
@@ -360,14 +353,14 @@ struct MacFilesView: View {
         // card colour drawn past the cell (4c0481e) was never drawn at all.
         .frame(height: 72)
         .contentShape(Rectangle())
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
-            guard rowNudge == nil, e.id == firstRowID, displayScale > 1 else { return }
-            let px = y * displayScale, off = px.rounded(.up) - px
-            rowNudge = off > 0.02 && off < 0.98 ? off / displayScale : 0
+        // The card's colour a point under the row, the cell's full width, drawn by the row itself (the cell's own
+        // background is clipped to it): two cells a pixel apart showed the page as a black line (CI b71b7df, rows 216,
+        // 215, 216 px apart, the same in every run however the rows were sized). Not under the card's last row.
+        .background(alignment: .bottom) {
+            if !last { Self.card.frame(height: 1).padding(.horizontal, -16).offset(y: 1).allowsHitTesting(false) }
         }
     }
-    // A 1 px black line between two cells (gate 12-14 y=2015, 2063; CI b6a7d55 y=2279) is the page showing between cells
-    // laid out a third of a point apart: each row's card colour reaches a point under it, beneath the next row.
+    // The card's colour, for the strip each row draws under itself (rowBody).
     #if os(iOS)
     static let card = Color(uiColor: .secondarySystemGroupedBackground)
     #else
@@ -389,13 +382,11 @@ struct MacFilesView: View {
                 if opening == next.id { opening = nil; open = next }
             }
         } label: {
-            rowBody(e, detail: MacFilesStore.when(e.at), trailing: AnyView(Group { if opening == next.id { ProgressView().controlSize(.small) } else { RowChevron() } }))
+            rowBody(e, detail: MacFilesStore.when(e.at), last: e.id == folders.last?.id && (panes || files.isEmpty), trailing: AnyView(Group { if opening == next.id { ProgressView().controlSize(.small) } else { RowChevron() } }))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("files.folder.\(e.name)")
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-        // Not past the card's last row, under its rounded corners.
-        .listRowBackground(Self.card.padding(.bottom, e.id == folders.last?.id && (panes || files.isEmpty) ? 0 : -1))
     }
     func fileRow(_ e: MacFolderList.Entry) -> some View {
         let k = MacFilesStore.key(folder.place, MacFilesStore.join(folder.path, e.name))
@@ -412,7 +403,7 @@ struct MacFilesView: View {
             let api = model.api, f = folder
             store.tap(api, folder: f, entry: e) { look = $0 }
         } label: {
-            rowBody(e, detail: detail, fail: store.fetchFailed[k], trailing: trailing)
+            rowBody(e, detail: detail, fail: store.fetchFailed[k], last: e.id == files.last?.id, trailing: trailing)
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -420,7 +411,6 @@ struct MacFilesView: View {
         }
         .accessibilityIdentifier("files.file.\(e.name)")
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-        .listRowBackground(Self.card.padding(.bottom, e.id == files.last?.id ? 0 : -1))
     }
     func openOnMac(_ e: MacFolderList.Entry) {
         let api = model.api, f = folder
@@ -464,13 +454,6 @@ private struct LookCover: ViewModifier {
 }
 
 #if os(iOS)
-// Quick Look's navigation controller, which asks its preview again as soon as the cover is on screen.
-final class LookNav: UINavigationController {
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        (viewControllers.first as? QLPreviewController)?.reloadData()
-    }
-}
 struct QuickLookView: UIViewControllerRepresentable {
     let url: URL
     @Environment(\.dismiss) private var dismiss
@@ -482,18 +465,16 @@ struct QuickLookView: UIViewControllerRepresentable {
         @objc func close() { done() }
     }
     func makeCoordinator() -> Coordinator { Coordinator(url) { dismiss() } }
-    func makeUIViewController(context: Context) -> LookNav {
+    func makeUIViewController(context: Context) -> UINavigationController {
         let ql = QLPreviewController()
         ql.dataSource = context.coordinator
         ql.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: context.coordinator, action: #selector(Coordinator.close))
         // Asked again once the cover is up: a preview asked for while the cover was still arriving sometimes stayed on
-        // a black page or "Loading…" (CI 68c0745, two postures of three). Asked the moment the cover has landed (LookNav),
-        // and once more at 2.5 s only if that one stuck: every ask starts the preview over, and with asks at 0.45, 1.2 and
-        // 2.5 s the text came 1.8 s after the slide (CI b6a7d55) against 0.9 s with one.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak ql] in ql?.reloadData() }
-        return LookNav(rootViewController: ql)
+        // a black page or "Loading…" (CI 68c0745, two postures of three).
+        for t in [0.45, 1.2, 2.5] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak ql] in ql?.reloadData() } }
+        return UINavigationController(rootViewController: ql)
     }
-    func updateUIViewController(_ nav: LookNav, context: Context) {
+    func updateUIViewController(_ nav: UINavigationController, context: Context) {
         guard context.coordinator.url != url else { return }
         context.coordinator.url = url
         (nav.viewControllers.first as? QLPreviewController)?.reloadData()
