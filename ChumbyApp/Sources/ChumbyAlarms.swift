@@ -259,6 +259,28 @@ func clockParts(_ d: Date) -> (String, String) {
     let h = c.hour ?? 0, m = c.minute ?? 0
     return (String(format: "%d:%02d", h % 12 == 0 ? 12 : h % 12, m), h < 12 ? "AM" : "PM")
 }
+// How long until it rings, in the app's own units ("In 4 h 50 min", "In 20 min", as the nap editor and the calendar's lead
+// times say it). Under an hour it counts the seconds too ("In 19 min 55 sec"), as the hero always has for a nap; iOS's
+// relative style said "4 hr, 50 min" and "19 min, 55 sec", in no other screen's words (polish 12-15).
+func untilWords(_ d: Date, from now: Date) -> String {
+    let s = max(Int(d.timeIntervalSince(now).rounded(.up)), 0)
+    if s >= 3600 {
+        let m = (s + 59) / 60
+        return "In \(m / 60) h" + (m % 60 > 0 ? " \(m % 60) min" : "")
+    }
+    if s < 60 { return "In \(s) sec" }
+    return "In \(s / 60) min" + (s % 60 > 0 ? " \(s % 60) sec" : "")
+}
+// The countdown, read each second (its words change by the minute until the last hour).
+struct UntilText: View {
+    let at: Date
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            Text(untilWords(at, from: ctx.date))
+        }
+        .accessibilityLabel(untilWords(at, from: Date()))
+    }
+}
 func dayWord(_ d: Date) -> String {
     let cal = Calendar.current
     if cal.isDateInToday(d) { return "Today" }
@@ -1261,7 +1283,7 @@ struct AlarmsTab: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(dayWord(n.at)) · \((fromCalendar ? CalendarWake.shared.eventLine(name: shownAlarm.name, at: moved?.usual ?? n.at) : nil) ?? alarmLabel(shownAlarm).capitalizedFirst)" + (moved?.usual != nil ? " · just this once" : ""))
                             .foregroundStyle(.secondary).lineLimit(2).contentTransition(.numericText())
-                        Text(n.at, style: .relative).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).monospacedDigit().contentTransition(.numericText())
+                        UntilText(at: n.at).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).monospacedDigit().contentTransition(.numericText())
                     }
                     Spacer(minLength: 8)
                     if let moved, let u = moved.usual {

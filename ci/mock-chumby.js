@@ -1559,12 +1559,15 @@ function macShifts(q, s) {
   }, 4000));
   return true;
 }
+const macPinsGone = {};
 function macMusic(q, s) {
   if (macShifts(q, s)) return true;
   const pins = q.url.match(/^\/(mac[\w-]*)\/api\/chumby\/pins/);
   // "macpinslate" (12-14): a Mac still waking over Tailscale, its first four asks dropped, then the five pins.
   if (pins && pins[1] === 'macpinslate' && (macPinsLate.n = (macPinsLate.n || 0) + 1) <= 4) { q.socket.destroy(); return true; }
-  if (pins) { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ ok: true, pins: pins[1] === 'macnopins' ? [] : macPins() })), true; }
+  // A pin taken off (DELETE /pins/<id>, Edit's disc on Tinker) stays off, as on the real Mac (12-15).
+  if (pins && q.method === 'DELETE') { const id = q.url.split('?')[0].split('/').pop(); (macPinsGone[pins[1]] = macPinsGone[pins[1]] || new Set()).add(id); s.setHeader('content-type', 'application/json'); return s.end('{"ok":true}'), true; }
+  if (pins) { s.setHeader('content-type', 'application/json'); const gone = macPinsGone[pins[1]] || new Set(); return s.end(JSON.stringify({ ok: true, pins: pins[1] === 'macnopins' ? [] : macPins().filter(p => !gone.has(p.id)) })), true; }
   const m = q.url.match(/^\/(mac[\w-]*)\/api\/music\/(\w+)/);
   if (!m) return false;
   const [, mac, op] = m, qs = new URL(q.url, 'http://x').searchParams;

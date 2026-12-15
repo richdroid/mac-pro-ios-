@@ -74,13 +74,26 @@ struct ReaderSheet: UIViewControllerRepresentable {
 #endif
 struct ReaderItem: Identifiable { let url: URL; var id: String { url.absoluteString } }
 
-// The Pinned section on Tinker: each row opens its article in Safari; swipe a row to take it off.
+// The Pinned section on Tinker: each row opens its article in Safari. Taken off the way every list in the app is (11-18):
+// Edit in the heading, the red disc at the row's start, never a swipe (it was a swipe, 12-08; polish 12-15).
 struct PinnedSection: View {
     @ObservedObject private var store = PinStore.shared
     @Environment(\.colorScheme) private var scheme
     @Binding var reading: ReaderItem?
+    @State private var editing = false
     var dark: Bool { scheme == .dark }
-    static let ago: RelativeDateTimeFormatter = { let f = RelativeDateTimeFormatter(); f.unitsStyle = .short; return f }()
+    // How long ago, in the app's own units ("22 min ago", "3 h ago", "Yesterday", "3 days ago"), never the formatter's
+    // "3 hr. ago" with its full stops (polish 12-15).
+    static func ago(_ d: Date, now: Date = Date()) -> String {
+        let s = max(now.timeIntervalSince(d), 0)
+        if s < 60 { return "Just now" }
+        if s < 3600 { return "\(Int(s / 60)) min ago" }
+        if s < 86400 { return "\(Int(s / 3600)) h ago" }
+        let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: d), to: Calendar.current.startOfDay(for: now)).day ?? 0
+        if days <= 1 { return "Yesterday" }
+        if days < 7 { return "\(days) days ago" }
+        return d.formatted(.dateTime.month(.abbreviated).day())
+    }
     var body: some View {
         Section {
             if store.pins.isEmpty {
@@ -92,22 +105,28 @@ struct PinnedSection: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
             }
             ForEach(store.pins) { p in
-                Button {
-                    if let u = URL(string: p.url), u.scheme?.hasPrefix("http") == true { reading = ReaderItem(url: u) }
-                } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(p.title).font(.body.weight(.semibold)).multilineTextAlignment(.leading).lineLimit(3)
-                        Text("\(p.source) · \(Self.ago.localizedString(for: p.when, relativeTo: Date()))").font(.footnote).foregroundStyle(ChumbyPalette.sub(dark))
+                HStack(spacing: 12) {
+                    LeadingRemove(editing: editing, label: "Remove \(p.title)") {
+                        store.remove(p)
+                        if store.pins.isEmpty { withAnimation(.snappy) { editing = false } }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3)
-                    .contentShape(Rectangle())
+                    .padding(.trailing, editing ? -19 : -12)
+                    Button {
+                        if let u = URL(string: p.url), u.scheme?.hasPrefix("http") == true { reading = ReaderItem(url: u) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(p.title).font(.body.weight(.semibold)).multilineTextAlignment(.leading).lineLimit(3)
+                            Text("\(p.source) · \(Self.ago(p.when))").font(.footnote).foregroundStyle(ChumbyPalette.sub(dark))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    // While editing, a tap on the words opens nothing: only the disc acts.
+                    .allowsHitTesting(!editing)
+                    .accessibilityHint(editing ? "" : "Opens the article")
                 }
-                .buttonStyle(.plain)
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    Button(role: .destructive) { Haptic.fire(.tick); store.remove(p) } label: { Label("Remove", systemImage: "trash") }
-                }
-                .accessibilityHint("Opens the article")
             }
-        } header: { SectionHead(icon: "pin.fill", text: "Pinned to read") }
+        } header: { EditHead(icon: "pin.fill", text: "Pinned to read", editing: $editing, shown: !store.pins.isEmpty) }
     }
 }
