@@ -944,7 +944,7 @@ enum StartingWords {
         case "player", "playing": return "Loading…"
         default:
             switch s.tryKind {
-            case "retry": return "Trying the next…"
+            case "retry": return "Trying another stream…"
             case "again": return "Trying again…"
             case "covered": return "Starting again…"
             default: return "Sending…"

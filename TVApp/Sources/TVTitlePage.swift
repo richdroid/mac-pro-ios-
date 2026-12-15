@@ -277,7 +277,7 @@ struct TitlePage: View {
         // the player answering and the TV's own word (gate on b97a5e7).
         // And through the moment after the start is over and before the TV's status names it (gate on 654ff00: the
         // stream's chip showed for a frame between "Starting…" and "Playing on the TV").
-        let starting = st.sentToken != nil && (model.starting.map { !$0.failed && $0.token == st.sentToken } ?? (Date().timeIntervalSince(st.sentAt) < 20))
+        let starting = st.sentToken != nil && (model.starting.map { !$0.failed && $0.token == st.sentToken && $0.title == st.cardItem.title } ?? (Date().timeIntervalSince(st.sentAt) < 20))
         // Side by side where the card is wide enough for both in full; otherwise one over the other. Never cut short
         // ("1080p ·…" and "Resu…" on a 224 pt card, CI 53b4243).
         ViewThatFits(in: .horizontal) {
