@@ -91,9 +91,11 @@ struct MacCycleButton: View {
             .disabled(running)
             .accessibilityIdentifier("cycle-start")
             .haptic(.tap, trigger: starting, when: { !$0 && $1 })
+            // Under the button's own label, not the row's edge (CI 8c7fc08: the line's first letter was cut there).
             Text(line.0).font(.footnote).foregroundStyle(line.1)
                 .fixedSize(horizontal: false, vertical: true)
-                .contentTransition(.opacity)
+                .padding(.leading, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .animation(Motion.quick, value: line.0)
                 .accessibilityIdentifier("cycle-line")
         }
