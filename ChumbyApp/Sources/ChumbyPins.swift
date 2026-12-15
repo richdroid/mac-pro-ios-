@@ -81,6 +81,8 @@ struct PinnedSection: View {
     @Environment(\.colorScheme) private var scheme
     @Binding var reading: ReaderItem?
     @State private var editing = false
+    // A pin being taken off: its words fade first, then the row closes, so the next row never slides over them.
+    @State private var leaving: Set<String> = []
     var dark: Bool { scheme == .dark }
     // How long ago, in the app's own units ("22 min ago", "3 h ago", "Yesterday", "3 days ago"), never the formatter's
     // "3 hr. ago" with its full stops (polish 12-15).
@@ -107,8 +109,13 @@ struct PinnedSection: View {
             ForEach(store.pins) { p in
                 HStack(spacing: 12) {
                     LeadingRemove(editing: editing, label: "Remove \(p.title)") {
-                        store.remove(p)
-                        if store.pins.isEmpty { withAnimation(.snappy) { editing = false } }
+                        withAnimation(.easeOut(duration: 0.14)) { _ = leaving.insert(p.id) }
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 150_000_000)
+                            store.remove(p)
+                            leaving.remove(p.id)
+                            if store.pins.isEmpty { withAnimation(.snappy) { editing = false } }
+                        }
                     }
                     .padding(.trailing, editing ? -19 : -12)
                     Button {
@@ -119,8 +126,12 @@ struct PinnedSection: View {
                             Text("\(p.source) · \(Self.ago(p.when))").font(.footnote).foregroundStyle(ChumbyPalette.sub(dark))
                         }
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3)
+                        // The column keeps one width in and out of Edit (the disc's 37 pt are held at its end at rest), so
+                        // Edit and Done slide the words across and never wrap a headline again mid-move.
+                        .padding(.trailing, editing ? 0 : 37)
                         .contentShape(Rectangle())
                     }
+                    .opacity(leaving.contains(p.id) ? 0 : 1)
                     .buttonStyle(.plain)
                     // While editing, a tap on the words opens nothing: only the disc acts.
                     .allowsHitTesting(!editing)

@@ -124,7 +124,7 @@ jobs:
               xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 2 -pose calendar -swipeLog YES
               sleep 12
               # The lead times are written with no-break spaces (leadText).
-              $D "$DEVICE" tap "$(printf 'Wakes you 2\xc2\xa0h\xc2\xa040\xc2\xa0min before work')" || echo "rule row tap failed"
+              $D "$DEVICE" tap "$(printf 'Wakes you 2\xc2\xa0h\xc2\xa040\xc2\xa0min before work, 1\xc2\xa0h\xc2\xa030\xc2\xa0min before anything else')" || echo "rule row tap failed"
               sleep 20
               xcrun simctl io "$DEVICE" screenshot --display=$d dist/chumby-caltap-open-$P.png
               $D "$DEVICE" tap "Back" || echo "Back not found"
