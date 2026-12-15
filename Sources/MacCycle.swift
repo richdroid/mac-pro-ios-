@@ -1,0 +1,142 @@
+import SwiftUI
+
+// Check & restart (Richard, 12-15: "a single restart cycle that tests and ensure everything is in order … it should be
+// automatic with a single button to start it in iphone app"). The Mac runs it by itself (at login, after a power cut,
+// daily, when something looks wrong) and shows its twelve steps large on its own screen (the Console). Here: the one
+// button that starts it, and one line that says how the last run went, or where this one is.
+// GET /api/mac/cycle (its progress), POST /api/mac/cycle/start; both Tailscale only. The run restarts the bridge itself
+// when it must, so a few reads can fail mid-run: the line keeps the last thing it knew and says it's reconnecting.
+
+struct MacCycle: Decodable, Equatable {
+    struct Step: Decodable, Equatable { let id: String; let name: String; let state: String; let say: String? }
+    let id: Double?
+    let state: String
+    let line: String?
+    let startedAt: Double?
+    let endedAt: Double?
+    let held: String?
+    let steps: [Step]?
+    var running: Bool { state == "running" }
+    var list: [Step] { steps ?? [] }
+    var needs: [Step] { list.filter { $0.state == "needs-you" } }
+    var fixed: [Step] { list.filter { $0.state == "fixed" } }
+    var finished: Int { list.filter { ["ok", "fixed", "needs-you"].contains($0.state) }.count }
+}
+
+extension API {
+    func macCycle() async throws -> MacCycle {
+        var r = URLRequest(url: URL(string: "/api/mac/cycle", relativeTo: base)!)
+        r.timeoutInterval = 8; r.cachePolicy = .reloadIgnoringLocalCacheData
+        let (d, resp) = try await session.data(for: r)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw SendError.say(MacFiles.reason(code, d)) }
+        return try JSONDecoder().decode(MacCycle.self, from: d)
+    }
+    func macCycleStart() async throws {
+        var r = URLRequest(url: URL(string: "/api/mac/cycle/start", relativeTo: base)!)
+        r.timeoutInterval = 15; r.httpMethod = "POST"
+        r.setValue(MacFiles.origin(base), forHTTPHeaderField: "Origin")
+        r.setValue("1", forHTTPHeaderField: "x-dash")
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = Data("{}".utf8)
+        let (d, resp) = try await session.data(for: r)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw SendError.say(MacFiles.reason(code, d)) }
+    }
+}
+
+/// The button and its line, under Everything's parts (Control › Everything), beside Restart the Mac.
+struct MacCycleButton: View {
+    let model: AppModel
+    @State private var cycle: MacCycle?
+    @State private var starting = false
+    @State private var missed = 0
+    @State private var fail: String?
+    // The run started from this button: its end is the answer to his tap (one haptic, then).
+    @State private var mine: Double?
+    @State private var answered = 0
+    @State private var answerWarn = false
+
+    private var running: Bool { starting || cycle?.running == true }
+    private static func clock(_ ms: Double) -> String {
+        let d = Date(timeIntervalSince1970: ms / 1000)
+        let t = d.formatted(date: .omitted, time: .shortened)
+        if Calendar.current.isDateInToday(d) { return t }
+        if Calendar.current.isDateInYesterday(d) { return "yesterday " + t }
+        return d.formatted(.dateTime.weekday(.abbreviated)) + " " + t
+    }
+    private var line: (String, Color) {
+        if let fail { return (fail, .red) }
+        guard let c = cycle, c.state != "none" else { return ("Checks the network, the Chumby, the TV and every service, and restarts what’s down. The Mac shows each step.", .secondary) }
+        if starting && !c.running { return ("Starting…", .secondary) }
+        if c.running {
+            let step = min(c.finished + 1, c.list.count)
+            let now = c.list.first { $0.state == "running" }?.name
+            let base = c.list.isEmpty ? "Starting…" : "Checking · step \(step) of \(c.list.count)" + (now.map { " · \($0)" } ?? "")
+            return (missed > 0 ? base + " · reconnecting" : base, .secondary)
+        }
+        let when = c.endedAt.map { " · " + Self.clock($0) } ?? ""
+        let words = (c.line ?? "Done") + when
+        return (words, !c.needs.isEmpty ? .red : !c.fixed.isEmpty ? .orange : .secondary)
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { Task { await start() } } label: {
+                HStack(spacing: 8) {
+                    Text("Check & restart")
+                    if running { ProgressView().controlSize(.small).transition(.opacity) }
+                }
+            }
+            .buttonStyle(.bordered).controlSize(.regular)
+            .disabled(running)
+            .accessibilityIdentifier("cycle-start")
+            .haptic(.tap, trigger: starting, when: { !$0 && $1 })
+            Text(line.0).font(.footnote).foregroundStyle(line.1)
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
+                .animation(Motion.quick, value: line.0)
+                .accessibilityIdentifier("cycle-line")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(Motion.quick, value: running)
+        .haptic(.done, trigger: answered, when: { _, _ in !answerWarn })
+        .haptic(.warn, trigger: answered, when: { _, _ in answerWarn })
+        .taskInFront { await poll() }
+    }
+    // Every 2 s while a run is under way, every 15 s otherwise, only while the page is up.
+    func poll() async {
+        while !Task.isCancelled {
+            if !model.screenOpen {
+                do {
+                    let c = try await model.api.macCycle()
+                    missed = 0
+                    if c != cycle {
+                        if let m = mine, c.id == m || (c.startedAt ?? 0) >= m, !c.running, cycle?.running == true {
+                            answerWarn = !c.needs.isEmpty; answered += 1; mine = nil
+                        }
+                        if mine == -1, c.running { mine = c.id }
+                        withAnimation(Motion.quick) { cycle = c }
+                    }
+                } catch { missed += 1 }
+            }
+            try? await Task.sleep(nanoseconds: running || missed > 0 ? 2_000_000_000 : 15_000_000_000)
+        }
+    }
+    func start() async {
+        fail = nil
+        withAnimation(Motion.quick) { starting = true }
+        defer { withAnimation(Motion.quick) { starting = false } }
+        do {
+            try await model.api.macCycleStart()
+            mine = -1
+            // The run writes its first step within a second or two: read until it shows (the bridge may restart later).
+            for _ in 0..<8 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if let c = try? await model.api.macCycle(), c.running { mine = c.id; withAnimation(Motion.quick) { cycle = c }; break }
+            }
+        } catch {
+            fail = "Didn’t start: " + AppModel.say(error)
+            answerWarn = true; answered += 1
+        }
+    }
+}
