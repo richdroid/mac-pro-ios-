@@ -77,7 +77,8 @@ struct MacSoundSection: View {
                 Image(systemName: current.map(Self.symbol) ?? "speaker.wave.2.fill").foregroundStyle(macBlue).frame(width: 26)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Output").foregroundStyle(Color.primary)
-                    Text(busy == "output" ? "Switching…" : MacMusicSection.plain(current?.name ?? "None")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    // Grey as every row's second line: .secondary inside a Menu's label took the tint (blue, CI b6a7d55).
+                    Text(busy == "output" ? "Switching…" : MacMusicSection.plain(current?.name ?? "None")).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 if busy == "output" { ProgressView().controlSize(.small) }

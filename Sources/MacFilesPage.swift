@@ -348,12 +348,19 @@ struct MacFilesView: View {
             Spacer(minLength: 8)
             trailing
         }
-        // One whole-point height for every row, insets included: rows of fractional height left a 1 px black gap
-        // between two cells (gate 12-14, y=2015 then 2063; a background drawn past the cell didn't cover it).
-        .frame(height: 64)
+        // One whole-point height for every row. Its List settings go on the row's outermost view (asRow): inside the
+        // Button's label they were never read, so the cell kept the system's insets (94 pt rows in CI b6a7d55) and the
+        // card colour drawn past the cell (4c0481e) was never drawn at all.
+        .frame(height: 72)
         .contentShape(Rectangle())
-        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
     }
+    // A 1 px black line between two cells (gate 12-14 y=2015, 2063; CI b6a7d55 y=2279) is the page showing between cells
+    // laid out a third of a point apart: each row's card colour reaches a point under it, beneath the next row.
+    #if os(iOS)
+    static let card = Color(uiColor: .secondarySystemGroupedBackground)
+    #else
+    static let card = Color(white: 0.11)
+    #endif
     func folderRow(_ e: MacFolderList.Entry) -> some View {
         let next = MacFolder(place: folder.place, path: MacFilesStore.join(folder.path, e.name), name: e.name)
         return Button {
@@ -374,6 +381,9 @@ struct MacFilesView: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("files.folder.\(e.name)")
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        // Not past the card's last row, under its rounded corners.
+        .listRowBackground(Self.card.padding(.bottom, e.id == folders.last?.id && (panes || files.isEmpty) ? 0 : -1))
     }
     func fileRow(_ e: MacFolderList.Entry) -> some View {
         let k = MacFilesStore.key(folder.place, MacFilesStore.join(folder.path, e.name))
@@ -397,6 +407,8 @@ struct MacFilesView: View {
             Button { openOnMac(e) } label: { Label("Open on the Mac", systemImage: "desktopcomputer") }
         }
         .accessibilityIdentifier("files.file.\(e.name)")
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .listRowBackground(Self.card.padding(.bottom, e.id == files.last?.id ? 0 : -1))
     }
     func openOnMac(_ e: MacFolderList.Entry) {
         let api = model.api, f = folder
@@ -463,9 +475,10 @@ struct QuickLookView: UIViewControllerRepresentable {
         ql.dataSource = context.coordinator
         ql.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: context.coordinator, action: #selector(Coordinator.close))
         // Asked again once the cover is up: a preview asked for while the cover was still arriving sometimes stayed on
-        // a black page or "Loading…" (CI 68c0745, two postures of three). The first ask is the moment the cover has
-        // landed (CI 4c0481e: the text came 0.9 s after the slide, at the 0.45 s retry); the timed ones stay behind it.
-        for t in [0.45, 1.2, 2.5] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak ql] in ql?.reloadData() } }
+        // a black page or "Loading…" (CI 68c0745, two postures of three). Asked the moment the cover has landed (LookNav),
+        // and once more at 2.5 s only if that one stuck: every ask starts the preview over, and with asks at 0.45, 1.2 and
+        // 2.5 s the text came 1.8 s after the slide (CI b6a7d55) against 0.9 s with one.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak ql] in ql?.reloadData() }
         return LookNav(rootViewController: ql)
     }
     func updateUIViewController(_ nav: LookNav, context: Context) {
