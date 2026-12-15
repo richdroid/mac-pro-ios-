@@ -109,13 +109,14 @@ struct TroubleNote: View {
     var body: some View {
         if !hide.hidden {
             HStack(spacing: 8) {
-                Image(systemName: "wifi.exclamationmark").foregroundStyle(S.soft)
+                // Words only, wrapping inside its column (run 150 review B2: "and ther…" cut; F18: no SF glyphs).
                 Text(nothing ? "Last.fm isn't answering, and there's nothing saved for this yet." : "Last.fm isn't answering. Showing what it last said.")
                     .font(.zune(.subheadline)).foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button { withAnimation(Z.easeOut(0.25)) { hide.until = Date().addingTimeInterval(1800) } } label: {
-                    Image(systemName: "xmark").font(.zune(.subheadline, .semibold)).foregroundStyle(.white)
-                        .frame(width: 32, height: 32).contentShape(Rectangle())
+                    Text("hide").font(.zune(.subheadline)).foregroundStyle(Z.subtle)
+                        .frame(minWidth: 44, minHeight: 32).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Dismiss")

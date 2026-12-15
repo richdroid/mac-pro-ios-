@@ -243,7 +243,7 @@ struct LibraryTab: View {
         let list = isLoved ? [] : m.sorted(kind)
         HStack(alignment: .firstTextBaseline) {
             // The count once it's known: never "0 artists" while the shelf is still being worked out (gate 2a, item 3).
-            Text(isLoved ? "\(number(m.loved.count)) loved" : m.count(kind).map { "\(number($0)) \(kind.noun)" } ?? " ").font(.zune(.title2, .bold)).foregroundStyle(.white)
+            Text(isLoved ? "\(number(m.loved.count)) loved" : m.count(kind).map { "\(number($0)) \(kind.noun)" } ?? " ").font(.zune(.title2, .light)).foregroundStyle(.white)
             Spacer(minLength: 8)
             if !isLoved {
                 Menu {
@@ -251,7 +251,7 @@ struct LibraryTab: View {
                         ForEach(LibSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                 } label: {
-                    Text(m.sort.rawValue).font(.zune(.subheadline, .semibold)).foregroundStyle(.white)
+                    Text(m.sort.rawValue.lowercased()).font(.zune(.subheadline)).foregroundStyle(.white)
                         .padding(.horizontal, 14).frame(height: 36)
                         .wpButton()
                 }
@@ -375,7 +375,8 @@ struct LibrarySearchPage: View {
     @State private var arrived = false
     private var m: LibraryModel { LibraryModel.shared }
     var body: some View {
-        Page {
+        // On the same title line as every detail page (capsRow; run 150 review B5: 140 px lower upright).
+        Page(capsRow: true) {
             VStack(alignment: .leading, spacing: S.head) {
                 VStack(alignment: .leading, spacing: 0) { AppTitle(text: "library"); HubTitle(text: "search", size: 58) }
                 TextField("", text: Binding(get: { m.query }, set: { m.query = $0 }), prompt: Text("artists, albums and songs").foregroundStyle(.black.opacity(0.45)))
@@ -396,7 +397,6 @@ struct LibrarySearchPage: View {
                 .padding(.top, S.head)
             }
         }
-        .padding(.top, S.head)
         .background { Backdrop(ref: Ground.hubs.pick?.ref) }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)

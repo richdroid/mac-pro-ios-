@@ -246,6 +246,8 @@ jobs:
           STEPS="sideslow:6 shot:2 side:2 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:1 sideback:2 sideback:2 shot:2" film pan-start 1 28 -tab 0
           Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:1 sideback:2 sideback:2 shot:2" film pivot-charts 1 26 -tab 1
           Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 shot:2" film pivot-library 1 24 -tab 2
+          # F11 (12-15): Library's "search" row opens its own page, the keyboard up on arrival; Back by the strip's.
+          STEPS="tap=0.15,0.19:6 shot:2 shot:3 edgeslow:3 shot:2" film search-push 1 20 -tab 2
           STEPS="slow:10 shot:2 fling:2 shot:2 fling:2 shot:2 pull:2 flingback:2 flingback:2" film scroll-now 1 26 -tab 0 -panel 1
           # Today scrolled with one thing off at a time (the cover wall, the drifting name): which one costs the frames
           # that scroll-now-idle does not lose (run 44 gate, blocker 6).

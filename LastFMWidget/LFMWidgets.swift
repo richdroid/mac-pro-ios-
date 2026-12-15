@@ -352,9 +352,8 @@ struct StaleChip: View {
 
 struct Flame: View {
     var body: some View {
-        Image(systemName: "flame.fill")
-            .foregroundStyle(LinearGradient(colors: [.yellow, .orange, WS.accent], startPoint: .top, endPoint: .bottom))
-            .widgetAccentable()
+        // The word, not a glyph: WP8's iconic tile titles its count in words (fidelity-audit-1214 F20, run 150 review).
+        Text("streak").fontWeight(.light).foregroundStyle(WS.accent).widgetAccentable()
     }
 }
 
@@ -368,13 +367,13 @@ struct StreakBody: View {
             ZStack {
                 AccessoryWidgetBackground()
                 VStack(spacing: -2) {
-                    Image(systemName: "flame.fill").font(.zune(size: 13))
+                    Text("streak").font(.zune(size: 10))
                     Text(n).font(.zune(size: 20)).monospacedDigit().minimumScaleFactor(0.5).lineLimit(1).padding(.horizontal, 6)
                 }
             }
             .widgetAccentable()
         case .accessoryInline:
-            Label(entry.streak.map { "\($0.formatted()) \($0 == 1 ? "day" : "days") in a row" } ?? "Your streak", systemImage: "flame.fill")
+            Text(entry.streak.map { "\($0.formatted()) \($0 == 1 ? "day" : "days") in a row" } ?? "your streak")
         default:
             if entry.streak == nil {
                 // Nothing to count yet (Last.fm hasn't answered, or the app hasn't handed over the streak): the flame and one calm line.
@@ -388,7 +387,6 @@ struct StreakBody: View {
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Flame().font(.zune(size: 22))
                         Text(n).font(.zune(size: 42, .light)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).widgetAccentable()
                     }
                     Text(entry.streak == 1 ? "day in a row" : "days in a row").font(.zune(.subheadline)).foregroundStyle(WS.soft).lineLimit(1)

@@ -1241,11 +1241,15 @@ struct W8Hub: View {
                         HStack(alignment: .top, spacing: 80 * u) {
                             // Two sections or fewer: both whole on the screen at rest, never the last one's controls cut by
                             // its edge (run 144 whole-app review, blocker 5: scrobbling's "Disconnect" read "Disc").
-                            let room = g.size.width - left - insets.trailing - 40 * u - 80 * u * CGFloat(max(0, sections.count - 1))
-                            let want = sections.reduce(CGFloat(0)) { $0 + width($1.id) * u }
-                            let fit: CGFloat = sections.count <= 2 && want > room ? max(0.6, room / want) : 1
+                            // With more sections, the first two whole at rest and the third peeking (run 150 review B2: now
+                            // playing's "song" column cut "Nov 22, 202" at the edge).
+                            let lead = Array(sections.prefix(2))
+                            let room = g.size.width - left - insets.trailing - 40 * u - 80 * u * CGFloat(max(0, lead.count - 1))
+                            let want = lead.reduce(CGFloat(0)) { $0 + width($1.id) * u }
+                            let fit: CGFloat = want > room ? max(0.6, room / want) : 1
                             ForEach(sections) { p in
-                                let w = min(width(p.id) * u * fit, g.size.width - left - 40 * u)
+                                let scale = sections.count <= 2 || lead.contains(where: { $0.id == p.id }) ? fit : 1
+                                let w = min(width(p.id) * u * scale, g.size.width - left - 40 * u)
                                 // A section with no header of its own (""): its content's own section names head it, one
                                 // header per section as W8.1's hub has (fidelity-audit-1214 F13: "your listening" over "your tide").
                                 let hsub = p.header.isEmpty ? 0 : sub
