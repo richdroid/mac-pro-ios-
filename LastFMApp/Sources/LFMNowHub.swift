@@ -231,7 +231,9 @@ struct SongStats: View {
                 BigFigures(items: [
                     stats.track?.listeners.map { (compact($0), "listeners") },
                     stats.track?.plays.map { (compact($0), "plays on Last.fm") },
-                    (stats.track?.userPlays ?? stats.trackStory?.plays).map { (number($0), $0 == 1 ? "your play" : "your plays") },
+                    // One source with the now-playing line's "your 4th play" (run 157 review: "4 your plays" beside "first listen"): his
+                    // whole history on the phone once it's in, Last.fm's count before.
+                    (HistorySync.shared.complete ? (stats.trackStory?.plays ?? stats.track?.userPlays) : (stats.track?.userPlays ?? stats.trackStory?.plays)).map { (number($0), $0 == 1 ? "your play" : "your plays") },
                     stats.track?.duration.map { (String(format: "%d:%02d", $0 / 60, $0 % 60), "length") },
                 ].compactMap { $0 }).padding(.horizontal, S.margin)
                 let when = WhenFigures.items(stats.trackStory, noun: "songs")
@@ -261,7 +263,7 @@ struct ArtistStats: View {
     private var store: Store { Store.shared }
     var body: some View {
         if let s = store.shown {
-            let mine = stats.artist?.userPlays ?? stats.artistStory?.plays
+            let mine = HistorySync.shared.complete ? (stats.artistStory?.plays ?? stats.artist?.userPlays) : (stats.artist?.userPlays ?? stats.artistStory?.plays)
             StatsPage(title: s.artist, byline: stats.artist?.tags.prefix(3).joined(separator: " · "), open: .artist(s.artist)) {
                 BigFigures(items: [
                     stats.artist?.listeners.map { (compact($0), "listeners") },
@@ -293,7 +295,7 @@ struct AlbumStats: View {
     private var store: Store { Store.shared }
     var body: some View {
         if let s = store.shown, !s.album.isEmpty {
-            let mine = stats.album?.userPlays ?? stats.albumStory?.plays
+            let mine = HistorySync.shared.complete ? (stats.albumStory?.plays ?? stats.album?.userPlays) : (stats.album?.userPlays ?? stats.albumStory?.plays)
             StatsPage(title: s.album, byline: s.artist, open: .album(s.artist, s.album)) {
                 BigFigures(items: [
                     stats.album?.listeners.map { (compact($0), "listeners") },
