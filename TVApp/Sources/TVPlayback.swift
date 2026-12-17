@@ -1172,7 +1172,9 @@ struct EpisodePanel: View {
         ShowEpisodes(titled: true, pinsHeader: true, picked: { panel.close() })
             .frame(maxWidth: 640).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.top, 18)
-            .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            // Edge to edge over the Remote, on the app's glass, not a grey card inset 12 pt (12-16 designer review; the
+            // 11-10 rule against inset floating cards folded).
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
             .overlay(alignment: .topTrailing) {
                 // The system's own close key (its glyph, its glass, its size), as on a sheet: not one drawn by hand.
                 Button(role: .close) { model.tick(); panel.close() }

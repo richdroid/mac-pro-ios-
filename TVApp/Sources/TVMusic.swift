@@ -91,6 +91,9 @@ struct MusicTab: View {
     @State private var atTop = true
     @ObservedObject private var mintHome = BrowseStore.shared(.mint)
     @ObservedObject private var lyrics = MusicDetailStore.shared.presence
+    // Up next opens in place: the cover steps down to a thumbnail beside the names and the queue takes the room under the
+    // keys; the same key closes it (rework 1202 §5.3; 12-16 designer review: a floating sheet with Done and Reorder).
+    @ObservedObject private var showing = QueueStore.shared.showing
     var music: TVStatus.Music? { model.nowMusic }
     // A film, show or video on the TV is the Remote's: Music doesn't show Mint's last song as a full player over it.
     var videoOn: Bool { model.videoIsCurrent }
@@ -198,13 +201,34 @@ struct MusicTab: View {
         .settledAnimation(.easeOut(duration: 0.25), value: lyrics.shows)
         .settledAnimation(.easeOut(duration: 0.25), value: mintHome.rows.map(\.title))
     }
+    // The player with Up next open in its place (one column).
+    @ViewBuilder func queueMode(_ m: TVStatus.Music) -> some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 12) {
+                Cover(url: URL(string: m.art)) { Color.white.opacity(0.08) }
+                    .aspectRatio(1, contentMode: .fit).frame(width: 64, height: 64)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                titles(m.title, [m.artist, m.album], caption: model.songEnded(m) ? "Last played" : nil)
+            }
+            MusicNowControls(music: m)
+            QueueList(dismiss: { withAnimation(.easeOut(duration: 0.25)) { showing.on = false } })
+        }
+        .padding(.horizontal, 20).padding(.top, 6)
+    }
     var body: some View {
         Group {
-            if panes {
+            if !panes, showing.on, hasSong, let m = music {
+                queueMode(m).transition(.opacity)
+            } else if panes {
                 FoldSplit {
                     ScrollView { now.padding(.horizontal, 20).padding(.top, Self.paneTop).padding(.bottom, 20) }.modifier(MusicSeenHeight(seen: $seen)).modifier(MusicVisible(bottom: $visibleBottom, atTop: $atTop)).backToTop()
                 } right: {
-                    ScrollView { belowPlayer.padding(.horizontal, 20).padding(.top, Self.paneTop).padding(.bottom, 20) }.backToTop().modifier(PaneFoot())
+                    // Open flat, Up next is the right pane's while it's open.
+                    if showing.on, hasSong {
+                        QueueList(dismiss: { withAnimation(.easeOut(duration: 0.25)) { showing.on = false } }).padding(.horizontal, 20).padding(.top, Self.paneTop)
+                    } else {
+                        ScrollView { belowPlayer.padding(.horizontal, 20).padding(.top, Self.paneTop).padding(.bottom, 20) }.backToTop().modifier(PaneFoot())
+                    }
                 }
             } else {
                 ScrollView {
@@ -220,7 +244,9 @@ struct MusicTab: View {
             }
         }
         .environment(\.keysInScroll, true)
-        .modifier(QueueSheetHost(panes: panes))
+        .animation(.easeOut(duration: 0.25), value: showing.on)
+        // Leaving the tab closes Up next, so Music opens on the player next time.
+        .onDisappear { showing.on = false }
     }
 }
 
