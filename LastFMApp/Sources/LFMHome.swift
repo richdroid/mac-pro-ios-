@@ -1337,24 +1337,44 @@ private struct SemanticZoom: View {
     let u: CGFloat
     let left: CGFloat
     let go: (String) -> Void
+    // Windows 8.1's zoomed-out Start: each group as a miniature of its own tiles, its name under it, never flat colour
+    // squares with a glyph and a word (run 157 reviews; Richard 12-05: "colored text only tiles r literally knockoff").
     var body: some View {
-        let items: [(String, String, String)] = [("z-hero", Store.shared.shown?.nowPlaying == true ? "now playing" : "last played", "music.note"),
-                                                 ("z-start", "start", "square.grid.2x2"), ("z-menu", "menu", "list.bullet")]
-        HStack(spacing: 20 * u) {
-            ForEach(items, id: \.0) { id, name, icon in
-                Button { go(id) } label: {
-                    ZStack(alignment: .bottomLeading) {
-                        W8Theme.tile(name)
-                        Image(systemName: icon).font(.system(size: 54 * u, weight: .light)).foregroundStyle(.white)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        Text(name).font(.zuneLower(size: 28 * u)).foregroundStyle(.white).padding(14 * u)
+        let store = Store.shared
+        let hero = store.shown
+        let covers = Array(Quickplay.albums(store.recent).prefix(6))
+        HStack(alignment: .top, spacing: 40 * u) {
+            group("z-hero", hero?.nowPlaying == true ? "now playing" : "last played") {
+                if let hero { ArtView(hero.art, px: 400, corner: 0) } else { W8Theme.tile("now") }
+            }
+            group("z-start", "start") {
+                let cell = (230 * u - 3 * 6 * u) / 3
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: 6 * u), count: 3), spacing: 6 * u) {
+                    ForEach(Array(covers.enumerated()), id: \.offset) { _, c in
+                        ArtView(ArtRef(artist: c.artist, album: c.album, url: c.image), px: 160, corner: 0).frame(width: cell, height: cell)
                     }
-                    .frame(width: 230 * u, height: 230 * u)
                 }
-                .buttonStyle(W8Press())
+                .frame(width: 230 * u, height: 230 * u, alignment: .topLeading)
+            }
+            group("z-menu", "menu") {
+                VStack(alignment: .leading, spacing: 4 * u) {
+                    ForEach(["profile", "charts", "library", "discover", "history"], id: \.self) { w in
+                        Text(w).font(.zuneLower(size: 34 * u)).foregroundStyle(.white).lineLimit(1)
+                    }
+                }
+                .frame(width: 230 * u, height: 230 * u, alignment: .topLeading)
             }
         }
         .padding(.leading, left)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+    private func group<C: View>(_ id: String, _ name: String, @ViewBuilder _ face: () -> C) -> some View {
+        Button { go(id) } label: {
+            VStack(alignment: .leading, spacing: 10 * u) {
+                face().frame(width: 230 * u, height: 230 * u).clipped()
+                Text(name).font(.w8UI(20 * u, .light)).foregroundStyle(.white).lineLimit(1)
+            }
+        }
+        .buttonStyle(W8Press())
     }
 }
