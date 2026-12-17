@@ -1538,7 +1538,7 @@ struct RemoteTab: View {
                 // While the big wake key is up in the pad's ring, these step back, dimmed in their places: one way to wake the
                 // TV on the page, and nothing lit that does nothing (tv-pass-1122).
                 // One order everywhere: Back, the keyboard key, Home, Menu (the board's row and the pad's corners).
-                GlassKey(icon: "chevron.left", label: "Back", key: "back", size: grid.key).sleepDim(wakeShown).slot()
+                GlassKey(icon: "arrow.uturn.backward", label: "Back", key: "back", size: grid.key).sleepDim(wakeShown).slot()
                 // Lit while typing; typing begins at its touch-down.
                 KeyboardKey(size: grid.key, wants: wantsText)
                 .sleepDim(wakeShown)
@@ -1834,7 +1834,7 @@ struct RemoteTab: View {
     // One of the four keys by the pad: Back, Home, the keyboard key (lit while typing), Menu.
     @ViewBuilder func boardKey(_ i: Int, _ size: CGFloat) -> some View {
         switch i {
-        case 0: GlassKey(icon: "chevron.left", label: "Back", key: "back", size: size).sleepDim(wakeShown)
+        case 0: GlassKey(icon: "arrow.uturn.backward", label: "Back", key: "back", size: size).sleepDim(wakeShown)
         case 1: GlassKey(icon: "house.fill", label: "Home", key: "home", size: size).sleepDim(wakeShown)
         case 2:
             KeyboardKey(size: size, wants: wantsText)
@@ -2773,6 +2773,16 @@ struct Transport: View {
                 // Idle, ⏯ is live only when there is a song of Mint's to carry on with; with none it would send a bare play
                 // to whatever holds the TV's media key (gate on 56b9d60), so it waits dimmed with the others.
                 .idleDim(idle && model.nowMusic == nil)
+                // Idle with a song of Mint's to carry on: ⏯ says it's the music's key (12-16 reviews: a half-lit ⏯ among
+                // dead keys, nobody could tell what it would do).
+                .overlay(alignment: .topTrailing) {
+                    if idle, model.nowMusic != nil {
+                        Image(systemName: "music.note").font(.system(size: 11, weight: .bold)).foregroundStyle(.black)
+                            .frame(width: 22, height: 22).background(.white, in: Circle()).offset(x: 4, y: -4)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .accessibilityHint(idle && model.nowMusic != nil ? "Plays the last song in Mint" : "")
                 .contextMenu {
                     Button("Stop", systemImage: "stop.fill") {
                         // Held while a flicked film is still starting, it calls the start off too.

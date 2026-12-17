@@ -328,7 +328,10 @@ struct TitlePage: View {
     @ViewBuilder func chips(onTV: Bool, starting: Bool) -> some View {
         if onTV { chipText("Playing on the TV", icon: "play.tv.fill", lit: true) }
         // 12-15: the start's own step in place of a bare "Starting…" for its ten seconds (the Remote's words, StartingWords).
-        else if starting { HeldWord(word: startWord, key: "card \(st.sentToken ?? "") \(st.cardItem.title)") { chipText($0, icon: "tv", lit: true) } }
+        else if starting {
+            let s = model.starting.flatMap { $0.token == st.sentToken && $0.phase == "player" && !$0.played ? $0 : nil }
+            HeldWord(word: startWord, key: "card \(st.sentToken ?? "") \(st.cardItem.title)", later: s.map { ($0.phaseAt, 8, "Still loading…") }) { chipText($0, icon: "tv", lit: true) }
+        }
         else if st.ref != nil {
             // What the card does, said once on it: the ticked stream row under it already names the stream, and a pill with
             // the stream on the card read as a button that did nothing (designer audit, 12-09).
