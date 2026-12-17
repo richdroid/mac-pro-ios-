@@ -410,7 +410,8 @@ struct DaySection: View {
                     }
                 }
                 .frame(height: 132)
-                if let held { callout(bySlot[held] ?? [], hour: (start + held) % 24).offset(y: -8) }
+                // Kept inside the content's width, clear of the strip's Back (run 157 early review: lfm-scrub, the time cut).
+                if let held { callout(bySlot[held] ?? [], hour: (start + held) % 24).clearOfStrip().offset(y: -8) }
             }
             .id(colours)
         }
