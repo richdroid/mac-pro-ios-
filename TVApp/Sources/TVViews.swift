@@ -970,6 +970,10 @@ struct MirrorView: View {
         // Mint's song: its cover, sharp on its blur, never the dark box the capture of Mint's screen often was (audit of
         // 5b7b503).
         if model.musicIsCurrent, let m = model.nowMusic, !m.art.isEmpty { return URL(string: m.art) }
+        // Opening, before a fresh reading: the song the kept status had on, rather than an empty box and then the TV's
+        // glyph for seconds (pre-gate on r1, tour 11.6-14.6 s).
+        if model.staleStatus, model.starting == nil, !model.videoIsCurrent, let m = model.nowMusic, !m.art.isEmpty,
+           m.playing || model.status?.app == "com.codex.musicwebtv" { return URL(string: m.art) }
         guard model.mirrorLive else { return nil }
         // Including the status kept from last time, on opening, so the first frame is the poster it'll stay, not the last
         // still of the screen swapped for the poster a moment later (r17).
