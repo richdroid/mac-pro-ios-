@@ -466,6 +466,7 @@ struct Page<C: View>: View {
                 }
                 .contentMargins(.top, max(0, first), for: .scrollContent)
                 .contentMargins(.bottom, Win.foot(g), for: .scrollContent)
+                .stripKeepOut(under)
                 .ignoresSafeArea(.container, edges: [.horizontal, .top])
                 // No mask (the keep-out box's): pages stay inside the strip's inset since 12-10, and a mask on every page's
                 // scroll was an offscreen pass in every frame, folds and turns included.
@@ -578,4 +579,31 @@ struct StripMask: View {
             .compositingGroup()
             .allowsHitTesting(false)
     }
+}
+
+// Pages run under the side strip (Richard 12-16, "Every page under strip"), but nothing is drawn under its clock, Wi-Fi and
+// Back: the scroll is cut out of the strip's keep-out box (the strip's width plus 8 pt, from the screen's top to Back's
+// foot plus 8 pt), hard-edged as WP cut at the screen's edge. A plain even-odd shape mask, not the old faded blend
+// (12-10: the blend's offscreen pass cost every frame of folds and turns). Run 157 lfm-bio: the first paragraph under Back.
+struct StripKeepOut: ViewModifier {
+    let strip: CGFloat
+    func body(content: Content) -> some View {
+        if strip > 0 {
+            content.mask {
+                GeometryReader { m in
+                    let f = m.frame(in: .global), w = Win.bounds.width
+                    let box = CGRect(x: w - strip - 8, y: -2000, width: strip + 2008, height: 2000 + StripBox.bottom)
+                        .offsetBy(dx: -f.minX, dy: -f.minY)
+                    Path { p in
+                        p.addRect(CGRect(x: -4000, y: -4000, width: m.size.width + 8000, height: m.size.height + 8000))
+                        p.addRect(box)
+                    }
+                    .fill(style: FillStyle(eoFill: true))
+                }
+            }
+        } else { content }
+    }
+}
+extension View {
+    func stripKeepOut(_ strip: CGFloat) -> some View { modifier(StripKeepOut(strip: strip)) }
 }

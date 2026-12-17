@@ -489,6 +489,7 @@ struct Pager: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .contentMargins(.top, max(0, head - cut), for: .scrollContent)
+            .stripKeepOut(under)
                 // No mask (the keep-out box's): pages stay inside the strip's inset since 12-10, and a mask on every page's
                 // scroll was an offscreen pass in every frame, folds and turns included.
             .padding(.top, cut)
