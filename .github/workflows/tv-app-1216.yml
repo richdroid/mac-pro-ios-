@@ -75,7 +75,8 @@ jobs:
             && python3 -c 'import sys; f,p=sys.argv[1:]; m="if args[1] == \"touch\" || args[1] == \"drag\" {"; s=open(f).read(); assert m in s; open(f,"w").write(s.replace(m, open(p).read()+m, 1))' "$F" $GITHUB_WORKSPACE/ci/flick-hands/devicehub-path.swift \
             && swift build -c release 2>&1 | tail -1)
           D=/tmp/dh/.build/release/devicehubctl
-          open -a DeviceHub; sleep 10
+          # Pointed at this device (Simulator.app's own flag), and given time: r3 never attached in 2 minutes.
+          open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"; sleep 20
           # Device Hub answers for this device before any fold or turn (r0, r1: "No control. This device has: " with an
           # empty list, so nothing unfolded or turned; the Rotation rig's fix, bde90ca): asked for up to 3 min, reopened every 30 s.
           # Detached only when it lists no controls at all; a pose it's already in is refused with the others listed.
@@ -83,13 +84,19 @@ jobs:
           dh_ready() {
             local i out
             [ "${DH_DEAD:-0}" = 1 ] && return 1
-            for i in $(seq 1 24); do
+            for i in $(seq 1 60); do
               # The probe is the part's own pose, so asking again mid-run never folds an open phone.
               out=$($D "$DEVICE" pose $([ "$PART" = open ] && echo open || echo closed) 2>&1)
               if ! dh_detached "$out"; then echo "device hub ready after $((i * 5 - 5)) s"; return 0; fi
               # Brought forward, never quit: DeviceHub is Xcode 27's simulator host, and quitting it cut CoreSimulatorService
               # for the rest of a run (Rotation run 155, e580a7a).
-              if [ $((i % 6)) = 0 ]; then echo "device hub not attached yet ($out)"; open -a DeviceHub; fi
+              if [ $((i % 6)) = 0 ]; then
+                echo "device hub not attached yet ($out)"
+                # Brought forward with the device named, and the device's display woken by a screenshot and a launch.
+                open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"
+                xcrun simctl io "$DEVICE" screenshot /tmp/wake.png > /dev/null 2>&1
+                xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null 2>&1; sleep 2; xcrun simctl terminate "$DEVICE" com.apple.Preferences > /dev/null 2>&1
+              fi
               sleep 5
             done
             echo "DEVICE HUB NEVER ATTACHED" | tee -a dist/PROBLEMS.txt
