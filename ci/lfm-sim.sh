@@ -13,6 +13,27 @@ sim_setup() {
   git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
   D=/tmp/dh/.build/release/devicehubctl
   open -a DeviceHub; sleep 10
+  dh_ready
+}
+
+# Device Hub answers for this device: its pose controls are listed (run 153's films job: DeviceHub opened 10 s after a
+# 404 s build had not attached to the simulator yet, "No \"Closed\" control. This device has: " with an empty list, and every
+# fold and turn of the films failed, leaving 25 black stubs). Asked again for up to 3 minutes, DeviceHub reopened and the
+# simulator's window brought forward every 30 s; the job says so loudly if it never answers.
+dh_ready() {
+  local i out
+  for i in $(seq 1 36); do
+    out=$($D "$DEVICE" pose closed 2>&1)
+    if ! printf '%s' "$out" | grep -q 'No "'; then echo "device hub ready after $((i * 5 - 5)) s"; return 0; fi
+    if [ $((i % 6)) = 0 ]; then
+      echo "device hub not attached ($out); reopening"
+      osascript -e 'quit app "DeviceHub"' >/dev/null 2>&1 || killall DeviceHub 2>/dev/null
+      open -a Simulator; sleep 3; open -a DeviceHub
+    fi
+    sleep 5
+  done
+  echo "::error::DEVICE HUB NEVER ATTACHED: folds and turns will fail"
+  return 1
 }
 
 # Turn the phone until a display's screenshot has the shape wanted. Device Hub's rotate numbers didn't land the same way
@@ -24,15 +45,17 @@ orient() {
     xcrun simctl io "$DEVICE" screenshot --display=$display /tmp/o.png > /dev/null 2>&1
     w=$(sips -g pixelWidth /tmp/o.png 2>/dev/null | awk '/pixelWidth/{print $2}'); h=$(sips -g pixelHeight /tmp/o.png 2>/dev/null | awk '/pixelHeight/{print $2}')
     if [ -n "$w" ] && { { [ $want = portrait ] && [ "$w" -lt "$h" ]; } || { [ $want = landscape ] && [ "$w" -gt "$h" ]; }; }; then echo "orient $want $display: ${w}x${h}"; return 0; fi
-    $D "$DEVICE" rotate $r || true; sleep 4
+    if $D "$DEVICE" rotate $r 2>&1 | grep -q 'No "'; then dh_ready; $D "$DEVICE" rotate $r || true; fi; sleep 4
   done
   echo "orient $want $display FAILED (${w}x${h})"
 }
 
 # Folded upright (display 1), open upright (display 3) or open flat (display 3).
-folded() { $D "$DEVICE" pose closed || true; sleep 4; orient portrait 1; }
-upright() { $D "$DEVICE" pose open || true; sleep 8; orient portrait 3; sleep 4; }
-flat() { $D "$DEVICE" pose open || true; sleep 6; orient landscape 3; sleep 4; }
+# A pose that Device Hub refuses (its controls gone) waits for it to attach again, then is tried once more.
+dh_pose() { local out; out=$($D "$DEVICE" pose $1 2>&1); printf '%s\n' "$out" | grep -q 'No "' && { echo "pose $1 refused: $out"; dh_ready && $D "$DEVICE" pose $1; }; return 0; }
+folded() { dh_pose closed; sleep 4; orient portrait 1; }
+upright() { dh_pose open; sleep 8; orient portrait 3; sleep 4; }
+flat() { dh_pose open; sleep 6; orient landscape 3; sleep 4; }
 
 # Touches checked, not assumed (gate on build 70: closed after the open-flat films, the outer display came up portrait but
 # upside down, so its shape passed orient and every swipe arrived turned 180 degrees). One test swipe toward the next page

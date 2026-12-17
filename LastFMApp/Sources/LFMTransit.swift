@@ -339,10 +339,13 @@ struct AfterTurn<C: View>: View {
             still.layer.add(o, forKey: "out")
             exitEnds = CACurrentMediaTime() + W8.exitPage
         }
-        if !w8, continuum == nil {
+        if !w8 {
+            // The screen answers at the tap (run 150 review A1): WP7's turnstile out, or continuum's page out (the tapped
+            // row stays whole over it until the page is ready).
             let at = CACurrentMediaTime() + 0.005
             outAt = at
-            turnOut(box, at: at)
+            if continuum == nil { turnOut(box, at: at) } else { Self.continuumOut(box, at: at) }
+            HitchLog.shared.note("turn \(what) out at tap")
         }
         HitchLog.shared.note("turn \(what) tap")
         MotionProbe.shared.note("turn \(what) tap")
@@ -464,13 +467,16 @@ struct AfterTurn<C: View>: View {
                 a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
                 return a
             }
-            box.layer.add(anim("transform.scale", 1, 1.1, t0, 0.12, CAMediaTimingFunction(name: .easeIn)), forKey: "cOut")
-            box.layer.add(anim("opacity", 1, 0, t0, 0.12, CAMediaTimingFunction(name: .linear)), forKey: "cFade")
+            // The page around the item went at the tap (A1); else it goes now.
+            let cOut = outAt ?? t0
+            if outAt == nil { Self.continuumOut(box, at: t0) }
+            outAt = nil
+            let itemAt = max(t0, cOut + 0.12)
             // The tapped item stays whole while the page around it goes (fidelity-audit-1214 F25: it faded with the page, so
             // the eye lost the name), then leaves on its own once the page has gone.
             if let item = itemShot {
-                item.layer.add(anim("transform.translation.y", 0, 40, t0 + 0.12, 0.152, CAMediaTimingFunction(name: .easeIn)), forKey: "cItem")
-                item.layer.add(anim("opacity", 1, 0, t0 + 0.12, 0.152, CAMediaTimingFunction(name: .linear)), forKey: "cItemFade")
+                item.layer.add(anim("transform.translation.y", 0, 40, itemAt, 0.152, CAMediaTimingFunction(name: .easeIn)), forKey: "cItem")
+                item.layer.add(anim("opacity", 1, 0, itemAt, 0.152, CAMediaTimingFunction(name: .linear)), forKey: "cItemFade")
             }
             sh?.removeFromSuperview()
             let r = v.convert(v.bounds, to: win)
@@ -480,7 +486,7 @@ struct AfterTurn<C: View>: View {
                 pic.frame = nav.view.convert(r, from: win)
                 nav.view.insertSubview(pic, belowSubview: nav.navigationBar)
             } else { win.addSubview(pic) }
-            let begin = t0 + 0.12 + 0.152
+            let begin = itemAt + 0.152
             pic.layer.opacity = 0
             pic.layer.add(anim("transform.scale", 0.5, 1, begin, 0.35, ease), forKey: "cIn")
             pic.layer.add(anim("opacity", 0, 1, begin, 0.35, ease), forKey: "cInFade")
@@ -609,6 +615,17 @@ struct AfterTurn<C: View>: View {
         HitchLog.shared.note(String(format: "turn %@ moves at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
         MotionProbe.shared.note(String(format: "turn %@ moves %.0f", label, ms))
         busy = false
+    }
+
+    // Continuum's page out (WinJS phone): the screen around the tapped item scales 1 → 1.1 and fades, 120 ms.
+    private static func continuumOut(_ box: UIView, at t0: CFTimeInterval) {
+        for (key, path, from, to, f) in [("cOut", "transform.scale", 1.0, 1.1, CAMediaTimingFunctionName.easeIn), ("cFade", "opacity", 1.0, 0.0, .linear)] {
+            let a = CABasicAnimation(keyPath: path); a.fromValue = from; a.toValue = to
+            a.beginTime = t0; a.duration = 0.12; a.timingFunction = CAMediaTimingFunction(name: f)
+            a.fillMode = .both; a.isRemovedOnCompletion = false
+            a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            box.layer.add(a, forKey: key)
+        }
     }
 
     // The still swings out about its left edge: WP7's turnstile out (ExponentialEase(6) in, 0.25 s), begun at the tap so the
