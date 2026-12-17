@@ -211,7 +211,13 @@ struct WPLoopColumn: View {
         .contentMargins(.vertical, CGFloat(rows / 2) * (cell + 6), for: .scrollContent)
         .scrollIndicators(.hidden)
         .frame(width: cell, height: cell * CGFloat(rows) + 6 * CGFloat(rows - 1))
+        // Set once laid out as well (run 157 Fable review: a column set before its first layout sat a row off the others).
         .onAppear { pos = (reps / 2) * n + (values.firstIndex(of: value) ?? 0) }
+        .task {
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            let want = (reps / 2) * n + (values.firstIndex(of: value) ?? 0)
+            pos = nil; pos = want
+        }
         .onChange(of: pos) { _, p in if let p, values[p % n] != value { value = values[p % n] } }
         .onChange(of: value) { _, v in
             // Clamped from outside (the 31st in a 30-day month): the column follows.
