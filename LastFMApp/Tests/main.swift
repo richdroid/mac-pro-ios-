@@ -289,5 +289,17 @@ do {
     check(LocalDay.parts(LocalDay.key(year: 2026, month: 3, day: 8)) == (2026, 3, 8), "picker: the spring-forward day")
 }
 
+// Taste (a friend's page): alike lists score high, unrelated ones zero, one shared obsession doesn't make a match.
+do {
+    let me = [("Charli xcx", 900), ("Caroline Polachek", 400), ("SOPHIE", 300), ("Kate Bush", 50)]
+    check(abs(TasteMatch.score(me, me) - 1) < 1e-9, "taste: the same list is a perfect match")
+    check(TasteMatch.score(me, [("Slayer", 500), ("Metallica", 300)]) == 0, "taste: nothing shared is zero")
+    let one = TasteMatch.score(me, [("Charli xcx", 5000), ("Slayer", 900), ("Metallica", 800), ("Megadeth", 700), ("Anthrax", 600)])
+    check(one < 0.45, "taste: one shared artist alone isn't very high", "\(one)")
+    check(TasteMatch.word(0.7) == "super" && TasteMatch.word(0.2) == "medium" && TasteMatch.word(0.01) == "very low", "taste: the tasteometer's words")
+    check(TasteMatch.shared(me, [("kate bush", 100), ("SOPHIE", 10), ("Slayer", 3)]) == ["SOPHIE", "Kate Bush"], "taste: shared artists, case aside, most shared first")
+    check(TasteMatch.score([], me) == 0, "taste: an empty list scores zero")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

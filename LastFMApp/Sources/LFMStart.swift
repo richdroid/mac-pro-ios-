@@ -220,7 +220,8 @@ struct FriendsList: View {
             ForEach(friends.heard) { f in
                 let song = Scrobble(id: "friend|\(f.name)|\(f.track)", title: f.track, artist: f.artist, album: "", image: f.image, date: nil,
                                     nowPlaying: f.now, loved: false, url: nil)
-                Button { if PinMenu.shared.swallowsTap() { return }; open(Go(route: .track(song), zoom: nil)) } label: {
+                // The friend's own page (warden #71); their song is the first thing on it.
+                Button { if PinMenu.shared.swallowsTap() { return }; open.friend(f.name) } label: {
                     HStack(spacing: S.gap) {
                         ArtView(song.art, px: 156, corner: 0).frame(width: S.art, height: S.art)
                         VStack(alignment: .leading, spacing: 2) {

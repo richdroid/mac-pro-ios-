@@ -80,6 +80,8 @@ enum Nav: Hashable, Sendable {
     case datePick(Bool)
     // An artist's whole biography (warden #84).
     case bio(String)
+    // A friend's page (warden #71).
+    case friend(String)
     case search
     case weeks
 }
@@ -149,6 +151,13 @@ struct RootView: View {
                 withTransaction(tr) { stack.wrappedValue.append(.bio(a)) }
             }
         }
+        opener.friend = { u in
+            guard !PushTurn.shared.busy else { return }
+            PushTurn.shared.forward("hub", waitsForPage: true) {
+                var tr = Transaction(); tr.disablesAnimations = true
+                withTransaction(tr) { stack.wrappedValue.append(.friend(u)) }
+            }
+        }
         OpenRoute.main = opener
         opener.search = {
             guard !PushTurn.shared.busy else { return }
@@ -193,6 +202,7 @@ struct RootView: View {
                             case .tagEdit(let r): TagEditPage(ref: r)
                             case .datePick(let from): DatePickPage(from: from)
                             case .bio(let a): BioPage(artist: a)
+                            case .friend(let u): FriendPage(user: u)
                             case .search: LibrarySearchPage()
                             case .weeks: WeekPicker()
                             }
@@ -293,6 +303,7 @@ struct RootView: View {
         case .tagEdit?: return "tags"
         case .datePick?: return "date"
         case .bio?: return "bio"
+        case .friend?: return "friend"
         case .search?: return "search"
         case .weeks?: return "weeks"
         case .page(let g)?:

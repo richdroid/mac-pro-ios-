@@ -21,6 +21,7 @@ final class OpenRoute: Equatable, @unchecked Sendable {
     var tagEdit: (PinRef) -> Void = { _ in }
     var datePick: (Bool) -> Void = { _ in }
     var bio: (String) -> Void = { _ in }
+    var friend: (String) -> Void = { _ in }
     // The stack's own opener, for what isn't a view (the hold menu's commands).
     @MainActor static weak var main: OpenRoute?
     // The library's search page (folded and upright; fidelity-audit-1214 F11).
