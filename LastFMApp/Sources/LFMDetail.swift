@@ -120,8 +120,14 @@ struct StoryFigures: View {
     @ViewBuilder private func hero(_ st: Story?) -> some View {
             VStack(alignment: .leading, spacing: S.pair) {
                 // Its place held until known, never a big dash (review 2026-11-14, item 4); none yet is a first listen.
-                Text(st.map { $0.plays > 0 ? number($0.plays) : "first listen" } ?? "0").font(.zune(size: 64, .thin)).monospacedDigit().foregroundStyle(.white)
-                    .lineLimit(1).minimumScaleFactor(0.6)
+                if st?.plays == 0 {
+                    // Words, not a figure: WP's TextExtraLarge (42.667 px Semilight) on up to two lines, never cut ("first
+                    // list…", run 157 lfm-track folded).
+                    Text("first listen").font(.zune(size: 42.667, .light)).foregroundStyle(.white).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(st.map { number($0.plays) } ?? "0").font(.zune(size: 64, .thin)).monospacedDigit().foregroundStyle(.white)
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                }
                 Text(st?.plays == 1 ? "your play" : "your plays").font(.zune(.title3, .light)).foregroundStyle(S.soft).opacity(st?.plays == 0 ? 0 : 1)
             }
             // No fade of its own: the page sets it at once before its turn-in is pictured, and with WinJS's fadeIn when it
