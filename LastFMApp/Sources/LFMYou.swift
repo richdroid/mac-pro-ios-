@@ -256,7 +256,7 @@ struct RisingCard: View {
                     }
                     LinearGradient(colors: [.clear, .black.opacity(0.35), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
                     VStack(alignment: .leading, spacing: S.gap) {
-                        Text(r.artist).font(.zune(size: 38, .bold)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
+                        Text(r.artist).font(.zune(size: 38, .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
                         share(r.weekShare, "of your week", strong: true)
                         share(r.yearShare, "of your year before", strong: false)
                     }
@@ -315,7 +315,7 @@ struct WeekHub: View {
                 }
             }
             .padding(.bottom, title == "new to you" ? S.pair : S.gap)
-            Text(a.name).font(.zune(.subheadline, .semibold)).foregroundStyle(.white).lineLimit(2, reservesSpace: true)
+            Text(a.name).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2, reservesSpace: true)
             Text("\(a.plays) \(a.plays == 1 ? "play" : "plays")").font(.zune(.footnote)).monospacedDigit().foregroundStyle(S.soft)
         }
         .frame(width: side, alignment: .leading)
@@ -564,7 +564,7 @@ struct NewCard: View {
                     HStack(spacing: S.gap) {
                         ArtView(ArtRef(artist: a.name, album: a.album, url: a.image), px: 260, corner: 10).frame(width: 84).zoomSource("new|\(a.name)")
                         VStack(alignment: .leading, spacing: S.pair) {
-                            Text(a.name).font(.zune(.title3, .semibold)).foregroundStyle(.white).lineLimit(2)
+                            Text(a.name).font(.zune(.title3, .light)).foregroundStyle(.white).lineLimit(2)
                             if let f = a.first {
                                 Text("First played \(Self.day(f))").font(.zune(.subheadline)).foregroundStyle(S.soft)
                             }

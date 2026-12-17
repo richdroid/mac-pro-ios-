@@ -681,7 +681,7 @@ struct TileWords: View {
         GeometryReader { g in
             let k = min(1, max(0.6, g.size.height / 150))
             VStack(alignment: .leading, spacing: 0) {
-                if let small { Text(small).font(.zuneCaps(size: 14 * k, .semibold)).textCase(.uppercase).tracking(0.8).foregroundStyle(.white.opacity(0.85)).lineLimit(1) }
+                if let small { Text(small).font(.zuneCaps(size: 14 * k)).textCase(.uppercase).foregroundStyle(Z.subtle).lineLimit(1) }
                 Text(big).font(.zune(size: 40 * k, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
                 Text(line).font(.zune(size: max(11, 16 * k), .regular)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
             }
@@ -927,7 +927,7 @@ struct DiscoverLiveTile: View {
             } back: {
                 VStack(alignment: .leading, spacing: 0) {
                     Spacer(minLength: 0)
-                    Text("for you: \(r.name)").font(.zune(size: 20, .semibold)).foregroundStyle(.white).lineLimit(1)
+                    Text("for you: \(r.name)").font(.zune(size: 20)).foregroundStyle(.white).lineLimit(1)
                     if let b = r.because.first { Text("because you play \(b)").font(.zune(size: 16)).foregroundStyle(.white.opacity(0.85)).lineLimit(1) }
                     Color.clear.frame(height: 28)
                 }
@@ -1170,7 +1170,7 @@ struct CoverTile: View {
             ArtView(ref, px: 400, corner: 0).frame(width: side, height: side)
             LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .center, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 0) {
-                Text(name).font(.zune(size: 17, .semibold)).foregroundStyle(.white).lineLimit(1)
+                Text(name).font(.zune(size: 17)).foregroundStyle(.white).lineLimit(1)
                 if !line.isEmpty { Text(line).font(.zune(size: 14)).foregroundStyle(.white.opacity(0.8)).lineLimit(1) }
             }
             .padding(.leading, 10).padding(.bottom, 6).padding(.trailing, 6)

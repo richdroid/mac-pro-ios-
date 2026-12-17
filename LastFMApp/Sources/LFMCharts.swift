@@ -534,13 +534,13 @@ private struct CollageShare: View {
             }
         } else if current, let img = m.shareImage {
             ShareLink(item: img, preview: SharePreview("Your \(m.period.name.lowercased()) in \(m.kind.noun)", image: img)) {
-                Text("Share").font(.zune(.subheadline, .semibold)).foregroundStyle(.white)
+                Text("Share").font(.zune(.subheadline)).foregroundStyle(.white)
                     .padding(.horizontal, 16).frame(height: 44)
                     .wpButton()
             }
             .buttonStyle(Press())
         } else {
-            Text("Share").font(.zune(.subheadline, .semibold))
+            Text("Share").font(.zune(.subheadline))
                 .padding(.horizontal, 16).frame(height: 44).foregroundStyle(S.soft)
                 .wpButton()
                 .accessibilityLabel("Share, getting the picture ready")

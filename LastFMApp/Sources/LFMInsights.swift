@@ -247,9 +247,9 @@ struct ErasSection: View {
                 LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.4), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: S.pair) {
                     Text(monthName(t.month)).font(.zune(size: 44, .thin)).tracking(-1).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
-                    Text(t.artist).font(.zune(.title3, .bold)).foregroundStyle(.white).lineLimit(2)
+                    Text(t.artist).font(.zune(.title3, .light)).foregroundStyle(.white).lineLimit(2)
                     HStack(spacing: S.gap) {
-                        Text("\(Int((t.share * 100).rounded()))%").font(.zune(size: 24, .semibold)).monospacedDigit().foregroundStyle(.white)
+                        Text("\(Int((t.share * 100).rounded()))%").font(.zune(size: 24, .light)).monospacedDigit().foregroundStyle(.white)
                         Text("of the month, \(plays(t.plays))").font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85))
                     }
                 }
@@ -323,7 +323,7 @@ struct RecordsSection: View {
                 LinearGradient(stops: [.init(color: .black.opacity(0.2), location: 0), .init(color: .black.opacity(0.75), location: 0.25), .init(color: .black.opacity(0.92), location: 1)], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: S.pair) {
                     Text(number(r.plays)).font(.zune(size: 64, .light)).monospacedDigit().foregroundStyle(.white)
-                    Text(what).font(.zune(.subheadline, .semibold)).foregroundStyle(.white)
+                    Text(what).font(.zune(.subheadline)).foregroundStyle(.white)
                     Text(name).font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
                     Text(LocalDay.date(r.day).formatted(.dateTime.month(.wide).day().year())).font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.7))
                 }
@@ -374,7 +374,7 @@ struct DiscoveriesSection: View {
     private func row(_ y: DiscoveryYear) -> some View {
         VStack(alignment: .leading, spacing: S.pair * 2) {
             HStack(alignment: .firstTextBaseline) {
-                Text(String(y.year)).font(.zune(.title3, .bold)).foregroundStyle(.white)
+                Text(String(y.year)).font(.zune(.title3, .light)).foregroundStyle(.white)
                 Spacer()
                 Text("\(y.stuck) of \(number(y.found)) stuck").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft)
             }
@@ -384,7 +384,7 @@ struct DiscoveriesSection: View {
                         Opens(route: .artist(a.name), zoom: "found|\(y.year)|\(a.name)") {
                             VStack(alignment: .leading, spacing: S.pair) {
                                 ArtView(ArtRef(artist: a.name, album: a.album, url: a.image), px: 220, corner: 8).frame(width: 76).zoomSource("found|\(y.year)|\(a.name)")
-                                Text(a.name).font(.zune(.caption, .semibold)).foregroundStyle(.white).lineLimit(2, reservesSpace: true)
+                                Text(a.name).font(.zune(.caption)).foregroundStyle(.white).lineLimit(2, reservesSpace: true)
                                 Text(compact(a.plays)).font(.zune(.caption2)).monospacedDigit().foregroundStyle(S.soft)
                             }
                             .frame(width: 76, alignment: .leading)

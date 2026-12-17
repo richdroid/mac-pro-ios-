@@ -284,7 +284,7 @@ struct TagLine: View {
     var body: some View {
         FlowRow(spacing: 14) {
             ForEach(tags, id: \.self) { t in
-                Button { open.tag(t) } label: { Text(t).font(.zune(.subheadline, .semibold)).foregroundStyle(.white.opacity(0.85)).frame(minHeight: 32) }
+                Button { open.tag(t) } label: { Text(t).font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85)).frame(minHeight: 32) }
                     .buttonStyle(Tilt())
             }
         }
@@ -579,7 +579,7 @@ struct AlbumPage: View {
     private var by: some View {
         Opens(route: .artist(artist)) {
             HStack(spacing: 6) {
-                Text(artist).font(.zune(.title2, .semibold)).foregroundStyle(.white).lineLimit(2)
+                Text(artist).font(.zune(.title2, .medium)).foregroundStyle(.white).lineLimit(2)
             }
         }
         .accessibilityHint("Opens the artist")
@@ -701,7 +701,7 @@ struct TrackPage: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Opens(route: .artist(s.artist)) {
                     HStack(spacing: 6) {
-                        Text(s.artist).font(.zune(.title2, .semibold)).foregroundStyle(.white).lineLimit(2)
+                        Text(s.artist).font(.zune(.title2, .medium)).foregroundStyle(.white).lineLimit(2)
                     }
                 }
                 if info?.loved ?? s.loved { Image(systemName: "heart.fill").font(.zune(.title3)).foregroundStyle(S.accent).accessibilityLabel("Loved") }
@@ -726,7 +726,7 @@ struct TrackPage: View {
                         Text("Played \(dayName(d) == "today" ? "today" : dayName(d) == "yesterday" ? "yesterday" : dayName(d).capitalizedFirst) at \(d.formatted(date: .omitted, time: .shortened).plainSpaces)")
                     }
                 }
-                .font(.zune(.subheadline, .semibold)).foregroundStyle(.white.opacity(0.85)).padding(.top, S.pair)
+                .font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85)).padding(.top, S.pair)
             }
         }
     }
@@ -789,7 +789,7 @@ struct MoreText: View {
                         Text(text).font(.zune(.body)).fixedSize(horizontal: false, vertical: true).hidden()
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { full = $0 }
                     }
-                if cut || more { Text(more ? "Less" : "More").font(.zune(.subheadline, .semibold)).foregroundStyle(S.accent) }
+                if cut || more { Text(more ? "less" : "more").font(.zune(.subheadline)).foregroundStyle(S.accent) }
             }
         }
         .buttonStyle(.plain)

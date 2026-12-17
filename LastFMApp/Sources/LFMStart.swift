@@ -154,7 +154,7 @@ struct NowStrip: View {
                             }
                         }
                         .font(.zune(size: 18)).textCase(.lowercase).foregroundStyle(Z.subtle).lineLimit(1)
-                        Text(s.title).font(.zune(.title3, .semibold)).foregroundStyle(.white).lineLimit(1)
+                        Text(s.title).font(.zune(.title3, .light)).foregroundStyle(.white).lineLimit(1)
                         Text(s.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1)
                     }
                     Spacer(minLength: 0)

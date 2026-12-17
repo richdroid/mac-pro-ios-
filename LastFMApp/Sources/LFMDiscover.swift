@@ -109,7 +109,7 @@ enum DiscoverParts {
                 VStack(spacing: S.inner) {
                     Text("Last.fm isn't answering, so there's nothing to suggest yet.").font(.zune(.body)).foregroundStyle(.white).multilineTextAlignment(.center)
                     Button("Try again") { m.appear() }
-                        .font(.zune(.body, .semibold)).foregroundStyle(.white)
+                        .font(.zune(.body)).foregroundStyle(.white)
                         .padding(.horizontal, 18).frame(minHeight: 44)
                         .wpButton()
                 }

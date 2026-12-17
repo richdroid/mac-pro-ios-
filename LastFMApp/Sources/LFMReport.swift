@@ -101,7 +101,7 @@ struct ReportPage: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(e.title).font(.zuneLower(size: 30)).foregroundStyle(.white).lineLimit(2)
                             if what != "artist" { Text(e.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1) }
-                            Text("\(number(e.plays)) plays").font(.zune(.subheadline, .semibold)).foregroundStyle(.white.opacity(0.85))
+                            Text("\(number(e.plays)) plays").font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85))
                         }
                         Spacer(minLength: 0)
                     }

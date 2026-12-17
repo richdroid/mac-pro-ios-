@@ -176,7 +176,7 @@ struct RotationMosaic: View {
                     .clipShape(Rectangle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(number(e.plays)).font(.zune(size: 34, .thin)).monospacedDigit().foregroundStyle(.white)
-                    Text(e.album).font(.zune(.subheadline, .semibold)).foregroundStyle(.white).lineLimit(2)
+                    Text(e.album).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2)
                     Text(e.artist).font(.zune(.footnote)).foregroundStyle(.white.opacity(0.8)).lineLimit(2)
                 }
                 .padding(10)
@@ -191,7 +191,7 @@ struct RotationMosaic: View {
             ZStack(alignment: .bottomLeading) {
                 ArtView(e.art, px: 300, corner: 8).zoomSource("rotation|\(e.id)")
                 RankShade(corner: 8)
-                Text(number(e.plays)).font(.zune(.caption, .semibold)).monospacedDigit().foregroundStyle(.white).padding(6)
+                Text(number(e.plays)).font(.zune(.caption)).monospacedDigit().foregroundStyle(.white).padding(6)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -306,7 +306,7 @@ struct MixView: View {
     // In the grid every name keeps two lines, so the plays under them sit on one line across a row (run 33).
     private func words(_ n: Node, align: HorizontalAlignment, reserve: Bool = false) -> some View {
         VStack(alignment: align, spacing: 0) {
-            Text(n.name).font(.zune(.caption, .semibold)).foregroundStyle(.white).lineLimit(2, reservesSpace: reserve)
+            Text(n.name).font(.zune(.caption)).foregroundStyle(.white).lineLimit(2, reservesSpace: reserve)
                 .multilineTextAlignment(align == .leading ? .leading : .center)
             Text(n.plays > 0 ? plays(n.plays) : "new to you").font(.zune(.caption2)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1)
         }

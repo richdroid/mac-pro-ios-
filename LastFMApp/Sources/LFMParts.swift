@@ -225,7 +225,7 @@ struct Panorama: View {
                     }
                 }
                 .padding(.bottom, ranks ? S.gap : S.pair)
-                Text(e.title).font(.zune(.subheadline, .semibold)).foregroundStyle(.white).lineLimit(2, reservesSpace: true)
+                Text(e.title).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2, reservesSpace: true)
                 Text(caption(e)).font(.zune(.footnote)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1)
             }
             .frame(width: side, alignment: .leading)

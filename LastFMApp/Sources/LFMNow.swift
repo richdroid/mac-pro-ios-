@@ -41,8 +41,8 @@ ArtView(s.art, px: 300, corner: 10).frame(width: 80).zoomSource("last|\(s.id)")
                         Text(when(s.date))
                     }
                     .lineLimit(1)
-                    .font(.zune(.subheadline, .semibold)).foregroundStyle(.white.opacity(0.85))
-                    Text(s.title).font(.zune(.title3, .bold)).foregroundStyle(.white).lineLimit(2)
+                    .font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85))
+                    Text(s.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(2)
                     Text(s.artist).font(.zune(.body)).foregroundStyle(S.soft).lineLimit(2)
                 }
                 Spacer(minLength: 0)
@@ -484,7 +484,7 @@ struct DaySection: View {
                 }
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(list.isEmpty ? "Nothing played" : "\(list.count) \(list.count == 1 ? "play" : "plays")").font(.zune(.subheadline, .semibold))
+                Text(list.isEmpty ? "Nothing played" : "\(list.count) \(list.count == 1 ? "play" : "plays")").font(.zune(.subheadline))
                 Text(list.last.map { "\($0.artist)" } ?? Self.hourLabel(hour)).font(.zune(.footnote)).foregroundStyle(S.soft).lineLimit(1)
             }
             Spacer(minLength: 0)
