@@ -15,6 +15,7 @@ import SwiftUI
 struct AnyDays: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openRoute) private var open
+    @Environment(\.paneLayout) private var pane
     private var c: RangeChoice { RangeChoice.shared }
     private var fromDay: Int { c.fromDay }
     private var toDay: Int { c.toDay }
@@ -28,8 +29,15 @@ struct AnyDays: View {
             quick("yesterday") { LocalDay.span(LocalDay.today - 1, LocalDay.today - 1, now: now) }
             quick("the past 3 days") { LocalDay.span(LocalDay.today - 2, LocalDay.today, now: now) }
             quick(Self.lastMonthName) { LocalDay.lastMonth(now: now) }
-            dateRow("from", fromDay, true).padding(.top, S.head)
-            dateRow("to", toDay, false)
+            if pane {
+                // Open flat Windows 8.1's own DatePicker: month, day and year as three drop-downs in the page (run 157 early
+                // review: WP's black full-page picker open flat).
+                W8DateField(header: "from", day: Binding(get: { c.fromDay }, set: { c.fromDay = $0 })).padding(.top, S.head)
+                W8DateField(header: "to", day: Binding(get: { c.toDay }, set: { c.toDay = $0 })).padding(.top, S.pair)
+            } else {
+                dateRow("from", fromDay, true).padding(.top, S.head)
+                dateRow("to", toDay, false)
+            }
             HStack(spacing: S.gap) {
                 wordButton("chart") { chart(chosen, name: chosenName) }
                 wordButton("report") { let c = chosen; open.span(c.from, c.to, chosenName) }
@@ -223,5 +231,29 @@ struct WPLoopColumn: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+// Windows 8.1's DatePicker (XAML): month, day and year as three ComboBoxes side by side under one header; never past today.
+struct W8DateField: View {
+    let header: String
+    @Binding var day: Int
+    var body: some View {
+        let p = LocalDay.parts(day), today = LocalDay.parts(LocalDay.today)
+        let first = Store.shared.profile.map { Calendar.current.component(.year, from: $0.registered) } ?? 2002
+        HStack(alignment: .bottom, spacing: 10) {
+            W8DropDown(header: header, items: Array(1...12), selection: Binding(get: { p.month }, set: { set(p.year, $0, p.day) }),
+                       label: { Calendar.current.monthSymbols[$0 - 1].lowercased() })
+                .frame(width: 150)
+            W8DropDown(header: " ", items: Array(1...LocalDay.daysIn(month: p.month, year: p.year)), selection: Binding(get: { p.day }, set: { set(p.year, p.month, $0) }),
+                       label: { String($0) })
+                .frame(width: 70)
+            W8DropDown(header: " ", items: Array(min(first, today.year)...today.year), selection: Binding(get: { p.year }, set: { set($0, p.month, p.day) }),
+                       label: { String($0) })
+                .frame(width: 90)
+        }
+    }
+    private func set(_ y: Int, _ m: Int, _ d: Int) {
+        day = min(LocalDay.key(year: y, month: m, day: min(d, LocalDay.daysIn(month: m, year: y))), LocalDay.today)
     }
 }
