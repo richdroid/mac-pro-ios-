@@ -316,7 +316,7 @@ struct AlbumStats: View {
                                     Text("\(i + 1)").font(.zune(size: 22, .light)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 30, alignment: .trailing)
                                     VStack(alignment: .leading, spacing: 4) {
                                         // WP's list item (25.333 px Semilight); the song on now in the accent, never bold (run 157 early review).
-                                        Text(t.title).font(.zune(size: 25.333, .light)).foregroundStyle(on ? Z.accent : .white).lineLimit(1)
+                                        Text(t.title).font(.zune(size: 25.333, .light)).foregroundStyle(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white)).lineLimit(1)
                                         GeometryReader { g in
                                             Rectangle().fill(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white.opacity(0.5)))
                                                 .frame(width: max(2, g.size.width * CGFloat(n) / CGFloat(peak)), height: 3)
