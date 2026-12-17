@@ -179,7 +179,9 @@ struct ScrobbleSettingsPage: View {
                 VStack(alignment: .leading, spacing: S.gap) {
                     line("A song counts once it has played half its length or four minutes, whichever comes first, and it is longer than 30 seconds.")
                     line("While Rotation is closed, iOS doesn't let it listen. When it opens again, or refreshes in the background, it reads your library's play counts and scrobbles what played, timed from when each song last played.")
+                    line("While it's closed, a song only counts once it plays to the end: one you skip after half way isn't scrobbled, and Last.fm isn't told what's playing now.")
                     line("Songs played outside your library, like radio, can only be scrobbled while Rotation is open.")
+                    line("Background refresh needs Background App Refresh on for Rotation, and Low Power Mode off. Otherwise what played is sent the next time you open it.")
                     line("Before sending, it checks what Last.fm already has at that time, so nothing is counted twice if another app scrobbles too.")
                 }
             }
