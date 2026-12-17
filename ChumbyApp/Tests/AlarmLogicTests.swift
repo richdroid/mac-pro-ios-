@@ -1237,5 +1237,29 @@ do {
     expect(st.alarms.filter { !$0.isPlaceholder }.map(\.name) == ["Nap", "dentist"] && st.alarms.contains { $0.time == String(now - 30) }, "cancelling takes only the nap to come")
 }
 
+section("the Mac told what the week leaves alone (12-16)")
+do {
+    // Sat 12-19: overtime 10 AM to 6 PM, then the 6 PM shift. One wake that day, for the overtime; the 6 PM shift is left
+    // alone on purpose, and the Mac must hear so (it woke the phone every 3 h for it from 12-15).
+    let t0 = at(2026, 12, 16, 20, 30)
+    var r = WakeRules(); r.enabled = true
+    let evs = [event("a", "CR Shift: Screener / Overnight Expediter", at(2026, 12, 17, 18)), event("b", "CR Shift: Screener", at(2026, 12, 18, 18)),
+               event("c", "CR Shift: Screener (OT)", at(2026, 12, 19, 10)), event("d", "CR Shift: Screener", at(2026, 12, 19, 18)),
+               event("e", "Dentist", at(2026, 12, 21, 9), hours: 1), event("f", "CR Shift: Screener", at(2026, 12, 21, 18)),
+               event("g", "Lunch", at(2026, 12, 20, 12), hours: 1, cal: "Birthdays", allDay: true)]
+    let plan = WakePlanner.plan(evs, rules: r, now: t0, calendar: ny)
+    expect(plan.count == 4 && plan.filter { $0.start == at(2026, 12, 19, 10) || $0.start == at(2026, 12, 21, 9) }.count == 2, "a wake for each day's first: Thu, Fri, Sat's overtime, Mon's dentist")
+    var woken = Set(plan.map(\.key))
+    var off = WakePlanner.leftAlone(evs, rules: r, woken: woken, now: t0)
+    let s = { (d: Date) in Int(d.timeIntervalSince1970) }
+    expect(off == [s(at(2026, 12, 19, 18)), s(at(2026, 12, 21, 18))], "left alone: Sat's 6 PM after the overtime, Mon's 6 PM after the dentist (all-day events never count)")
+    // He switches Friday off in the app: Friday is left alone too.
+    woken.remove(plan[1].key)
+    off = WakePlanner.leftAlone(evs, rules: r, woken: woken, now: t0)
+    expect(off.contains(s(at(2026, 12, 18, 18))) && off.count == 3, "a day switched off is left alone on purpose")
+    // Nothing past the week, nothing already begun.
+    expect(WakePlanner.leftAlone(evs + [event("z", "CR Shift: Screener", at(2026, 12, 25, 18))], rules: r, woken: woken, now: t0).count == 3, "past the week: not told")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

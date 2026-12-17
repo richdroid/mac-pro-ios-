@@ -339,12 +339,10 @@ final class CalendarWake: ObservableObject {
     // of the coming week that has no wake of its own here, on purpose (a later event of a day already woken for, a day
     // switched off, a day an earlier alarm of his takes). The words are the same ones Shortcuts gets.
     private func report(_ result: String, saved: Bool, ok: Bool, events evs: [CalEvent], wanted: [PlannedWake], aside: [String: StandAside]) {
-        let now = Date(), horizon = now.addingTimeInterval(WakePlanner.window)
         let woken = Set(wanted.filter { aside[$0.key] == nil }.map(\.key))
-        let off = evs.filter { WakePlanner.counts($0, rules) && $0.start > now && $0.start <= horizon && !woken.contains(WakePlanner.key($0)) }
-            .map { Int($0.start.timeIntervalSince1970) }
+        let off = WakePlanner.leftAlone(evs, rules: rules, woken: woken)
         let wakes = wanted.filter { aside[$0.key] == nil }.map { Int($0.wake.timeIntervalSince1970) }
-        Task { await ChumbyNotify.shared.tellMac(["kind": "cal-report", "result": result, "saved": saved, "ok": ok, "wakes": wakes, "off": Array(Set(off)).sorted()]) }
+        Task { await ChumbyNotify.shared.tellMac(["kind": "cal-report", "result": result, "saved": saved, "ok": ok, "wakes": wakes, "off": off]) }
     }
     private func tryAgain(after seconds: Double) {
         retry = Task { [weak self] in
@@ -478,7 +476,7 @@ struct CalendarSettingsSections: View {
             }
             // 12-16 (Richard: "the calendar sync via chumby doesnt really work rn"): what the Chumby holds from the calendar,
             // when it was last checked, and a way to send it now. The day rows on Alarms say which wake is missing.
-            if wake.rules.enabled && wake.allowed && !CalendarWake.sample { CalendarSyncRow() }
+            if wake.rules.enabled && wake.allowed { CalendarSyncRow() }
             // His job's weekly spreadsheet, put on his Calendar by the Mac (12-11).
             ShiftImportSection()
             Section {
@@ -538,7 +536,8 @@ struct CalendarSyncRow: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
             let wanted = wake.plan.filter { !$0.skipped && $0.standsAside == nil }
-            let held = model.stateConfirmed ? wanted.filter { wake.onDevice($0, in: model.deviceState) == .set }.count : nil
+            // the build's sample plan has no Chumby behind it: shown as held
+            let held = CalendarWake.sample ? wanted.count : model.stateConfirmed ? wanted.filter { wake.onDevice($0, in: model.deviceState) == .set }.count : nil
             let busy = wake.running || wake.queued || pressed
             let line: String = {
                 if busy { return "Updating the Chumby…" }

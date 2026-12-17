@@ -173,6 +173,14 @@ enum WakePlanner {
         }
         return out
     }
+    // 12-16: the start (seconds) of every event in the coming week that has no wake-up of its own here, on purpose: a
+    // later event of a day already woken for, a day he switched off, one an earlier alarm of his takes (not in `woken`,
+    // the plan's keys that will ring). Told to the Mac (cal-report `off`), so its week check counts them covered.
+    static func leftAlone(_ events: [CalEvent], rules r: WakeRules, woken: Set<String>, now: Date = Date()) -> [Int] {
+        let horizon = now.addingTimeInterval(window)
+        return Array(Set(events.filter { counts($0, r) && $0.start > now && $0.start <= horizon && !woken.contains(key($0)) }
+            .map { Int($0.start.timeIntervalSince1970) })).sorted()
+    }
     // 12-13 (the coordinator: his Sat 12-19 overtime wake reached the Chumby only once Wednesday's ring had passed and
     // the app happened to run): every wake-up in the next week goes to the Chumby, not the next three, so a phone that
     // isn't opened for days still has them all set. `daysAhead` (the old "Plan ahead" count) is kept only so saved
