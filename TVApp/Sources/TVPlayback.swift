@@ -628,8 +628,11 @@ struct SeasonPivot: View {
                 let x = here[i].x + (there[i].x - here[i].x) * t
                 let sc = here[i].scale + (there[i].scale - here[i].scale) * t
                 let lit = (sc - small) / (1 - small)
+                // Only a name that fits whole is shown (r1 episodes shot: a third season still came in cut as "Seasc").
+                let w = (widths[s] ?? size * 3.2) * sc
+                let whole = span <= 0 || (x - w / 2 >= -1 && x + w / 2 <= span + 1)
                 Text(Self.name(s)).font(.system(size: size, weight: .bold)).lineLimit(1).fixedSize()
-                    .foregroundStyle(.white.opacity(0.38 + 0.62 * lit))
+                    .foregroundStyle(.white.opacity((0.38 + 0.62 * lit) * (whole ? 1 : 0)))
                     .scaleEffect(sc)
                     .background(GeometryReader { g in Color.clear.onAppear { widths[s] = g.size.width }.onChange(of: g.size.width) { _, w in widths[s] = w } })
                     .padding(.vertical, 12).contentShape(Rectangle())
