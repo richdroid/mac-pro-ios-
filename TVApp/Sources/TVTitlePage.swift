@@ -147,8 +147,6 @@ struct TitleRoute: Hashable { let id: UUID }
 struct TitlePage: View {
     @Environment(TVModel.self) private var model
     @State private var st: TitleState
-    // For the TV's episode of this show, which the page follows until he picks one (followTV).
-    @ObservedObject private var nextUp = NextUp.shared
     @State private var carry = Carry()
     @State private var groundID = UUID()
     init(target: FlickTarget) { _st = State(initialValue: TitleState(target)) }
@@ -213,7 +211,10 @@ struct TitlePage: View {
         .task { await st.load(model) }
         // The TV's word on what it has on can come after the page has opened: until he picks an episode himself, the page
         // follows it (12-16 reviews).
-        .onChange(of: "\(model.status?.session?.description ?? []) \(nextUp.series?.current ?? "")") { _, _ in st.followTV(model) }
+        // Read without redrawing the page on every change of NextUp (pre-gate on r1: an observed NextUp on this page came
+        // with 50-66 ms of the card standing still after the release).
+        .onChange(of: model.status?.session?.description ?? []) { _, _ in st.followTV(model) }
+        .onReceive(NextUp.shared.$series.removeDuplicates()) { _ in st.followTV(model) }
         // Called off while it was still starting (the lip pulled down, or Stop held): the card comes back out of the lip.
         .onChange(of: model.starting) { was, now in
             guard now == nil, let w = was, !w.played, !w.failed, let tok = st.sentToken, w.token == tok, w.title == st.cardItem.title else { return }
@@ -228,7 +229,7 @@ struct TitlePage: View {
             st.sentToken = nil
             carry.dropBack()
             // Named in his terms, the stream the next flick will send (12-16 reviews: "The next one is on the card" meant nothing).
-            st.say(st.stream.map { "That one didn’t start. Flick again for \(StreamWords.chip($0))." } ?? "That one didn’t start. Choose another stream.")
+            st.say(st.stream.map { "Didn’t start. Flick again for \(StreamWords.chip($0))." } ?? "Didn’t start. Choose another stream.")
             model.clearStart()
         }
     }
@@ -347,9 +348,8 @@ struct TitlePage: View {
     // Where the flick will start, said under the card with Start over as a real key (12-16 reviews, all three: a "▶ Resume"
     // pill on the card looked like Play and, tapped on the card's foot, silently switched to Start over).
     @ViewBuilder var resumeLine: some View {
-        if let p = st.progress, p > 0.01, p < 0.97, !(st.isSeries && st.meta == nil) {
+        if let p = st.progress, p > 0.01, p < 0.97, !(st.isSeries && st.meta == nil), !model.isOnTV(st.cardItem, st.target.source) {
             HStack(spacing: 8) {
-                Image(systemName: st.startOver ? "backward.end.fill" : "play.fill").font(.system(size: 12, weight: .bold))
                 Text(st.startOver ? "Plays from the start" : "Resumes" + (resumeClock(p).map { " at " + $0 } ?? " where you left off"))
                     .lineLimit(1).minimumScaleFactor(0.85)
                 Spacer(minLength: 8)
@@ -375,9 +375,13 @@ struct TitlePage: View {
         .background(lit ? AnyShapeStyle(TVLook.accent) : AnyShapeStyle(.black.opacity(0.62)), in: Capsule())
     }
     func resumeClock(_ p: Double) -> String? {
-        let mins = st.isSeries ? (st.episode?.runtime ?? 0) : 0
-        guard mins > 0 else { return nil }
-        let s = Int(Double(mins * 60) * p)
+        var total = Double(st.isSeries ? (st.episode?.runtime ?? 0) : 0) * 60
+        // A film has no runtime here, but its card says what's left ("85 min left"): the whole is that over what's left of
+        // it (pre-gate on r1: a film's line said "where you left off" under "85 min left").
+        if total <= 0, !st.isSeries, p < 0.99, let m = st.item.shownSubtitle.range(of: #"(\d+) min left"#, options: .regularExpression),
+           let left = Double(st.item.shownSubtitle[m].split(separator: " ").first ?? "") { total = left * 60 / (1 - p) }
+        guard total > 0 else { return nil }
+        let s = Int(total * p)
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }
     func touchDown() {
@@ -526,11 +530,14 @@ struct TitlePage: View {
                     Text(facts.isEmpty ? " " : facts).font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                 }
             }
+            // The header's whole width for the note (pre-gate on r1: overlaid on "85 min left" alone it was cut to "That one di…").
+            .frame(maxWidth: .infinity, alignment: .leading)
             .opacity(n == nil ? 1 : 0)
             .overlay(alignment: .topLeading) {
                 if let n {
                     Text(n.text).font(.system(size: 15, weight: .semibold)).foregroundStyle(TVLook.away)
-                        .lineLimit(2).minimumScaleFactor(0.8)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .transition(.opacity)
                         .task(id: n.at) { try? await Task.sleep(nanoseconds: UInt64(Self.noteFor * 1_000_000_000)); withAnimation(.easeOut(duration: 0.25)) { st.note = nil } }
                 }
@@ -618,13 +625,9 @@ struct TitlePage: View {
             Button { model.tick(); withAnimation(.snappy(duration: 0.28)) { choosingEpisode.toggle() } } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "list.bullet").font(.system(size: 15, weight: .semibold)).foregroundStyle(TVLook.accent).frame(width: 22)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(choosingEpisode ? "Choose an episode" : "Episode").font(.caption.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
-                        if let e = st.episode {
-                            Text("S\(e.season) E\(e.episode)" + (Wording.episodeName(e.name, number: e.episode).map { " · " + $0 } ?? ""))
-                                .font(.system(size: 17, weight: .semibold)).lineLimit(1)
-                        }
-                    }
+                    // The episode itself is named under the title already: this row is the way to another one (pre-gate on r1:
+                    // "EPISODE · S2 E3" repeated the line above it).
+                    Text(choosingEpisode ? "Choose an episode" : "Other episodes").font(.system(size: 17, weight: .semibold)).lineLimit(1)
                     Spacer(minLength: 8)
                     Text(choosingEpisode ? "Done" : "Change").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
                 }

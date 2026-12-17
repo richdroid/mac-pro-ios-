@@ -268,7 +268,7 @@ struct RootView: View {
     @ViewBuilder private func tabPage(_ t: Int) -> some View {
         switch t {
         case 3: Page(title: "Watch", tab: 3, accessory: AnyView(WatchFilterKey()), retaps: resets[3, default: 0]) { FilmsTab() }
-        case 0: Page(title: "Remote", tab: 0, accessory: AnyView(HStack(spacing: 10) { EpisodesKey(); SpeakerKey(); RemoteAppsKey(); RemotePowerKey() }), retaps: resets[0, default: 0]) { RemoteTab() }
+        case 0: Page(title: "Remote", tab: 0, accessory: AnyView(RemoteHeaderKeys()), retaps: resets[0, default: 0]) { RemoteTab() }
         case 2: Page(title: "Music", tab: 2, retaps: resets[2, default: 0]) { MusicTab() }
         default: Page(title: "Search", tab: 6, retaps: resets[6, default: 0]) { SearchPage() }
         }
@@ -563,6 +563,9 @@ struct Page<C: View>: View {
             model.titleAsk = nil
             path.append(TitleRoutes.add(t))
         }
+        // The lip and the name stepping aside for Search's keyboard (and back) move as one, on one curve (pre-gate on r1:
+        // two steps, the field over a header for a frame, then a 47 pt jump).
+        .animation(.easeOut(duration: 0.25), value: tab == 6 && hSize == .compact && model.typingIn != nil)
         .topShade()
         .background { PageGround(tab: tab) }
         // Over the art too, so the strip round the bars beside or under a flick's page is black like the page's own foot,
@@ -4014,6 +4017,18 @@ enum TypingLog {
     }
 }
 
+// The keys beside the Remote's name. Out of reach, the ones that would send something wait dimmed in their places, as the
+// pad and transport do (12-16 reviews: speaker, apps and power stayed lit over "Can't reach the TV").
+struct RemoteHeaderKeys: View {
+    @Environment(TVModel.self) private var model
+    var body: some View {
+        let away = !model.reachable || (!model.staleStatus && model.status?.online == false)
+        HStack(spacing: 10) {
+            EpisodesKey()
+            Group { SpeakerKey(); RemoteAppsKey(); RemotePowerKey() }.sleepDim(away)
+        }
+    }
+}
 // Power beside the Remote's name, as the speaker key is: the pad's corners keep Back, Home, the keyboard and Menu (Richard,
 // 2026-11-29: a much bigger pad), in every posture.
 struct RemotePowerKey: View {
