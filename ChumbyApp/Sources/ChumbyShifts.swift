@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import EventKit
 
 // His job's weekly schedule onto his Calendar, by the Mac (Richard, 12-11): the .xlsx he's sent is handed to the Mac as it
 // is (mac-dash shifts-import.js, POST /api/shifts/import), which finds his rows and adds each shift to his iCloud Calendar,
@@ -76,11 +77,30 @@ import UniformTypeIdentifiers
         let url = dir.appendingPathComponent("shifts-log.txt"), text = "\(Date().timeIntervalSince1970) \(line)\n"
         if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(text.utf8)); try? h.close() } else { try? Data(text.utf8).write(to: url) }
     }
-    struct Answer: Decodable { var ok: Bool?, say: String?, shifts: [String]? }
+    struct Answer: Decodable { var ok: Bool?, say: String?, shifts: [String]?, events: [Shift]? }
+    // One shift as the Mac read it (12-16, shifts-import.js ?events=1): epoch seconds, the title, place and notes.
+    struct Shift: Decodable { var start: Double, end: Double, title: String, location: String?, notes: String? }
+    // 12-16 (the coordinator: "it may never have worked from his phone"): the Mac's own way into Calendar is AppleScript,
+    // which needs a permission its bridge was never given; from the phone it waited on a dialog on the Mac's dark screen
+    // and timed out. Now the Mac only reads the sheet and the phone writes the shifts itself, with the calendar access
+    // the app already has for its wake-ups. Without that access, the Mac is asked to add them as before.
     nonisolated static func post(_ data: Data) async -> Phase {
+        let own = EKEventStore.authorizationStatus(for: .event) == .fullAccess
+        let first = await send(data, events: own)
+        guard own, case .read(_, let list, let shifts) = first else {
+            if case .done(let p) = first { return p }
+            return .failed("The Mac answered with an error.", retry: true)
+        }
+        if let why = await ShiftWriter.add(shifts) { note("calendar refused: \(why)"); return .failed(why, retry: true) }
+        note("added \(shifts.count) on the phone")
+        await MainActor.run { CalendarWake.shared.soon(2) }
+        return .added("Added \(shifts.count) shift\(shifts.count == 1 ? "" : "s") to your Calendar.", list)
+    }
+    enum Sent { case done(Phase), read(String, [String], [Shift]) }
+    nonisolated static func send(_ data: Data, events: Bool) async -> Sent {
         let address = await MainActor.run { MacMusic.address }
         guard let base = URL(string: address), let host = base.host,
-              let url = URL(string: address.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/shifts/import") else { return .failed("This app doesn’t know your Mac.", retry: false) }
+              let url = URL(string: address.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/shifts/import" + (events ? "?events=1" : "")) else { return .done(.failed("This app doesn’t know your Mac.", retry: false)) }
         var r = URLRequest(url: url); r.httpMethod = "POST"; r.httpBody = data
         // Reading the sheet and adding to Calendar can take the Mac a while.
         r.timeoutInterval = 90; r.cachePolicy = .reloadIgnoringLocalCacheData
@@ -90,19 +110,21 @@ import UniformTypeIdentifiers
         let body: Data, resp: URLResponse
         do { (body, resp) = try await URLSession.shared.data(for: r) }
         // Out of time after it was sent, the Mac may still be adding them: never said as unreachable.
-        catch let e as URLError where e.code == .timedOut { note("error \(e)"); return .failed("Your Mac didn’t answer in time. Check Calendar before sending it again.", retry: true) }
-        catch { note("error \(error)"); return .failed("Can’t reach the Mac. Try again when it answers.", retry: true) }
+        catch let e as URLError where e.code == .timedOut { note("error \(e)"); return .done(.failed("Your Mac didn’t answer in time. Check Calendar before sending it again.", retry: true)) }
+        catch { note("error \(error)"); return .done(.failed("Can’t reach the Mac. Try again when it answers.", retry: true)) }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         note("status \(code) \(body.count) bytes")
         let a = try? JSONDecoder().decode(Answer.self, from: body)
         if code == 200, a?.ok == true {
             let list = a?.shifts ?? []
-            return .added(a?.say ?? "Added \(list.count) shift\(list.count == 1 ? "" : "s") to your Calendar.", list)
+            // Read for the phone to add; a Mac from before 12-16 has added them itself and sends no events.
+            if events, let evs = a?.events, !evs.isEmpty { return .read(a?.say ?? "", list, evs) }
+            return .done(.added(a?.say ?? "Added \(list.count) shift\(list.count == 1 ? "" : "s") to your Calendar.", list))
         }
         // Shifts read but not added is Calendar's refusal (its permission, or Calendar not answering): worth sending again.
         let again = code >= 500 || (a?.shifts?.isEmpty == false)
-        if let say = a?.say, !say.isEmpty { return .failed(say, retry: again) }
-        return .failed(code == 403 ? "The Mac turned the schedule away." : "The Mac answered with an error (\(code)).", retry: code >= 500)
+        if let say = a?.say, !say.isEmpty { return .done(.failed(say, retry: again)) }
+        return .done(.failed(code == 403 ? "The Mac turned the schedule away." : "The Mac answered with an error (\(code)).", retry: code >= 500))
     }
 
     // "Sun 12-06 18:00 → Mon 02:00  CR Shift: Screener" as the app says dates: "Screener" over "Sun, Dec 6 · 6:00 PM –
@@ -234,6 +256,38 @@ struct ShiftImportSheet: View {
 }
 
 // The build's shots (-pose shifts / shiftsopen): a stand-in schedule sent through the real upload to the stand-in Mac.
+// The shifts into his iCloud calendar "Calendar", where his earlier weeks are (as ~/code/Tools/shifts/add-shifts does on
+// the Mac): each replaces any "CR Shift" already at the same start, so sending a week twice never doubles it, and each
+// gets a reminder two hours before. Nil when all were added, else what to say.
+enum ShiftWriter {
+    static func target(_ store: EKEventStore) -> EKCalendar? {
+        let cals = store.calendars(for: .event).filter { $0.allowsContentModifications }
+        return cals.first { $0.title == "Calendar" && $0.source.sourceType == .calDAV } ?? cals.first { $0.title == "Calendar" } ?? store.defaultCalendarForNewEvents
+    }
+    static func add(_ shifts: [ShiftImport.Shift]) async -> String? {
+        let store = EKEventStore()
+        guard let cal = target(store) else { return "There’s no calendar here to add the shifts to." }
+        do {
+            for x in shifts {
+                let start = Date(timeIntervalSince1970: x.start), end = Date(timeIntervalSince1970: x.end)
+                let near = store.events(matching: store.predicateForEvents(withStart: start.addingTimeInterval(-60), end: start.addingTimeInterval(60), calendars: [cal]))
+                for old in near where old.startDate == start && (old.title ?? "").hasPrefix("CR Shift") { try store.remove(old, span: .thisEvent, commit: false) }
+                let e = EKEvent(eventStore: store)
+                e.calendar = cal; e.title = x.title; e.startDate = start; e.endDate = end
+                if let l = x.location, !l.isEmpty { e.location = l }
+                if let n = x.notes, !n.isEmpty { e.notes = n }
+                e.addAlarm(EKAlarm(relativeOffset: -2 * 3600))
+                try store.save(e, span: .thisEvent, commit: false)
+            }
+            try store.commit()
+            return nil
+        } catch {
+            store.reset()
+            return "Calendar didn’t take the shifts: \(error.localizedDescription)"
+        }
+    }
+}
+
 enum ShiftImportPose {
     @MainActor static func run() {
         guard ["shifts", "shiftsopen"].contains(ChumbyModel.pose) else { return }

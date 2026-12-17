@@ -312,21 +312,39 @@ final class CalendarWake: ObservableObject {
             UserDefaults.standard.set(lastSync, forKey: "wakeSynced")
             UserDefaults.standard.set(signature, forKey: "wakeRulesSynced")
             note = nil
-            return !r.saved ? "Already up to date." : wanted.isEmpty ? "No calendar alarms needed." : "Updated \(wanted.count) calendar alarm\(wanted.count == 1 ? "" : "s")."
+            let said = !r.saved ? "Already up to date." : wanted.isEmpty ? "No calendar alarms needed." : "Updated \(wanted.count) calendar alarm\(wanted.count == 1 ? "" : "s")."
+            report(said, saved: r.saved, ok: true, events: evs, wanted: wanted, aside: decide(r.state))
+            return said
         } catch ChumbyError.waiting(let why) {
             note = "Holding the update: \(why). Trying again in 30 seconds."
             tryAgain(after: 30)
+            report("Waiting: \(why).", saved: false, ok: false, events: evs, wanted: wanted, aside: [:])
             return "Waiting: \(why)."
         } catch ChumbyError.refused(let why) {
             // The safety net kept an alarm that's about to ring. Nothing was sent; the next calendar change or visit tries again.
             note = why
+            report(why, saved: false, ok: false, events: evs, wanted: wanted, aside: [:])
             return why
         } catch {
             let why = AlarmWriter.explain(error)
             note = "\(why) Trying again in a minute."
             tryAgain(after: 60)
+            report(why, saved: false, ok: false, events: evs, wanted: wanted, aside: [:])
             return why
         }
+    }
+    // 12-16 (Richard: "the calendar sync via chumby doesnt really work rn"): the Mac is told how each update went, so its
+    // check of the coming week (push.js calendarWake) agrees with this plan rather than waking the phone every three hours
+    // for a shift this plan covers on purpose. `wakes`: the wake-ups wanted on the Chumby; `off`: the start of every event
+    // of the coming week that has no wake of its own here, on purpose (a later event of a day already woken for, a day
+    // switched off, a day an earlier alarm of his takes). The words are the same ones Shortcuts gets.
+    private func report(_ result: String, saved: Bool, ok: Bool, events evs: [CalEvent], wanted: [PlannedWake], aside: [String: StandAside]) {
+        let now = Date(), horizon = now.addingTimeInterval(WakePlanner.window)
+        let woken = Set(wanted.filter { aside[$0.key] == nil }.map(\.key))
+        let off = evs.filter { WakePlanner.counts($0, rules) && $0.start > now && $0.start <= horizon && !woken.contains(WakePlanner.key($0)) }
+            .map { Int($0.start.timeIntervalSince1970) }
+        let wakes = wanted.filter { aside[$0.key] == nil }.map { Int($0.wake.timeIntervalSince1970) }
+        Task { await ChumbyNotify.shared.tellMac(["kind": "cal-report", "result": result, "saved": saved, "ok": ok, "wakes": wakes, "off": Array(Set(off)).sorted()]) }
     }
     private func tryAgain(after seconds: Double) {
         retry = Task { [weak self] in
@@ -458,6 +476,9 @@ struct CalendarSettingsSections: View {
                     .padding(.trailing, 2)
                     .soloCard()
             }
+            // 12-16 (Richard: "the calendar sync via chumby doesnt really work rn"): what the Chumby holds from the calendar,
+            // when it was last checked, and a way to send it now. The day rows on Alarms say which wake is missing.
+            if wake.rules.enabled && wake.allowed && !CalendarWake.sample { CalendarSyncRow() }
             // His job's weekly spreadsheet, put on his Calendar by the Mac (12-11).
             ShiftImportSection()
             Section {
@@ -505,6 +526,41 @@ struct CalendarSettingsSections: View {
                     }
                 } footer: { if showCalendars { SectionFoot("Tap Work on a calendar to count everything in it as work.") } }
             }
+        }
+    }
+}
+// The calendar's sync, said plainly: "4 wake-ups on the Chumby · checked 3 min ago", "Updating…", or what went wrong,
+// with Sync now. The count is what the Chumby really holds of this week's plan, read from its list, not what was sent.
+struct CalendarSyncRow: View {
+    @EnvironmentObject var model: ChumbyModel
+    @ObservedObject private var wake = CalendarWake.shared
+    @State private var pressed = false
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { ctx in
+            let wanted = wake.plan.filter { !$0.skipped && $0.standsAside == nil }
+            let held = model.stateConfirmed ? wanted.filter { wake.onDevice($0, in: model.deviceState) == .set }.count : nil
+            let busy = wake.running || wake.queued || pressed
+            let line: String = {
+                if busy { return "Updating the Chumby…" }
+                if let n = wake.note { return n }
+                let count = held.map { h in h == wanted.count ? (h == 1 ? "1 wake-up" : "\(h) wake-ups") + " this week" : "\(h) of \(wanted.count) wake-ups" } ?? (wanted.count == 1 ? "1 wake-up" : "\(wanted.count) wake-ups") + " this week"
+                guard let t = wake.lastSync else { return count + " · not sent yet" }
+                return count + " · checked " + PinnedSection.ago(t, now: ctx.date).lowercased()
+            }()
+            HStack(spacing: 12) {
+                TwoLine("On the Chumby", line)
+                    .contentTransition(.opacity)
+                    .animation(.easeOut(duration: 0.2), value: line)
+                Spacer(minLength: 8)
+                Button(busy ? "Syncing…" : "Sync now") {
+                    model.tick()
+                    pressed = true
+                    Task { _ = await wake.sync(); pressed = false }
+                }
+                .buttonStyle(.borderless).font(.subheadline.weight(.semibold))
+                .disabled(busy)
+            }
+            .soloCard()
         }
     }
 }
