@@ -172,7 +172,7 @@ struct ShiftImportRows: View {
                 VStack(alignment: .leading, spacing: 3) {
                     // An action, tinted as the app's other actions are.
                     Text("Add work schedule").foregroundStyle(.tint)
-                    Text(sending ? "Your Mac is adding the shifts…" : "Your Mac adds the shifts to Calendar.").font(.subheadline).foregroundStyle(.secondary)
+                    Text(sending ? "Adding the shifts…" : "Your Mac reads it; the shifts go in your Calendar.").font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
                 if sending { ProgressView() } else { Image(systemName: "tablecells.badge.ellipsis").foregroundStyle(.tint).imageScale(.large) }

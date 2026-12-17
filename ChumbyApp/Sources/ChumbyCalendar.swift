@@ -476,7 +476,7 @@ struct CalendarSettingsSections: View {
             }
             // 12-16 (Richard: "the calendar sync via chumby doesnt really work rn"): what the Chumby holds from the calendar,
             // when it was last checked, and a way to send it now. The day rows on Alarms say which wake is missing.
-            if wake.rules.enabled && wake.allowed { CalendarSyncRow() }
+            if wake.rules.enabled && wake.allowed { Section { CalendarSyncRow() } }
             // His job's weekly spreadsheet, put on his Calendar by the Mac (12-11).
             ShiftImportSection()
             Section {
@@ -556,9 +556,10 @@ struct CalendarSyncRow: View {
                     pressed = true
                     Task { _ = await wake.sync(); pressed = false }
                 }
-                .buttonStyle(.borderless).font(.subheadline.weight(.semibold))
+                .buttonStyle(.borderless).font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
                 .disabled(busy)
             }
+            .padding(.trailing, 2)
             .soloCard()
         }
     }

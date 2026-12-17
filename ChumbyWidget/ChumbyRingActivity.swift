@@ -46,7 +46,7 @@ struct RingOctopus: View {
     var color: Color = .white
     var beat: Int? = nil
     @Environment(\.accessibilityReduceMotion) private var still
-    static let lean: Double = 6
+    static let lean: Double = 8
     static func angle(_ beat: Int?, snoozed: Bool, still: Bool) -> Double {
         guard let b = beat, !snoozed, !still else { return 0 }
         return b.isMultiple(of: 2) ? -lean : lean
