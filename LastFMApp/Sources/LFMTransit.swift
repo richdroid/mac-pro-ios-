@@ -474,9 +474,32 @@ struct AfterTurn<C: View>: View {
             let itemAt = max(t0, cOut + 0.12)
             // The tapped item stays whole while the page around it goes (fidelity-audit-1214 F25: it faded with the page, so
             // the eye lost the name), then leaves on its own once the page has gone.
+            // Where the new page's title will be, in window points (TitleProbe), if it is on this page.
+            let titleWin: CGRect? = {
+                guard let tv = TitleProbe.box.view, tv.isDescendant(of: v) else { return nil }
+                let r = tv.convert(tv.bounds, to: nil)
+                return r.width > 20 && r.height > 10 ? r : nil
+            }()
             if let item = itemShot {
-                item.layer.add(anim("transform.translation.y", 0, 40, itemAt, 0.152, CAMediaTimingFunction(name: .easeIn)), forKey: "cItem")
-                item.layer.add(anim("opacity", 1, 0, itemAt, 0.152, CAMediaTimingFunction(name: .linear)), forKey: "cItemFade")
+                if let tw = titleWin {
+                    // The name carried to the title (warden #35, "continuum carrying the name"): the tapped row flies from its
+                    // place to the title's, its top-left onto the title's, grown to the title's height, and gives way to the
+                    // title as it flips in.
+                    let f = item.frame
+                    let k = max(0.6, min(3.0, tw.height / max(1, f.height)))
+                    item.layer.anchorPoint = .zero; item.layer.position = f.origin
+                    let fly = CAMediaTimingFunction(controlPoints: 0.33, 0.18, 0.11, 1)
+                    item.layer.add(anim("transform.translation.x", 0, tw.minX - f.minX, itemAt, 0.3, fly), forKey: "cItemX")
+                    item.layer.add(anim("transform.translation.y", 0, tw.minY - f.minY, itemAt, 0.3, fly), forKey: "cItemY")
+                    item.layer.add(anim("transform.scale", 1, k, itemAt, 0.3, fly), forKey: "cItemK")
+                    let fade = CAKeyframeAnimation(keyPath: "opacity")
+                    fade.values = [1, 1, 0]; fade.keyTimes = [0, 0.55, 1]
+                    fade.beginTime = itemAt; fade.duration = 0.3; fade.fillMode = .both; fade.isRemovedOnCompletion = false
+                    item.layer.add(fade, forKey: "cItemFade")
+                } else {
+                    item.layer.add(anim("transform.translation.y", 0, 40, itemAt, 0.152, CAMediaTimingFunction(name: .easeIn)), forKey: "cItem")
+                    item.layer.add(anim("opacity", 1, 0, itemAt, 0.152, CAMediaTimingFunction(name: .linear)), forKey: "cItemFade")
+                }
             }
             sh?.removeFromSuperview()
             let r = v.convert(v.bounds, to: win)
@@ -509,8 +532,9 @@ struct AfterTurn<C: View>: View {
                     tbox.addSubview(ts)
                     sup.insertSubview(tbox, aboveSubview: pic)
                     ts.layer.opacity = 0
-                    ts.layer.add(anim("transform.rotation.x", 80 * CGFloat.pi / 180, 0, begin, 0.35, ease), forKey: "cTitle")
-                    ts.layer.add(anim("opacity", 0, 1, begin, 0.1, CAMediaTimingFunction(name: .linear)), forKey: "cTitleFade")
+                    let tBegin = itemShot != nil && titleWin != nil ? itemAt + 0.15 : begin
+                    ts.layer.add(anim("transform.rotation.x", 80 * CGFloat.pi / 180, 0, tBegin, 0.35, ease), forKey: "cTitle")
+                    ts.layer.add(anim("opacity", 0, 1, tBegin, 0.1, CAMediaTimingFunction(name: .linear)), forKey: "cTitleFade")
                     titleBox = tbox
                 }
             }
@@ -531,7 +555,8 @@ struct AfterTurn<C: View>: View {
             }
             CATransaction.commit()
             CATransaction.flush()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { box.removeFromSuperview(); item?.removeFromSuperview() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { box.removeFromSuperview() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0.2, itemAt + 0.32 - CACurrentMediaTime())) { item?.removeFromSuperview() }
             TurnState.shared.quiet(after: 0.02 + 0.152 + 0.35 + 0.6)
             let ms = (now - started) * 1000
             HitchLog.shared.note(String(format: "turn %@ continuum moves at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
