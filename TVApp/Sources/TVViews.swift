@@ -1350,7 +1350,7 @@ struct RemoteTab: View {
     @ObservedObject private var epPanel = EpisodesPanel.shared
     // The episodes, over what they're given: a page's whole width or the left column, with a margin the pad's size.
     @ViewBuilder func episodesPanel() -> some View {
-        if epPanel.open && (session || model.status?.session != nil) { EpisodePanel().padding(.horizontal, 12).padding(.top, 0).padding(.bottom, 12).transition(.opacity) }
+        if epPanel.open && (session || model.status?.session != nil) { EpisodePanel().transition(.opacity) }
     }
     var state: String {
         // Not reaching it is said once, by the red note at the top; "Connecting…" under it contradicted it.

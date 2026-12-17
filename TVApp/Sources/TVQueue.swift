@@ -472,10 +472,10 @@ struct ArrangeButton: View {
     @ObservedObject private var queue = QueueStore.shared
     var body: some View {
         Button { Haptic.fire(.tap); withAnimation(.snappy(duration: 0.25)) { queue.arranging.toggle() } } label: {
-            Text(queue.arranging ? "Done" : "Reorder").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
+            Text(queue.arranging ? "Done" : "Edit").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(queue.arranging ? "Done reordering" : "Reorder")
+        .accessibilityLabel(queue.arranging ? "Done editing" : "Edit Up next")
     }
 }
