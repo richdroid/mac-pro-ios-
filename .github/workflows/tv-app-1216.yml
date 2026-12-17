@@ -225,6 +225,7 @@ jobs:
               film episodes-$p $d 12 $M/repisode -tab 0 -pose episodes
               film cold-open-$p $d 14 $M/repisode -tab 0
               film music-$p $d 16 $M/rmint -tab 2
+              film queue-$p $d 14 $M/rmint -tab 2 -pose queue
             fi
           }
           if [ "$PART" = open ]; then
