@@ -128,14 +128,16 @@ final class TouchClock: @unchecked Sendable {
         let now = ProcessInfo.processInfo.systemUptime
         let end = upAt ?? now
         let g = upAt == nil ? max(gap, now - beatAt) : gap
-        return downAt > 0 && end - downAt >= minimum && travel < 10 && g <= Self.stallLimit
+        return downAt > 0 && end - downAt >= minimum && travel < 8 && g <= Self.stallLimit
     }
     // A hold confirmed once the main thread has caught up: checked now, and again a beat later (0.12 s, then one more turn of
     // the main queue) with whatever touches UIKit delivered meanwhile; the same press must still be a still hold.
     @MainActor func confirmHold(_ minimum: TimeInterval = 0.5, _ go: @escaping @MainActor () -> Void) {
         guard held(minimum) else { return }
         let at = press.at
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+        // 0.2 s more for any travel of this press to be read (run 153 home-open-pan 101.9 s: a slow drag that had gone 8 pt at
+        // 0.66 s opened the menu, then went on; WP7's Hold came at about a second anyway).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard self.press.at == at, self.held(minimum) else { return }
