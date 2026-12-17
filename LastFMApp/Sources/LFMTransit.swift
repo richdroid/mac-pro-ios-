@@ -263,6 +263,8 @@ struct AfterTurn<C: View>: View {
     private var itemShot: UIView?
     // Continuum's title, flipping in on its own (F25), until the live page shows.
     private var titleBox: UIView?
+    // When the turn-out began, if it began at the tap (WP7 folded and upright, not continuum).
+    private var outAt: CFTimeInterval?
     // When the W8 exitPage begun at the tap is over.
     private var exitEnds: CFTimeInterval = 0
     // WP7's dark moment between the turn-out and the turn-in (study: ~0.15 s measured; the audit's budget ≤ 0.15 s).
@@ -337,6 +339,11 @@ struct AfterTurn<C: View>: View {
             still.layer.add(o, forKey: "out")
             exitEnds = CACurrentMediaTime() + W8.exitPage
         }
+        if !w8, continuum == nil {
+            let at = CACurrentMediaTime() + 0.005
+            outAt = at
+            turnOut(box, at: at)
+        }
         HitchLog.shared.note("turn \(what) tap")
         MotionProbe.shared.note("turn \(what) tap")
         // Pushed at once under the still: the page's first build (0.3-0.75 s on CI) stalls the main thread behind a picture
@@ -371,7 +378,9 @@ struct AfterTurn<C: View>: View {
         // rather than as a hole that fills (run 150 review B1: the report's header over a placeholder, then a cut; the
         // album's "your tide" inserting under it). The ground stays W8's colour meanwhile, as Windows 8's own did.
         if w8 {
-            if waits, readyAt == nil, now - foundAt < 0.35 { return }
+            // Never more than ~0.12 s of bare ground past the exit for it (run 150 review A2: 0.13-0.25 s of bare violet
+            // between exitPage and enterPage): what isn't in by then fades in after, into its held slot.
+            if waits, readyAt == nil, now - foundAt < 0.35, now < exitEnds + 0.12 { return }
             if waits, let r = readyAt, now - r < 0.034 { return }
             turn(top, now); return
         }
@@ -380,8 +389,10 @@ struct AfterTurn<C: View>: View {
         lastTick = now
         if onTime < 2, now - foundAt < 0.08 { return }
         // A detail page: its own figures first (0.25 s at most), so it turns in whole.
-        // 0.35 s at most (open upright his figures came after 0.25 s and the picture showed dashes, run 113).
-        if waits, readyAt == nil, now - foundAt < 0.35 { return }
+        // 0.35 s at most (open upright his figures came after 0.25 s and the picture showed dashes, run 113); with the
+        // turn-out begun at the tap, no longer than WP7's dark moment past it (black ≤ 0.15 s, 12-02 ruling).
+        let darkLeft = outAt.map { now < $0 + Self.outTime + 0.12 } ?? true
+        if waits, readyAt == nil, now - foundAt < 0.35, darkLeft { return }
         // Its figures drawn before its picture is taken (run 110: the picture had the "–" slots, the figures a frame later).
         if waits, let r = readyAt, now - r < 0.05 { return }
         turn(top, now)
@@ -524,28 +535,9 @@ struct AfterTurn<C: View>: View {
             return
         }
         itemShot?.removeFromSuperview(); itemShot = nil
-        if let box = still {
-          for (i, still) in box.subviews.enumerated() {
-            // The swing on WP7's ExponentialEase(6) in; the fade only over its last 30 % (run 102 gate: faded on the same
-            // curve, the still was dark before it had turned 10°, and the turn-out read as a dim-out).
-            let t = CABasicAnimation(keyPath: "transform.rotation.y")
-            t.fromValue = 0
-            t.toValue = outAngle * .pi / 180
-            t.timingFunction = CAMediaTimingFunction(controlPoints: 0.62, 0, 0.84, 0.04)
-            let o = CAKeyframeAnimation(keyPath: "opacity")
-            // The fade only over the swing's last frame or so (run 103 gate: over the last 30 % it hid exactly where this
-            // curve does its swing, and only 10-15° was seen).
-            o.values = [1, 1, 0]
-            // 0.96: the large-angle frames (to ~70° of the curve) stay visible (run 130 gate: Back reached only 15-20°).
-            o.keyTimes = [0, 0.96, 1]
-            for a in [t, o] as [CAAnimation] {
-                a.beginTime = t0 + Double(i) * Z.feather; a.duration = Self.outTime
-                a.fillMode = .both; a.isRemovedOnCompletion = false
-                a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-            }
-            still.layer.add(t, forKey: "outTurn"); still.layer.add(o, forKey: "outFade")
-          }
-        }
+        if let box = still, outAt == nil { turnOut(box, at: t0) }
+        let outStart = outAt ?? t0
+        outAt = nil
         let outSpan = Self.outTime + Double(max(0, (still?.subviews.count ?? 1) - 1)) * Z.feather
         // The shade (black) only once the still has gone, so the bars and the page never show between.
         sh?.removeFromSuperview()
@@ -572,7 +564,7 @@ struct AfterTurn<C: View>: View {
                 inBox.frame = nav.view.convert(r, from: win)
                 nav.view.insertSubview(inBox, belowSubview: nav.navigationBar)
             } else if let c = still, c.superview === win { win.insertSubview(inBox, belowSubview: c) } else { win.addSubview(inBox) }
-            let begin = t0 + outSpan + Self.dark
+            let begin = max(t0, outStart + outSpan + Self.dark)
             for (i, (b, _)) in parts.enumerated() {
                 let t = CABasicAnimation(keyPath: "transform.rotation.y")
                 t.fromValue = inFrom * .pi / 180
@@ -610,13 +602,39 @@ struct AfterTurn<C: View>: View {
         }
         CATransaction.commit()
         CATransaction.flush()
-        DispatchQueue.main.asyncAfter(deadline: .now() + outSpan + 0.05) { still?.removeFromSuperview() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, outStart + outSpan - CACurrentMediaTime()) + 0.05) { still?.removeFromSuperview() }
         // Quiet once landed (the landing above sets it; this is only the fallback if no picture was made).
         TurnState.shared.quiet(after: 0.02 + Self.outTime + Self.dark + Self.inTime + 0.6)
         let ms = (now - started) * 1000
         HitchLog.shared.note(String(format: "turn %@ moves at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
         MotionProbe.shared.note(String(format: "turn %@ moves %.0f", label, ms))
         busy = false
+    }
+
+    // The still swings out about its left edge: WP7's turnstile out (ExponentialEase(6) in, 0.25 s), begun at the tap so the
+    // screen answers the finger at once (run 150 review A1: 608-622 ms tap to motion while the page was built first); the
+    // page turns in once it's built and the out has gone, as WP7's own navigation did.
+    private func turnOut(_ box: UIView, at t0: CFTimeInterval) {
+        for (i, still) in box.subviews.enumerated() {
+          // The swing on WP7's ExponentialEase(6) in; the fade only over its last 30 % (run 102 gate: faded on the same
+          // curve, the still was dark before it had turned 10°, and the turn-out read as a dim-out).
+          let t = CABasicAnimation(keyPath: "transform.rotation.y")
+          t.fromValue = 0
+          t.toValue = outAngle * .pi / 180
+          t.timingFunction = CAMediaTimingFunction(controlPoints: 0.62, 0, 0.84, 0.04)
+          let o = CAKeyframeAnimation(keyPath: "opacity")
+          // The fade only over the swing's last frame or so (run 103 gate: over the last 30 % it hid exactly where this
+          // curve does its swing, and only 10-15° was seen).
+          o.values = [1, 1, 0]
+          // 0.96: the large-angle frames (to ~70° of the curve) stay visible (run 130 gate: Back reached only 15-20°).
+          o.keyTimes = [0, 0.96, 1]
+          for a in [t, o] as [CAAnimation] {
+              a.beginTime = t0 + Double(i) * Z.feather; a.duration = Self.outTime
+              a.fillMode = .both; a.isRemovedOnCompletion = false
+              a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+          }
+          still.layer.add(t, forKey: "outTurn"); still.layer.add(o, forKey: "outFade")
+        }
     }
 
     // The feathered turnstile's bands: the top 30 % (the page's head: small capitals, title, pivot names) as one, then the
