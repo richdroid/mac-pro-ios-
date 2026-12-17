@@ -2776,7 +2776,7 @@ struct Transport: View {
                 // Idle with a song of Mint's to carry on: ⏯ says it's the music's key (12-16 reviews: a half-lit ⏯ among
                 // dead keys, nobody could tell what it would do).
                 .overlay(alignment: .topTrailing) {
-                    if idle, model.nowMusic != nil {
+                    if idle, model.nowMusic != nil, !unreachable {
                         Image(systemName: "music.note").font(.system(size: 11, weight: .bold)).foregroundStyle(.black)
                             .frame(width: 22, height: 22).background(.white, in: Circle()).offset(x: 4, y: -4)
                             .accessibilityHidden(true)

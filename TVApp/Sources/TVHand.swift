@@ -320,9 +320,9 @@ enum ThrowRules {
         releaseHold()
     }
     // Back at its place, unseen, then faded in: the page's card is still the page's after a throw.
-    // 0.35 s after it lands (12-16: at 1.2 s the poster's place stood empty ~1.5-2 s after every throw, the 12-15 HOLD 3);
+    // 0.12 s after it lands (r1 at 0.35 s: still ~0.5 s of empty place; 12-16: at 1.2 s the poster's place stood empty ~1.5-2 s after every throw, the 12-15 HOLD 3);
     // the send's redraw is long past by then (it is made at the release), so the fade in is still seen whole.
-    func reappear(after s: Double = 0.35) {
+    func reappear(after s: Double = 0.12) {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000))
             guard phase == .gone else { return }
