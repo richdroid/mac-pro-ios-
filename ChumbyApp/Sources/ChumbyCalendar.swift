@@ -542,7 +542,9 @@ struct CalendarSyncRow: View {
             let line: String = {
                 if busy { return "Updating the Chumby…" }
                 if let n = wake.note { return n }
-                let count = held.map { h in h == wanted.count ? (h == 1 ? "1 wake-up" : "\(h) wake-ups") + " this week" : "\(h) of \(wanted.count) wake-ups" } ?? (wanted.count == 1 ? "1 wake-up" : "\(wanted.count) wake-ups") + " this week"
+                // never what the plan wants as if the Chumby held it (gate 12-16): unread, it says so
+                guard let held else { return "Checking the Chumby…" }
+                let count = held == wanted.count ? (held == 1 ? "1 wake-up" : "\(held) wake-ups") + " this week" : "\(held) of \(wanted.count) wake-ups this week"
                 guard let t = wake.lastSync else { return count + " · not sent yet" }
                 return count + " · checked " + PinnedSection.ago(t, now: ctx.date).lowercased()
             }()

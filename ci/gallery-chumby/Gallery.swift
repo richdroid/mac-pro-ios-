@@ -150,7 +150,7 @@ extension View { func flattened() -> some View { self.colorMultiply(.black).colo
                 RingPressFilm(card: { ringCard($0) }, island: { island($0) })
             case 10:
                 // 12-16, filmed: his whole ring as the card and the island get it from the Mac, at its real pace: the octopus
-                // beating every 3.5 s while it rings, Snooze pressed, asleep through the snooze, ringing again, Stop, gone.
+                // beating every 3 s while it rings, Snooze pressed, asleep through the snooze, ringing again, Stop, gone.
                 RingOctoFilm(card: { ringCard($0) }, island: { island($0) }, compact: { compact($0) }, minimal: { minimal($0) })
             default:
                 HStack(spacing: 14) { card(158, 158) { AlarmBody(family: .systemSmall, entry: e) }; card(158, 158) { AlarmBody(family: .systemSmall, entry: skipped) } }
@@ -217,14 +217,14 @@ struct RingOctoFilm<C: View, I: View, K: View, M: View>: View {
             await wait(1.5)
             step = "3:25:03  the card starts"; up = true
             await wait(2.5)
-            // ringing: beats every 3.5 s (push.js RING_BEAT)
-            for n in 1...4 { s.beat = n; step = "ringing  beat \(n)"; await wait(3.5) }
+            // ringing: beats every 3.5 s (push.js RING_BEAT, 3 s)
+            for n in 1...5 { s.beat = n; step = "ringing  beat \(n)"; await wait(3.0) }
             step = "Snooze pressed"; s.working = "Snoozing…"; s.beat = nil
             await wait(2.2)
             step = "snoozed (the Chumby's time)"; s.working = nil; s.snoozed = true; s.until = Date().timeIntervalSince1970 + 540; s.snooze = 9
             await wait(5)
             step = "ringing again"; s.snoozed = false; s.until = nil; s.at = t0
-            for n in 1...3 { s.beat = n; await wait(3.5) }
+            for n in 1...4 { s.beat = n; await wait(3.0) }
             step = "Stop pressed"; s.working = "Stopping…"; s.beat = nil
             await wait(2.2)
             step = "over: the card ends"; up = false

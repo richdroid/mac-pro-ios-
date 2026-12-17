@@ -268,10 +268,19 @@ enum ShiftWriter {
         let store = EKEventStore()
         guard let cal = target(store) else { return "There’s no calendar here to add the shifts to." }
         do {
+            // The schedule speaks for each day it has a shift on: every "CR Shift" starting that day goes first, so a shift
+            // moved to a new time doesn't leave the old one beside it (gate 12-16), and two on one day (Sat's overtime and
+            // its 6 PM) both stand.
+            let cal0 = Calendar.current
+            for day in Set(shifts.map { cal0.startOfDay(for: Date(timeIntervalSince1970: $0.start)) }) {
+                guard let next = cal0.date(byAdding: .day, value: 1, to: day) else { continue }
+                for old in store.events(matching: store.predicateForEvents(withStart: day, end: next, calendars: [cal]))
+                where (old.title ?? "").hasPrefix("CR Shift") && old.startDate >= day && old.startDate < next {
+                    try store.remove(old, span: .thisEvent, commit: false)
+                }
+            }
             for x in shifts {
                 let start = Date(timeIntervalSince1970: x.start), end = Date(timeIntervalSince1970: x.end)
-                let near = store.events(matching: store.predicateForEvents(withStart: start.addingTimeInterval(-60), end: start.addingTimeInterval(60), calendars: [cal]))
-                for old in near where old.startDate == start && (old.title ?? "").hasPrefix("CR Shift") { try store.remove(old, span: .thisEvent, commit: false) }
                 let e = EKEvent(eventStore: store)
                 e.calendar = cal; e.title = x.title; e.startDate = start; e.endDate = end
                 if let l = x.location, !l.isEmpty { e.location = l }
