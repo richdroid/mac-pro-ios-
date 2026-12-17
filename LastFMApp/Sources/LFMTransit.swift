@@ -310,7 +310,14 @@ struct AfterTurn<C: View>: View {
         let sh = UIView(frame: win.bounds)
         sh.backgroundColor = .black
         sh.isUserInteractionEnabled = true
-        win.addSubview(sh); win.addSubview(box)
+        // Under the navigation bar, so the strip's Back stays through the whole move (run 157 review: Back vanished in every
+        // push, ta-f1 22.50-22.95, and came back).
+        if nav.view.window === win, !nav.navigationBar.isHidden {
+            sh.frame = nav.view.convert(win.bounds, from: win); box.frame = sh.frame
+            nav.view.insertSubview(sh, belowSubview: nav.navigationBar); nav.view.insertSubview(box, belowSubview: nav.navigationBar)
+        } else {
+            win.addSubview(sh); win.addSubview(box)
+        }
         shade = sh; cover = box
         CATransaction.flush()
         before = nav.topViewController
@@ -331,20 +338,21 @@ struct AfterTurn<C: View>: View {
             // 1.17 s on the tapped screen). The still fades now over W8's ground colour, not black (two black frames
             // between the pages, tap-artist-open); the page enters over the same colour once it's ready.
             sh.backgroundColor = UIColor(W8Theme.shared.pair.background)
-            let o = CABasicAnimation(keyPath: "opacity")
-            o.fromValue = 1; o.toValue = 0
-            o.duration = W8.exitPage
-            o.timingFunction = CAMediaTimingFunction(name: .linear)
-            o.fillMode = .forwards; o.isRemovedOnCompletion = false
-            still.layer.add(o, forKey: "out")
-            exitEnds = CACurrentMediaTime() + W8.exitPage
+            // Planned 0.2 s after the tap, as the WP7 out is (run 157 review: begun at once, a slow page left 0.35 s of bare
+            // violet then landed as a hole); a page ready sooner takes it at once (turn() drops the plan).
+            let at = CACurrentMediaTime() + Self.outDelay
+            Self.exitPage(still, at: at)
+            exitEnds = at + W8.exitPage
+            outAt = at
         }
         if !w8 {
             // The screen answers at the tap (run 150 review A1): WP7's turnstile out, or continuum's page out (the tapped
             // row stays whole over it until the page is ready).
-            let at = CACurrentMediaTime() + 0.005
+            // Planned 0.2 s after the tap (run 157 review: begun at once, a slow page left 0.6-0.8 s of black after it); a page
+            // ready sooner takes the turn at once (turn() drops the plan). Either way the screen moves within WP7's 300 ms.
+            let at = CACurrentMediaTime() + Self.outDelay
             outAt = at
-            if continuum == nil { turnOut(box, at: at) } else { Self.continuumOut(box, at: at) }
+            if continuum == nil { turnOut(box, at: at) } else { Self.continuumOut(box, at: at, hold: true) }
             HitchLog.shared.note("turn \(what) out at tap")
         }
         HitchLog.shared.note("turn \(what) tap")
@@ -407,6 +415,7 @@ struct AfterTurn<C: View>: View {
         link?.invalidate(); link = nil
         let still = cover, sh = shade
         cover = nil; shade = nil
+        dropPlannedOut(still, now: CACurrentMediaTime())
         // The page's picture taken before anything moves (run 113 gate: taken as the turn began, open upright it held the
         // main thread 305 ms and swallowed the whole turn-out); the screen is still the leaving still meanwhile.
         let preShot = w8 ? nil : vc?.view.snapshotView(afterScreenUpdates: false)
@@ -422,6 +431,9 @@ struct AfterTurn<C: View>: View {
             // Back), the move 1.0 s and the fade 0.17 s on the decelerate curve.
             // The still faded at the tap; the ground colour moves under the page, so the page's slide in from 100 pt never
             // shows what lies behind the stack.
+            // The exit planned for later was dropped (the page came first): it runs now, the page enters as it ends.
+            if outAt == nil, let s0 = still?.subviews.first, exitEnds > t0 { Self.exitPage(s0, at: t0); exitEnds = t0 + W8.exitPage }
+            outAt = nil
             let begin = max(t0, exitEnds)
             if let sh, let v = vc?.view, let sup = v.superview {
                 sh.removeFromSuperview()
@@ -468,10 +480,11 @@ struct AfterTurn<C: View>: View {
                 return a
             }
             // The page around the item went at the tap (A1); else it goes now.
-            let cOut = outAt ?? t0
-            if outAt == nil { Self.continuumOut(box, at: t0) }
+            // Begun at the plan: it waits dimmed; it finishes now (80 ms). Else the whole out runs now (120 ms).
+            let itemAt: CFTimeInterval
+            if outAt != nil { Self.continuumOutFinish(box, at: t0); itemAt = t0 + 0.08 }
+            else { Self.continuumOut(box, at: t0); itemAt = t0 + 0.12 }
             outAt = nil
-            let itemAt = max(t0, cOut + 0.12)
             // The tapped item stays whole while the page around it goes (fidelity-audit-1214 F25: it faded with the page, so
             // the eye lost the name), then leaves on its own once the page has gone.
             // Where the new page's title will be, in window points (TitleProbe), if it is on this page.
@@ -643,14 +656,41 @@ struct AfterTurn<C: View>: View {
     }
 
     // Continuum's page out (WinJS phone): the screen around the tapped item scales 1 → 1.1 and fades, 120 ms.
-    private static func continuumOut(_ box: UIView, at t0: CFTimeInterval) {
-        for (key, path, from, to, f) in [("cOut", "transform.scale", 1.0, 1.1, CAMediaTimingFunctionName.easeIn), ("cFade", "opacity", 1.0, 0.0, .linear)] {
+    nonisolated static let outDelay = 0.2
+    private static func exitPage(_ v: UIView, at t0: CFTimeInterval) {
+        let o = CABasicAnimation(keyPath: "opacity")
+        o.fromValue = 1; o.toValue = 0
+        o.beginTime = t0; o.duration = W8.exitPage
+        o.timingFunction = CAMediaTimingFunction(name: .linear)
+        o.fillMode = .both; o.isRemovedOnCompletion = false
+        v.layer.add(o, forKey: "out")
+    }
+    // hold: begun before the page is ready, the page around the item only dims (1.04, 35 %) and waits there with the row
+    // whole over it; the rest of the out (to 1.1 and gone, 80 ms) once the page is ready (continuumOutFinish).
+    private static func continuumOut(_ box: UIView, at t0: CFTimeInterval, hold: Bool = false) {
+        let ends: (Double, Double) = hold ? (1.04, 0.35) : (1.1, 0)
+        for (key, path, from, to, f) in [("cOut", "transform.scale", 1.0, ends.0, CAMediaTimingFunctionName.easeIn), ("cFade", "opacity", 1.0, ends.1, .linear)] {
             let a = CABasicAnimation(keyPath: path); a.fromValue = from; a.toValue = to
             a.beginTime = t0; a.duration = 0.12; a.timingFunction = CAMediaTimingFunction(name: f)
             a.fillMode = .both; a.isRemovedOnCompletion = false
             a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
             box.layer.add(a, forKey: key)
         }
+    }
+    private static func continuumOutFinish(_ box: UIView, at t0: CFTimeInterval) {
+        for (key, path, from, to) in [("cOut", "transform.scale", 1.04, 1.1), ("cFade", "opacity", 0.35, 0.0)] {
+            let a = CABasicAnimation(keyPath: path); a.fromValue = from; a.toValue = to
+            a.beginTime = t0; a.duration = 0.08; a.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            a.fillMode = .both; a.isRemovedOnCompletion = false
+            box.layer.add(a, forKey: key)
+        }
+    }
+    // A planned out not yet begun is dropped: the turn runs from now, as if no plan had been made.
+    private func dropPlannedOut(_ box: UIView?, now: CFTimeInterval) {
+        guard let at = outAt, now < at, let box else { return }
+        box.layer.removeAnimation(forKey: "cOut"); box.layer.removeAnimation(forKey: "cFade")
+        for v in box.subviews { v.layer.removeAnimation(forKey: "outTurn"); v.layer.removeAnimation(forKey: "outFade"); v.layer.removeAnimation(forKey: "out") }
+        outAt = nil
     }
 
     // The still swings out about its left edge: WP7's turnstile out (ExponentialEase(6) in, 0.25 s), begun at the tap so the
