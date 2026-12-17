@@ -73,30 +73,48 @@ struct TagEditPage: View {
     @FocusState private var typing: Bool
     init(ref: PinRef) { self.ref = ref; _ed = State(initialValue: TagEditor(ref: ref)) }
     private var name: String { ref.kind == .artist ? ref.artist : ref.kind == .album ? ref.album : ref.title }
+    @Environment(\.paneLayout) private var pane
     var body: some View {
+        // Open flat a Windows 8.1 hub under the thing's name (run 157 early review: WP's caps title and controls open flat):
+        // "yours" with the new-tag box, then "add".
+        if pane {
+            W8Hub(title: name, sections: [
+                Panel(0, "yours") { VStack(alignment: .leading, spacing: S.section) { newRow; section(nil, ed.mine, empty: ed.loaded ? "No tags of yours on it yet." : nil) } },
+                Panel(1, "add") { section(nil, ed.suggested, empty: nil) },
+            ], width: { _ in 440 })
+            .background { Backdrop(ref: ref.ref) }
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .task { await ed.load() }
+        } else { phone }
+    }
+    private var newRow: some View {
+        HStack(spacing: S.gap) {
+            TextField("", text: $new, prompt: Text("a new tag").foregroundStyle(.black.opacity(0.45)))
+                .font(.zune(size: 20)).foregroundStyle(.black).tint(S.accent)
+                .focused($typing).submitLabel(.done).autocorrectionDisabled().textInputAutocapitalization(.never)
+                .onSubmit { add() }
+                .padding(.horizontal, 10).frame(height: 48)
+                .background(Rectangle().fill(.white.opacity(typing ? 1 : 0.75)))
+                .overlay { Rectangle().strokeBorder(typing ? S.accent : .white.opacity(0.75), lineWidth: 2.5) }
+            Button(action: add) {
+                Text("add").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 20).frame(height: 48).wpButton()
+            }
+            .buttonStyle(Press())
+            .disabled(TagEditor.clean(new).isEmpty)
+        }
+        .padding(.horizontal, S.margin).clearOfStrip()
+    }
+    private var phone: some View {
         Page(capsRow: true) {
             VStack(alignment: .leading, spacing: S.section) {
                 VStack(alignment: .leading, spacing: 0) {
                     AppTitle(text: name, besideBack: true)
                     HubTitle(text: "tags", size: 72)
                 }
-                HStack(spacing: S.gap) {
-                    TextField("", text: $new, prompt: Text("a new tag").foregroundStyle(.black.opacity(0.45)))
-                        .font(.zune(size: 20)).foregroundStyle(.black).tint(S.accent)
-                        .focused($typing).submitLabel(.done).autocorrectionDisabled().textInputAutocapitalization(.never)
-                        .onSubmit { add() }
-                        .padding(.horizontal, 10).frame(height: 48)
-                        .background(Rectangle().fill(.white.opacity(typing ? 1 : 0.75)))
-                        .overlay { Rectangle().strokeBorder(typing ? S.accent : .white.opacity(0.75), lineWidth: 2.5) }
-                    Button(action: add) {
-                        Text("add").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 20).frame(height: 48).wpButton()
-                    }
-                    .buttonStyle(Press())
-                    .disabled(TagEditor.clean(new).isEmpty)
-                }
-                .padding(.horizontal, S.margin).clearOfStrip()
+                newRow
                 section("yours", ed.mine, empty: ed.loaded ? "No tags of yours on it yet." : nil)
-                if !ed.suggested.isEmpty { section("add", ed.suggested, empty: nil) }
+                if !ed.suggested.isEmpty { section("suggested", ed.suggested, empty: nil) }
             }
             .padding(.top, S.head)
         }
@@ -107,9 +125,9 @@ struct TagEditPage: View {
     }
     private func add() { ed.toggle(new); new = ""; typing = false }
 
-    @ViewBuilder private func section(_ head: String, _ tags: [String], empty: String?) -> some View {
+    @ViewBuilder private func section(_ head: String?, _ tags: [String], empty: String?) -> some View {
         VStack(alignment: .leading, spacing: S.head) {
-            SectionHead(text: head)
+            if let head { SectionHead(text: head) }
             if tags.isEmpty {
                 if let empty { Text(empty).font(.zune(size: 20)).foregroundStyle(S.soft) } else { WPDots() }
             }

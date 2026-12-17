@@ -315,13 +315,15 @@ struct AlbumStats: View {
                                 HStack(spacing: S.gap) {
                                     Text("\(i + 1)").font(.zune(size: 22, .light)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 30, alignment: .trailing)
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(t.title).font(.zune(.body, on ? .semibold : .regular)).foregroundStyle(.white).lineLimit(1)
+                                        // WP's list item (25.333 px Semilight); the song on now in the accent, never bold (run 157 early review).
+                                        Text(t.title).font(.zune(size: 25.333, .light)).foregroundStyle(on ? Z.accent : .white).lineLimit(1)
                                         GeometryReader { g in
                                             Rectangle().fill(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white.opacity(0.5)))
                                                 .frame(width: max(2, g.size.width * CGFloat(n) / CGFloat(peak)), height: 3)
                                         }.frame(height: 3)
                                     }
-                                    Text(n > 0 ? number(n) : "–").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(Z.subtle)
+                                    // Unplayed: the slot left empty, never a dash that stays (warden #82).
+                                    Text(n > 0 ? number(n) : " ").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(Z.subtle)
                                 }
                                 .accessibilityElement(children: .combine)
                             }

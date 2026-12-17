@@ -31,7 +31,7 @@ struct ReportPage: View {
             },
             Panel(1, "top") {
                 if let r {
-                    VStack(alignment: .leading, spacing: S.section) { lead("artist", r.artists.first); lead("album", r.albums.first); lead("song", r.tracks.first) }
+                    VStack(alignment: .leading, spacing: S.section) { lead("artist", r.artists.first, inTop: true); lead("album", r.albums.first, inTop: true); lead("song", r.tracks.first, inTop: true) }
                 }
             },
             Panel(2, days == 7 && !store.insights.discoveries.isEmpty ? "new to you" : "who else") {
@@ -81,7 +81,7 @@ struct ReportPage: View {
         var out: [(String, String)] = [(number(r.plays), "plays")]
         if r.before > 0 {
             let p = Int((Double(r.plays - r.before) / Double(r.before) * 100).rounded())
-            out.append(((p >= 0 ? "↑ " : "↓ ") + "\(abs(p)) %", "vs the " + spanWord + " before"))
+            out.append(((p >= 0 ? "↑ " : "↓ ") + "\(abs(p))%", "vs the " + spanWord + " before"))
         }
         if let s = r.secs { out.append(("\(s / 3600) h", "listening")) }
         out.append((number(r.distinct.artists), "artists"))
@@ -91,10 +91,11 @@ struct ReportPage: View {
         return out
     }
     // The one that led, large: its cover, its name, his plays.
-    @ViewBuilder private func lead(_ what: String, _ e: Entry?) -> some View {
+    // inTop: inside the open-flat hub's "top" section, the heads say only what (run 157 early review: "top" over "top artist").
+    @ViewBuilder private func lead(_ what: String, _ e: Entry?, inTop: Bool = false) -> some View {
         if let e {
             VStack(alignment: .leading, spacing: S.head) {
-                SectionHead(text: "top " + what)
+                SectionHead(text: inTop ? what : "top " + what)
                 Opens(route: e.route, seed: ArtRef(artist: e.artist, album: e.album, url: e.image)) {
                     HStack(spacing: S.gap) {
                         ArtView(ArtRef(artist: e.artist, album: e.album, url: e.image), px: 300, corner: 0).frame(width: 96, height: 96)

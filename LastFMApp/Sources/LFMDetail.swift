@@ -456,7 +456,7 @@ struct ArtistPage: View {
                     ForEach(theirs) { e in
                         let you = mineOnTheirs[e.track.lowercased()] ?? 0
                         EntryRow(e: Entry(kind: .tracks, artist: e.artist, album: e.album, track: e.track, plays: you, image: e.image, rank: e.rank),
-                                 context: "theirs", trailing: you > 0 ? nil : "–")
+                                 context: "theirs", trailing: you > 0 ? nil : " ")
                     }
                 }
             }
@@ -808,7 +808,39 @@ struct MoreText: View {
 struct BioPage: View {
     let artist: String
     @State private var text: String?
+    @Environment(\.paneLayout) private var pane
     var body: some View {
+        // Open flat a Windows 8.1 hub: the text in one column that stays on its side of the hinge (run 157 early review: the
+        // lines ran straight across it).
+        if pane {
+            W8Hub(title: artist, sections: [
+                Panel(0, "biography") { paragraphs.padding(.horizontal, S.margin) },
+            ], width: { _ in 560 })
+            .background { Backdrop(ref: Seed.art[artist] ?? ArtRef(artist: artist, album: "", url: nil), dim: 0.35) }
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .task { await load() }
+        } else { phone }
+    }
+    @ViewBuilder private var paragraphs: some View {
+        if let text {
+            VStack(alignment: .leading, spacing: S.head) {
+                ForEach(Array(text.components(separatedBy: "\n\n").enumerated()), id: \.offset) { _, p in
+                    Text(p.trimmingCharacters(in: .whitespacesAndNewlines)).font(.zune(size: 20)).foregroundStyle(.white.opacity(0.92))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("From Last.fm. User-contributed text under the Creative Commons By-SA licence.")
+                    .font(.zune(size: 18.667)).foregroundStyle(S.soft).padding(.top, S.head)
+            }
+            .transition(.opacity)
+        } else { WPDots() }
+    }
+    private func load() async {
+        let i = await ArtistInfo.load(artist)
+        if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { text = i.bioFull ?? i.bio } } else { text = i.bioFull ?? i.bio }
+        PushTurn.shared.pageReady()
+    }
+    private var phone: some View {
         Page(capsRow: true) {
             VStack(alignment: .leading, spacing: S.section) {
                 VStack(alignment: .leading, spacing: 0) {

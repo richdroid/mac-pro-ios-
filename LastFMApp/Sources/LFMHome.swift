@@ -1306,7 +1306,9 @@ struct W8Hub: View {
                     }
                     // Nothing drawn under the strip's clock and Back (fable-audit-1209 fix 2's box, here too; run 133: "lately"
                     // and the tide ran under Back open flat).
-                    .mask { StripMask(width: insets.trailing > 0 ? insets.trailing + 8 : 0, height: insets.trailing > 0 ? (stripFoot ?? StripBox.bottom) : 0) }
+                    // Open flat the strip is the screen's edge for the hub: its sections fade out before the whole strip column,
+                    // not only its top box (run 157 early review: a third section's words under Back and down the strip).
+                    .mask { StripMask(width: insets.trailing > 0 ? insets.trailing + 8 : 0, height: insets.trailing > 0 ? 4000 : 0) }
                     // The system's Back swipe starts at the left edge: a strip there the hub never takes.
                     Color.clear.contentShape(Rectangle())
                         .frame(width: insets.leading + 24).frame(maxHeight: .infinity)
