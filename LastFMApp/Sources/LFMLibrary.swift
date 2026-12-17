@@ -408,7 +408,13 @@ struct LibrarySearchPage: View {
             m.appear()
             m.query = Pose.name == "search" && LastFM.shared.mock ? "glass" : ""
             // Up as the page arrives (after its turn-in, so the keyboard doesn't push the turn).
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { if Pose.name != "search" { typing = true } }
+            // Once the turn has landed, not on a clock (run 153 search-push: the keyboard's first load, 1.6 s on CI, fell inside
+            // the turn-in and froze it).
+            Task { @MainActor in
+                await TurnState.settled()
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                if Pose.name != "search" { typing = true }
+            }
         }
         .onDisappear { typing = false }
     }
