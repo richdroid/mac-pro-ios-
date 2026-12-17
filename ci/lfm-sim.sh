@@ -230,11 +230,15 @@ film() {
 release() {
   gh release view lastfm-latest >/dev/null 2>&1 || gh release create lastfm-latest --prerelease --title "Last.fm app" --notes "The Last.fm app's own build, shots and films (branch lastfm)." --target lastfm
 }
+# Fails (status 1) if any file never went up after three tries.
 upload() {
-  local f
+  local f i ok rc=0
   for f in "$@"; do
-    for i in 1 2 3; do gh release upload lastfm-latest "$f" --clobber && break; echo "upload $f failed ($i)"; sleep 15; done
+    ok=0
+    for i in 1 2 3; do gh release upload lastfm-latest "$f" --clobber && { ok=1; break; }; echo "upload $f failed ($i)"; sleep 15; done
+    [ $ok = 1 ] || rc=1
   done
+  return $rc
 }
 
 # The pictures so far, published while the rest is still being taken, so a pass can be looked at before the run ends:

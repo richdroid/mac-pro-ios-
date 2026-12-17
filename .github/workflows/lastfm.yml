@@ -204,9 +204,14 @@ jobs:
           . ci/lfm-sim.sh
           (cd dist && zip -qr ../shots.zip . -i '*.png' || zip -q ../shots.zip /dev/null)
           (cd dist && zip -qr ../apps.zip . -i '*.ipa' '*.log' || zip -q ../apps.zip /dev/null)
-          echo "$GITHUB_SHA ${{ job.status }} run $GITHUB_RUN_NUMBER" > status.txt
+          # The status only after a real upload, and never "success" without pictures (run 155: cancelled mid-shots, its
+          # status read "success" over a 22-byte empty shots.zip).
+          n=$(unzip -l shots.zip 2>/dev/null | grep -c '\.png$')
           release
-          upload shots.zip apps.zip status.txt
+          if upload shots.zip apps.zip && [ "$n" -gt 0 ]; then st=${{ job.status }}; else st="failed-no-shots"; fi
+          [ "$st" = success ] && [ "$n" -lt 100 ] && st="partial-$n-shots"
+          echo "$GITHUB_SHA $st run $GITHUB_RUN_NUMBER ($n shots)" > status.txt
+          upload status.txt
   films:
     # After the shots, on the build they made; never holding them up.
     needs: shots
@@ -444,9 +449,9 @@ jobs:
           (cd small && zip -q0 ../films-upright.zip *-portrait*.mp4 lfm-posture-*.mp4 2>/dev/null; zip -q0 ../films-flat.zip *-open*.mp4 2>/dev/null; ls *.mp4 2>/dev/null | grep -v -e '-portrait' -e '-open' -e '^lfm-posture-' | zip -q0 ../films.zip -@ 2>/dev/null)
           for z in films.zip films-upright.zip films-flat.zip; do [ -f $z ] || zip -q $z /dev/null; done
           ls -la films*.zip | tee -a dist/publish.log
-          upload films.zip films-upright.zip films-flat.zip
+          UPFAIL=""; upload films.zip films-upright.zip films-flat.zip || UPFAIL=" UPLOAD-FAILED"
           # Last, so a gate knows these films are this run's: what went up, and the films' logs.
-          (echo "$GITHUB_SHA films run $GITHUB_RUN_NUMBER"; cd small && ls -la *.mp4 2>/dev/null) > films.txt
+          (echo "$GITHUB_SHA films run $GITHUB_RUN_NUMBER$UPFAIL"; cd small && ls -la *.mp4 2>/dev/null) > films.txt
           # The app's own frame times, film by film: every film's line of totals in one file, the second-by-second logs
           # in the zip. A film missing from hitches.txt has no evidence of its smoothness.
           for f in dist/hitches-*.txt; do [ -f "$f" ] && echo "$(basename "$f" .txt | sed 's/^hitches-//') $(head -1 "$f")"; done > hitches.txt
@@ -457,4 +462,5 @@ jobs:
           ls dist/stalls-*.txt >/dev/null 2>&1 && python3 ci/lfm-stall-stacks.py sim-app/LastFM.app dist/stalls-*.txt > dist/stalls-read.txt 2>&1 || true
           [ -f dist/home-offset.txt ] && cat dist/home-offset.txt >> films.txt
           (cd dist && zip -q ../films-logs.zip films.log publish.log hitches-*.txt home-offset.txt stalls-*.txt stalls-read.txt 2>/dev/null || zip -q ../films-logs.zip /dev/null)
-          upload films.txt hitches.txt films-logs.zip
+          upload hitches.txt films-logs.zip
+          upload films.txt
