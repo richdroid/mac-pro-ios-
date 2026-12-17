@@ -12,6 +12,7 @@ enum Period: Hashable, Sendable {
     case week(ChartWeek)
     var name: String {
         switch self {
+        case .days(1): return "Day"
         case .days(7): return "Week"
         case .days(30): return "Month"
         case .days(365): return "Year"
@@ -33,6 +34,7 @@ enum Period: Hashable, Sendable {
     }
     var before: String {
         switch self {
+        case .days(1): return "the day before"
         case .days(7): return "the week before"
         case .days(30): return "the month before"
         case .days(365): return "the year before"
@@ -41,7 +43,8 @@ enum Period: Hashable, Sendable {
         case .week(let w): return w.chosen ? "the days before" : "the week before"
         }
     }
-    static let rolling: [Period] = [.days(7), .days(30), .days(90), .days(180), .days(365), .all]
+    // The past day first (Richard 12-16, "Presets + custom": last day, 7 and 30 days, 3, 6 and 12 months, all time).
+    static let rolling: [Period] = [.days(1), .days(7), .days(30), .days(90), .days(180), .days(365), .all]
 }
 
 struct ChartSummary: Sendable {
@@ -54,7 +57,8 @@ struct ChartSummary: Sendable {
 @MainActor @Observable final class ChartsModel {
     static let shared = ChartsModel()
     // (-period N, -kind N, -grid N: the build's poses for a stretch, a kind and a collage other than the first.)
-    var period: Period = Period.rolling[min(max(UserDefaults.standard.integer(forKey: "period"), 0), Period.rolling.count - 1)] { didSet { reload() } }
+    // The week unless a pose asks for another (the past day is first in the row, the week stays the default).
+    var period: Period = Period.rolling[min(max(UserDefaults.standard.object(forKey: "period") == nil ? 1 : UserDefaults.standard.integer(forKey: "period"), 0), Period.rolling.count - 1)] { didSet { reload() } }
     var kind: Kind = UserDefaults.standard.object(forKey: "kind").flatMap { _ in Kind(rawValue: UserDefaults.standard.integer(forKey: "kind")) } ?? .albums { didSet { reload(); reloadBump() } }
     // The collage's sizes, up to 7x7 (Richard, 12-04: "more collage sizes … a drop down").
     static let sizes = [3, 4, 5, 6, 7]
@@ -150,6 +154,8 @@ struct ChartSummary: Sendable {
         } else {
             var week: ChartWeek?
             if case .week(let x) = p { week = x }
+            // A stretch Last.fm has no period for (the past day): its weekly chart asked for those exact bounds.
+            else if p.lastfm == nil, case .days = p { week = ChartWeek(from: w.from, to: w.to) }
             list = await RemoteChart.top(k, period: p.lastfm, week: week)
             if list.isEmpty { emptyRemote.insert(ck) }
         }
@@ -392,7 +398,8 @@ struct ChartsTab: View {
         let pick = Binding(get: { m.period }, set: { m.period = $0 })
         return VStack(alignment: .leading, spacing: S.pair * 2) {
             Segments(items: Array(Period.rolling.prefix(3)), selection: pick, fill: true) { $0.name }
-            Segments(items: Array(Period.rolling.dropFirst(3)), selection: pick, fill: true) { $0.name }
+            Segments(items: Array(Period.rolling.dropFirst(3).prefix(2)), selection: pick, fill: true) { $0.name }
+            Segments(items: Array(Period.rolling.dropFirst(5)), selection: pick, fill: true) { $0.name }
             if case .week = m.period { Segments(items: [m.period], selection: pick, fill: true) { $0.name } }
         }
         .padding(.horizontal, S.margin)

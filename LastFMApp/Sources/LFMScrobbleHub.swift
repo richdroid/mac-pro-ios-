@@ -46,6 +46,7 @@ struct ScrobbleLogPage: View {
                     Text("Scrobbling is off. Turn it on in settings.").font(.zune(.body)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin)
                 }
                 if let l = sc.live { LiveSong(l: l).padding(.horizontal, S.margin) }
+                if !sc.queue.isEmpty { WaitingList().padding(.horizontal, S.margin) }
             }
             // Only what was really sent: never ticks under "waiting" or "connect" (gate 1, item 12).
             if account.signedIn, !sc.log.isEmpty {
@@ -59,6 +60,50 @@ struct ScrobbleLogPage: View {
     }
 }
 
+// What's waiting to go to Last.fm, oldest first, with why it's waiting and a way to send it now (warden #96; function-audit
+// power 2: "scrobble health he can see and act on").
+private struct WaitingList: View {
+    private var sc: Scrobbler { Scrobbler.shared }
+    @State private var sending = false
+    var body: some View {
+        let now = Int(Date().timeIntervalSince1970)
+        let list = sc.queue.sorted { $0.started < $1.started }
+        VStack(alignment: .leading, spacing: S.head) {
+            SectionHead(text: "waiting", trailing: number(list.count))
+            Text(why(now)).font(.zune(size: 20)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(list.prefix(50), id: \.self) { p in
+                    HStack(alignment: .firstTextBaseline, spacing: S.gap) {
+                        Text(Date(timeIntervalSince1970: TimeInterval(p.started)).formatted(date: .omitted, time: .shortened).plainSpaces)
+                            .font(.zune(size: 18.667)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 66, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.title.lowercased()).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(1)
+                            Text(p.artist + ((p.notBefore ?? 0) > now ? " · tomorrow" : "")).font(.zune(size: 18.667)).foregroundStyle(Z.subtle).lineLimit(1)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+            Button {
+                sending = true
+                Task { await sc.sendNow(); sending = false }
+            } label: {
+                Text(sending ? "sending…" : "send now").font(.zune(size: 20)).foregroundStyle(.white)
+                    .padding(.horizontal, 24).frame(height: 48).wpButton()
+            }
+            .buttonStyle(Press())
+            .disabled(sending || !sc.ready)
+        }
+    }
+    private func why(_ now: Int) -> String {
+        if !sc.enabled { return "Scrobbling is off: these go when it's on again." }
+        if !sc.ready { return "Not connected to Last.fm: these go once you connect." }
+        if let r = sc.retryAt, r > Date() { return "Last.fm didn't answer. Trying again at " + r.formatted(date: .omitted, time: .shortened).plainSpaces + "." }
+        if sc.queue.allSatisfy({ ($0.notBefore ?? 0) > now }) { return "Last.fm's daily limit is reached: these go tomorrow." }
+        return sc.sending ? "Sending to Last.fm." : "These go with the next scrobble, or now."
+    }
+}
+
 // The song on now as the scrobbler sees it: how far in, and when it will count.
 private struct LiveSong: View {
     let l: Scrobbler.Live
@@ -67,7 +112,7 @@ private struct LiveSong: View {
             let p = l.progress, need = l.threshold
             VStack(alignment: .leading, spacing: S.pair + 2) {
                 Text("listening").font(.zune(size: 18)).foregroundStyle(Z.subtle)
-                Text(l.title).font(.zune(.title3, .semibold)).foregroundStyle(.white).lineLimit(1)
+                Text(l.title).font(.zune(.title3, .light)).foregroundStyle(.white).lineLimit(1)
                 Text(l.artist).font(.zune(.body)).foregroundStyle(Z.subtle).lineLimit(1)
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
@@ -91,7 +136,7 @@ private struct LogRow: View {
             Text(Date(timeIntervalSince1970: n.played).formatted(date: .omitted, time: .shortened).plainSpaces)
                 .font(.zune(.subheadline)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 66, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
-                Text(n.title).font(.zune(.body, .semibold)).foregroundStyle(.white).lineLimit(1)
+                Text(n.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(1)
                 Text(n.artist + (n.how == "caught up" ? " · caught up" : "")).font(.zune(.subheadline)).foregroundStyle(Z.subtle).lineLimit(1)
                 if let d = n.detail, n.kind != .duplicate { Text(d).font(.zune(.footnote)).foregroundStyle(.white.opacity(0.45)).lineLimit(1) }
             }
@@ -103,12 +148,14 @@ private struct LogRow: View {
     }
     @ViewBuilder private var mark: some View {
         switch n.kind {
-        case .scrobbled: Image(systemName: "checkmark").font(.zune(.subheadline, .semibold)).foregroundStyle(Z.accent).accessibilityLabel("Scrobbled")
-        case .nowPlaying: Image(systemName: "waveform").font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.8)).accessibilityLabel("Sent as now playing")
-        case .duplicate: Text("already there").font(.zuneCaps(.caption, .semibold)).textCase(.uppercase).foregroundStyle(Z.subtle)
-        case .tooShort: Text("skipped").font(.zuneCaps(.caption, .semibold)).textCase(.uppercase).foregroundStyle(Z.subtle)
-        case .ignored, .failed: Text("not taken").font(.zuneCaps(.caption, .semibold)).textCase(.uppercase).foregroundStyle(Z.subtle)
-        case .queued: Text("waiting").font(.zuneCaps(.caption, .semibold)).textCase(.uppercase).foregroundStyle(Z.subtle)
+        // Words, lowercase, WP's subtle 18.667 (fidelity-audit-1214 F3/F18: no tracked capitals, no SF glyphs); scrobbled
+        // in the accent.
+        case .scrobbled: Text("scrobbled").font(.zune(size: 18.667)).foregroundStyle(Z.accent)
+        case .nowPlaying: Text("now playing").font(.zune(size: 18.667)).foregroundStyle(.white.opacity(0.8))
+        case .duplicate: Text("already there").font(.zune(size: 18.667)).foregroundStyle(Z.subtle)
+        case .tooShort: Text("skipped").font(.zune(size: 18.667)).foregroundStyle(Z.subtle)
+        case .ignored, .failed: Text("not taken").font(.zune(size: 18.667)).foregroundStyle(Z.subtle)
+        case .queued: Text("waiting").font(.zune(size: 18.667)).foregroundStyle(Z.subtle)
         }
     }
 }
@@ -123,7 +170,7 @@ private struct ConnectBlock: View {
                 .font(.zune(.body)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
             Button { account.connect() } label: {
                 Text(account.state == .waiting ? "Finish in Safari, then come back" : "Connect Last.fm")
-                    .font(.zune(.body, .semibold)).foregroundStyle(.white)
+                    .font(.zune(.body)).foregroundStyle(.white)
                     .padding(.horizontal, 20).frame(minHeight: 44)
             }
             .buttonStyle(Tilt())
@@ -145,7 +192,7 @@ struct ScrobbleSettingsPage: View {
                 // Off while not connected, as the Start tile says (run 136 gate: "On" here beside "scrobbling off" there).
                 Toggle(isOn: Binding(get: { sc.enabled && account.signedIn }, set: { sc.enabled = $0 })) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Scrobble Apple Music").font(.zune(.body, .semibold)).foregroundStyle(.white)
+                        Text("Scrobble Apple Music").font(.zune(.body)).foregroundStyle(.white)
                         Text("Live while open, caught up from your library").font(.zune(.subheadline)).foregroundStyle(Z.subtle)
                     }
                 }
@@ -211,12 +258,12 @@ struct ScrobbleSettingsPage: View {
     private func row<B: View>(title: String, value: String, @ViewBuilder button: () -> B) -> some View {
         HStack(spacing: S.gap) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.zune(.body, .semibold)).foregroundStyle(.white)
+                Text(title).font(.zune(.body)).foregroundStyle(.white)
                 Text(value).font(.zune(.subheadline)).foregroundStyle(Z.subtle)
             }
             Spacer(minLength: 0)
             button()
-                .font(.zune(.subheadline, .semibold)).foregroundStyle(.white)
+                .font(.zune(.subheadline)).foregroundStyle(.white)
                 .padding(.horizontal, 16).frame(minHeight: 44)
                 .wpButton()
         }

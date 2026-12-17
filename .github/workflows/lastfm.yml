@@ -134,7 +134,7 @@ jobs:
             shot loved$x $d 9 -tab 2 -shelf 3
             shot tracks$x $d 9 -tab 2 -shelf 2
             shot charts-5x5$x $d 10 -tab 1 -grid 5 -kind 0 -pose collage
-            shot charts-year$x $d 11 -tab 1 -period 4 -kind 2
+            shot charts-year$x $d 11 -tab 1 -period 5 -kind 2
             # A long user name with no real name set: whole on the first section, small and whole over the others.
             shot name$x $d 9 -tab 0 -mockName midnightsignal
             shot name-story$x $d 9 -tab 0 -panel 3 -mockName midnightsignal
@@ -156,7 +156,7 @@ jobs:
           # First, since -fresh empties his history: a stretch not yet read from his own history, asked of Last.fm while
           # it's gone, shows its note. Then the history read in full at normal speed for everything after, the insights
           # that need all of it, the track lengths and Discover's first list.
-          shot charts-down 1 25 -tab 1 -period 2 -fresh YES -mockDown YES
+          shot charts-down 1 25 -tab 1 -period 3 -fresh YES -mockDown YES
           shot start-first 1 40 -tab 0
           shot discover-first 1 20 -tab 3
           # A launch on Lately to fetch its art before it's shot, so the shot isn't the first look after the -fresh read.

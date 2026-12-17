@@ -5,13 +5,19 @@ import SwiftUI
 // and any days from one date to another, each as a chart (a pivot page of its own in Charts, a collage with it) or a report.
 // The dates are chosen on WP7's DatePicker (Silverlight Toolkit): three columns, month, day and year, of square cells, the
 // chosen one filled with the accent, the number large and Semilight at the top left and its name small at the foot.
+// The two ends chosen, kept while he goes to WP's date page and back.
+@MainActor @Observable final class RangeChoice {
+    static let shared = RangeChoice()
+    var fromDay = LocalDay.today - 6
+    var toDay = LocalDay.today
+}
+
 struct AnyDays: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openRoute) private var open
-    @State private var fromDay = LocalDay.today - 6
-    @State private var toDay = LocalDay.today
-    @State private var editing: End?
-    enum End { case from, to }
+    private var c: RangeChoice { RangeChoice.shared }
+    private var fromDay: Int { c.fromDay }
+    private var toDay: Int { c.toDay }
     private var m: ChartsModel { ChartsModel.shared }
     private var now: Int { Int(Clock.now.timeIntervalSince1970) }
 
@@ -22,18 +28,14 @@ struct AnyDays: View {
             quick("yesterday") { LocalDay.span(LocalDay.today - 1, LocalDay.today - 1, now: now) }
             quick("the past 3 days") { LocalDay.span(LocalDay.today - 2, LocalDay.today, now: now) }
             quick("last month") { LocalDay.lastMonth(now: now) }
-            dateRow("from", fromDay, .from).padding(.top, S.head)
-            if editing == .from { WPDatePicker(day: $fromDay).padding(.vertical, S.pair * 2).transition(.opacity) }
-            dateRow("to", toDay, .to)
-            if editing == .to { WPDatePicker(day: $toDay).padding(.vertical, S.pair * 2).transition(.opacity) }
+            dateRow("from", fromDay, true).padding(.top, S.head)
+            dateRow("to", toDay, false)
             HStack(spacing: S.gap) {
                 wordButton("chart") { chart(chosen, name: chosenName) }
                 wordButton("report") { let c = chosen; open.span(c.from, c.to, chosenName) }
             }
             .padding(.top, S.head)
         }
-        .sensoryFeedback(.selection, trigger: fromDay)
-        .sensoryFeedback(.selection, trigger: toDay)
     }
 
     private var chosen: (from: Int, to: Int) { LocalDay.span(fromDay, toDay, now: now) }
@@ -62,13 +64,15 @@ struct AnyDays: View {
         .buttonStyle(Press())
     }
 
-    // "from dec 3": the word small and subtle, the date as WP's DatePicker shows its value; tapped, its columns open.
-    private func dateRow(_ word: String, _ day: Int, _ end: End) -> some View {
-        Button { withAnimation(.easeOut(duration: 0.2)) { editing = editing == end ? nil : end } } label: {
-            VStack(alignment: .leading, spacing: 2) {
+    // "from dec 3": WP's DatePicker as it sits on a page, its header small and subtle and its value in a box; tapped, WP's
+    // full-page picker opens (Richard 12-16: "a full-page WP picker, not an iOS sheet").
+    private func dateRow(_ word: String, _ day: Int, _ from: Bool) -> some View {
+        Button { open.datePick(from) } label: {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(word).font(.zune(size: 20)).foregroundStyle(S.soft)
-                Text(Self.say(day, year: true)).font(.zune(size: 32, .light))
-                    .foregroundStyle(editing == end ? S.accent : .white).monospacedDigit()
+                Text(Self.say(day, year: true)).font(.zune(size: 25.333)).foregroundStyle(.black).monospacedDigit()
+                    .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .background(Rectangle().fill(.white.opacity(0.75)))
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, S.pair)
             .contentShape(Rectangle())
@@ -86,10 +90,43 @@ struct AnyDays: View {
     }
 }
 
+// WP7's DatePickerPage (Silverlight Toolkit): "CHOOSE DATE" as the page's small title, the three columns filling the page,
+// and the choice kept only on "done" (Back leaves it as it was).
+struct DatePickPage: View {
+    let from: Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var day = LocalDay.today
+    var body: some View {
+        Page(capsRow: true) {
+            VStack(alignment: .leading, spacing: S.section) {
+                Text("CHOOSE DATE").font(.zune(size: 20, .semibold)).foregroundStyle(.white).padding(.horizontal, S.margin)
+                    .accessibilityAddTraits(.isHeader)
+                Text(from ? "from" : "to").font(.zune(size: 20)).foregroundStyle(S.soft).padding(.horizontal, S.margin)
+                WPDatePicker(day: $day).padding(.horizontal, S.margin)
+                Button {
+                    if from { RangeChoice.shared.fromDay = day } else { RangeChoice.shared.toDay = day }
+                    dismiss()
+                } label: {
+                    Text("done").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 28).frame(height: 48).wpButton()
+                }
+                .buttonStyle(Press())
+                .padding(.horizontal, S.margin)
+            }
+            .padding(.top, S.head)
+        }
+        .sensoryFeedback(.selection, trigger: day)
+        .background(Color.black)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { day = from ? RangeChoice.shared.fromDay : RangeChoice.shared.toDay; PushTurn.shared.pageReady() }
+    }
+}
+
 // WP7's DatePicker columns (Silverlight Toolkit LoopingSelector): month and day loop, the year runs from his first year to
 // this one. Swiped, a column lands on a cell; tapped, a cell becomes the choice. Never past today.
 struct WPDatePicker: View {
     @Binding var day: Int
+    var rows = 5
     @State private var year = 2026
     @State private var month = 1
     @State private var date = 1
@@ -101,16 +138,16 @@ struct WPDatePicker: View {
         GeometryReader { g in
             let cell = min(132, (g.size.width - 2 * 12) / 3)
             HStack(alignment: .top, spacing: 12) {
-                WPLoopColumn(values: Array(1...12), value: $month, cell: cell, loops: true,
+                WPLoopColumn(values: Array(1...12), value: $month, cell: cell, rows: rows, loops: true,
                              top: { String(format: "%02d", $0) }, foot: { Calendar.current.monthSymbols[$0 - 1].lowercased() })
-                WPLoopColumn(values: Array(1...LocalDay.daysIn(month: month, year: year)), value: $date, cell: cell, loops: true,
+                WPLoopColumn(values: Array(1...LocalDay.daysIn(month: month, year: year)), value: $date, cell: cell, rows: rows, loops: true,
                              top: { String(format: "%02d", $0) }, foot: { weekday($0) })
                     .id("\(year)-\(month)")
-                WPLoopColumn(values: Array(firstYear...LocalDay.parts(LocalDay.today).year), value: $year, cell: cell, loops: false,
+                WPLoopColumn(values: Array(firstYear...LocalDay.parts(LocalDay.today).year), value: $year, cell: cell, rows: rows, loops: false,
                              top: { String($0) }, foot: { _ in "" })
             }
         }
-        .frame(height: 132 * 3 + 12)
+        .frame(height: 132 * CGFloat(rows) + 6 * CGFloat(rows - 1))
         .onAppear { let p = LocalDay.parts(day); year = p.year; month = p.month; date = p.day }
         .onChange(of: year) { _, _ in commit() }
         .onChange(of: month) { _, _ in commit() }
@@ -133,6 +170,7 @@ struct WPLoopColumn: View {
     let values: [Int]
     @Binding var value: Int
     let cell: CGFloat
+    var rows = 5
     let loops: Bool
     let top: (Int) -> String
     let foot: (Int) -> String
@@ -155,9 +193,9 @@ struct WPLoopColumn: View {
         }
         .scrollTargetBehavior(.viewAligned)
         .scrollPosition(id: $pos, anchor: .center)
-        .contentMargins(.vertical, cell + 6, for: .scrollContent)
+        .contentMargins(.vertical, CGFloat(rows / 2) * (cell + 6), for: .scrollContent)
         .scrollIndicators(.hidden)
-        .frame(width: cell, height: cell * 3 + 12)
+        .frame(width: cell, height: cell * CGFloat(rows) + 6 * CGFloat(rows - 1))
         .onAppear { pos = (reps / 2) * n + (values.firstIndex(of: value) ?? 0) }
         .onChange(of: pos) { _, p in if let p, values[p % n] != value { value = values[p % n] } }
         .onChange(of: value) { _, v in

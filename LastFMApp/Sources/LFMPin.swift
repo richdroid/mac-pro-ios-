@@ -268,6 +268,10 @@ extension PinItem {
             out.append((on ? "unlove" : "love", on ? "Unlove" : "Love", { Loves.shared.toggle(s.artist, s.title, from: on) }))
         }
         out.append((words, pinnedLabel, { self.toggle() }))
+        // His tags on it (warden #69): WP7's menu word, then a page of its own.
+        if case .page(let p) = self, LFMAccount.shared.signedIn || LastFM.shared.mock {
+            out.append(("tag", "Tag", { OpenRoute.main?.tagEdit(p) }))
+        }
         // Play it in Apple Music, from any artist, album or song's hold (run 140 whole-app review: a lone Apple glyph on
         // Discover's rows; power list: "play in Apple Music anywhere"). WP7's menus hold a thing's commands; the row stays words.
         if case .page(let p) = self {

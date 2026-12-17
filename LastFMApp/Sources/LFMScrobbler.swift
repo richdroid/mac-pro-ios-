@@ -457,7 +457,13 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         if let from = sentFrom { sentFrom = nil; Task { await HistorySync.shared.recheck(since: from - 1) } }
     }
     @ObservationIgnored private var sentFrom: Int?
-    @ObservationIgnored private var retryAt: Date? = UserDefaults.standard.object(forKey: "scrobble.retryAt") as? Date
+    // When a failed send is tried again (shown in the log's "waiting" list), observed so the line updates.
+    private(set) var retryAt: Date? = UserDefaults.standard.object(forKey: "scrobble.retryAt") as? Date
+    // "send now" (warden #96): the back-off waived, everything waiting sent at once.
+    func sendNow() async {
+        retryAt = nil; UserDefaults.standard.removeObject(forKey: "scrobble.retryAt")
+        await flush()
+    }
     @ObservationIgnored private var failures = UserDefaults.standard.integer(forKey: "scrobble.failures")
     private func failed() {
         failures += 1

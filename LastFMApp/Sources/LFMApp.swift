@@ -72,6 +72,10 @@ enum Nav: Hashable, Sendable {
     case report(Int)
     // A report on any stretch he chose (#61): from, to, its name.
     case span(Int, Int, String)
+    // His tags on an artist, album or song, to add and remove (warden #69).
+    case tagEdit(PinRef)
+    // WP7's DatePicker page for one end of a chosen stretch (#61, Richard 12-16: "a full-page WP picker").
+    case datePick(Bool)
     case search
     case weeks
 }
@@ -120,6 +124,21 @@ struct RootView: View {
                 withTransaction(tr) { stack.wrappedValue.append(.span(f, t, n)) }
             }
         }
+        opener.tagEdit = { r in
+            guard !PushTurn.shared.busy else { return }
+            PushTurn.shared.forward("hub", waitsForPage: true) {
+                var tr = Transaction(); tr.disablesAnimations = true
+                withTransaction(tr) { stack.wrappedValue.append(.tagEdit(r)) }
+            }
+        }
+        opener.datePick = { from in
+            guard !PushTurn.shared.busy else { return }
+            PushTurn.shared.forward("hub") {
+                var tr = Transaction(); tr.disablesAnimations = true
+                withTransaction(tr) { stack.wrappedValue.append(.datePick(from)) }
+            }
+        }
+        OpenRoute.main = opener
         opener.search = {
             guard !PushTurn.shared.busy else { return }
             PushTurn.shared.forward("hub") {
@@ -160,6 +179,8 @@ struct RootView: View {
                             case .tag(let t): TagPage(tag: t)
                             case .report(let d): ReportPage(days: d)
                             case .span(let f, let t, let n): ReportPage(days: 0, span: (f, t, n))
+                            case .tagEdit(let r): TagEditPage(ref: r)
+                            case .datePick(let from): DatePickPage(from: from)
                             case .search: LibrarySearchPage()
                             case .weeks: WeekPicker()
                             }
@@ -257,6 +278,8 @@ struct RootView: View {
         case .hub(let h, _)?: return h.rawValue
         case .tag?: return "tag"
         case .report?, .span?: return "report"
+        case .tagEdit?: return "tags"
+        case .datePick?: return "date"
         case .search?: return "search"
         case .weeks?: return "weeks"
         case .page(let g)?:

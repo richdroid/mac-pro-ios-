@@ -454,6 +454,14 @@ final class MockLastFM: @unchecked Sendable {
                               "toptags": ["tag": a.tags.map { ["name": $0] }],
                               "wiki": ["summary": "\"\(title)\" is a song by \(a.name), first released in \(al.year). It became a quiet favourite on late-night radio, the song the band closes every show with, and the one most of their listeners found them through. <a href=\"https://www.last.fm\">Read more on Last.fm</a>"],
                               "url": "https://www.last.fm/music/\(a.name.replacingOccurrences(of: " ", with: "+"))"]]
+        case "track.gettags", "album.gettags", "artist.gettags":
+            // His own tags on it: one, on every other thing, for the tag page's "yours".
+            let h = Self.hash((params["artist"] ?? "") + (params["track"] ?? params["album"] ?? ""))
+            return ["tags": ["tag": h % 2 == 0 ? [["name": "late night"]] : []]]
+        case "user.gettoptags":
+            return ["toptags": ["tag": ["late night", "summer", "dance", "favourites", "sad bangers"].enumerated().map { ["name": $1, "count": "\(40 - $0 * 7)"] }]]
+        case "track.gettoptags", "album.gettoptags", "artist.gettoptags":
+            return ["toptags": ["tag": ["indie", "electronic", "pop", "alternative", "dream pop"].map { ["name": $0, "count": "100"] }]]
         case "tag.getinfo":
             let name = params["tag"] ?? ""
             let h = Self.hash(name)

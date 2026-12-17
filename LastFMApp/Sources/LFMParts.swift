@@ -17,6 +17,11 @@ final class OpenRoute: Equatable, @unchecked Sendable {
     var report: (Int) -> Void = { _ in }
     // A report on any stretch he chose: from, to, its name (#61).
     var span: (Int, Int, String) -> Void = { _, _, _ in }
+    // His tags on a thing (warden #69), and the date picker page (#61).
+    var tagEdit: (PinRef) -> Void = { _ in }
+    var datePick: (Bool) -> Void = { _ in }
+    // The stack's own opener, for what isn't a view (the hold menu's commands).
+    @MainActor static weak var main: OpenRoute?
     // The library's search page (folded and upright; fidelity-audit-1214 F11).
     var search: () -> Void = {}
     // Charts' "any week" picker, a page on the stack (run 150 review B4).
