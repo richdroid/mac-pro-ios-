@@ -5,21 +5,7 @@ APP=local.macpro.LastFM
 
 # Boot the Duo (or the first iPhone), install the app, and build Device Hub's command line for poses and touches.
 sim_setup() {
-  # A Duo of this job's own (12-17: the runner now takes a TV job beside ours, and both booted the one "iPhone Duo"; run
-  # 158's DeviceHub listed no controls for it and every upright and open-flat shot was black). Made fresh each job from the
-  # Duo device type and the newest iOS runtime, and deleted when the job ends; the shared one only if that fails.
-  local dt rt
-  dt=$(xcrun simctl list devicetypes -j | jq -r '[.devicetypes[] | select(.name | test("Duo"))][0].identifier')
-  rt=$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable and (.platform == "iOS"))] | sort_by(.version | split(".") | map(tonumber)) | last | .identifier')
-  DEVICE=""
-  [ -n "$dt" ] && [ "$dt" != null ] && [ -n "$rt" ] && [ "$rt" != null ] && DEVICE=$(xcrun simctl create "Rotation Duo ${GITHUB_RUN_ID:-local}-${GITHUB_JOB:-x}" "$dt" "$rt" 2>/dev/null)
-  if [ -n "$DEVICE" ]; then
-    echo "own simulator $DEVICE ($dt, $rt)"
-    trap 'xcrun simctl shutdown "$DEVICE" >/dev/null 2>&1; xcrun simctl delete "$DEVICE" >/dev/null 2>&1' EXIT
-  else
-    DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
-    echo "::warning::own simulator not made; sharing $DEVICE"
-  fi
+  DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
   xcrun simctl list devices available | grep -m1 "$DEVICE"
   xcrun simctl boot "$DEVICE"
   xcrun simctl bootstatus "$DEVICE" -b
