@@ -43,10 +43,20 @@ struct MusicNowControls: View {
 // Where a song is, drawn as a film's is. Mint can't be moved from here, so it only shows.
 struct MusicProgress: View {
     let music: TVStatus.Music
+    // The last time shown for this song: a reading a little behind the clock (Mint's report is a moment old) never steps it
+    // back (12-16 review: 0:40 → 0:41 → 0:40). A real move back (over 3 s, a seek or a restart) is shown.
+    final class Shown { var key = ""; var ms: Double = 0 }
+    @State private var shown = Shown()
+    func steady(_ raw: Double) -> Double {
+        let key = music.title + "\u{1}" + music.artist
+        defer { shown.key = key }
+        guard shown.key == key, music.playing, raw < shown.ms, shown.ms - raw < 3000 else { shown.ms = raw; return raw }
+        return shown.ms
+    }
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             let raw = music.playing ? music.position + ctx.date.timeIntervalSince1970 * 1000 - music.sampledAt : music.position
-            let now = min(max(raw, 0), max(music.duration, 0))
+            let now = steady(min(max(raw, 0), max(music.duration, 0)))
             VStack(spacing: 0) {
                 ProgressTrack(fraction: music.duration > 0 ? now / music.duration : 0).frame(height: 28)
                 HStack {
@@ -73,6 +83,12 @@ struct MusicTab: View {
     // The names, bar and keys under the cover, as tall as they really are: the cover takes what they leave.
     @State private var under: CGFloat = 0
     @State private var seen: CGFloat = 0
+    // Where the scroll view's visible part ends and where the player starts, on screen (global), with the page at its top:
+    // the cover takes what lies between less the names, bar and keys (12-16 review: the cover was 182 pt in a 342 pt
+    // column with 160 pt left empty under the keys, the measured height having come out short).
+    @State private var visibleBottom: CGFloat = 0
+    @State private var stackTop: CGFloat = 0
+    @State private var atTop = true
     @ObservedObject private var mintHome = BrowseStore.shared(.mint)
     @ObservedObject private var lyrics = MusicDetailStore.shared.presence
     var music: TVStatus.Music? { model.nowMusic }
@@ -84,9 +100,15 @@ struct MusicTab: View {
     var now: some View {
         VStack(spacing: 14) {
             if let m = music, !videoOn {
-                songStack(cover(Cover(url: URL(string: m.art)) { Color.white.opacity(0.08) }.opacity(stale ? 0.45 : 1)),
-                          titles(m.title, [m.artist, m.album]), MusicNowControls(music: m))
+                let ended = model.songEnded(m)
+                songStack(cover(Cover(url: URL(string: m.art)) { Color.white.opacity(0.08) }.opacity(stale || ended ? 0.45 : 1)),
+                          titles(m.title, [m.artist, m.album], caption: ended ? "Last played" : nil), MusicNowControls(music: m))
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in if atTop, abs(stackTop - y) > 1 { stackTop = y } }
                 showOnTV
+            } else if stale || model.status == nil {
+                // Not yet heard from the TV: nothing said rather than a guess (12-16 review: "A video is on the TV" showed
+                // for a second on opening, before the song).
+                Color.clear.frame(height: 220)
             } else {
                 quiet
             }
@@ -97,8 +119,6 @@ struct MusicTab: View {
     // Nothing from Mint now: said plainly, with the way to start something right under it (his last albums, and Search).
     var quiet: some View {
         VStack(spacing: 10) {
-            Image(systemName: "music.note").font(.system(size: 40, weight: .light)).foregroundStyle(.secondary)
-                .frame(width: 96, height: 96).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             Text(videoOn ? "A video is on the TV" : "No music playing").font(.title3.weight(.semibold))
             Text(videoOn ? "Its controls are on the Remote." : showsRecent ? "Tap something you played lately, or find a song in Search." : "Find a song, album or artist in Search.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -108,7 +128,7 @@ struct MusicTab: View {
             }
             .tint(TVLook.accent).padding(.top, 4)
         }
-        .padding(.vertical, 28)
+        .padding(.vertical, 20)
     }
     @ViewBuilder func songStack(_ art: some View, _ names: some View, _ controls: some View) -> some View {
         if sideways {
@@ -131,15 +151,18 @@ struct MusicTab: View {
         // As wide as the column, and as tall as the screen leaves it once the names, bar and keys have their room
         // (2026-11-21: a 280 pt cover inset in a 336 pt column was "terrible").
         let below = sideways ? 0 : (under > 0 ? under : Self.underCover)
-        let room = seen > 0 ? max(120, seen - below - Self.coverFoot - (panes ? Self.paneTop : 0)) : .infinity
+        let measured = visibleBottom > 0 && stackTop > 0 ? visibleBottom - stackTop : seen
+        let room = measured > 0 ? max(120, measured - below - Self.coverFoot) : .infinity
         return c.aspectRatio(1, contentMode: .fit).frame(maxWidth: room, maxHeight: room)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)).shadow(color: .black.opacity(0.45), radius: 22, y: 12)
             .frame(maxWidth: sideways ? nil : .infinity)
     }
     // The song's name and who it's by at the left under the cover, as Apple Music sets them; Up next beside them.
-    func titles(_ title: String, _ more: [String]) -> some View {
+    func titles(_ title: String, _ more: [String], caption: String? = nil) -> some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
+                // A song that has run out is what played last, not what's on (Q-TV-18, director 12-02).
+                if let caption { Text(caption).font(.caption.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase) }
                 Text(title).font(.title2.weight(.bold)).lineLimit(2)
                 Text(more.filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -179,7 +202,7 @@ struct MusicTab: View {
         Group {
             if panes {
                 FoldSplit {
-                    ScrollView { now.padding(.horizontal, 20).padding(.top, Self.paneTop).padding(.bottom, 20) }.modifier(MusicSeenHeight(seen: $seen)).backToTop()
+                    ScrollView { now.padding(.horizontal, 20).padding(.top, Self.paneTop).padding(.bottom, 20) }.modifier(MusicSeenHeight(seen: $seen)).modifier(MusicVisible(bottom: $visibleBottom, atTop: $atTop)).backToTop()
                 } right: {
                     ScrollView { belowPlayer.padding(.horizontal, 20).padding(.top, Self.paneTop).padding(.bottom, 20) }.backToTop().modifier(PaneFoot())
                 }
@@ -192,6 +215,7 @@ struct MusicTab: View {
                     .padding(.bottom, 16)
                 }
                 .modifier(MusicSeenHeight(seen: $seen))
+                .modifier(MusicVisible(bottom: $visibleBottom, atTop: $atTop))
                 .backToTop()
             }
         }
@@ -224,5 +248,16 @@ private struct MusicSeenHeight: ViewModifier {
         content.onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.top - min($0.contentInsets.bottom, 40) } action: { _, h in
             if abs(seen - h) > 1 { seen = h }
         }
+    }
+}
+
+// Where a scroll view's visible part ends on screen (above the home bar or the tab bar), and whether it is at its top.
+private struct MusicVisible: ViewModifier {
+    @Binding var bottom: CGFloat
+    @Binding var atTop: Bool
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY - $0.safeAreaInsets.bottom } action: { y in if abs(bottom - y) > 1 { bottom = y } }
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 2 } action: { _, t in if atTop != t { atTop = t } }
     }
 }

@@ -440,7 +440,7 @@ struct BrowseColumn: View {
                 if store.rows.isEmpty && part != .right {
                     Group {
                         if store.loading { VStack(spacing: 22) { ForEach(0..<3, id: \.self) { _ in PlaceholderShelf() } } }
-                        else if store.failed { ContentUnavailableView("Can’t reach \(store.source.name)", systemImage: "wifi.exclamationmark", description: Text("Pull down to try again.")) }
+                        else if store.failed { ContentUnavailableView("Can’t reach the TV right now", systemImage: "wifi.exclamationmark", description: Text("Pull down to try again.")) }
                         else { ContentUnavailableView.search }
                     }
                     .frame(maxWidth: .infinity).padding(.top, 60)

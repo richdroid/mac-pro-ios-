@@ -607,7 +607,10 @@ struct SeasonPivot: View {
                 let n = j + step
                 let near = abs(n - k) == 1
                 let a = j == k ? width(j) : width(j) * small, bw = width(n) * small
-                let d = near ? max((a + bw) / 2 + gap, span / 2 - bw * 0.2) : (a + bw) / 2 + gap
+                // The near one at its natural spacing, whole, never pushed out to be cut by the edge (12-16 reviews, and the
+                // 12-11 gate: "Seas…" cut mid-word read as broken). Further ones go past the edge whole and fade.
+                let d = (a + bw) / 2 + gap
+                _ = near
                 x += CGFloat(step) * d
                 j = n
             }
@@ -639,7 +642,7 @@ struct SeasonPivot: View {
         .frame(maxWidth: .infinity).frame(height: max(height, 44))
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { span = $0 }
         // The edge fades the peeking titles out instead of cutting a letter square.
-        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.16), .init(color: .black, location: 0.84), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.06), .init(color: .black, location: 0.94), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Seasons")
     }
@@ -939,12 +942,12 @@ enum StartingWords {
     // Remote's, which redraws every second).
     static func short(_ s: TVModel.Starting) -> String {
         switch s.phase {
-        case nil: return "Starting…"
+        case nil: return "Sending…"
         case "waking": return "Waking the TV…"
         case "player", "playing": return "Loading…"
         default:
             switch s.tryKind {
-            case "retry": return "Trying another stream…"
+            case "retry": return "Trying the next…"  // fits a folded card (~187 pt); "Trying another stream…" ran to its edges
             case "again": return "Trying again…"
             case "covered": return "Starting again…"
             default: return "Sending…"
@@ -976,26 +979,28 @@ enum StartingWords {
 // routed through here, so the truth is never held back.
 struct HeldWord<Content: View>: View {
     let word: String
+    // One clock per start and place ("card s0 Heat", "lip s0"): the card's chip is built twice (ViewThatFits) and comes back
+    // at the landing, so a hold kept in the view's own state restarted or was lost (designer, r0: "Starting…" 0.3 s).
+    var key: String
     var hold: TimeInterval = 1.5
     @ViewBuilder let content: (String) -> Content
-    @State private var shown: String?
-    @State private var since = Date.distantPast
-    @State private var pending: Task<Void, Never>?
     var body: some View {
-        content(shown ?? word)
-            .onAppear { if shown == nil { shown = word; since = Date() } }
-            .onChange(of: word) { _, w in
-                pending?.cancel(); pending = nil
-                guard w != shown else { return }
-                let wait = hold - Date().timeIntervalSince(since)
-                if wait <= 0 { shown = w; since = Date(); return }
-                pending = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-                    guard !Task.isCancelled else { return }
-                    shown = w; since = Date()
-                }
-            }
-            .onDisappear { pending?.cancel(); pending = nil }
+        TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
+            content(WordHolds.shared.word(word, key: key, hold: hold, now: ctx.date))
+        }
+    }
+}
+@MainActor final class WordHolds {
+    static let shared = WordHolds()
+    private var shown: [String: (word: String, since: Date)] = [:]
+    func word(_ w: String, key: String, hold: TimeInterval, now: Date) -> String {
+        if let s = shown[key] {
+            if s.word == w { return w }
+            if hold > 0, now.timeIntervalSince(s.since) < hold { return s.word }
+        }
+        if shown.count > 40 { shown = shown.filter { now.timeIntervalSince($0.value.since) < 60 } }
+        shown[key] = (w, now)
+        return w
     }
 }
 // A quarter of a rounded edge, starting a given way round it, carried on over the start when it runs past the end.
