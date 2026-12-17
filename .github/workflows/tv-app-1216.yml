@@ -14,6 +14,12 @@ concurrency:
   cancel-in-progress: true
 jobs:
   sweep:
+    # Two parts, each with a fresh DeviceHub that turns the phone before anything else (r0: its controls were gone after
+    # ~25 min, so nothing unfolded or turned): open = open upright and open flat; closed = folded sideways, then folded.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [open, closed]
     runs-on: xcode-27
     timeout-minutes: 120
     steps:
@@ -35,6 +41,8 @@ jobs:
       - name: Shots and films
         continue-on-error: true
         timeout-minutes: 85
+        env:
+          PART: ${{ matrix.part }}
         run: |
           set +e
           exec > >(tee dist/sim.log) 2>&1
@@ -54,7 +62,7 @@ jobs:
           WHAT=$(cat ci/tv-1216.txt 2>/dev/null)
           has() { case " $WHAT " in *" $1 "*) return 0;; esac; return 1; }
           date
-          if has island; then
+          if [ "$PART" = closed ] && has island; then
             for P in island island-open1 island-open2 island-open3 island-lock0 island-lock1 island-lock2 island-art; do
               xcrun simctl launch "$DEVICE" local.macpro.GalleryTV -page $P
               sleep 12
@@ -199,24 +207,36 @@ jobs:
               film music-$p $d 16 $M/rmint -tab 2
             fi
           }
-          # Folded upright, then folded sideways, then open upright, then open flat.
-          turn_to 1 portrait
-          has sweep && sweep 1 folded
-          flows 1 folded
-          $D "$DEVICE" rotate 3 || true; sleep 4
-          turn_to 1 landscape
-          has sweep && sweep 1 sideways
-          $D "$DEVICE" rotate 1 || true; sleep 4
-          $D "$DEVICE" pose open; sleep 5
-          $D "$DEVICE" rotate 1; sleep 5
-          turn_to 3 portrait
-          has sweep && sweep 3 upright
-          flows 3 upright
-          $D "$DEVICE" rotate 3 || true; sleep 5
-          turn_to 3 landscape
-          has sweep && sweep 3 flat
-          if has flick; then flickfilm flick-flat fnormal 3; fi
-          if has flows; then film open-show-flat 3 14 $M -tab 3 -pose details; fi
+          if [ "$PART" = open ]; then
+            $D "$DEVICE" rotate 3 || true; sleep 4
+            $D "$DEVICE" rotate 1 || true; sleep 4
+            $D "$DEVICE" pose open || echo "open FAILED" | tee -a dist/PROBLEMS.txt; sleep 5
+            $D "$DEVICE" rotate 1; sleep 5
+            if has upright; then
+              turn_to 3 portrait
+              has sweep && sweep 3 upright
+              flows 3 upright
+            fi
+            if has flat; then
+              $D "$DEVICE" rotate 3 || true; sleep 5
+              turn_to 3 landscape
+              has sweep && sweep 3 flat
+              if has flick; then flickfilm flick-flat fnormal 3; fi
+              if has flows; then film open-show-flat 3 14 $M -tab 3 -pose details; film music-flat 3 16 $M/rmint -tab 2; fi
+            fi
+          else
+            if has sideways; then
+              $D "$DEVICE" rotate 3 || true; sleep 4
+              turn_to 1 landscape
+              has sweep && sweep 1 sideways
+              $D "$DEVICE" rotate 1 || true; sleep 4
+            fi
+            if has folded; then
+              turn_to 1 portrait
+              has sweep && sweep 1 folded
+              flows 1 folded
+            fi
+          fi
           # Every film turned the way its own end screenshot reads.
           while read F R T; do
             [ -s "$F" ] && [ -s "$R" ] || continue
@@ -231,10 +251,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          (cd dist && zip -qr ../shots.zip . -i '*.png' '*.log' '*.txt' || zip -q ../shots.zip /dev/null)
-          (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
-          echo "$GITHUB_SHA ${{ job.status }} $(cat dist/PROBLEMS.txt 2>/dev/null | tr '\n' ' ')" > status.txt
+          X=${{ matrix.part }}
+          for f in dist/*.txt dist/*.log; do [ -f "$f" ] && mv "$f" "${f%.*}-$X.${f##*.}"; done
+          (cd dist && zip -qr ../shots-$X.zip . -i '*.png' '*.log' '*.txt' || zip -q ../shots-$X.zip /dev/null)
+          (cd dist && zip -qr0 ../films-$X.zip . -i '*.mp4' || zip -q ../films-$X.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }} $(cat dist/PROBLEMS-$X.txt 2>/dev/null | tr '\n' ' ')" > status-$X.txt
           gh release view tv-app-1216 >/dev/null 2>&1 || gh release create tv-app-1216 --prerelease --title "TV app 1216" --notes "Branch tv-app-1216-ci: the TV app swept for the 12-16 rounds."
-          for f in shots.zip films.zip status.txt; do
+          for f in shots-$X.zip films-$X.zip status-$X.txt; do
             for i in 1 2 3; do gh release upload tv-app-1216 "$f" --clobber && break; sleep 15; done
           done
