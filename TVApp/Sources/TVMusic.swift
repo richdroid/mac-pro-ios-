@@ -112,7 +112,7 @@ struct MusicTab: View {
         VStack(spacing: 14) {
             if let m = music, !videoOn {
                 let ended = model.songEnded(m)
-                songStack(cover(Cover(url: URL(string: m.art)) { Color.white.opacity(0.08) }.opacity(stale || ended ? 0.45 : 1)),
+                songStack(cover(Cover(url: URL(string: m.art)) { Color.clear }.opacity(stale || ended ? 0.45 : 1)),
                           titles(m.title, [m.artist, m.album], caption: ended ? "Last played" : nil), MusicNowControls(music: m, compact: sideways))
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in if atTop, abs(stackTop - y) > 1 { stackTop = y } }
                 showOnTV
@@ -206,7 +206,9 @@ struct MusicTab: View {
     var belowPlayer: some View {
         VStack(alignment: .leading, spacing: 24) {
             if extras != nil, lyrics.shows { MusicExtras(tall: panes) }
-            ForEach(Array(mintHome.rows.filter { !$0.items.isEmpty && ($0.title == Self.recentTitle || !hasSong) }.prefix(hasSong ? 1 : 3))) { row in
+            // With a song on, the words and Up next alone: "Recently played" coming first and then pushed down by the lyrics was
+            // a page settling in front of him (gates A and B on r2). Nothing on, Mint's rows to start something.
+            ForEach(Array(mintHome.rows.filter { !$0.items.isEmpty && !hasSong }.prefix(3))) { row in
                 MintShelf(row: row).padding(.horizontal, -20)
             }
         }
