@@ -342,7 +342,7 @@ jobs:
           # list (slow replies: WP's dots across the top after half a second).
           STEPS="shot:6 hold=0.4,0.42:1 shot:1 shot:2 tap=0.2,0.577:2 shot:2 hold=0.4,0.42:1 shot:2 tap=0.5,0.12:1 shot:2 pulllong:2 shot:1 shot:1 shot:2" film hold-song 1 32 -hub history -panel 1 -mockSyncSlow YES
           # 12-16 (#69): the same hold, "tag" third in the menu (love, pin to start, tag), tapped: the tags page turns in.
-          STEPS="shot:6 hold=0.4,0.42:1 shot:1 shot:1 tap=0.2,0.665:2 shot:2 shot:3" film hold-tag 1 18 -hub history -panel 1
+          STEPS="shot:6 hold=0.4,0.42:1 shot:1 shot:1 tap=0.2,0.765:2 shot:2 shot:3" film hold-tag 1 18 -hub history -panel 1
           # A word of home's menu held: "unpin from start" (every hub is on Start already), tapped; its tile leaves Start.
           Y=0.6 STEPS="shot:5 side:2 shot:1 hold=0.2,0.41:1 shot:1 shot:1 tap=0.3,0.56:2 shot:1 sideback:2 shot:3" film pin-word 1 24 -hub home
           # Opened upright on Charts and scrolled, turned flat, half folded, flat again, upright: the inner display filmed
