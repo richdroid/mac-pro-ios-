@@ -9,9 +9,14 @@ struct ProfileHead: View {
         let p = store.profile
         HStack(spacing: S.inner) {
             ZStack {
-                Rectangle().fill(.white.opacity(0.08))
-                if let p {
-                    ArtView(ArtRef(artist: p.name, album: "avatar", url: p.image), px: 240, corner: 0)
+                if let p, let img = p.image, !img.isEmpty {
+                    Rectangle().fill(.white.opacity(0.08))
+                    ArtView(ArtRef(artist: p.name, album: "avatar", url: img), px: 240, corner: 0)
+                } else {
+                    // No picture on his account: WP's default contact tile, the accent with a person in white, never an
+                    // empty box (run 157 early review, lfm-name).
+                    Rectangle().fill(S.accent)
+                    Image(systemName: "person.fill").font(.system(size: 34, weight: .regular)).foregroundStyle(.white)
                 }
             }
             .frame(width: 72, height: 72).clipShape(Rectangle())
