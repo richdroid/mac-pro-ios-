@@ -19,7 +19,7 @@ sim_setup() {
 # Device Hub answers for this device: its pose controls are listed (run 153's films job: DeviceHub opened 10 s after a
 # 404 s build had not attached to the simulator yet, "No \"Closed\" control. This device has: " with an empty list, and every
 # fold and turn of the films failed, leaving 25 black stubs). Asked again for up to 3 minutes, DeviceHub reopened and the
-# simulator's window brought forward every 30 s; the job says so loudly if it never answers.
+# simulator's window brought forward every 30 s (never quit); the job says so loudly if it never answers.
 dh_detached() { printf '%s\n' "$1" | grep -Eq 'This device has: *$'; }
 dh_ready() {
   local i out
@@ -30,11 +30,9 @@ dh_ready() {
     # Attached unless it lists no controls at all ("This device has: " and nothing after it); a pose it's already in is
     # refused with the others listed, and that's fine.
     if ! dh_detached "$out"; then echo "device hub ready after $((i * 5 - 5)) s"; return 0; fi
-    if [ $((i % 6)) = 0 ]; then
-      echo "device hub not attached ($out); reopening"
-      osascript -e 'quit app "DeviceHub"' >/dev/null 2>&1 || killall DeviceHub 2>/dev/null
-      open -a Simulator; sleep 3; open -a DeviceHub
-    fi
+    # Brought forward again, never quit: DeviceHub is Xcode 27's simulator host (there is no Simulator.app), and quitting it
+    # cut CoreSimulatorService for the rest of run 155 ("Connection interrupted", every shot blank).
+    if [ $((i % 6)) = 0 ]; then echo "device hub not attached yet ($out)"; open -a DeviceHub; fi
     sleep 5
   done
   echo "::error::DEVICE HUB NEVER ATTACHED: folds and turns will fail"
