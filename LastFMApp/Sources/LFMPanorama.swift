@@ -23,6 +23,9 @@ struct PanoGeo: Equatable {
     var W: CGFloat, H: CGFloat
     var leading: CGFloat
     var trailing: CGFloat = 0
+    // The side strip's keep-out box (its clock, Wi-Fi and Back) at the top right: the title and sections are cut out of it
+    // while the picture runs on under the strip (warden #52: the title's "fm" ran under the clock, run 153 lfm-home-menu).
+    var box: CGSize = .zero
     var sectionsTop: CGFloat
     var titleTop: CGFloat, titleW: CGFloat, titleH: CGFloat
     var titleRate: CGFloat, bgRate: CGFloat, bgSide: CGFloat
@@ -181,6 +184,13 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         }
         lay(bgHost?.view, CGRect(x: 0, y: 0, width: g.bgSide, height: g.H))
         lay(clip, CGRect(x: 0, y: 0, width: max(1, g.W - g.trailing), height: g.H))
+        if g.box.width > 0, g.box.height > 0 {
+            let m = (clip.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+            let b = CGRect(x: 0, y: 0, width: max(1, g.W - g.trailing), height: g.H)
+            let hole = UIBezierPath(rect: b); hole.append(UIBezierPath(rect: CGRect(x: b.width - g.box.width, y: 0, width: g.box.width, height: g.box.height)))
+            m.frame = b; m.path = hole.cgPath; m.fillRule = .evenOdd
+            clip.layer.mask = m
+        } else { clip.layer.mask = nil }
         lay(titleHost?.view, CGRect(x: g.leading + 10, y: g.titleTop, width: g.titleW + 40, height: g.titleH))
         lay(strip, CGRect(x: 0, y: g.sectionsTop, width: g.ring * 3, height: max(1, g.H - g.sectionsTop)))
         for (i, h) in hosts.enumerated() where staged[i] == nil { h.view.layer.anchorPoint = .zero; h.view.bounds = CGRect(x: 0, y: 0, width: g.sec, height: max(1, g.H - g.sectionsTop)) }

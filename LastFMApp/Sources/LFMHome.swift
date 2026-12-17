@@ -498,7 +498,8 @@ private struct HomePanorama: View {
                 // the strip is laid out at its real size from its first frame (audit item 1).
                 if W < 200 || H < 200 { Color.black } else {
                 PanoramaStrip(
-                    geo: PanoGeo(sec: sec, count: count, W: W, H: H, leading: side.leading, trailing: 0, sectionsTop: sectionsTop,
+                    geo: PanoGeo(sec: sec, count: count, W: W, H: H, leading: side.leading, trailing: 0,
+                                 box: side.trailing > 0 ? CGSize(width: side.trailing + 8, height: StripBox.bottom) : .zero, sectionsTop: sectionsTop,
                                  titleTop: titleTop, titleW: titleW, titleH: ceil(T * 1.45),
                                  titleRate: titleRate, bgRate: bgRate, bgSide: bgSide),
                     start: max(0, min(count - 1, Int(UserDefaults.standard.string(forKey: "section") ?? "") ?? 0)),
