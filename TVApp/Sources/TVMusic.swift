@@ -9,18 +9,20 @@ import SwiftUI
 // on a song (2026-11-20).
 struct MusicTransport: View {
     let playing: Bool?
+    // Beside the cover (folded sideways) the column is narrow: smaller keys, all five whole (gate B on r2).
+    var compact = false
     static let key: CGFloat = 58, play: CGFloat = 68, mode: CGFloat = 52
     var body: some View {
         HStack(spacing: 0) {
-            PlayModes(keys: [.shuffle], size: Self.mode)
-            Spacer(minLength: 6)
-            HStack(spacing: 16) {
-                GlassKey(icon: "backward.end.fill", label: "Previous song", key: "previous", size: Self.key)
-                PlayKey(playing: playing, size: Self.play)
-                GlassKey(icon: "forward.end.fill", label: "Next song", key: "next", size: Self.key)
+            PlayModes(keys: [.shuffle], size: compact ? 44 : Self.mode)
+            Spacer(minLength: 4)
+            HStack(spacing: compact ? 10 : 16) {
+                GlassKey(icon: "backward.end.fill", label: "Previous song", key: "previous", size: compact ? 48 : Self.key)
+                PlayKey(playing: playing, size: compact ? 58 : Self.play)
+                GlassKey(icon: "forward.end.fill", label: "Next song", key: "next", size: compact ? 48 : Self.key)
             }
-            Spacer(minLength: 6)
-            PlayModes(keys: [.repeatMode], size: Self.mode)
+            Spacer(minLength: 4)
+            PlayModes(keys: [.repeatMode], size: compact ? 44 : Self.mode)
         }
         .frame(maxWidth: .infinity)
     }
@@ -29,13 +31,14 @@ struct MusicTransport: View {
 struct MusicNowControls: View {
     @Environment(TVModel.self) var model
     let music: TVStatus.Music
+    var compact = false
     static func clock(_ ms: Double) -> String { let t = Int(max(ms, 0) / 1000); return String(format: "%d:%02d", t / 60, t % 60) }
     var body: some View {
         VStack(spacing: 10) {
             // The bar keeps its place before there's anything true to show on it.
             if music.duration > 0 && !model.staleStatus { MusicProgress(music: music) } else { ProgressPlaceholder() }
             // At the song's end with the TV still saying playing: an old word, shown stopped there.
-            MusicTransport(playing: model.songEnded(music) ? false : model.songPlaying(music))
+            MusicTransport(playing: model.songEnded(music) ? false : model.songPlaying(music), compact: compact)
         }
     }
 }
@@ -45,8 +48,10 @@ struct MusicProgress: View {
     let music: TVStatus.Music
     // The last time shown for this song: a reading a little behind the clock (Mint's report is a moment old) never steps it
     // back (12-16 review: 0:40 → 0:41 → 0:40). A real move back (over 3 s, a seek or a restart) is shown.
+    // Shared by every bar of the song (the player's and Up next's), so opening Up next never restarts it (gate A on r2).
     final class Shown { var key = ""; var ms: Double = 0 }
-    @State private var shown = Shown()
+    @MainActor private static let shownShared = Shown()
+    private var shown: Shown { Self.shownShared }
     func steady(_ raw: Double) -> Double {
         let key = music.title + "\u{1}" + music.artist
         defer { shown.key = key }
@@ -89,6 +94,9 @@ struct MusicTab: View {
     @State private var visibleBottom: CGFloat = 0
     @State private var stackTop: CGFloat = 0
     @State private var atTop = true
+    @State private var pageWidth: CGFloat = 0
+    // The cover moving between the player and Up next's thumbnail, one picture on one curve (gate B on r2: a cut).
+    @Namespace private var coverSpace
     @ObservedObject private var mintHome = BrowseStore.shared(.mint)
     @ObservedObject private var lyrics = MusicDetailStore.shared.presence
     // Up next opens in place: the cover steps down to a thumbnail beside the names and the queue takes the room under the
@@ -105,7 +113,7 @@ struct MusicTab: View {
             if let m = music, !videoOn {
                 let ended = model.songEnded(m)
                 songStack(cover(Cover(url: URL(string: m.art)) { Color.white.opacity(0.08) }.opacity(stale || ended ? 0.45 : 1)),
-                          titles(m.title, [m.artist, m.album], caption: ended ? "Last played" : nil), MusicNowControls(music: m))
+                          titles(m.title, [m.artist, m.album], caption: ended ? "Last played" : nil), MusicNowControls(music: m, compact: sideways))
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in if atTop, abs(stackTop - y) > 1 { stackTop = y } }
                 showOnTV
             } else if stale || model.status == nil {
@@ -155,9 +163,14 @@ struct MusicTab: View {
         // (2026-11-21: a 280 pt cover inset in a 336 pt column was "terrible").
         let below = sideways ? 0 : (under > 0 ? under : Self.underCover)
         let measured = visibleBottom > 0 && stackTop > 0 ? visibleBottom - stackTop : seen
-        let room = measured > 0 ? max(120, measured - below - Self.coverFoot) : .infinity
+        var room = measured > 0 ? max(120, measured - below - Self.coverFoot) : .infinity
+        // Beside the names and keys (folded sideways), the cover gives up width first, so the bar, its times and the keys
+        // fit whole (gate B on r2: repeat, "-2:17" and Up next cut by the right edge).
+        if sideways, pageWidth > 0 { room = min(room, (pageWidth - 40) * 0.4) }
         return c.aspectRatio(1, contentMode: .fit).frame(maxWidth: room, maxHeight: room)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)).shadow(color: .black.opacity(0.45), radius: 22, y: 12)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .matchedGeometryEffect(id: "cover", in: coverSpace)
+            .shadow(color: .black.opacity(0.45), radius: 22, y: 12)
             .frame(maxWidth: sideways ? nil : .infinity)
     }
     // The song's name and who it's by at the left under the cover, as Apple Music sets them; Up next beside them.
@@ -167,7 +180,8 @@ struct MusicTab: View {
                 // A song that has run out is what played last, not what's on (Q-TV-18, director 12-02).
                 if let caption { Text(caption).font(.footnote.weight(.semibold)).foregroundStyle(.secondary) }
                 Text(title).font(.title2.weight(.bold)).lineLimit(2)
-                Text(more.filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                // Two lines rather than cut ("Sample Albu…" beside Up next's thumbnail, gate B on r2).
+                Text(more.filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             PlayModes(keys: [.upNext], size: MusicTransport.mode)
@@ -208,10 +222,12 @@ struct MusicTab: View {
                 Cover(url: URL(string: m.art)) { Color.white.opacity(0.08) }
                     .aspectRatio(1, contentMode: .fit).frame(width: 64, height: 64)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .matchedGeometryEffect(id: "cover", in: coverSpace)
                 titles(m.title, [m.artist, m.album], caption: model.songEnded(m) ? "Last played" : nil)
             }
             MusicNowControls(music: m)
             QueueList(dismiss: { withAnimation(.easeOut(duration: 0.25)) { showing.on = false } })
+                .transition(.move(edge: .bottom).combined(with: .opacity))
         }
         .padding(.horizontal, 20).padding(.top, 6)
     }
@@ -238,13 +254,15 @@ struct MusicTab: View {
                     }
                     .padding(.bottom, 16)
                 }
+                .transition(.opacity)
                 .modifier(MusicSeenHeight(seen: $seen))
                 .modifier(MusicVisible(bottom: $visibleBottom, atTop: $atTop))
+                .modifier(MusicWidth(width: $pageWidth))
                 .backToTop()
             }
         }
         .environment(\.keysInScroll, true)
-        .animation(.easeOut(duration: 0.25), value: showing.on)
+        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: showing.on)
         // Leaving the tab closes Up next, so Music opens on the player next time.
         .onDisappear { showing.on = false }
     }
@@ -285,5 +303,11 @@ private struct MusicVisible: ViewModifier {
         content
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY - $0.safeAreaInsets.bottom } action: { y in if abs(bottom - y) > 1 { bottom = y } }
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 2 } action: { _, t in if atTop != t { atTop = t } }
+    }
+}
+private struct MusicWidth: ViewModifier {
+    @Binding var width: CGFloat
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in if abs(width - w) > 1 { width = w } }
     }
 }

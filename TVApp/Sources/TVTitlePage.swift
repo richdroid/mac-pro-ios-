@@ -35,6 +35,7 @@ struct TitleRoute: Hashable { let id: UUID }
     // The token this page last sent, so its start's failure is this page's to answer.
     @ObservationIgnored var sentToken: String?
     @ObservationIgnored var sentAt = Date.distantPast
+    @ObservationIgnored var failedAt = Date.distantPast
     // Opened for another choice after a start failed: the streams that didn't start come set apart.
     init(_ t: FlickTarget) { target = t; failed = t.avoid }
 
@@ -194,6 +195,7 @@ struct TitlePage: View {
         // so a ground of the page's own ended in a hard line under it: gates on 654ff00 and 6bf2944).
         .onAppear {
             SpeedMark.end("title")
+            HandFeel.warm()
             model.titleGrounds.removeAll { $0.id == groundID }
             model.titleGrounds.append(.init(id: groundID, tab: model.tab, art: st.item.art))
         }
@@ -227,9 +229,12 @@ struct TitlePage: View {
             st.failed.formUnion(model.startingAvoid.union([tok]))
             st.chosen = TitleState.preferred(st.streams, key: "", avoid: st.failed)?.token
             st.sentToken = nil
-            carry.dropBack()
+            // Already back in its place (it comes back as it lands): it stays there, never jumping up to the lip to drop
+            // again (gate A on r2).
+            if carry.phase != .rest { carry.dropBack() }
             // Named in his terms, the stream the next flick will send (12-16 reviews: "The next one is on the card" meant nothing).
             st.say(st.stream.map { "Didn’t start. Flick again for \(StreamWords.chip($0))." } ?? "Didn’t start. Choose another stream.")
+            st.failedAt = Date()
             model.clearStart()
         }
     }
@@ -253,6 +258,13 @@ struct TitlePage: View {
             chip.padding(10)
         }
         .frame(width: w, height: h)
+        // While its start runs, the light goes round the card's edge, as on everything loading (ruling 9, 11-05; gate A on
+        // r2: "Loading…" sat for 7 s with nothing moving).
+        .overlay {
+            if st.sentToken != nil, let s = model.starting, s.token == st.sentToken, s.title == st.cardItem.title, !s.failed, !model.isOnTV(st.cardItem, st.target.source) {
+                LoadingRing(radius: Self.cardRadius).transition(.opacity)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous).strokeBorder(.white.opacity(0.12)) }
         // The carry is read in a modifier of its own: each frame under his finger redraws the card and nothing else on
@@ -629,7 +641,9 @@ struct TitlePage: View {
                     // "EPISODE · S2 E3" repeated the line above it).
                     Text(choosingEpisode ? "Choose an episode" : "Other episodes").font(.system(size: 17, weight: .semibold)).lineLimit(1)
                     Spacer(minLength: 8)
-                    Text(choosingEpisode ? "Done" : "Change").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
+                    // A chevron, not a word: "Other epis…" was cut sideways beside "Change" (gate B on r2).
+                    Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(TVLook.accent)
+                        .rotationEffect(.degrees(choosingEpisode ? 180 : 0))
                 }
                 .padding(.horizontal, 14).frame(minHeight: 56).contentShape(Rectangle())
                 .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -796,12 +810,16 @@ struct SectionTitle: View {
 // The page's ground: the poster's own colour, darkened, never a black void.
 struct TitleGround: View {
     let art: String
+    // Behind the page itself: the art's wash comes in from its top edge, so where it meets the lip's ground (the same
+    // plain colour, TitleTop) there is no seam (gate B on r2: Watch's tint behind the lip, a hard step to black under it).
+    static let base = Color(hex: 0x0E0B16)
     var body: some View {
         ZStack {
-            Color(hex: 0x0E0B16)
+            Self.base
             Art(url: URL(string: art)) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
                 .blur(radius: 60).opacity(0.45).clipped()
-            LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.28)], startPoint: .top, endPoint: .bottom))
+            LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)

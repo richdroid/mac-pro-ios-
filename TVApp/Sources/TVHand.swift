@@ -70,6 +70,13 @@ enum ThrowRules {
     private static let light = UIImpactFeedbackGenerator(style: .light)
     private static let heavy = UIImpactFeedbackGenerator(style: .heavy)
     #endif
+    // Made and readied before the first touch: created at the first lift, they held the main thread at the pick-up
+    // (gate B on r2: the launch's first page flick, 114 ms with nothing drawn right after the lift).
+    static func warm() {
+        #if canImport(UIKit)
+        soft.prepare(); rigid.prepare(); light.prepare(); heavy.prepare()
+        #endif
+    }
     static func pickUp() {
         #if canImport(UIKit)
         soft.impactOccurred(intensity: 0.5); soft.prepare(); rigid.prepare(); heavy.prepare()
@@ -327,9 +334,12 @@ enum ThrowRules {
             try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000))
             guard phase == .gone else { return }
             var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { offset = .zero; scale = 1; tilt = 0 }
+            withTransaction(t) { offset = .zero; scale = 0.94; tilt = 0; opacity = 0 }
             phase = .rest
-            withAnimation(.easeOut(duration: 0.3)) { opacity = 1 }
+            // On the next turn, so the fade and settle are drawn rather than folded into the same frame (gate A on r2: the
+            // card popped back whole in one frame).
+            try? await Task.sleep(nanoseconds: 16_000_000)
+            withAnimation(.easeOut(duration: 0.3)) { opacity = 1; scale = 1 }
         }
     }
     // The card's view went with it still in the hand (its row scrolled away, the page closed): at rest, nothing sent.

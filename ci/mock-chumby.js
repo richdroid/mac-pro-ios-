@@ -1146,7 +1146,8 @@ function tvFlickStart(kind, q, s, path, json) {
         if (!n) steps.push([0, { phase: 'awake' }]);
         steps.push([base + 120, { phase: 'sent' }]);
       });
-      steps.push([tokens.length * 2000, { error: 'That stream didn’t start on the TV', failed: 'start', token: tokens[tokens.length - 1] || '' }]);
+      // As the bridge says it (tv.js answer.tried): every stream it tried under this send.
+      steps.push([tokens.length * 2000, { error: 'That stream didn’t start on the TV', failed: 'start', token: tokens[tokens.length - 1] || '', tried: tokens }]);
     } else if (kind === 'bridgeon') {
       // The bridge found it already on the TV (the phone hadn't known): every step at once and a plain yes, nothing sent.
       steps.push([0, { phase: 'awake' }], [60, { phase: 'player' }], [120, { phase: 'playing' }], [180, { ok: true, alreadyOn: true, token: tokens[0] || '' }]);
