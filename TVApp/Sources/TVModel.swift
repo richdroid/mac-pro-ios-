@@ -304,6 +304,14 @@ final class TVModel {
         HandLog.note(String(format: "haptic tv-confirmed, %.2f s after the send", Date().timeIntervalSince(st.since)))
         Task {
             try? await Task.sleep(nanoseconds: 350_000_000)
+            // Held until the TV's own reading names what plays (6 s at most), so the lip goes from "Loading…" straight to the
+            // title, never through the app in front (pre-gate on r1: "Stremio" flashed between them).
+            for _ in 0..<24 {
+                if videoIsCurrent, let p = status?.session, !p.showName.isEmpty { break }
+                if musicIsCurrent { break }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                if starting?.played != true { return }
+            }
             startEndedAt = Date()
             if starting?.played == true { startOpen = false }
             withAnimation(.easeOut(duration: 0.3)) { starting = nil }

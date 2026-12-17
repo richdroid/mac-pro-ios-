@@ -335,6 +335,7 @@ struct QueueList: View {
                         .padding(.top, 40)
                 } else {
                     HStack {
+                        RowTitle("Up next")
                         Spacer()
                         ArrangeButton()
                     }

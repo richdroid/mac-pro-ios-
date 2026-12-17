@@ -165,7 +165,7 @@ struct MusicTab: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 // A song that has run out is what played last, not what's on (Q-TV-18, director 12-02).
-                if let caption { Text(caption).font(.caption.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase) }
+                if let caption { Text(caption).font(.footnote.weight(.semibold)).foregroundStyle(.secondary) }
                 Text(title).font(.title2.weight(.bold)).lineLimit(2)
                 Text(more.filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }

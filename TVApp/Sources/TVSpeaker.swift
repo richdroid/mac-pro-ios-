@@ -100,6 +100,10 @@ struct SpeakerKey: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Speaker")
                 .sheet(isPresented: $open) { SpeakerSheet().presentationDetents([.medium, .large]) }
+            } else if store.available == nil {
+                // Not yet known: its place is held, so the keys beside it don't jump when it comes (pre-gate on r1: the
+                // dimmed episodes key moved 38 pt as the speaker key arrived late).
+                Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
             }
         }
         .task { await store.loadIfDue() }
