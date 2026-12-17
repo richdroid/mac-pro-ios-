@@ -473,7 +473,11 @@ struct Page<C: View>: View {
         VStack(spacing: 0) {
         // Not on the Remote (Richard, 2026-11-29: "no top strip" there): its picture says what's on, with one pause, and
         // the height goes to the picture and the pad. On every other tab it stays.
-        if tab != 0 { Lip(tab: tab).environment(\.pagePush, pagePush) }
+        // Searching folded with the keyboard up, the lip steps aside with the name, so the results have the room (12-16
+        // designer review: the top result and one row were all that showed); it comes back with the keyboard.
+        if tab != 0, !(tab == 6 && hSize == .compact && model.typingIn != nil) {
+            Lip(tab: tab).environment(\.pagePush, pagePush).transition(.opacity.combined(with: .move(edge: .top)))
+        }
             // Its right end in line with the page's under it, the rail's column clear from top to foot.
             
         // The art and the edge setting sit on the stack, not the page. The fade itself is on each scroll view (backToTop).
@@ -1445,9 +1449,17 @@ struct RemoteTab: View {
                             // Out of reach, said in words where he is looking (whole-app review 12-11: a black box with a
                             // glyph and every key grey said nothing). Asleep or off, the wake key says the rest.
                             if unreachable {
-                                Text(model.reachable ? "Can't reach the TV · trying again" : "Can't reach the Mac · trying again")
+                                // One phrase for out of reach everywhere, in his terms (12-16 reviews: four wordings, two of them plumbing); the
+                                // reason is Settings › Connection's.
+                                Text("Can’t reach the TV right now")
                                     .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
                                     .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.85).padding(.horizontal, 12)
+                                // The one way on (12-16 reviews: a dead end): Settings, where Connection leads.
+                                Button { model.tick(); model.tab = 9 } label: {
+                                    Text("Connection settings").font(.footnote.weight(.semibold)).foregroundStyle(TVLook.accent)
+                                        .padding(.horizontal, 14).frame(minHeight: 44).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -2530,7 +2542,7 @@ struct StartingNote: View {
                 TimelineView(.periodic(from: s.since, by: 1)) { ctx in
                     let words = StartingWords.line(s, now: ctx.date)
                     // Each step held 1.5 s so it can be read (HeldWord, 12-16).
-                    HeldWord(word: words) { w in
+                    HeldWord(word: words, key: "remote \(s.token ?? "") \(s.title)") { w in
                         Text(w).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
                             .lineLimit(1).minimumScaleFactor(0.75)
                             .contentTransition(.opacity)
@@ -2720,6 +2732,24 @@ struct Transport: View {
     // play stays in the middle (later list 11-26: spread out as four, play sat off-centre; 11-22 ruling: keys keep fixed
     // places; Richard 11-05: an empty slot reads as a missing button).
     var body: some View {
+        // A song: Music's own five, shuffle, previous, play, next, repeat, in the same five places and sizes (12-16, all
+        // three reviews: the same song had ±10 keys here and shuffle and repeat on Music; "No ten-second jumps on a song",
+        // 2026-11-20; one transport per app).
+        if let p = playing {
+            HStack(spacing: 0) {
+                PlayModes(keys: [.shuffle], size: size).frame(maxWidth: .infinity)
+                GlassKey(icon: "backward.end.fill", label: "Previous song", key: "previous", size: size).frame(maxWidth: .infinity)
+                PlayKey(playing: ended ? false : p, tint: unreachable ? Color(white: 0.62) : TVLook.accent, size: playSize, glow: glow && !unreachable).frame(maxWidth: .infinity)
+                GlassKey(icon: "forward.end.fill", label: "Next song", key: "next", size: size).frame(maxWidth: .infinity)
+                PlayModes(keys: [.repeatMode], size: size).frame(maxWidth: .infinity)
+            }
+            // Shuffle and repeat show what Mint says: read here too, not only on Music.
+            .task { await QueueStore.shared.read() }
+        } else {
+            videoRow
+        }
+    }
+    @ViewBuilder var videoRow: some View {
         let stremio = playing == nil && (model.status?.session?.pkg == "com.stremio.one" || starting != nil)
         let four = stremio && nextUp.next == nil && !(episodeOn && nextUp.series == nil)
         let slot: CGFloat? = .infinity
@@ -2837,6 +2867,9 @@ struct Banner: View {
             // An app with something to choose from opens that here; the rest go straight to the TV.
             // Stremio's tile is Watch, where its shelves already are (Richard, 2026-11-11).
             if browses, app.pkg == "com.stremio.one" { model.tick(); model.tab = 3 }
+            // Mint's tile: Mint on the TV, and Music on the phone, its one home here (12-16 reviews: a second "Mint Music"
+            // page beside the Music tab).
+            else if browses, app.pkg == MediaSource.mint.pkg { open(); model.tab = 2 }
             else if browses, let s = MediaSource.of(pkg: app.pkg) { model.tick(); model.browsing = s }
             else if browses, app.pkg == "com.mint.letterboxd" { model.tick(); model.tab = 3 }
             else { open() }

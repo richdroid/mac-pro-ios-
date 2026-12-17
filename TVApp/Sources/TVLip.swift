@@ -57,7 +57,8 @@ struct TVNow: Equatable {
         // 12-15: the Mac's own steps, as the Remote says them (StartingWords): from Watch or Search the lip said "Starting…"
         // for the whole of Stremio's ten seconds, which read as nothing happening.
         if st.phase != nil { return StartingWords.short(st) }
-        return "Starting…"
+        // 12-16 (first-time user review): "Starting…" before "Sending…" read backwards; the first word is "Sending…".
+        return "Sending…"
     }
 }
 
@@ -91,7 +92,7 @@ struct Lip: View {
                         // The Mac out of reach (after its 25 s grace) is said here, in the lip's own line, calmly: never a pill
                         // over the page's title, never cut in (gate on 339958b).
                         if !model.reachable, landed == nil, !starting {
-                            Text("Reconnecting…").font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.away).lineLimit(1)
+                            Text("Can’t reach the TV").font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.away).lineLimit(1)
                                 .transition(.opacity)
                         }
                         // On the Remote the time is under its picture: the lip says only the episode, by name, as Mint's says
@@ -102,9 +103,9 @@ struct Lip: View {
                             }
                         }
                         else if now.kind == .video, landed == nil, let s = model.status?.session { LipClock(session: s, line: now.line) }
-                        else if let l = (landed != nil && !starting ? "Starting…" : now.line) {
+                        else if let l = (landed != nil && !starting ? "Sending…" : now.line) {
                             // A start's steps held 1.5 s each so each can be read (HeldWord); a failure, never.
-                            HeldWord(word: l, hold: (starting || landed != nil) && model.starting?.failed != true ? 1.5 : 0) { w in
+                            HeldWord(word: l, key: "lip \(model.starting?.token ?? "") \(model.starting?.title ?? "")", hold: (starting || landed != nil) && model.starting?.failed != true ? 1.5 : 0) { w in
                                 Text(w).font(.system(size: 14, weight: .medium)).foregroundStyle(starting || landed != nil ? TVLook.accent : .white.opacity(0.7)).lineLimit(1)
                             }
                         }

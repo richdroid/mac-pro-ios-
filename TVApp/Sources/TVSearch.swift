@@ -748,7 +748,7 @@ private struct ResultList: View {
                 }
                 if part != .left, results.isEmpty, !results.short {
                     if results.offline {
-                        ContentUnavailableView("Can’t reach the Mac", systemImage: "wifi.exclamationmark", description: Text("Is Tailscale on?")).frame(maxWidth: .infinity).padding(.top, 30)
+                        ContentUnavailableView("Can’t reach the TV right now", systemImage: "wifi.exclamationmark", description: Text("Trying again. If it lasts, see Settings › Connection.")).frame(maxWidth: .infinity).padding(.top, 30)
                     } else if results.settled {
                         ContentUnavailableView.search(text: results.text).frame(maxWidth: .infinity).padding(.top, 30)
                     } else {
