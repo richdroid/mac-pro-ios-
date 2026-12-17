@@ -126,7 +126,7 @@ jobs:
             rm -f /tmp/tv-home-applied.log /tmp/tv-flick-sends.log
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
             sleep 4
-            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/$scene -tab 1 -pose flick-starting
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/$scene -tab 3 -pose flick-starting
             sleep 10
             at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
             if [ -n "$at" ]; then
@@ -174,15 +174,14 @@ jobs:
             shot watchsearch-$p $d 10 $M -tab 3 -pose watchsearch
             shot show-$p $d 13 $M -tab 3 -pose details
             curl -s $M/real/reset > /dev/null; shot realshow-$p $d 14 $M/real -tab 3 -pose realseries
-            curl -s $M/fnormal/reset > /dev/null; shot film-$p $d 12 $M/fnormal -tab 1 -pose streams
-            shot apps-mint-$p $d 10 $M -tab 0 -pose browse
+            curl -s $M/fnormal/reset > /dev/null; shot film-$p $d 12 $M/fnormal -tab 3 -pose streams
             shot shelf-list-$p $d 12 $M -tab 3 -pose stremiorow
             shot episodes-$p $d 12 $M/repisode -tab 0 -pose episodes
             shot settings-$p $d 9 $M -tab 9
             shot status-$p $d 9 $M -tab 5
-            shot connection-$p $d 9 $M -tab 0 -pose connection
-            shot tvsettings-$p $d 9 $M -tab 0 -pose tvsettings
-            shot tvapps-$p $d 9 $M -tab 0 -pose tvapps
+            shot connection-$p $d 10 $M -tab 9 -pose connection
+            shot tvsettings-$p $d 10 $M -tab 9 -pose tvsettings
+            shot tvapps-$p $d 10 $M -tab 9 -pose tvapps
             shot type-$p $d 10 $M/repisode -tab 0 -pose type
             shot type-$p $d 10 $M/repisode -tab 0 -pose type
             shot scrub-$p $d 10 $M/rfilm -tab 0 -pose scrub
@@ -199,7 +198,7 @@ jobs:
               film open-show-$p $d 14 $M -tab 3 -pose details
               curl -s $M/real/reset > /dev/null; film open-realshow-$p $d 16 $M/real -tab 3 -pose realseries
               film search-typing-$p $d 14 $M -tab 6 -pose searchtype-sponge
-              film tour-$p $d 25 $M/live -tab 0 -pose tour
+              film tour-$p $d 30 $M/live -tab 0 -pose tour -tourTabs 3,0,2,6
               film remote-cycle-$p $d 48 $M/rcycle -tab 0
               film typing-$p $d 30 $M/repisode -tab 0 -typeCycle YES
               film episodes-$p $d 12 $M/repisode -tab 0 -pose episodes
