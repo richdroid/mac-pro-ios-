@@ -47,8 +47,10 @@ struct TVNow: Equatable {
             return TVNow(kind: .music, title: m.title, line: m.artist, art: m.art, playing: model.songPlaying(m))
         }
         if s.screen == "screensaver" { return TVNow(kind: .home, title: "Screensaver", line: nil, art: nil, playing: nil) }
-        let app = s.apps?.first { $0.pkg == s.app }?.name
-        return TVNow(kind: .home, title: app ?? "Home", line: nil, art: nil, playing: nil)
+        let found = s.apps?.first { $0.pkg == s.app }
+        // The app in front with its own icon, not a generic TV glyph beside its name (12-16 designer review).
+        let icon = found.flatMap { $0.hasIcon ? model.url("/api/tv/icon?pkg=\($0.pkg)&v=2")?.absoluteString : nil }
+        return TVNow(kind: .home, title: found?.name ?? "Home", line: nil, art: icon, playing: nil)
     }
     @MainActor static func startLine(_ st: TVModel.Starting, _ model: TVModel) -> String {
         let waited = Date().timeIntervalSince(st.since)
@@ -220,7 +222,13 @@ private struct LipClock: View {
         guard var ms = session.position else { return nil }
         let running = model.shownPlaying(session.playing) == true && session.playing
         if running, !model.staleStatus, let at = session.sampledAt { ms += max(0, min(120_000, date.timeIntervalSince1970 * 1000 - at)) }
-        if let d = session.duration, d > 0 { ms = min(ms, d) }
+        // With a length known, what's left, in the cards' own words ("41 min left"; 12-16 designer review: a bare "1:25:09"
+        // read as either elapsed or left).
+        if let d = session.duration, d > 0 {
+            ms = min(ms, d)
+            let left = Int(max(0, d - ms) / 1000)
+            return left >= 60 ? "\(Int((Double(left) / 60).rounded(.up))) min left" : String(format: "0:%02d left", left)
+        }
         let s = Int(max(0, ms) / 1000)
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }

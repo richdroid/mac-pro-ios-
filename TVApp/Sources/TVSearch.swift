@@ -621,7 +621,7 @@ struct SearchPage: View {
         HStack(spacing: 8) {
             Image(systemName: link ? "paperplane" : "magnifyingglass").foregroundStyle(.secondary).padding(.leading, 14)
                 .contentTransition(.symbolEffect(.replace))
-            TextField("Shows, films, apps", text: $draft.text)
+            TextField("Shows, films, music, apps", text: $draft.text)
                 .focused($focused).autocorrectionDisabled().textInputAutocapitalization(.never)
                 .submitLabel(link ? .send : .search)
                 // The bar follows the keyboard only once it has settled: a focus that flickers on and off as the page lays
@@ -691,7 +691,7 @@ struct SearchPage: View {
 // Every other search field in the app: it looks the same and opens the one search.
 struct OpensSearchField: View {
     @Environment(TVModel.self) var model
-    var prompt = "Shows, films, apps"
+    var prompt = "Shows, films, music, apps"
     var body: some View {
         Button { SearchStore.show(model, text: "") } label: {
             HStack(spacing: 8) {
@@ -929,7 +929,8 @@ private struct SearchIdle: View {
     @ObservedObject private var flicks = RecentFlicks.shared
     // Titles to try: the films and shows of Stremio's home that aren't his own (Continue watching has its home on Watch).
     var tries: [String] {
-        var seen = Set<String>(), out: [String] = []
+        // Never one of his recent searches again (12-16 designer review: "Heat" under Recent and again under Try searching).
+        var seen = Set<String>(store.recent.map { $0.lowercased() }), out: [String] = []
         let shownLeft = Set((flicked.isEmpty ? popular?.items.prefix(5).map { $0.title.lowercased() } : nil) ?? [])
         for r in home.rows where r.title != "Continue watching" {
             for i in r.items where !i.title.isEmpty && !i.isYouTube && !shownLeft.contains(i.title.lowercased()) && seen.insert(i.title.lowercased()).inserted { out.append(i.title); if out.count == 6 { return out } }

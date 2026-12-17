@@ -983,10 +983,14 @@ struct HeldWord<Content: View>: View {
     // at the landing, so a hold kept in the view's own state restarted or was lost (designer, r0: "Starting…" 0.3 s).
     var key: String
     var hold: TimeInterval = 1.5
+    // A word for a step that runs long ("Still loading…" 8 s into the player's step), so a slow start is never one word
+    // for ten seconds (12-16 first-time user review).
+    var later: (since: Date, after: TimeInterval, word: String)? = nil
     @ViewBuilder let content: (String) -> Content
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
-            content(WordHolds.shared.word(word, key: key, hold: hold, now: ctx.date))
+            let w = later.map { ctx.date.timeIntervalSince($0.since) >= $0.after ? $0.word : word } ?? word
+            content(WordHolds.shared.word(w, key: key, hold: hold, now: ctx.date))
         }
     }
 }
