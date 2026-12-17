@@ -479,7 +479,7 @@ struct Pager: View {
         // HubTitle, the pivot names). Open flat and sideways (W8) the strip is a column beside two panes: pages stay clear.
         let under: CGFloat = W8.on ? 0 : side.trailing
         return ScrollViewReader { proxy in
-            WPScroll {
+            WPScroll(keep: "\(caps ?? hero ?? "pager")|\(p.header)") {
                 Color.clear.frame(height: 0).id("top")
                 p.content
                     .padding(.top, S.head)

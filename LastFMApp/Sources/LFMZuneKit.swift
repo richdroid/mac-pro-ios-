@@ -1075,8 +1075,12 @@ struct WPScroll<Content: View>: View {
     // elsewhere, so the section peeking in at the edge shows its first items whole (Richard's home shot, 12-04: the menu
     // left scrolled showed "profile" cut under its edge, its caption sliced mid-letter, beside start).
     var section: (index: Int, count: Int)? = nil
+    // Where it was scrolled to is kept under this name and found again when the page is made anew (a fold or a turn to
+    // open flat and back builds another tree: run 157 posture-inner, Charts came back at its top from rows 5-12; #41).
+    var keep: String? = nil
     @ViewBuilder let content: () -> Content
     @State private var ends = ScrollEnds()
+    @State private var place = ScrollPosition()
     @State private var pulled: CGFloat = 0
     var body: some View {
         // One stack, as the scroll lays its content out itself (its default spacing and alignment): the squeeze is of the
@@ -1086,6 +1090,11 @@ struct WPScroll<Content: View>: View {
                 VStack { content() }.modifier(Compressed(ends: ends))
                     .overlay(alignment: .top) { Color.clear.frame(height: 1).id(WPScrollTop.id) }
             }
+            .scrollPosition($place)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
+                if let keep { ScrollKeep.y[keep] = y }
+            }
+            .onAppear { if let keep, let y = ScrollKeep.y[keep], y > 4 { place.scrollTo(y: y) } }
             .onScrollGeometryChange(for: ScrollEnds.Pull.self) { ScrollEnds.Pull($0) } action: { _, p in
                 ends.pull = p
                 if p.by > pulled { pulled = p.by }
@@ -1118,6 +1127,7 @@ struct WPScroll<Content: View>: View {
     }
 }
 private enum WPScrollTop { static let id = "wpscroll.top" }
+@MainActor enum ScrollKeep { static var y: [String: CGFloat] = [:] }
 // Where the panorama is landing: the section and the landing's length (0 for a landing already there).
 @MainActor @Observable final class PanoPage {
     static let shared = PanoPage()
