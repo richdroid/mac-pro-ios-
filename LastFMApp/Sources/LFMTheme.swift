@@ -369,12 +369,13 @@ struct NowBackdrop: View {
                                    startPoint: .top, endPoint: .bottom)
                     // The giant capitals in a band at the foot, clear of the cover above (run 61 gate).
                     VStack(alignment: .leading, spacing: -24) {
-                        Text(s.artist).font(.zuneCaps(size: 96, .bold))
-                        if !s.album.isEmpty { Text(s.album).font(.zuneCaps(size: 96, .bold)) }
+                        Text(s.artist).font(.zuneCaps(size: 96, .light))
+                        if !s.album.isEmpty { Text(s.album).font(.zuneCaps(size: 96, .light)) }
                     }
                     .textCase(.uppercase).lineLimit(1).fixedSize()
                     // Quieter than the type over it: open upright the page's "about" lay over them and was hard to read (run 63 gate).
-                    .foregroundStyle(vivid.mix(with: .white, by: 0.5).opacity(0.11))
+                    // Light and fainter still (run 157 Fable review: the bold capitals collided with the song and figures).
+                    .foregroundStyle(vivid.mix(with: .white, by: 0.5).opacity(0.07))
                     .padding(.leading, S.margin - 4)
                     .offset(y: g.height - (s.album.isEmpty ? 1 : 2) * 92 - 60)
                 }
