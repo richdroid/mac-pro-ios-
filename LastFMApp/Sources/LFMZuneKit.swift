@@ -1258,10 +1258,10 @@ struct W8Block: View {
     }
 }
 extension Font {
-    // Windows 8.1's face: Segoe UI (his own file, baked at signing), else Selawik, made to its metrics; its Light from
-    // Selawik Light (made to Segoe UI Light's metrics), as his files have no Segoe UI Light.
-    static func w8UI(_ size: CGFloat) -> Font { .custom(Z.segoe ? "SegoeUI" : Z.name(.regular), fixedSize: size) }
-    static func w8Light(_ size: CGFloat) -> Font { .custom("Selawik-Light", fixedSize: size) }
+    // Windows 8.1's face: Segoe UI's own Light, Semilight, Regular and Semibold (baked at signing), else Selawik's cuts made
+    // to their metrics (F14).
+    static func w8UI(_ size: CGFloat, _ w: Font.Weight = .regular) -> Font { .custom(Z.w8(w), fixedSize: size) }
+    static func w8Light(_ size: CGFloat) -> Font { .custom(Z.w8(.light), fixedSize: size) }
 }
 
 // MARK: - Pickers: WP7's ListPicker folded and upright, Windows 8's drop-down open flat

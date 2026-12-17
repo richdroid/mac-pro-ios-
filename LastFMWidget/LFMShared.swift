@@ -177,6 +177,21 @@ enum Z {
     // only); else Selawik, its open metric twin, in CI and the gallery.
     static let zuneFaces: Bool = { _ = registered; return has("SegoeZ") && has("SegoeZLC-Light") }()
     static let segoe: Bool = { _ = registered; return has("SegoeUI") }()
+    // Windows 8.1's own family (Segoe UI Light, Semilight, Regular, Semibold), from the Windows Server 2012 R2 evaluation
+    // media (download.microsoft.com, build 9600, SHA-1 checked), baked at signing like the rest; Selawik's cuts otherwise.
+    static let segoeFamily: Bool = { _ = registered; return has("SegoeUI-Light") && has("SegoeUI-Semilight") && has("SegoeUI-Semibold") }()
+    static func w8(_ w: Font.Weight) -> String {
+        _ = registered
+        switch w {
+        case .ultraLight, .thin, .light: return segoeFamily ? "SegoeUI-Light" : "Selawik-Light"
+        case .medium: return segoeFamily ? "SegoeUI-Semilight" : "Selawik-Semilight"
+        case .regular: return segoe ? "SegoeUI" : "Selawik-Regular"
+        default: return segoeFamily ? "SegoeUI-Semibold" : "Selawik-Semibold"
+        }
+    }
+    // Open flat the app is Windows 8.1 and its words are Segoe UI, not Zune's face (fidelity-audit-1214 F14): the app says
+    // when (W8.on); the widgets never are.
+    nonisolated(unsafe) static var w8Now: () -> Bool = { false }
     private static func cut(_ base: String, _ w: Font.Weight) -> String {
         switch w {
         case .ultraLight, .thin, .light: return base + "-Light"
@@ -188,6 +203,7 @@ enum Z {
     // Body, labels and figures: SegoeZ (Light for the big figures, Regular, SemiBold, Bold).
     static func name(_ w: Font.Weight) -> String {
         _ = registered
+        if w8Now() { return w8(w) }
         if zuneFaces { return cut("SegoeZ", w) }
         if segoe { return "SegoeUI" }
         switch w {
@@ -199,9 +215,9 @@ enum Z {
         }
     }
     // Zune's all-lowercase cut, for the huge lowercase words (pivot and panorama headers, the menu, page titles).
-    static func lower(_ w: Font.Weight = .light) -> String { zuneFaces ? cut("SegoeZLC", w) : name(w) }
+    static func lower(_ w: Font.Weight = .light) -> String { zuneFaces && !w8Now() ? cut("SegoeZLC", w) : name(w) }
     // Zune's all-caps cut, for the small capitals (the application title, labels).
-    static func caps(_ w: Font.Weight = .regular) -> String { zuneFaces ? cut("SegoeZUC", w) : name(w) }
+    static func caps(_ w: Font.Weight = .regular) -> String { zuneFaces && !w8Now() ? cut("SegoeZUC", w) : name(w) }
     static func size(_ s: Font.TextStyle) -> CGFloat {
         switch s {
         case .largeTitle: return 34

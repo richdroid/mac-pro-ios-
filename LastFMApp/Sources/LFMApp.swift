@@ -14,6 +14,8 @@ struct LastFMApp: App {
         if LastFM.mockMode { Clock.pinEvening() }
         // The scrobbler's catch-up on background refresh: registered before launch ends, as BGTaskScheduler asks.
         Scrobbler.registerBackground()
+        // Open flat, Segoe UI rather than Zune's face (F14).
+        Z.w8Now = { Thread.isMainThread ? MainActor.assumeIsolated { W8.on } : false }
         // The first page with a chart (a Canvas) made SwiftUI load Metal and open the GPU on the main thread, inside that
         // page's push: 693 ms of the first hub's opening in the profile films (MTLCreateSystemDefaultDevice under dyld,
         // RenderBox's shared device). Opened here, off the main thread, while home comes up; later it is only looked up.
