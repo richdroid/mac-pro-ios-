@@ -210,7 +210,7 @@ struct ErasSection: View {
                 }
                 for t in d.takeovers {
                     let x = (CGFloat(t.month - first) + 0.5) * w
-                    ctx.fill(Path(ellipseIn: CGRect(x: x - 3, y: 0, width: 6, height: 6)), with: .color(.white))
+                    ctx.fill(Path(CGRect(x: x - 3, y: 0, width: 6, height: 6)), with: .color(.white))
                 }
             }
             .frame(height: 40)

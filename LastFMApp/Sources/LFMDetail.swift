@@ -270,7 +270,7 @@ struct SparseTide: View {
                     for m in months.keys.sorted() where (months[m] ?? 0) > 0 {
                         let x = 11 + CGFloat(m - first) / CGFloat(span - 1) * (size.width - 22)
                         let d = 6 + 16 * CGFloat(sqrt(Double(months[m] ?? 0) / Double(peak)))
-                        ctx.fill(Path(ellipseIn: CGRect(x: x - d / 2, y: mid - d / 2, width: d, height: d)), with: .color(tint))
+                        ctx.fill(Path(CGRect(x: x - d / 2, y: mid - d / 2, width: d, height: d)), with: .color(tint))
                     }
                 }
                 .frame(height: height)

@@ -599,7 +599,7 @@ struct BumpSection: View {
                         ctx.stroke(path, with: .color(c), style: StrokeStyle(lineWidth: on ? 4.5 : 1.8, lineCap: .round, lineJoin: .round))
                         for p in pts {
                             let d: CGFloat = on ? 9 : 4
-                            ctx.fill(Path(ellipseIn: CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d)), with: .color(c))
+                            ctx.fill(Path(CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d)), with: .color(c))
                         }
                     }
                 }
