@@ -78,6 +78,8 @@ final class TouchClock: @unchecked Sendable {
     private var downAt: TimeInterval = 0
     private var upAt: TimeInterval?
     private var origin = CGPoint.zero
+    // Where the finger came down, in window points (W8 Start's tile tilt reads it at the press).
+    var downPoint: CGPoint { lock.lock(); defer { lock.unlock() }; return origin }
     private var travel: CGFloat = 0
     // The longest the main thread went without a turn while this press was down (and how late its first touch came in):
     // on a busy main thread a tap's lift or a pan's travel sits queued while the clock runs, and the press reads as a hold

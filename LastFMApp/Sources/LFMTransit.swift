@@ -147,6 +147,38 @@ struct W8Press: ButtonStyle {
     }
 }
 
+// Windows 8 Start's press (F22, warden #37): the tile tips toward the finger, the side under it in, and sinks at the
+// centre to WinJS's 97.5 %. No recogniser per tile (run 118/121: one each cost the pans and crashed): where the finger came
+// down is the window's own touch clock, and the tile's frame is read once, at the press, from a plain UIView probe.
+// Angle up to ~10° at a corner [recalled from the Windows 8 shell; tune by eye].
+struct W8TiltPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { W8TiltBody(label: configuration.label, pressed: configuration.isPressed) }
+}
+private struct W8TiltBody<L: View>: View {
+    let label: L
+    let pressed: Bool
+    @State private var box = FrameBox()
+    @State private var tip = CGVector.zero
+    @Environment(\.accessibilityReduceMotion) private var still
+    var body: some View {
+        let on = pressed && !still
+        let off = min(1, hypot(tip.dx, tip.dy) / sqrt(2) * 1.25)
+        label
+            .background(FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true))
+            .scaleEffect(on ? 1 - (1 - off) * (1 - W8.pressScale) : 1)
+            .rotation3DEffect(.radians(on ? 0.17 * off : 0), axis: (x: -tip.dy, y: tip.dx, z: 0), perspective: on ? 0.5 : 0)
+            .animation(W8.decelerate(W8.press), value: on)
+            .onChange(of: pressed) { _, p in
+                guard p else { return }
+                #if canImport(UIKit)
+                let f = box.frame, d = TouchClock.shared.downPoint
+                guard f.width > 0, f.height > 0, f.insetBy(dx: -8, dy: -8).contains(d) else { tip = .zero; return }
+                tip = CGVector(dx: max(-1, min(1, (d.x - f.midX) / (f.width / 2))), dy: max(-1, min(1, (d.y - f.midY) / (f.height / 2))))
+                #endif
+            }
+    }
+}
+
 // MARK: - Quiet while a page turns
 
 // Off from a tap until the page has turned in (run 101 gate: the upright push hung 1.65 s after the page was ready, the
