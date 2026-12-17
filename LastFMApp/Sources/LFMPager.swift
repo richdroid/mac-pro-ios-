@@ -187,7 +187,9 @@ struct Pager: View {
     @Environment(\.restSide) private var restSide
     @State private var rest = RestInsets()
     @Environment(\.paneLayout) private var paned
-    private var caps: String? { title ?? hubName }
+    // Under a hero (his name, big, on Profile) no small capitals as well: one head, then the pivot (Richard 11-28: "profile
+    // should be like big text on top"; run 157 early review: "PROFILE", "sam", then the pivot, three heads).
+    private var caps: String? { hero != nil ? nil : (title ?? hubName) }
     // The application title's line and the gap under it.
     private var capsHeight: CGFloat { caps == nil ? 0 : ceil(20 * min(max(k, 0.9), 1.3)) + 2 }
 

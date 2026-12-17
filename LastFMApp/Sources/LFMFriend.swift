@@ -18,7 +18,8 @@ struct FriendPage: View {
             Panel(2, "you two") { youTwo },
         ])
         .environment(\.hubName, "friends")
-        .background { Backdrop(ref: recent.first?.art ?? Ground.hubs.pick?.ref) }
+        // The visit's calm ground, darker (run 157 early review: a busy cover pattern behind one row and pink words).
+        .background { Backdrop(ref: Ground.hubs.pick?.ref, dim: 0.3) }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: user) { await load() }
@@ -32,7 +33,7 @@ struct FriendPage: View {
                         ArtView(s.art, px: 156, corner: 0).frame(width: S.art, height: S.art)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(s.title.lowercased()).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(1)
-                            Text(s.nowPlaying ? "now · " + s.artist : s.artist).font(.zune(size: 18.667)).foregroundStyle(s.nowPlaying ? S.accent : S.soft).lineLimit(1)
+                            Text(s.nowPlaying ? "now · " + s.artist : s.artist).font(.zune(size: 18.667)).foregroundStyle(S.soft).lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
@@ -89,7 +90,9 @@ struct FriendPage: View {
                             image: Scrobble.bestImage(t["image"]), date: t["date"]["uts"].int.map { Date(timeIntervalSince1970: TimeInterval($0)) },
                             nowPlaying: now, loved: false, url: nil)
         }
-        let wk = artists(jw).enumerated().map { i, a in Entry(kind: .artists, artist: a.0, album: "", track: "", plays: a.1, image: nil, rank: i + 1) }
+        var wk = artists(jw).enumerated().map { i, a in Entry(kind: .artists, artist: a.0, album: "", track: "", plays: a.1, image: nil, rank: i + 1) }
+        // Their artists with art: his own cover for an artist he plays too (Last.fm no longer serves artist images).
+        for i in wk.indices { if let c = await HistoryDB.reader.cover(of: wk[i].artist) { wk[i] = wk[i].with(album: c.album, image: c.url) } }
         let a = artists(jm), b = artists(jt)
         let s: Double? = a.isEmpty || b.isEmpty ? nil : TasteMatch.score(a, b)
         let x = TasteMatch.shared(a, b)
