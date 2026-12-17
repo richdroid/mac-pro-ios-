@@ -76,6 +76,27 @@ jobs:
             && swift build -c release 2>&1 | tail -1)
           D=/tmp/dh/.build/release/devicehubctl
           open -a DeviceHub; sleep 10
+          # Device Hub answers for this device before any fold or turn (r0, r1: "No control. This device has: " with an
+          # empty list, so nothing unfolded or turned; the Rotation rig's fix, bde90ca): asked for up to 3 min, reopened every 30 s.
+          dh_ready() {
+            local i out
+            for i in $(seq 1 36); do
+              # The probe is the part's own pose, so asking again mid-run never folds an open phone.
+              out=$($D "$DEVICE" pose $([ "$PART" = open ] && echo open || echo closed) 2>&1)
+              if ! printf '%s' "$out" | grep -q 'No "'; then echo "device hub ready after $((i * 5 - 5)) s"; return 0; fi
+              if [ $((i % 6)) = 0 ]; then
+                echo "device hub not attached ($out); reopening"
+                osascript -e 'quit app "DeviceHub"' >/dev/null 2>&1 || killall DeviceHub 2>/dev/null
+                open -a Simulator; sleep 3; open -a DeviceHub
+              fi
+              sleep 5
+            done
+            echo "DEVICE HUB NEVER ATTACHED" | tee -a dist/PROBLEMS.txt
+            return 1
+          }
+          dh_pose() { local out; out=$($D "$DEVICE" pose $1 2>&1); printf '%s\n' "$out" | grep -q 'No "' && { echo "pose $1 refused: $out"; dh_ready && $D "$DEVICE" pose $1; }; return 0; }
+          dh_rot() { local out; out=$($D "$DEVICE" rotate $1 2>&1); printf '%s\n' "$out" | grep -q 'No "' && { echo "rotate $1 refused"; dh_ready && $D "$DEVICE" rotate $1; }; return 0; }
+          dh_ready
           shot() {
             local name=$1 display=$2 wait=$3 address=$4; shift 4
             xcrun simctl launch "$DEVICE" local.macpro.TV -address $address "$@"
@@ -90,7 +111,7 @@ jobs:
               w=$(sips -g pixelWidth /tmp/turn.png | awk '/pixelWidth/{print $2}'); h=$(sips -g pixelHeight /tmp/turn.png | awk '/pixelHeight/{print $2}')
               if [ "$want" = portrait ] && [ "$w" -lt "$h" ]; then echo "turn ok $d $want"; return; fi
               if [ "$want" = landscape ] && [ "$w" -gt "$h" ]; then echo "turn ok $d $want"; return; fi
-              $D "$DEVICE" rotate 1 || true; sleep 4
+              dh_rot 1 || true; sleep 4
             done
             echo "turn FAILED $d $want" | tee -a dist/PROBLEMS.txt
           }
@@ -207,17 +228,17 @@ jobs:
             fi
           }
           if [ "$PART" = open ]; then
-            $D "$DEVICE" rotate 3 || true; sleep 4
-            $D "$DEVICE" rotate 1 || true; sleep 4
-            $D "$DEVICE" pose open || echo "open FAILED" | tee -a dist/PROBLEMS.txt; sleep 5
-            $D "$DEVICE" rotate 1; sleep 5
+            dh_rot 3 || true; sleep 4
+            dh_rot 1 || true; sleep 4
+            dh_pose open; sleep 5
+            dh_rot 1; sleep 5
             if has upright; then
               turn_to 3 portrait
               has sweep && sweep 3 upright
               flows 3 upright
             fi
             if has flat; then
-              $D "$DEVICE" rotate 3 || true; sleep 5
+              dh_rot 3 || true; sleep 5
               turn_to 3 landscape
               has sweep && sweep 3 flat
               if has flick; then flickfilm flick-flat fnormal 3; fi
@@ -225,10 +246,10 @@ jobs:
             fi
           else
             if has sideways; then
-              $D "$DEVICE" rotate 3 || true; sleep 4
+              dh_rot 3 || true; sleep 4
               turn_to 1 landscape
               has sweep && sweep 1 sideways
-              $D "$DEVICE" rotate 1 || true; sleep 4
+              dh_rot 1 || true; sleep 4
             fi
             if has folded; then
               turn_to 1 portrait
