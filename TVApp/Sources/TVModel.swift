@@ -5,6 +5,9 @@ import WidgetKit
 #if canImport(UIKit)
 import UIKit
 #endif
+#if canImport(UIKit)
+import UIKit
+#endif
 struct Film: Identifiable, Hashable {
     let slug: String, title: String, year: String, poster: String, note: String
     var imdb = ""
@@ -842,7 +845,11 @@ final class TVModel {
     func say(_ t: String) {
         toast = t
         toastTask?.cancel()
-        toastTask = Task { [weak self] in try? await Task.sleep(nanoseconds: 2_000_000_000); if !Task.isCancelled { self?.toast = nil } }
+        // Read out by VoiceOver too, and up long enough to read (12-16 HIG review: 2 s and silent).
+        #if canImport(UIKit)
+        UIAccessibility.post(notification: .announcement, argument: t)
+        #endif
+        toastTask = Task { [weak self] in try? await Task.sleep(nanoseconds: 3_500_000_000); if !Task.isCancelled { self?.toast = nil } }
     }
     func tick() {
         Haptic.fire(.tap)
