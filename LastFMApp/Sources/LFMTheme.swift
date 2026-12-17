@@ -63,6 +63,8 @@ struct HubTitle: View {
         .padding(.trailing, strip)
         // No sideways slide as the page scrolls (fidelity-audit-1214 F4: a WP page title scrolls up with the page, never
         // drifts left; "avoid animating the Panorama title", hh202912).
+        // Where it is, for continuum's title flip (F25): the page's title as its own layer while the page grows in.
+        .background(FrameProbe(box: TitleProbe.box).allowsHitTesting(false).accessibilityHidden(true))
         // Tapped, the page goes back to its top (warden #48).
         .contentShape(Rectangle())
         .onTapGesture { toTop?() }
@@ -642,3 +644,6 @@ private struct PageToTopKey: EnvironmentKey { static let defaultValue: (@MainAct
 extension EnvironmentValues {
     var pageToTop: (@MainActor () -> Void)? { get { self[PageToTopKey.self] } set { self[PageToTopKey.self] = newValue } }
 }
+
+// The newest page title's place (continuum, F25).
+@MainActor enum TitleProbe { static let box = FrameBox() }

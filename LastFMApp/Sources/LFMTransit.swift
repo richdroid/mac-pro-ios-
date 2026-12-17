@@ -261,6 +261,8 @@ struct AfterTurn<C: View>: View {
     private var continuumAt: CFTimeInterval = 0
     private var continuum: CGRect?
     private var itemShot: UIView?
+    // Continuum's title, flipping in on its own (F25), until the live page shows.
+    private var titleBox: UIView?
     // When the W8 exitPage begun at the tap is over.
     private var exitEnds: CFTimeInterval = 0
     // WP7's dark moment between the turn-out and the turn-in (study: ~0.15 s measured; the audit's budget ≤ 0.15 s).
@@ -471,6 +473,30 @@ struct AfterTurn<C: View>: View {
             pic.layer.opacity = 0
             pic.layer.add(anim("transform.scale", 0.5, 1, begin, 0.35, ease), forKey: "cIn")
             pic.layer.add(anim("opacity", 0, 1, begin, 0.35, ease), forKey: "cInFade")
+            // The new page's title as its own layer (fidelity-audit-1214 F25; WinJS phone continuum): it comes in from rotateX
+            // 80° to flat about its top edge over the same 350 ms while the page grows, so the eye follows the name from the
+            // row to the title. Cut out of the page's picture so it isn't drawn twice.
+            if let tv = TitleProbe.box.view, tv.isDescendant(of: v), let sup = pic.superview {
+                let tr = tv.convert(tv.bounds, to: v).intersection(v.bounds)
+                if tr.width > 20, tr.height > 10, let ts = v.resizableSnapshotView(from: tr, afterScreenUpdates: false, withCapInsets: .zero) {
+                    let hole = CAShapeLayer()
+                    let path = UIBezierPath(rect: pic.bounds); path.append(UIBezierPath(rect: tr)); path.usesEvenOddFillRule = true
+                    hole.frame = pic.bounds; hole.path = path.cgPath; hole.fillRule = .evenOdd
+                    pic.layer.mask = hole
+                    let tbox = UIView(frame: sup.convert(v.convert(tr, to: nil), from: nil))
+                    tbox.isUserInteractionEnabled = false
+                    var p3 = CATransform3DIdentity; p3.m34 = -1 / 600
+                    tbox.layer.sublayerTransform = p3
+                    ts.frame = tbox.bounds
+                    ts.layer.anchorPoint = CGPoint(x: 0.5, y: 0); ts.layer.position = CGPoint(x: tbox.bounds.midX, y: 0)
+                    tbox.addSubview(ts)
+                    sup.insertSubview(tbox, aboveSubview: pic)
+                    ts.layer.opacity = 0
+                    ts.layer.add(anim("transform.rotation.x", 80 * CGFloat.pi / 180, 0, begin, 0.35, ease), forKey: "cTitle")
+                    ts.layer.add(anim("opacity", 0, 1, begin, 0.1, CAMediaTimingFunction(name: .linear)), forKey: "cTitleFade")
+                    titleBox = tbox
+                }
+            }
             v.layer.opacity = 0
             let land = (begin - CACurrentMediaTime()) + 0.35
             let item = itemShot; itemShot = nil
@@ -481,7 +507,8 @@ struct AfterTurn<C: View>: View {
                         CATransaction.begin(); CATransaction.setDisableActions(true)
                         v.layer.opacity = 1
                         CATransaction.commit()
-                        UIView.animate(withDuration: 0.2, delay: 0, options: [.curveLinear, .allowUserInteraction]) { pic.alpha = 0 } completion: { _ in pic.removeFromSuperview() }
+                        let tb = self.titleBox; self.titleBox = nil
+                        UIView.animate(withDuration: 0.2, delay: 0, options: [.curveLinear, .allowUserInteraction]) { pic.alpha = 0; tb?.alpha = 0 } completion: { _ in pic.removeFromSuperview(); tb?.removeFromSuperview() }
                     }
                 }
             }
