@@ -297,6 +297,7 @@ struct TitlePage: View {
     }
     @GestureState private var touching = false
     @State private var nudge = false
+    @State private var choosingEpisode = false
     @State private var committedOnce = false
     @State private var downAt = CGPoint.zero
     // What the card wears: the stream it carries, and where it starts.
@@ -542,17 +543,17 @@ struct TitlePage: View {
     @ViewBuilder var details: some View {
         VStack(alignment: .leading, spacing: 0) {
             resumeLine
+            // A show: which episode the card carries, and the way to another, first under the card (12-16 reviews: the
+            // episodes sat under the whole stream list, and nothing said the card's episode could change). It opens the
+            // seasons and episodes in place; a pick closes it.
+            if st.isSeries, st.meta != nil { episodeChooser.padding(.bottom, 18) }
             if st.ref != nil {
                 // A show whose episodes haven't come (still finding them, or they failed) shows that here, under its
                 // right name: "Streams" over "Couldn't get the episodes" read wrong (later list 11-26).
                 SectionTitle(st.isSeries && st.meta == nil ? "Episodes" : "Streams")
                 streamList
             }
-            if st.isSeries, st.meta != nil {
-                SectionTitle("Episodes").padding(.top, 24)
-                seasonStrip.padding(.bottom, 8)
-                ForEach(st.seasonEpisodes) { e in episodeRow(e) }
-            }
+
             if let a = st.about ?? st.item.about, !a.isEmpty {
                 SectionTitle("About").padding(.top, 24)
                 Blurb(text: a)
@@ -585,7 +586,8 @@ struct TitlePage: View {
                         .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.white)
                 }
             }
-            .frame(minHeight: StreamRow.height, alignment: .leading)
+            // While finding, the place of three rows is held, so what's under doesn't jump when they come (12-16 review).
+            .frame(minHeight: st.finding || st.findingEpisodes ? StreamRow.height * 3 + 16 : StreamRow.height, alignment: .topLeading)
         } else {
             let all = st.streams
             let shown = st.showsAllStreams ? all : Array(all.prefix(5))
@@ -611,6 +613,37 @@ struct TitlePage: View {
         }
     }
     // MARK: episodes
+    @ViewBuilder var episodeChooser: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { model.tick(); withAnimation(.snappy(duration: 0.28)) { choosingEpisode.toggle() } } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "list.bullet").font(.system(size: 15, weight: .semibold)).foregroundStyle(TVLook.accent).frame(width: 22)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(choosingEpisode ? "Choose an episode" : "Episode").font(.caption.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+                        if let e = st.episode {
+                            Text("S\(e.season) E\(e.episode)" + (Wording.episodeName(e.name, number: e.episode).map { " · " + $0 } ?? ""))
+                                .font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    Text(choosingEpisode ? "Done" : "Change").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
+                }
+                .padding(.horizontal, 14).frame(minHeight: 56).contentShape(Rectangle())
+                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(choosingEpisode ? "Closes the episode list" : "Shows the seasons and episodes")
+            if choosingEpisode {
+                VStack(alignment: .leading, spacing: 0) {
+                    seasonStrip.padding(.bottom, 8)
+                    ForEach(st.seasonEpisodes) { e in episodeRow(e) }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        // A pick closes the list: the card has it, and the streams for it come under.
+        .onChange(of: st.episode?.id) { _, _ in if choosingEpisode { withAnimation(.snappy(duration: 0.28)) { choosingEpisode = false } } }
+    }
     var seasonStrip: some View {
         ScrollViewReader { sp in
             ScrollView(.horizontal, showsIndicators: false) {
