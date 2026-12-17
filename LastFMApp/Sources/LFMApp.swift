@@ -31,6 +31,7 @@ struct LastFMApp: App {
                         LFMAccount.shared.refresh()
                         if LFMAccount.shared.state == .waiting { Task { await LFMAccount.shared.finish() } }
                         Scrobbler.shared.start()
+                        Task { await WidgetPush.register() }
                     } else if p == .background {
                         Store.shared.stop(); Scrobbler.shared.stop()
                         #if canImport(UIKit)

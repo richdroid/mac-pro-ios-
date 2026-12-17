@@ -596,7 +596,15 @@ struct NowWidget: Widget {
             .description("What's on, or the last song you played.")
             .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
             .contentMarginsDisabled()
+            // The Mac tells the widget when his now playing changes, the app closed (warden #74, Richard's 12-02 ruling).
+            .pushHandler(NowPushHandler.self)
     }
+}
+// WidgetKit's push token for the now-playing widget: the app reads it (WidgetCenter.currentPushInfo) and hands it to the
+// Mac's bridge, which sends a widgets push when Last.fm's now playing for him changes; the push reloads the timeline.
+struct NowPushHandler: WidgetPushHandler {
+    init() {}
+    func pushTokenDidChange(_ pushInfo: WidgetPushInfo, widgets: [WidgetInfo]) {}
 }
 // The small one is the cover edge to edge; the medium one sits inside its margins.
 private struct NowView: View {
