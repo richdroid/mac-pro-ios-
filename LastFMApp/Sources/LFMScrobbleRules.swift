@@ -121,3 +121,121 @@ enum ScrobbleRules {
     }
     static func nextUTCDay(after t: Int) -> Int { (t / 86400 + 1) * 86400 }
 }
+
+// MARK: - The song on now (the live watch), as plain values
+
+// The song the system player has on, as the scrobbler tracks it. Every decision takes the time it is asked at, so the
+// rules are tested without a player (LastFMApp/Tests): when a play counts, a pause the player never reported (S6), a
+// restart against a momentary 0 (S8), the same song announced again (S12), now playing once per play (S7), skips (S10).
+struct LivePlay: Equatable {
+    let item: UInt64
+    let artist: String
+    let title: String
+    let album: String
+    let albumArtist: String
+    let duration: Double
+    let started: Date
+    var played: Double = 0
+    var since: Date?            // playing since (nil while paused)
+    var sent = false
+    var position: Double = 0
+    // The library's play count for the song as this play began: the play, once scrobbled live, is base + 1 in the counts
+    // the next catch-up compares with (function-audit-1214 S1).
+    var base: Int = 0
+    // Now playing told to Last.fm for this play, and when: once per play, again only if it may have lapsed (a resume
+    // after a long pause), never on every seek, route change or resume (function-audit-1214 S7).
+    var announced: Date?
+    // The app went to the back during this play: what it heard of it stopped there (function-audit-1214 S10).
+    var lapsed = false
+    // The position stopped moving while the player still said "playing" (a pause from the Lock Screen it never reported,
+    // function-audit-1214 S6): since when, so only real listening counts.
+    var frozen: Date?
+    // A reading near the start once: a restart only if the next reading agrees (S8: a route change reads 0 for a moment).
+    var restartSeen = false
+
+    func progress(at now: Date) -> Double { played + (since.map { now.timeIntervalSince($0) } ?? 0) }
+    var progress: Double { progress(at: Date()) }
+    // Last.fm's rule: longer than 30 s, and played half its length or four minutes, whichever comes first.
+    var threshold: Double { min(duration / 2, 240) }
+    func counts(at now: Date) -> Bool { duration > 30 && progress(at: now) >= threshold }
+    var counts: Bool { counts(at: Date()) }
+
+    mutating func pause(at now: Date) { if let s = since { played += now.timeIntervalSince(s); since = nil } }
+    mutating func resume(at now: Date) { if since == nil { since = now } }
+
+    // The player names a song again: it is this play still (a resume, a route change) when the ID matches, a song with no
+    // library ID (0) also by title (S12), and the position hasn't gone back.
+    func isSame(item other: UInt64, title t: String?, position pos: Double) -> Bool {
+        other == item && (other != 0 || t == title) && pos + 2 >= position
+    }
+
+    // Now playing is due: never told for this play, or told long enough ago that Last.fm may have let it lapse.
+    func announceDue(at now: Date) -> Bool {
+        guard let a = announced else { return true }
+        return now.timeIntervalSince(a) >= max(120, min(duration, 600))
+    }
+
+    // The play ends without counting: what the log says, or nil when nothing is noted (heard under 10 s, or it went on in
+    // the back where catch-up sends it if it finished).
+    func skipNote(at now: Date) -> String? {
+        guard !sent, !counts(at: now), progress(at: now) > 10, !lapsed else { return nil }
+        return duration <= 30 ? "Under 30 seconds" : "Skipped before half way"
+    }
+
+    enum Step: Equatable {
+        case none
+        case counted                    // it just reached the threshold: scrobble it now (sent is set)
+        case restarted(LivePlay)        // played again from the top: the old play (scrobble it if it counts unsent)
+    }
+
+    // One reading of the player's position (once a second): restart, freeze, listening time, and the threshold.
+    mutating func step(position pos: Double, playing: Bool, now: Date) -> Step {
+        // Played again from the top (repeat one, or started over): the last play is done and a new one begins, but only
+        // when two readings in a row agree (S8).
+        if pos.isFinite, pos + 5 < position, pos < 15, progress(at: now) > 30 {
+            if !restartSeen { restartSeen = true; return .none }
+            if pos > 0.5 {
+                let old = self
+                self = LivePlay(item: item, artist: artist, title: title, album: album, albumArtist: albumArtist, duration: duration,
+                                started: now.addingTimeInterval(-pos), since: playing ? now : nil, position: pos, base: base + 1)
+                return .restarted(old)
+            }
+        }
+        restartSeen = false
+        if pos.isFinite {
+            if abs(pos - position) < 0.5 {
+                // Not moving: once for 5 s with "playing" still said, the time since it froze isn't listening.
+                if let s = since {
+                    if frozen == nil { frozen = now }
+                    else if let f = frozen, now.timeIntervalSince(f) >= 5 { played += max(0, f.timeIntervalSince(s)); since = nil }
+                }
+            } else {
+                frozen = nil
+                if since == nil, playing { since = now }
+            }
+            position = pos
+        }
+        if !sent, counts(at: now) { sent = true; return .counted }
+        return .none
+    }
+}
+
+extension ScrobbleRules {
+    // Already queued: the same song starting within 30 s of a queued one.
+    static func queued(_ queue: [PendingScrobble], item: UInt64, started: Int) -> Bool {
+        queue.contains { $0.item == item && abs($0.started - started) < 30 }
+    }
+
+    // Last.fm's signature base: every parameter but `format` and `callback`, sorted by name, name then value, the secret
+    // last (MD5 of it is api_sig).
+    static func signatureBase(_ p: [String: String], secret: String) -> String {
+        p.keys.filter { $0 != "format" && $0 != "callback" }.sorted().map { $0 + (p[$0] ?? "") }.joined() + secret
+    }
+
+    // A form body in RFC 3986's unreserved set, ASCII only: `.alphanumerics` is Unicode, so "Björk" went out as raw UTF-8
+    // bytes (function-audit-1214 S11). Sorted, so the same call is the same body.
+    static func form(_ p: [String: String]) -> String {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        return p.keys.sorted().map { "\($0)=\(p[$0]!.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }.joined(separator: "&")
+    }
+}

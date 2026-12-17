@@ -100,5 +100,123 @@ do {
     check(ScrobbleRules.window(600) == 300 && ScrobbleRules.window(60) == 90, "window: half the length, at least 90 s")
 }
 
+// The live watch (LivePlay): one reading a second, as the scrobbler's ticker gives them.
+func live(_ length: Double, at t0: Date = now) -> LivePlay {
+    LivePlay(item: 7, artist: "Charli xcx", title: "360", album: "Brat", albumArtist: "Charli xcx", duration: length,
+             started: t0, since: t0, position: 0)
+}
+// Plays `secs` seconds from `from` (position moving), returns the steps that weren't .none.
+func play(_ l: inout LivePlay, from: Double, secs: Int, t0: Date) -> [LivePlay.Step] {
+    var out: [LivePlay.Step] = []
+    for k in 1...secs {
+        let s = l.step(position: from + Double(k), playing: true, now: t0.addingTimeInterval(Double(k)))
+        if s != .none { out.append(s) }
+    }
+    return out
+}
+
+// Threshold: half the length or four minutes, longer than 30 s.
+do {
+    var l = live(200)
+    let steps = play(&l, from: 0, secs: 120, t0: now)
+    check(steps == [.counted], "live: a 3:20 song counts once, at 1:40", "\(steps)")
+    check(l.sent, "live: and is marked sent")
+    var long = live(900)
+    let first = play(&long, from: 0, secs: 239, t0: now)
+    check(first.isEmpty, "live: a 15 min song hasn't counted at 3:59")
+    check(long.step(position: 240, playing: true, now: now.addingTimeInterval(240)) == .counted, "live: and counts at 4:00")
+    var short = live(25)
+    check(play(&short, from: 0, secs: 25, t0: now).isEmpty, "live: a 25 s song never counts")
+    check(short.skipNote(at: now.addingTimeInterval(25)) == "Under 30 seconds", "live: and is noted as under 30 s")
+}
+
+// Pauses: reported (pause/resume) and unreported (the position stops while the player still says playing, S6).
+do {
+    var l = live(300)
+    _ = play(&l, from: 0, secs: 60, t0: now)
+    l.pause(at: now.addingTimeInterval(60))
+    check(abs(l.progress(at: now.addingTimeInterval(600)) - 60) < 0.01, "pause: time paused isn't listening")
+    l.resume(at: now.addingTimeInterval(600))
+    check(abs(l.progress(at: now.addingTimeInterval(630)) - 90) < 0.01, "pause: resumed, it counts on")
+    // S6: stuck at 60 s for ten minutes while "playing".
+    var f = live(300)
+    _ = play(&f, from: 0, secs: 60, t0: now)
+    var counted = false
+    for k in 61...660 { if f.step(position: 60, playing: true, now: now.addingTimeInterval(Double(k))) == .counted { counted = true } }
+    check(!counted, "S6 a frozen position never reaches the threshold")
+    check(f.progress(at: now.addingTimeInterval(660)) < 70, "S6 frozen time isn't listening", "\(f.progress(at: now.addingTimeInterval(660)))")
+    // Moves again: listening resumes from there.
+    let after = play(&f, from: 60, secs: 100, t0: now.addingTimeInterval(660))
+    check(after == [.counted], "S6 moving again, it counts at half way", "\(after)")
+}
+
+// Restarts (S8): a single reading near 0 is a route change, two in a row are a real restart.
+do {
+    var l = live(200)
+    _ = play(&l, from: 0, secs: 150, t0: now)
+    check(l.sent, "S8 setup: counted")
+    let t = now.addingTimeInterval(151)
+    check(l.step(position: 0, playing: true, now: t) == .none, "S8 one reading at 0: nothing yet")
+    let back = l.step(position: 152, playing: true, now: t.addingTimeInterval(1))
+    check(back == .none && l.sent && !l.restartSeen, "S8 the position comes back: same play, still sent", "\(back)")
+    _ = l.step(position: 2, playing: true, now: t.addingTimeInterval(2))
+    let again = l.step(position: 3, playing: true, now: t.addingTimeInterval(3))
+    if case .restarted(let old) = again {
+        check(old.sent, "S8 two readings near the start: a restart, the old play kept")
+        check(!l.sent && l.base == old.base + 1, "S8 the new play starts unsent, one more in the counts")
+    } else { check(false, "S8 two readings near the start: a restart", "\(again)") }
+    // A restart early in a song (under 30 s heard) is a seek, not a new play.
+    var e = live(200)
+    _ = play(&e, from: 0, secs: 20, t0: now)
+    _ = e.step(position: 1, playing: true, now: now.addingTimeInterval(21))
+    check(e.step(position: 2, playing: true, now: now.addingTimeInterval(22)) == .none, "S8 seeking back in the first 30 s isn't a restart")
+}
+
+// Same song announced again (S12): ID 0 songs are the same only by title; going back in position is a new play.
+do {
+    var l = live(200); l.position = 50
+    check(l.isSame(item: 7, title: "360", position: 51), "S12 same ID, moving on: the same play")
+    check(!l.isSame(item: 7, title: "360", position: 10), "S12 same ID, back near the start: a new play")
+    let z = LivePlay(item: 0, artist: "a", title: "One", album: "", albumArtist: "", duration: 200, started: now, position: 50)
+    check(z.isSame(item: 0, title: "One", position: 52), "S12 ID 0 with the same title: the same play")
+    check(!z.isSame(item: 0, title: "Two", position: 52), "S12 ID 0 with another title: a new song")
+    check(!l.isSame(item: 8, title: "360", position: 52), "S12 another ID: a new song")
+}
+
+// Now playing once per play (S7), again only once it may have lapsed.
+do {
+    var l = live(200)
+    check(l.announceDue(at: now), "S7 never told: due")
+    l.announced = now
+    check(!l.announceDue(at: now.addingTimeInterval(60)), "S7 told a minute ago: not again")
+    check(l.announceDue(at: now.addingTimeInterval(200)), "S7 told a song's length ago: due again")
+    var long = live(3600); long.announced = now
+    check(!long.announceDue(at: now.addingTimeInterval(500)) && long.announceDue(at: now.addingTimeInterval(600)), "S7 at most every 10 min")
+}
+
+// Skips (S10): one that went on in the back isn't noted; under 10 s heard isn't noted.
+do {
+    var l = live(200)
+    _ = play(&l, from: 0, secs: 40, t0: now)
+    check(l.skipNote(at: now.addingTimeInterval(40)) == "Skipped before half way", "S10 skipped at 0:40: noted")
+    l.lapsed = true
+    check(l.skipNote(at: now.addingTimeInterval(40)) == nil, "S10 lapsed into the back: not noted")
+    var q = live(200)
+    _ = play(&q, from: 0, secs: 5, t0: now)
+    check(q.skipNote(at: now.addingTimeInterval(5)) == nil, "S10 under 10 s heard: not noted")
+}
+
+// Queue dedupe, signature and form (S11).
+do {
+    let q = [PendingScrobble(artist: "a", title: "t", album: "", albumArtist: "", started: 1000, duration: 200, how: "live", item: 7)]
+    check(ScrobbleRules.queued(q, item: 7, started: 1020), "queue: the same song within 30 s is queued already")
+    check(!ScrobbleRules.queued(q, item: 7, started: 1300), "queue: a later play of it isn't")
+    check(!ScrobbleRules.queued(q, item: 8, started: 1000), "queue: another song isn't")
+    let base = ScrobbleRules.signatureBase(["method": "track.love", "api_key": "K", "sk": "S", "artist": "A", "format": "json", "callback": "x"], secret: "Z")
+    check(base == "api_keyKartistAmethodtrack.loveskSZ", "sign: sorted names, no format/callback, secret last", base)
+    let f = ScrobbleRules.form(["artist": "Björk", "track": "Jóga & Hyperballad", "x": "a+b=c"])
+    check(f == "artist=Bj%C3%B6rk&track=J%C3%B3ga%20%26%20Hyperballad&x=a%2Bb%3Dc", "S11 form: UTF-8 escaped, reserved escaped", f)
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

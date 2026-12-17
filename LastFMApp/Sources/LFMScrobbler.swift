@@ -54,7 +54,7 @@ enum SessionKeychain {
 // Sent as a form POST (writes) or a GET (auth.getToken, auth.getSession).
 enum LFMSigned {
     static func sign(_ p: [String: String], secret: String) -> String {
-        let base = p.keys.filter { $0 != "format" && $0 != "callback" }.sorted().map { $0 + (p[$0] ?? "") }.joined() + secret
+        let base = ScrobbleRules.signatureBase(p, secret: secret)
         return Insecure.MD5.hash(data: Data(base.utf8)).map { String(format: "%02x", $0) }.joined()
     }
     static func call(_ method: String, _ params: [String: String], post: Bool) async throws -> J {
@@ -81,12 +81,7 @@ enum LFMSigned {
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw LFMError.http((resp as? HTTPURLResponse)?.statusCode ?? 0) }
         return j
     }
-    private static func form(_ p: [String: String]) -> String {
-        // RFC 3986's unreserved set in ASCII only: `.alphanumerics` is Unicode, so "Björk" went out as raw UTF-8 bytes
-        // (function-audit-1214 S11).
-        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        return p.map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }.joined(separator: "&")
-    }
+    private static func form(_ p: [String: String]) -> String { ScrobbleRules.form(p) }
 }
 
 // MARK: - His account (web auth)
@@ -211,36 +206,8 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     // The song the system player has on, as the scrobbler tracks it.
     private(set) var live: Live?
 
-    struct Live: Equatable {
-        let item: UInt64
-        let artist: String
-        let title: String
-        let album: String
-        let albumArtist: String
-        let duration: Double
-        let started: Date
-        var played: Double = 0
-        var since: Date?            // playing since (nil while paused)
-        var sent = false
-        var position: Double = 0
-        // The library's play count for the song as this play began: the play, once scrobbled live, is base + 1 in the counts
-        // the next catch-up compares with (function-audit-1214 S1).
-        var base: Int = 0
-        // Now playing told to Last.fm for this play, and when: once per play, again only if it may have lapsed (a resume
-        // after a long pause), never on every seek, route change or resume (function-audit-1214 S7).
-        var announced: Date?
-        // The app went to the back during this play: what it heard of it stopped there (function-audit-1214 S10).
-        var lapsed = false
-        // The position stopped moving while the player still said "playing" (a pause from the Lock Screen it never reported,
-        // function-audit-1214 S6): since when, so only real listening counts.
-        var frozen: Date?
-        // A reading near the start once: a restart only if the next reading agrees (S8: a route change reads 0 for a moment).
-        var restartSeen = false
-        var progress: Double { played + (since.map { Date().timeIntervalSince($0) } ?? 0) }
-        // Last.fm's rule: longer than 30 s, and played half its length or four minutes, whichever comes first.
-        var threshold: Double { min(duration / 2, 240) }
-        var counts: Bool { duration > 30 && progress >= threshold }
-    }
+    // The rules for it (LivePlay): LFMScrobbleRules.swift.
+    typealias Live = LivePlay
 
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var ticker: Task<Void, Never>?
@@ -296,7 +263,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     }
     // The app went to the back: what's played so far is counted where it stands, and a refresh is asked for.
     func stop() {
-        if var l = live { if let s = l.since { l.played += Date().timeIntervalSince(s); l.since = nil }; l.lapsed = true; live = l }
+        if var l = live { l.pause(at: Date()); l.lapsed = true; live = l }
         ticker?.cancel(); ticker = nil
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers = []
@@ -351,15 +318,14 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         // The same song announced again without starting over (a resume, a route change): nothing ends.
         // A catalog or radio song may have no library ID (0): then it's the same only with the same title (function-audit-1214
         // S12: a skip in the first seconds kept the old title, and the next song was scrobbled under it).
-        if let l = live, let it = p.nowPlayingItem, it.persistentID == l.item, it.persistentID != 0 || it.title == l.title,
-           p.currentPlaybackTime + 2 >= l.position { stateChanged(); return }
+        if let l = live, let it = p.nowPlayingItem, l.isSame(item: it.persistentID, title: it.title, position: p.currentPlaybackTime) { stateChanged(); return }
         // The song that was on ends here: it was sent already if it counted.
         if let l = live, !l.sent {
             if l.counts { enqueue(l, how: "live"); Task { await flush() } }
             // One that played on in the back isn't "skipped": catch-up sends it if it finished (S10).
-            else if l.progress > 10, ready, !l.lapsed {
+            else if ready, let why = l.skipNote(at: Date()) {
                 note(ScrobbleNote(at: Date().timeIntervalSince1970, played: l.started.timeIntervalSince1970, artist: l.artist, title: l.title, album: l.album,
-                                  kind: .tooShort, how: "live", detail: l.duration <= 30 ? "Under 30 seconds" : "Skipped before half way"))
+                                  kind: .tooShort, how: "live", detail: why))
             }
         }
         guard let it = p.nowPlayingItem, let title = it.title, let artist = it.artist ?? it.albumArtist else { live = nil; handOff(); Store.shared.clearLocal(); return }
@@ -375,11 +341,11 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     private func stateChanged() {
         guard let p = player, var l = live else { return }
         if p.playbackState == .playing {
-            if l.since == nil { l.since = Date() }
+            l.resume(at: Date())
             live = l
             nowPlaying()
         } else {
-            if let s = l.since { l.played += Date().timeIntervalSince(s); l.since = nil }
+            l.pause(at: Date())
             live = l
         }
         handOff(item: p.nowPlayingItem)
@@ -387,44 +353,22 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     }
     private func tick() {
         guard let p = player, var l = live else { return }
-        let pos = p.currentPlaybackTime
-        // Played again from the top (repeat one, or started over): the last play is done and a new one begins.
-        if pos.isFinite, pos + 5 < l.position, pos < 15, l.progress > 30, !l.restartSeen {
-            l.restartSeen = true; live = l; return
-        }
-        if pos.isFinite, pos + 5 < l.position, pos < 15, pos > 0.5, l.progress > 30, l.restartSeen {
-            if !l.sent, l.counts { enqueue(l, how: "live") }
-            l = Live(item: l.item, artist: l.artist, title: l.title, album: l.album, albumArtist: l.albumArtist, duration: l.duration,
-                     started: Date().addingTimeInterval(-pos), since: p.playbackState == .playing ? Date() : nil, position: pos,
-                     base: l.base + 1)
+        switch l.step(position: p.currentPlaybackTime, playing: p.playbackState == .playing, now: Date()) {
+        case .none:
             live = l
-            nowPlaying()
-            return
-        }
-        l.restartSeen = false
-        if pos.isFinite {
-            if abs(pos - l.position) < 0.5 {
-                // Not moving: once for 5 s with "playing" still said, the time since it froze isn't listening.
-                if let s = l.since {
-                    if l.frozen == nil { l.frozen = Date() }
-                    else if let f = l.frozen, Date().timeIntervalSince(f) >= 5 { l.played += max(0, f.timeIntervalSince(s)); l.since = nil }
-                }
-            } else {
-                l.frozen = nil
-                if l.since == nil, p.playbackState == .playing { l.since = Date() }
-            }
-        }
-        l.position = pos.isFinite ? pos : l.position
-        if !l.sent, l.counts {
-            l.sent = true
+        case .counted:
+            live = l
             enqueue(l, how: "live")
             Task { await flush() }
+        case .restarted(let old):
+            if !old.sent, old.counts { enqueue(old, how: "live") }
+            live = l
+            nowPlaying()
         }
-        live = l
     }
     private func nowPlaying() {
         guard ready, var l = live, let sk = LFMAccount.shared.sessionKey else { return }
-        if let a = l.announced, Date().timeIntervalSince(a) < max(120, min(l.duration, 600)) { return }
+        guard l.announceDue(at: Date()) else { return }
         l.announced = Date(); live = l
         var p = ["artist": l.artist, "track": l.title, "sk": sk]
         if !l.album.isEmpty { p["album"] = l.album }
@@ -439,7 +383,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     private func enqueue(_ l: Live, how: String) {
         let p = PendingScrobble(artist: l.artist, title: l.title, album: l.album, albumArtist: l.albumArtist, started: Int(l.started.timeIntervalSince1970),
                                 duration: l.duration > 0 ? Int(l.duration) : nil, how: how, item: l.item)
-        guard !queue.contains(where: { $0.item == p.item && abs($0.started - p.started) < 30 }) else { return }
+        guard !ScrobbleRules.queued(queue, item: p.item, started: p.started) else { return }
         queue.append(p)
         saveQueue()
         // This play is in the counts now: the next catch-up never finds it again, whatever a pause or a seek did to the
