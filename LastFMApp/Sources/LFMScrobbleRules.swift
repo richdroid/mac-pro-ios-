@@ -221,6 +221,18 @@ struct LivePlay: Equatable {
 }
 
 extension ScrobbleRules {
+    // After a call that went through: where the phone's history must be read again from (function-audit-1214 S5). Plays
+    // caught up are backdated behind ones the phone already keeps, so the earliest of them; live plays are never behind.
+    static func recheckFrom(_ sent: [PendingScrobble], current: Int?) -> Int? {
+        guard let b = sent.filter({ $0.how != "live" }).map(\.started).min() else { return current }
+        return min(current ?? .max, b)
+    }
+
+    // Last.fm has this play already (another scrobbler, a second device): the same song, by name, within its window.
+    static func alreadyThere(_ p: PendingScrobble, _ there: [(artist: String, title: String, uts: Int)]) -> Bool {
+        there.contains { norm($0.artist) == norm(p.artist) && norm($0.title) == norm(p.title) && abs($0.uts - p.started) < window(p.duration) }
+    }
+
     // Already queued: the same song starting within 30 s of a queued one.
     static func queued(_ queue: [PendingScrobble], item: UInt64, started: Int) -> Bool {
         queue.contains { $0.item == item && abs($0.started - started) < 30 }

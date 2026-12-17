@@ -450,7 +450,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         while ready, let sk = LFMAccount.shared.sessionKey {
             let batch = ScrobbleRules.batch(queue, now: Int(Date().timeIntervalSince1970))
             guard !batch.isEmpty, await send(batch, sk) else { break }
-            if let b = batch.filter({ $0.how != "live" }).map(\.started).min() { sentFrom = min(sentFrom ?? .max, b) }
+            sentFrom = ScrobbleRules.recheckFrom(batch, current: sentFrom)
         }
         // Backdated plays (catch-up) land behind newer ones the phone already keeps: that stretch is read again so the
         // history, streak and charts have them (function-audit-1214 S5).
@@ -475,16 +475,16 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     private func send(_ batch: [PendingScrobble], _ sk: String) async -> Bool {
         let lo = (batch.map(\.started).min() ?? 0) - 900, hi = (batch.map(\.started).max() ?? 0) + 900
         // What Last.fm already has then (another scrobbler, a second device): never counted twice.
-        var there: [(String, String, Int)] = []
+        var there: [(artist: String, title: String, uts: Int)] = []
         if let j = try? await LastFM.shared.call("user.getrecenttracks", ["from": "\(lo)", "to": "\(hi)", "limit": "200"], keep: false) {
             there = j["recenttracks"]["track"].array.compactMap { t in
                 guard let u = t["date"]["uts"].int else { return nil }
-                return (Self.norm(t["artist"]["#text"].string ?? t["artist"].text), Self.norm(t["name"].text), u)
+                return (t["artist"]["#text"].string ?? t["artist"].text, t["name"].text, u)
             }
         }
         var out: [PendingScrobble] = []
         for p in batch {
-            if there.contains(where: { $0.0 == Self.norm(p.artist) && $0.1 == Self.norm(p.title) && abs($0.2 - p.started) < Self.window(p.duration) }) {
+            if ScrobbleRules.alreadyThere(p, there) {
                 note(ScrobbleNote(at: Date().timeIntervalSince1970, played: Double(p.started), artist: p.artist, title: p.title, album: p.album, kind: .duplicate, how: p.how, detail: "Already on Last.fm"))
             } else { out.append(p) }
         }

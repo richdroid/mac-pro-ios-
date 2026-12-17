@@ -244,5 +244,25 @@ do {
     check(LocalDay.month(LocalDay.key(uts(1999, 12, 31, 12))) == 1999 * 12 + 11, "month: Dec 31 1999 is December")
 }
 
+// S5: after a call, the history is read again from the earliest caught-up play sent (live plays are never behind).
+do {
+    func p(_ started: Int, _ how: String) -> PendingScrobble {
+        PendingScrobble(artist: "a", title: "t\(started)", album: "", albumArtist: "", started: started, duration: 200, how: how, item: UInt64(started))
+    }
+    check(ScrobbleRules.recheckFrom([p(500, "caught up"), p(300, "caught up"), p(900, "live")], current: nil) == 300,
+          "S5 re-read from the earliest caught-up play")
+    check(ScrobbleRules.recheckFrom([p(900, "live")], current: nil) == nil, "S5 live plays alone: nothing to re-read")
+    check(ScrobbleRules.recheckFrom([p(500, "caught up")], current: 200) == 200, "S5 an earlier pending re-read stands")
+    check(ScrobbleRules.recheckFrom([p(100, "caught up")], current: 200) == 100, "S5 across two calls, the earliest of both")
+}
+
+// Already on Last.fm (another scrobbler): same song by name, accents and case aside, within its window.
+do {
+    let q = PendingScrobble(artist: "Björk", title: "Jóga", album: "", albumArtist: "", started: 10_000, duration: 300, how: "caught up", item: 1)
+    check(ScrobbleRules.alreadyThere(q, [(artist: "bjork", title: "JOGA", uts: 10_100)]), "dedupe: the same play from another scrobbler")
+    check(!ScrobbleRules.alreadyThere(q, [(artist: "Björk", title: "Jóga", uts: 10_200)]), "dedupe: a length apart is another play")
+    check(!ScrobbleRules.alreadyThere(q, [(artist: "Björk", title: "Hunter", uts: 10_000)]), "dedupe: another song at that time")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
