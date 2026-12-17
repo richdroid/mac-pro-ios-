@@ -10,6 +10,17 @@ struct Words {
         let w = cut.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
         return w.isEmpty ? nil : w
     }
+    // Last.fm's whole biography (bio.content): its links as plain words, its paragraphs kept, the closing "Read more" and
+    // licence line left off (they're said once, small, at the page's foot).
+    static func full(_ raw: String?) -> String? {
+        guard var w = raw else { return nil }
+        w = w.replacingOccurrences(of: "<a href[^>]*>Read more on Last.fm</a>\\.?", with: "", options: .regularExpression)
+        w = w.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        w = w.replacingOccurrences(of: "User-contributed text is available under the Creative Commons By-SA License; additional terms may apply.", with: "")
+        w = w.replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "&#39;", with: "'")
+        w = w.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+        return w.isEmpty ? nil : w
+    }
 }
 
 struct Similar: Identifiable, Hashable, Sendable {
@@ -24,6 +35,7 @@ struct ArtistInfo: Sendable {
     var userPlays: Int?
     var tags: [String] = []
     var bio: String?
+    var bioFull: String?
     var url: String?
     var similar: [Similar] = []
     var top: [Entry] = []          // its top tracks on Last.fm (plays here are everyone's)
@@ -38,6 +50,7 @@ struct ArtistInfo: Sendable {
             i.userPlays = a["stats"]["userplaycount"].int
             i.tags = a["tags"]["tag"].array.map { $0["name"].text.lowercased() }.filter { !$0.isEmpty }.prefix(6).map { $0 }
             i.bio = Words.clean(a["bio"]["summary"].string)
+            i.bioFull = Words.full(a["bio"]["content"].string)
             i.url = a["url"].string
         }
         if let j = try? await LastFM.shared.call("artist.getsimilar", ["artist": name, "limit": "16", "autocorrect": "1"], fresh: 86400, keptOnly: keptOnly) {

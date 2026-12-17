@@ -76,6 +76,8 @@ enum Nav: Hashable, Sendable {
     case tagEdit(PinRef)
     // WP7's DatePicker page for one end of a chosen stretch (#61, Richard 12-16: "a full-page WP picker").
     case datePick(Bool)
+    // An artist's whole biography (warden #84).
+    case bio(String)
     case search
     case weeks
 }
@@ -138,6 +140,13 @@ struct RootView: View {
                 withTransaction(tr) { stack.wrappedValue.append(.datePick(from)) }
             }
         }
+        opener.bio = { a in
+            guard !PushTurn.shared.busy else { return }
+            PushTurn.shared.forward("hub", waitsForPage: true) {
+                var tr = Transaction(); tr.disablesAnimations = true
+                withTransaction(tr) { stack.wrappedValue.append(.bio(a)) }
+            }
+        }
         OpenRoute.main = opener
         opener.search = {
             guard !PushTurn.shared.busy else { return }
@@ -181,6 +190,7 @@ struct RootView: View {
                             case .span(let f, let t, let n): ReportPage(days: 0, span: (f, t, n))
                             case .tagEdit(let r): TagEditPage(ref: r)
                             case .datePick(let from): DatePickPage(from: from)
+                            case .bio(let a): BioPage(artist: a)
                             case .search: LibrarySearchPage()
                             case .weeks: WeekPicker()
                             }
@@ -280,6 +290,7 @@ struct RootView: View {
         case .report?, .span?: return "report"
         case .tagEdit?: return "tags"
         case .datePick?: return "date"
+        case .bio?: return "bio"
         case .search?: return "search"
         case .weeks?: return "weeks"
         case .page(let g)?:

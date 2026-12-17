@@ -370,6 +370,7 @@ struct TagPage: View {
 
 struct ArtistPage: View {
     let name: String
+    @Environment(\.openRoute) private var open
     @State private var story: Story?
     @State private var info: ArtistInfo?
     @State private var cover: ArtRef?
@@ -461,6 +462,14 @@ struct ArtistPage: View {
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "about")
                 if let bio = info.bio { MoreText(text: bio) }
+                // The whole of it on a page of its own (warden #84; fable-audit-1209 §2 item 8), when there's more than the
+                // summary: WP's HyperlinkButton, lowercase words in the accent.
+                if let full = info.bioFull, full.count > (info.bio?.count ?? 0) + 40 {
+                    Button { open.bio(name) } label: {
+                        Text("biography").font(.zune(size: 20)).foregroundStyle(S.accent).frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(Press())
+                }
                 if !info.tags.isEmpty { TagLine(tags: info.tags) }
             }
             .padding(.horizontal, S.margin)
@@ -785,5 +794,45 @@ struct MoreText: View {
         }
         .buttonStyle(.plain)
         .allowsHitTesting(cut || more)
+    }
+}
+
+// An artist's whole biography from Last.fm (warden #84): a WP page, the artist small above "biography", the text in WP's
+// TextNormal (20 px), paragraphs apart, the licence once at the foot.
+struct BioPage: View {
+    let artist: String
+    @State private var text: String?
+    var body: some View {
+        Page(capsRow: true) {
+            VStack(alignment: .leading, spacing: S.section) {
+                VStack(alignment: .leading, spacing: 0) {
+                    AppTitle(text: artist)
+                    HubTitle(text: "biography", size: 72)
+                }
+                if let text {
+                    VStack(alignment: .leading, spacing: S.head) {
+                        ForEach(Array(text.components(separatedBy: "\n\n").enumerated()), id: \.offset) { _, p in
+                            Text(p.trimmingCharacters(in: .whitespacesAndNewlines)).font(.zune(size: 20)).foregroundStyle(.white.opacity(0.92))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Text("From Last.fm. User-contributed text under the Creative Commons By-SA licence.")
+                            .font(.zune(size: 18.667)).foregroundStyle(S.soft).padding(.top, S.head)
+                    }
+                    .padding(.horizontal, S.margin)
+                    .transition(.opacity)
+                } else {
+                    WPDots().padding(.horizontal, S.margin)
+                }
+            }
+            .padding(.top, S.head)
+        }
+        .background { Backdrop(ref: Seed.art[artist] ?? ArtRef(artist: artist, album: "", url: nil), dim: 0.35) }
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            let i = await ArtistInfo.load(artist)
+            if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { text = i.bioFull ?? i.bio } } else { text = i.bioFull ?? i.bio }
+            PushTurn.shared.pageReady()
+        }
     }
 }
