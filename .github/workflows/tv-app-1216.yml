@@ -190,7 +190,7 @@ jobs:
             shot watch-$p $d 9 $M -tab 3
             for S in repisode rfilm ridle rmint ryoutube roffline; do shot remote-$S-$p $d 8 $M/$S -tab 0; done
             for S in rmint rmintplain ridle repisode; do shot music-$S-$p $d 9 $M/$S -tab 2; done
-            shot queue-$p $d 11 $M/rmint -tab 2 -pose queue
+            shot queue-$p $d 11 $M/rmint -tab 2 -pose queueopen
             shot search-empty-$p $d 10 $M -tab 6 -pose searchempty
             shot search-sponge-$p $d 13 $M -tab 6 -pose searchtype-sponge
             shot search-heat-$p $d 13 $M -tab 6 -pose searchtype
