@@ -1,0 +1,237 @@
+name: TV app 1216 (tv-app-1216-ci)
+# Branch-only (throwaway CI branch tv-app-1216-ci): the whole TV app swept for the 12-16 usability rounds. Every tab, page
+# and Remote state shot in four postures (folded, folded sideways, open upright, open flat); the flows filmed (flick plain,
+# slow and failing, a shelf throw, a title page opening, search typed, the tab tour, the Remote's states cycling, typing in
+# and out); the Now Playing card's gallery. What runs is listed in ci/tv-1216.txt. Published to the tv-app-1216 release.
+on:
+  push:
+    branches: [tv-app-1216-ci]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: tv-app-1216
+  cancel-in-progress: true
+jobs:
+  sweep:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          for APP in TV GalleryTV; do
+            xcodebuild -project MacPro.xcodeproj -scheme $APP -configuration Debug -sdk iphonesimulator \
+              -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
+          done
+      - name: Shots and films
+        continue-on-error: true
+        timeout-minutes: 85
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          defaults write com.apple.iphonesimulator DevicePreferences -dict-add "$DEVICE" '{ ConnectHardwareKeyboard = 0; }' || true
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/TV.app
+          xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/GalleryTV.app
+          xcrun simctl privacy "$DEVICE" grant media-library local.macpro.TV
+          rm -f /tmp/tv-hitches.log
+          node ci/mock-chumby.js &
+          sleep 2
+          M=http://127.0.0.1:9002
+          WHAT=$(cat ci/tv-1216.txt 2>/dev/null)
+          has() { case " $WHAT " in *" $1 "*) return 0;; esac; return 1; }
+          date
+          if has island; then
+            for P in island island-open1 island-open2 island-open3 island-lock0 island-lock1 island-lock2 island-art; do
+              xcrun simctl launch "$DEVICE" local.macpro.GalleryTV -page $P
+              sleep 12
+              xcrun simctl io "$DEVICE" screenshot --display=1 dist/tv-$P.png
+              xcrun simctl terminate "$DEVICE" local.macpro.GalleryTV || true
+            done
+          fi
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 \
+            && F=$(grep -rl 'args\[1\] == "touch" || args\[1\] == "drag"' Sources) \
+            && python3 -c 'import sys; f,p=sys.argv[1:]; m="if args[1] == \"touch\" || args[1] == \"drag\" {"; s=open(f).read(); assert m in s; open(f,"w").write(s.replace(m, open(p).read()+m, 1))' "$F" $GITHUB_WORKSPACE/ci/flick-hands/devicehub-path.swift \
+            && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          open -a DeviceHub; sleep 10
+          shot() {
+            local name=$1 display=$2 wait=$3 address=$4; shift 4
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $address "$@"
+            sleep $wait
+            xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name.png
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+          }
+          ensure_turn() {
+            local d=$1 want=$2 i w h
+            for i in 1 2 3 4; do
+              xcrun simctl io "$DEVICE" screenshot --display=$d /tmp/turn.png > /dev/null 2>&1
+              w=$(sips -g pixelWidth /tmp/turn.png | awk '/pixelWidth/{print $2}'); h=$(sips -g pixelHeight /tmp/turn.png | awk '/pixelHeight/{print $2}')
+              if [ "$want" = portrait ] && [ "$w" -lt "$h" ]; then echo "turn ok $d $want"; return; fi
+              if [ "$want" = landscape ] && [ "$w" -gt "$h" ]; then echo "turn ok $d $want"; return; fi
+              $D "$DEVICE" rotate 1 || true; sleep 4
+            done
+            echo "turn FAILED $d $want" | tee -a dist/PROBLEMS.txt
+          }
+          turn_to() {
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 > /dev/null 2>&1; sleep 6
+            ensure_turn "$@"
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+          }
+          # A film: name, display, seconds, address, then the app's arguments. Ends with a screenshot the film is turned by.
+          film() {
+            local name=$1 display=$2 secs=$3 address=$4; shift 4
+            xcrun simctl terminate "$DEVICE" local.macpro.TV > /dev/null 2>&1 || true
+            rm -f /tmp/tv-home-applied.log
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $address "$@"
+            sleep $secs
+            xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name-end.png
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+            echo "dist/tv-$name.mp4 dist/tv-$name-end.png -1" >> dist/orient.txt
+            cp /tmp/tv-home-applied.log dist/tv-$name-applied.log 2>/dev/null || true
+            [ "$(stat -f %z dist/tv-$name.mp4 2>/dev/null || echo 0)" -lt 20000 ] && echo "film $name empty" | tee -a dist/PROBLEMS.txt
+          }
+          handlog() {
+            local c; c=$(xcrun simctl get_app_container "$DEVICE" local.macpro.TV data 2>/dev/null) && [ -f "$c/Library/Caches/hand-log.txt" ] && mv "$c/Library/Caches/hand-log.txt" dist/tv-$1-hand.log || echo "no hand log" > dist/tv-$1-hand.log
+            cp /tmp/tv-flick-sends.log dist/tv-$1-sends.log 2>/dev/null || echo "nothing sent" > dist/tv-$1-sends.log
+          }
+          # The title page's card flicked up by a real finger (where the app says the card is: what=card).
+          flickfilm() {
+            local name=$1 scene=$2 display=$3 at x y
+            curl -s $M/$scene/reset > /dev/null
+            rm -f /tmp/tv-home-applied.log /tmp/tv-flick-sends.log
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 4
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/$scene -tab 1 -pose flick-starting
+            sleep 10
+            at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
+            if [ -n "$at" ]; then
+              x=${at#*x=}; x=${x%%&*}; y=${at##*y=}
+              $D "$DEVICE" path $x $y 0.7 $x 0.12 0.5 0 $x 0.12 0.2 0 || echo "path failed"
+            else echo "no card position for $name" | tee -a dist/PROBLEMS.txt; fi
+            sleep 14
+            cp /tmp/tv-home-applied.log dist/tv-$name-applied.log 2>/dev/null || true
+            xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name-end.png
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+            echo "dist/tv-$name.mp4 dist/tv-$name-end.png -1" >> dist/orient.txt
+            handlog $name
+          }
+          # Watch's first shelf card held and thrown up.
+          shelffilm() {
+            local name=$1 display=$2 x=0.15 y=0.33 at
+            curl -s $M/fnormal/reset > /dev/null
+            rm -f /tmp/tv-home-applied.log /tmp/tv-flick-sends.log
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/fnormal -tab 3 -pose shelf
+            sleep 10
+            at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | head -1)
+            if [ -n "$at" ]; then x=${at#*x=}; x=${x%%&*}; y=${at##*y=}; else echo "no card position for $name" | tee -a dist/PROBLEMS.txt; fi
+            $D "$DEVICE" path $x $y 0.7 $x $(echo "$y - 0.25" | bc -l) 0.12 0 || echo "path failed"
+            sleep 12
+            xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name-end.png
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+            cp /tmp/tv-home-applied.log dist/tv-$name-applied.log 2>/dev/null || true
+            echo "dist/tv-$name.mp4 dist/tv-$name-end.png -1" >> dist/orient.txt
+            handlog $name
+          }
+          # Every screen in one posture.
+          sweep() {
+            local d=$1 p=$2
+            shot watch-$p $d 9 $M -tab 3
+            for S in repisode rfilm ridle rmint ryoutube roffline; do shot remote-$S-$p $d 8 $M/$S -tab 0; done
+            shot search-empty-$p $d 10 $M -tab 6 -pose searchempty
+            shot search-sponge-$p $d 13 $M -tab 6 -pose searchtype-sponge
+            shot search-heat-$p $d 13 $M -tab 6 -pose searchtype
+            shot watchsearch-$p $d 10 $M -tab 3 -pose watchsearch
+            shot show-$p $d 13 $M -tab 3 -pose details
+            curl -s $M/real/reset > /dev/null; shot realshow-$p $d 14 $M/real -tab 3 -pose realseries
+            curl -s $M/fnormal/reset > /dev/null; shot film-$p $d 12 $M/fnormal -tab 1 -pose streams
+            shot apps-mint-$p $d 10 $M -tab 0 -pose browse
+            shot shelf-list-$p $d 12 $M -tab 3 -pose stremiorow
+            shot episodes-$p $d 12 $M/repisode -tab 0 -pose episodes
+            shot settings-$p $d 9 $M -tab 9
+            shot status-$p $d 9 $M -tab 5
+            shot connection-$p $d 9 $M -tab 0 -pose connection
+            shot tvsettings-$p $d 9 $M -tab 0 -pose tvsettings
+            shot tvapps-$p $d 9 $M -tab 0 -pose tvapps
+            shot type-$p $d 10 $M/repisode -tab 0 -pose type
+            shot type-$p $d 10 $M/repisode -tab 0 -pose type
+            shot scrub-$p $d 10 $M/rfilm -tab 0 -pose scrub
+          }
+          flows() {
+            local d=$1 p=$2
+            if has flick; then
+              flickfilm flick-$p fnormal $d
+              flickfilm flick-slow-$p fslow $d
+              flickfilm flick-fail-$p ffail $d
+              shelffilm shelf-throw-$p $d
+            fi
+            if has flows; then
+              film open-show-$p $d 14 $M -tab 3 -pose details
+              curl -s $M/real/reset > /dev/null; film open-realshow-$p $d 16 $M/real -tab 3 -pose realseries
+              film search-typing-$p $d 14 $M -tab 6 -pose searchtype-sponge
+              film tour-$p $d 25 $M/live -tab 0 -pose tour
+              film remote-cycle-$p $d 48 $M/rcycle -tab 0
+              film typing-$p $d 30 $M/repisode -tab 0 -typeCycle YES
+              film episodes-$p $d 12 $M/repisode -tab 0 -pose episodes
+              film cold-open-$p $d 14 $M/repisode -tab 0
+            fi
+          }
+          # Folded upright, then folded sideways, then open upright, then open flat.
+          turn_to 1 portrait
+          has sweep && sweep 1 folded
+          flows 1 folded
+          $D "$DEVICE" rotate 3 || true; sleep 4
+          turn_to 1 landscape
+          has sweep && sweep 1 sideways
+          $D "$DEVICE" rotate 1 || true; sleep 4
+          $D "$DEVICE" pose open; sleep 5
+          $D "$DEVICE" rotate 1; sleep 5
+          turn_to 3 portrait
+          has sweep && sweep 3 upright
+          flows 3 upright
+          $D "$DEVICE" rotate 3 || true; sleep 5
+          turn_to 3 landscape
+          has sweep && sweep 3 flat
+          if has flick; then flickfilm flick-flat fnormal 3; fi
+          if has flows; then film open-show-flat 3 14 $M -tab 3 -pose details; fi
+          # Every film turned the way its own end screenshot reads.
+          while read F R T; do
+            [ -s "$F" ] && [ -s "$R" ] || continue
+            perl -e 'alarm 150; exec @ARGV' xcrun swift ci/orient-1216.swift "$F" "$R" "$T" "${F%.mp4}-o.mp4" 2>/dev/null | grep orient >> dist/orient.log
+            [ -s "${F%.mp4}-o.mp4" ] && mv "${F%.mp4}-o.mp4" "$F"
+          done < dist/orient.txt
+          cp /tmp/tv-hitches.log dist/tv-hitches.log 2>/dev/null || true
+          date
+          ls dist
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && zip -qr ../shots.zip . -i '*.png' '*.log' '*.txt' || zip -q ../shots.zip /dev/null)
+          (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }} $(cat dist/PROBLEMS.txt 2>/dev/null | tr '\n' ' ')" > status.txt
+          gh release view tv-app-1216 >/dev/null 2>&1 || gh release create tv-app-1216 --prerelease --title "TV app 1216" --notes "Branch tv-app-1216-ci: the TV app swept for the 12-16 rounds."
+          for f in shots.zip films.zip status.txt; do
+            for i in 1 2 3; do gh release upload tv-app-1216 "$f" --clobber && break; sleep 15; done
+          done
