@@ -99,7 +99,7 @@ struct DatePickPage: View {
     var body: some View {
         Page(capsRow: true) {
             VStack(alignment: .leading, spacing: S.section) {
-                Text("CHOOSE DATE").font(.zune(size: 20, .semibold)).foregroundStyle(.white).padding(.horizontal, S.margin)
+                Text("CHOOSE DATE").font(.zuneCaps(size: 20)).foregroundStyle(.white).padding(.horizontal, S.margin)
                     .accessibilityAddTraits(.isHeader)
                 Text(from ? "from" : "to").font(.zune(size: 20)).foregroundStyle(S.soft).padding(.horizontal, S.margin)
                 WPDatePicker(day: $day).padding(.horizontal, S.margin)
