@@ -79,7 +79,9 @@ struct PageLayout<Head: View, Rest: View>: View {
         }
         .modifier(BarFade(on: scrolled))
         // Behind the fade, not under it: the page's colour runs to every edge.
-        .background { Backdrop(ref: ground ?? ref, moving: false, dim: 0.12) }
+        // A cover as ground (no artist photo) under a heavier scrim, so its art never fights the text (run 157 reviews: the
+        // polka-dot cover behind glass harbor's page); a photo, soft and dark already, keeps the light one.
+        .background { Backdrop(ref: ground ?? ref, moving: false, dim: (ground ?? ref)?.isPhoto == true ? 0.12 : 0.5) }
         .onAppear { if ground == nil { ground = ref } }
         .onChange(of: ref?.key) { _, _ in if ground == nil { ground = ref } }
         .task(id: photoOf) { if let a = photoOf { await ArtistPhotos.shared.prepare(a) } }
