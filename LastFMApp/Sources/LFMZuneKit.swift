@@ -933,6 +933,9 @@ extension EnvironmentValues {
 }
 // One of the bar's buttons: WP7's 48 px icon, a ring with the glyph inside (here 42 pt, a 2 pt white ring), its name under
 // it in lowercase when the bar is raised (hanging below the band's centre line, so the icons never move).
+// WP7's ApplicationBarIconButton: a 48 px icon whose ring is part of the icon itself (the SDK's appbar.*.rest.png set draws a
+// 3 px circle round a white glyph); the one round shape Metro keeps, here and in the other ringed buttons (search, love,
+// transport, done, the Claude send). Glyphs are SF stand-ins for the SDK's icon set (not bundled).
 struct AppBarIcon: View {
     let icon: String
     let label: String

@@ -414,7 +414,7 @@ struct ChartsTab: View {
                     if let c = s.change {
                         VStack(alignment: .leading, spacing: S.pair) {
                             HStack(spacing: 4) {
-                                Image(systemName: c >= 0 ? "arrow.up.right" : "arrow.down.right").font(.zune(.title3, .semibold))
+                                Text(c >= 0 ? "↑" : "↓").font(.zune(.title3))
                                 Text("\(Int((abs(c) * 100).rounded()))%").font(.zune(size: 30, .light)).monospacedDigit()
                             }
                             .foregroundStyle(.white)

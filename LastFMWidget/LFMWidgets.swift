@@ -31,7 +31,8 @@ struct WArt: View {
             stand
             #endif
         }
-        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        // Square, as every Metro tile and cover is (fidelity-audit-1214 F17); `corner` is kept for callers, unused.
+        .clipped()
     }
     @Environment(\.widgetRenderingMode) private var mode
     @ViewBuilder private var stand: some View {
@@ -39,10 +40,6 @@ struct WArt: View {
         if mode == .accented {
             ZStack {
                 Color.white.opacity(0.14)
-                GeometryReader { g in
-                    Circle().strokeBorder(.white.opacity(0.5), lineWidth: max(1, g.size.width * 0.02))
-                        .frame(width: g.size.width * 0.56).position(x: g.size.width / 2, y: g.size.height / 2)
-                }
             }
         } else { colourStand }
     }
@@ -51,11 +48,6 @@ struct WArt: View {
         return ZStack {
             LinearGradient(colors: [Color(hue: h, saturation: 0.55, brightness: 0.62), Color(hue: (h + 0.08).truncatingRemainder(dividingBy: 1), saturation: 0.6, brightness: 0.26)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-            GeometryReader { g in
-                Circle().strokeBorder(.white.opacity(0.14), lineWidth: max(1, g.size.width * 0.012))
-                    .frame(width: g.size.width * 0.56).position(x: g.size.width / 2, y: g.size.height / 2)
-                Circle().fill(.white.opacity(0.12)).frame(width: g.size.width * 0.12).position(x: g.size.width / 2, y: g.size.height / 2)
-            }
         }
     }
     static func hue(_ s: String) -> Double {
@@ -344,7 +336,7 @@ struct StaleChip: View {
     let text: String
     var body: some View {
         Text(text).font(.zune(size: 10)).foregroundStyle(.white)
-            .padding(.horizontal, 7).padding(.vertical, 3).background(.black.opacity(0.55), in: Capsule()).padding(8)
+            .padding(.horizontal, 7).padding(.vertical, 3).background(.black.opacity(0.55), in: Rectangle()).padding(8)
     }
 }
 
@@ -520,7 +512,7 @@ struct PaceBody: View {
             Text("plays so far").font(.zune(.caption)).foregroundStyle(WS.soft).lineLimit(1)
             if let p {
                 HStack(spacing: 3) {
-                    Image(systemName: p.delta >= 0 ? "arrow.up.right" : "arrow.down.right").font(.zune(size: 12))
+                    Text(p.delta >= 0 ? "↑" : "↓").font(.zune(size: 12))
                     Text("\(Int((abs(p.delta) * 100).rounded()))%").font(.zune(size: 17, .medium)).monospacedDigit()
                 }
                 .padding(.top, 4)

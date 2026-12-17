@@ -68,7 +68,7 @@ struct WeekGlance: View {
                         let up = p.delta >= 0
                         VStack(alignment: .leading, spacing: S.pair) {
                             HStack(spacing: 4) {
-                                Image(systemName: up ? "arrow.up.right" : "arrow.down.right").font(.zune(.body, .semibold))
+                                Text(up ? "↑" : "↓").font(.zune(.body))
                                 Text("\(Int((abs(p.delta) * 100).rounded()))%").font(.zune(size: 30, .light)).monospacedDigit()
                             }
                             .foregroundStyle(.white)
@@ -465,7 +465,7 @@ struct DaySection: View {
                     .animation(.spring(response: 0.6, dampingFraction: 0.7).delay(Double(hour) * 0.018 + Double(list.count - i) * 0.008), value: landed)
             }
             if list.isEmpty && hour > now {
-                Circle().fill(.white.opacity(0.12)).frame(width: 3, height: 3)
+                Rectangle().fill(.white.opacity(0.12)).frame(width: 3, height: 3)
             }
         }
         .frame(width: width, height: height, alignment: .bottom)

@@ -231,6 +231,7 @@ private struct MetroHub: View {
     private func group<C: View>(_ name: String, _ i: Int, _ sub: CGFloat, _ u: CGFloat, key: String? = nil, opens: (Hub, Int?)? = nil, tilesEnter: Bool = false, @ViewBuilder _ c: () -> C) -> some View {
         let head = HStack(alignment: .firstTextBaseline, spacing: 8 * u) {
             Text(name).font(.zuneLower(size: 27 * u)).foregroundStyle(.white).lineLimit(1).fixedSize()
+            // Windows 8.1's interactive HubSection header carries a chevron after its name (Segoe UI Symbol E26B; SF stand-in).
             if opens != nil { Image(systemName: "chevron.right").font(.system(size: 15 * u, weight: .light)).foregroundStyle(.white.opacity(0.8)) }
         }
         .frame(height: sub, alignment: .topLeading)

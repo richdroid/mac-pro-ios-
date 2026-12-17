@@ -316,7 +316,7 @@ struct TasteAsk: View {
                     if t.asking { ProgressView().tint(.white).frame(width: 44, height: 44) }
                     else {
                         // Dimmed until there's a question to send.
-                        Button(action: send) { Image(systemName: "arrow.up.circle.fill").font(.zune(size: 32)).foregroundStyle(.white.opacity(ready ? 1 : 0.3)) }
+                        Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 17)).foregroundStyle(.white).frame(width: 42, height: 42).overlay { Circle().strokeBorder(.white, lineWidth: 2) }.opacity(ready ? 1 : 0.3) }
                             .frame(width: 44, height: 44)
                             .disabled(!ready)
                             .accessibilityLabel("Ask")

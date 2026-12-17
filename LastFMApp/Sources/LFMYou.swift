@@ -114,7 +114,7 @@ struct StreakCard: View {
                 HStack(spacing: 0) {
                     ForEach(0..<28, id: \.self) { k in
                         let v = days[k]
-                        Circle()
+                        Rectangle()
                             .fill(v == 0 ? Color.white.opacity(0.1) : S.accent.opacity(0.35 + 0.65 * Double(v) / Double(peak)))
                             .frame(width: max(4, d * (v == 0 ? 0.35 : 0.45 + 0.55 * CGFloat(v) / CGFloat(peak))))
                             .frame(width: d, height: d)
@@ -152,7 +152,7 @@ struct PaceCard: View {
                     let up = p.delta >= 0
                     VStack(alignment: .leading, spacing: S.pair) {
                         HStack(spacing: 4) {
-                            Image(systemName: up ? "arrow.up.right" : "arrow.down.right").font(.zune(.title3, .semibold))
+                            Text(up ? "↑" : "↓").font(.zune(.title3))
                             Text("\(Int((abs(p.delta) * 100).rounded()))%").font(.zune(size: 40, .light)).monospacedDigit()
                         }
                         .foregroundStyle(.white)

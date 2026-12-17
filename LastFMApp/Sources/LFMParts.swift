@@ -89,10 +89,10 @@ struct MoveMark: View {
     var body: some View {
         Group {
             switch move {
-            case .up(let n): HStack(spacing: 2) { Image(systemName: "arrowtriangle.up.fill").font(.zune(size: 10)); Text("\(n)") }.accessibilityLabel("Up \(n)")
-            case .down(let n): HStack(spacing: 2) { Image(systemName: "arrowtriangle.down.fill").font(.zune(size: 10)); Text("\(n)") }.foregroundStyle(S.soft).accessibilityLabel("Down \(n)")
+            case .up(let n): HStack(spacing: 2) { Text("▲").font(.zune(size: 10)); Text("\(n)") }.accessibilityLabel("Up \(n)")
+            case .down(let n): HStack(spacing: 2) { Text("▼").font(.zune(size: 10)); Text("\(n)") }.foregroundStyle(S.soft).accessibilityLabel("Down \(n)")
             case .new: NewMark()
-            case .same: Image(systemName: "minus").font(.zune(size: 10, .bold)).foregroundStyle(S.soft.opacity(0.7)).accessibilityLabel("Same place")
+            case .same: Text("–").font(.zune(size: 12)).foregroundStyle(S.soft.opacity(0.7)).accessibilityLabel("Same place")
             case nil: EmptyView()
             }
         }

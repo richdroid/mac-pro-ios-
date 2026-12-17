@@ -366,12 +366,8 @@ struct TreatedArt: View {
 struct CoverShape: ViewModifier {
     let round: CGFloat?
     func body(content: Content) -> some View {
-        if let r = round {
-            content.clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
-                .overlay { RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 0.5) }
-        } else {
-            content.clipped().overlay { Rectangle().strokeBorder(.white.opacity(0.08), lineWidth: 0.5) }
-        }
+        // Square whatever was asked (fidelity-audit-1214 F17: Metro is square everywhere; `round` stays for callers).
+        content.clipped().overlay { Rectangle().strokeBorder(.white.opacity(0.08), lineWidth: 0.5) }
     }
 }
 
