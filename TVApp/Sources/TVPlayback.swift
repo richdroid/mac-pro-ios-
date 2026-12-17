@@ -344,10 +344,23 @@ struct ScrubBar: View {
                         scrub = nil; across = nil
                     })
                 .onTapGesture { p in if enabled { commit(at(p.x)) } }
+                // A knob at the head, so the bar reads as something to drag (12-16 first-time user review: "nothing shows
+                // it can be dragged"); larger under the finger.
+                .overlay(alignment: .leading) {
+                    if enabled, total > 0, let v = scrub ?? value {
+                        let d: CGFloat = scrub == nil ? 14 : 24
+                        Circle().fill(.white).frame(width: d, height: d).shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                            .offset(x: g.size.width * CGFloat(min(1, max(0, v / total))) - d / 2)
+                            .allowsHitTesting(false)
+                            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: d)
+                    }
+                }
                 .overlay(alignment: .topLeading) {
                     if let label, let t = scrub, total > 0 {
                         let x = g.size.width * CGFloat(min(1, max(0, t / total)))
-                        Text(label(t)).font(.caption.monospacedDigit().weight(.semibold))
+                        // Where it's going and how far that is from now ("41:12 · +6:30").
+                        let delta = value.map { t - $0 } ?? 0
+                        Text(label(t) + (abs(delta) >= max(1, total / 500) ? " · " + (delta > 0 ? "+" : "−") + label(abs(delta)) : "")).font(.caption.monospacedDigit().weight(.semibold))
                             .padding(.horizontal, 9).padding(.vertical, 4)
                             .background(.black.opacity(0.55), in: Capsule())
                             .fixedSize()
