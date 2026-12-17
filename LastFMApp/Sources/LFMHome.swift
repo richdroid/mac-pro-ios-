@@ -200,6 +200,12 @@ private struct MetroHub: View {
                         if v.magnification < 0.85, !StartLayout.shared.editing { withAnimation(.linear(duration: W8.crossFade)) { zoomedOut = true } }
                     })
                     .opacity(zoomedOut ? 0 : 1)
+                    // The build's film of the zoom (-zoomOut YES; CI's touch tool can't pinch): zoomed out 6 s in, as a pinch would.
+                    .task {
+                        guard UserDefaults.standard.bool(forKey: "zoomOut") else { return }
+                        try? await Task.sleep(nanoseconds: 6_000_000_000)
+                        withAnimation(.linear(duration: W8.crossFade)) { zoomedOut = true }
+                    }
                     .overlay {
                         if zoomedOut {
                             SemanticZoom(u: u, left: left) { id in
