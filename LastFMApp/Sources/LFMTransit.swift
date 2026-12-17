@@ -508,7 +508,8 @@ struct AfterTurn<C: View>: View {
                     item.layer.add(anim("transform.translation.y", 0, tw.minY - f.minY, itemAt, 0.3, fly), forKey: "cItemY")
                     item.layer.add(anim("transform.scale", 1, k, itemAt, 0.3, fly), forKey: "cItemK")
                     let fade = CAKeyframeAnimation(keyPath: "opacity")
-                    fade.values = [1, 1, 0]; fade.keyTimes = [0, 0.55, 1]
+                    // Gone before the title is drawn (run 157 review: row and title doubled ~0.1 s).
+                    fade.values = [1, 1, 0, 0]; fade.keyTimes = [0, 0.35, 0.6, 1]
                     fade.beginTime = itemAt; fade.duration = 0.3; fade.fillMode = .both; fade.isRemovedOnCompletion = false
                     item.layer.add(fade, forKey: "cItemFade")
                 } else {
@@ -547,7 +548,7 @@ struct AfterTurn<C: View>: View {
                     tbox.addSubview(ts)
                     sup.insertSubview(tbox, aboveSubview: pic)
                     ts.layer.opacity = 0
-                    let tBegin = itemShot != nil && titleWin != nil ? itemAt + 0.15 : begin
+                    let tBegin = itemShot != nil && titleWin != nil ? itemAt + 0.18 : begin
                     ts.layer.add(anim("transform.rotation.x", 80 * CGFloat.pi / 180, 0, tBegin, 0.35, ease), forKey: "cTitle")
                     ts.layer.add(anim("opacity", 0, 1, tBegin, 0.1, CAMediaTimingFunction(name: .linear)), forKey: "cTitleFade")
                     titleBox = tbox

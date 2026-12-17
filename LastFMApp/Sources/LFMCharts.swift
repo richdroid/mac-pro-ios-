@@ -119,6 +119,12 @@ struct ChartSummary: Sendable {
     func ensure(_ p: Period) {
         let k = kind, ck = key(p, k)
         guard cache[ck] == nil, !computing.contains(ck) else { return }
+        // The stretch on screen first: the pages beside it wait for its chart (run 157 reviews: Charts' first open showed a
+        // bare header 6.5 s upright while all seven stretches were worked out at once on the history's one reader).
+        if p != period, cache[key(period, k)] == nil {
+            Task { [weak self] in try? await Task.sleep(nanoseconds: 300_000_000); self?.ensure(p) }
+            return
+        }
         Task { await compute(p, k) }
     }
 
