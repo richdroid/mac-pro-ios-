@@ -45,7 +45,8 @@ struct TVApp: App {
                 }
                 .onOpenURL { u in
                     // What is playing has one home each: a film or show is the Remote's, a song Music's (widgets and the island ask for 2).
-                    if u.host == "tab", let t = Int(u.lastPathComponent) { model.tab = t == 2 ? 0 : t }  // Music went (11-24): what plays is the Remote's  // 9: Status, Settings pushed
+                    // 2 is "what's playing" (the island and the Now widget ask for it whatever is on): Music for a song, else the Remote.
+                    if u.host == "tab", let t = Int(u.lastPathComponent) { model.tab = t == 2 && (model.videoIsCurrent || model.nowMusic == nil) ? 0 : t }  // 9: Status, Settings pushed
                     // The Now Playing card's next-episode key: the Remote, and that episode's streams as soon as it's
                     // known (a launch from cold has to hear from the TV first; about three seconds at most, then said).
                     if u.host == "next" {
@@ -123,6 +124,8 @@ struct RootView: View {
             Task { try? await Task.sleep(nanoseconds: 3_000_000_000); let s = BrowseStore.discover("movie"); s.query = "Heat"; s.searchSoon() }
             return
         }
+        // Music's whole queue, the system's sheet over the player (12-16: the Music tab is back).
+        if pose == "queue" { model.tab = 2; Task { try? await Task.sleep(nanoseconds: 4_000_000_000); QueueStore.shared.showing.on = true }; return }
         // Shown by the views themselves (the episodes over the Remote, a held scrub, the Live Activity), nothing to flick.
         if ["tour", "type", "typeleave", "typeletters", "episodes", "scrub", "island", "connection", "tvsettings", "tvapps", "settingsnav", "settingsscript", "stremiotile"].contains(pose) { return }
         // The Remote's picture hidden, then shown again, as its held menu does it: filmed, so each change is seen to fade.
@@ -249,6 +252,7 @@ struct RootView: View {
     static let railItems = [
         RailItem(value: 3, title: "Watch", symbol: "film"),
         RailItem(value: 0, title: "Remote", symbol: "av.remote"),
+        RailItem(value: 2, title: "Music", symbol: "music.note"),
         RailItem(value: 6, title: "Search", symbol: "magnifyingglass"),
     ]
     private var tabBinding: Binding<Int> {
@@ -265,6 +269,7 @@ struct RootView: View {
         switch t {
         case 3: Page(title: "Watch", tab: 3, accessory: AnyView(WatchFilterKey()), retaps: resets[3, default: 0]) { FilmsTab() }
         case 0: Page(title: "Remote", tab: 0, accessory: AnyView(HStack(spacing: 10) { EpisodesKey(); SpeakerKey(); RemoteAppsKey(); RemotePowerKey() }), retaps: resets[0, default: 0]) { RemoteTab() }
+        case 2: Page(title: "Music", tab: 2, retaps: resets[2, default: 0]) { MusicTab() }
         default: Page(title: "Search", tab: 6, retaps: resets[6, default: 0]) { SearchPage() }
         }
     }
@@ -2524,10 +2529,13 @@ struct StartingNote: View {
                 // with a light round it and no word read as nothing happening (Richard, 2026-11-10: "tv app is still slow").
                 TimelineView(.periodic(from: s.since, by: 1)) { ctx in
                     let words = StartingWords.line(s, now: ctx.date)
-                    Text(words).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
-                        .lineLimit(1).minimumScaleFactor(0.75)
-                        .contentTransition(.opacity)
-                        .animation(.easeOut(duration: 0.25), value: words)
+                    // Each step held 1.5 s so it can be read (HeldWord, 12-16).
+                    HeldWord(word: words) { w in
+                        Text(w).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.75)
+                            .contentTransition(.opacity)
+                            .animation(.easeOut(duration: 0.25), value: w)
+                    }
                 }
                 .frame(height: 18)
             }

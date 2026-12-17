@@ -77,7 +77,8 @@ struct Lip: View {
         let now = TVNow.read(model)
         let landed = Hand.shared.landed
         HStack(spacing: 12) {
-            Button { if model.tab != 0 { model.tick(); model.tab = 0 } } label: {
+            // Music on goes to Music's player, anything else to the Remote (12-16: the Music tab is back).
+            Button { let to = now.kind == .music ? 2 : 0; if model.tab != to { model.tick(); model.tab = to } } label: {
                 HStack(spacing: 12) {
                     picture(landed?.art ?? now.art, kind: now.kind)
                     // One set of words at a time, changed in place: crossfaded, "Heat" was drawn over "Home" and
@@ -102,7 +103,10 @@ struct Lip: View {
                         }
                         else if now.kind == .video, landed == nil, let s = model.status?.session { LipClock(session: s, line: now.line) }
                         else if let l = (landed != nil && !starting ? "Starting…" : now.line) {
-                            Text(l).font(.system(size: 14, weight: .medium)).foregroundStyle(starting || landed != nil ? TVLook.accent : .white.opacity(0.7)).lineLimit(1)
+                            // A start's steps held 1.5 s each so each can be read (HeldWord); a failure, never.
+                            HeldWord(word: l, hold: (starting || landed != nil) && model.starting?.failed != true ? 1.5 : 0) { w in
+                                Text(w).font(.system(size: 14, weight: .medium)).foregroundStyle(starting || landed != nil ? TVLook.accent : .white.opacity(0.7)).lineLimit(1)
+                            }
                         }
                     }
                     // And for a moment after the start is let go, so the clock replaces "Loading…" as a cut, never drawn

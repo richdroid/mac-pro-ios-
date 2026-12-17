@@ -969,6 +969,35 @@ enum StartingWords {
         }
     }
 }
+// A start's word held long enough to be read (1.5 s, the readable-step rule) before the next replaces it: "Sending…" was
+// on the card for 0.6-0.8 s and the lip's "Starting…" for 0.4 s (gates A and B, 12-15). Counted from when the word is
+// first on screen (the card comes back from the lip a while after the send), so a word that arrives while another is
+// still young waits its turn; the newest waiting word wins. The start's end ("Playing on the TV", a failure) is not
+// routed through here, so the truth is never held back.
+struct HeldWord<Content: View>: View {
+    let word: String
+    var hold: TimeInterval = 1.5
+    @ViewBuilder let content: (String) -> Content
+    @State private var shown: String?
+    @State private var since = Date.distantPast
+    @State private var pending: Task<Void, Never>?
+    var body: some View {
+        content(shown ?? word)
+            .onAppear { if shown == nil { shown = word; since = Date() } }
+            .onChange(of: word) { _, w in
+                pending?.cancel(); pending = nil
+                guard w != shown else { return }
+                let wait = hold - Date().timeIntervalSince(since)
+                if wait <= 0 { shown = w; since = Date(); return }
+                pending = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                    guard !Task.isCancelled else { return }
+                    shown = w; since = Date()
+                }
+            }
+            .onDisappear { pending?.cancel(); pending = nil }
+    }
+}
 // A quarter of a rounded edge, starting a given way round it, carried on over the start when it runs past the end.
 struct RunningEdge: Shape {
     var radius: CGFloat
