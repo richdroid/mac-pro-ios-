@@ -1045,7 +1045,7 @@ struct EpisodesKey: View {
     // "S1 E2" from "S1 E2 · Episode Two".
     static func short(_ line: String) -> String { String(line.prefix { $0 != "·" }).trimmingCharacters(in: .whitespaces) }
     var body: some View {
-        // A ZStack, so it takes no room while nothing's there and the speaker key keeps its place.
+        // Always in its place: lit with a show on, dimmed otherwise.
         ZStack {
             if let w = which {
                 Button { model.tick(); withAnimation(.easeOut(duration: 0.22)) { panel.open = true } } label: {
@@ -1063,6 +1063,16 @@ struct EpisodesKey: View {
                 .transition(.opacity)
                 // The build's shot of the episodes over the Remote ("-pose episodes").
                 .task(id: w.live) { if w.live, UserDefaults.standard.string(forKey: "pose") == "episodes" { try? await Task.sleep(nanoseconds: 3_000_000_000); panel.open = true } }
+            } else {
+                // Nothing episodic on: the key stays in its place, dimmed, so the keys beside it never shift (12-16 first-time
+                // user review: every key moved one slot when a show came on).
+                Image(systemName: "list.bullet.rectangle.portrait").foregroundStyle(.secondary)
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .background(.white.opacity(0.12), in: Circle())
+                    .opacity(0.35)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
             }
         }
         .settledAnimation(.easeOut(duration: 0.2), value: which)
