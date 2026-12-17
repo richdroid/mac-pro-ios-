@@ -2,6 +2,8 @@ import Foundation
 import Security
 import SwiftUI
 import CoreText
+import AppIntents
+import CryptoKit
 
 // Shared by the app and its widgets (and the CI gallery): the links a widget opens, and the few figures only his whole
 // history can give (the streak, his usual week), which the app hands the widgets.
@@ -118,6 +120,8 @@ struct PlayingFacts: Codable, Equatable {
     var listeners: Int? = nil
     var scrobbles: Int? = nil
     var yours: Int? = nil
+    // Loved on Last.fm, as the app or the widget's heart last set it (nil: not known).
+    var loved: Bool? = nil
 
     // Still on: playing, and not past its end (with a minute's grace for a pause the app didn't see).
     func current(now: Date = Date()) -> Bool {
@@ -252,3 +256,97 @@ extension Font {
     }
 }
 
+
+
+// MARK: - Love from the widget, the Lock Screen, Shortcuts and Siri (warden #69/#70; function-audit power 1)
+
+// What a signed Last.fm call needs, handed by the app to its widget through the same Keychain group as the facts above
+// (on his phone only; the key and secret are baked at signing, the session key is his). Never in the repo or CI.
+struct LastFMSigner: Codable, Equatable {
+    var key: String
+    var secret: String
+    var session: String
+    private static var base: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "local.macpro.LastFM.widgets", kSecAttrAccount as String: "signer"]
+    }
+    private static var group: String? {
+        let prefix = (Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard let team = prefix.flatMap({ $0.isEmpty ? nil : Substring($0) }) ?? Bundle.main.bundleIdentifier?.split(separator: ".").first(where: { $0.count == 10 && $0.allSatisfy { $0.isUppercase || $0.isNumber } }) else { return nil }
+        return "\(team).local.macpro.LastFM.shared"
+    }
+    static func read() -> LastFMSigner? {
+        guard let g = group else { return nil }
+        var q = base
+        q[kSecAttrAccessGroup as String] = g
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        return try? JSONDecoder().decode(LastFMSigner.self, from: d)
+    }
+    func write() {
+        guard let g = Self.group, let d = try? JSONEncoder().encode(self), Self.read() != self else { return }
+        var q = Self.base
+        q[kSecAttrAccessGroup as String] = g
+        SecItemDelete(q as CFDictionary)
+        q[kSecValueData as String] = d
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(q as CFDictionary, nil)
+    }
+    static func clear() {
+        guard let g = group else { return }
+        var q = base
+        q[kSecAttrAccessGroup as String] = g
+        SecItemDelete(q as CFDictionary)
+    }
+    // track.love / track.unlove, signed as Last.fm asks (sorted names, secret last, MD5), as a form POST.
+    func love(_ on: Bool, artist: String, title: String) async -> Bool {
+        var p = ["method": on ? "track.love" : "track.unlove", "api_key": key, "sk": session, "artist": artist, "track": title]
+        let base = p.keys.sorted().map { $0 + (p[$0] ?? "") }.joined() + secret
+        p["api_sig"] = Insecure.MD5.hash(data: Data(base.utf8)).map { String(format: "%02x", $0) }.joined()
+        p["format"] = "json"
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        var req = URLRequest(url: URL(string: "https://ws.audioscrobbler.com/2.0/")!)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.httpBody = p.keys.sorted().map { "\($0)=\(p[$0]!.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }.joined(separator: "&").data(using: .utf8)
+        req.timeoutInterval = 15
+        guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], j["error"] == nil else { return false }
+        return true
+    }
+}
+
+// The heart on the now-playing widget: loves (or unloves) the song shown, without opening the app.
+struct LoveSongIntent: AppIntent {
+    static let title: LocalizedStringResource = "Love Song"
+    static let description = IntentDescription("Loves or unloves a song on your music profile.")
+    static let isDiscoverable = false
+    @Parameter(title: "Artist") var artist: String
+    @Parameter(title: "Title") var song: String
+    @Parameter(title: "Love") var love: Bool
+    init() {}
+    init(artist: String, title: String, love: Bool) { self.artist = artist; self.song = title; self.love = love }
+    func perform() async throws -> some IntentResult {
+        guard let s = LastFMSigner.read() else { return .result() }
+        if await s.love(love, artist: artist, title: song), var f = PlayingFacts.read(), f.artist == artist, f.title == song {
+            f.loved = love
+            f.write()
+        }
+        return .result()
+    }
+}
+
+// "Love this song" from Shortcuts, Siri, the Action button or a Control: the song Apple Music has on, as the app last saw it.
+struct LoveNowPlayingIntent: AppIntent {
+    static let title: LocalizedStringResource = "Love This Song"
+    static let description = IntentDescription("Loves the song that's playing on your music profile.")
+    init() {}
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let f = PlayingFacts.read(), f.current() else { return .result(dialog: "Nothing's playing.") }
+        guard let s = LastFMSigner.read() else { return .result(dialog: "Open the app and connect your profile first.") }
+        guard await s.love(true, artist: f.artist, title: f.title) else { return .result(dialog: "That didn't go through. Try again in a moment.") }
+        var g = f; g.loved = true; g.write()
+        return .result(dialog: "Loved \(f.title) by \(f.artist).")
+    }
+}

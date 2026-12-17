@@ -1,4 +1,6 @@
 import SwiftUI
+import WidgetKit
+import AppIntents
 #if canImport(MediaPlayer)
 import MediaPlayer
 #endif
@@ -41,6 +43,8 @@ import MediaPlayer
         #if canImport(UIKit)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         #endif
+        // The widget's heart says the same at once.
+        if var f = PlayingFacts.read(), Self.key(f.artist, f.title) == k { f.loved = now; if f.write() { WidgetCenter.shared.reloadTimelines(ofKind: "now") } }
         // (The build's mock: the heart alone, nothing sent.)
         if LastFM.shared.mock { return }
         Task {
@@ -217,3 +221,11 @@ private final class HoldWatch: UIGestureRecognizer, UIGestureRecognizerDelegate 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
 }
 #endif
+
+// Siri, Shortcuts, Spotlight and the Action button: "Love this song" (function-audit power 1).
+struct RotationShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: LoveNowPlayingIntent(), phrases: ["Love this song in \(.applicationName)", "Love the song in \(.applicationName)"],
+                    shortTitle: "Love This Song", systemImageName: "heart")
+    }
+}

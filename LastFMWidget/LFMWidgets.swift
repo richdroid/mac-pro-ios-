@@ -163,6 +163,7 @@ struct NowBody: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                WHeart(entry: entry).frame(maxHeight: .infinity, alignment: .top)
             }
             .padding(14)
         } else {
@@ -192,6 +193,7 @@ struct NowBody: View {
                     }
                 }
                 Spacer(minLength: 0)
+                WHeart(entry: entry, size: 26, ring: false)
             }
         case .systemMedium:
             // The wide now-playing tile of his Start (fable-audit-1209 fix 13: the widgets read as iOS cards): the cover
@@ -204,6 +206,7 @@ struct NowBody: View {
                 LinearGradient(stops: [.init(color: .clear, location: 0.25), .init(color: .black.opacity(0.72), location: 1)], startPoint: .top, endPoint: .bottom)
                 if entry.seen != nil {
                     HStack(alignment: .top, spacing: 14) {
+                        WHeart(entry: entry)
                         Spacer(minLength: 0)
                         if let l = entry.listeners { WFigure(value: WS.compact(l), label: "listeners") }
                         if let y = entry.yours { WFigure(value: y.formatted(), label: y == 1 ? "your play" : "your plays") }
@@ -235,6 +238,7 @@ struct NowBody: View {
                     }
                 }
                 .padding(12)
+                WHeart(entry: entry, size: 30).padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
         }
     }
@@ -704,3 +708,27 @@ struct RotationWidgets: WidgetBundle {
     }
 }
 #endif
+
+// The heart on the now-playing widget (warden #69/#70): only for the song Apple Music has on (the app handed it over), a
+// tap loves or unloves it on Last.fm through LoveSongIntent without opening the app. WP's app-bar ring round the glyph.
+struct WHeart: View {
+    let entry: LFMEntry
+    var size: CGFloat = 34
+    var ring = true
+    var body: some View {
+        if entry.fromMusic, let s = entry.song, !s.title.isEmpty {
+            let on = entry.loved ?? false
+            Button(intent: LoveSongIntent(artist: s.artist, title: s.title, love: !on)) {
+                Image(systemName: on ? "heart.fill" : "heart")
+                    .font(.system(size: size * 0.42, weight: .regular))
+                    .foregroundStyle(.white)
+                    .frame(width: size, height: size)
+                    .overlay { if ring { Circle().strokeBorder(.white, lineWidth: 2) } }
+                    .contentShape(Rectangle())
+                    .widgetAccentable()
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(on ? "Unlove" : "Love")
+        }
+    }
+}

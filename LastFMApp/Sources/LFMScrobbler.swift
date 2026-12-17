@@ -101,7 +101,12 @@ enum LFMSigned {
     func refresh() {
         if let mock = Self.mockState { state = mock; return }
         if LFMSecret.secret == nil || LFMSecret.key == nil { state = .noSecret; return }
-        if let s = SessionKeychain.read() { state = .signedIn(s.name) } else if state != .waiting { state = .signedOut }
+        if let s = SessionKeychain.read() { state = .signedIn(s.name); shareSigner() } else if state != .waiting { state = .signedOut }
+    }
+    // The widget's heart and the "love this song" Shortcut sign their own calls (warden #69/#70): handed what that takes.
+    func shareSigner() {
+        guard let k = LFMSecret.key, let sec = LFMSecret.secret, let s = SessionKeychain.read() else { return }
+        LastFMSigner(key: k, secret: sec, session: s.key).write()
     }
     // The build's shots of each state (-scrobbleState waiting|connected|signedout); the default build has no secret.
     static var mockState: State? {
@@ -149,6 +154,7 @@ enum LFMSigned {
             SessionKeychain.write(key: key, name: name)
             token = nil
             state = .signedIn(name)
+            shareSigner()
             Scrobbler.shared.connected()
         } catch LFMError.api(14, _) {
             problem = "Not approved yet. Tap Connect and choose Yes, allow access."
@@ -160,6 +166,7 @@ enum LFMSigned {
     }
     func signOut() {
         SessionKeychain.clear()
+        LastFMSigner.clear()
         state = .signedOut
     }
     nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
@@ -598,6 +605,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         let playing = player?.playbackState == .playing
         var f = PlayingFacts(at: Date().timeIntervalSince1970, title: l.title, artist: l.artist, album: l.album, started: l.started.timeIntervalSince1970,
                              duration: l.duration, playing: playing)
+        f.loved = Loves.shared.loved(l.artist, l.title, fallback: Loves.known(l.artist, l.title))
         if let art = item?.artwork?.image(at: CGSize(width: 240, height: 240)) {
             f.cover = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 240)).jpegData(withCompressionQuality: 0.72) { _ in art.draw(in: CGRect(x: 0, y: 0, width: 240, height: 240)) }
         }
