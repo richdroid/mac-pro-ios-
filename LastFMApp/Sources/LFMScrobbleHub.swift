@@ -19,8 +19,8 @@ struct ScrobbleHub: View {
 private struct WaitingNote: View {
     var body: some View {
         VStack(alignment: .leading, spacing: S.head) {
-            Text("waiting").font(.zuneLower(size: 54)).tracking(-1).foregroundStyle(.white)
-            Text("Scrobbling arrives with the next build of Rotation. Until then nothing is sent, and your Last.fm is unchanged.")
+            Text("not set up").font(.zuneLower(size: 54)).tracking(-1).foregroundStyle(.white)
+            Text("Scrobbling isn't set up in this copy of the app. Nothing is sent.")
                 .font(.zune(.body)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, S.margin)
@@ -75,9 +75,9 @@ private struct WaitingList: View {
                 ForEach(list.prefix(50), id: \.self) { p in
                     HStack(alignment: .firstTextBaseline, spacing: S.gap) {
                         Text(Date(timeIntervalSince1970: TimeInterval(p.started)).formatted(date: .omitted, time: .shortened).plainSpaces)
-                            .font(.zune(size: 18.667)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 66, alignment: .leading)
+                            .font(.zune(.subheadline)).monospacedDigit().foregroundStyle(Z.subtle).lineLimit(1).frame(width: 66, alignment: .leading)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(p.title.lowercased()).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(1)
+                            Text(p.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(1)
                             Text(p.artist + ((p.notBefore ?? 0) > now ? " · tomorrow" : "")).font(.zune(size: 18.667)).foregroundStyle(Z.subtle).lineLimit(1)
                         }
                     }
@@ -166,7 +166,7 @@ private struct ConnectBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: S.inner) {
             Text("connect").font(.zuneLower(size: 54)).tracking(-1).foregroundStyle(.white)
-            Text("Rotation can scrobble what you play in Apple Music, as Marvis does: live while it's open, and caught up from your library's play counts when it comes back or refreshes in the background.")
+            Text("Scrobble what you play in Apple Music: live while the app is open, and caught up from your library's play counts when it opens again.")
                 .font(.zune(.body)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
             Button { account.connect() } label: {
                 Text(account.state == .waiting ? "Finish in Safari, then come back" : "Connect Last.fm")
@@ -186,7 +186,7 @@ struct ScrobbleSettingsPage: View {
     private var account: LFMAccount { LFMAccount.shared }
     var body: some View {
         VStack(alignment: .leading, spacing: S.section) {
-            if account.state == .noSecret { WaitingNote() }
+            // (Not set up / not connected are said once, on the log page: open flat both panes show at once.)
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "scrobbler", restatesHub: true)
                 // Off while not connected, as the Start tile says (run 136 gate: "On" here beside "scrobbling off" there).
@@ -206,7 +206,7 @@ struct ScrobbleSettingsPage: View {
                 row(title: "Last.fm", value: accountLine) {
                     switch account.state {
                     case .signedIn: Button("Disconnect") { account.signOut() }
-                    case .signedOut, .waiting: Button("Connect") { account.connect() }
+                    case .signedOut, .waiting: EmptyView()
                     case .noSecret: EmptyView()
                     }
                 }
@@ -223,14 +223,15 @@ struct ScrobbleSettingsPage: View {
             .padding(.horizontal, S.margin)
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "how it works")
-                VStack(alignment: .leading, spacing: S.gap) {
-                    line("A song counts once it has played half its length or four minutes, whichever comes first, and it is longer than 30 seconds.")
-                    line("While Rotation is closed, iOS doesn't let it listen. When it opens again, or refreshes in the background, it reads your library's play counts and scrobbles what played, timed from when each song last played.")
-                    line("While it's closed, a song only counts once it plays to the end: one you skip after half way isn't scrobbled, and Last.fm isn't told what's playing now.")
-                    line("Songs played outside your library, like radio, can only be scrobbled while Rotation is open.")
-                    line("Background refresh needs Background App Refresh on for Rotation, and Low Power Mode off. Otherwise what played is sent the next time you open it.")
-                    line("Before sending, it checks what Last.fm already has at that time, so nothing is counted twice if another app scrobbles too.")
-                }
+                // Two lines, the rest behind "more" (run 157 early review: six paragraphs read as a wall).
+                MoreText(text: [
+                    "A song counts once it has played half its length or four minutes, whichever comes first, and it is longer than 30 seconds.",
+                    "While the app is closed, iOS doesn't let it listen. When it opens again, or refreshes in the background, it reads your library's play counts and scrobbles what played, timed from when each song last played.",
+                    "While it's closed, a song only counts once it plays to the end: one you skip after half way isn't scrobbled, and Last.fm isn't told what's playing now.",
+                    "Songs played outside your library, like radio, can only be scrobbled while the app is open.",
+                    "Background refresh needs Background App Refresh on, and Low Power Mode off. Otherwise what played is sent the next time you open it.",
+                    "Before sending, it checks what Last.fm already has at that time, so nothing is counted twice if another app scrobbles too.",
+                ].joined(separator: "\n\n"))
             }
             .padding(.horizontal, S.margin)
         }
@@ -239,7 +240,7 @@ struct ScrobbleSettingsPage: View {
     private var libraryOK: Bool { LastFM.shared.mock ? account.signedIn : Scrobbler.shared.library == .authorized }
     private var accountLine: String {
         switch account.state {
-        case .noSecret: return "Waiting for the app's secret"
+        case .noSecret: return "Not set up"
         case .signedOut: return "Not connected"
         case .waiting: return "Waiting for your approval"
         case .signedIn(let n): return "Connected as \(n)"

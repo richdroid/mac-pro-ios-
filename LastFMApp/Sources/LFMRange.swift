@@ -24,10 +24,10 @@ struct AnyDays: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SectionHead(text: "any days").padding(.bottom, S.head)
-            quick("the past day") { LocalDay.pastDay(now: now) }
+            // Charts' own pivot has the rolling stretches (past day … all time); these are the calendar ones it can't.
             quick("yesterday") { LocalDay.span(LocalDay.today - 1, LocalDay.today - 1, now: now) }
             quick("the past 3 days") { LocalDay.span(LocalDay.today - 2, LocalDay.today, now: now) }
-            quick("last month") { LocalDay.lastMonth(now: now) }
+            quick(Self.lastMonthName) { LocalDay.lastMonth(now: now) }
             dateRow("from", fromDay, true).padding(.top, S.head)
             dateRow("to", toDay, false)
             HStack(spacing: S.gap) {
@@ -42,6 +42,11 @@ struct AnyDays: View {
     private var chosenName: String {
         let lo = min(fromDay, toDay), hi = max(fromDay, toDay)
         return lo == hi ? Self.say(lo) : Self.say(lo) + " – " + Self.say(hi, year: LocalDay.parts(lo).year != LocalDay.parts(hi).year)
+    }
+    // The calendar month before this one by its name ("november"), never "last month" beside the pivot's "30 days".
+    static var lastMonthName: String {
+        Date(timeIntervalSince1970: TimeInterval(LocalDay.lastMonth(now: Int(Clock.now.timeIntervalSince1970)).from + 86400))
+            .formatted(.dateTime.month(.wide)).lowercased()
     }
     static func say(_ day: Int, year: Bool = false) -> String {
         let d = LocalDay.date(day)
@@ -99,8 +104,7 @@ struct DatePickPage: View {
     var body: some View {
         Page(capsRow: true) {
             VStack(alignment: .leading, spacing: S.section) {
-                Text("CHOOSE DATE").font(.zuneCaps(size: 20)).foregroundStyle(.white).padding(.horizontal, S.margin)
-                    .accessibilityAddTraits(.isHeader)
+                AppTitle(text: "choose date", besideBack: true)
                 Text(from ? "from" : "to").font(.zune(size: 20)).foregroundStyle(S.soft).padding(.horizontal, S.margin)
                 WPDatePicker(day: $day).padding(.horizontal, S.margin)
                 Button {

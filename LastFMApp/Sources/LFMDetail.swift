@@ -812,7 +812,7 @@ struct BioPage: View {
         Page(capsRow: true) {
             VStack(alignment: .leading, spacing: S.section) {
                 VStack(alignment: .leading, spacing: 0) {
-                    AppTitle(text: artist)
+                    AppTitle(text: artist, besideBack: true)
                     HubTitle(text: "biography", size: 72)
                 }
                 if let text {

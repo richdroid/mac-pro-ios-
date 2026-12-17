@@ -49,10 +49,10 @@ struct ReportPage: View {
         .task { await load() }
     }
     private var phone: some View {
-        Page {
+        Page(capsRow: true) {
             VStack(alignment: .leading, spacing: S.section) {
                 VStack(alignment: .leading, spacing: 0) {
-                    AppTitle(text: "report")
+                    AppTitle(text: "report", besideBack: true)
                     HubTitle(text: name, size: 72)
                 }
                 if let r {

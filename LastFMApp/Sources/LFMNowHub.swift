@@ -239,7 +239,7 @@ struct SongStats: View {
                 if let t = stats.track, t.listeners.map({ $0 > 0 }) == true, let mine = t.userPlays, mine > 0, let all = t.plays, all > 0 {
                     // How much of the world's listening to it is his.
                     let per = Double(all) / Double(max(t.listeners ?? 1, 1))
-                    Text("Everyone who plays it averages \(String(format: "%.1f", per)) plays; you've played it \(number(mine)) times.")
+                    Text("Everyone who plays it averages \(String(format: "%.1f", per)) plays; you've played it \(mine == 1 ? "once" : number(mine) + " times").")
                         .font(.zune(.body)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).fixedSize(horizontal: false, vertical: true)
                 }
                 TagsBlock(tags: stats.track?.tags ?? [], reach: stats.tagReach)

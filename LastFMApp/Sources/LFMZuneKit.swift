@@ -105,14 +105,20 @@ struct Later<C: View>: View {
 // name over its pages.
 struct AppTitle: View {
     let text: String
+    // On a pushed page: open upright on Back's row, beside it, as the artist, album and song pages have it (run 157 early
+    // review: "NADIA SOREL", "CHOOSE DATE", "LIBRARY" drawn under Back); elsewhere at the top margin.
+    var besideBack = false
+    @Environment(\.paneLayout) private var pane
     var body: some View {
         // WP7's application title: PhoneTextNormalStyle, 20 px in capitals, regular weight, white, at the face's own
         // spacing (fidelity-audit-1214 F5: it was 18 pt, tracked 0.6).
+        let across = besideBack && !pane && TopBar.across() != nil
         Text(text.uppercased())
             .font(.zuneCaps(size: 19.5))
             .foregroundStyle(.white)
             .lineLimit(1)
-            .padding(.leading, S.margin)
+            .frame(height: across ? PageCaps.height : nil, alignment: .center)
+            .padding(.leading, S.margin + (across ? 64 - S.margin : 0))
             .accessibilityAddTraits(.isHeader)
     }
 }

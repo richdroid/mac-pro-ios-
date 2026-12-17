@@ -12,12 +12,13 @@ enum Period: Hashable, Sendable {
     case week(ChartWeek)
     var name: String {
         switch self {
-        case .days(1): return "Day"
-        case .days(7): return "Week"
-        case .days(30): return "Month"
-        case .days(365): return "Year"
+        // His names (12-16, "Presets + custom": last day, 7 days, 30 days, 3, 6 and 12 months, all time), lowercase as WP's.
+        case .days(1): return "past day"
+        case .days(7): return "7 days"
+        case .days(30): return "30 days"
+        case .days(365): return "12 months"
         case .days(let n): return "\(n / 30) months"
-        case .all: return "All time"
+        case .all: return "all time"
         case .week(let w): return w.label
         }
     }
@@ -687,9 +688,11 @@ struct WeekPicker: View {
                     }
                     .sensoryFeedback(.tick, trigger: year)
                 } else {
-                    ScrollView {
+                    // A page like every pushed page (run 157 early review: a ScrollView of its own left a black band across
+                    // the top behind Back and the clock, and the title under Back).
+                    Page(capsRow: true) {
                         LazyVStack(alignment: .leading, spacing: 0, pinnedViews: []) {
-                            AppTitle(text: "charts")
+                            AppTitle(text: "charts", besideBack: true)
                             HubTitle(text: "any time", size: 72).padding(.bottom, S.head)
                             AnyDays().padding(.horizontal, S.margin).padding(.bottom, S.section)
                             ForEach(years, id: \.self) { y in
@@ -700,7 +703,6 @@ struct WeekPicker: View {
                         }
                         .padding(.bottom, S.section)
                     }
-                    .scrollIndicators(.hidden)
                 }
             }
             .modifier(BarFade())

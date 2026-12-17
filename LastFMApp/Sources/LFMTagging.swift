@@ -77,7 +77,7 @@ struct TagEditPage: View {
         Page(capsRow: true) {
             VStack(alignment: .leading, spacing: S.section) {
                 VStack(alignment: .leading, spacing: 0) {
-                    AppTitle(text: name)
+                    AppTitle(text: name, besideBack: true)
                     HubTitle(text: "tags", size: 72)
                 }
                 HStack(spacing: S.gap) {
