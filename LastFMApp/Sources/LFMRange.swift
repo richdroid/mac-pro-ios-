@@ -131,6 +131,9 @@ struct DatePickPage: View {
 struct WPDatePicker: View {
     @Binding var day: Int
     var rows = 5
+    @Environment(\.pageWidth) private var pageWidth
+    // The cell for the page's width (less its margins), at most WP's 160 px-ish: the picker's height follows from it.
+    private var cellGuess: CGFloat { min(160, max(80, (pageWidth - 2 * S.margin - 24) / 3)) }
     @State private var year = 2026
     @State private var month = 1
     @State private var date = 1
@@ -140,7 +143,7 @@ struct WPDatePicker: View {
     }
     var body: some View {
         GeometryReader { g in
-            let cell = min(160, (g.size.width - 2 * 12) / 3)
+            let cell = min(cellGuess, (g.size.width - 2 * 12) / 3)
             HStack(alignment: .top, spacing: 12) {
                 WPLoopColumn(values: Array(1...12), value: $month, cell: cell, rows: rows, loops: true,
                              top: { String(format: "%02d", $0) }, foot: { Calendar.current.monthSymbols[$0 - 1].lowercased() })
@@ -151,7 +154,7 @@ struct WPDatePicker: View {
                              top: { String($0) }, foot: { _ in "" })
             }
         }
-        .frame(height: 160 * CGFloat(rows) + 6 * CGFloat(rows - 1))
+        .frame(height: cellGuess * CGFloat(rows) + 6 * CGFloat(rows - 1))
         .onAppear { let p = LocalDay.parts(day); year = p.year; month = p.month; date = p.day }
         .onChange(of: year) { _, _ in commit() }
         .onChange(of: month) { _, _ in commit() }
