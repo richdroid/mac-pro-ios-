@@ -596,6 +596,15 @@ enum Diag {
     private var total = (frames: 0, late: 0, missed: 0, longest: 0.0)
     private var second = (frames: 0, late: 0, missed: 0, longest: 0.0)
     private var lines: [String] = []
+    // The app's memory at its peak in the film (phys_footprint, what iOS judges it by; warden #92: iOS closed it six times
+    // in a day on 12-02).
+    private var peakMB = 0.0
+    static func footprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let r = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
+        return r == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
+    }
     func start() {
         guard UserDefaults.standard.bool(forKey: "hitchLog"), link == nil else { return }
         let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
@@ -627,7 +636,8 @@ enum Diag {
         lines.append(String(format: "t %5.1f frames %3d late %2d missed %3d longest_ms %4.0f pager %3d", now - began, second.frames, second.late, second.missed, second.longest * 1000, PagerMotion.moves))
         PagerMotion.moves = 0
         second = (0, 0, 0, 0); mark = now
-        let head = String(format: "total seconds %.1f frames %d late %d missed %d longest_ms %.0f interval_ms %.1f", now - began, total.frames, total.late, total.missed, total.longest * 1000, interval * 1000)
+        peakMB = max(peakMB, Self.footprintMB())
+        let head = String(format: "total seconds %.1f frames %d late %d missed %d longest_ms %.0f interval_ms %.1f peak_mb %.0f", now - began, total.frames, total.late, total.missed, total.longest * 1000, interval * 1000, peakMB)
         let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("hitches.txt")
         try? Data(([head] + lines).joined(separator: "\n").utf8).write(to: url, options: .atomic)
     }
