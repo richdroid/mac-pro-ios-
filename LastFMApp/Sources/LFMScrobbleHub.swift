@@ -92,12 +92,12 @@ private struct WaitingList: View {
                     .padding(.horizontal, 24).frame(height: 48).wpButton()
             }
             .buttonStyle(Press())
-            .disabled(sending || !sc.ready)
+            .disabled(sending || !(sc.ready || LastFM.shared.mock))
         }
     }
     private func why(_ now: Int) -> String {
         if !sc.enabled { return "Scrobbling is off: these go when it's on again." }
-        if !sc.ready { return "Not connected to Last.fm: these go once you connect." }
+        if !sc.ready, !LastFM.shared.mock { return "Not connected to Last.fm: these go once you connect." }
         if let r = sc.retryAt, r > Date() { return "Last.fm didn't answer. Trying again at " + r.formatted(date: .omitted, time: .shortened).plainSpaces + "." }
         if sc.queue.allSatisfy({ ($0.notBefore ?? 0) > now }) { return "Last.fm's daily limit is reached: these go tomorrow." }
         return sc.sending ? "Sending to Last.fm." : "These go with the next scrobble, or now."

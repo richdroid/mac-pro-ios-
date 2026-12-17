@@ -230,6 +230,13 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         if let d = try? Data(contentsOf: queueFile), let q = try? JSONDecoder().decode([PendingScrobble].self, from: d) { queue = q }
         lastCatchUp = UserDefaults.standard.object(forKey: "scrobble.caught") as? Date
         if LastFM.shared.mock, case .signedIn = LFMAccount.mockState { log = Self.mockLog(); lastCatchUp = Clock.now.addingTimeInterval(-240) }
+        // The build's shot of the queue (-mockQueue YES): three plays waiting, Last.fm away for a while.
+        if LastFM.shared.mock, UserDefaults.standard.bool(forKey: "mockQueue"), let first = log.first {
+            let now = Int(Clock.now.timeIntervalSince1970)
+            queue = (0..<3).map { k in PendingScrobble(artist: first.artist, title: k == 0 ? first.title : "\(first.title) (\(["live", "demo"][k - 1]))", album: first.album,
+                                                       albumArtist: first.artist, started: now - 3600 + k * 240, duration: 210, how: "caught up", item: UInt64(900 + k)) }
+            retryAt = Clock.now.addingTimeInterval(600)
+        }
     }
 
     var ready: Bool { enabled && LFMAccount.shared.signedIn && !LastFM.shared.mock }

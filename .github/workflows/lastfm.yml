@@ -130,6 +130,14 @@ jobs:
             shot album$x $d 11 -tab 0 -pose album
             shot weeks$x $d 10 -tab 1 -pose weeks
             shot search$x $d 9 -tab 2 -pose search
+            # The 12-16 pages: tags (#69), a friend (#71), a biography (#84), WP's date picker and a chosen stretch's
+            # report (#61), the scrobble queue with "send now" (#96).
+            shot tags$x $d 9 -tab 0 -pose tags
+            shot friend$x $d 10 -tab 0 -pose friend
+            shot bio$x $d 9 -tab 0 -pose bio
+            shot date$x $d 8 -tab 0 -pose date
+            shot span$x $d 9 -tab 0 -pose span
+            shot scrobble-queue$x $d 9 -hub scrobbling -scrobbleState connected -mockQueue YES
             # States the first rounds never showed: the other shelves, a 5×5 of artists, a year of tracks.
             shot loved$x $d 9 -tab 2 -shelf 3
             shot tracks$x $d 9 -tab 2 -shelf 2

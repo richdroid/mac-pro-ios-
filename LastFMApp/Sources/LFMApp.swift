@@ -256,6 +256,25 @@ struct RootView: View {
             withTransaction(t) { path = posed }
         }
         .task {
+            // The build's poses for the 12-16 pages: tags, a friend, a biography, the date picker, a chosen stretch's report.
+            guard ["tags", "friend", "bio", "date", "span"].contains(Pose.name) else { return }
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            let h = store.hero
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) {
+                switch Pose.name {
+                case "tags": if let h { path.append(.tagEdit(PinRef(kind: .track, artist: h.artist, album: h.album, title: h.title, image: h.image))) }
+                case "friend": path.append(.friend("northwindow"))
+                case "bio": path.append(.bio(store.insights.week.first?.name ?? h?.artist ?? ""))
+                case "date": path.append(.datePick(true))
+                default:
+                    let now = Int(Clock.now.timeIntervalSince1970)
+                    let r = LocalDay.span(LocalDay.today - 2, LocalDay.today, now: now)
+                    path.append(.span(r.from, r.to, "the past 3 days"))
+                }
+            }
+        }
+        .task {
             // The build's poses: a page up over its hub.
             guard ["detail", "track", "artist", "album"].contains(Pose.name) else { return }
             try? await Task.sleep(nanoseconds: 2_500_000_000)
