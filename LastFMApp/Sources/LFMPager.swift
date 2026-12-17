@@ -242,7 +242,10 @@ struct Pager: View {
             // that's just like almost inaccessible … everything's pushed like to accommodate it"); the strip keeps only the
             // top, where its clock and Back sit beside the names, which still end at its leading edge (11-27).
             // Sideways (W8) the strip is a narrow column beside wide pages: there they stay clear of it (Back over figures).
-            let under: CGFloat = 0  // Function first (12-10, runs 130/133 gates): pages stay clear of the strip; only home runs under it
+            // Every page runs under the side strip folded and upright, as home does (Richard 12-16, "Every page under strip"; 12-08:
+        // "everything's pushed like to accommodate it"); rows at the top stay clear of its clock, Wi-Fi and Back (clearOfStrip,
+        // HubTitle, the pivot names). Open flat and sideways (W8) the strip is a column beside two panes: pages stay clear.
+        let under: CGFloat = W8.on ? 0 : side.trailing
             let pw = max(W - side.leading - side.trailing + under, 1)
             let namesW = max(W - side.leading - side.trailing, 1)
             let bars = (top: max(insets.top, g.safeAreaInsets.top), bottom: max(insets.bottom, g.safeAreaInsets.bottom, foot))
@@ -469,7 +472,10 @@ struct Pager: View {
 
     // Each section scrolls on its own, starting under the names and cut at the line under them.
     private func panel(_ p: Panel, _ head: CGFloat, _ cut: CGFloat, _ foot: CGFloat, _ pw: CGFloat, _ side: (leading: CGFloat, trailing: CGFloat)) -> some View {
-        let under: CGFloat = 0  // Function first (12-10, runs 130/133 gates): pages stay clear of the strip; only home runs under it
+        // Every page runs under the side strip folded and upright, as home does (Richard 12-16, "Every page under strip"; 12-08:
+        // "everything's pushed like to accommodate it"); rows at the top stay clear of its clock, Wi-Fi and Back (clearOfStrip,
+        // HubTitle, the pivot names). Open flat and sideways (W8) the strip is a column beside two panes: pages stay clear.
+        let under: CGFloat = W8.on ? 0 : side.trailing
         return ScrollViewReader { proxy in
             WPScroll {
                 Color.clear.frame(height: 0).id("top")

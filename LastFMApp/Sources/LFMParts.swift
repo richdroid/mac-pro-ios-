@@ -445,7 +445,10 @@ struct Page<C: View>: View {
             let side = (leading: rest.leading, trailing: rest.trailing)
             // Folded and upright (WP7) the page runs under the side strip; open flat and sideways (W8, the strip a narrow
             // column beside two panes) it stays clear of it: there Back sat over the right pane's figures (run 129, open flat).
-            let under: CGFloat = 0  // Function first (12-10, runs 130/133 gates): pages stay clear of the strip; only home runs under it
+            // Every page runs under the side strip folded and upright, as home does (Richard 12-16, "Every page under strip"; 12-08:
+        // "everything's pushed like to accommodate it"); rows at the top stay clear of its clock, Wi-Fi and Back (clearOfStrip,
+        // HubTitle, the pivot names). Open flat and sideways (W8) the strip is a column beside two panes: pages stay clear.
+        let under: CGFloat = W8.on ? 0 : side.trailing
             // WP7's top: the page starts at the top margin, or right under Back's row when the bar runs across the top;
             // never a bar's height lower (Richard, 2026-11-25). The page's own small capitals sit S.head into it.
             let first: CGFloat = capsRow && TopBar.across() != nil
