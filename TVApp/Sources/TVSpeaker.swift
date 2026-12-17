@@ -103,7 +103,9 @@ struct SpeakerKey: View {
             } else if store.available == nil {
                 // Not yet known: its place is held, so the keys beside it don't jump when it comes (pre-gate on r1: the
                 // dimmed episodes key moved 38 pt as the speaker key arrived late).
-                Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
+                Image(systemName: "hifispeaker.2").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 44, height: 44).background(.white.opacity(0.12), in: Circle()).opacity(0.35)
+                    .accessibilityHidden(true)
             }
         }
         .task { await store.loadIfDue() }

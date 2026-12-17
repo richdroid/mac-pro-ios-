@@ -4031,6 +4031,8 @@ struct RemoteHeaderKeys: View {
             EpisodesKey()
             Group { SpeakerKey(); RemoteAppsKey(); RemotePowerKey() }.sleepDim(away)
         }
+        // Asked from here too: in the system's top bar (open upright) the key's own ask didn't come back in time (r2: a gap).
+        .task { await SpeakerStore.shared.loadIfDue() }
     }
 }
 // Power beside the Remote's name, as the speaker key is: the pad's corners keep Back, Home, the keyboard and Menu (Richard,
