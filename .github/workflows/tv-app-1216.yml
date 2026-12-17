@@ -90,6 +90,13 @@ jobs:
               if ! dh_detached "$out"; then echo "device hub ready after $((i * 5 - 5)) s"; return 0; fi
               # Brought forward, never quit: DeviceHub is Xcode 27's simulator host, and quitting it cut CoreSimulatorService
               # for the rest of a run (Rotation run 155, e580a7a).
+              # Once, at the two-minute mark: the simulator booted again and Device Hub pointed at it (r4: the open job's never
+              # attached while the folded job's did at once).
+              if [ $i = 24 ]; then
+                echo "device hub still not attached: rebooting the simulator"
+                xcrun simctl shutdown "$DEVICE"; sleep 3; xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+                open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"; sleep 15
+              fi
               if [ $((i % 6)) = 0 ]; then
                 echo "device hub not attached yet ($out)"
                 # Brought forward with the device named, and the device's display woken by a screenshot and a launch.
