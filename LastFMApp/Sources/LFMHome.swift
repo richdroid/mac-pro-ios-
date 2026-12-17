@@ -338,8 +338,9 @@ struct EnterPage: ViewModifier {
             .onAppear {
                 guard !on else { return }
                 // Each move on its own curve and length, from the .animation modifiers above.
-                let go = { shown = true }
-                if FirstFrames.launching { go() } else { FirstFrames.shared.after(go) }
+                // After the first frame is on screen, at launch too: set in the first frame's own onAppear the change landed
+                // with it and every group cut in at once (run 157 home-open-tiles 13.48→13.52).
+                FirstFrames.shared.after { shown = true }
             }
     }
 }
