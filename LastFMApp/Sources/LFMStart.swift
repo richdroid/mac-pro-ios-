@@ -145,7 +145,7 @@ struct NowStrip: View {
                     VStack(alignment: .leading, spacing: S.pair / 2) {
                         HStack(spacing: 6) {
                             if s.nowPlaying, !store.trouble {
-                                Text("Now playing")
+                                Text("now playing")
                             } else if s.nowPlaying {
                                 // Last.fm gone: what it last said was playing, not live.
                                 Text("Last played")

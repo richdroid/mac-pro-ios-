@@ -703,7 +703,8 @@ struct TrackPage: View {
     private var titles: some View {
         VStack(alignment: .leading, spacing: S.pair) {
             // Love the song from its own page (fable-audit-1209 fix 7).
-            LoveHeart(artist: s.artist, title: s.title, initial: info?.loved ?? s.loved).padding(.leading, -10)
+            // The same ringed app-bar heart as now playing (run 157 early review: three hearts).
+            LoveHeart(artist: s.artist, title: s.title, initial: info?.loved ?? s.loved, ringed: true)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Opens(route: .artist(s.artist)) {
                     HStack(spacing: 6) {
@@ -727,9 +728,9 @@ struct TrackPage: View {
             if live || s.date != nil {
                 HStack(spacing: 7) {
                     if live {
-                        Text("Now playing")
+                        Text("now playing")
                     } else if let d = s.date {
-                        Text("Played \(dayName(d) == "today" ? "today" : dayName(d) == "yesterday" ? "yesterday" : dayName(d).capitalizedFirst) at \(d.formatted(date: .omitted, time: .shortened).plainSpaces)")
+                        Text("played \(dayName(d) == "today" ? "today" : dayName(d) == "yesterday" ? "yesterday" : dayName(d).lowercased()) at \(d.formatted(date: .omitted, time: .shortened).plainSpaces)")
                     }
                 }
                 .font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85)).padding(.top, S.pair)

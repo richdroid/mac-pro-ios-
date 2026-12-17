@@ -140,7 +140,7 @@ struct WPDatePicker: View {
     }
     var body: some View {
         GeometryReader { g in
-            let cell = min(132, (g.size.width - 2 * 12) / 3)
+            let cell = min(160, (g.size.width - 2 * 12) / 3)
             HStack(alignment: .top, spacing: 12) {
                 WPLoopColumn(values: Array(1...12), value: $month, cell: cell, rows: rows, loops: true,
                              top: { String(format: "%02d", $0) }, foot: { Calendar.current.monthSymbols[$0 - 1].lowercased() })
@@ -151,7 +151,7 @@ struct WPDatePicker: View {
                              top: { String($0) }, foot: { _ in "" })
             }
         }
-        .frame(height: 132 * CGFloat(rows) + 6 * CGFloat(rows - 1))
+        .frame(height: 160 * CGFloat(rows) + 6 * CGFloat(rows - 1))
         .onAppear { let p = LocalDay.parts(day); year = p.year; month = p.month; date = p.day }
         .onChange(of: year) { _, _ in commit() }
         .onChange(of: month) { _, _ in commit() }

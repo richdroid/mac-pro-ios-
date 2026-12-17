@@ -306,8 +306,9 @@ struct NowHero: View {
         guard let d = depth, let s = depthSong else { return nil }
         let playing = s.nowPlaying
         let n = nth(d, playing), t = today(s, playing)
-        if n <= 1 { return "First listen" }
-        return "Your \(Self.ordinal(n)) play" + (t > 1 ? " · \(Self.ordinal(t)) today" : "")
+        // Lowercase, as every label beside it (run 157 early review: "First listen", "Your 4th play" beside "your plays").
+        if n <= 1 { return "first listen" }
+        return "your \(Self.ordinal(n)) play" + (t > 1 ? " · \(Self.ordinal(t)) today" : "")
     }
     private func words(_ s: Scrobble, _ playing: Bool, line: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: S.pair) {
@@ -316,7 +317,7 @@ struct NowHero: View {
             HStack(spacing: 7) {
                 if playing, !store.trouble {
                     // Under the hub's own "NOW PLAYING" the bars alone say it: the words once, not twice.
-                    if titled { Text("Now playing") }
+                    if titled { Text("now playing") }
                 } else if playing {
                     // Last.fm gone: what it last said was playing, not live bars over a song that may have ended (run 34).
                     Text("Last played")
