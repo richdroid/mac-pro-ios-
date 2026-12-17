@@ -340,7 +340,9 @@ struct AfterTurn<C: View>: View {
             sh.backgroundColor = UIColor(W8Theme.shared.pair.background)
             // Planned 0.2 s after the tap, as the WP7 out is (run 157 review: begun at once, a slow page left 0.35 s of bare
             // violet then landed as a hole); a page ready sooner takes it at once (turn() drops the plan).
-            let at = CACurrentMediaTime() + Self.outDelay
+            // Later open flat (0.45 s): WinJS's pointerDown has already sunk the tile at the touch, and a page built in that
+            // time enters right after its exit with no bare ground at all (run 157 walk-hub-open: 2.5 s of bare violet).
+            let at = CACurrentMediaTime() + Self.outDelayW8
             Self.exitPage(still, at: at)
             exitEnds = at + W8.exitPage
             outAt = at
@@ -657,6 +659,7 @@ struct AfterTurn<C: View>: View {
 
     // Continuum's page out (WinJS phone): the screen around the tapped item scales 1 → 1.1 and fades, 120 ms.
     nonisolated static let outDelay = 0.2
+    nonisolated static let outDelayW8 = 0.45
     private static func exitPage(_ v: UIView, at t0: CFTimeInterval) {
         let o = CABasicAnimation(keyPath: "opacity")
         o.fromValue = 1; o.toValue = 0

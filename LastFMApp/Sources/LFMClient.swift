@@ -128,6 +128,10 @@ final class TouchClock: @unchecked Sendable {
         let now = ProcessInfo.processInfo.systemUptime
         let end = upAt ?? now
         let g = upAt == nil ? max(gap, now - beatAt) : gap
+        // Lifted, the press's length is the touches' own timestamps, true whatever the main thread did meanwhile, so a stall
+        // no longer turns a real hold into a tap (run 157 start-edit-open: a 1.16 s hold opened the tile). Still down, the
+        // main thread must have kept up, or a late tick would read a tap in progress as a hold.
+        if upAt != nil { return downAt > 0 && end - downAt >= minimum && travel < 8 }
         return downAt > 0 && end - downAt >= minimum && travel < 8 && g <= Self.stallLimit
     }
     // A hold confirmed once the main thread has caught up: checked now, and again a beat later (0.12 s, then one more turn of
