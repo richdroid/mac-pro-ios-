@@ -6,6 +6,8 @@ import SwiftUI
 // busiest day. From his own history on the phone, at once. The week and month tiles open it.
 struct ReportPage: View {
     let days: Int
+    // Any stretch he chose (#61): its bounds and its name; nil for the rolling week or month.
+    var span: (from: Int, to: Int, name: String)? = nil
     @State private var r: Report?
     struct Report {
         var plays = 0, before = 0, secs: Int?
@@ -14,7 +16,8 @@ struct ReportPage: View {
         var busiest: (day: Date, plays: Int)?
     }
     private var store: Store { Store.shared }
-    private var name: String { days == 7 ? "this week" : "this month" }
+    private var name: String { span?.name ?? (days == 7 ? "this week" : "this month") }
+    private var spanWord: String { span != nil ? "days" : days == 7 ? "week" : "month" }
     @Environment(\.paneLayout) private var pane
     var body: some View {
         // Open flat, a Windows 8.1 hub like every other page there (run 144 whole-app review, blocker 2: the report was the
@@ -78,7 +81,7 @@ struct ReportPage: View {
         var out: [(String, String)] = [(number(r.plays), "plays")]
         if r.before > 0 {
             let p = Int((Double(r.plays - r.before) / Double(r.before) * 100).rounded())
-            out.append(((p >= 0 ? "↑ " : "↓ ") + "\(abs(p)) %", "vs the " + (days == 7 ? "week" : "month") + " before"))
+            out.append(((p >= 0 ? "↑ " : "↓ ") + "\(abs(p)) %", "vs the " + spanWord + " before"))
         }
         if let s = r.secs { out.append(("\(s / 3600) h", "listening")) }
         out.append((number(r.distinct.artists), "artists"))
@@ -110,20 +113,22 @@ struct ReportPage: View {
     }
     private func load() async {
         let now = Int(Clock.now.timeIntervalSince1970) + 1
-        let from = now - days * 86400, prev = from - days * 86400
+        let to = span?.to ?? now
+        let from = span?.from ?? now - days * 86400, prev = from - (to - from)
+        let dayCount = max(1, Int((Double(to - from) / 86400).rounded(.up)))
         let db = HistoryDB.reader
         let median = await db.medianLength()
         var x = Report()
-        x.artists = await db.top(.artists, from: from, to: now, limit: 11, median: median)
-        x.albums = await db.top(.albums, from: from, to: now, limit: 1, median: median)
-        x.tracks = await db.top(.tracks, from: from, to: now, limit: 1, median: median)
-        let t = await db.time(from: from, to: now)
+        x.artists = await db.top(.artists, from: from, to: to, limit: 11, median: median)
+        x.albums = await db.top(.albums, from: from, to: to, limit: 1, median: median)
+        x.tracks = await db.top(.tracks, from: from, to: to, limit: 1, median: median)
+        let t = await db.time(from: from, to: to)
         x.plays = t.plays
         x.secs = HistoryDB.listening(plays: t.plays, secs: t.secs, known: t.known, median: median)
         x.before = await db.between(prev, from)
-        x.distinct = await db.distinct(from: from, to: now)
-        let today = LocalDay.today
-        if let best = (0..<days).map({ (today - $0, store.insights.days[today - $0] ?? 0) }).max(by: { $0.1 < $1.1 }), best.1 > 0 {
+        x.distinct = await db.distinct(from: from, to: to)
+        let today = LocalDay.today, last = LocalDay.key(to - 1)
+        if let best = (0..<dayCount).map({ (last - $0, store.insights.days[last - $0] ?? 0) }).max(by: { $0.1 < $1.1 }), best.1 > 0 {
             x.busiest = (Clock.now.addingTimeInterval(-Double(today - best.0) * 86400), best.1)
         }
         // Before the turn: set at once and the turn told (it waits for this); after it, faded in.

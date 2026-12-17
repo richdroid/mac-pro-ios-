@@ -40,10 +40,12 @@ enum S {
 struct HubTitle: View {
     let text: String
     var size: CGFloat = 80
-    // How far it may shrink to fit. His own name is always whole (0.3); other titles keep their size past 70 %.
-    var least: CGFloat = 0.7
+    // How far it may shrink to fit. WP's page title is one size always, cut at the edge (fidelity-audit-1214 F4); only his
+    // own name keeps his exception and is always whole (0.3, "also look at my username", 11-14).
+    var least: CGFloat = 1
     @ScaledMetric(relativeTo: .largeTitle) private var k: CGFloat = 1
     @Environment(\.stripInset) private var strip
+    @Environment(\.pageToTop) private var toTop
     var body: some View {
         let base = size * min(max(k, 0.9), 1.25)
         // The size chosen in the same layout pass that draws it, from the width offered: it was measured after the first
@@ -59,9 +61,11 @@ struct HubTitle: View {
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         // The page runs under the side strip (12-08); its title still stops at the strip's clock and Back.
         .padding(.trailing, strip)
-        // Zune's parallax: as the page goes up, the huge title slides off to the left at a quarter of the scroll, a layer
-        // of its own (drawn, never laid out again).
-        .visualEffect { c, p in c.offset(x: min(0, p.frame(in: .scrollView).minY) * 0.25) }
+        // No sideways slide as the page scrolls (fidelity-audit-1214 F4: a WP page title scrolls up with the page, never
+        // drifts left; "avoid animating the Panorama title", hh202912).
+        // Tapped, the page goes back to its top (warden #48).
+        .contentShape(Rectangle())
+        .onTapGesture { toTop?() }
         // WP7 cut a page title that didn't fit at the screen's edge, never wrapped; here the edge is the page's (the side
         // strip's leading edge folded): "rock and a hard place" ran under the strip's island and clock (Richard, 11-27).
         // A plain bounds clip, open to the left (the parallax slides it off that way) and above and below the letters.
@@ -631,4 +635,10 @@ enum Diag {
 // Everything left of a view's right edge: a clip for type that may run past the page but never under the side strip.
 struct RightEdge: Shape {
     func path(in r: CGRect) -> Path { Path(CGRect(x: r.minX - 4000, y: r.minY - 400, width: r.maxX - r.minX + 4000, height: r.height + 800)) }
+}
+
+// The page's own way back to its top, given by Page to what's on it (its title, tapped).
+private struct PageToTopKey: EnvironmentKey { static let defaultValue: (@MainActor () -> Void)? = nil }
+extension EnvironmentValues {
+    var pageToTop: (@MainActor () -> Void)? { get { self[PageToTopKey.self] } set { self[PageToTopKey.self] = newValue } }
 }

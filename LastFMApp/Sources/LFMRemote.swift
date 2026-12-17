@@ -191,7 +191,11 @@ struct ChartWeek: Identifiable, Hashable, Sendable {
     var id: Int { from }
     let from: Int
     let to: Int
+    // A stretch he chose himself (any days, the past day): said by this name rather than as one of Last.fm's weeks.
+    var name: String? = nil
+    var chosen: Bool { name != nil }
     var label: String {
+        if let name { return name }
         // Last.fm's weeks turn at Sunday noon: said as Sunday to Saturday, so two weeks never share a day.
         let a = Date(timeIntervalSince1970: TimeInterval(from)), b = Date(timeIntervalSince1970: TimeInterval(to - 86400))
         let sameMonth = Calendar.current.isDate(a, equalTo: b, toGranularity: .month)

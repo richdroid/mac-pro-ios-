@@ -70,6 +70,8 @@ enum Nav: Hashable, Sendable {
     case page(Go)
     case tag(String)
     case report(Int)
+    // A report on any stretch he chose (#61): from, to, its name.
+    case span(Int, Int, String)
     case search
     case weeks
 }
@@ -111,6 +113,13 @@ struct RootView: View {
                 withTransaction(tr) { stack.wrappedValue.append(.report(d)) }
             }
         }
+        opener.span = { f, t, n in
+            guard !PushTurn.shared.busy else { return }
+            PushTurn.shared.forward("hub", waitsForPage: true) {
+                var tr = Transaction(); tr.disablesAnimations = true
+                withTransaction(tr) { stack.wrappedValue.append(.span(f, t, n)) }
+            }
+        }
         opener.search = {
             guard !PushTurn.shared.busy else { return }
             PushTurn.shared.forward("hub") {
@@ -150,6 +159,7 @@ struct RootView: View {
                             case .page(let g): RoutePage(go: g, space: space)
                             case .tag(let t): TagPage(tag: t)
                             case .report(let d): ReportPage(days: d)
+                            case .span(let f, let t, let n): ReportPage(days: 0, span: (f, t, n))
                             case .search: LibrarySearchPage()
                             case .weeks: WeekPicker()
                             }
@@ -246,7 +256,7 @@ struct RootView: View {
         case nil: return "home"
         case .hub(let h, _)?: return h.rawValue
         case .tag?: return "tag"
-        case .report?: return "report"
+        case .report?, .span?: return "report"
         case .search?: return "search"
         case .weeks?: return "weeks"
         case .page(let g)?:

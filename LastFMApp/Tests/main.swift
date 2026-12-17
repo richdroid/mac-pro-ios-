@@ -264,5 +264,30 @@ do {
     check(!ScrobbleRules.alreadyThere(q, [(artist: "Björk", title: "Hunter", uts: 10_000)]), "dedupe: another song at that time")
 }
 
+// Free ranges (#61): any days, either order, whole days, never past now.
+do {
+    func uts(_ y: Int, _ mo: Int, _ d: Int, _ h: Int) -> Int {
+        var c = DateComponents(); c.year = y; c.month = mo; c.day = d; c.hour = h
+        return Int(Calendar(identifier: .gregorian).date(from: c)!.timeIntervalSince1970)
+    }
+    let now = uts(2026, 12, 16, 15)
+    let a = LocalDay.key(year: 2026, month: 12, day: 3), b = LocalDay.key(year: 2026, month: 12, day: 9)
+    let s = LocalDay.span(b, a, now: now)
+    check(s.from == uts(2026, 12, 3, 0) && s.to == uts(2026, 12, 10, 0), "range: Dec 3-9 is midnight to midnight, either order")
+    let one = LocalDay.span(a, a, now: now)
+    check(one.to - one.from == 86400, "range: one day is 24 h")
+    let today = LocalDay.span(LocalDay.key(now), LocalDay.key(now), now: now)
+    check(today.to == now + 1, "range: today stops at now")
+    check(LocalDay.pastDay(now: now) == (now - 86400, now + 1), "range: the past day is the last 24 h")
+    let lm = LocalDay.lastMonth(now: now)
+    check(lm.from == uts(2026, 11, 1, 0) && lm.to == uts(2026, 12, 1, 0), "range: last month is November, whole")
+    let jan = LocalDay.lastMonth(now: uts(2027, 1, 5, 9))
+    check(jan.from == uts(2026, 12, 1, 0), "range: in January, last month is December")
+    check(LocalDay.daysIn(month: 2, year: 2028) == 29 && LocalDay.daysIn(month: 2, year: 2027) == 28 && LocalDay.daysIn(month: 4, year: 2027) == 30,
+          "picker: days in a month, leap years")
+    check(LocalDay.parts(a) == (2026, 12, 3), "picker: a day key back to its date")
+    check(LocalDay.parts(LocalDay.key(year: 2026, month: 3, day: 8)) == (2026, 3, 8), "picker: the spring-forward day")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

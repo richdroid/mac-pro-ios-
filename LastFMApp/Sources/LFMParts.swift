@@ -15,6 +15,8 @@ final class OpenRoute: Equatable, @unchecked Sendable {
     var tag: (String) -> Void = { _ in }
     // The week's or month's report (ReportPage).
     var report: (Int) -> Void = { _ in }
+    // A report on any stretch he chose: from, to, its name (#61).
+    var span: (Int, Int, String) -> Void = { _, _, _ in }
     // The library's search page (folded and upright; fidelity-audit-1214 F11).
     var search: () -> Void = {}
     // Charts' "any week" picker, a page on the stack (run 150 review B4).
@@ -465,6 +467,7 @@ struct Page<C: View>: View {
                     if let scrolled, scrolled.wrappedValue != v { scrolled.wrappedValue = v }
                 }
                 .onChange(of: top) { _, _ in withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } }
+                .environment(\.pageToTop, { withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } })
                 // A build's pose scrolled to (open flat, his page's foot is in this pane).
                 .task {
                     guard let a = Pose.anchor else { return }

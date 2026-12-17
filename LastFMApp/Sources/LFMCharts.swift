@@ -38,7 +38,7 @@ enum Period: Hashable, Sendable {
         case .days(365): return "the year before"
         case .days(let n): return "the \(n / 30) months before"
         case .all: return "a week ago"
-        case .week: return "the week before"
+        case .week(let w): return w.chosen ? "the days before" : "the week before"
         }
     }
     static let rolling: [Period] = [.days(7), .days(30), .days(90), .days(180), .days(365), .all]
@@ -94,7 +94,7 @@ struct ChartSummary: Sendable {
         switch p {
         case .days(let n): return (now - n * 86400, now, now - 2 * n * 86400, now - n * 86400)
         case .all: return (0, now, 0, now - 7 * 86400)
-        case .week(let w): return (w.from, w.to, w.from - 7 * 86400, w.from)
+        case .week(let w): return (w.from, w.to, w.from - (w.to - w.from), w.from)
         }
     }
 
@@ -372,18 +372,16 @@ struct ChartsTab: View {
         }
     }
 
+    // Words only, lowercase, regular (fidelity-audit-1214 F10/F18: the narrow form was an SF calendar glyph).
     private func anyWeek(words: Bool) -> some View {
         Button { open.weeks() } label: {
-            Group {
-                if words { Text("Any week").padding(.horizontal, 12) }
-                else { Image(systemName: "calendar").frame(width: 44) }
-            }
-            .font(.zune(.subheadline, .semibold)).foregroundStyle(.white).lineLimit(1).fixedSize()
+            Text(words ? "any time" : "any").padding(.horizontal, 12)
+            .font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(1).fixedSize()
             .frame(height: 44)
             .wpButton()
         }
         .buttonStyle(Press())
-        .accessibilityLabel("Any week")
+        .accessibilityLabel("Any time")
     }
 
     // Open flat: the stretches in the same glass bar as every other choice (a past week among them once chosen),
@@ -655,7 +653,9 @@ struct WeekPicker: View {
                     FoldSplit {
                         Page {
                             VStack(alignment: .leading, spacing: S.head) {
-                                HubTitle(text: "any week", size: 72)
+                                HubTitle(text: "any time", size: 72)
+                                AnyDays().padding(.horizontal, S.margin).padding(.bottom, S.head)
+                                SectionHead(text: "weeks").padding(.horizontal, S.margin)
                                 VStack(alignment: .leading, spacing: 0) {
                                     ForEach(years, id: \.self) { y in yearRow(y, weeks: byYear[y]?.count ?? 0, on: y == (year ?? years.first)) }
                                 }
@@ -683,7 +683,8 @@ struct WeekPicker: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0, pinnedViews: []) {
                             AppTitle(text: "charts")
-                            HubTitle(text: "any week", size: 72).padding(.bottom, S.head)
+                            HubTitle(text: "any time", size: 72).padding(.bottom, S.head)
+                            AnyDays().padding(.horizontal, S.margin).padding(.bottom, S.section)
                             ForEach(years, id: \.self) { y in
                                 SectionHead(text: String(y)).padding(.horizontal, S.margin).padding(.top, y == years.first ? 0 : S.section).padding(.bottom, S.head)
                                 ForEach(byYear[y] ?? []) { w in WeekRow(w: w) { m.period = .week(w); dismiss() } .padding(.horizontal, S.margin) }

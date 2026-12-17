@@ -26,3 +26,36 @@ enum LocalDay {
         return (yoe + era * 400 + (m <= 2 ? 1 : 0)) * 12 + m - 1
     }
 }
+
+// Any stretch he chooses (Richard, 11-11: "u can do whatever like i just wanna pull from the past day or whatever").
+extension LocalDay {
+    // From the first chosen day's midnight to the midnight after the last, either order; never past `now`.
+    static func span(_ a: Int, _ b: Int, now: Int) -> (from: Int, to: Int) {
+        let lo = min(a, b), hi = max(a, b)
+        return (Int(date(lo).timeIntervalSince1970), min(Int(date(hi + 1).timeIntervalSince1970), now + 1))
+    }
+    // The last 24 hours, to the second.
+    static func pastDay(now: Int) -> (from: Int, to: Int) { (now - 86400, now + 1) }
+    // The calendar month before this one, whole.
+    static func lastMonth(now: Int) -> (from: Int, to: Int) {
+        let cal = Calendar.current, d = Date(timeIntervalSince1970: TimeInterval(now))
+        let thisStart = cal.dateInterval(of: .month, for: d)!.start
+        let lastStart = cal.date(byAdding: .month, value: -1, to: thisStart)!
+        return (Int(lastStart.timeIntervalSince1970), Int(thisStart.timeIntervalSince1970))
+    }
+    // The days in a calendar month (for the date picker's day column).
+    static func daysIn(month: Int, year: Int) -> Int {
+        var c = DateComponents(); c.year = year; c.month = month; c.day = 1
+        let cal = Calendar(identifier: .gregorian)
+        return cal.range(of: .day, in: .month, for: cal.date(from: c)!)!.count
+    }
+    // A day key from a calendar date, and back.
+    static func key(year: Int, month: Int, day: Int) -> Int {
+        var c = DateComponents(); c.year = year; c.month = month; c.day = day; c.hour = 12
+        return key(Int(Calendar(identifier: .gregorian).date(from: c)!.timeIntervalSince1970))
+    }
+    static func parts(_ key: Int) -> (year: Int, month: Int, day: Int) {
+        let c = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date(key).addingTimeInterval(43200))
+        return (c.year!, c.month!, c.day!)
+    }
+}

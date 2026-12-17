@@ -163,6 +163,9 @@ struct Pager: View {
     private var phase: ScrollPhase { motion.phase }
     // The page the pager set itself as it landed (not asked for from outside): no correction follows that change.
     @State private var selfPage: Int?
+    // Tapping the name of the page he's on takes that page back to its top (Richard, 11-14: "tap again on the current place
+    // returns to top like how other apple apps do it"; warden #48). WP7's pivot did nothing on that tap.
+    @State private var toTop = 0
     // WP7's pivots are cyclic, built as a carousel: the page on show in slot 1, the one before it in slot 0 and the rest
     // after it in turn, so a swipe either way has a page to turn to. Once a swipe lands, the slots are dealt round so the
     // page landed on is in slot 1 again, unseen. The page landed on is the same view throughout: its rows, its scroll and
@@ -379,7 +382,9 @@ struct Pager: View {
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     PivotHeaders(names: panels.map(\.header), motion: motion, pw: namesW, lead: side.leading, size: nameSize,
-                                 current: index, beside: side.trailing > 0) { i in go(i, W) }
+                                 current: index, beside: side.trailing > 0) { i in
+                        if i == index { toTop &+= 1 } else { go(i, W) }
+                    }
                         .frame(height: namesHeight)
                         .turnstile(0)
                     if let accessory { accessory.frame(height: accessoryHeight).padding(.top, S.head).padding(.trailing, side.trailing > 0 && !W8.on ? 8 : 0).turnstile(1) }
@@ -497,7 +502,7 @@ struct Pager: View {
             .environment(\.pageBleed, EdgeInsets(top: 0, leading: side.leading, bottom: 0, trailing: side.trailing - under))
             .environment(\.stripInset, under)
             .onScrollPhaseChange { _, new in Store.shared.scrolling = new != .idle }
-            .onChange(of: top) { _, _ in if page == p.id { withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } } }
+            .onChange(of: top &+ toTop) { _, _ in if page == p.id { withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } } }
             .task {
                 guard let a = Pose.anchor, page == p.id else { return }
                 for _ in 0..<3 {
