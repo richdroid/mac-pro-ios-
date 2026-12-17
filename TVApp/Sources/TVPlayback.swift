@@ -1056,7 +1056,9 @@ struct EpisodesKey: View {
             guard let line = st.line, line.hasPrefix("S") else { return nil }
             return Which(short: Self.short(line), line: line, live: false)
         }
-        if model.videoIsCurrent, let s = model.status?.session, s.pkg == "com.stremio.one", let line = s.episodeLine, nextUp.series != nil {
+        // Lit from the kept status too, on opening (gate B on r2: dimmed for 3.5 s while the episode played); the panel
+        // shows its waiting rows until the show is looked up.
+        if model.videoIsCurrent, let s = model.status?.session, s.pkg == "com.stremio.one", let line = s.episodeLine {
             return Which(short: Self.short(line), line: line, live: true)
         }
         return nil

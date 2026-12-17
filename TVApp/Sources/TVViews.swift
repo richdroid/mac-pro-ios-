@@ -1902,6 +1902,15 @@ struct RemoteTab: View {
                     // Typing, the field takes the bar's place on the picture's foot (gate on 4b26cb8: the title stays).
                     .modifier(AwayWhileTyping())
             }
+            // A song gets its bar on the picture's foot too, as a video does (backlog 5; gate B on r2: no bar for a song on
+            // the Remote in any posture). Mint can't be moved from here, so it only shows.
+            if bar && musicShown, let m = model.nowMusic, m.duration > 0 {
+                MusicProgress(music: m).padding(.horizontal, 14).padding(.bottom, 4)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .background(alignment: .bottom) { LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).frame(height: 70) }
+                    .modifier(AwayWhileTyping())
+                    .transition(.opacity)
+            }
         }
         .clipShape(RoundedRectangle(cornerRadius: TVLook.card, style: .continuous))
         .allowsHitTesting(bar && session && !musicShown)
