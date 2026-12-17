@@ -20,11 +20,16 @@ sim_setup() {
 # 404 s build had not attached to the simulator yet, "No \"Closed\" control. This device has: " with an empty list, and every
 # fold and turn of the films failed, leaving 25 black stubs). Asked again for up to 3 minutes, DeviceHub reopened and the
 # simulator's window brought forward every 30 s; the job says so loudly if it never answers.
+dh_detached() { printf '%s\n' "$1" | grep -Eq 'This device has: *$'; }
 dh_ready() {
   local i out
-  for i in $(seq 1 36); do
+  # Waited for once already and it never came: don't wait again for every pose.
+  [ "${DH_DEAD:-0}" = 1 ] && return 1
+  for i in $(seq 1 24); do
     out=$($D "$DEVICE" pose closed 2>&1)
-    if ! printf '%s' "$out" | grep -q 'No "'; then echo "device hub ready after $((i * 5 - 5)) s"; return 0; fi
+    # Attached unless it lists no controls at all ("This device has: " and nothing after it); a pose it's already in is
+    # refused with the others listed, and that's fine.
+    if ! dh_detached "$out"; then echo "device hub ready after $((i * 5 - 5)) s"; return 0; fi
     if [ $((i % 6)) = 0 ]; then
       echo "device hub not attached ($out); reopening"
       osascript -e 'quit app "DeviceHub"' >/dev/null 2>&1 || killall DeviceHub 2>/dev/null
@@ -33,6 +38,7 @@ dh_ready() {
     sleep 5
   done
   echo "::error::DEVICE HUB NEVER ATTACHED: folds and turns will fail"
+  DH_DEAD=1
   return 1
 }
 
@@ -40,19 +46,19 @@ dh_ready() {
 # in every pose (run 2: "rotate 1" right after closing left the outer display sideways, and open flat 1 and 3 came out
 # the other way round), so the shape is checked rather than assumed.
 orient() {
-  local want=$1 display=$2 r w h
+  local want=$1 display=$2 r w h out
   for r in 1 3 2 4 1 3; do
     xcrun simctl io "$DEVICE" screenshot --display=$display /tmp/o.png > /dev/null 2>&1
     w=$(sips -g pixelWidth /tmp/o.png 2>/dev/null | awk '/pixelWidth/{print $2}'); h=$(sips -g pixelHeight /tmp/o.png 2>/dev/null | awk '/pixelHeight/{print $2}')
     if [ -n "$w" ] && { { [ $want = portrait ] && [ "$w" -lt "$h" ]; } || { [ $want = landscape ] && [ "$w" -gt "$h" ]; }; }; then echo "orient $want $display: ${w}x${h}"; return 0; fi
-    if $D "$DEVICE" rotate $r 2>&1 | grep -q 'No "'; then dh_ready; $D "$DEVICE" rotate $r || true; fi; sleep 4
+    out=$($D "$DEVICE" rotate $r 2>&1); if dh_detached "$out"; then dh_ready; $D "$DEVICE" rotate $r || true; fi; sleep 4
   done
   echo "orient $want $display FAILED (${w}x${h})"
 }
 
 # Folded upright (display 1), open upright (display 3) or open flat (display 3).
 # A pose that Device Hub refuses (its controls gone) waits for it to attach again, then is tried once more.
-dh_pose() { local out; out=$($D "$DEVICE" pose $1 2>&1); printf '%s\n' "$out" | grep -q 'No "' && { echo "pose $1 refused: $out"; dh_ready && $D "$DEVICE" pose $1; }; return 0; }
+dh_pose() { local out; out=$($D "$DEVICE" pose $1 2>&1); dh_detached "$out" && { echo "pose $1 refused: $out"; dh_ready && $D "$DEVICE" pose $1; }; return 0; }
 folded() { dh_pose closed; sleep 4; orient portrait 1; }
 upright() { dh_pose open; sleep 8; orient portrait 3; sleep 4; }
 flat() { dh_pose open; sleep 6; orient landscape 3; sleep 4; }
