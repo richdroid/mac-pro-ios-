@@ -125,7 +125,18 @@ struct RootView: View {
             return
         }
         // Music's whole queue, the system's sheet over the player (12-16: the Music tab is back).
-        if pose == "queue" { model.tab = 2; Task { try? await Task.sleep(nanoseconds: 4_000_000_000); QueueStore.shared.showing.on = true }; return }
+        // Opened at 4 s, closed again at 10 s (the queue film shows both moves; queueopen keeps it open for the still).
+        if pose == "queue" || pose == "queueopen" {
+            model.tab = 2
+            Task {
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { QueueStore.shared.showing.on = true }
+                guard pose == "queue" else { return }
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { QueueStore.shared.showing.on = false }
+            }
+            return
+        }
         // Shown by the views themselves (the episodes over the Remote, a held scrub, the Live Activity), nothing to flick.
         if ["tour", "type", "typeleave", "typeletters", "episodes", "scrub", "island", "connection", "tvsettings", "tvapps", "settingsnav", "settingsscript", "stremiotile"].contains(pose) { return }
         // The Remote's picture hidden, then shown again, as its held menu does it: filmed, so each change is seen to fade.
@@ -520,7 +531,9 @@ struct Page<C: View>: View {
                     if tab == 0 && !stripSide, let accessory {
                         // Open upright the Remote's keys (episodes, speaker, apps, power) ride in the top bar, as drawn,
                         // without the bar's own glass behind them.
-                        ToolbarItem(placement: .topBarTrailing) { accessory }
+                        // Rebuilt when the speaker is known: in the system's top bar the key didn't follow the store and its
+                        // place stayed empty (gate B on r2, every upright Remote shot).
+                        ToolbarItem(placement: .topBarTrailing) { accessory.id(SpeakerStore.shared.available.map { $0 ? 1 : 2 } ?? 0) }
                             .sharedBackgroundVisibility(.hidden)
                     }
                     if gearInBar {
@@ -539,7 +552,14 @@ struct Page<C: View>: View {
                 // A title's page: its poster a card for his hand. Pushed here, so Back is the system's and returns to this
                 // tab exactly as he left it.
                 .navigationDestination(for: TitleRoute.self) { r in
-                    if let t = TitleRoutes.target(r) { TitlePage(target: t).holdsWhileMoving("title") }
+                    if let t = TitleRoutes.target(r) {
+                        #if os(iOS)
+                        TitlePage(target: t).holdsWhileMoving("title")
+                            .containerBackground(for: .navigation) { TitleGround(art: t.item.art) }
+                        #else
+                        TitlePage(target: t).holdsWhileMoving("title")
+                        #endif
+                    }
                 }
                 .modifier(SettingsPages(tab: tab))
                 .environment(\.pagePush, pagePush)
@@ -607,7 +627,8 @@ private struct PageGround: View {
         let art = model.titleGrounds.last(where: { $0.tab == tab })?.art
         ZStack {
             Ambience()
-            if let art { TitleGround(art: art).transition(.opacity) }
+            // A title page open: behind the lip, the page's own plain top colour (TitleGround.base), so lip and page are one ground.
+            if art != nil { TitleGround.base.ignoresSafeArea().transition(.opacity) }
         }
         .animation(.easeInOut(duration: 0.3), value: art)
     }
@@ -970,6 +991,10 @@ struct MirrorView: View {
         // Mint's song: its cover, sharp on its blur, never the dark box the capture of Mint's screen often was (audit of
         // 5b7b503).
         if model.musicIsCurrent, let m = model.nowMusic, !m.art.isEmpty { return URL(string: m.art) }
+        // Opening, before the first fresh reading: the last picture this Remote drew, dimmed, and nothing else, so the
+        // picture changes once, by one fade, to what's on (gate B on r2: empty box, a Home grid under the show's name, a
+        // glyph, then the art, in his main posture).
+        if model.staleStatus, model.starting == nil, let k = UserDefaults.standard.string(forKey: Self.keptKey), let u = URL(string: k) { return u }
         // Opening, before a fresh reading: the song the kept status had on, rather than an empty box and then the TV's
         // glyph for seconds (pre-gate on r1, tour 11.6-14.6 s).
         if model.staleStatus, model.starting == nil, !model.videoIsCurrent, let m = model.nowMusic, !m.art.isEmpty,
@@ -982,6 +1007,7 @@ struct MirrorView: View {
         if model.videoIsCurrent, let s = model.status?.session, let p = model.poster(for: s) { return URL(string: p) }
         return model.standInNow.flatMap(URL.init(string:))
     }
+    static let keptKey = "remote.lastPicture"
     // The picture drawn, which only moves on to a new one once it's loaded, then fades in over what was there: the
     // flicked poster gives way to the TV's own without a frame of empty glass between. Unset until first drawn.
     @State private var drawn: URL??
@@ -997,6 +1023,7 @@ struct MirrorView: View {
             Color.black.opacity(0.35)
             if let film {
                 PosterOnBlur(url: film)
+                .opacity(model.staleStatus && model.starting == nil ? 0.6 : 1)
                 .id(film)
                 .transition(.opacity)
             } else if let s = model.starting, !s.played {
@@ -1039,10 +1066,14 @@ struct MirrorView: View {
         .settledAnimation(.easeOut(duration: 0.25), value: look)
         .task(id: self.film) {
             let next = self.film
-            guard let current = drawn else { drawn = .some(next); return }
+            guard let current = drawn else { drawn = .some(next); if let next, !model.staleStatus { UserDefaults.standard.set(next.absoluteString, forKey: Self.keptKey) }; return }
             guard next != current else { return }
             if let next, ImageStore.shared.cached(next) == nil { _ = await ImageStore.shared.load(next) }
             if !Task.isCancelled { drawn = .some(next) }
+            if !model.staleStatus {
+                // What's on has no picture of its own (the live screen): nothing kept, so a cold open never shows an old poster.
+                if let next { UserDefaults.standard.set(next.absoluteString, forKey: Self.keptKey) } else { UserDefaults.standard.removeObject(forKey: Self.keptKey) }
+            }
         }
         // Where it is, for a flick's screen to move onto it. Nothing moves this view, so the measure moves nothing.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.mirrorSlot = $0 }
@@ -1357,7 +1388,7 @@ struct RemoteTab: View {
     @ObservedObject private var epPanel = EpisodesPanel.shared
     // The episodes, over what they're given: a page's whole width or the left column, with a margin the pad's size.
     @ViewBuilder func episodesPanel() -> some View {
-        if epPanel.open && (session || model.status?.session != nil) { EpisodePanel().transition(.opacity) }
+        if epPanel.open && (session || model.status?.session != nil) { EpisodePanel().transition(.move(edge: .bottom).combined(with: .opacity)) }
     }
     var state: String {
         // Not reaching it is said once, by the red note at the top; "Connecting…" under it contradicted it.
@@ -2497,6 +2528,9 @@ struct PosterOnBlur: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .shadow(color: .black.opacity(0.5), radius: 14, y: 6)
                     .padding(14)
+                    // At the picture's right, clear of the title in its top-left corner (gate B on r2: a song's square
+                    // cover sat under "Sample Song / Sample Artist").
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
         .task(id: url) {
@@ -2775,7 +2809,7 @@ struct Transport: View {
             // TV says is on, if anything, decides it.
             // Dimmed with the row, it doesn't glow; with the TV out of reach it's grey, not a teal key that looks live
             // (later list 11-26).
-            PlayKey(playing: ended ? false : playing ?? (failed ? (model.status?.session?.playing ?? false) : starting != nil ? true : model.staleStatus ? nil : model.status?.session?.playing),
+            PlayKey(playing: ended ? false : playing ?? (failed ? (model.status?.session?.playing ?? false) : starting != nil ? true : model.status?.session?.playing),
                     tint: unreachable ? Color(white: 0.62) : TVLook.accent, size: playSize, glow: glow && !(failed || connecting || unreachable))
                 // Idle, ⏯ is live only when there is a song of Mint's to carry on with; with none it would send a bare play
                 // to whatever holds the TV's media key (gate on 56b9d60), so it waits dimmed with the others.
@@ -4031,6 +4065,8 @@ struct RemoteHeaderKeys: View {
             EpisodesKey()
             Group { SpeakerKey(); RemoteAppsKey(); RemotePowerKey() }.sleepDim(away)
         }
+        // Asked from here too: in the system's top bar (open upright) the key's own ask didn't come back in time (r2: a gap).
+        .task { await SpeakerStore.shared.loadIfDue() }
     }
 }
 // Power beside the Remote's name, as the speaker key is: the pad's corners keep Back, Home, the keyboard and Menu (Richard,

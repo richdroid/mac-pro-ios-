@@ -253,7 +253,9 @@ struct ManageAppsView: View {
     }
     var list: some View {
         List {
-            Section { PageHeading("Apps on the TV") }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+            // On the page's own left line, with no hairlines round it, as its sibling pages set their names (gate B on r2:
+            // 4 pt from the edge, boxed by separators).
+            Section { PageHeading("Apps on the TV").listRowSeparator(.hidden) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)).listSectionSeparator(.hidden)
             if let s = store.state {
                 // An app can only move within its own row on the TV, so that's how they're grouped here.
                 ForEach(rows(s), id: \.self) { row in

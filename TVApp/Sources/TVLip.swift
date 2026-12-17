@@ -179,7 +179,8 @@ struct Lip: View {
         // On the Remote the big key in the pad's ring wakes it; the lip's own would be a second way on one screen.
         if now.kind == .asleep {
             if tab != 0, model.reachable { LipKey(icon: "power", label: "Wake the TV") { if model.status?.away == .off { model.post("tv-on") } else { model.key("wake") } } }
-        } else if now.playing != nil, model.reachable {
+        // On Music with a song, the player under it has the one pause (gate B on r2: two pause keys 300 pt apart).
+        } else if now.playing != nil, model.reachable, !(tab == 2 && now.kind == .music) {
             let shown = model.shownPlaying(now.playing)
             LipKey(icon: shown == true ? "pause.fill" : "play.fill", label: shown == true ? "Pause" : "Play") { model.togglePlay(shown: shown) }
         }
@@ -229,6 +230,8 @@ private struct LipClock: View {
             let left = Int(max(0, d - ms) / 1000)
             return left >= 60 ? "\(Int((Double(left) / 60).rounded(.up))) min left" : String(format: "0:%02d left", left)
         }
+        // No length known: no bare clock (gate A on r2: "S2 E3 · 0:00" read as nothing); the episode line says enough.
+        if session.duration == nil || session.duration == 0 { return nil }
         let s = Int(max(0, ms) / 1000)
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }

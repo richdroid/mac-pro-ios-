@@ -862,10 +862,13 @@ struct EpisodePicker: View {
                     // With no name of its own, the number is its title (third pass: a caption alone read as a missing title).
                     let number = e.season == 0 ? "Special \(e.episode)" : "Episode \(e.episode)"
                     if e.ownName != nil { Text(number).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
-                    Text(e.ownName ?? number).font(.subheadline.weight(.semibold)).lineLimit(3).multilineTextAlignment(.leading)
+                    // Whole, however long (gate B on r2: cut to "…Home for the Long Week…" at three lines folded).
+                    Text(e.ownName ?? number).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
-                    // What it's about, in one line, so the row says more than its number.
-                    if let about, !about.isEmpty { Text(about).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    // What it's about only where it fits whole in two lines; never a sentence cut off mid-word (11-13).
+                    if let about, !about.isEmpty, about.count <= 80 {
+                        Text(about).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                     HStack(spacing: 6) {
                         if on { Text(currentLabel).font(.caption2.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 2).background(TVLook.accent, in: Capsule()).foregroundStyle(.black) }
                         else if e.id == after { Text("Up next").font(.caption2.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 2).background(.white.opacity(0.2), in: Capsule()).foregroundStyle(.white) }
@@ -1078,7 +1081,7 @@ struct EpisodesKey: View {
                 .accessibilityLabel(w.live ? "Episodes, \(w.line)" : "Starting \(w.line)")
                 .transition(.opacity)
                 // The build's shot of the episodes over the Remote ("-pose episodes").
-                .task(id: w.live) { if w.live, UserDefaults.standard.string(forKey: "pose") == "episodes" { try? await Task.sleep(nanoseconds: 3_000_000_000); panel.open = true } }
+                .task(id: w.live) { if w.live, UserDefaults.standard.string(forKey: "pose") == "episodes" { try? await Task.sleep(nanoseconds: 3_000_000_000); withAnimation(.easeOut(duration: 0.22)) { panel.open = true } } }
             } else {
                 // Nothing episodic on: the key stays in its place, dimmed, so the keys beside it never shift (12-16 first-time
                 // user review: every key moved one slot when a show came on).
@@ -1200,15 +1203,16 @@ struct EpisodePanel: View {
             .padding(.top, 18)
             // Edge to edge over the Remote, on the app's glass, not a grey card inset 12 pt (12-16 designer review; the
             // 11-10 rule against inset floating cards folded).
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .background(.regularMaterial)
             .overlay(alignment: .topTrailing) {
                 // The system's own close key (its glyph, its glass, its size), as on a sheet: not one drawn by hand.
-                Button(role: .close) { model.tick(); panel.close() }
+                // The close glyph itself, in the system's glass circle (gate B on r2: with no label the role drew the word
+                // "Close" squeezed into the circle).
+                Button(role: .close) { model.tick(); panel.close() } label: { Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).frame(width: 22, height: 22) }
                     .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
                     .padding(.top, 12).padding(.trailing, 14)
                     .accessibilityLabel("Close episodes")
             }
-            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
             // Thrown to the TV, or the show gone: nothing left to pick.
             .onChange(of: model.flicking != nil) { _, on in if on { panel.close() } }
             .onChange(of: nextUp.series == nil) { _, gone in if gone { panel.close() } }
