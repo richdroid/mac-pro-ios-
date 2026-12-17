@@ -3,6 +3,9 @@ import Foundation
 // Scrobbling's rules (LastFMApp/Sources/LFMScrobbleRules.swift), tested on their own: ci/lfm-rules-test.sh.
 // One case per fault the 12-14 function audit found (~/.local/share/rotfix/function-audit-1214.md, S1-S4).
 
+// His zone (the Bronx), set before anything reads TimeZone.current, so the calendar cases mean the same on any runner.
+setenv("TZ", "America/New_York", 1); NSTimeZone.resetSystemTimeZone()
+
 var failed = 0, passed = 0
 func check(_ ok: Bool, _ name: String, _ detail: @autoclosure () -> String = "") {
     if ok { passed += 1; print("ok   \(name)") } else { failed += 1; print("FAIL \(name) \(detail())") }
@@ -216,6 +219,29 @@ do {
     check(base == "api_keyKartistAmethodtrack.loveskSZ", "sign: sorted names, no format/callback, secret last", base)
     let f = ScrobbleRules.form(["artist": "Björk", "track": "Jóga & Hyperballad", "x": "a+b=c"])
     check(f == "artist=Bj%C3%B6rk&track=J%C3%B3ga%20%26%20Hyperballad&x=a%2Bb%3Dc", "S11 form: UTF-8 escaped, reserved escaped", f)
+}
+
+// His calendar (LocalDay, LFMCalendar.swift), in New York: days turn at his midnight, through the clock changes.
+do {
+    func uts(_ y: Int, _ mo: Int, _ d: Int, _ h: Int, _ mi: Int = 0) -> Int {
+        var c = DateComponents(); c.year = y; c.month = mo; c.day = d; c.hour = h; c.minute = mi
+        return Int(Calendar(identifier: .gregorian).date(from: c)!.timeIntervalSince1970)
+    }
+    let late = uts(2026, 12, 16, 23, 59), early = uts(2026, 12, 17, 0, 1)
+    check(LocalDay.key(early) - LocalDay.key(late) == 1, "day: 11:59 PM and 12:01 AM are two days")
+    check(LocalDay.key(uts(2026, 12, 16, 0, 1)) == LocalDay.key(late), "day: one day from midnight to midnight")
+    check(LocalDay.hour(late) == 23 && LocalDay.hour(early) == 0, "hour: his hour, not UTC's")
+    // Spring forward (Mar 8 2026) and fall back (Nov 1 2026): still one key a day, hours as the clock read.
+    check(LocalDay.key(uts(2026, 3, 9, 0, 30)) - LocalDay.key(uts(2026, 3, 8, 23, 30)) == 1, "day: across spring forward")
+    check(LocalDay.key(uts(2026, 11, 1, 23, 30)) == LocalDay.key(uts(2026, 11, 1, 0, 30)), "day: the 25-hour day is one day")
+    check(LocalDay.hour(uts(2026, 3, 8, 3, 30)) == 3, "hour: after spring forward")
+    let k = LocalDay.key(late)
+    check(LocalDay.key(Int(LocalDay.date(k).timeIntervalSince1970)) == k, "day: date(key) is that day's midnight")
+    check(LocalDay.hour(Int(LocalDay.date(k).timeIntervalSince1970)) == 0, "day: date(key) is at 0:00")
+    check(LocalDay.month(k) == 2026 * 12 + 11, "month: December 2026", "\(LocalDay.month(k))")
+    check(LocalDay.month(LocalDay.key(uts(2024, 2, 29, 12))) == 2024 * 12 + 1, "month: Feb 29 2024 is February")
+    check(LocalDay.month(LocalDay.key(uts(2000, 3, 1, 12))) == 2000 * 12 + 2, "month: Mar 1 2000 is March")
+    check(LocalDay.month(LocalDay.key(uts(1999, 12, 31, 12))) == 1999 * 12 + 11, "month: Dec 31 1999 is December")
 }
 
 print("\(passed) passed, \(failed) failed")
