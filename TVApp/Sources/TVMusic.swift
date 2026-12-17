@@ -1,0 +1,228 @@
+import SwiftUI
+
+// The Music tab (Richard, 2026-11-29: "music player back: editable queue, shuffle, lyrics and Up next, laid out like the
+// Apple Music-style player he approved on 11-21"; 2026-12-02: "Music gets its own tab (Watch, Remote, Music, Search) with
+// the full player"). Mint is the TV's music app and the only thing this tab plays or shows (R-TV-08). Brought back 12-16
+// from the 11-24 cut (752e91d), without the phone's own player, the AirPlay card and the film branches it carried then.
+
+// A song's keys on one row, as Apple Music's player has them: shuffle, previous, play, next, repeat. No ten-second jumps
+// on a song (2026-11-20).
+struct MusicTransport: View {
+    let playing: Bool?
+    static let key: CGFloat = 58, play: CGFloat = 68, mode: CGFloat = 52
+    var body: some View {
+        HStack(spacing: 0) {
+            PlayModes(keys: [.shuffle], size: Self.mode)
+            Spacer(minLength: 6)
+            HStack(spacing: 16) {
+                GlassKey(icon: "backward.end.fill", label: "Previous song", key: "previous", size: Self.key)
+                PlayKey(playing: playing, size: Self.play)
+                GlassKey(icon: "forward.end.fill", label: "Next song", key: "next", size: Self.key)
+            }
+            Spacer(minLength: 6)
+            PlayModes(keys: [.repeatMode], size: Self.mode)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+struct MusicNowControls: View {
+    @Environment(TVModel.self) var model
+    let music: TVStatus.Music
+    static func clock(_ ms: Double) -> String { let t = Int(max(ms, 0) / 1000); return String(format: "%d:%02d", t / 60, t % 60) }
+    var body: some View {
+        VStack(spacing: 10) {
+            // The bar keeps its place before there's anything true to show on it.
+            if music.duration > 0 && !model.staleStatus { MusicProgress(music: music) } else { ProgressPlaceholder() }
+            // At the song's end with the TV still saying playing: an old word, shown stopped there.
+            MusicTransport(playing: model.songEnded(music) ? false : model.songPlaying(music))
+        }
+    }
+}
+
+// Where a song is, drawn as a film's is. Mint can't be moved from here, so it only shows.
+struct MusicProgress: View {
+    let music: TVStatus.Music
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            let raw = music.playing ? music.position + ctx.date.timeIntervalSince1970 * 1000 - music.sampledAt : music.position
+            let now = min(max(raw, 0), max(music.duration, 0))
+            VStack(spacing: 0) {
+                ProgressTrack(fraction: music.duration > 0 ? now / music.duration : 0).frame(height: 28)
+                HStack {
+                    Text(MusicNowControls.clock(now))
+                    Spacer()
+                    Text("-" + MusicNowControls.clock(music.duration - now))
+                }
+                .font(.caption.monospacedDigit().weight(.medium)).foregroundStyle(.secondary)
+                .padding(.top, -5)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Position")
+        .accessibilityValue("\(MusicNowControls.clock(music.position)) of \(MusicNowControls.clock(music.duration))")
+    }
+}
+
+struct MusicTab: View {
+    @Environment(TVModel.self) var model
+    @Environment(\.paneLayout) private var panes
+    // Folded and turned on its side the display is short: the cover goes beside the names and keys.
+    @Environment(\.verticalSizeClass) private var vSize
+    var sideways: Bool { !panes && vSize == .compact }
+    // The names, bar and keys under the cover, as tall as they really are: the cover takes what they leave.
+    @State private var under: CGFloat = 0
+    @State private var seen: CGFloat = 0
+    @ObservedObject private var mintHome = BrowseStore.shared(.mint)
+    @ObservedObject private var lyrics = MusicDetailStore.shared.presence
+    var music: TVStatus.Music? { model.nowMusic }
+    // A film, show or video on the TV is the Remote's: Music doesn't show Mint's last song as a full player over it.
+    var videoOn: Bool { model.videoIsCurrent }
+    var stale: Bool { model.staleStatus }
+    // Mint's song is what's on (or was last, paused): the player. Else what he played lately, to start one again.
+    var hasSong: Bool { music != nil && !videoOn }
+    var now: some View {
+        VStack(spacing: 14) {
+            if let m = music, !videoOn {
+                songStack(cover(Cover(url: URL(string: m.art)) { Color.white.opacity(0.08) }.opacity(stale ? 0.45 : 1)),
+                          titles(m.title, [m.artist, m.album]), MusicNowControls(music: m))
+                showOnTV
+            } else {
+                quiet
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .settledAnimation(.easeOut(duration: 0.3), value: hasSong)
+    }
+    // Nothing from Mint now: said plainly, with the way to start something right under it (his last albums, and Search).
+    var quiet: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "music.note").font(.system(size: 40, weight: .light)).foregroundStyle(.secondary)
+                .frame(width: 96, height: 96).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            Text(videoOn ? "A video is on the TV" : "No music playing").font(.title3.weight(.semibold))
+            Text(videoOn ? "Its controls are on the Remote." : showsRecent ? "Tap something you played lately, or find a song in Search." : "Find a song, album or artist in Search.")
+                .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            HStack(spacing: 10) {
+                if videoOn { Button { model.tick(); model.tab = 0 } label: { Label("Remote", systemImage: "av.remote") }.buttonStyle(.bordered) }
+                Button { model.tick(); model.tab = 6 } label: { Label("Search music", systemImage: "magnifyingglass") }.buttonStyle(.bordered)
+            }
+            .tint(TVLook.accent).padding(.top, 4)
+        }
+        .padding(.vertical, 28)
+    }
+    @ViewBuilder func songStack(_ art: some View, _ names: some View, _ controls: some View) -> some View {
+        if sideways {
+            HStack(alignment: .center, spacing: 20) {
+                art
+                VStack(spacing: 0) { names; controls.padding(.top, 12) }.frame(maxWidth: .infinity)
+            }
+        } else {
+            VStack(spacing: 0) {
+                art
+                VStack(spacing: 0) { names.padding(.top, 20); controls.padding(.top, 12) }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in if abs(under - h) > 1 { under = h } }
+            }
+        }
+    }
+    static let underCover: CGFloat = 20 + 54 + 12 + 40 + 10 + MusicTransport.play
+    static let coverFoot: CGFloat = 16
+    static let paneTop: CGFloat = 6
+    func cover(_ c: some View) -> some View {
+        // As wide as the column, and as tall as the screen leaves it once the names, bar and keys have their room
+        // (2026-11-21: a 280 pt cover inset in a 336 pt column was "terrible").
+        let below = sideways ? 0 : (under > 0 ? under : Self.underCover)
+        let room = seen > 0 ? max(120, seen - below - Self.coverFoot - (panes ? Self.paneTop : 0)) : .infinity
+        return c.aspectRatio(1, contentMode: .fit).frame(maxWidth: room, maxHeight: room)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)).shadow(color: .black.opacity(0.45), radius: 22, y: 12)
+            .frame(maxWidth: sideways ? nil : .infinity)
+    }
+    // The song's name and who it's by at the left under the cover, as Apple Music sets them; Up next beside them.
+    func titles(_ title: String, _ more: [String]) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.title2.weight(.bold)).lineLimit(2)
+                Text(more.filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            PlayModes(keys: [.upNext], size: MusicTransport.mode)
+        }
+        .contentTransition(.opacity)
+        .settledAnimation(.easeInOut(duration: 0.25), value: title)
+    }
+    // Brings Mint's screen for this song to the front of the TV; it sends nothing, the song is already the TV's.
+    @ViewBuilder var showOnTV: some View {
+        if model.status?.app != MediaSource.mint.pkg, model.nowMusic != nil {
+            Button { model.tick(); model.post("music-now") } label: { Label("Show the song on the TV", systemImage: "tv") }
+                .font(.footnote.weight(.medium)).foregroundStyle(.secondary).frame(minHeight: 44)
+        }
+    }
+    static let recentTitle = "Recently played"
+    var showsRecent: Bool { mintHome.rows.contains { $0.title == Self.recentTitle && !$0.items.isEmpty } }
+    var extras: (song: String, playing: Bool, pausedAt: Int)? {
+        if let m = music, !videoOn { return (m.title, model.songPlaying(m) == true, Int(m.position / 1000)) }
+        return nil
+    }
+    // Under the player: the words and what plays next (when Mint has them), then what he played lately.
+    var belowPlayer: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            if extras != nil, lyrics.shows { MusicExtras(tall: panes) }
+            ForEach(Array(mintHome.rows.filter { !$0.items.isEmpty && ($0.title == Self.recentTitle || !hasSong) }.prefix(hasSong ? 1 : 3))) { row in
+                MintShelf(row: row).padding(.horizontal, -20)
+            }
+        }
+        .task { if mintHome.rows.isEmpty { await mintHome.load() } }
+        .background { if let e = extras { MusicDetailWatch(song: e.song, playing: e.playing, pausedAt: e.pausedAt) } }
+        .settledAnimation(.easeOut(duration: 0.25), value: lyrics.shows)
+        .settledAnimation(.easeOut(duration: 0.25), value: mintHome.rows.map(\.title))
+    }
+    var body: some View {
+        Group {
+            if panes {
+                FoldSplit {
+                    ScrollView { now.padding(.horizontal, 20).padding(.top, Self.paneTop).padding(.bottom, 20) }.modifier(MusicSeenHeight(seen: $seen)).backToTop()
+                } right: {
+                    ScrollView { belowPlayer.padding(.horizontal, 20).padding(.top, Self.paneTop).padding(.bottom, 20) }.backToTop().modifier(PaneFoot())
+                }
+            } else {
+                ScrollView {
+                    VStack(spacing: 32) {
+                        now.padding(.horizontal, 20)
+                        belowPlayer.padding(.horizontal, 20)
+                    }
+                    .padding(.bottom, 16)
+                }
+                .modifier(MusicSeenHeight(seen: $seen))
+                .backToTop()
+            }
+        }
+        .environment(\.keysInScroll, true)
+        .modifier(QueueSheetHost(panes: panes))
+    }
+}
+
+// One of Mint's rows: a cover tapped (or flicked) plays it on the TV, as anywhere else in the app.
+struct MintShelf: View {
+    let row: MediaRow
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            RowTitle(row.title).padding(.leading, 20)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 10) {
+                    ForEach(row.items) { item in FlickCardButton(item: item, source: .mint, width: 124) }
+                }
+                .padding(.horizontal, 20)
+            }
+            .rowEdge()
+        }
+    }
+}
+
+// How tall a scroll view shows between its insets, for a page that fits itself to it. The keyboard's inset is left out.
+private struct MusicSeenHeight: ViewModifier {
+    @Binding var seen: CGFloat
+    func body(content: Content) -> some View {
+        content.onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.top - min($0.contentInsets.bottom, 40) } action: { _, h in
+            if abs(seen - h) > 1 { seen = h }
+        }
+    }
+}
