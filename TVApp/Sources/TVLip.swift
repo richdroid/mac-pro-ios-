@@ -39,6 +39,11 @@ struct TVNow: Equatable {
             return TVNow(kind: .away, title: a.line, line: nil, art: nil, playing: nil)
         }
         if s.comingOn { return TVNow(kind: .home, title: "Waking the TV…", line: nil, art: nil, playing: nil) }
+        // Opened on Music before the TV's first answer: the kept song, as the tab under it shows it (gate A on r7: the lip
+        // named the film the kept status had while Music waited and a song played).
+        if model.keptSongFirst, let m = model.keptSong {
+            return TVNow(kind: .music, title: m.title, line: m.artist, art: m.art, playing: nil)
+        }
         if model.videoIsCurrent, let p = s.session, !p.showName.isEmpty {
             return TVNow(kind: .video, title: p.showName, line: p.seasonEpisode.map { "S\($0.season) E\($0.episode)" } ?? p.channel,
                          art: model.picture(for: p), playing: model.staleStatus ? nil : p.playing)

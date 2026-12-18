@@ -38,7 +38,9 @@ struct MusicNowControls: View {
             // The bar keeps its place before there's anything true to show on it.
             if music.duration > 0 && !model.staleStatus { MusicProgress(music: music) } else { ProgressPlaceholder() }
             // At the song's end with the TV still saying playing: an old word, shown stopped there.
-            MusicTransport(playing: model.songEnded(music) ? false : model.songPlaying(music), compact: compact)
+            // Before the TV's first answer, what the kept reading said (⏸ for a song that was playing), as the Remote's ⏯ does,
+            // never ▶ swapping to ⏸ a moment later (gate A on r7).
+            MusicTransport(playing: model.staleStatus ? music.playing : model.songEnded(music) ? false : model.songPlaying(music), compact: compact)
         }
     }
 }
@@ -111,9 +113,12 @@ struct MusicTab: View {
     var now: some View {
         VStack(spacing: 14) {
             if let m = music, !videoOn {
-                let ended = model.songEnded(m)
-                songStack(cover(Cover(url: URL(string: m.art)) { Color.clear }.opacity(stale || ended ? 0.45 : 1)),
-                          titles(m.title, [m.artist, m.album], caption: ended ? "Last played" : nil), MusicNowControls(music: m, compact: sideways))
+                // Never "Last played" from the reading kept from last time: only a fresh one says a song has stopped (gate A on
+                // r7: open flat said "Last played" with ▶ over the song playing, for a second).
+                let ended = !stale && model.songEnded(m)
+                songStack(cover(Cover(url: URL(string: m.art)) { Color.clear }.opacity(ended ? 0.45 : stale ? 0.6 : 1)),
+                          titles(m.title, [m.artist, m.album], caption: ended ? "Last played" : nil).matchedGeometryEffect(id: "titles", in: coverSpace, properties: .position),
+                          MusicNowControls(music: m, compact: sideways).matchedGeometryEffect(id: "controls", in: coverSpace))
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in if atTop, abs(stackTop - y) > 1 { stackTop = y } }
                 showOnTV
             } else if stale || model.status == nil {
@@ -191,11 +196,14 @@ struct MusicTab: View {
     }
     // Brings Mint's screen for this song to the front of the TV; it sends nothing, the song is already the TV's.
     @ViewBuilder var showOnTV: some View {
-        if model.status?.app != MediaSource.mint.pkg, model.nowMusic != nil {
+        // Only once the TV has said what's in front: from the kept reading it showed for a moment and went (gate A on r7).
+        if !model.staleStatus, model.status?.app != MediaSource.mint.pkg, model.nowMusic != nil {
             Button { model.tick(); model.post("music-now") } label: { Label("Show the song on the TV", systemImage: "tv") }
                 .font(.footnote.weight(.medium)).foregroundStyle(.secondary).frame(minHeight: 44)
         }
     }
+    // Up next's one curve, opening and closing, from the key and from the list's own close alike.
+    static let queueSpring = Animation.spring(response: 0.42, dampingFraction: 0.86)
     static let recentTitle = "Recently played"
     var showsRecent: Bool { mintHome.rows.contains { $0.title == Self.recentTitle && !$0.items.isEmpty } }
     var extras: (song: String, playing: Bool, pausedAt: Int)? {
@@ -225,25 +233,30 @@ struct MusicTab: View {
                     .aspectRatio(1, contentMode: .fit).frame(width: 64, height: 64)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .matchedGeometryEffect(id: "cover", in: coverSpace)
-                titles(m.title, [m.artist, m.album], caption: model.songEnded(m) ? "Last played" : nil)
+                titles(m.title, [m.artist, m.album], caption: !stale && model.songEnded(m) ? "Last played" : nil)
+                    .matchedGeometryEffect(id: "titles", in: coverSpace, properties: .position)
             }
             MusicNowControls(music: m)
-            QueueList(dismiss: { withAnimation(.easeOut(duration: 0.25)) { showing.on = false } })
+                .matchedGeometryEffect(id: "controls", in: coverSpace)
+            QueueList(dismiss: { withAnimation(Self.queueSpring) { showing.on = false } })
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         }
         .padding(.horizontal, 20).padding(.top, 6)
     }
     var body: some View {
         Group {
+            // One copy of the cover, the names and the keys at any moment, each moved by its matched geometry on the one spring,
+            // and only the queue list itself coming and going: the two pages crossfading drew the cover, the names and the
+            // keys twice over, ghosted (gate A on r7, real-q-mid).
             if !panes, showing.on, hasSong, let m = music {
-                queueMode(m).transition(.opacity)
+                queueMode(m).transition(.asymmetric(insertion: .identity, removal: .identity))
             } else if panes {
                 FoldSplit {
                     ScrollView { now.padding(.horizontal, 20).padding(.top, Self.paneTop).padding(.bottom, 20) }.modifier(MusicSeenHeight(seen: $seen)).modifier(MusicVisible(bottom: $visibleBottom, atTop: $atTop)).backToTop()
                 } right: {
                     // Open flat, Up next is the right pane's while it's open.
                     if showing.on, hasSong {
-                        QueueList(dismiss: { withAnimation(.easeOut(duration: 0.25)) { showing.on = false } }).padding(.horizontal, 20).padding(.top, Self.paneTop)
+                        QueueList(dismiss: { withAnimation(Self.queueSpring) { showing.on = false } }).padding(.horizontal, 20).padding(.top, Self.paneTop)
                     } else {
                         ScrollView { belowPlayer.padding(.horizontal, 20).padding(.top, Self.paneTop).padding(.bottom, 20) }.backToTop().modifier(PaneFoot())
                     }
@@ -256,7 +269,7 @@ struct MusicTab: View {
                     }
                     .padding(.bottom, 16)
                 }
-                .transition(.opacity)
+                .transition(.asymmetric(insertion: .identity, removal: .identity))
                 .modifier(MusicSeenHeight(seen: $seen))
                 .modifier(MusicVisible(bottom: $visibleBottom, atTop: $atTop))
                 .modifier(MusicWidth(width: $pageWidth))
@@ -264,7 +277,7 @@ struct MusicTab: View {
             }
         }
         .environment(\.keysInScroll, true)
-        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: showing.on)
+        .animation(Self.queueSpring, value: showing.on)
         // Leaving the tab closes Up next, so Music opens on the player next time.
         .onDisappear { showing.on = false }
     }

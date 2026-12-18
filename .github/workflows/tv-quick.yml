@@ -69,7 +69,7 @@ jobs:
             && python3 -c 'import sys; f,p=sys.argv[1:]; m="if args[1] == \"touch\" || args[1] == \"drag\" {"; s=open(f).read(); assert m in s; open(f,"w").write(s.replace(m, open(p).read()+m, 1))' "$F" $GITHUB_WORKSPACE/ci/flick-hands/devicehub-path.swift \
             && swift build -c release 2>&1 | tail -1)
           D=/tmp/dh/.build/release/devicehubctl
-          open -a DeviceHub; sleep 10
+          open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
           date
           if has island; then
             # And the real one, where the simulator will show it: the app up on a show playing (its "island" pose lets

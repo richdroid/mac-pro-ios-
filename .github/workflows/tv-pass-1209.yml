@@ -57,7 +57,7 @@ jobs:
           M=http://127.0.0.1:9002
           git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
           D=/tmp/dh/.build/release/devicehubctl
-          open -a DeviceHub; sleep 10
+          open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
           shot() {
             local name=$1 display=$2 wait=$3 address=$4; shift 4
             xcrun simctl launch "$DEVICE" local.macpro.TV -address $address -typeLog YES "$@"

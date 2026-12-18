@@ -85,12 +85,14 @@ struct TitleRoute: Hashable { let id: UUID }
         guard let r = ref else { return }
         if r.type == "series" {
             await loadEpisodes(model)
-            about = meta?.about
+            // The card's own words stay where it had them: the catalogue's came a moment later and replaced them in front
+            // of him (gate A on r7, flick-flat). Only a card without any takes the catalogue's.
+            if item.about?.isEmpty != false { about = meta?.about }
         } else {
             await findStreams()
             let d = await TVBridge.data(TVBridge.url("/api/tv/stremio-meta?type=\(r.type)&id=\(r.imdb)"), timeout: 15)
             let m = await Task.detached(priority: .userInitiated) { d.flatMap { try? JSONDecoder().decode(StremioMeta.self, from: $0) } }.value
-            if let a = m?.about, !a.isEmpty { about = a } else if let a = item.about { about = a }
+            if let a = item.about, !a.isEmpty { about = a } else if let a = m?.about, !a.isEmpty { about = a }
         }
     }
     func loadEpisodes(_ model: TVModel) async {
@@ -99,7 +101,7 @@ struct TitleRoute: Hashable { let id: UUID }
         findingEpisodes = true; episodesFailed = false; episodesEmpty = false
         let m = await NextUp.meta(r.imdb)
         findingEpisodes = false
-        if let m { apply(m, model); if about == nil { about = m.about } }
+        if let m { apply(m, model); if about == nil, item.about?.isEmpty != false { about = m.about } }
         else { episodesFailed = true; episodesEmpty = NextUp.answeredEmpty.contains(r.imdb) }
     }
     private func apply(_ m: StremioMeta, _ model: TVModel) {
@@ -261,10 +263,10 @@ struct TitlePage: View {
         // While its start runs, the light goes round the card's edge, as on everything loading (ruling 9, 11-05; gate A on
         // r2: "Loading…" sat for 7 s with nothing moving).
         .overlay {
-            if st.sentToken != nil, let s = model.starting, s.token == st.sentToken, s.title == st.cardItem.title, !s.failed, !model.isOnTV(st.cardItem, st.target.source) {
-                LoadingRing(radius: Self.cardRadius).transition(.opacity)
-            }
+            if ringOn { LoadingRing(radius: Self.cardRadius).transition(.opacity) }
         }
+        // The light finishes by fading, a beat with the chip's change, not cut on the same frame (gate A on r7, blocker D).
+        .animation(.easeOut(duration: 0.35), value: ringOn)
         .clipShape(RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous).strokeBorder(.white.opacity(0.12)) }
         // The carry is read in a modifier of its own: each frame under his finger redraws the card and nothing else on
@@ -308,6 +310,10 @@ struct TitlePage: View {
         .accessibilityAction(named: "Play on the TV") { throwIt(CGSize(width: 0, height: -2000)) }
         .frame(maxWidth: .infinity)
     }
+    var ringOn: Bool {
+        guard st.sentToken != nil, let s = model.starting, s.token == st.sentToken, s.title == st.cardItem.title, !s.failed else { return false }
+        return !model.isOnTV(st.cardItem, st.target.source)
+    }
     @GestureState private var touching = false
     @State private var nudge = false
     @State private var choosingEpisode = false
@@ -328,6 +334,8 @@ struct TitlePage: View {
             VStack(spacing: 6) { chips(onTV: onTV, starting: starting) }
         }
         .lineLimit(1)
+        // "Playing on the TV" comes in as a crossfade, as every other step of the chip's words does.
+        .animation(.easeOut(duration: 0.25), value: onTV)
     }
     // The start's step on this card: only a start of this title (tokens are positional, s0, s1, so the title is checked
     // too). Once the start is let go and before the TV names the film, "Loading…" stays (never back to "Starting…").
@@ -359,21 +367,48 @@ struct TitlePage: View {
     }
     // Where the flick will start, said under the card with Start over as a real key (12-16 reviews, all three: a "▶ Resume"
     // pill on the card looked like Play and, tapped on the card's foot, silently switched to Start over).
+    var resumeWanted: Bool {
+        guard let p = st.progress, p > 0.01, p < 0.97, !(st.isSeries && st.meta == nil) else { return false }
+        return !model.isOnTV(st.cardItem, st.target.source)
+    }
+    // The line going: faded where it is, its room kept until the chip has said "Playing on the TV", then closed on a
+    // spring (gate A on r7, blocker D: the line vanished, the streams jumped up 20 pt, the light stopped and the chip
+    // swapped, all in one frame, the moment the flick worked).
+    @State private var resumeLeaving = false
+    @State private var resumeWords = ""
     @ViewBuilder var resumeLine: some View {
-        if let p = st.progress, p > 0.01, p < 0.97, !(st.isSeries && st.meta == nil), !model.isOnTV(st.cardItem, st.target.source) {
-            HStack(spacing: 8) {
-                Text(st.startOver ? "Plays from the start" : "Resumes" + (resumeClock(p).map { " at " + $0 } ?? " where you left off"))
-                    .lineLimit(1).minimumScaleFactor(0.85)
-                Spacer(minLength: 8)
-                Button { model.tick(); withAnimation(.easeOut(duration: 0.2)) { st.startOver.toggle() } } label: {
-                    Text(st.startOver ? "Resume instead" : "Start over").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
-                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        let wanted = resumeWanted
+        Group {
+            if wanted || resumeLeaving {
+                let words = wanted ? (st.startOver ? "Plays from the start" : "Resumes" + (st.progress.flatMap(resumeClock).map { " at " + $0 } ?? " where you left off")) : resumeWords
+                HStack(spacing: 8) {
+                    Text(words).lineLimit(1).minimumScaleFactor(0.85)
+                    Spacer(minLength: 8)
+                    Button { model.tick(); withAnimation(.easeOut(duration: 0.2)) { st.startOver.toggle() } } label: {
+                        Text(st.startOver ? "Resume instead" : "Start over").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+                .font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.75))
+                .contentTransition(.opacity)
+                .padding(.bottom, 6)
+                .opacity(wanted ? 1 : 0)
+                .allowsHitTesting(wanted)
+                .animation(.easeOut(duration: 0.25), value: wanted)
+                .onAppear { if wanted { resumeWords = words } }
+                .onChange(of: words) { _, w in if wanted { resumeWords = w } }
+                .transition(.opacity)
             }
-            .font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.75))
-            .contentTransition(.opacity)
-            .padding(.bottom, 6)
+        }
+        .onChange(of: wanted) { was, now in
+            guard was, !now else { if now { resumeLeaving = false }; return }
+            resumeLeaving = true
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 650_000_000)
+                guard !resumeWanted else { return }
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.9)) { resumeLeaving = false }
+            }
         }
     }
     func chipText(_ t: String, icon: String?, lit: Bool) -> some View {
@@ -565,11 +600,18 @@ struct TitlePage: View {
             // A show: which episode the card carries, and the way to another, first under the card (12-16 reviews: the
             // episodes sat under the whole stream list, and nothing said the card's episode could change). It opens the
             // seasons and episodes in place; a pick closes it.
-            if st.isSeries, st.meta != nil { episodeChooser.padding(.bottom, 18) }
+            // Its place is there from the first frame while the episodes come, the row waiting dimmed, so "Episodes ·
+            // Finding episodes…" is never swapped for this row and "Streams" in front of him (gate A on r7, open-show).
+            let episodesOut = st.isSeries && st.meta == nil && st.episodesFailed
+            if st.isSeries, !episodesOut {
+                episodeChooser.padding(.bottom, 18)
+                    .opacity(st.meta == nil ? 0.45 : 1).allowsHitTesting(st.meta != nil)
+                    .animation(.easeOut(duration: 0.25), value: st.meta == nil)
+            }
             if st.ref != nil {
-                // A show whose episodes haven't come (still finding them, or they failed) shows that here, under its
-                // right name: "Streams" over "Couldn't get the episodes" read wrong (later list 11-26).
-                SectionTitle(st.isSeries && st.meta == nil ? "Episodes" : "Streams")
+                // A show whose episodes didn't come shows that here, under its right name: "Streams" over "Couldn't get
+                // the episodes" read wrong (later list 11-26).
+                SectionTitle(episodesOut ? "Episodes" : "Streams")
                 streamList
             }
 
@@ -606,7 +648,9 @@ struct TitlePage: View {
                 }
             }
             // While finding, the place of three rows is held, so what's under doesn't jump when they come (12-16 review).
-            .frame(minHeight: st.finding || st.findingEpisodes ? StreamRow.height * 3 + 16 : StreamRow.height, alignment: .topLeading)
+            // As many as this title had last time (four the first time), so About under it doesn't move when they come
+            // (gate A on r7: "Finding streams…" held three rows and the list pushed About down).
+            .frame(minHeight: waitingForList ? Self.listHeight(StreamCache.keptCount(st.ref?.imdb ?? "")) : StreamRow.height, alignment: .topLeading)
         } else {
             let all = st.streams
             let shown = st.showsAllStreams ? all : Array(all.prefix(5))
@@ -630,6 +674,13 @@ struct TitlePage: View {
                 }
             }
         }
+    }
+    // Still finding the list (or the episodes it comes after).
+    var waitingForList: Bool { st.finding || st.findingEpisodes || (st.isSeries && st.meta == nil && !st.episodesFailed) || (st.video != nil && !st.noStreams) }
+    // The list's height for this many streams: up to five rows, and the "N more" key past five.
+    static func listHeight(_ n: Int) -> CGFloat {
+        let rows = CGFloat(min(max(n, 1), 5))
+        return StreamRow.height * rows + 8 * (rows - 1) + (n > 5 ? 8 + 48 : 0)
     }
     // MARK: episodes
     @ViewBuilder var episodeChooser: some View {
@@ -821,7 +872,11 @@ struct TitleGround: View {
                 .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.28)], startPoint: .top, endPoint: .bottom))
             LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
         }
-        .ignoresSafeArea()
+        // Not up into the top's safe area: drawn there, its frame began at the screen's top, under the lip, while only the
+        // part under the lip showed, so the wash was already halfway in at the lip's foot and stepped there, a flat strip
+        // behind the lip and a lighter page under it (gate B on r2 and gate A on r7, ~146 pt). From the page's own top, it
+        // starts at nothing, where the plain ground behind the lip (PageGround) is the same colour.
+        .ignoresSafeArea(edges: [.bottom, .horizontal])
         .allowsHitTesting(false)
     }
 }
