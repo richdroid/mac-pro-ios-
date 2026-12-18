@@ -850,7 +850,7 @@ jobs:
           # Unfold the Duo through Device Hub; display 3 is then live.
           # Someone else's code, built and run here, so a known version only: never whatever its latest commit is.
           git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
-          open -a DeviceHub; sleep 10
+          open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
           /tmp/dh/.build/release/devicehubctl "$DEVICE" pose open; echo "unfold exit $?"
           sleep 5
           # Open portrait first, the posture he holds: on 2026-11-06 the step's time ran out twice before or inside it, and
