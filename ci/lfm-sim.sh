@@ -9,13 +9,27 @@ sim_setup() {
   xcrun simctl list devices available | grep -m1 "$DEVICE"
   xcrun simctl boot "$DEVICE"
   xcrun simctl bootstatus "$DEVICE" -b
-  xcrun simctl install "$DEVICE" "$1"
+  [ -n "$1" ] && xcrun simctl install "$DEVICE" "$1"
+  # devicehubctl 0.9.0 alongside the pin, for its hinge only: a fold through SpringBoard's own test service that never
+  # touches DeviceHub (probe run 162: open flat and closed both landed with DeviceHub listing no controls).
+  git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dhh && (cd /tmp/dhh && git checkout -q 698df05 && swift build -c release 2>&1 | tail -1) & local hpid=$!
   git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
-  D=/tmp/dh/.build/release/devicehubctl
-  # Pointed at this device (Simulator.app's own flag) and given time, as the TV app's rig does (tv-app-1216.yml r3-r5, all four
-  # postures valid on the same runner after runs 158-160 here never attached with a bare "open -a DeviceHub; sleep 10").
-  open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"; sleep 20
+  # Only this build waited for: a bare wait would also wait on the step's tee (exec > >(tee ...)) and never return.
+  wait $hpid
+  D=/tmp/dh/.build/release/devicehubctl H=/tmp/dhh/.build/release/devicehubctl
+  # Pointed at this device (Simulator.app's own flag) and given time, as the TV app's rig does.
+  dh_open; sleep 20
   DH_SETUP=1 dh_ready
+}
+
+# DeviceHub from the selected Xcode, by its path. The xcode-27 image of 12-16 (20261216.0451.1) carries Xcode 27, 27.1
+# (selected), 27.2 and 27.3 RC, and "open -a DeviceHub" launches 27.3 RC's, whose new control bar devicehubctl can't read:
+# "No \"Closed\" control. This device has: " with an empty list on every job since (Rotation 158-161, main's TV and Mac Pro
+# shots, tv-app-1216; probe run 162). 27.1's is the one devicehubctl was made with.
+DH_APP="$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app"
+dh_open() {
+  if [ -d "$DH_APP" ]; then open "$DH_APP" --args -CurrentDeviceUDID "$DEVICE"
+  else echo "no DeviceHub at $DH_APP"; open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"; fi
 }
 
 # Device Hub answers for this device: its pose controls are listed (run 153's films job: DeviceHub opened 10 s after a
@@ -38,14 +52,14 @@ dh_ready() {
     if [ $i = 24 ] && [ "${DH_SETUP:-0}" = 1 ]; then
       echo "device hub still not attached: rebooting the simulator"
       xcrun simctl shutdown "$DEVICE"; sleep 3; xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
-      open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"; sleep 15
+      dh_open; sleep 15
     fi
     if [ $((i % 6)) = 0 ]; then
       echo "device hub not attached yet ($out)"
       # Brought forward with the device named, never quit: DeviceHub is Xcode 27's simulator host (there is no Simulator.app),
       # and quitting it cut CoreSimulatorService for the rest of run 155 ("Connection interrupted", every shot blank).
       # The device's display woken by a screenshot and a launch, as the TV rig does.
-      open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"
+      dh_open
       xcrun simctl io "$DEVICE" screenshot /tmp/wake.png > /dev/null 2>&1
       xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null 2>&1; sleep 2; xcrun simctl terminate "$DEVICE" com.apple.Preferences > /dev/null 2>&1
     fi
@@ -72,7 +86,15 @@ orient() {
 
 # Folded upright (display 1), open upright (display 3) or open flat (display 3).
 # A pose that Device Hub refuses (its controls gone) waits for it to attach again, then is tried once more.
-dh_pose() { local out; out=$($D "$DEVICE" pose $1 2>&1); dh_detached "$out" && { echo "pose $1 refused: $out"; dh_ready $1 && $D "$DEVICE" pose $1; }; return 0; }
+# Should DeviceHub never attach, closed and open are still swept by the hinge through SpringBoard (no turns without it).
+dh_pose() {
+  local out; out=$($D "$DEVICE" pose $1 2>&1)
+  dh_detached "$out" || return 0
+  echo "pose $1 refused: $out"
+  dh_ready $1 && { $D "$DEVICE" pose $1; return 0; }
+  case $1 in closed) $H "$DEVICE" hinge 0 1;; open) $H "$DEVICE" hinge 180 1;; partial) $H "$DEVICE" hinge 90 1;; esac || echo "hinge $1 failed"
+  return 0
+}
 folded() { dh_pose closed; sleep 4; orient portrait 1; }
 upright() { dh_pose open; sleep 8; orient portrait 3; sleep 4; }
 flat() { dh_pose open; sleep 6; orient landscape 3; sleep 4; }

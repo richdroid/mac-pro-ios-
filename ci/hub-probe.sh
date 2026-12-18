@@ -1,102 +1,67 @@
 #!/bin/bash
-# The Device Hub probe (a commit tagged [hub probe]): no app build, no shots, no films. Since 12-17 every job on the
-# xcode-27 runners (Rotation runs 158-161, main's TV and Mac Pro shots, tv-app-1216) gets "No \"Closed\" control. This
-# device has: " with an empty list from devicehubctl, so no fold or turn lands and every open shot is black. That
-# message means DeviceHub's window held no AXButton with the identifier "camera.viewfinder". This writes down what the
-# runner has (image, Xcode, DeviceHub, runtimes, device types, simctl's commands), what DeviceHub's windows really
-# hold at each step, the desktop, and whether a fold through SpringBoard's own test service (devicehubctl's hinge,
-# which never touches DeviceHub) lands. Everything goes in probe/, zipped onto the release by the workflow.
+# The Device Hub probe (a commit tagged [hub probe]): no app build, no shots, no films, about fifteen minutes.
+# Since 12-17 every job on the xcode-27 runners got "No \"Closed\" control. This device has: " with an empty list, so no
+# fold or turn landed and every open shot was black. Probe run 162 found why: the image of 12-16 (20261216.0451.1) carries
+# Xcode 27, 27.1 (selected), 27.2 and 27.3 RC, "open -a DeviceHub" launches 27.3 RC's, and its new control bar (Home, shot,
+# record, rotate, three pose buttons along the bottom) has no "camera.viewfinder" button for devicehubctl to find.
+# devicehubctl 0.9.0's hinge (through SpringBoard, no DeviceHub) did fold it open flat and closed.
+# This runs ci/lfm-sim.sh's own setup and postures (27.1's DeviceHub opened by path, the hinge as the fallback) with the
+# Settings app on screen, shoots both displays in each, then records 27.3's DeviceHub tree for a later devicehubctl fix.
+# Everything goes in probe/, zipped onto the release by the workflow.
 set +e
 P=probe
-mkdir -p $P
+mkdir -p $P dist
 log() { echo "== $* ($(date -u +%T))"; }
-# A command cut off after N seconds (macOS has no timeout).
-to() { perl -e 'alarm shift; exec @ARGV' "$@"; }
-
-{
-  log runner
-  echo "ImageOS=$ImageOS ImageVersion=$ImageVersion RUNNER_NAME=$RUNNER_NAME RUNNER_ARCH=$RUNNER_ARCH"
-  sw_vers; uname -a; sysctl -n hw.model hw.ncpu hw.memsize
-  log xcode
-  xcode-select -p; xcodebuild -version
-  for x in /Applications/Xcode*.app; do
-    echo "$x $(defaults read "$x/Contents/Info" CFBundleShortVersionString 2>/dev/null) $(defaults read "$x/Contents/version" ProductBuildVersion 2>/dev/null) -> $(readlink "$x")"
-    ls "$x/Contents/Developer/Applications" 2>/dev/null | sed 's/^/    /'
-  done
-  log devicehub apps
-  for a in /Applications/Xcode*.app/Contents/Developer/Applications/DeviceHub.app /Applications/DeviceHub.app; do
-    [ -d "$a" ] || continue
-    echo "$a $(defaults read "$a/Contents/Info" CFBundleShortVersionString) ($(defaults read "$a/Contents/Info" CFBundleVersion)) $(defaults read "$a/Contents/Info" CFBundleIdentifier)"
-  done
-  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -dump 2>/dev/null | grep -E '^path: .*DeviceHub\.app' | sort -u
-  ID=$(defaults read "$(xcode-select -p)/Applications/DeviceHub.app/Contents/Info" CFBundleIdentifier 2>/dev/null)
-  echo "DeviceHub defaults ($ID):"; defaults read "$ID" 2>&1 | head -60
-  log coresimulator
-  defaults read /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Resources/Info CFBundleVersion 2>&1
-  xcrun simctl list runtimes
-  xcrun simctl list devicetypes | grep -i -E 'duo|fold|flip'
-  xcrun simctl list devices
-  log simctl help
-  xcrun simctl help 2>&1
-  xcrun simctl help io 2>&1 | head -60
-  log tcc
-  sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,auth_value from access" 2>&1 | grep -i -E 'accessib|screen|postevent|listen' | head -40
-  log processes
-  pgrep -lf -i 'devicehub|simulator' | cut -c1-200
-} > $P/env.txt 2>&1
-
-DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
-echo "DEVICE=$DEVICE" >> $P/env.txt
-xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b > /dev/null
-
-# Both devicehubctls at once: the pin every workflow builds, and the newest (0.9.0: retries a window that lost its
-# pose controls, and has hinge, a fold through SpringBoard's test service with no DeviceHub involved).
-git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dhpin && (cd /tmp/dhpin && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build 2>&1 | tail -1) > $P/build-pin.txt 2>&1 &
-git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dhnew && (cd /tmp/dhnew && git log -1 --format='%h %ci %s' && swift build 2>&1 | tail -1) > $P/build-new.txt 2>&1 &
-swiftc -O ci/ax-dump.swift -o /tmp/ax-dump > $P/build-ax.txt 2>&1 &
-wait
-PIN=/tmp/dhpin/.build/debug/devicehubctl NEW=/tmp/dhnew/.build/debug/devicehubctl AX=/tmp/ax-dump
-
-stage() {
-  local n=$1
-  log "stage $n"
-  for p in $(pgrep -x DeviceHub); do ps -o pid=,lstart=,command= -p $p | cut -c1-250; done
-  $AX 40 8000 > $P/ax-$n.txt 2>&1
-  echo "ax: $(grep -c . $P/ax-$n.txt) lines, windows $(grep -m1 '^windows:' $P/ax-$n.txt), camera.viewfinder $(grep -c 'camera.viewfinder' $P/ax-$n.txt)"
-  screencapture -x $P/desktop-$n.png 2>&1
-  xcrun simctl io "$DEVICE" screenshot --display=1 $P/d1-$n.png > /dev/null 2>&1
-  xcrun simctl io "$DEVICE" screenshot --display=3 $P/d3-$n.png > /dev/null 2>&1
-  echo "d1 $(stat -f %z $P/d1-$n.png 2>/dev/null) d3 $(stat -f %z $P/d3-$n.png 2>/dev/null) bytes"
-  echo "pin controls: $(to 60 $PIN "$DEVICE" controls 2>&1 | tr '\n' ';')"
-  echo "new controls: $(to 90 $NEW "$DEVICE" controls 2>&1 | tr '\n' ';')"
+shots() {
+  xcrun simctl io "$DEVICE" screenshot --display=1 $P/$1-d1.png > /dev/null 2>&1
+  xcrun simctl io "$DEVICE" screenshot --display=3 $P/$1-d3.png > /dev/null 2>&1
+  echo "$1: d1 $(sips -g pixelWidth -g pixelHeight $P/$1-d1.png 2>/dev/null | awk '/pixel/{printf "%s ", $2}')$(stat -f %z $P/$1-d1.png) bytes, d3 $(sips -g pixelWidth -g pixelHeight $P/$1-d3.png 2>/dev/null | awk '/pixel/{printf "%s ", $2}')$(stat -f %z $P/$1-d3.png) bytes (black is 106123)"
 }
 
 {
-  log builds; cat $P/build-*.txt
-  stage booted
-  open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"; sleep 30
-  stage opened
-  sleep 60
-  stage waited
-  echo "new pose open: $(to 120 $NEW "$DEVICE" pose open 2>&1 | tr '\n' ';')"
-  stage newpose
-  # DeviceHub from the selected Xcode by its path (in case LaunchServices picks another Xcode's), quit first by its
-  # pid (this is the job's own VM); the simulator booted again after, as quitting DeviceHub shuts it down.
-  for p in $(pgrep -x DeviceHub); do kill $p; done; sleep 5
+  log runner
+  echo "ImageOS=$ImageOS ImageVersion=$ImageVersion RUNNER_NAME=$RUNNER_NAME"
+  sw_vers -productVersion; xcode-select -p; xcodebuild -version
+  ls -d /Applications/Xcode*.app
+  for a in /Applications/Xcode*.app/Contents/Applications/DeviceHub.app; do
+    echo "$a $(defaults read "$a/Contents/Info" CFBundleShortVersionString) ($(defaults read "$a/Contents/Info" CFBundleVersion))"
+  done
+  xcrun simctl list runtimes
+} > $P/env.txt 2>&1
+
+swiftc -O ci/ax-dump.swift -o /tmp/ax-dump > $P/build-ax.txt 2>&1 &
+AXB=$!
+
+{
+  . ci/lfm-sim.sh
+  log "sim_setup (DH_APP=$DH_APP)"
+  sim_setup ""
+  wait $AXB
+  for p in $(pgrep -x DeviceHub); do ps -o pid=,command= -p $p | cut -c1-250; done
+  echo "controls: $($D "$DEVICE" controls 2>&1 | tr '\n' ';')"
+  /tmp/ax-dump 40 8000 "$(pgrep -x DeviceHub | tr '\n' ' ')" > $P/ax-selected.txt 2>&1
+  screencapture -x $P/desktop-selected.png
+  xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null 2>&1; sleep 3
+  log folded; folded; shots folded
+  log upright; upright; shots upright
+  log flat; flat; shots flat
+  log folded again; folded; shots folded2
+  log "landscape folded"; orient landscape 1; shots fland
+  screencapture -x $P/desktop-postures.png
+
+  # The hinge alone, DeviceHub's answer aside.
+  log hinge; $H "$DEVICE" hinge 180 1; sleep 3; shots hinge-open; $H "$DEVICE" hinge 0 1; sleep 3; shots hinge-closed
+
+  # 27.3 RC's DeviceHub, for the record: quit 27.1's (this job's own VM, by pid), the simulator booted again (quitting
+  # DeviceHub shuts it down), then "open -a" as before.
+  log "27.3 DeviceHub"
+  for p in $(pgrep -x DeviceHub); do kill -9 $p; done; sleep 5
   xcrun simctl boot "$DEVICE" 2>/dev/null; xcrun simctl bootstatus "$DEVICE" -b > /dev/null
-  open "$(xcode-select -p)/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 40
-  stage explicit
-  # The fold through SpringBoard: open flat, then closed, each display shot after.
-  log hinge
-  echo "hinge 180: $(to 120 $NEW "$DEVICE" hinge 180 2 2>&1 | tr '\n' ';')"; sleep 4
-  xcrun simctl io "$DEVICE" screenshot --display=3 $P/hinge-open-d3.png > /dev/null 2>&1
-  xcrun simctl io "$DEVICE" screenshot --display=1 $P/hinge-open-d1.png > /dev/null 2>&1
-  echo "state: $(to 120 $NEW "$DEVICE" state 2>&1 | tr '\n' ';')"
-  echo "hinge 0: $(to 120 $NEW "$DEVICE" hinge 0 2 2>&1 | tr '\n' ';')"; sleep 4
-  xcrun simctl io "$DEVICE" screenshot --display=1 $P/hinge-closed-d1.png > /dev/null 2>&1
-  xcrun simctl io "$DEVICE" screenshot --display=3 $P/hinge-closed-d3.png > /dev/null 2>&1
-  echo "state: $(to 120 $NEW "$DEVICE" state 2>&1 | tr '\n' ';')"
-  ls -l $P/hinge-*.png
+  open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"; sleep 40
+  for p in $(pgrep -x DeviceHub); do ps -o pid=,command= -p $p | cut -c1-250; done
+  echo "controls (27.3): $($D "$DEVICE" controls 2>&1 | tr '\n' ';')"
+  /tmp/ax-dump 40 8000 "$(pgrep -x DeviceHub | tr '\n' ' ')" > $P/ax-newest.txt 2>&1
+  screencapture -x $P/desktop-newest.png
   log done
 } > $P/probe.log 2>&1
 cat $P/probe.log

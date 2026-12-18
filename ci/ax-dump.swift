@@ -3,7 +3,7 @@
 // DeviceHub's windows with their whole element tree. devicehubctl finds the pose buttons as the siblings of the
 // AXButton whose identifier is "camera.viewfinder"; "This device has: " with nothing after it means that button
 // wasn't in the window at all, and this tree says what is there instead.
-// usage: ax-dump [max depth] [max lines]
+// usage: ax-dump [max depth] [max lines] [DeviceHub pid] (probe run 162: NSRunningApplication gave pid -1 for 27.3's)
 import Cocoa
 import ApplicationServices
 
@@ -60,19 +60,19 @@ func walk(_ e: AXUIElement, _ depth: Int) {
   for c in k { walk(c, depth + 1) }
 }
 
-let hubs = NSWorkspace.shared.runningApplications.filter {
-  $0.executableURL?.lastPathComponent == "DeviceHub" || ($0.localizedName ?? "").contains("DeviceHub")
-}
-if hubs.isEmpty { print("-- DeviceHub isn't running") }
-for app in hubs {
-  print("-- \(app.localizedName ?? "?") pid=\(app.processIdentifier) id=\(app.bundleIdentifier ?? "?") url=\(app.bundleURL?.path ?? "?") active=\(app.isActive) hidden=\(app.isHidden) policy=\(app.activationPolicy.rawValue) finished=\(app.isFinishedLaunching)")
-  let ax = AXUIElementCreateApplication(app.processIdentifier)
+let hubPids: [pid_t] = args.count > 3 ? args[3].split(separator: " ").compactMap { pid_t($0) } : []
+if hubPids.isEmpty { print("-- DeviceHub isn't running") }
+for pid in hubPids {
+  let app = NSRunningApplication(processIdentifier: pid)
+  print("-- pid=\(pid) id=\(app?.bundleIdentifier ?? "?") url=\(app?.bundleURL?.path ?? "?")")
+  let ax = AXUIElementCreateApplication(pid)
   AXUIElementSetMessagingTimeout(ax, 5)
   var role: CFTypeRef?
   let err = AXUIElementCopyAttributeValue(ax, "AXRole" as CFString, &role)
   print("AXRole read: \(err.rawValue) \(role.map { "\($0)" } ?? "nil")")
   if let bar = attr(ax, "AXMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID() {
-    print("menus: \(kids(bar as! AXUIElement).map { str($0, "AXTitle") }.joined(separator: " | "))")
+    print("== menu bar")
+    for m in kids(bar as! AXUIElement) where !["Apple", "Edit", "Help"].contains(str(m, "AXTitle")) { walk(m, 1) }
   }
   let windows = ((attr(ax, "AXWindows") as? [AnyObject]) ?? []).compactMap {
     CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil

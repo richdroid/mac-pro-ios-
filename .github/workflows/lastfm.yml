@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   # A commit tagged [hub probe] runs only this: what DeviceHub shows on the runner and whether a fold lands, in about
-  # ten minutes, published as probe.zip and probe.txt (12-18: since 12-17 DeviceHub lists no pose controls on any
+  # fifteen minutes, published as probe.zip and probe.txt (12-18: since 12-17 DeviceHub lists no pose controls on any
   # xcode-27 job, every open shot is black, and only the release can be read without a token). Every other commit
   # skips it and runs the shots and films as before.
   probe:
@@ -37,7 +37,7 @@ jobs:
           set +e
           . ci/lfm-sim.sh
           zip -qr probe.zip probe
-          { echo "$GITHUB_SHA probe run $GITHUB_RUN_NUMBER"; grep -E "ImageVersion|^Xcode|^Build version|DeviceHub.app |^iOS" probe/env.txt; grep -E '^(== stage|ax:|d1 |pin controls|new controls|new pose|hinge|state)' probe/probe.log; } > probe.txt
+          { echo "$GITHUB_SHA probe run $GITHUB_RUN_NUMBER"; grep -E "ImageVersion|^Xcode |DeviceHub.app " probe/env.txt; grep -v -E 'Detected file type|Wrote screenshot|^ *$' probe/probe.log | cut -c1-400 | head -120; } > probe.txt
           release
           upload probe.zip probe.txt
   shots:
