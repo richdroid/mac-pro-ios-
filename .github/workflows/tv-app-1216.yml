@@ -238,7 +238,8 @@ jobs:
               film tour-$p $d 30 $M/live -tab 0 -pose tour -tourTabs 3,0,2,6
               film remote-cycle-$p $d 48 $M/rcycle -tab 0
               film typing-$p $d 30 $M/repisode -tab 0 -typeCycle YES
-              film episodes-$p $d 12 $M/repisode -tab 0 -pose episodes
+              # Opened, then closed by its own close 3 s later (gate A on r7: the close was never filmed).
+              film episodes-$p $d 16 $M/repisode -tab 0 -pose episodesclose
               film cold-open-$p $d 14 $M/repisode -tab 0
               film music-$p $d 16 $M/rmint -tab 2
               film queue-$p $d 14 $M/rmint -tab 2 -pose queue
