@@ -113,6 +113,39 @@ final class ImageStore {
         UserDefaults.standard.set(Array(k.suffix(12)), forKey: "keptPictures")
     }
     func warmKept() { warm(Self.kept().compactMap(URL.init(string:))) }
+    // A picture the next launch must draw on its very first frame (the Remote's last picture, the song's cover): kept on
+    // disk by its address, written now from memory if it was fetched before it was asked to be kept (gate A on r7: the
+    // kept picture was only an address, fetched after the first draw, so a cold open showed an empty box, a glyph, then
+    // the art).
+    func keepOnDisk(_ url: URL) {
+        Self.keep(url)
+        guard let file = Self.bannerFile(url), !FileManager.default.fileExists(atPath: file.path) else { return }
+        #if canImport(UIKit)
+        if let i = cached(url) {
+            struct Box: @unchecked Sendable { let i: TVImage }
+            let box = Box(i: i)
+            Task.detached(priority: .utility) { if let d = box.i.jpegData(compressionQuality: 0.88) { try? d.write(to: file, options: .atomic) } }
+            return
+        }
+        #endif
+        // Not in memory: the fetch writes it, now that it's on the kept list.
+        Task { _ = await self.load(url) }
+    }
+    // One kept picture read and decoded right here, before the first frame is drawn: only for the one or two pictures a
+    // cold open shows first (the Remote's, the song's cover), never while scrolling. Its blur's 16 px copy with it.
+    func primeNow(_ url: URL) {
+        guard cached(url) == nil, Self.kept().contains(url.absoluteString), let file = Self.bannerFile(url),
+              let d = try? Data(contentsOf: file), let i = Self.decode(d, maxPixels: 1400) else { return }
+        #if canImport(UIKit)
+        let scale = i.scale
+        cache.setObject(i, forKey: url as NSURL, cost: Int(i.size.width * i.size.height * scale * scale) * 4)
+        let sixteen = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { _ in i.draw(in: CGRect(x: 0, y: 0, width: 16, height: 16)) }
+        let six = UIGraphicsImageRenderer(size: CGSize(width: 6, height: 6)).image { _ in i.draw(in: CGRect(x: 0, y: 0, width: 6, height: 6)) }
+        smalls[url] = [16: sixteen, 6: six]
+        #else
+        cache.setObject(i, forKey: url as NSURL)
+        #endif
+    }
     // Pictures with nothing in them, like a white logo flattened onto white: known as soon as the picture is, so a
     // banner never draws the blank first.
     private var flats: Set<URL> = []

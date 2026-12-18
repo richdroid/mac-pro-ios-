@@ -983,6 +983,8 @@ struct RowList<Content: View>: View {
 struct MirrorView: View {
     @Environment(TVModel.self) var model
     @ObservedObject var store: MirrorStore
+    // The show on, for an episode the Mac sends no picture for: its still or poster comes from the show's own lookup.
+    @ObservedObject private var nextUp = NextUp.shared
     // Where it always has its place, it carries its own way to hide it, and the bar has no second one.
     var closable = false
     // A playing film is black on any capture of the screen, so its poster stands in, sat on a blurred copy of itself.
@@ -991,9 +993,9 @@ struct MirrorView: View {
         // Mint's song: its cover, sharp on its blur, never the dark box the capture of Mint's screen often was (audit of
         // 5b7b503).
         if model.musicIsCurrent, let m = model.nowMusic, !m.art.isEmpty { return URL(string: m.art) }
-        // Opening, before the first fresh reading: the last picture this Remote drew, dimmed, and nothing else, so the
-        // picture changes once, by one fade, to what's on (gate B on r2: empty box, a Home grid under the show's name, a
-        // glyph, then the art, in his main posture).
+        // Opening, before the first fresh reading: the last picture this Remote drew, read from its disk copy before the
+        // first frame (TVModel.init), dimmed, and nothing else, so the picture changes at most once, by one fade, to what's
+        // on (gate A on r7: an empty box, a glyph, then the art, in his main posture).
         if model.staleStatus, model.starting == nil, let k = UserDefaults.standard.string(forKey: Self.keptKey), let u = URL(string: k) { return u }
         // Opening, before a fresh reading: the song the kept status had on, rather than an empty box and then the TV's
         // glyph for seconds (pre-gate on r1, tour 11.6-14.6 s).
@@ -1004,8 +1006,29 @@ struct MirrorView: View {
         // still of the screen swapped for the poster a moment later (r17).
         // Playing or paused: a paused film is as black on a capture as a playing one, and swapping to the capture on pause
         // (and back on play) made the picture jump with every press (r18).
-        if model.videoIsCurrent, let s = model.status?.session, let p = model.poster(for: s) { return URL(string: p) }
+        if model.videoIsCurrent, let s = model.status?.session {
+            if let p = model.poster(for: s) { return URL(string: p) }
+            // A Stremio episode the Mac found no poster for: the episode's own still, else the show's poster, as one
+            // picture in the same frame and fade as a film's poster (gate A on r7: an empty purple box for 1.6 s, the TV
+            // glyph, then the still, each its own view).
+            if s.pkg == "com.stremio.one", let u = Self.showPicture(s, nextUp.series) { return URL(string: u) }
+        }
         return model.standInNow.flatMap(URL.init(string:))
+    }
+    // An episode's picture: its still when the show's episodes are known, else the show's poster; kept by the show and
+    // episode as the TV names them, so the next time the same episode is on (the next launch, or the Remote coming back
+    // to it) it's known from the first reading, before the show is looked up again.
+    static func showPicture(_ s: TVStatus.Session, _ series: NextUp.Series?) -> String? {
+        let key = "remote.show." + s.showName + "|" + (s.seasonEpisode.map { "\($0.season).\($0.episode)" } ?? "")
+        if let series, series.title.isEmpty == false, s.isShow(series.title) || TVStatus.Session.sameName(s.showName, series.title) {
+            let still = NextUp.cached(series.imdb)?.episodes.first(where: { $0.id == series.current })?.thumb
+            let pic = still.flatMap { $0.isEmpty ? nil : $0 } ?? (series.art.isEmpty ? nil : series.art)
+            if let pic {
+                if UserDefaults.standard.string(forKey: key) != pic { UserDefaults.standard.set(pic, forKey: key) }
+                return pic
+            }
+        }
+        return UserDefaults.standard.string(forKey: key)
     }
     static let keptKey = "remote.lastPicture"
     // The picture drawn, which only moves on to a new one once it's loaded, then fades in over what was there: the
@@ -1016,6 +1039,11 @@ struct MirrorView: View {
         if !model.mirrorLive { return 0 }
         if let s = model.starting, !s.played { return 1 }
         return model.filmOnScreen ? 2 : 3
+    }
+    // A Stremio episode whose show is still being looked up: its picture is a moment away.
+    var lookingUp: Bool {
+        guard model.videoIsCurrent, let s = model.status?.session, s.pkg == "com.stremio.one", s.seasonEpisode != nil else { return false }
+        return nextUp.series == nil
     }
     var body: some View {
         let film = drawn ?? self.film
@@ -1028,25 +1056,25 @@ struct MirrorView: View {
                 .transition(.opacity)
             } else if let s = model.starting, !s.played {
                 // While a flicked film starts, never the TV's own picture under its poster: a launcher still read through
-                // PosterOnBlur's first frames (r26). Dark until the poster's in; the TV's picture only once it plays.
-                NoPictureSoon()
-            } else if self.film != nil {
-                // A poster on its way (a film following a show): the dark glass until it's loaded and fades in, never the
-                // new film's TV glyph for the moment between (Remote gate 3: a grey glyph flashed for 0.25 s), unless it
-                // takes longer than that.
-                NoPictureSoon()
-            } else if model.mirrorLive && model.filmOnScreen {
+                // PosterOnBlur's first frames (r26). The start's own picture (StartingPicture) is opaque over this.
+                Color.black.opacity(0.25)
+            } else if model.mirrorLive && model.filmOnScreen && self.film == nil && !lookingUp {
                 // A film playing with no poster to stand in (YouTube, a stream without art): the stream is stopped for it, and
                 // the frame it left was the launcher from before the film, dimmed with a spinner for as long as it played
                 // (r32 repisode and ryoutube shots). Nor an empty box (r33: the wall's art is the poster it hasn't got, so
                 // that was always blank): the picture of what's on that there is (YouTube's, Stremio's own banner) as a
                 // poster is shown, sat on a blurred copy of itself, and nothing claiming to be the TV's screen.
                 // Never Stremio's own banner, though: the app doing the work isn't what he's watching (r34: its logo filled the
-                // picture for an episode with no poster). YouTube's banner is, near enough.
+                // picture for an episode with no poster). YouTube's banner is, near enough. With nothing, the title on the
+                // app's purple, as a start with no poster shows it: never the TV glyph (gate A on r7, "never a glyph").
                 if model.status?.session?.pkg != "com.stremio.one", let art = model.nowArt.flatMap(URL.init(string:)) {
                     PosterOnBlur(url: art).id(art).transition(.opacity)
-                } else if model.status?.session?.pkg == "com.stremio.one" { EpisodeStill() } else { NoPicture() }
+                } else { TitleCard(title: model.status?.session?.showName ?? "") }
             } else if model.mirrorLive {
+                // Also while the poster for what's just come on loads, or while the show is looked up for its picture: the
+                // picture that was there stays until the new one fades in over it, never a dark box or a glyph between
+                // (gate A on r7: the live picture went to an empty box for 0.1 s before a song's cover, and 1.6 s before an
+                // episode's still).
                 #if os(iOS)
                 ScreenPicture(live: model.live, store: store, art: model.nowArt)
                 #else
@@ -1066,18 +1094,41 @@ struct MirrorView: View {
         .settledAnimation(.easeOut(duration: 0.25), value: look)
         .task(id: self.film) {
             let next = self.film
-            guard let current = drawn else { drawn = .some(next); if let next, !model.staleStatus { UserDefaults.standard.set(next.absoluteString, forKey: Self.keptKey) }; return }
+            guard let current = drawn else {
+                drawn = .some(next)
+                if let next, !model.staleStatus { UserDefaults.standard.set(next.absoluteString, forKey: Self.keptKey); ImageStore.shared.keepOnDisk(next) }
+                return
+            }
             guard next != current else { return }
+            // Nothing to draw for a moment while the show on is looked up for its picture: what's there stays (up to 3 s),
+            // so the kept picture goes straight to the episode's own, not through the live screen.
+            if next == nil, lookingUp, current != nil {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                if Task.isCancelled { return }
+            }
             if let next, ImageStore.shared.cached(next) == nil { _ = await ImageStore.shared.load(next) }
-            if !Task.isCancelled { drawn = .some(next) }
+            if Task.isCancelled { return }
+            drawn = .some(next)
             if !model.staleStatus {
                 // What's on has no picture of its own (the live screen): nothing kept, so a cold open never shows an old poster.
-                if let next { UserDefaults.standard.set(next.absoluteString, forKey: Self.keptKey) } else { UserDefaults.standard.removeObject(forKey: Self.keptKey) }
+                if let next { UserDefaults.standard.set(next.absoluteString, forKey: Self.keptKey); ImageStore.shared.keepOnDisk(next) }
+                else { UserDefaults.standard.removeObject(forKey: Self.keptKey) }
             }
         }
         // Where it is, for a flick's screen to move onto it. Nothing moves this view, so the measure moves nothing.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.mirrorSlot = $0 }
         .onScreen { model.mirrorShown($0) }
+    }
+}
+// What's on, with no picture of it to be had: its name on the app's purple, as a start with no poster shows it.
+struct TitleCard: View {
+    let title: String
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(hex: 0x352B4E), Color(hex: 0x16121F)], startPoint: .top, endPoint: .bottom)
+            Text(title).font(.system(size: 20, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+                .multilineTextAlignment(.center).lineLimit(2).padding(.horizontal, 24)
+        }
     }
 }
 #if os(iOS)
@@ -1154,22 +1205,6 @@ private struct ScreenPicture: View {
 }
 #endif
 
-// A picture on its way: the dark glass for a moment, then the TV's glyph, so a picture that doesn't come is never an empty
-// box (audit of 5b7b503: the Remote's picture sat as a dark box).
-struct NoPictureSoon: View {
-    @State private var late = false
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.25)
-            if late { NoPicture().transition(.opacity) }
-        }
-        .task {
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.2)) { late = true } }
-        }
-    }
-}
-
 // A picture that can't be had: a TV, not a moon (an awake TV whose picture can't be had isn't asleep; asleep, the Remote
 // lays its own moon over everything).
 struct NoPicture: View {
@@ -1177,45 +1212,6 @@ struct NoPicture: View {
         ZStack {
             Color.black.opacity(0.25)
             Image(systemName: "tv").font(.system(size: 26, weight: .medium)).foregroundStyle(.white.opacity(0.55))
-        }
-    }
-}
-
-// A Stremio episode the Mac found no poster for: the episode's own still from the show's catalogue, as Playing shows it,
-// rather than a dark box with a TV glyph (review of dfd490e). The glyph only while there's none to be had.
-struct EpisodeStill: View {
-    @ObservedObject private var nextUp = NextUp.shared
-    @State private var still: String?
-    @State private var looked = false
-    // The still already known, so a return to the Remote draws it from the first frame.
-    var known: String? {
-        guard let s = nextUp.series else { return nil }
-        guard let e = NextUp.cached(s.imdb)?.episodes.first(where: { $0.id == s.current }), !e.thumb.isEmpty else {
-            // Kept from the last launch with its picture (ImageStore.keep), so a cold open draws the still at once.
-            return UserDefaults.standard.string(forKey: Self.keptKey(s))
-        }
-        return e.thumb
-    }
-    static func keptKey(_ s: NextUp.Series) -> String { "still." + s.imdb + "." + s.current }
-    var body: some View {
-        ZStack {
-            if let u = (still ?? known).flatMap(URL.init(string:)) {
-                Cover(url: u, mode: .fill) { Color.clear }.transition(.opacity)
-            } else if looked {
-                NoPicture()
-            } else {
-                // Looked for a moment without an answer yet: the glyph, rather than dark glass for as long as that takes.
-                NoPictureSoon()
-            }
-            // Until it's known there's no still, the dark glass: a cold launch on a show flashed the TV glyph for 0.4 s
-            // before the still (Remote gate 4).
-        }
-        .clipped()
-        .task(id: nextUp.series) {
-            guard let s = nextUp.series, let m = await NextUp.meta(s.imdb),
-                  let e = m.episodes.first(where: { $0.id == s.current }), !e.thumb.isEmpty else { still = nil; looked = true; return }
-            if let u = URL(string: e.thumb) { ImageStore.keep(u); UserDefaults.standard.set(e.thumb, forKey: Self.keptKey(s)) }
-            if still != e.thumb { withAnimation(.easeOut(duration: 0.25)) { still = e.thumb } }
         }
     }
 }
@@ -1748,15 +1744,38 @@ struct RemoteTab: View {
     // it, otherwise the middle of the screen, 40 pt wide (about the crease's width).
     static func crease(in g: GeometryProxy) -> CGRect {
         #if os(iOS)
+        let top = g.frame(in: .global).minY
         if #available(iOS 27.1, *), let r = g.reservedRegions(kind: .division, options: .includeInactive).first?.frame, r.width > r.height {
+            keepCrease(r.minY + top, r.height)
             return CGRect(x: 0, y: r.minY - 4, width: g.size.width, height: r.height + 8)
         }
-        let mid = UIScreen.main.bounds.height / 2 - g.frame(in: .global).minY
+        // The hinge's region as last reported on this screen, while the system hasn't reported it yet: it comes a few
+        // layouts after the first frame, and the board is only laid out again when something else changes it, so on every
+        // cold open the pad was laid out for a guessed crease and stepped 10-19 pt down with the TV's first answer (gate A
+        // on r7, co-mont: Back 355 → 374).
+        if let k = keptCrease() { return CGRect(x: 0, y: k.minY - top - 4, width: g.size.width, height: k.height + 8) }
+        let mid = UIScreen.main.bounds.height / 2 - top
         return CGRect(x: 0, y: mid - 20, width: g.size.width, height: 40)
         #else
         return CGRect(x: 0, y: g.size.height / 2 - 20, width: g.size.width, height: 40)
         #endif
     }
+    #if os(iOS)
+    // The hinge's band in screen points, by the screen's size, kept between launches.
+    static var creaseKey: String { let b = UIScreen.main.bounds; return "remote.crease.\(Int(b.width))x\(Int(b.height))" }
+    static var creaseSeen: [Double]?
+    static func keepCrease(_ y: CGFloat, _ h: CGFloat) {
+        let v = [Double(y), Double(h)]
+        guard creaseSeen != v else { return }
+        creaseSeen = v
+        UserDefaults.standard.set(v, forKey: creaseKey)
+    }
+    static func keptCrease() -> CGRect? {
+        if creaseSeen == nil, let v = UserDefaults.standard.array(forKey: creaseKey) as? [Double], v.count == 2 { creaseSeen = v }
+        guard let v = creaseSeen, v.count == 2 else { return nil }
+        return CGRect(x: 0, y: v[0], width: 0, height: v[1])
+    }
+    #endif
     // The Remote's board, folded, folded sideways and open upright (Richard, 2026-11-29: no top strip on the Remote; one
     // full-width picture with what's on written on it, one pause, a much bigger pad). Every piece is one view placed by
     // frame, at rest and while typing, so typing in and out moves things rather than swapping layouts: the picture is one
@@ -1912,6 +1931,10 @@ struct RemoteTab: View {
                     .transition(.opacity)
             }
         }
+        // Always the picture's whole size, whatever is in it: with nothing written on it (the home screen) the layer was an
+        // empty point in the middle, and the words coming in grew it from there, so the name was drawn inset and cut
+        // ("ple Song", "· Episode Two") for a frame or two (gate A on r7, rc-song and real-rc-a).
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: TVLook.card, style: .continuous))
         .allowsHitTesting(bar && session && !musicShown)
         .settledAnimation(.easeOut(duration: 0.25), value: named)
