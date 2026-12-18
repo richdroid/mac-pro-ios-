@@ -19,6 +19,12 @@ actor HistoryDB {
     // history being kept, the insights worked out or track lengths filled in on the one above (run 12: Charts still
     // turning at 9 s). WAL lets the two read and write at once.
     static let reader = HistoryDB(reader: true)
+    // A detail page's own connection (run 164 review, blocker 1: the upright artist page turned in hollow, his story 1.4 s
+    // after the tap): a page's story never waits behind Charts' pivots and collages queued on `reader`.
+    static let pages = HistoryDB(reader: true)
+    // How many plays each artist (album, song) has, sorted, for a page's rank, kept until the file changes (PRAGMA
+    // data_version): the rank was a group-by over every play, at every page opened.
+    var rankCounts: [String: (version: Int, counts: [Int])] = [:]
     private(set) var db: OpaquePointer?
     private let isReader: Bool
     static var url: URL {

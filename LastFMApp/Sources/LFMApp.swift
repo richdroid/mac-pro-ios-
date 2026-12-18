@@ -256,6 +256,12 @@ struct RootView: View {
             withTransaction(t) { path = posed }
         }
         .task {
+            // The artists' ranks worked out once the launch has settled, so the first artist page opened has its figures at
+            // the turn (run 164 review, blocker 1).
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            await Task.detached(priority: .utility) { await HistoryDB.pages.warmRanks() }.value
+        }
+        .task {
             // The build's poses for the 12-16 pages: tags, a friend, a biography, the date picker, a chosen stretch's report.
             guard ["tags", "friend", "bio", "date", "span"].contains(Pose.name) else { return }
             try? await Task.sleep(nanoseconds: 2_500_000_000)

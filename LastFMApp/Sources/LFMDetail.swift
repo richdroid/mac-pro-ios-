@@ -399,7 +399,7 @@ struct ArtistPage: View {
         if earlyInfo[name] == nil { earlyInfo[name] = Task(priority: .userInitiated) { await ArtistInfo.load(name) } }
         guard kept[name]?.story == nil, early[name] == nil else { return }
         let median = LengthFill.shared.median
-        early[name] = Task.detached(priority: .userInitiated) { await HistoryDB.reader.story(artist: name, median: median) }
+        early[name] = Task.detached(priority: .userInitiated) { await HistoryDB.pages.story(artist: name, median: median) }
     }
     @State private var apple: URL?
     @State private var similar: [Entry] = []
@@ -493,7 +493,7 @@ struct ArtistPage: View {
         if info == nil { let k = await ArtistInfo.load(name, keptOnly: true); if k.listeners != nil { info = k } }
         let pre = Self.early.removeValue(forKey: name)
         let preInfo = Self.earlyInfo.removeValue(forKey: name)
-        async let st = pre?.value ?? HistoryDB.reader.story(artist: name, median: median)
+        async let st = pre?.value ?? HistoryDB.pages.story(artist: name, median: median)
         async let c = ArtistArt.ref(name)
         let infoTask = preInfo ?? Task(priority: .userInitiated) { [name] in await ArtistInfo.load(name) }
         async let inf = infoTask.value
@@ -636,9 +636,9 @@ struct AlbumPage: View {
         let opened = Date()
         // What Last.fm said last time, in the first frame (any age; the fresh answer replaces it in place, 12-09).
         if info == nil { let k = await AlbumInfo.load(artist: artist, album: album, keptOnly: true); if k.listeners != nil { info = k } }
-        async let st = HistoryDB.reader.story(artist: artist, album: album, median: LengthFill.shared.median)
+        async let st = HistoryDB.pages.story(artist: artist, album: album, median: LengthFill.shared.median)
         async let inf = AlbumInfo.load(artist: artist, album: album)
-        image = await HistoryDB.reader.artURL(artist, album)
+        image = await HistoryDB.pages.artURL(artist, album)
         let story0 = await st
         guard !Task.isCancelled else { return }
         // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
@@ -745,7 +745,7 @@ struct TrackPage: View {
         let opened = Date()
         // What Last.fm said last time, in the first frame (any age; the fresh answer replaces it in place, 12-09).
         if info == nil, let k = await TrackInfo.load(s, keptOnly: true) { info = k }
-        async let st = HistoryDB.reader.story(artist: s.artist, track: s.title, median: LengthFill.shared.median)
+        async let st = HistoryDB.pages.story(artist: s.artist, track: s.title, median: LengthFill.shared.median)
         async let inf = TrackInfo.load(s)
         let story0 = await st
         guard !Task.isCancelled else { return }

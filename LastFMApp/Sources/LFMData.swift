@@ -227,9 +227,8 @@ extension HistoryDB {
         // Rank among his artists, albums or tracks: one more than how many he's played more.
         let group = track != nil ? "artist, track" : album != nil ? "artist, album" : "artist"
         let filter = album != nil && track == nil ? "WHERE album != ''" : ""
-        rows("SELECT SUM(c > ?), COUNT(*) FROM (SELECT COUNT(*) c FROM plays \(filter) GROUP BY \(group))", [st.plays]) { s in
-            st.rank = int(s, 0) + 1; st.of = int(s, 1)
-        }
+        let counts = rankCounts(group: group, filter: filter)
+        st.rank = counts.count - Self.firstAbove(st.plays, in: counts) + 1; st.of = counts.count
         if track == nil {
             if let album {
                 rows("SELECT track, COUNT(*) c FROM plays WHERE artist = ? AND album = ? GROUP BY track ORDER BY c DESC", [artist, album]) { s in
@@ -248,6 +247,25 @@ extension HistoryDB {
         }
         return st
     }
+    // Each group's play count, ascending, kept while the file is unchanged (another connection's commit moves data_version).
+    private func rankCounts(group: String, filter: String) -> [Int] {
+        var version = 0
+        rows("PRAGMA data_version") { version = int($0, 0) }
+        let key = group + "|" + filter
+        if let k = rankCounts[key], k.version == version { return k.counts }
+        var counts: [Int] = []
+        rows("SELECT COUNT(*) c FROM plays \(filter) GROUP BY \(group) ORDER BY c") { counts.append(int($0, 0)) }
+        rankCounts[key] = (version, counts)
+        return counts
+    }
+    // The index of the first count above n in an ascending list (its length if none is).
+    nonisolated static func firstAbove(_ n: Int, in a: [Int]) -> Int {
+        var lo = 0, hi = a.count
+        while lo < hi { let m = (lo + hi) / 2; if a[m] > n { hi = m } else { lo = m + 1 } }
+        return lo
+    }
+    // The artists' counts worked out ahead, so the first page opened doesn't pay for them.
+    func warmRanks() { _ = rankCounts(group: "artist", filter: "") }
     // Artists he played a lot who have gone quiet: at least `least` plays, none since `quietSince`; most played first,
     // each with his most played album's cover and when he last played them.
     func comebacks(quietSince: Int, least: Int = 40, limit: Int = 12) -> [Entry] {
