@@ -21,6 +21,8 @@ final class StreamCache {
         return a.streams
     }
     private static let fresh: TimeInterval = 600
+    // How many streams a title had at its last answer (four when it's never been asked), for its page to hold their room.
+    static func keptCount(_ imdb: String) -> Int { (UserDefaults.standard.dictionary(forKey: "streamCounts") as? [String: Int])?[imdb] ?? 4 }
     static func key(_ type: String, _ imdb: String, _ video: String) -> String { "\(type)/\(imdb)/\(video)" }
     func streams(type: String, imdb: String, video: String, again: Bool = false) async -> [StremioStream]? {
         let k = Self.key(type, imdb, video)
@@ -36,7 +38,11 @@ final class StreamCache {
         }
         entries[k] = Entry(at: Date(), task: task)
         let s = await task.value
-        if let s, !s.isEmpty { answered[k] = (Date(), s) }
+        if let s, !s.isEmpty {
+            answered[k] = (Date(), s)
+            var counts = UserDefaults.standard.dictionary(forKey: "streamCounts") as? [String: Int] ?? [:]
+            if counts[imdb] != s.count { counts[imdb] = s.count; UserDefaults.standard.set(counts.count > 200 ? [imdb: s.count] : counts, forKey: "streamCounts") }
+        }
         // Nothing found is worth asking again for next time.
         if s?.isEmpty != false, entries[k]?.task == task { entries[k] = nil }
         return s

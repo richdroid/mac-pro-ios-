@@ -195,7 +195,11 @@ struct RootView: View {
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
                 // A series opens on its episodes: the picker is the page's first step.
                 for _ in 0..<80 {
-                    if let item = BrowseStore.shared(.stremio).rows.flatMap(\.items).first(where: { $0.id == "tt1234567" || $0.stremioRef?.imdb == "tt1234567" }) { FlickCardButton.tap(model, item, .stremio); return }
+                    if let item = BrowseStore.shared(.stremio).rows.flatMap(\.items).first(where: { $0.id == "tt1234567" || $0.stremioRef?.imdb == "tt1234567" }) {
+                        // A card a finger could see: its poster drawn first (as in the pose below).
+                        if let u = URL(string: item.art) { _ = await ImageStore.shared.load(u) }
+                        FlickCardButton.tap(model, item, .stremio); return
+                    }
                     try? await Task.sleep(nanoseconds: 100_000_000)
                 }
             }
@@ -250,6 +254,10 @@ struct RootView: View {
                     // "-art" poses: the tile's picture is in memory first, as on his phone, so the page's arrival is judged
                     // with its poster and ground.
                     if pose.hasSuffix("-art"), let u = URL(string: item.art) { _ = await ImageStore.shared.load(u); _ = await ImageStore.shared.band(u); if let h = ImageStore.shared.cached(u) { _ = await ImageStore.shrunk(h, 16) } }
+                    // Every pose taps a card a finger could see: its poster drawn first (gate A on r7: the details and flick poses
+                    // tapped while Watch's covers were still grey, so the page opened on an empty poster box that the rig, not
+                    // the app, had made; sheet-os 17.25 s).
+                    else if let u = URL(string: item.art) { _ = await ImageStore.shared.load(u) }
                     FlickCardButton.tap(model, item, .stremio, ready: pose == "flickdemo-stream" || pose.hasPrefix("flick-")); return
                 }
                 try? await Task.sleep(nanoseconds: 100_000_000)

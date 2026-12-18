@@ -85,12 +85,14 @@ struct TitleRoute: Hashable { let id: UUID }
         guard let r = ref else { return }
         if r.type == "series" {
             await loadEpisodes(model)
-            about = meta?.about
+            // The card's own words stay where it had them: the catalogue's came a moment later and replaced them in front
+            // of him (gate A on r7, flick-flat). Only a card without any takes the catalogue's.
+            if item.about?.isEmpty != false { about = meta?.about }
         } else {
             await findStreams()
             let d = await TVBridge.data(TVBridge.url("/api/tv/stremio-meta?type=\(r.type)&id=\(r.imdb)"), timeout: 15)
             let m = await Task.detached(priority: .userInitiated) { d.flatMap { try? JSONDecoder().decode(StremioMeta.self, from: $0) } }.value
-            if let a = m?.about, !a.isEmpty { about = a } else if let a = item.about { about = a }
+            if let a = item.about, !a.isEmpty { about = a } else if let a = m?.about, !a.isEmpty { about = a }
         }
     }
     func loadEpisodes(_ model: TVModel) async {
@@ -99,7 +101,7 @@ struct TitleRoute: Hashable { let id: UUID }
         findingEpisodes = true; episodesFailed = false; episodesEmpty = false
         let m = await NextUp.meta(r.imdb)
         findingEpisodes = false
-        if let m { apply(m, model); if about == nil { about = m.about } }
+        if let m { apply(m, model); if about == nil, item.about?.isEmpty != false { about = m.about } }
         else { episodesFailed = true; episodesEmpty = NextUp.answeredEmpty.contains(r.imdb) }
     }
     private func apply(_ m: StremioMeta, _ model: TVModel) {
@@ -565,11 +567,18 @@ struct TitlePage: View {
             // A show: which episode the card carries, and the way to another, first under the card (12-16 reviews: the
             // episodes sat under the whole stream list, and nothing said the card's episode could change). It opens the
             // seasons and episodes in place; a pick closes it.
-            if st.isSeries, st.meta != nil { episodeChooser.padding(.bottom, 18) }
+            // Its place is there from the first frame while the episodes come, the row waiting dimmed, so "Episodes ·
+            // Finding episodes…" is never swapped for this row and "Streams" in front of him (gate A on r7, open-show).
+            let episodesOut = st.isSeries && st.meta == nil && st.episodesFailed
+            if st.isSeries, !episodesOut {
+                episodeChooser.padding(.bottom, 18)
+                    .opacity(st.meta == nil ? 0.45 : 1).allowsHitTesting(st.meta != nil)
+                    .animation(.easeOut(duration: 0.25), value: st.meta == nil)
+            }
             if st.ref != nil {
-                // A show whose episodes haven't come (still finding them, or they failed) shows that here, under its
-                // right name: "Streams" over "Couldn't get the episodes" read wrong (later list 11-26).
-                SectionTitle(st.isSeries && st.meta == nil ? "Episodes" : "Streams")
+                // A show whose episodes didn't come shows that here, under its right name: "Streams" over "Couldn't get
+                // the episodes" read wrong (later list 11-26).
+                SectionTitle(episodesOut ? "Episodes" : "Streams")
                 streamList
             }
 
@@ -606,7 +615,9 @@ struct TitlePage: View {
                 }
             }
             // While finding, the place of three rows is held, so what's under doesn't jump when they come (12-16 review).
-            .frame(minHeight: st.finding || st.findingEpisodes ? StreamRow.height * 3 + 16 : StreamRow.height, alignment: .topLeading)
+            // As many as this title had last time (four the first time), so About under it doesn't move when they come
+            // (gate A on r7: "Finding streams…" held three rows and the list pushed About down).
+            .frame(minHeight: waitingForList ? Self.listHeight(StreamCache.keptCount(st.ref?.imdb ?? "")) : StreamRow.height, alignment: .topLeading)
         } else {
             let all = st.streams
             let shown = st.showsAllStreams ? all : Array(all.prefix(5))
@@ -630,6 +641,13 @@ struct TitlePage: View {
                 }
             }
         }
+    }
+    // Still finding the list (or the episodes it comes after).
+    var waitingForList: Bool { st.finding || st.findingEpisodes || (st.isSeries && st.meta == nil && !st.episodesFailed) || (st.video != nil && !st.noStreams) }
+    // The list's height for this many streams: up to five rows, and the "N more" key past five.
+    static func listHeight(_ n: Int) -> CGFloat {
+        let rows = CGFloat(min(max(n, 1), 5))
+        return StreamRow.height * rows + 8 * (rows - 1) + (n > 5 ? 8 + 48 : 0)
     }
     // MARK: episodes
     @ViewBuilder var episodeChooser: some View {
@@ -821,7 +839,11 @@ struct TitleGround: View {
                 .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.28)], startPoint: .top, endPoint: .bottom))
             LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
         }
-        .ignoresSafeArea()
+        // Not up into the top's safe area: drawn there, its frame began at the screen's top, under the lip, while only the
+        // part under the lip showed, so the wash was already halfway in at the lip's foot and stepped there, a flat strip
+        // behind the lip and a lighter page under it (gate B on r2 and gate A on r7, ~146 pt). From the page's own top, it
+        // starts at nothing, where the plain ground behind the lip (PageGround) is the same colour.
+        .ignoresSafeArea(edges: [.bottom, .horizontal])
         .allowsHitTesting(false)
     }
 }
