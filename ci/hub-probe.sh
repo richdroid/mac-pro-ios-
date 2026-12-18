@@ -53,11 +53,14 @@ AXB=$!
   log hinge; $H "$DEVICE" hinge 180 1; sleep 3; shots hinge-open; $H "$DEVICE" hinge 0 1; sleep 3; shots hinge-closed
 
   # 27.3 RC's DeviceHub, for the record: quit 27.1's (this job's own VM, by pid), the simulator booted again (quitting
-  # DeviceHub shuts it down), then "open -a" as before.
+  # DeviceHub shuts it down), then the newest DeviceHub opened.
   log "27.3 DeviceHub"
   for p in $(pgrep -x DeviceHub); do kill -9 $p; done; sleep 5
   xcrun simctl boot "$DEVICE" 2>/dev/null; xcrun simctl bootstatus "$DEVICE" -b > /dev/null
-  open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"; sleep 40
+  # By path: in run 163 "open -a" brought back 27.1's (LaunchServices reopens the one last run).
+  NEWEST=$(ls -d /Applications/Xcode_*.app/Contents/Applications/DeviceHub.app | sort -V | tail -1)
+  echo "newest: $NEWEST"
+  open "$NEWEST" --args -CurrentDeviceUDID "$DEVICE"; sleep 40
   for p in $(pgrep -x DeviceHub); do ps -o pid=,command= -p $p | cut -c1-250; done
   echo "controls (27.3): $($D "$DEVICE" controls 2>&1 | tr '\n' ';')"
   /tmp/ax-dump 40 8000 "$(pgrep -x DeviceHub | tr '\n' ' ')" > $P/ax-newest.txt 2>&1
