@@ -60,7 +60,8 @@ struct HubTitle: View {
         // own width, and a long album's title pushed the whole page off the left edge (run 11).
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         // The page runs under the side strip (12-08); its title still stops at the strip's clock and Back.
-        .padding(.trailing, strip)
+        // Room for its keep-out box and fade (TitleEdge below), so a title that fits is never faded.
+        .padding(.trailing, strip > 0 ? strip + 8 + ClearOfStrip.backOverhang + TitleEdge.fade : 0)
         // No sideways slide as the page scrolls (fidelity-audit-1214 F4: a WP page title scrolls up with the page, never
         // drifts left; "avoid animating the Panorama title", hh202912).
         // Where it is, for continuum's title flip (F25): the page's title as its own layer while the page grows in.
@@ -71,7 +72,10 @@ struct HubTitle: View {
         // WP7 cut a page title that didn't fit at the screen's edge, never wrapped; here the edge is the page's (the side
         // strip's leading edge folded): "rock and a hard place" ran under the strip's island and clock (Richard, 11-27).
         // A plain bounds clip, open to the left (the parallax slides it off that way) and above and below the letters.
-        .clipShape(RightEdge())
+        // Folded the page runs under the side strip, whose clock and Wi-Fi stand a little out past its edge: the title ends
+        // short of its keep-out box (the strip's width plus 8 pt, plus their overhang), fading over 20 pt so no letter is
+        // sliced against the clock (warden #52, run 160 lfm-album "saffron harb|", lfm-span "the past 3 d|" at the clock).
+        .mask { TitleEdge(keep: strip > 0 ? strip + 8 + ClearOfStrip.backOverhang : 0) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text)
         .accessibilityAddTraits(.isHeader)
@@ -149,6 +153,9 @@ struct SectionHead: View {
             Spacer(minLength: 8)
             if let trailing { Text(trailing).font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1) }
         }
+        // On a page under the side strip, a head that starts beside its clock, Wi-Fi or Back stops short of them (warden #52,
+        // run 160 lfm-search: the count "37" under Back).
+        .clearOfBox()
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
@@ -646,6 +653,22 @@ enum Diag {
 #endif
 
 // Everything left of a view's right edge: a clip for type that may run past the page but never under the side strip.
+// A title's mask: open to the left and above and below; at the right it ends `keep` short of the frame's edge, faded.
+struct TitleEdge: View {
+    let keep: CGFloat
+    static let fade: CGFloat = 20
+    var body: some View {
+        if keep > 0 {
+            HStack(spacing: 0) {
+                Rectangle()
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: Self.fade)
+                Color.clear.frame(width: keep)
+            }
+            .padding(.leading, -4000).padding(.vertical, -400)
+        } else { RightEdge() }
+    }
+}
+
 struct RightEdge: Shape {
     func path(in r: CGRect) -> Path { Path(CGRect(x: r.minX - 4000, y: r.minY - 400, width: r.maxX - r.minX + 4000, height: r.height + 800)) }
 }

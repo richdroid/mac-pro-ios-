@@ -412,6 +412,7 @@ extension EnvironmentValues {
 }
 private struct PageBleedKey: EnvironmentKey { static let defaultValue = EdgeInsets() }
 private struct StripInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+private struct BoxFootKey: EnvironmentKey { static let defaultValue: CGFloat = -.infinity }
 private struct InW8HubKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     var inW8Hub: Bool { get { self[InW8HubKey.self] } set { self[InW8HubKey.self] = newValue } }
@@ -425,6 +426,9 @@ extension EnvironmentValues {
     // The Duo's side strip's width at the page's far edge (folded and open flat; 0 upright). Pages run under it; only type
     // at the top, beside its clock and Back, stops short of it.
     var stripInset: CGFloat { get { self[StripInsetKey.self] } set { self[StripInsetKey.self] = newValue } }
+    // Where the strip's keep-out box (clock, Wi-Fi, Back) ends, in the page's own content space (PageSpace) at rest: a row
+    // whose top is above it sits beside the box. -infinity outside a Page under the strip (nothing is beside it).
+    var boxFoot: CGFloat { get { self[BoxFootKey.self] } set { self[BoxFootKey.self] = newValue } }
 }
 
 // A page's scroll: content, the bottom air, and back to the top when its tab is tapped again.
@@ -463,6 +467,8 @@ struct Page<C: View>: View {
                         .frame(width: g.size.width + under)
                         .padding(.leading, side.leading)
                         .padding(.trailing, side.trailing - under)
+                        // The content's own space, unmoved by scrolling, for rows that keep clear of the strip's box.
+                        .coordinateSpace(.named(PageSpace.name))
                 }
                 .contentMargins(.top, max(0, first), for: .scrollContent)
                 .contentMargins(.bottom, Win.foot(g), for: .scrollContent)
@@ -490,6 +496,9 @@ struct Page<C: View>: View {
             .environment(\.pageWidth, g.size.width + under)
             .environment(\.pageBleed, EdgeInsets(top: 0, leading: side.leading, bottom: 0, trailing: side.trailing - under))
             .environment(\.stripInset, under)
+            // The box's foot in the content's space at rest: the scroll's top is the page's top less the safe area it runs
+            // under, and the content starts `first` below it.
+            .environment(\.boxFoot, under > 0 ? StripBox.bottom - (g.frame(in: .global).minY - g.safeAreaInsets.top + max(0, first)) : -.infinity)
         }
     }
 }
@@ -555,6 +564,38 @@ struct ClearOfStrip: ViewModifier {
 }
 extension View {
     func clearOfStrip() -> some View { modifier(ClearOfStrip()) }
+    func clearOfBox() -> some View { modifier(ClearOfBox()) }
+    func belowStripBox() -> some View { modifier(BelowStripBox()) }
+}
+
+// A Page's content space (scrolling never moves a row in it), where rows find whether they start beside the strip's box.
+enum PageSpace { static let name = "lfm.page.content" }
+
+// A row that may or may not start beside the strip's box (a section head deep in a list, or at the top of search's
+// results): only when its top is above the box's foot is it drawn short of the strip, as clearOfStrip does. Its own top is
+// read outside the padding, so the padding never moves what it's decided from.
+struct ClearOfBox: ViewModifier {
+    @Environment(\.stripInset) private var strip
+    @Environment(\.boxFoot) private var foot
+    @State private var top: CGFloat = .infinity
+    func body(content: Content) -> some View {
+        content
+            .padding(.trailing, strip > 0 && top < foot ? strip + 8 + ClearOfStrip.backOverhang : 0)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(PageSpace.name)).minY } action: { top = $0 }
+    }
+}
+
+// Text that runs the page's width (a biography's paragraphs, the date picker's columns) starts below the strip's box
+// instead of under Back: moved down just far enough, nothing narrowed (warden #52, run 160 lfm-bio and lfm-date).
+struct BelowStripBox: ViewModifier {
+    @Environment(\.stripInset) private var strip
+    @Environment(\.boxFoot) private var foot
+    @State private var top: CGFloat = .infinity
+    func body(content: Content) -> some View {
+        content
+            .padding(.top, strip > 0 && top.isFinite ? max(0, foot - top) : 0)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(PageSpace.name)).minY } action: { top = $0 }
+    }
 }
 // Scrolled content passes under the box hidden, never drawn over the strip's glyphs: the page less its top-right corner.
 // The box's left edge fades over 36 pt instead of slicing through letters: a hub at rest left a section's words cut

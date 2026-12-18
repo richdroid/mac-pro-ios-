@@ -860,6 +860,7 @@ struct BioPage: View {
                             .font(.zune(size: 18.667)).foregroundStyle(S.soft).padding(.top, S.head)
                     }
                     .padding(.horizontal, S.margin)
+                    .belowStripBox()
                     .transition(.opacity)
                 } else {
                     WPDots().padding(.horizontal, S.margin)

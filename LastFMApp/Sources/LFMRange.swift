@@ -114,7 +114,7 @@ struct DatePickPage: View {
             VStack(alignment: .leading, spacing: S.section) {
                 AppTitle(text: "choose date", besideBack: true)
                 Text(from ? "from" : "to").font(.zune(size: 20)).foregroundStyle(S.soft).padding(.horizontal, S.margin)
-                WPDatePicker(day: $day).padding(.horizontal, S.margin)
+                WPDatePicker(day: $day).padding(.horizontal, S.margin).belowStripBox()
                 Button {
                     if from { RangeChoice.shared.fromDay = day } else { RangeChoice.shared.toDay = day }
                     dismiss()
