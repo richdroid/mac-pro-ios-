@@ -34,7 +34,11 @@ struct MacAudio: Decodable, Equatable {
 final class SpeakerStore {
     static let shared = SpeakerStore()
     // nil: not asked yet; false: the bridge has no such endpoint, so the key stays hidden.
-    private(set) var available: Bool?
+    // Kept from the last launch's answer, so the key is drawn lit (or not at all) from the first frame: open upright the
+    // key waited dimmed for an answer that never came within the shot, while open flat it was lit (gate A on r7, G).
+    private(set) var available: Bool? = UserDefaults.standard.object(forKey: "speaker.available") as? Bool {
+        didSet { if let a = available, a != oldValue { UserDefaults.standard.set(a, forKey: "speaker.available") } }
+    }
     private(set) var audio: MacAudio?
     private(set) var failed = false
     private(set) var choosing: String?
@@ -44,7 +48,17 @@ final class SpeakerStore {
     private var askedAt = Date.distantPast
     func loadIfDue() async {
         if available == true || Date().timeIntervalSince(askedAt) > 60 { await load() }
+        // No answer at all at launch (the bridge still warming, the first request of a launch lost): asked again soon, a
+        // few times, rather than a minute on, while nothing is known yet.
+        var tries = 0
+        while answered == false, tries < 3, !Task.isCancelled {
+            tries += 1
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await load()
+        }
     }
+    // Whether the last ask had any answer from the bridge.
+    private var answered: Bool?
     // A note from an earlier choice isn't news the next time the sheet opens.
     func clearNote() { note = nil }
     func load() async {
@@ -52,9 +66,11 @@ final class SpeakerStore {
         askedAt = Date()
         var r = URLRequest(url: u); r.timeoutInterval = 8; r.cachePolicy = .reloadIgnoringLocalCacheData
         guard let (d, resp) = try? await URLSession.shared.data(for: r), let code = (resp as? HTTPURLResponse)?.statusCode else {
+            answered = false
             if available == true { failed = true }
             return
         }
+        answered = true
         if code == 404 { available = false; return }
         guard code == 200, let a = try? JSONDecoder().decode(MacAudio.self, from: d) else { failed = available == true; return }
         available = true; failed = false
