@@ -1084,7 +1084,9 @@ struct MirrorView: View {
                 // (gate A on r7: the live picture went to an empty box for 0.1 s before a song's cover, and 1.6 s before an
                 // episode's still).
                 #if os(iOS)
-                ScreenPicture(live: model.live, store: store, art: model.nowArt)
+                // Never an app's own banner as what's on (ambienceArt, not nowArt): Stremio's logo stood in for an episode on its
+                // way, over the home screen's still (gate A on r7, ep-arr 13.20 s).
+                ScreenPicture(live: model.live, store: store, art: model.ambienceArt)
                 #else
                 if let m = store.image { Image(tv: m).resizable().scaledToFit() }
                 #endif
@@ -1178,7 +1180,9 @@ private struct ScreenPicture: View {
                     ZStack {
                         if live.stalled { NoPicture() }
                         // With no art either, the TV's glyph under the light, never an empty box (gate 3, first arrival).
-                        else if art == nil { NoPicture().overlay { LoadingRing(radius: TVLook.card) } }
+                        // With no art either, the app's purple under the light: never an empty box, and never the TV glyph for a
+                        // picture that is only on its way (gate A on r7, "never a glyph").
+                        else if art == nil { TitleCard(title: "").overlay { LoadingRing(radius: TVLook.card) } }
                         else if let u = art.flatMap(URL.init(string:)) {
                             // What's on, sharp on its blur, while the TV's picture comes: the half-dark blur alone read as an
                             // empty box (audit of 5b7b503). The light runs round the picture's edge, as it does round every
