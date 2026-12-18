@@ -118,7 +118,9 @@ struct AppTitle: View {
             .foregroundStyle(.white)
             .lineLimit(1)
             .frame(height: across ? PageCaps.height : nil, alignment: .center)
-            .padding(.leading, S.margin + (across ? 64 - S.margin : 0))
+            // Beside Back as the hubs and detail pages put it, 64 pt in from the page's margin (run 164 review, #52: the plain
+            // pages had it 24 pt nearer, touching Back's disc).
+            .padding(.leading, S.margin + (across ? 64 : 0))
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -1081,7 +1083,9 @@ struct WPScroll<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @State private var ends = ScrollEnds()
     @State private var place = ScrollPosition()
+    @State private var pending: CGFloat?
     @State private var pulled: CGFloat = 0
+    private var keyed: String? { keep.map { "\($0)|\(W8.on ? "w8" : "wp")" } }
     var body: some View {
         // One stack, as the scroll lays its content out itself (its default spacing and alignment): the squeeze is of the
         // whole, never of each piece.
@@ -1091,10 +1095,22 @@ struct WPScroll<Content: View>: View {
                     .overlay(alignment: .top) { Color.clear.frame(height: 1).id(WPScrollTop.id) }
             }
             .scrollPosition($place)
+            // Kept per layout (run 164 review, blocker 5: posture-inner came back upright at the top). Open flat is another
+            // page under the same name (W8's panes): made there at its top, it wrote 0 over the upright place. And the place
+            // is found again only once the page is long enough to hold it (Charts' rows land after the page is made; scrolled
+            // to before, the scroll stopped at its top), never recorded meanwhile.
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
-                if let keep { ScrollKeep.y[keep] = y }
+                if let k = keyed, pending == nil { ScrollKeep.y[k] = y }
             }
-            .onAppear { if let keep, let y = ScrollKeep.y[keep], y > 4 { place.scrollTo(y: y) } }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height + $0.contentInsets.top + $0.contentInsets.bottom - $0.containerSize.height } action: { _, room in
+                if let p = pending, room >= p - 1 { place.scrollTo(y: p); pending = nil }
+            }
+            .onAppear {
+                if let k = keyed, let y = ScrollKeep.y[k], y > 4 { pending = y; place.scrollTo(y: y) }
+            }
+            // A place that never fits (the list came back shorter) is let go, so it never jumps under his finger later.
+            .task(id: pending == nil) { if pending != nil { try? await Task.sleep(nanoseconds: 4_000_000_000); pending = nil } }
+            .onScrollPhaseChange { _, new in if new == .interacting { pending = nil } }
             .onScrollGeometryChange(for: ScrollEnds.Pull.self) { ScrollEnds.Pull($0) } action: { _, p in
                 ends.pull = p
                 if p.by > pulled { pulled = p.by }
