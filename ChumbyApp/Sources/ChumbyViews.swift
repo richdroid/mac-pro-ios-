@@ -2471,7 +2471,8 @@ struct NowPlaying: View {
                                     if playing { Image(systemName: "music.note").font(.system(size: 30, weight: .semibold)).foregroundStyle(.white) }
                                     else { OctopusMark(color: .white.opacity(0.85), eyes: ChumbyPalette.hex(0x2c5bae), blink: 0.08).padding(14) }
                                 }
-                                .transition(.opacity)
+                                // Leaves only once the cover has faded in over it, so the square is never see-through.
+                                .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: 0.05).delay(0.4))))
                             }
                             if let i = f?.image { Image(platform: i).resizable().scaledToFill().transition(.opacity) }
                         }

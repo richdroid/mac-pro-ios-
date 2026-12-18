@@ -548,8 +548,13 @@ struct CalendarSyncRow: View {
                 guard let t = wake.lastSync else { return count + " · not sent yet" }
                 return count + " · checked " + PinnedSection.ago(t, now: ctx.date).lowercased()
             }()
+            // Too long for one line, it breaks before "checked" with no dot left hanging (gate B, 12-17).
+            let parts = line.components(separatedBy: " · ")
             HStack(spacing: 12) {
-                TwoLine("On the Chumby", line)
+                ViewThatFits(in: .horizontal) {
+                    TwoLine("On the Chumby", line).fixedSize(horizontal: true, vertical: false)
+                    TwoLine("On the Chumby", parts.joined(separator: "\n"))
+                }
                     .contentTransition(.opacity)
                     .animation(.easeOut(duration: 0.2), value: line)
                 Spacer(minLength: 8)
@@ -562,8 +567,10 @@ struct CalendarSyncRow: View {
                 .disabled(busy)
             }
             .padding(.trailing, 2)
-            .soloCard()
         }
+        // On the TimelineView, not inside it, so the list row's own glass is cleared and this is one card on the page's
+        // edges, not a card inside a card (gate B, 12-17).
+        .soloCard()
     }
 }
 // A small tag that says a calendar's events are all work, and switches it.
