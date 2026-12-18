@@ -76,7 +76,7 @@ jobs:
             && swift build -c release 2>&1 | tail -1)
           D=/tmp/dh/.build/release/devicehubctl
           # Pointed at this device (Simulator.app's own flag), and given time: r3 never attached in 2 minutes.
-          open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"; sleep 20
+          open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
           # Device Hub answers for this device before any fold or turn (r0, r1: "No control. This device has: " with an
           # empty list, so nothing unfolded or turned; the Rotation rig's fix, bde90ca): asked for up to 3 min, reopened every 30 s.
           # Detached only when it lists no controls at all; a pose it's already in is refused with the others listed.
@@ -95,12 +95,12 @@ jobs:
               if [ $i = 24 ]; then
                 echo "device hub still not attached: rebooting the simulator"
                 xcrun simctl shutdown "$DEVICE"; sleep 3; xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
-                open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"; sleep 15
+                open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 15
               fi
               if [ $((i % 6)) = 0 ]; then
                 echo "device hub not attached yet ($out)"
                 # Brought forward with the device named, and the device's display woken by a screenshot and a launch.
-                open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"
+                open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"
                 xcrun simctl io "$DEVICE" screenshot /tmp/wake.png > /dev/null 2>&1
                 xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null 2>&1; sleep 2; xcrun simctl terminate "$DEVICE" com.apple.Preferences > /dev/null 2>&1
               fi
