@@ -53,6 +53,18 @@ final class QueueStore: ObservableObject {
             return
         }
         misses = 0
+        apply(j, animated: true)
+        // Kept for the next launch, so Music opens with shuffle, repeat and Up next as they were rather than dimmed keys
+        // and an Up next key popping in a moment later (gate A on r7).
+        let file = Self.keptFile; Task.detached(priority: .utility) { try? data.write(to: file, options: .atomic) }
+    }
+    nonisolated static var keptFile: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("music-queue.json") }
+    init() {
+        if let d = try? Data(contentsOf: Self.keptFile), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], j["ok"] as? Bool == true {
+            apply(j, animated: false)
+        }
+    }
+    private func apply(_ j: [String: Any], animated: Bool) {
         let rows = j["items"] as? [[String: Any]] ?? []
         var seen: [String: Int] = [:]
         let next: [QueueItem] = rows.compactMap { x in
@@ -61,7 +73,7 @@ final class QueueStore: ObservableObject {
             let n = seen[id, default: 0]; seen[id] = n + 1
             return QueueItem(uid: "\(id)#\(n)", qid: id, title: title, artist: x["artist"] as? String ?? "", art: x["art"] as? String ?? "")
         }
-        if next != items { withAnimation(.snappy(duration: 0.25)) { items = next } }
+        if next != items { if animated { withAnimation(.snappy(duration: 0.25)) { items = next } } else { items = next } }
         let t = max((j["total"] as? NSNumber)?.intValue ?? 0, next.count)
         if t != total { total = t }
         if let s = (j["shuffle"] as? NSNumber)?.intValue, (s == 1) != shuffle { shuffle = s == 1 }

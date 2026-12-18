@@ -358,18 +358,24 @@ final class TVModel {
     }
     // Sound from the phone that isn't music. Mint's last song is still in the status then, but it isn't what's playing.
     var otherAirPlay: Bool { status?.airplay?.active == true && status?.airplay?.kind != "music" }
-    var nowMusic: TVStatus.Music? { otherAirPlay ? nil : status?.music }
+    var nowMusic: TVStatus.Music? { keptSongFirst ? keptSong : otherAirPlay ? nil : status?.music }
+    // The last song Mint played, kept between launches by itself.
+    @ObservationIgnored private(set) var keptSong: TVStatus.Music? = UserDefaults.standard.data(forKey: "music.keptSong").flatMap { try? JSONDecoder().decode(TVStatus.Music.self, from: $0) }
+    // Opened on Music, before the TV's first answer: the kept song is what the tab, the lip and the wall show, never the
+    // film the kept status may name (gate A on r7: Music empty under "Sample Series · S1 E2" while a song played).
+    var keptSongFirst: Bool { staleStatus && tab == 2 && keptSong != nil && starting == nil }
     // The cover of what's on, for the wall behind every page and the Playing tab's icon. Nothing while the phone plays
     // something of its own, rather than the cover of whatever played before.
     var nowArt: String? {
         if otherAirPlay { return nil }
+        if keptSongFirst { return keptSong?.art }
         if videoIsCurrent, let s = status?.session { return picture(for: s) }
         return status?.music?.art
     }
     // Whether another app's player, rather than Mint, is what's on. A paused player only counts if it's the app in
     // front, or a song would lose out to something long since left.
     var videoIsCurrent: Bool {
-        guard let s = status?.session, s.pkg != "com.codex.musicwebtv" else { return false }
+        guard !keptSongFirst, let s = status?.session, s.pkg != "com.codex.musicwebtv" else { return false }
         return s.playing || nowMusic == nil || s.pkg == status?.app
     }
     // A film playing, which the TV's screenshot leaves black: it never captures protected video.
@@ -499,6 +505,10 @@ final class TVModel {
         // Open with what was last known; the live state replaces it moments later. A small file, read before the first
         // frame on purpose, so the app opens showing what it knew rather than empty.
         if let d = try? Data(contentsOf: Self.cacheFile) { status = try? JSONDecoder().decode(TVStatus.self, from: d) }
+        // The Remote's last picture and the kept song's cover, decoded now from their disk copies, so the first frame draws
+        // them rather than an empty box that a glyph and then the art replace (gate A on r7, blockers A and B).
+        if let k = UserDefaults.standard.string(forKey: MirrorView.keptKey), let u = URL(string: k) { ImageStore.shared.primeNow(u) }
+        if let a = (keptSong ?? status?.music)?.art, let u = URL(string: a) { ImageStore.shared.primeNow(u) }
         // The apps' banners kept from last time, decoded off the main thread now, so the Remote's tiles have them early
         // without anything reading the disk while drawing.
         warmBanners()
@@ -766,6 +776,13 @@ final class TVModel {
             }
             // Kept for the next launch, written off the main thread.
             if s.online { let file = Self.cacheFile; Task.detached(priority: .utility) { try? d.write(to: file, options: .atomic) } }
+            // The song, kept on its own: the status kept for the next launch may be a film's by then, and Music opened
+            // on its own tab drew an empty page under a lip naming the film until the TV answered (gate A on r7).
+            if s.online, let m = s.music, !m.title.isEmpty, m != keptSong {
+                keptSong = m
+                if let e = try? JSONEncoder().encode(m) { UserDefaults.standard.set(e, forKey: "music.keptSong") }
+                if let u = URL(string: m.art) { ImageStore.shared.keepOnDisk(u) }
+            }
         }
         settlePlayHold(s)
         if staleStatus {

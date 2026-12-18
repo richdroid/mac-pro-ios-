@@ -116,6 +116,23 @@ final class MusicDetailStore: ObservableObject {
         let parsed = await Task.detached(priority: .utility) { data.flatMap(MusicDetail.parse) }.value
         guard !Task.isCancelled, asked == song else { return }
         take(parsed, sent: sent)
+        // This song's words and queue, kept for the next launch: Music opened on the same song draws its Lyrics and Up next
+        // from the first frame, not a heading fading in a moment later (gate A on r7, mu-mont 11.96 s).
+        if let data, let d = detail, d == parsed || (parsed.map { TVStatus.Session.sameName($0.title, asked) } ?? false) {
+            UserDefaults.standard.set(asked, forKey: "music.detailSong")
+            let file = Self.keptFile; Task.detached(priority: .utility) { try? data.write(to: file, options: .atomic) }
+        }
+    }
+    nonisolated static var keptFile: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("music-detail.json") }
+    init() {
+        // The last song's answer, still: where its words were, not run on from then (the next answer moves it on).
+        if let name = UserDefaults.standard.string(forKey: "music.detailSong"), let d = try? Data(contentsOf: Self.keptFile), var m = MusicDetail.parse(d) {
+            m.playing = false
+            song = name
+            detail = m
+            present()
+            settle(fresh: true)
+        }
     }
     // A paused song moved from the phone's own bar: asked again once the move has reached the TV.
     func moved() {

@@ -15,7 +15,7 @@ extension Image { init(tv i: NSImage) { self.init(nsImage: i) } }
 #endif
 
 struct TVStatus: Decodable, Equatable {
-    struct Music: Decodable, Equatable { let title: String; let artist: String; let album: String; let art: String; let playing: Bool; let position: Double; let duration: Double; let sampledAt: Double }
+    struct Music: Codable, Equatable { let title: String; let artist: String; let album: String; let art: String; let playing: Bool; let position: Double; let duration: Double; let sampledAt: Double }
     struct Session: Decodable, Equatable {
         let pkg: String; let playing: Bool; let description: [String]
         // Where it is when the Mac looked, in ms, and on the Mac's clock; how long it runs if known; whether it can jump.
