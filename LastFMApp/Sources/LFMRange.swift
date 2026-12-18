@@ -13,6 +13,10 @@ import SwiftUI
 }
 
 struct AnyDays: View {
+    // Open flat the any-time page is a Windows 8.1 hub (run 164 review, #6/#61): the stretches in one section, the custom
+    // from-to in the next, each under the hub's own section header. Folded and upright, one WP page with both.
+    enum Part { case all, stretches, custom }
+    var part: Part = .all
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openRoute) private var open
     @Environment(\.paneLayout) private var pane
@@ -24,11 +28,20 @@ struct AnyDays: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHead(text: "any days").padding(.bottom, S.head)
-            // Charts' own pivot has the rolling stretches (past day … all time); these are the calendar ones it can't.
-            quick("yesterday") { LocalDay.span(LocalDay.today - 1, LocalDay.today - 1, now: now) }
-            quick("the past 3 days") { LocalDay.span(LocalDay.today - 2, LocalDay.today, now: now) }
-            quick(Self.lastMonthName) { LocalDay.lastMonth(now: now) }
+            if part == .all { SectionHead(text: "any days").padding(.bottom, S.head) }
+            if part != .custom {
+                // His presets (12-16, "Presets + custom"): the rolling ones Charts also has as pivot pages, then the calendar
+                // ones it can't (run 164 review: past day, 12 months and all time were only Charts' pivots).
+                quick("yesterday") { LocalDay.span(LocalDay.today - 1, LocalDay.today - 1, now: now) }
+                quick("the past 3 days") { LocalDay.span(LocalDay.today - 2, LocalDay.today, now: now) }
+                quick(Self.lastMonthName) { LocalDay.lastMonth(now: now) }
+                ForEach(Period.rolling, id: \.self) { p in rolling(p) }
+            }
+            if part != .stretches { custom }
+        }
+    }
+    @ViewBuilder private var custom: some View {
+        VStack(alignment: .leading, spacing: 0) {
             if pane {
                 // Open flat Windows 8.1's own DatePicker: month, day and year as three drop-downs in the page (run 157 early
                 // review: WP's black full-page picker open flat).
@@ -44,6 +57,14 @@ struct AnyDays: View {
             }
             .padding(.top, S.head)
         }
+    }
+    private func rolling(_ p: Period) -> some View {
+        Button { m.period = p; dismiss() } label: {
+            Text(p.name).font(.zune(size: 32, .light)).foregroundStyle(.white).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, S.pair)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
     }
 
     private var chosen: (from: Int, to: Int) { LocalDay.span(fromDay, toDay, now: now) }
@@ -108,8 +129,41 @@ struct AnyDays: View {
 struct DatePickPage: View {
     let from: Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.paneLayout) private var pane
     @State private var day = LocalDay.today
     var body: some View {
+        Group {
+            if pane { w8 } else { phone }
+        }
+        .sensoryFeedback(.selection, trigger: day)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { day = from ? RangeChoice.shared.fromDay : RangeChoice.shared.toDay; PushTurn.shared.pageReady() }
+    }
+    // Open flat Windows 8.1's own: a hub headed "choose date", the DatePicker's three drop-downs and a Done button (run 164
+    // review, #6/#61: lfm-date-open was still WP's black page of cells).
+    private var w8: some View {
+        W8Hub(title: "choose date", sections: [
+            Panel(0, from ? "from" : "to") {
+                VStack(alignment: .leading, spacing: S.section) {
+                    W8DateField(header: "", day: $day)
+                    Button {
+                        if from { RangeChoice.shared.fromDay = day } else { RangeChoice.shared.toDay = day }
+                        dismiss()
+                    } label: {
+                        Text("Done").font(.w8UI(15)).foregroundStyle(.white)
+                            .frame(minWidth: 120, minHeight: 34)
+                            .overlay(Rectangle().strokeBorder(.white, lineWidth: 2))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(W8Press())
+                }
+                .padding(.horizontal, S.margin)
+            },
+        ], width: { _ in 400 })
+        .background { Backdrop(ref: Ground.hubs.pick?.ref, dim: 0.2) }
+    }
+    private var phone: some View {
         Page(capsRow: true) {
             VStack(alignment: .leading, spacing: S.section) {
                 AppTitle(text: "choose date", besideBack: true)
@@ -126,11 +180,7 @@ struct DatePickPage: View {
             }
             .padding(.top, S.head)
         }
-        .sensoryFeedback(.selection, trigger: day)
         .background(Color.black)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear { day = from ? RangeChoice.shared.fromDay : RangeChoice.shared.toDay; PushTurn.shared.pageReady() }
     }
 }
 
@@ -138,10 +188,16 @@ struct DatePickPage: View {
 // this one. Swiped, a column lands on a cell; tapped, a cell becomes the choice. Never past today.
 struct WPDatePicker: View {
     @Binding var day: Int
-    var rows = 5
     @Environment(\.pageWidth) private var pageWidth
-    // The cell for the page's width (less its margins), at most WP's 160 px-ish: the picker's height follows from it.
-    private var cellGuess: CGFloat { min(160, max(80, (pageWidth - 2 * S.margin - 24) / 3)) }
+    // The cell for the page's width (less its margins): the three columns fill it, as the Toolkit's page does (run 164
+    // review: upright the picker took three quarters of the width).
+    private var cellGuess: CGFloat { min(210, max(80, (pageWidth - 2 * S.margin - 24) / 3)) }
+    // Five rows where they fit under the page's head with "done" still on the screen, else three, the chosen row in the
+    // middle either way (upright five 200 pt rows ran the chosen month off the foot: "december" cut).
+    private var rows: Int {
+        let room = Win.bounds.height - 330
+        return room >= cellGuess * 5 + 24 ? 5 : 3
+    }
     @State private var year = 2026
     @State private var month = 1
     @State private var date = 1
@@ -155,11 +211,13 @@ struct WPDatePicker: View {
             HStack(alignment: .top, spacing: 12) {
                 WPLoopColumn(values: Array(1...12), value: $month, cell: cell, rows: rows, loops: true,
                              top: { String(format: "%02d", $0) }, foot: { Calendar.current.monthSymbols[$0 - 1].lowercased() })
+                    .id("m-\(cell)")
                 WPLoopColumn(values: Array(1...LocalDay.daysIn(month: month, year: year)), value: $date, cell: cell, rows: rows, loops: true,
                              top: { String(format: "%02d", $0) }, foot: { weekday($0) })
-                    .id("\(year)-\(month)")
+                    .id("\(year)-\(month)-\(cell)")
                 WPLoopColumn(values: Array(firstYear...LocalDay.parts(LocalDay.today).year), value: $year, cell: cell, rows: rows, loops: false,
                              top: { String($0) }, foot: { _ in "" })
+                    .id("y-\(cell)")
             }
         }
         .frame(height: cellGuess * CGFloat(rows) + 6 * CGFloat(rows - 1))
@@ -213,10 +271,17 @@ struct WPLoopColumn: View {
         .frame(width: cell, height: cell * CGFloat(rows) + 6 * CGFloat(rows - 1))
         // Set once laid out as well (run 157 Fable review: a column set before its first layout sat a row off the others).
         .onAppear { pos = (reps / 2) * n + (values.firstIndex(of: value) ?? 0) }
-        .task {
-            try? await Task.sleep(nanoseconds: 60_000_000)
-            let want = (reps / 2) * n + (values.firstIndex(of: value) ?? 0)
-            pos = nil; pos = want
+        // Set again once laid out, twice, with a frame between letting go and setting (run 164 review: upright the month and
+        // year sat two rows below the day: nil and the same cell in one update are no change at all, so the column was never
+        // moved again after its first, unlaid-out setting).
+        .task(id: cell) {
+            for wait in [60, 250] as [UInt64] {
+                try? await Task.sleep(nanoseconds: wait * 1_000_000)
+                let want = (pos.map { ($0 / n) * n } ?? (reps / 2) * n) + (values.firstIndex(of: value) ?? 0)
+                pos = nil
+                try? await Task.sleep(nanoseconds: 20_000_000)
+                pos = want
+            }
         }
         .onChange(of: pos) { _, p in if let p, values[p % n] != value { value = values[p % n] } }
         .onChange(of: value) { _, v in
@@ -247,17 +312,19 @@ struct W8DateField: View {
     var body: some View {
         let p = LocalDay.parts(day), today = LocalDay.parts(LocalDay.today)
         let first = Store.shared.profile.map { Calendar.current.component(.year, from: $0.registered) } ?? 2002
-        HStack(alignment: .bottom, spacing: 10) {
-            W8DropDown(header: header, items: Array(1...12), selection: Binding(get: { p.month }, set: { set(p.year, $0, p.day) }),
-                       label: { Calendar.current.monthSymbols[$0 - 1].lowercased() })
-                .frame(width: 150)
-            W8DropDown(header: " ", items: Array(1...LocalDay.daysIn(month: p.month, year: p.year)), selection: Binding(get: { p.day }, set: { set(p.year, p.month, $0) }),
-                       label: { String($0) })
-                .frame(width: 70)
-            W8DropDown(header: " ", items: Array(min(first, today.year)...today.year), selection: Binding(get: { p.year }, set: { set($0, p.month, p.day) }),
-                       label: { String($0) })
-                .frame(width: 90)
+        // The header once, over the three (XAML's DatePicker); each field its own width, side by side from the margin.
+        VStack(alignment: .leading, spacing: 6) {
+            if !header.isEmpty { Text(header).font(.w8UI(15)).foregroundStyle(.white.opacity(0.8)) }
+            HStack(alignment: .top, spacing: 10) {
+                W8DropDown(header: "", items: Array(1...12), selection: Binding(get: { p.month }, set: { set(p.year, $0, p.day) }),
+                           label: { Calendar.current.monthSymbols[$0 - 1].lowercased() }, width: 140)
+                W8DropDown(header: "", items: Array(1...LocalDay.daysIn(month: p.month, year: p.year)), selection: Binding(get: { p.day }, set: { set(p.year, p.month, $0) }),
+                           label: { String($0) }, width: 64)
+                W8DropDown(header: "", items: Array(min(first, today.year)...today.year), selection: Binding(get: { p.year }, set: { set($0, p.month, p.day) }),
+                           label: { String($0) }, width: 84)
+            }
         }
+        .fixedSize()
     }
     private func set(_ y: Int, _ m: Int, _ d: Int) {
         day = min(LocalDay.key(year: y, month: m, day: min(d, LocalDay.daysIn(month: m, year: y))), LocalDay.today)

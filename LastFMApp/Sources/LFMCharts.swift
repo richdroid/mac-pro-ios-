@@ -59,7 +59,10 @@ struct ChartSummary: Sendable {
     static let shared = ChartsModel()
     // (-period N, -kind N, -grid N: the build's poses for a stretch, a kind and a collage other than the first.)
     // The week unless a pose asks for another (the past day is first in the row, the week stays the default).
-    var period: Period = Period.rolling[min(max(UserDefaults.standard.object(forKey: "period") == nil ? 1 : UserDefaults.standard.integer(forKey: "period"), 0), Period.rolling.count - 1)] { didSet { reload() } }
+    var period: Period = Period.rolling[min(max(UserDefaults.standard.object(forKey: "period") == nil ? 1 : UserDefaults.standard.integer(forKey: "period"), 0), Period.rolling.count - 1)] { didSet { if case .week(let w) = period { chosen = w }; reload() } }
+    // The last stretch he chose for himself (a past week, any days, "november"): its own pivot page beside the rolling ones,
+    // kept while he moves among them, so turning away from it never takes it out of the names (run 164 review, blocker 8).
+    var chosen: ChartWeek?
     var kind: Kind = UserDefaults.standard.object(forKey: "kind").flatMap { _ in Kind(rawValue: UserDefaults.standard.integer(forKey: "kind")) } ?? .albums { didSet { reload(); reloadBump() } }
     // The collage's sizes, up to 7x7 (Richard, 12-04: "more collage sizes … a drop down").
     static let sizes = [3, 4, 5, 6, 7]
@@ -135,7 +138,9 @@ struct ChartSummary: Sendable {
         defer { computing.remove(ck) }
         let sync = HistorySync.shared
         let w = window(p)
-        let db = HistoryDB.reader
+        // The stretch on screen on the pages' own connection (run 164 review, blocker 9: Charts a bare header ~4 s on the
+        // bundled mock): it never waits behind Start's insights, the twelve weeks and the stretches beside it on `reader`.
+        let db = p == period ? HistoryDB.pages : HistoryDB.reader
         var list: [Entry] = []
         var sum: ChartSummary?
         if sync.complete || sync.coveredFrom <= w.from {
@@ -174,6 +179,8 @@ struct ChartSummary: Sendable {
         if let hit = bumpCache[k] { bump = hit.0; bumpRanks = hit.1; bumpWeeks = hit.2; return }
         guard HistorySync.shared.complete || HistorySync.shared.coveredFrom < Int(Clock.now.timeIntervalSince1970) - 90 * 86400 else { return }
         Task {
+            // After the stretch on screen (2 s at most): the twelve weeks are far down the three months' page.
+            for _ in 0..<10 where cache[key(period, kind)] == nil { try? await Task.sleep(nanoseconds: 200_000_000) }
             let cal = Calendar.current
             guard let ws = cal.dateInterval(of: .weekOfYear, for: Clock.now)?.start else { return }
             let now = Int(Clock.now.timeIntervalSince1970) + 1
@@ -251,11 +258,17 @@ struct ChartsTab: View {
     @State private var page: Int
     init(top: Int) {
         self.top = top
-        _page = State(initialValue: Self.pages(ChartsModel.shared.period).firstIndex(of: ChartsModel.shared.period) ?? 0)
+        _page = State(initialValue: Self.pages(ChartsModel.shared).firstIndex(of: ChartsModel.shared.period) ?? 0)
     }
     private var m: ChartsModel { ChartsModel.shared }
-    private var pages: [Period] { Self.pages(m.period) }
-    private static func pages(_ p: Period) -> [Period] { if case .week = p { return Period.rolling + [p] }; return Period.rolling }
+    private var pages: [Period] { Self.pages(m) }
+    private static func pages(_ m: ChartsModel) -> [Period] { Period.rolling + (m.chosen.map { [.week($0)] } ?? []) }
+    // The pivot's page as the stretch says, read as the pager is made: a stretch chosen on the any-time page while Charts was
+    // under it makes the pager anew (its names changed) already on that stretch's page. Set afterwards, it whirled through
+    // the pages between and landed on "30 days" with the choice gone (run 164 any-days, ad1.jpg 25.3-27.6 s).
+    private var pageNow: Binding<Int> {
+        Binding(get: { page >= pages.count ? page : (pages.firstIndex(of: m.period) ?? page) }, set: { page = $0 })
+    }
     var body: some View {
         Group {
             if pane {
@@ -313,7 +326,7 @@ struct ChartsTab: View {
                     }
                 }
             } else {
-                Pager(.pivot, page: $page, top: top,
+                Pager(.pivot, page: pageNow, top: top,
                       // The kinds and the way to any week on one row under the names (12-08, "the bottom like bar behavior is
                       // stupid": WP7's application bar along the foot is gone; share sits with the collage it shares).
                       accessory: AnyView(kindRow.padding(.horizontal, S.margin)),
@@ -332,6 +345,7 @@ struct ChartsTab: View {
                               .task(id: "\(m.kind.rawValue)|\(m.generation)") { m.ensure(p) }
                           }
                       } + [Panel(pages.count, "world") { WorldChart(kind: m.kind) }])
+                      .id("\(m.chosen?.from ?? 0)-\(m.chosen?.to ?? 0)")
             }
         }
         .onAppear { m.appear(); if let i = pages.firstIndex(of: m.period), i != page { page = i } }
@@ -341,6 +355,17 @@ struct ChartsTab: View {
         // A page of its own on the one stack (run 150 review B4: it was an iOS sheet with a "close" capsule): WP7's full-mode
         // ListPicker folded and upright, a W8 page open flat; Back is the system's.
         .task {
+            // The build's poses for a custom from-to (#61, run 164 review: no still showed a chart or collage for one): dec 1
+            // to dec 12 of this year, named as the any-time page names it, on its own pivot page.
+            if Pose.name == "range" || Pose.name == "range-collage" {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                let t = LocalDay.today, y = LocalDay.parts(t).year
+                let lo = LocalDay.key(year: y, month: 12, day: 1), hi = min(LocalDay.key(year: y, month: 12, day: 12), t)
+                let now = Int(Clock.now.timeIntervalSince1970)
+                let r = LocalDay.span(min(lo, hi), hi, now: now)
+                m.period = .week(ChartWeek(from: r.from, to: r.to, name: AnyDays.say(min(lo, hi)) + " – " + AnyDays.say(hi)))
+                return
+            }
             guard Pose.name == "weeks" else { return }
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             for _ in 0..<20 where PushTurn.shared.busy { try? await Task.sleep(nanoseconds: 300_000_000) }
@@ -667,36 +692,27 @@ struct WeekPicker: View {
         Group {
             Group {
                 if pane {
-                    // Open flat: his years on the left, the chosen year's weeks on the right, so no row runs across the
-                    // fold with a pane of air between its name and its count (review 2026-11-14, item 16).
-                    FoldSplit {
-                        Page {
-                            VStack(alignment: .leading, spacing: S.head) {
-                                HubTitle(text: "any time", size: 72)
-                                AnyDays().padding(.horizontal, S.margin).padding(.bottom, S.head)
-                                SectionHead(text: "weeks").padding(.horizontal, S.margin)
-                                VStack(alignment: .leading, spacing: 0) {
-                                    ForEach(years, id: \.self) { y in yearRow(y, weeks: byYear[y]?.count ?? 0, on: y == (year ?? years.first)) }
-                                }
-                                .padding(.horizontal, S.margin)
+                    // Open flat a Windows 8.1 hub (run 164 review, #6/#61: a WP-size title over two panes of its own, the
+                    // drop-downs jumbled, "2026 49 weeks" headed twice): the hub's header, then its sections side by side,
+                    // each under its own header: the stretches, the custom days, his years, and the chosen year's weeks.
+                    let y = year ?? years.first
+                    W8Hub(title: "any time", sections: [
+                        Panel(0, "stretches") { AnyDays(part: .stretches).padding(.horizontal, S.margin) },
+                        Panel(1, "custom") { AnyDays(part: .custom).padding(.horizontal, S.margin) },
+                        Panel(2, "weeks") {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(years, id: \.self) { yy in yearRow(yy, weeks: byYear[yy]?.count ?? 0, on: yy == y) }
                                 if m.weeks.isEmpty { WPDots().padding(.top, S.head) }
                             }
-                            .padding(.top, S.head)
-                        }
-                    } right: {
-                        if let y = year ?? years.first {
-                            Page {
-                                VStack(alignment: .leading, spacing: S.head) {
-                                    SectionHead(text: String(y), trailing: "\(byYear[y]?.count ?? 0) weeks")
-                                    VStack(spacing: 0) { ForEach(byYear[y] ?? []) { w in WeekRow(w: w) { m.period = .week(w); dismiss() } } }
-                                }
+                            .padding(.horizontal, S.margin)
+                        },
+                        Panel(3, y.map(String.init) ?? "") {
+                            VStack(spacing: 0) { ForEach(y.flatMap { byYear[$0] } ?? []) { w in WeekRow(w: w) { m.period = .week(w); dismiss() } } }
                                 .padding(.horizontal, S.margin)
-                                .padding(.top, S.section + S.head)
-                            }
-                            .id(y)
-                            .transition(.opacity)
-                        }
-                    }
+                                .id(y)
+                                .transition(.opacity)
+                        },
+                    ], width: { [300, 360, 260, 440][$0] })
                     .sensoryFeedback(.tick, trigger: year)
                 } else {
                     // A page like every pushed page (run 157 early review: a ScrollView of its own left a black band across

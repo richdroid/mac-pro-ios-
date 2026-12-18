@@ -164,6 +164,9 @@ jobs:
             shot bio$x $d 9 -tab 0 -pose bio
             shot date$x $d 8 -tab 0 -pose date
             shot span$x $d 9 -tab 0 -pose span
+            # A custom from-to (dec 1 - 12) charted on its own pivot page, then its collage (#61, run 164 review).
+            shot range$x $d 11 -tab 1 -pose range
+            shot range-collage$x $d 13 -tab 1 -pose range-collage
             shot scrobble-queue$x $d 9 -hub scrobbling -scrobbleState connected -mockQueue YES
             # States the first rounds never showed: the other shelves, a 5×5 of artists, a year of tracks.
             shot loved$x $d 9 -tab 2 -shelf 3

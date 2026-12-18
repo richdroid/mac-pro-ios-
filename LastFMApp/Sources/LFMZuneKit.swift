@@ -1360,6 +1360,9 @@ struct W8DropDown<T: Hashable>: View {
     let label: (T) -> String
     var accent: Color = S.accent
     var demo = false
+    // The field's width (XAML's ComboBox takes its own): the date picker's three are narrower than the default 180, which
+    // they overflowed into one another (run 164 review, lfm-weeks-open: five segments and a left edge 16 pt past the margin).
+    var width: CGFloat = 180
     @State private var open = false
     @State private var shown = false
     @State private var field: CGRect = .zero
@@ -1376,7 +1379,7 @@ struct W8DropDown<T: Hashable>: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(header).font(.w8UI(15)).foregroundStyle(.white.opacity(0.8))
+            if !header.isEmpty { Text(header).font(.w8UI(15)).foregroundStyle(.white.opacity(0.8)) }
             Button { toggle() } label: {
                 HStack {
                     Text(label(selection)).font(.w8UI(15)).foregroundStyle(.black)
@@ -1384,7 +1387,7 @@ struct W8DropDown<T: Hashable>: View {
                     Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(.black.opacity(0.8))
                 }
                 .padding(.horizontal, 10)
-                .frame(width: 180, height: 34)
+                .frame(width: width, height: 34)
                 .background(Color.white.opacity(0.8))
                 .overlay(Rectangle().strokeBorder(Color.white.opacity(0.8), lineWidth: 2))
                 .contentShape(Rectangle())
@@ -1409,7 +1412,7 @@ struct W8DropDown<T: Hashable>: View {
                             Button { pick(t) } label: {
                                 Text(label(t)).font(.w8UI(15)).foregroundStyle(t == selection ? .white : .black)
                                     .padding(.horizontal, 10)
-                                    .frame(width: 180, height: row, alignment: .leading)
+                                    .frame(width: max(width, 90), height: row, alignment: .leading)
                                     .background(t == selection ? accent : Color.white)
                                     .contentShape(Rectangle())
                             }
