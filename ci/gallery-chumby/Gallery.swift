@@ -42,7 +42,7 @@ extension View { func flattened() -> some View { self.colorMultiply(.black).colo
     func island(_ s: ChumbyRingAttributes.ContentState) -> some View {
         VStack(spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
-                RingOctopus(snoozed: s.snoozed).frame(width: 40).padding(.leading, 4)
+                RingOctopus(snoozed: s.snoozed, beat: s.beat).frame(width: 40).padding(.leading, 4)
                 RingIslandCenter(state: s, stale: false).frame(maxWidth: .infinity)
                 Color.clear.frame(width: 44, height: 1)
             }
@@ -53,7 +53,7 @@ extension View { func flattened() -> some View { self.colorMultiply(.black).colo
     }
     func compact(_ s: ChumbyRingAttributes.ContentState) -> some View {
         HStack(spacing: 0) {
-            RingCompactLeading(quiet: s.snoozed)
+            RingCompactLeading(quiet: s.snoozed, beat: s.beat)
             Spacer(minLength: 126)
             RingCompactTrailing(state: s, stale: false).fixedSize()
         }
@@ -73,7 +73,7 @@ extension View { func flattened() -> some View { self.colorMultiply(.black).colo
     func minimal(_ s: ChumbyRingAttributes.ContentState) -> some View {
         HStack(spacing: 8) {
             Capsule().fill(.black).frame(width: 126, height: 37)
-            RingMinimal(quiet: s.snoozed).frame(width: 37, height: 37).background(.black, in: Circle())
+            RingMinimal(quiet: s.snoozed, beat: s.beat).frame(width: 37, height: 37).background(.black, in: Circle())
         }
     }
     var page: Int { UserDefaults.standard.integer(forKey: "page") }
@@ -148,6 +148,10 @@ extension View { func flattened() -> some View { self.colorMultiply(.black).colo
             case 9:
                 // Filmed: a press as it goes on the card and the island, ringing → Snoozing… → snoozed by the Chumby's time.
                 RingPressFilm(card: { ringCard($0) }, island: { island($0) })
+            case 10:
+                // 12-16, filmed: his whole ring as the card and the island get it from the Mac, at its real pace: the octopus
+                // beating every 3 s while it rings, Snooze pressed, asleep through the snooze, ringing again, Stop, gone.
+                RingOctoFilm(card: { ringCard($0) }, island: { island($0) }, compact: { compact($0) }, minimal: { minimal($0) })
             default:
                 HStack(spacing: 14) { card(158, 158) { AlarmBody(family: .systemSmall, entry: e) }; card(158, 158) { AlarmBody(family: .systemSmall, entry: skipped) } }
                 HStack(spacing: 14) { card(158, 158) { AlarmBody(family: .systemSmall, entry: lost) }; card(158, 158) { BuddyBody(entry: e) } }
@@ -183,5 +187,48 @@ struct RingPressFilm<C: View, I: View>: View {
                     try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                 }
             }
+    }
+}
+
+// Page 10 (12-16): the ring from its first second to its end, with the Mac's beats. Each beat is a new state, exactly what a
+// beat push is to the card, so what moves here is what iOS animates on his Lock Screen. A caption says each step.
+struct RingOctoFilm<C: View, I: View, K: View, M: View>: View {
+    let card: (ChumbyRingAttributes.ContentState) -> C
+    let island: (ChumbyRingAttributes.ContentState) -> I
+    let compact: (ChumbyRingAttributes.ContentState) -> K
+    let minimal: (ChumbyRingAttributes.ContentState) -> M
+    @State private var s = ChumbyRingAttributes.ContentState(name: "CR Shift: Screener", sound: "Step On Me Radio", at: Date().timeIntervalSince1970, snoozed: false)
+    @State private var up = false
+    @State private var step = "Waiting for 3:25"
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(step).font(.system(size: 15, weight: .semibold, design: .monospaced)).foregroundStyle(.white.opacity(0.8))
+            if up {
+                card(s).transition(.opacity)
+                island(s).transition(.opacity)
+                HStack(spacing: 16) { compact(s); minimal(s) }.transition(.opacity)
+            }
+            Spacer(minLength: 0)
+        }
+        .animation(.easeOut(duration: 0.3), value: up)
+        .task {
+            func wait(_ t: Double) async { try? await Task.sleep(nanoseconds: UInt64(t * 1_000_000_000)) }
+            let t0 = Date().timeIntervalSince1970
+            await wait(1.5)
+            step = "3:25:03  the card starts"; up = true
+            await wait(2.5)
+            // ringing: beats every 3.5 s (push.js RING_BEAT, 3 s)
+            for n in 1...5 { s.beat = n; step = "ringing  beat \(n)"; await wait(3.0) }
+            step = "Snooze pressed"; s.working = "Snoozing…"; s.beat = nil
+            await wait(2.2)
+            step = "snoozed (the Chumby's time)"; s.working = nil; s.snoozed = true; s.until = Date().timeIntervalSince1970 + 540; s.snooze = 9
+            await wait(5)
+            step = "ringing again"; s.snoozed = false; s.until = nil; s.at = t0
+            for n in 1...4 { s.beat = n; await wait(3.0) }
+            step = "Stop pressed"; s.working = "Stopping…"; s.beat = nil
+            await wait(2.2)
+            step = "over: the card ends"; up = false
+            await wait(3)
+        }
     }
 }

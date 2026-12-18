@@ -1390,7 +1390,7 @@ struct HomeTab: View {
     // Home in the order he uses it (Richard, 2026-11-05: "next alarm and right now like that whole section is too close
     // together … idek what right now means make the home screen make more sense"; 2026-11-09: "a bit cluttered"): the
     // Chumby; right under it one row of its own controls (day or night, and the channel it's showing, whose menu also
-    // steps through the widgets); the next alarm, with Skip; what it's playing, only while it plays; then the about. One
+    // steps through the widgets); the next alarm, with Skip; then the about (music is Sounds', 12-17). One
     // spacing scale: 32 pt between sections, 12 between the rows of one, and the controls 24 under the device they belong to.
     static let sectionGap: CGFloat = 32, rowGap: CGFloat = 12, underDevice: CGFloat = 24
     // Open in portrait the column is the Duo's whole width; the controls keep a phone's measure, centred.
@@ -1476,20 +1476,9 @@ struct HomeTab: View {
         .accessibilityHint("Choose a channel, or step to the next widget")
         .animation(.easeInOut(duration: 0.2), value: channelName)
     }
-    // What it's playing, only while it plays: the same panel as Sounds' Now, with Stop and the volume. With nothing playing
-    // there's nothing here to stop or turn down, so it isn't here; the volume always lives in Sounds.
-    @ViewBuilder var playing: some View {
-        // Only from a recent reading: the kept copy can say music was playing when the app was last open, and a Playing
-        // card that shows for a beat and then goes reads as the app settling in front of him (build 185's film).
-        if (model.state.musicPlaying || model.macPlaying != nil || model.macStarting != nil) && !model.unreachable && model.stateConfirmed {
-            NowPlaying(tab: 0, failID: "homeVolume")
-                .padding(.horizontal, 18).padding(.vertical, 10)
-                .card()
-                .id("homeplaying")
-                .padding(.top, Self.sectionGap)
-                .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
-        }
-    }
+    // No Playing card on Home (Richard, 12-17, build with the card: "this should be in sounds i barely if ever listen to
+    // music through my chumby i want the home screen to remain as is"). What plays, its Stop and the volume live in
+    // Sounds' Now, at the top of that tab.
     // A Chumby too old to skip still says when it next rings; tapped, it opens Alarms. (One that can skip says it on the
     // Skip card, so it's never said twice.)
     @ViewBuilder var plainNext: some View {
@@ -1535,7 +1524,6 @@ struct HomeTab: View {
         // room for the cards' shadows inside the clip
         .padding(.horizontal, 16).padding(.bottom, 16).clipped().padding(.horizontal, -16).padding(.bottom, -16)
         plainNext
-        playing
     }
     var wordmark: some View {
         ArtShape(art: ChumbyArt.word, box: ChumbyArt.wordBox).fill(ChumbyPalette.word(dark), style: FillStyle(eoFill: true))
@@ -1583,27 +1571,16 @@ struct HomeTab: View {
                 }.roomyIndicators()
                 .homeRoom { room = $0; under = $1; refit() }
                 // For the build's shot: Home scrolled so the device's caption sits right at the tab bar, where Richard saw
-                // "Chumby Classic" through it. homecard: Home scrolled to its Playing card (the playing scene), folded.
+                // "Chumby Classic" through it. homecard: the same with music playing, which shows Home unchanged (12-17).
                 .task {
                     guard ["homebar", "homecard"].contains(ChumbyModel.pose) else { return }
-                    try? await Task.sleep(nanoseconds: 2_500_000_000)
-                    // The card only shows once a fresh reading says music is playing.
-                    for _ in 0..<40 where ChumbyModel.pose == "homecard" && !(model.state.musicPlaying && model.stateConfirmed) { try? await Task.sleep(nanoseconds: 100_000_000) }
-                    try? await Task.sleep(nanoseconds: 400_000_000)
-                    withAnimation(.snappy) { scroll.scrollTo(ChumbyModel.pose == "homebar" ? "homebar" : "homeplaying", anchor: .bottom) }
-                }
-                // For the branch film of a song chosen on Sounds: Home brought to its Playing card while it starts.
-                .task(id: model.macStarting != nil) {
-                    guard ChumbyModel.pose == "machome", model.macStarting != nil else { return }
-                    try? await Task.sleep(nanoseconds: 800_000_000)
-                    withAnimation(.snappy) { scroll.scrollTo("homeplaying", anchor: .bottom) }
+                    try? await Task.sleep(nanoseconds: 2_900_000_000)
+                    withAnimation(.snappy) { scroll.scrollTo("homebar", anchor: .bottom) }
                 }
                 }
             }
         }
         .animation(ChumbyModel.ringChange(to: model.sys.ringing), value: model.sys.ringing)
-        // Music starting or stopping brings the Playing card in or out, and what's under it moves with it.
-        .animation(.spring(duration: 0.4, bounce: 0.15), value: model.state.musicPlaying || model.macPlaying != nil || model.macStarting != nil)
     }
 }
 
@@ -2485,12 +2462,17 @@ struct NowPlaying: View {
             HStack(spacing: 14) {
                 ZStack(alignment: .leading) {
                     HStack(spacing: 14) {
-                        // The stand-in stays underneath and the cover fades in over it when it arrives, never a swap in one frame.
+                        // The cover crossfades in over the stand-in, and the stand-in then goes: nothing of it is left to show
+                        // round the cover's edge (12-17: the cover looked framed inside its square).
                         ZStack {
-                            ZStack {
-                                ChumbyPalette.hex(0x2c5bae).opacity(playing ? 1 : 0.45)
-                                if playing { Image(systemName: "music.note").font(.system(size: 30, weight: .semibold)).foregroundStyle(.white) }
-                                else { OctopusMark(color: .white.opacity(0.85), eyes: ChumbyPalette.hex(0x2c5bae), blink: 0.08).padding(14) }
+                            if f?.image == nil {
+                                ZStack {
+                                    ChumbyPalette.hex(0x2c5bae).opacity(playing ? 1 : 0.45)
+                                    if playing { Image(systemName: "music.note").font(.system(size: 30, weight: .semibold)).foregroundStyle(.white) }
+                                    else { OctopusMark(color: .white.opacity(0.85), eyes: ChumbyPalette.hex(0x2c5bae), blink: 0.08).padding(14) }
+                                }
+                                // Leaves only once the cover has faded in over it, so the square is never see-through.
+                                .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: 0.05).delay(0.4))))
                             }
                             if let i = f?.image { Image(platform: i).resizable().scaledToFill().transition(.opacity) }
                         }
@@ -2500,7 +2482,7 @@ struct NowPlaying: View {
                             if let song {
                                 // A station's name is what he just tapped: whole, on two lines if it needs them (gate 11-25:
                                 // "Sunny Day Re…"), with its status on one line, inside the cover's height.
-                                Text(song.title).font(.custom("Trebuchet MS", size: 19).weight(.bold)).lineLimit(station != nil ? 2 : 1)
+                                Text(station != nil ? song.title : CoverMatch.shown(song.title)).font(.custom("Trebuchet MS", size: 19).weight(.bold)).lineLimit(station != nil ? 2 : 1)
                                     // Folded, beside Stop, two lines still cut "Cocteau Twins & Slowdive Ra…" (run 3): a
                                     // station's name gives a little size rather than words.
                                     .minimumScaleFactor(station != nil ? 0.7 : 1)
