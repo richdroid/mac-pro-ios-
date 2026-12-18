@@ -12,27 +12,43 @@ sim_setup() {
   xcrun simctl install "$DEVICE" "$1"
   git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
   D=/tmp/dh/.build/release/devicehubctl
-  open -a DeviceHub; sleep 10
-  dh_ready
+  # Pointed at this device (Simulator.app's own flag) and given time, as the TV app's rig does (tv-app-1216.yml r3-r5, all four
+  # postures valid on the same runner after runs 158-160 here never attached with a bare "open -a DeviceHub; sleep 10").
+  open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"; sleep 20
+  DH_SETUP=1 dh_ready
 }
 
 # Device Hub answers for this device: its pose controls are listed (run 153's films job: DeviceHub opened 10 s after a
 # 404 s build had not attached to the simulator yet, "No \"Closed\" control. This device has: " with an empty list, and every
-# fold and turn of the films failed, leaving 25 black stubs). Asked again for up to 3 minutes, DeviceHub reopened and the
+# fold and turn of the films failed, leaving 25 black stubs). Asked again for up to 5 minutes, DeviceHub reopened and the
 # simulator's window brought forward every 30 s (never quit); the job says so loudly if it never answers.
 dh_detached() { printf '%s\n' "$1" | grep -Eq 'This device has: *$'; }
 dh_ready() {
-  local i out
+  local i out probe=${1:-closed}
   # Waited for once already and it never came: don't wait again for every pose.
   [ "${DH_DEAD:-0}" = 1 ] && return 1
-  for i in $(seq 1 24); do
-    out=$($D "$DEVICE" pose closed 2>&1)
+  # Up to 5 minutes (the TV rig's r3 never attached in 2).
+  for i in $(seq 1 60); do
+    out=$($D "$DEVICE" pose $probe 2>&1)
     # Attached unless it lists no controls at all ("This device has: " and nothing after it); a pose it's already in is
     # refused with the others listed, and that's fine.
     if ! dh_detached "$out"; then echo "device hub ready after $((i * 5 - 5)) s"; return 0; fi
-    # Brought forward again, never quit: DeviceHub is Xcode 27's simulator host (there is no Simulator.app), and quitting it
-    # cut CoreSimulatorService for the rest of run 155 ("Connection interrupted", every shot blank).
-    if [ $((i % 6)) = 0 ]; then echo "device hub not attached yet ($out)"; open -a DeviceHub; fi
+    # Once, at the two-minute mark of the first wait only (a reboot mid-film would cut the recording): the simulator booted
+    # again and Device Hub pointed at it (TV rig r4/r5: the job that never attached did after this). The app stays installed.
+    if [ $i = 24 ] && [ "${DH_SETUP:-0}" = 1 ]; then
+      echo "device hub still not attached: rebooting the simulator"
+      xcrun simctl shutdown "$DEVICE"; sleep 3; xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+      open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"; sleep 15
+    fi
+    if [ $((i % 6)) = 0 ]; then
+      echo "device hub not attached yet ($out)"
+      # Brought forward with the device named, never quit: DeviceHub is Xcode 27's simulator host (there is no Simulator.app),
+      # and quitting it cut CoreSimulatorService for the rest of run 155 ("Connection interrupted", every shot blank).
+      # The device's display woken by a screenshot and a launch, as the TV rig does.
+      open -a DeviceHub --args -CurrentDeviceUDID "$DEVICE"
+      xcrun simctl io "$DEVICE" screenshot /tmp/wake.png > /dev/null 2>&1
+      xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null 2>&1; sleep 2; xcrun simctl terminate "$DEVICE" com.apple.Preferences > /dev/null 2>&1
+    fi
     sleep 5
   done
   echo "::error::DEVICE HUB NEVER ATTACHED: folds and turns will fail"
@@ -56,7 +72,7 @@ orient() {
 
 # Folded upright (display 1), open upright (display 3) or open flat (display 3).
 # A pose that Device Hub refuses (its controls gone) waits for it to attach again, then is tried once more.
-dh_pose() { local out; out=$($D "$DEVICE" pose $1 2>&1); dh_detached "$out" && { echo "pose $1 refused: $out"; dh_ready && $D "$DEVICE" pose $1; }; return 0; }
+dh_pose() { local out; out=$($D "$DEVICE" pose $1 2>&1); dh_detached "$out" && { echo "pose $1 refused: $out"; dh_ready $1 && $D "$DEVICE" pose $1; }; return 0; }
 folded() { dh_pose closed; sleep 4; orient portrait 1; }
 upright() { dh_pose open; sleep 8; orient portrait 3; sleep 4; }
 flat() { dh_pose open; sleep 6; orient landscape 3; sleep 4; }
