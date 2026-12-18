@@ -412,7 +412,6 @@ extension EnvironmentValues {
 }
 private struct PageBleedKey: EnvironmentKey { static let defaultValue = EdgeInsets() }
 private struct StripInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
-private struct BoxFootKey: EnvironmentKey { static let defaultValue: CGFloat = -.infinity }
 private struct InW8HubKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     var inW8Hub: Bool { get { self[InW8HubKey.self] } set { self[InW8HubKey.self] = newValue } }
@@ -426,9 +425,6 @@ extension EnvironmentValues {
     // The Duo's side strip's width at the page's far edge (folded and open flat; 0 upright). Pages run under it; only type
     // at the top, beside its clock and Back, stops short of it.
     var stripInset: CGFloat { get { self[StripInsetKey.self] } set { self[StripInsetKey.self] = newValue } }
-    // Where the strip's keep-out box (clock, Wi-Fi, Back) ends, in the page's own content space (PageSpace) at rest: a row
-    // whose top is above it sits beside the box. -infinity outside a Page under the strip (nothing is beside it).
-    var boxFoot: CGFloat { get { self[BoxFootKey.self] } set { self[BoxFootKey.self] = newValue } }
 }
 
 // A page's scroll: content, the bottom air, and back to the top when its tab is tapped again.
@@ -462,13 +458,18 @@ struct Page<C: View>: View {
                 : TopBar.across().map { $0.maxY - 4 } ?? (TopBar.caps(top: g.safeAreaInsets.top, height: 0, pushed: true).y - 4)
             ScrollViewReader { proxy in
                 WPScroll {
-                    Color.clear.frame(height: 0).id("top")
+                    // A capsRow page's top marker lies over its content, not above it: as a row of its own the stack's
+                    // spacing after it (8 pt or more, by what comes first) put the small capitals under Back's foot on the
+                    // plain pages (run 164 review, #52: "CHOOSE DATE", "LIBRARY", "REPORT" tucked against Back's lower right
+                    // while the hubs and the artist page have them on Back's row).
+                    if !capsRow { Color.clear.frame(height: 0).id("top") }
                     content().padding(.bottom, S.section)
                         .frame(width: g.size.width + under)
                         .padding(.leading, side.leading)
                         .padding(.trailing, side.trailing - under)
                         // The content's own space, unmoved by scrolling, for rows that keep clear of the strip's box.
                         .coordinateSpace(.named(PageSpace.name))
+                        .overlay(alignment: .top) { if capsRow { Color.clear.frame(height: 0).id("top") } }
                 }
                 .contentMargins(.top, max(0, first), for: .scrollContent)
                 .contentMargins(.bottom, Win.foot(g), for: .scrollContent)
@@ -496,9 +497,6 @@ struct Page<C: View>: View {
             .environment(\.pageWidth, g.size.width + under)
             .environment(\.pageBleed, EdgeInsets(top: 0, leading: side.leading, bottom: 0, trailing: side.trailing - under))
             .environment(\.stripInset, under)
-            // The box's foot in the content's space at rest: the scroll's top is the page's top less the safe area it runs
-            // under, and the content starts `first` below it.
-            .environment(\.boxFoot, under > 0 ? StripBox.bottom - (g.frame(in: .global).minY - g.safeAreaInsets.top + max(0, first)) : -.infinity)
         }
     }
 }
@@ -576,12 +574,11 @@ enum PageSpace { static let name = "lfm.page.content" }
 // read outside the padding, so the padding never moves what it's decided from.
 struct ClearOfBox: ViewModifier {
     @Environment(\.stripInset) private var strip
-    @Environment(\.boxFoot) private var foot
-    @State private var top: CGFloat = .infinity
+    @State private var top = RestTop()
     func body(content: Content) -> some View {
         content
-            .padding(.trailing, strip > 0 && top < foot ? strip + 8 + ClearOfStrip.backOverhang : 0)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(PageSpace.name)).minY } action: { top = $0 }
+            .padding(.trailing, strip > 0 && top.y < StripBox.bottom ? strip + 8 + ClearOfStrip.backOverhang : 0)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top.read($0) }
     }
 }
 
@@ -589,12 +586,26 @@ struct ClearOfBox: ViewModifier {
 // instead of under Back: moved down just far enough, nothing narrowed (warden #52, run 160 lfm-bio and lfm-date).
 struct BelowStripBox: ViewModifier {
     @Environment(\.stripInset) private var strip
-    @Environment(\.boxFoot) private var foot
-    @State private var top: CGFloat = .infinity
+    @State private var top = RestTop()
     func body(content: Content) -> some View {
         content
-            .padding(.top, strip > 0 && top.isFinite ? max(0, foot - top) : 0)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(PageSpace.name)).minY } action: { top = $0 }
+            .padding(.top, strip > 0 && top.y.isFinite ? max(0, StripBox.bottom - top.y) : 0)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top.read($0) }
+    }
+}
+
+// Where a row sits in the window as its page first lays it out (a page opens at its top), kept from then on so scrolling
+// never moves the decision. Run 164 review (#52): worked out in the page's content space from a guessed scroll origin,
+// the biography, the date picker and the pivots' first lines (lately, story, scrobbling) still sat under Back; the box's
+// foot is in window points, so the row's place is read in them too. Observable, so the first reading lays the row out again.
+@MainActor @Observable final class RestTop {
+    private(set) var y: CGFloat = .infinity
+    @ObservationIgnored private var reads = 0
+    // The first two readings (the second after the page's own first pass settles it); later ones are scrolling.
+    func read(_ v: CGFloat) {
+        guard reads < 2, v.isFinite, v > -2000 else { return }
+        reads += 1
+        if abs(v - y) > 0.5 { y = v }
     }
 }
 // Scrolled content passes under the box hidden, never drawn over the strip's glyphs: the page less its top-right corner.

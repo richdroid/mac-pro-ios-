@@ -24,6 +24,8 @@ private struct WaitingNote: View {
                 .font(.zune(.body)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, S.margin)
+        // Folded its words end short of the strip's Back (run 164 review, #52: "Nothing" under Back).
+        .clearOfBox()
         .accessibilityElement(children: .combine)
     }
 }

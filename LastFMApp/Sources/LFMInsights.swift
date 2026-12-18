@@ -539,6 +539,8 @@ struct YearStories: View {
             if let first = years.last?.year {
                 Text(verbatim: "Your listening since \(first), a year at a time, newest first. Tap anyone to open them.")
                     .font(.zune(size: 17)).foregroundStyle(S.soft).fixedSize(horizontal: false, vertical: true)
+                    // Ends short of the strip's Back folded (run 164 review, #52: "newest first" under Back).
+                    .clearOfBox()
             }
             ForEach(years) { y in YearBlock(year: y, found: found[y.year], current: y.year == thisYear) }
         }

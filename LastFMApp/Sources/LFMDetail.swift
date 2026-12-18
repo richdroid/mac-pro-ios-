@@ -73,7 +73,8 @@ struct PageLayout<Head: View, Rest: View>: View {
                     // Lazy: what's below the first screen is laid out as he scrolls, not in the push's first frames.
                     // Less the 8 pt the scroll's stack puts after its top marker: the small capitals sat 8 pt lower than on every
                     // hub (caption top 70 px on hubs, 93 px here; audit item 16).
-                    LazyVStack(alignment: .leading, spacing: S.section) { head(wide); rest() }.padding(.top, (TopBar.across() != nil ? 0 : S.head - 8) - 8)
+                    // (The 8 pt no longer comes: a capsRow page's top marker lies over its content.)
+                    LazyVStack(alignment: .leading, spacing: S.section) { head(wide); rest() }.padding(.top, TopBar.across() != nil ? 0 : S.head - 8)
                 }
             }
         }
@@ -866,7 +867,8 @@ struct BioPage: View {
                     WPDots().padding(.horizontal, S.margin)
                 }
             }
-            .padding(.top, S.head)
+            // Open upright the small capitals on Back's row, as every capsRow page (run 164 review, #52).
+            .padding(.top, TopBar.across() != nil ? 0 : S.head)
         }
         .background { Backdrop(ref: Seed.art[artist] ?? ArtRef(artist: artist, album: "", url: nil), dim: 0.35) }
         .toolbarBackground(.hidden, for: .navigationBar)

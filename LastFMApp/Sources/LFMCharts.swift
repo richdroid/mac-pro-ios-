@@ -378,11 +378,15 @@ struct ChartsTab: View {
 
     // The kind and the way to any week, on one row: "Any week" in words when there's room for them beside the kinds, its
     // calendar alone when not (run 25, folded: the row ran on under the clock).
+    // Beside the strip's Back it ends short of the box (run 164 review, #52: folded the key was cut to "any" with its box
+    // open on the right, under Back); with no room for the key whole beside the kinds, "any time" goes under them.
     private var kindRow: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: S.gap) { kindPicker; anyWeek(words: true) }
             HStack(spacing: S.gap) { kindPicker; anyWeek(words: false) }
+            VStack(alignment: .leading, spacing: S.pair * 2) { kindPicker; anyWeek(words: true) }
         }
+        .clearOfBox()
     }
 
     // Words only, lowercase, regular (fidelity-audit-1214 F10/F18: the narrow form was an SF calendar glyph).
@@ -655,6 +659,7 @@ struct WeekPicker: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.paneLayout) private var pane
     @State private var year: Int?
+    @State private var scrolled = false
     private var m: ChartsModel { ChartsModel.shared }
     var body: some View {
         let byYear = Dictionary(grouping: m.weeks, by: \.year)
@@ -696,7 +701,7 @@ struct WeekPicker: View {
                 } else {
                     // A page like every pushed page (run 157 early review: a ScrollView of its own left a black band across
                     // the top behind Back and the clock, and the title under Back).
-                    Page(capsRow: true) {
+                    Page(capsRow: true, scrolled: $scrolled) {
                         LazyVStack(alignment: .leading, spacing: 0, pinnedViews: []) {
                             AppTitle(text: "charts", besideBack: true)
                             HubTitle(text: "any time", size: 72).padding(.bottom, S.head)
@@ -711,7 +716,9 @@ struct WeekPicker: View {
                     }
                 }
             }
-            .modifier(BarFade())
+            // Upright the tray only once something has scrolled under it (run 164 review, #52: lfm-weeks-portrait had a hard
+            // black band behind Back over the page's small capitals at rest).
+            .modifier(BarFade(on: pane || scrolled))
             .background { Backdrop(ref: Ground.hubs.pick?.ref, dim: 0.2) }
             .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)

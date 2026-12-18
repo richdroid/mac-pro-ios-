@@ -271,6 +271,8 @@ struct TasteWeekNote: View {
             Text(note).font(.zune(size: 22, .light)).foregroundStyle(.white.opacity(0.94))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, S.margin)
+                // The pivot's first line, beside the strip's Back folded (run 164 review, #52: "Nadia Sorel" cut at Back).
+                .clearOfBox()
                 .transition(.opacity)
         }
     }
