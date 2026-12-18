@@ -1069,7 +1069,7 @@ struct EpisodesKey: View {
         // Always in its place: lit with a show on, dimmed otherwise.
         ZStack {
             if let w = which {
-                Button { model.tick(); withAnimation(.easeOut(duration: 0.22)) { panel.open = true } } label: {
+                Button { model.tick(); withAnimation(EpisodesPanel.slide) { panel.open = true } } label: {
                     // The glyph alone: the picture under it already says "S1 E2 · Episode Two", and with the words the
                     // folded page's name was cut to "Rem…" (gate on 0171f3b).
                     Image(systemName: "list.bullet.rectangle.portrait").foregroundStyle(w.live ? TVLook.accent : .secondary)
@@ -1083,7 +1083,17 @@ struct EpisodesKey: View {
                 .accessibilityLabel(w.live ? "Episodes, \(w.line)" : "Starting \(w.line)")
                 .transition(.opacity)
                 // The build's shot of the episodes over the Remote ("-pose episodes").
-                .task(id: w.live) { if w.live, UserDefaults.standard.string(forKey: "pose") == "episodes" { try? await Task.sleep(nanoseconds: 3_000_000_000); withAnimation(.easeOut(duration: 0.22)) { panel.open = true } } }
+                .task(id: w.live) {
+                    // The build's films: the panel opened ("-pose episodes"), and opened then closed by its own close
+                    // ("-pose episodesclose": gate A on r7, the close was never filmed).
+                    let pose = UserDefaults.standard.string(forKey: "pose")
+                    guard w.live, pose == "episodes" || pose == "episodesclose" else { return }
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    withAnimation(EpisodesPanel.slide) { panel.open = true }
+                    guard pose == "episodesclose" else { return }
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    panel.close()
+                }
             } else {
                 // Nothing episodic on: the key stays in its place, dimmed, so the keys beside it never shift (12-16 first-time
                 // user review: every key moved one slot when a show came on).
@@ -1118,6 +1128,18 @@ struct ShowEpisodes: View {
     @State private var info: SeriesInfo.Info?
     @State private var season = 0
     @State private var busy: String?
+    // Laid out with the episodes already known from its first frame (they are, once the show on has been looked up):
+    // five grey rows for 0.65 s and then a crossfade to rows of other heights read double (gate A on r7, ep-arr 13.67 s).
+    private let hadMeta: Bool
+    init(titled: Bool = false, bringsIntoView: Bool = true, pinsHeader: Bool = false, picked: @escaping () -> Void = {}) {
+        self.titled = titled; self.bringsIntoView = bringsIntoView; self.pinsHeader = pinsHeader; self.picked = picked
+        let s = NextUp.shared.series
+        let m = s.flatMap { NextUp.cached($0.imdb) }
+        _meta = State(initialValue: m)
+        _info = State(initialValue: s.flatMap { SeriesInfo.cached($0.imdb) })
+        _season = State(initialValue: m.flatMap { m in m.episodes.first { $0.id == s?.current }?.season ?? m.episodes.first?.season } ?? 0)
+        hadMeta = m != nil
+    }
     func picker(_ meta: StremioMeta, _ s: NextUp.Series, _ part: EpisodePicker.Part) -> some View {
         EpisodePicker(episodes: meta.episodes, season: $season, current: s.current, currentLabel: "Playing",
                       after: nextUp.next?.stremioRef?.video, info: info, busy: busy, choose: { e in
@@ -1171,13 +1193,15 @@ struct ShowEpisodes: View {
             // The episodes fade in over their waiting rows, which they replace in place, rather than cutting in (the
             // 2026-11-10 motion pass).
             .settledAnimation(.easeOut(duration: 0.25), value: meta == nil)
+            // Known from the start: in place at the episode playing before it's seen, with no scroll after.
+            .onAppear { if hadMeta, bringsIntoView, let s = nextUp.series { proxy.scrollTo(s.current, anchor: .center) } }
             .task(id: nextUp.series) {
                 guard let s = nextUp.series else { return }
                 info = SeriesInfo.cached(s.imdb)
                 guard let m = await NextUp.meta(s.imdb) else { return }
                 season = m.episodes.first { $0.id == s.current }?.season ?? m.episodes.first?.season ?? 0
                 meta = m
-                if bringsIntoView {
+                if bringsIntoView, !hadMeta {
                     try? await Task.sleep(nanoseconds: 60_000_000)
                     withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(s.current, anchor: .center) }
                 }
@@ -1193,7 +1217,9 @@ struct ShowEpisodes: View {
 final class EpisodesPanel: ObservableObject {
     static let shared = EpisodesPanel()
     @Published var open = false
-    func close() { withAnimation(.easeOut(duration: 0.22)) { open = false } }
+    // One spring each way, a real slide up from the foot and back down (gate A on r7: a two-frame dissolve).
+    static let slide = Animation.spring(response: 0.42, dampingFraction: 0.9)
+    func close() { withAnimation(Self.slide) { open = false } }
 }
 struct EpisodePanel: View {
     @Environment(TVModel.self) var model
@@ -1218,7 +1244,7 @@ struct EpisodePanel: View {
             // Thrown to the TV, or the show gone: nothing left to pick.
             .onChange(of: model.flicking != nil) { _, on in if on { panel.close() } }
             .onChange(of: nextUp.series == nil) { _, gone in if gone { panel.close() } }
-            .transition(.opacity)
+            // No transition of its own: the Remote's slide (move from the foot) is the one; this one's dissolve won over it.
     }
 }
 
