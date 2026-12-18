@@ -263,10 +263,10 @@ struct TitlePage: View {
         // While its start runs, the light goes round the card's edge, as on everything loading (ruling 9, 11-05; gate A on
         // r2: "Loading…" sat for 7 s with nothing moving).
         .overlay {
-            if st.sentToken != nil, let s = model.starting, s.token == st.sentToken, s.title == st.cardItem.title, !s.failed, !model.isOnTV(st.cardItem, st.target.source) {
-                LoadingRing(radius: Self.cardRadius).transition(.opacity)
-            }
+            if ringOn { LoadingRing(radius: Self.cardRadius).transition(.opacity) }
         }
+        // The light finishes by fading, a beat with the chip's change, not cut on the same frame (gate A on r7, blocker D).
+        .animation(.easeOut(duration: 0.35), value: ringOn)
         .clipShape(RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous).strokeBorder(.white.opacity(0.12)) }
         // The carry is read in a modifier of its own: each frame under his finger redraws the card and nothing else on
@@ -310,6 +310,10 @@ struct TitlePage: View {
         .accessibilityAction(named: "Play on the TV") { throwIt(CGSize(width: 0, height: -2000)) }
         .frame(maxWidth: .infinity)
     }
+    var ringOn: Bool {
+        guard st.sentToken != nil, let s = model.starting, s.token == st.sentToken, s.title == st.cardItem.title, !s.failed else { return false }
+        return !model.isOnTV(st.cardItem, st.target.source)
+    }
     @GestureState private var touching = false
     @State private var nudge = false
     @State private var choosingEpisode = false
@@ -330,6 +334,8 @@ struct TitlePage: View {
             VStack(spacing: 6) { chips(onTV: onTV, starting: starting) }
         }
         .lineLimit(1)
+        // "Playing on the TV" comes in as a crossfade, as every other step of the chip's words does.
+        .animation(.easeOut(duration: 0.25), value: onTV)
     }
     // The start's step on this card: only a start of this title (tokens are positional, s0, s1, so the title is checked
     // too). Once the start is let go and before the TV names the film, "Loading…" stays (never back to "Starting…").
@@ -361,21 +367,48 @@ struct TitlePage: View {
     }
     // Where the flick will start, said under the card with Start over as a real key (12-16 reviews, all three: a "▶ Resume"
     // pill on the card looked like Play and, tapped on the card's foot, silently switched to Start over).
+    var resumeWanted: Bool {
+        guard let p = st.progress, p > 0.01, p < 0.97, !(st.isSeries && st.meta == nil) else { return false }
+        return !model.isOnTV(st.cardItem, st.target.source)
+    }
+    // The line going: faded where it is, its room kept until the chip has said "Playing on the TV", then closed on a
+    // spring (gate A on r7, blocker D: the line vanished, the streams jumped up 20 pt, the light stopped and the chip
+    // swapped, all in one frame, the moment the flick worked).
+    @State private var resumeLeaving = false
+    @State private var resumeWords = ""
     @ViewBuilder var resumeLine: some View {
-        if let p = st.progress, p > 0.01, p < 0.97, !(st.isSeries && st.meta == nil), !model.isOnTV(st.cardItem, st.target.source) {
-            HStack(spacing: 8) {
-                Text(st.startOver ? "Plays from the start" : "Resumes" + (resumeClock(p).map { " at " + $0 } ?? " where you left off"))
-                    .lineLimit(1).minimumScaleFactor(0.85)
-                Spacer(minLength: 8)
-                Button { model.tick(); withAnimation(.easeOut(duration: 0.2)) { st.startOver.toggle() } } label: {
-                    Text(st.startOver ? "Resume instead" : "Start over").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
-                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        let wanted = resumeWanted
+        Group {
+            if wanted || resumeLeaving {
+                let words = wanted ? (st.startOver ? "Plays from the start" : "Resumes" + (st.progress.flatMap(resumeClock).map { " at " + $0 } ?? " where you left off")) : resumeWords
+                HStack(spacing: 8) {
+                    Text(words).lineLimit(1).minimumScaleFactor(0.85)
+                    Spacer(minLength: 8)
+                    Button { model.tick(); withAnimation(.easeOut(duration: 0.2)) { st.startOver.toggle() } } label: {
+                        Text(st.startOver ? "Resume instead" : "Start over").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+                .font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.75))
+                .contentTransition(.opacity)
+                .padding(.bottom, 6)
+                .opacity(wanted ? 1 : 0)
+                .allowsHitTesting(wanted)
+                .animation(.easeOut(duration: 0.25), value: wanted)
+                .onAppear { if wanted { resumeWords = words } }
+                .onChange(of: words) { _, w in if wanted { resumeWords = w } }
+                .transition(.opacity)
             }
-            .font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.75))
-            .contentTransition(.opacity)
-            .padding(.bottom, 6)
+        }
+        .onChange(of: wanted) { was, now in
+            guard was, !now else { if now { resumeLeaving = false }; return }
+            resumeLeaving = true
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 650_000_000)
+                guard !resumeWanted else { return }
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.9)) { resumeLeaving = false }
+            }
         }
     }
     func chipText(_ t: String, icon: String?, lit: Bool) -> some View {
