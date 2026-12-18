@@ -267,6 +267,8 @@ struct AfterTurn<C: View>: View {
     private var outAt: CFTimeInterval?
     // When the W8 exitPage begun at the tap is over.
     private var exitEnds: CFTimeInterval = 0
+    // How soon after the tap the screen first changes (seconds), for the log.
+    private var firstMotion: CFTimeInterval?
     // WP7's dark moment between the turn-out and the turn-in (study: ~0.15 s measured; the audit's budget ≤ 0.15 s).
     // Run 100 measured 0.18-0.2 s of black with 0.1 here: the turn-out's ease-in fade leaves the still all but gone for its
     // last ~0.1 s, so that tail is already the dark moment; 0.03 more brings it to ~0.13 s, WP7's measured ~0.15.
@@ -324,7 +326,8 @@ struct AfterTurn<C: View>: View {
         started = CACurrentMediaTime()
         outAngle = out; inFrom = angle; self.waits = waits; readyAt = nil; found = nil
         w8 = W8.on
-        continuum = (what == "page" && !w8 && CACurrentMediaTime() - continuumAt < 0.5) ? continuumFrom : nil
+        let tapped = CACurrentMediaTime() - continuumAt < 0.5 ? continuumFrom : nil
+        continuum = (what == "page" && !w8) ? tapped : nil
         continuumFrom = nil
         if let f = continuum, let shot = win.resizableSnapshotView(from: f, afterScreenUpdates: false, withCapInsets: .zero) {
             // The tapped row, over the leaving page, ready to lift away.
@@ -346,17 +349,42 @@ struct AfterTurn<C: View>: View {
             Self.exitPage(still, at: at)
             exitEnds = at + W8.exitPage
             outAt = at
+            // WinJS's pointerDown on the item he tapped, at the tap (run 164 review, blocker 2: open flat nothing changed for
+            // ~0.5 s after the tap): the row sinks to 97.5 % over 167 ms on cubic-bezier(0.1, 0.9, 0.2, 1) and stays sunk
+            // until the exit fades it with the page.
+            if let f = tapped, let row = win.resizableSnapshotView(from: f, afterScreenUpdates: false, withCapInsets: .zero) {
+                row.frame = box.convert(f, from: win)
+                row.isUserInteractionEnabled = false
+                still.addSubview(row)
+                still.bringSubviewToFront(row)
+                let a = CABasicAnimation(keyPath: "transform.scale")
+                a.fromValue = 1; a.toValue = 0.975
+                a.beginTime = CACurrentMediaTime() + 0.005; a.duration = 0.167
+                a.timingFunction = CAMediaTimingFunction(controlPoints: 0.1, 0.9, 0.2, 1)
+                a.fillMode = .both; a.isRemovedOnCompletion = false
+                row.layer.add(a, forKey: "pointerDown")
+                firstMotion = 0.005
+            }
         }
         if !w8 {
             // The screen answers at the tap (run 150 review A1): WP7's turnstile out, or continuum's page out (the tapped
             // row stays whole over it until the page is ready).
             // Planned 0.2 s after the tap (run 157 review: begun at once, a slow page left 0.6-0.8 s of black after it); a page
             // ready sooner takes the turn at once (turn() drops the plan). Either way the screen moves within WP7's 300 ms.
-            let at = CACurrentMediaTime() + Self.outDelay
+            // Continuum answers at the tap (run 164 review, blocker 2: 0.5-0.6 s before anything moved): the page around the
+            // tapped row dims and waits under it, which is never black, so it needn't wait for the page. The turnstile's swing
+            // is planned 0.1 s on, so a page built quickly still meets it without a dark wait.
+            let at = CACurrentMediaTime() + (continuum == nil ? Self.outDelay : Self.holdDelay)
             outAt = at
             if continuum == nil { turnOut(box, at: at) } else { Self.continuumOut(box, at: at, hold: true) }
+            firstMotion = at - CACurrentMediaTime()
             HitchLog.shared.note("turn \(what) out at tap")
         }
+        if w8, firstMotion == nil { firstMotion = Self.outDelayW8 }
+        // The first frame that changes after the tap, for the films' tap-to-motion (the "moves at" line below is when the
+        // new page itself starts to come in).
+        if let m = firstMotion { HitchLog.shared.note(String(format: "turn %@ answers at %.0f ms", what, (CACurrentMediaTime() - started + m) * 1000)) }
+        firstMotion = nil
         HitchLog.shared.note("turn \(what) tap")
         MotionProbe.shared.note("turn \(what) tap")
         // Pushed at once under the still: the page's first build (0.3-0.75 s on CI) stalls the main thread behind a picture
@@ -404,7 +432,10 @@ struct AfterTurn<C: View>: View {
         // A detail page: its own figures first (0.25 s at most), so it turns in whole.
         // 0.35 s at most (open upright his figures came after 0.25 s and the picture showed dashes, run 113); with the
         // turn-out begun at the tap, no longer than WP7's dark moment past it (black ≤ 0.15 s, 12-02 ruling).
-        let darkLeft = outAt.map { now < $0 + Self.outTime + 0.12 } ?? true
+        // Continuum waits dimmed under the tapped row, never on black: it takes the page's own figures (0.35 s at most past
+        // its first frame) whatever the time (run 164 review, blocker 1: upright the artist page turned in hollow, its plays,
+        // rank, tide and songs cut in after it landed).
+        let darkLeft = continuum != nil || (outAt.map { now < $0 + Self.outTime + 0.12 } ?? true)
         if waits, readyAt == nil, now - foundAt < 0.35, darkLeft { return }
         // Its figures drawn before its picture is taken (run 110: the picture had the "–" slots, the figures a frame later).
         if waits, let r = readyAt, now - r < 0.05 { return }
@@ -490,11 +521,10 @@ struct AfterTurn<C: View>: View {
             // The tapped item stays whole while the page around it goes (fidelity-audit-1214 F25: it faded with the page, so
             // the eye lost the name), then leaves on its own once the page has gone.
             // Where the new page's title will be, in window points (TitleProbe), if it is on this page.
-            let titleWin: CGRect? = {
-                guard let tv = TitleProbe.box.view, tv.isDescendant(of: v) else { return nil }
-                let r = tv.convert(tv.bounds, to: nil)
-                return r.width > 20 && r.height > 10 ? r : nil
-            }()
+            // Found in the page's own views (run 164 review, blocker 3: folded the one global probe pointed at another page's
+            // title, so the row faded where it was and the page only grew in, an iOS zoom).
+            let titleView = TitleMarkView.find(in: v)
+            let titleWin: CGRect? = titleView.map { $0.convert($0.bounds, to: nil) }
             if let item = itemShot {
                 if let tw = titleWin {
                     // The name carried to the title (warden #35, "continuum carrying the name"): the tapped row flies from its
@@ -532,7 +562,7 @@ struct AfterTurn<C: View>: View {
             // The new page's title as its own layer (fidelity-audit-1214 F25; WinJS phone continuum): it comes in from rotateX
             // 80° to flat about its top edge over the same 350 ms while the page grows, so the eye follows the name from the
             // row to the title. Cut out of the page's picture so it isn't drawn twice.
-            if let tv = TitleProbe.box.view, tv.isDescendant(of: v), let sup = pic.superview {
+            if let tv = titleView, let sup = pic.superview {
                 let tr = tv.convert(tv.bounds, to: v).intersection(v.bounds)
                 if tr.width > 20, tr.height > 10, let ts = v.resizableSnapshotView(from: tr, afterScreenUpdates: false, withCapInsets: .zero) {
                     let hole = CAShapeLayer()
@@ -659,8 +689,9 @@ struct AfterTurn<C: View>: View {
     }
 
     // Continuum's page out (WinJS phone): the screen around the tapped item scales 1 → 1.1 and fades, 120 ms.
-    nonisolated static let outDelay = 0.2
-    nonisolated static let outDelayW8 = 0.45
+    nonisolated static let outDelay = 0.1
+    nonisolated static let holdDelay = 0.02
+    nonisolated static let outDelayW8 = 0.3
     private static func exitPage(_ v: UIView, at t0: CFTimeInterval) {
         let o = CABasicAnimation(keyPath: "opacity")
         o.fromValue = 1; o.toValue = 0
@@ -681,10 +712,11 @@ struct AfterTurn<C: View>: View {
             box.layer.add(a, forKey: key)
         }
     }
+    // 120 ms, linear (run 164 review: over 80 ms on the ease-in it read as a cut to black in one frame).
     private static func continuumOutFinish(_ box: UIView, at t0: CFTimeInterval) {
         for (key, path, from, to) in [("cOut", "transform.scale", 1.04, 1.1), ("cFade", "opacity", 0.35, 0.0)] {
             let a = CABasicAnimation(keyPath: path); a.fromValue = from; a.toValue = to
-            a.beginTime = t0; a.duration = 0.08; a.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            a.beginTime = t0; a.duration = 0.12; a.timingFunction = CAMediaTimingFunction(name: .linear)
             a.fillMode = .both; a.isRemovedOnCompletion = false
             box.layer.add(a, forKey: key)
         }
@@ -1025,3 +1057,34 @@ struct W8PairPicker: View {
         }
     }
 }
+
+#if canImport(UIKit)
+// A page title's place, marked in the page's own views (continuum's flight, F25): found by walking the page pushed, so no
+// other page's title can stand in for it.
+final class TitleMarkView: UIView {
+    // The page's topmost title with room on screen, or nil.
+    static func find(in root: UIView) -> UIView? {
+        var best: (UIView, CGFloat)?
+        var stack: [UIView] = [root]
+        while let v = stack.popLast() {
+            if v is TitleMarkView, !v.isHidden {
+                let r = v.convert(v.bounds, to: nil)
+                if r.width > 20, r.height > 10, best.map({ r.minY < $0.1 }) ?? true { best = (v, r.minY) }
+                continue
+            }
+            stack.append(contentsOf: v.subviews)
+        }
+        return best?.0
+    }
+}
+struct TitleMark: UIViewRepresentable {
+    func makeUIView(context: Context) -> TitleMarkView {
+        let v = TitleMarkView(); v.isUserInteractionEnabled = false; v.backgroundColor = .clear
+        TitleProbe.box.view = v
+        return v
+    }
+    func updateUIView(_ v: TitleMarkView, context: Context) {}
+}
+#else
+struct TitleMark: View { var body: some View { Color.clear } }
+#endif
