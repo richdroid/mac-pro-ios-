@@ -5,7 +5,8 @@ name: Chumby octopus ring check (chumby-octo-1216)
 #    The simulators draw no Live Activity (12-12/12-13), so the gallery draws the widget's own views, state by state;
 #  - the app's ringing page, the octopus that shook there (ringpagedemo), for comparison;
 #  - Calendar settings with "On the Chumby" (the sync line and Sync now), and Add work schedule's answer, folded, open,
-#    open upright, light and dark.
+#    open upright, light and dark;
+#  - 12-17: Woke up to and Now on his real 12-17 history (woke-*), and Home with music playing, unchanged.
 # Published to the chumby-octo-1216-shots release. Removed before the branch merges.
 on:
   push:
@@ -111,7 +112,27 @@ jobs:
               sleep 25
               xcrun simctl io "$DEVICE" screenshot --display=$d dist/shifts-$A-$P.png
               xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+              # 12-17: his real 12-12..12-17 history (ci/woke-1217.json) with Khalid's "Location" playing. Sounds: Now with
+              # the cover, then Woke up to (folded, scrolled to it); Home with music playing, which must look as it always did.
+              xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/woke -tab 3 -pose none
+              sleep 22
+              xcrun simctl io "$DEVICE" screenshot --display=$d dist/woke-sounds-$A-$P.png
+              $D "$DEVICE" drag 0.5 0.75 0.5 0.4 0.6 || echo "drag failed"
+              sleep 3
+              xcrun simctl io "$DEVICE" screenshot --display=$d dist/woke-strip-$A-$P.png
+              xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+              xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/woke -tab 0 -pose none
+              sleep 16
+              xcrun simctl io "$DEVICE" screenshot --display=$d dist/woke-home-$A-$P.png
+              xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
             done
+            # The strip carried to its end and back (wokescroll: at 5 s and 8 s), dark, on the real history.
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/woke-film-$P.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/woke -tab 3 -pose wokescroll
+            if [ $P = closed ]; then sleep 2; $D "$DEVICE" drag 0.5 0.75 0.5 0.4 0.6 || echo "drag failed"; sleep 12; else sleep 14; fi
+            kill -INT $REC; wait $REC; echo "woke film $P exit $?"
+            xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
           done
           ls dist
       - name: Publish
