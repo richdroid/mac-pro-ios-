@@ -106,6 +106,8 @@ private struct MetroHub: View {
     // Where the hub is panned: put back at its start on a fold, an unfold or a turn (see below).
     @State private var pan = ScrollPosition(edge: .leading)
     @State private var zoomedOut = false
+    // Where each group starts in the hub's content (the zoomed-out view's landing), read off its layout, never observed.
+    @State private var spots = ZoomSpots()
     private var store: Store { Store.shared }
     var body: some View {
         GeometryReader { out in
@@ -147,7 +149,7 @@ private struct MetroHub: View {
                             VStack(alignment: .leading, spacing: 0) {
                                 Color.clear.frame(height: contentTop)
                                 HStack(alignment: .top, spacing: 80 * u) {
-                                    group("start", 1, sub, u, tilesEnter: true) { startTiles(t, gap) }.id("z-start")
+                                    group("start", 1, sub, u, tilesEnter: true) { startTiles(t, gap) }.id("z-start").modifier(ZoomSpot(id: "z-start", spots: spots))
                                     group("menu", 2, sub, u) {
                                         HStack(alignment: .top, spacing: 56 * u) {
                                             words(t, gap, u)
@@ -156,7 +158,7 @@ private struct MetroHub: View {
                                             TileList(w8: true, rows: max(1, Int((t * 3 + gap * 2) / 62)), go: go)
                                         }
                                     }
-                                    .id("z-menu")
+                                    .id("z-menu").modifier(ZoomSpot(id: "z-menu", spots: spots))
                                     if !Quickplay.albums(store.recent).isEmpty {
                                         group("just played", 3, sub, u, key: "h-played", opens: (.history, 1)) { covers(t, gap) }
                                     }
@@ -167,6 +169,7 @@ private struct MetroHub: View {
                             }
                         }
                         .padding(.trailing, 120 * u)
+                        .coordinateSpace(.named("w8hub.content"))
                         .frame(height: H, alignment: .topLeading)
                     }
                     // The hub pans only left of the side strip, clipped there: "profile" in the menu group ran under the
@@ -210,7 +213,12 @@ private struct MetroHub: View {
                         if zoomedOut {
                             SemanticZoom(u: u, left: left) { id in
                                 withAnimation(.linear(duration: W8.crossFade)) { zoomedOut = false }
-                                withAnimation(W8.decelerate(0.367)) { proxy.scrollTo(id, anchor: .leading) }
+                                // The group lands at the hub's left margin, as 8.1's Start lands a group chosen zoomed out (run 164
+                                // review, blocker 10: scrolled to its leading edge, "menu" sat against the screen's edge with
+                                // "charts" and "library" clipped). The hero, first, lands at the start.
+                                if id == "z-hero" { withAnimation(W8.decelerate(0.367)) { pan.scrollTo(edge: .leading) } }
+                                else if let x = spots.x[id] { withAnimation(W8.decelerate(0.367)) { pan.scrollTo(x: max(0, x - left)) } }
+                                else { withAnimation(W8.decelerate(0.367)) { proxy.scrollTo(id, anchor: .leading) } }
                             }
                             .transition(.opacity.combined(with: .scale(scale: 1.15)))
                         }
@@ -1333,6 +1341,14 @@ struct W8Hub: View {
     }
 }
 
+@MainActor final class ZoomSpots { var x: [String: CGFloat] = [:] }
+private struct ZoomSpot: ViewModifier {
+    let id: String
+    let spots: ZoomSpots
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("w8hub.content")).minX } action: { spots.x[id] = $0 }
+    }
+}
 // The hub zoomed out: its sections as big tiles in a row, each named, in Start's colours; a tap goes to it.
 private struct SemanticZoom: View {
     let u: CGFloat
@@ -1344,35 +1360,40 @@ private struct SemanticZoom: View {
         let store = Store.shared
         let hero = store.shown
         let covers = Array(Quickplay.albums(store.recent).prefix(6))
+        // The three groups across the width as 8.1's zoomed-out Start spreads them (run 164 review: at 230 pt each they sat
+        // small at the left with most of the screen empty), no taller than half the screen.
+        GeometryReader { g in
+        let side = max(200 * u, min((g.size.width - left - 120 * u - 2 * 40 * u) / 3, g.size.height * 0.55))
         HStack(alignment: .top, spacing: 40 * u) {
-            group("z-hero", hero?.nowPlaying == true ? "now playing" : "last played") {
+            group("z-hero", hero?.nowPlaying == true ? "now playing" : "last played", side: side) {
                 if let hero { ArtView(hero.art, px: 400, corner: 0) } else { W8Theme.tile("now") }
             }
-            group("z-start", "start") {
-                let cell = (230 * u - 3 * 6 * u) / 3
+            group("z-start", "start", side: side) {
+                let cell = (side - 2 * 6 * u) / 3
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: 6 * u), count: 3), spacing: 6 * u) {
                     ForEach(Array(covers.enumerated()), id: \.offset) { _, c in
                         ArtView(ArtRef(artist: c.artist, album: c.album, url: c.image), px: 160, corner: 0).frame(width: cell, height: cell)
                     }
                 }
-                .frame(width: 230 * u, height: 230 * u, alignment: .topLeading)
+                .frame(width: side, height: side, alignment: .topLeading)
             }
-            group("z-menu", "menu") {
+            group("z-menu", "menu", side: side) {
                 VStack(alignment: .leading, spacing: 4 * u) {
                     ForEach(["profile", "charts", "library", "discover", "history"], id: \.self) { w in
-                        Text(w).font(.zuneLower(size: 34 * u)).foregroundStyle(.white).lineLimit(1)
+                        Text(w).font(.zuneLower(size: 34 * side / 230)).foregroundStyle(.white).lineLimit(1)
                     }
                 }
-                .frame(width: 230 * u, height: 230 * u, alignment: .topLeading)
+                .frame(width: side, height: side, alignment: .topLeading)
             }
         }
         .padding(.leading, left)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
     }
-    private func group<C: View>(_ id: String, _ name: String, @ViewBuilder _ face: () -> C) -> some View {
+    private func group<C: View>(_ id: String, _ name: String, side: CGFloat, @ViewBuilder _ face: () -> C) -> some View {
         Button { go(id) } label: {
             VStack(alignment: .leading, spacing: 10 * u) {
-                face().frame(width: 230 * u, height: 230 * u).clipped()
+                face().frame(width: side, height: side).clipped()
                 Text(name).font(.w8UI(20 * u, .light)).foregroundStyle(.white).lineLimit(1)
             }
         }
