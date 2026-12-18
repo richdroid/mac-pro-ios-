@@ -145,6 +145,8 @@ jobs:
             shot start$x $d 9 -tab 0
             shot now$x $d 12 -tab 0 -panel 1
             shot now-idle$x $d 8 -tab 0 -panel 1 -playing NO
+            # A song playing on the phone itself: previous, pause and next under it (#70, run 164 review).
+            shot now-here$x $d 12 -tab 0 -panel 1 -mockHere YES
             # Long enough for his picture and the covers to be in (run 36: placeholder discs at 9 s).
             shot lately$x $d 14 -tab 0 -panel 2
             shot story$x $d 9 -tab 0 -panel 3

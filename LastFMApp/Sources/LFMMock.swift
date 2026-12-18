@@ -276,11 +276,17 @@ final class MockLastFM: @unchecked Sendable {
             let names = ["northwindow", "harbourlights", "tinmarlowe", "kestrelbloom", "lowtideclub", "papermoth"]
             return ["friends": ["user": names.map { ["name": $0, "image": image("avatar")] }, "@attr": ["total": "\(names.count)"]]]
         case "user.getrecenttracks" where params["user"] != nil && params["user"] != profileName:
-            // A friend's latest: one of his own plays, picked by the name, the first of them listening now.
+            // A friend's latest: a run of his own plays picked by the name (as many as asked, as Last.fm gives up to the limit;
+            // one alone left the friend's "lately" a single row on an empty page, run 164 review), the first of them listening now.
             let n = params["user"] ?? ""
             let k = abs(n.unicodeScalars.reduce(7) { $0 &* 31 &+ Int($1.value) }) % max(1, plays.count)
-            let t = trackJSON(plays[plays.count - 1 - k % min(plays.count, 400)], now: n == "northwindow", extended: false)
-            return ["recenttracks": ["track": [t], "@attr": ["user": n, "page": "1", "perPage": "1", "total": "1", "totalPages": "1"]]]
+            let want = min(Int(params["limit"] ?? "") ?? 30, 50, plays.count)
+            let start = plays.count - 1 - k % max(1, min(plays.count, 400))
+            let list = (0..<want).compactMap { i -> [String: Any]? in
+                let j = start - i * 3
+                return j >= 0 ? trackJSON(plays[j], now: i == 0 && n == "northwindow", extended: false) : nil
+            }
+            return ["recenttracks": ["track": list, "@attr": ["user": n, "page": "1", "perPage": "\(want)", "total": "\(list.count)", "totalPages": "1"]]]
         case "user.getrecenttracks":
             let from = Int(params["from"] ?? "") ?? 0, to = Int(params["to"] ?? "") ?? Int.max
             let range = span(from: from, to: to)

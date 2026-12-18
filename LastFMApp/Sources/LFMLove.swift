@@ -111,7 +111,8 @@ struct NowTransport: View {
     }
     private func sync() {
         #if canImport(MediaPlayer) && os(iOS)
-        let p = Self.player?.playbackState != .playing
+        guard let player = Self.player else { return }
+        let p = player.playbackState != .playing
         if p != paused { paused = p }
         #endif
     }
@@ -137,6 +138,9 @@ struct NowTransport: View {
 extension Store {
     // The song shown is the one the phone's own player has on.
     var playsHere: Bool {
+        // The build's pose of a song playing on the phone itself (-mockHere YES; the mock's songs play elsewhere, so no still
+        // ever showed previous, pause and next: run 164 review, #70). Never on the phone.
+        if LastFM.mockMode, UserDefaults.standard.bool(forKey: "mockHere"), shown?.nowPlaying == true { return true }
         guard let s = shown, let l = localNow else { return false }
         return Store.key(s.artist, s.title) == Store.key(l.artist, l.title)
     }
