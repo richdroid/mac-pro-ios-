@@ -1003,12 +1003,14 @@ struct WokeUpTo: View {
                 .padding(.bottom, 6)
                 // Every caption starts 8 pt under its cover, on the covers' one top line, the artist straight under its
                 // title (a grid reserving the tallest title's room left a blank line under every one-line title: CI
-                // 9fb78de). Never cut: a long name takes more lines.
+                // 9fb78de).
                 // The title without Pandora's release notes ("(Album Version)", "(2022 Remaster)"). No time under each song
                 // after the first (12-17, "weird formatting": every caption but the first ran a line longer, so no two
                 // tiles ended alike); the ring's line over the group says when it rang.
-                Text(CoverMatch.shown(s.title)).font(.body.weight(.semibold)).lineLimit(3).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                Text(s.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                // At most two lines of title and one of artist (12-17 CI on his real ring: "Step On Me (Sped Up Version)"
+                // by "The Cardigans, Speed Radio & Kuya Magik" ran six lines and left a blank band under every other tile).
+                Text(CoverMatch.shown(s.title)).font(.body.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Text(s.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(width: side, alignment: .leading)
         }
