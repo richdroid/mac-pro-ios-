@@ -1820,7 +1820,8 @@ struct StatusTab: View {
         let _ = SwipeLog.mark("status tab body")
         if side != .right {
             // Updates waiting are the number on the Apps tab, not a problem with the Mac.
-            if let alerts = s.alerts?.filter({ $0.id != OTAInstaller.alertID }), !alerts.isEmpty { AlertBanner(alerts: alerts) }
+            // The disk is told by the orange indicator only, never a banner (Richard, 2026-12-17: "im sick of the disk popup in app … keep it to the orange indicator").
+            if let alerts = s.alerts?.filter({ $0.id != OTAInstaller.alertID && $0.kind != "disk" }), !alerts.isEmpty { AlertBanner(alerts: alerts) }
             MacNotifsRow(count: s.macNotifications ?? 0)
             Section { Hero(s: s).place("top") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden)
             if showQuick { Section { QuickActions(displayOn: s.displayOn, displayOff: s.screen == "display off").place("quick") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden) }
