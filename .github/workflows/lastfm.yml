@@ -335,7 +335,7 @@ jobs:
           Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 shot:2" film pivot-now 1 26 -hub nowPlaying
           Y=0.6 STEPS="side:6 shot:2 edgeslow:2 shot:1 shot:3" film edge-back-pivot 1 18 -hub discover
           # The films the run 39 review found missing. Opened a second time: whole in its first frame, nothing arriving.
-          STEPS="shot:8 relaunch:2 shot:1 shot:2 shot:4" film launch-warm 1 20 -tab 0
+          STEPS="shot:8 relaunch:2 shot:1 shot:2 shot:4" film launch-warm 1 30 -tab 0
           # Two swipes a fifth of a second apart, there and back: the second is never thrown back.
           Y=0.6 STEPS="side2:6 shot:2 side2:2 shot:2 sideback2:2 shot:2 sideback2:2 shot:2" film pivot-quick 1 24 -tab 1
           # A poll every 2 s and a new song every 5, under a finger that never stops: no row moves but by the finger.
@@ -404,7 +404,7 @@ jobs:
           STEPS="shot:6 tap=0.45,0.58:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.25,0.86:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.7,0.86:2 shot:3 tap=0.06,0.04:2 shot:3" film walk-start-portrait 3 44 -hub home
           # The collage's size upright: WP7's ListPicker, grown in place, the last size the stretch fills chosen.
           STEPS="shot:3 shot:2 shot:4" film collage-pick-portrait 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
-          STEPS="shot:8 relaunch:2 shot:1 shot:2 shot:4" extra film launch-warm-portrait 3 20 -tab 0
+          STEPS="shot:8 relaunch:2 shot:1 shot:2 shot:4" extra film launch-warm-portrait 3 30 -tab 0
           STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-portrait 3 16 -hub charts
           Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-now-portrait 3 18 -hub nowPlaying
           Y=0.6 EXPECT="1 1 1 1 -1 -1" STEPS="side:6 side:2 side:2 shot:1 side:2 shot:2 sideback:2 shot:2 sideback:2 shot:2" film home-wrap-portrait 3 24 -hub home
