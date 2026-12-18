@@ -147,6 +147,9 @@ struct NowBody: View {
     // alpha, so the dark fade under the words became a white sheet over the cover and the words vanished into it (run 134
     // gate: the now-playing widgets blank white on the clear Home Screen). Here the cover is a small full-colour square and
     // the words sit on the glass itself, as the streak widget's do.
+    // Waiting (Last.fm hasn't answered yet) keeps the live layout, its song and artist lines drawn as placeholder bars,
+    // never an empty gradient (11-12 rule; run 164 review, w2.jpg).
+    private var waiting: Bool { entry.seen == nil }
     @ViewBuilder private func glass(_ s: WCover?) -> some View {
         if family == .systemMedium {
             HStack(alignment: .center, spacing: 14) {
@@ -154,9 +157,9 @@ struct NowBody: View {
                 VStack(alignment: .leading, spacing: 2) {
                     WStatus(entry: entry).font(.zune(size: 13)).opacity(0.85)
                     Spacer(minLength: 4)
+                    WLine(text: waiting ? "song on its way" : s?.title ?? "").font(.zune(size: 20)).widgetAccentable().redacted(reason: waiting ? .placeholder : [])
+                    WLine(text: waiting ? "artist" : s?.artist ?? "").font(.zune(size: 14)).opacity(0.8).redacted(reason: waiting ? .placeholder : [])
                     if entry.seen != nil {
-                        WLine(text: s?.title ?? "").font(.zune(size: 20)).widgetAccentable()
-                        WLine(text: s?.artist ?? "").font(.zune(size: 14)).opacity(0.8)
                         if let y = entry.yours {
                             Text("\(y.formatted()) \(y == 1 ? "play" : "plays") of yours").font(.zune(size: 12)).opacity(0.7).lineLimit(1).padding(.top, 2)
                         }
@@ -171,10 +174,8 @@ struct NowBody: View {
                 WArt(cover: s, data: entry.image(s), corner: 8).frame(width: 56, height: 56)
                 Spacer(minLength: 4)
                 WStatus(entry: entry).font(.zune(size: 11)).opacity(0.85).padding(.bottom, 2)
-                if entry.seen != nil {
-                    WLine(text: s?.title ?? "").font(.zune(size: 15)).widgetAccentable()
-                    WLine(text: s?.artist ?? "").font(.zune(size: 13)).opacity(0.85)
-                }
+                WLine(text: waiting ? "song on its way" : s?.title ?? "").font(.zune(size: 15)).widgetAccentable().redacted(reason: waiting ? .placeholder : [])
+                WLine(text: waiting ? "artist" : s?.artist ?? "").font(.zune(size: 13)).opacity(0.85).redacted(reason: waiting ? .placeholder : [])
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding(12)
@@ -187,10 +188,8 @@ struct NowBody: View {
                 WArt(cover: s, data: entry.image(s), corner: 4).frame(width: 40, height: 40)
                 VStack(alignment: .leading, spacing: 0) {
                     WStatus(entry: entry).font(.zune(size: 11)).opacity(0.8)
-                    if entry.seen != nil {
-                        WLine(text: s?.title ?? "").font(.zune(size: 14)).widgetAccentable()
-                        WLine(text: s?.artist ?? "").font(.zune(size: 12))
-                    }
+                    WLine(text: waiting ? "song on its way" : s?.title ?? "").font(.zune(size: 14)).widgetAccentable().redacted(reason: waiting ? .placeholder : [])
+                    WLine(text: waiting ? "artist" : s?.artist ?? "").font(.zune(size: 12)).redacted(reason: waiting ? .placeholder : [])
                 }
                 Spacer(minLength: 0)
                 WHeart(entry: entry, size: 26, ring: false)
@@ -215,10 +214,8 @@ struct NowBody: View {
                     .frame(maxHeight: .infinity, alignment: .top)
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    if entry.seen != nil {
-                        WLine(text: s?.title ?? "").font(.zune(size: 20)).widgetAccentable()
-                        WLine(text: s?.artist ?? "").font(.zune(size: 14)).foregroundStyle(.white.opacity(0.8))
-                    }
+                    WLine(text: waiting ? "song on its way" : s?.title ?? "").font(.zune(size: 20)).widgetAccentable().redacted(reason: waiting ? .placeholder : [])
+                    WLine(text: waiting ? "artist" : s?.artist ?? "").font(.zune(size: 14)).foregroundStyle(.white.opacity(0.8)).redacted(reason: waiting ? .placeholder : [])
                     WStatus(entry: entry).font(.zune(size: 13)).foregroundStyle(.white.opacity(0.85)).padding(.top, 4)
                 }
                 .padding(.horizontal, 14).padding(.bottom, 10)
@@ -231,9 +228,9 @@ struct NowBody: View {
                 LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .black.opacity(0.78), location: 1)], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 1) {
                     WStatus(entry: entry).font(.zune(size: 11)).foregroundStyle(.white.opacity(0.85)).padding(.bottom, 2)
+                    WLine(text: waiting ? "song on its way" : s?.title ?? "").font(.zune(size: 15)).widgetAccentable().redacted(reason: waiting ? .placeholder : [])
+                    WLine(text: waiting ? "artist" : s?.artist ?? "").font(.zune(size: 13)).foregroundStyle(.white.opacity(0.85)).redacted(reason: waiting ? .placeholder : [])
                     if entry.seen != nil {
-                        WLine(text: s?.title ?? "").font(.zune(size: 15)).widgetAccentable()
-                        WLine(text: s?.artist ?? "").font(.zune(size: 13)).foregroundStyle(.white.opacity(0.85))
                         if let l = entry.listeners { WLine(text: "\(WS.compact(l)) listeners").font(.zune(size: 11)).foregroundStyle(.white.opacity(0.7)) }
                     }
                 }
