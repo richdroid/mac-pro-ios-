@@ -1101,6 +1101,7 @@ struct AlarmsTab: View {
             // Add alarm is never a loose circle: it's the last row of My alarms (below).
             PageTitle("Alarms")
             ReachRow()
+            PhoneAlertsRow()
             if model.sys.ringing != nil { Section { RingingCard() } }
             Section { glance }
             if !missed.isEmpty {
@@ -1143,6 +1144,7 @@ struct AlarmsTab: View {
             // Coming back from Calendar settings or a day, the plan is already fresh, so Alarms doesn't read the calendar
             // again in the first frame of the slide back.
             if AlarmsNav.shared.returning { AlarmsNav.shared.returning = false } else { wake.refreshPlan() }
+            AlertGaps.shared.refresh()
             prewarmSettings()
             openAsked(model.openAlarm)
             guard !posed else { return }

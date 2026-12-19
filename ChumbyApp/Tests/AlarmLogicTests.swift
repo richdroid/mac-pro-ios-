@@ -1181,6 +1181,59 @@ do {
     expect(BackupPlan.yielding([e], to: [movedMain], now: ringAt.addingTimeInterval(301)).cancel.isEmpty, "a second backup moved on by a snooze takes nothing yet")
 }
 
+// 12-18: the 3:25 PM ring sounded 45 min; the phone's two loud alarms were up and "sounding" to 4:10, silent by then.
+// The backup rings again as a fresh alarm 15, 25, 35, 45 and 60 min in, each its own lane, one alarm up at a time.
+section("the backup rings again while nobody stops it (12-18)")
+do {
+    let ringAt = at(2026, 12, 19, 7, 25), before = ringAt.addingTimeInterval(-3600)
+    let ring = BackupPlan.Ring(at: ringAt, name: "Calendar: CR Shift: Screener", lead: 90, leadAgain: 60)
+    var n = 0
+    let mk = { () -> UUID in n += 1; return UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", n))! }
+    expect(BackupPlan.againLeads == [900, 1500, 2100, 2700, 3600], "15, 25, 35, 45 and 60 min in")
+    var lanes: [[BackupPlan.Entry]] = []
+    for i in BackupPlan.againLeads.indices {
+        let r = BackupPlan.reconcile(kept: [], wanted: BackupPlan.againRings([ring], slot: i, now: before), delay: 0, now: before, makeID: mk)
+        expect(r.add.count == 1 && r.add[0].fireAt == ringAt.addingTimeInterval(BackupPlan.againLeads[i]), "slot \(i) rings at +\(Int(BackupPlan.againLeads[i] / 60)) min")
+        expect(r.add[0].again == BackupPlan.againLeads[i], "and the same lead after a snooze's end")
+        expect(BackupPlan.reconcile(kept: r.entries, wanted: BackupPlan.againRings([ring], slot: i, now: before), delay: 0, now: before, makeID: mk).add.isEmpty, "slot \(i) planned twice adds nothing")
+        lanes.append(r.entries)
+    }
+    expect(BackupPlan.againRings([ring], slot: 0, now: ringAt.addingTimeInterval(-40 * 3600)).isEmpty, "a ring more than 36 h off gets none yet")
+    expect(BackupPlan.againRings([ring], slot: 9, now: before).isEmpty, "no such slot, no ring")
+    // a ring under way keeps them as it sounds (never cancelled as old by a wake of the app)
+    let at20 = ringAt.addingTimeInterval(20 * 60)
+    let kept0 = BackupPlan.reconcile(kept: lanes[0], wanted: BackupPlan.againRings([ring], slot: 0, now: at20), delay: 0, now: at20, makeID: mk)
+    expect(kept0.cancel.isEmpty && kept0.add.isEmpty, "the +15 min one sounding at +20 is left to sound")
+    // one up at a time: the +25 one sounding takes the +15 one; nothing goes before it sounds
+    expect(BackupPlan.yielding(lanes[0], to: lanes[1], now: ringAt.addingTimeInterval(24 * 60)).cancel.isEmpty, "+24: the +15 one stays")
+    expect(BackupPlan.yielding(lanes[0], to: lanes[1], now: ringAt.addingTimeInterval(25 * 60 + 1)).cancel.map(\.id) == lanes[0].map(\.id), "+25: it goes as the next rings")
+    let mainE = BackupPlan.Entry(id: mk(), ringAt: ringAt, name: ring.name, fireAt: ringAt.addingTimeInterval(300), again: 60)
+    expect(BackupPlan.yielding([mainE], to: lanes.flatMap { $0 }, now: ringAt.addingTimeInterval(15 * 60 + 1)).cancel.map(\.id) == [mainE.id], "+15: the +5 min backup gives way")
+    // a Stop (here, on the Chumby, or the Mac's word) takes every lane's alarm for the ring; a Snooze moves each
+    for (i, l) in lanes.enumerated() {
+        let stop = BackupPlan.handled(l, now: ringAt.addingTimeInterval(200), name: ring.name)
+        expect(stop.entries.isEmpty && stop.cancel.count == 1, "a Stop at +3 min takes slot \(i)")
+        let chumbyStop = BackupPlan.stoppedRing(l, now: ringAt.addingTimeInterval(200), at: ringAt.addingTimeInterval(2))
+        expect(chumbyStop.cancel.count == 1, "so does a Stop on the Chumby (slot \(i))")
+        let until = ringAt.addingTimeInterval(200 + 540)
+        let snz = BackupPlan.snoozed(l, now: ringAt.addingTimeInterval(200), name: ring.name, until: until, delay: 0, makeID: mk)
+        expect(snz.add.first?.fireAt == until.addingTimeInterval(BackupPlan.againLeads[i]), "a Snooze moves slot \(i) to the snooze's end + its lead")
+    }
+    // the Mac is told each one (again rows, never counted as the ring's own alarm)
+    let ids = lanes.flatMap { $0 }.map(\.id)
+    let rep = BackupPlan.report(primary: [mainE], early: [], again: lanes.flatMap { $0 }, live: ids + [mainE.id], auth: "authorized", failures: [], now: before)
+    let rows = rep["armed"] as? [[String: Any]] ?? []
+    expect(rows.count == 6 && rows.filter { $0["again"] as? Bool == true }.count == 5 && !rows.contains { $0["show"] != nil }, "six rows, five of them again")
+    expect((rep["summary"] as? String) == "backup armed for " + ringAt.addingTimeInterval(300).formatted(date: .omitted, time: .shortened), "the summary still names the first backup")
+    // and the extension's Stop (stable ids from the ring's minute) reaches every lane's alarm
+    var used = Set<UUID>(), all: [UUID] = []
+    for l in [[mainE]] + lanes {
+        let r = BackupPlan.rekeyed(BackupPlan.Result(entries: l, cancel: [], add: l), inUse: used)
+        used.formUnion(r.add.map(\.id)); all += r.add.map(\.id)
+    }
+    expect(Set(all).count == 6 && Set(all).isSubset(of: Set(BackupPlan.stopCandidates(at: ringAt))), "all six have ids the notification extension cancels")
+}
+
 // 12-13: the week's calendar wake-ups on his real list (three of his own), the Sat 12-19 10 AM overtime among them.
 section("a week of calendar wake-ups on the Chumby (12-13)")
 do {

@@ -39,7 +39,7 @@ enum RingLink {
     @MainActor static func start() {
         guard !started, !ChumbyNotify.shared.staged else { return }
         started = true
-        Task { for await t in Activity<ChumbyRingAttributes>.pushToStartTokenUpdates { await ChumbyNotify.shared.tellMac(["kind": "ring-start", "token": hex(t)]) } }
+        Task { for await t in Activity<ChumbyRingAttributes>.pushToStartTokenUpdates { await ChumbyNotify.shared.tellMac(["kind": "ring-start", "token": hex(t), "sound": ChumbyNotify.ringSound]) } }
         Task { for await a in Activity<ChumbyRingAttributes>.activityUpdates { listen(a) } }
         for a in Activity<ChumbyRingAttributes>.activities { listen(a) }
     }
@@ -60,9 +60,9 @@ enum RingLink {
             // scheduled card its token only once it has come up (12-03: none reached the Mac while it waited).
             for await t in a.pushTokenUpdates {
                 if planned {
-                    if await ChumbyNotify.shared.tellMac(["kind": "ring-card-planned", "id": a.id, "token": hex(t), "at": Int(a.content.state.at)]) { reported.insert(a.id) }
+                    if await ChumbyNotify.shared.tellMac(["kind": "ring-card-planned", "id": a.id, "token": hex(t), "at": Int(a.content.state.at), "sound": ChumbyNotify.ringSound]) { reported.insert(a.id) }
                     if a.activityState != .pending { await tidy() }
-                } else { await ChumbyNotify.shared.tellMac(["kind": "ring-activity", "id": a.id, "token": hex(t)]) }
+                } else { await ChumbyNotify.shared.tellMac(["kind": "ring-activity", "id": a.id, "token": hex(t), "sound": ChumbyNotify.ringSound]) }
             }
         }
     }

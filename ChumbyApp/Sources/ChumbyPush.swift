@@ -3,6 +3,9 @@ import UserNotifications
 #if canImport(UIKit)
 import UIKit
 #endif
+#if os(iOS)
+import ActivityKit
+#endif
 
 // Real notifications for the Chumby (Richard, 2026-11-10: "those should come through notif center now like fr same with
 // chumby alarms and the like"). The Mac watches the Chumby, reading only, and sends them through Apple's push service:
@@ -31,6 +34,10 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         return args["address"] != nil || args["pose"] != nil
     }
 
+    // 12-18: the ring's own sound, bundled (25 s of bright mallet notes, loud on the phone's speaker, under iOS's 30 s cap
+    // for a notification sound). Every note to the Mac names it, so the Mac asks for it only from a build that has it (an
+    // older one would get iOS's default in its place anyway).
+    static let ringSound = "ChumbyRing.caf"
     // The ringing alarm's notification: Snooze and Stop on it, pressed without unlocking or opening the app.
     static let ringCategory = "CHUMBY_RING", ringStop = "RING_STOP", ringSnooze = "RING_SNOOZE"
     func install() {
@@ -42,19 +49,18 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         if enabled, !UserDefaults.standard.bool(forKey: Self.askedKey) { Task { await ask() } }
         Task { await reportSettings() }
     }
-    // Once a day, to the Mac's log: whether this phone shows the notifications' content (and so their Stop and Snooze)
-    // while locked. "When Unlocked", iOS's default, puts both behind Face ID before any code here runs (plan, 11-30);
-    // the card's keys never are.
+    // To the Mac's log, once a day and whenever it changes: what this phone lets a ringing alarm do (12-18: he felt nothing
+    // for 45 min of a ring while every push went out 200 ok, and the log couldn't say whether sound, the card or the
+    // backups were off). "show previews" stays first, as the line the Mac has logged since 11-30. "When Unlocked", iOS's
+    // default, puts the notification's Stop and Snooze behind Face ID before any code here runs; the card's keys never are.
     private static let settingsToldKey = "notifySettingsTold"
     func reportSettings() async {
         let day = Date().formatted(.iso8601.year().month().day())
-        guard UserDefaults.standard.string(forKey: Self.settingsToldKey) != day else { return }
-        let s = await center.notificationSettings()
-        let previews: String
-        switch s.showPreviewsSetting { case .always: previews = "always"; case .whenAuthenticated: previews = "when unlocked"; case .never: previews = "never"; @unknown default: previews = "unknown" }
-        let ts = s.timeSensitiveSetting == .enabled ? "on" : "off"
-        await ChumbyRingCard.diag(["from": "settings", "press": "show previews", "outcome": "\(previews), time sensitive \(ts)", "ms": 0])
-        UserDefaults.standard.set(day, forKey: Self.settingsToldKey)
+        let words = await AlertGaps.describe()
+        let stamp = day + "|" + words
+        guard UserDefaults.standard.string(forKey: Self.settingsToldKey) != stamp else { return }
+        await ChumbyRingCard.diag(["from": "settings", "press": "show previews", "outcome": words, "ms": 0])
+        UserDefaults.standard.set(stamp, forKey: Self.settingsToldKey)
     }
     @discardableResult func ask() async -> Bool {
         UserDefaults.standard.set(true, forKey: Self.askedKey)
@@ -69,7 +75,7 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         guard !staged, let token = UserDefaults.standard.string(forKey: Self.tokenKey), !token.isEmpty else { return }
         let on = enabled, stamp = "\(token)|\(on)"
         guard stamp != sent else { return }
-        Task { if await tellMac(["token": token, "off": !on]) { await MainActor.run { self.sent = stamp } } }
+        Task { if await tellMac(["token": token, "off": !on, "sound": Self.ringSound]) { await MainActor.run { self.sent = stamp } } }
     }
     // One note to the Mac's notification desk (the alert token above, and the ringing card's tokens): true if it took it.
     @discardableResult func tellMac(_ fields: [String: Any]) async -> Bool {
@@ -147,6 +153,10 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     // With the app in front, only the refused-skip notice shows (Control Center pulled over the app, 12-04); every other
     // notice stays as before: not presented while the app is open.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        // A ring's notice still sounds and buzzes with the app open (12-19: "did not vibrate phone with notif"); the open app
+        // shows the ring itself, so no banner over it. Everything else stays as it was.
+        let c = n.request.content
+        if c.interruptionLevel == .timeSensitive, c.sound != nil { done([.sound, .list]); return }
         done(n.request.identifier == "chumby-skip-refused" ? [.banner, .list] : [])
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
@@ -356,6 +366,142 @@ struct NotifySettings: View {
             #endif
         } header: { SectionHead(icon: "bell.fill", text: "Notifications") }
         .task { denied = await ChumbyNotify.shared.isDenied() }
+    }
+}
+
+// MARK: - What this iPhone lets a ring do (12-18)
+// Richard, 12-18: "on my phone … it should vibrate". He felt nothing for 45 min while the Mac's pushes all went out, so
+// Alarms says, in one plain line with its fix, the first thing on this phone that keeps a ringing alarm from reaching him:
+// notifications not allowed, their sound or alerts off, Time Sensitive off (a Focus would then hide the ring), Live
+// Activities off (no card with Stop and Snooze), the backup alarm not allowed, or the card's frequent updates off.
+// Nothing shows when all is well, and nothing he chose in this app (Tinker's switch, the backup off) is called a fault.
+enum AlertGap: Hashable {
+    case notAsked, denied, alertsOff, soundOff, timeSensitiveOff, cardsOff, alarmsNotAsked, alarmsDenied, frequentOff
+    var words: String {
+        switch self {
+        case .notAsked: return "Ringing alarms can’t reach this iPhone yet"
+        case .denied: return "Notifications are off for Chumby"
+        case .alertsOff: return "Chumby’s alerts are hidden on this iPhone"
+        case .soundOff: return "Chumby’s notifications have no sound"
+        case .timeSensitiveOff: return "Time Sensitive is off, so Focus hides a ringing alarm"
+        case .cardsOff: return "Live Activities are off, so no ringing card"
+        case .alarmsNotAsked: return "The backup alarm isn’t allowed yet"
+        case .alarmsDenied: return "Alarms are off for Chumby, so no backup alarm"
+        case .frequentOff: return "Frequent updates are off for the ringing card"
+        }
+    }
+    // A prompt iOS can show here, or a trip to Settings.
+    var asks: Bool { self == .notAsked || self == .alarmsNotAsked }
+}
+@MainActor final class AlertGaps: ObservableObject {
+    static let shared = AlertGaps()
+    @Published private(set) var gap: AlertGap?
+    private var watching = false
+    func refresh() {
+        #if canImport(UIKit)
+        if !watching {
+            watching = true
+            NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in Task { @MainActor in AlertGaps.shared.refresh() } }
+        }
+        #endif
+        // CI draws the line by name (-alertGap timeSensitiveOff); a staged run never reads this phone's settings (12-19 gate:
+        // the line had never been drawn in any posture).
+        guard !ChumbyNotify.shared.staged else {
+            let all: [String: AlertGap] = ["notAsked": .notAsked, "denied": .denied, "alertsOff": .alertsOff, "soundOff": .soundOff,
+                "timeSensitiveOff": .timeSensitiveOff, "cardsOff": .cardsOff, "alarmsNotAsked": .alarmsNotAsked,
+                "alarmsDenied": .alarmsDenied, "frequentOff": .frequentOff]
+            gap = UserDefaults.standard.string(forKey: "alertGap").flatMap { all[$0] }
+            return
+        }
+        Task {
+            let g = await Self.find()
+            if g != gap { withAnimation(.snappy) { gap = g } }
+            // a change he made in Settings reaches the Mac's log the same day (the stamp keeps it to one line per change)
+            await ChumbyNotify.shared.reportSettings()
+        }
+    }
+    static func find() async -> AlertGap? {
+        // The backup alarm's permission read fresh, not as last kept: after Settings and back, the line must follow (12-19 gate).
+        ChumbyBackupAlarm.shared.refreshStatus()
+        let s = await UNUserNotificationCenter.current().notificationSettings()
+        let notify = ChumbyNotify.shared.enabled
+        if notify {
+            switch s.authorizationStatus {
+            case .notDetermined: return .notAsked
+            case .denied: return .denied
+            default: break
+            }
+            if s.alertSetting == .disabled && s.lockScreenSetting == .disabled { return .alertsOff }
+            if s.soundSetting == .disabled { return .soundOff }
+            if s.timeSensitiveSetting == .disabled { return .timeSensitiveOff }
+        }
+        #if os(iOS)
+        if notify, !ActivityAuthorizationInfo().areActivitiesEnabled { return .cardsOff }
+        #endif
+        switch ChumbyBackupAlarm.shared.status {
+        case .notAsked: return .alarmsNotAsked
+        case .denied: return .alarmsDenied
+        default: break
+        }
+        #if os(iOS)
+        if notify, !ActivityAuthorizationInfo().frequentPushesEnabled { return .frequentOff }
+        #endif
+        return nil
+    }
+    // For the Mac's log, every setting that matters, plainly (fits its 120 characters).
+    static func describe() async -> String {
+        ChumbyBackupAlarm.shared.refreshStatus()
+        let s = await UNUserNotificationCenter.current().notificationSettings()
+        func on(_ v: UNNotificationSetting) -> String { v == .enabled ? "on" : v == .disabled ? "off" : "unset" }
+        let previews: String
+        switch s.showPreviewsSetting { case .always: previews = "always"; case .whenAuthenticated: previews = "when unlocked"; case .never: previews = "never"; @unknown default: previews = "unknown" }
+        let auth: String
+        switch s.authorizationStatus { case .authorized: auth = "allowed"; case .denied: auth = "denied"; case .notDetermined: auth = "not asked"; case .provisional: auth = "provisional"; default: auth = "other" }
+        var parts = [previews, "time sensitive \(on(s.timeSensitiveSetting))", "sound \(on(s.soundSetting))", "lock screen \(on(s.lockScreenSetting))", "banners \(on(s.alertSetting))"]
+        if auth != "allowed" { parts.insert(auth, at: 0) }
+        #if os(iOS)
+        let a = ActivityAuthorizationInfo()
+        parts += ["cards \(a.areActivitiesEnabled ? "on" : "off")", "frequent \(a.frequentPushesEnabled ? "on" : "off")"]
+        #endif
+        let alarms: String
+        switch ChumbyBackupAlarm.shared.status { case .on: alarms = "on"; case .off: alarms = "switched off"; case .denied: alarms = "denied"; case .notAsked: alarms = "not asked" }
+        parts.append("alarms \(alarms)")
+        return parts.joined(separator: ", ")
+    }
+    func fix(_ g: AlertGap) async {
+        switch g {
+        case .notAsked: _ = await ChumbyNotify.shared.ask(); ChumbyNotify.shared.share(); RingPlanner.replan()
+        case .alarmsNotAsked: await ChumbyBackupAlarm.shared.ask()
+        default:
+            #if canImport(UIKit)
+            // Notification switches open on Chumby's own Notifications page; Live Activities and Alarms sit on its main page.
+            let notifs: Set<AlertGap> = [.denied, .alertsOff, .soundOff, .timeSensitiveOff]
+            if let u = URL(string: notifs.contains(g) ? UIApplication.openNotificationSettingsURLString : UIApplication.openSettingsURLString) { _ = await UIApplication.shared.open(u) }
+            #endif
+        }
+        refresh()
+    }
+}
+// One line on Alarms, at the top under the Chumby's own reach line, in the same chip: an amber dot, what's off, and the
+// one key that puts it right ("Allow" where iOS can ask here, "Turn On" where Settings must). Gone once it's right.
+struct PhoneAlertsRow: View {
+    @ObservedObject private var gaps = AlertGaps.shared
+    var body: some View {
+        if let g = gaps.gap {
+            HStack(spacing: 10) {
+                Circle().fill(ChumbyPalette.away).frame(width: 8, height: 8)
+                Text(g.words).font(.custom("Trebuchet MS", size: 15).weight(.bold)).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 6)
+                Button(g.asks ? "Allow" : "Turn On") { Task { await gaps.fix(g) } }
+                    .font(.custom("Trebuchet MS", size: 15).weight(.bold))
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(ChumbyPalette.ring)
+            }
+            .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 7)
+            .glass(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .listRowBackground(Color.clear).listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 6, trailing: 6))
+            .transition(.opacity)
+        }
     }
 }
 
