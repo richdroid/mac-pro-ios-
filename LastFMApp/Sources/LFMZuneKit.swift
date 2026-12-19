@@ -1085,7 +1085,12 @@ struct WPScroll<Content: View>: View {
     @State private var place = ScrollPosition()
     @State private var pending: CGFloat?
     @State private var pulled: CGFloat = 0
-    private var keyed: String? { keep.map { "\($0)|\(W8.on ? "w8" : "wp")" } }
+    // Kept per layout and per window width (run 165 review, #41: posture-inner still came back upright at the top). The
+    // half-folded posture is a WP layout too, at another width: made there at its top, once its restore had given up it
+    // wrote its own place over the upright one under the same "|wp" key. And while the window turns, the old layout is
+    // laid out again at the new width (clamped, often to its top) before it goes: that is written under the new width now,
+    // never over the posture it came from.
+    private var keyed: String? { keep.map { "\($0)|\(W8.on ? "w8" : "wp")|\(Int(Win.bounds.width.rounded()))" } }
     var body: some View {
         // One stack, as the scroll lays its content out itself (its default spacing and alignment): the squeeze is of the
         // whole, never of each piece.
