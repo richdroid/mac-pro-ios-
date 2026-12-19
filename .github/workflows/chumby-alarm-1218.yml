@@ -140,13 +140,16 @@ jobs:
           ls dist
       - name: Publish
         if: always()
+        # Run 1 (12-19) sat in this step for an hour until the job's limit cancelled it, with no release made.
+        timeout-minutes: 20
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          T() { local lim=$1; shift; "$@" & local p=$!; ( sleep $lim; kill -9 $p 2>/dev/null && echo "TIMED OUT ($lim s): $*" ) & local w=$!; wait $p; local r=$?; kill $w 2>/dev/null; return $r; }
           (cd dist && zip -qr ../shots.zip . -i '*.png' '*.log' '*.txt' '*.json' || zip -q ../shots.zip /dev/null)
           (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
           echo "$GITHUB_SHA ${{ job.status }}" > status.txt
-          gh release view chumby-alarm-1218-shots >/dev/null 2>&1 || gh release create chumby-alarm-1218-shots --prerelease --title "Chumby alarm card check (chumby-alarm-1218)" --notes "Branch chumby-alarm-1218: the octopus beating on the ring card, calendar sync shown, schedules written by the phone."
+          gh release view chumby-alarm-1218-shots >/dev/null 2>&1 || T 300 gh release create chumby-alarm-1218-shots --target "$GITHUB_SHA" --prerelease --title "Chumby alarm card check (chumby-alarm-1218)" --notes "Branch chumby-alarm-1218: the octopus beating on the ring card, calendar sync shown, schedules written by the phone."
           for f in shots.zip films.zip status.txt; do
-            for i in 1 2 3; do gh release upload chumby-alarm-1218-shots "$f" --clobber && break; sleep 15; done
+            for i in 1 2 3; do T 600 gh release upload chumby-alarm-1218-shots "$f" --clobber && break; sleep 15; done
           done
