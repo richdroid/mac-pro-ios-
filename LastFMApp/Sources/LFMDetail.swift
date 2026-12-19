@@ -248,6 +248,12 @@ struct PageHead<Byline: View>: View {
 struct YourTide: View {
     let story: Story
     let tint: Color
+    // The colour it was drawn in before the cover's own came (and how far the new one has faded in over it): the tide was
+    // drawn in the accent's violet and cut to the cover's amber in one frame half a second after the page landed (run 165
+    // review, tapU-fine.jpg 23.75). It now fades from one to the other over 250 ms (WinJS fadeIn).
+    @State private var drawn: Color?
+    @State private var old: Color?
+    @State private var mix: Double = 1
     var body: some View {
         let few = story.plays < 50 || story.months.values.filter { $0 > 0 }.count < 6
         // A tide needs more than one month to be a shape: one dot in an empty card is bare (run 27). The figures above
@@ -255,10 +261,21 @@ struct YourTide: View {
         if story.months.values.filter({ $0 > 0 }).count >= 2 {
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "your tide")
-                if few { SparseTide(months: story.months, tint: tint).card() } else { Tide(months: story.months, tint: tint).card() }
+                ZStack {
+                    if let old { shape(few, old) }
+                    shape(few, drawn ?? tint).opacity(old == nil ? 1 : mix)
+                }
+                .card()
             }
             .padding(.horizontal, S.margin)
+            .onChange(of: tint) { was, now in
+                old = drawn ?? was; drawn = now; mix = 0
+                withAnimation(.linear(duration: W8.fadeIn)) { mix = 1 } completion: { old = nil }
+            }
         }
+    }
+    @ViewBuilder private func shape(_ few: Bool, _ c: Color) -> some View {
+        if few { SparseTide(months: story.months, tint: c) } else { Tide(months: story.months, tint: c) }
     }
 }
 
