@@ -153,6 +153,10 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     // With the app in front, only the refused-skip notice shows (Control Center pulled over the app, 12-04); every other
     // notice stays as before: not presented while the app is open.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        // A ring's notice still sounds and buzzes with the app open (12-19: "did not vibrate phone with notif"); the open app
+        // shows the ring itself, so no banner over it. Everything else stays as it was.
+        let c = n.request.content
+        if c.interruptionLevel == .timeSensitive, c.sound != nil { done([.sound, .list]); return }
         done(n.request.identifier == "chumby-skip-refused" ? [.banner, .list] : [])
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
