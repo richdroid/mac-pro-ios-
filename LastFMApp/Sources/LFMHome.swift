@@ -73,7 +73,9 @@ struct HomeView: View {
         // 0.4-0.9 s resolving its view types for the first time (profile runs 10-13: swift_conformsToProtocol and the
         // metadata of every hub under the push), a bare backdrop the whole time. Drawn into a bitmap, nothing of theirs
         // runs; done before the tiles start turning.
-        .task { await HubWarm.run() }
+        // Per layout (run 165 review A: open flat Start's hero to now playing built its W8 hub cold, 1.8-3.4 s): drawn as the
+        // window shows them, the W8 hubs open flat and the pivots folded or upright, again when a fold changes which.
+        .task(id: pane) { await HubWarm.run(pane: pane) }
     }
 
     private func order(_ key: String) -> TurnstileOut { TurnstileOut(index: Home.order(key), count: Home.count) }
@@ -394,7 +396,10 @@ private struct PanIndicator: View {
 }
 
 @MainActor enum HubWarm {
-    private static var done: Set<Hub> = []
+    // Hub and layout: open flat a hub is a W8 hub (W8Hub sections), folded and upright a pivot, two different view trees.
+    // Run 166's open-flat push still spent 1,963 ms making the now-playing hub (walk-hub-open t 55.63: a quarter of it in
+    // swift_conformsToProtocol, SF Symbols read from the catalog) because this drew every hub as a pivot at 390x844 only.
+    private static var done: Set<String> = []
     private static var quiet: Bool {
         guard !Store.shared.scrolling, !HomeSwipe.moving, HomeLeave.shared.chosen == nil, !NavTransit.shared.inFlight,
               TouchClock.shared.fingers == 0, Date().timeIntervalSince(TouchClock.shared.lastTouch) > 1 else { return false }
@@ -403,9 +408,11 @@ private struct PanIndicator: View {
         #endif
         return true
     }
-    static func run() async {
+    static func run(pane: Bool) async {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        for h in [Hub.profile, .nowPlaying, .charts, .library, .discover, .history, .scrobbling] where !done.contains(h) {
+        let order: [Hub] = pane ? [.nowPlaying, .profile, .charts, .library, .discover, .history, .scrobbling]
+                                : [.profile, .nowPlaying, .charts, .library, .discover, .history, .scrobbling]
+        for h in order where !done.contains("\(h.rawValue)|\(pane)") {
             // Only while home is at rest, in front, and no finger is on the glass or was in the last second: an edge swipe
             // Back to home let go while a hub was drawn here lost its last 18 % in one frame (run 137 edge-back-open: this
             // ImageRenderer inside the 885 ms stall at the release).
@@ -415,10 +422,13 @@ private struct PanIndicator: View {
             }
             guard !Task.isCancelled, HomeLeave.shared.chosen == nil else { return }
             guard quiet else { continue }
-            let r = ImageRenderer(content: HubView(hub: h, panel: nil).environment(\.turnstileArrived, true).environment(\.offscreen, true).frame(width: 390, height: 844))
+            let b = Win.bounds.size
+            let size = pane && b.width > 100 ? b : CGSize(width: 390, height: 844)
+            let r = ImageRenderer(content: HubView(hub: h, panel: nil).environment(\.turnstileArrived, true).environment(\.offscreen, true)
+                .environment(\.paneLayout, pane).frame(width: size.width, height: size.height))
             r.scale = 0.05
             _ = r.cgImage
-            done.insert(h)
+            done.insert("\(h.rawValue)|\(pane)")
             if h == .profile { await Totals.warm() }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
