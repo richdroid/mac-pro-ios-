@@ -1,7 +1,8 @@
 #!/bin/bash
 # The Time Profiler probe (a commit tagged [prof probe]): Release built for the simulator, the Duo booted, ONE cold
 # launch and ONE fold (posture-home: folded Start turned sideways and back) recorded with xctrace, exported and reduced
-# by ci/lfm-heavy.py to dist/prof-*.txt. About 20 minutes; nothing else runs.
+# by ci/lfm-heavy.py to dist/prof-prof-*.txt (and the raw exports as dist/xml-*.xml.gz); then open flat Start's hero
+# tapped to now playing the same way. About 25 minutes; nothing else runs.
 # Why (run 166): all four profiles of the films job came back "0 bytes exported ... Document Missing Template Error".
 # The films' hitch logs say why: walk-hub-open's app ran 123.9 s for a 14 s recording, i.e. xctrace record never
 # returned after its time limit, lim() sent SIGINT at 104 s and SIGKILL at 119 s, and a killed recorder leaves a trace
@@ -50,5 +51,9 @@ log "cold launch"
 heavy_launch prof-launch 1 16 -tab 0
 log "posture-home"
 STEPS="shot:4 landscape:6 shot:2 portrait:6 shot:2" heavy_motion prof-posture-home 1 26 -hub home
+# Open flat, Start's hero tapped to now playing (run 165 review A: 3.4 s of bare indigo), as the films job records it.
+log "walk-hub-open"
+flat
+Y=0.55 STEPS="shot:3 tap=0.2,0.5:1 shot:3 shot:3" heavy_motion prof-walk-hub-open 3 14 -hub home
 xcrun simctl shutdown "$DEVICE"
 log done

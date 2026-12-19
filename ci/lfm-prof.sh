@@ -200,6 +200,8 @@ heavy() {
     [ -f dist/hitches-$n.txt ] && { echo "-- the app's hitch log (first 40 lines)"; head -40 dist/hitches-$n.txt; }
     python3 ci/lfm-heavy.py /tmp/h-$n.xml LastFM 150 2>&1 || { echo "export unreadable"; tail -5 /tmp/h-$n-x.log; }
   } > $out
+  # The export itself kept beside the reduction (gzipped), so a new reduction never needs a new recording.
+  [ -s /tmp/h-$n.xml ] && gzip -c /tmp/h-$n.xml > dist/xml-$n.xml.gz
   rm -rf $tr /tmp/h-$n.xml /tmp/h-$n-toc.xml
   head -12 $out
 }
