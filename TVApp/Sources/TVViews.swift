@@ -1042,8 +1042,9 @@ struct MirrorView: View {
     // An episode's picture: its still when the show's episodes are known, else the show's poster; kept by the show and
     // episode as the TV names them, so the next time the same episode is on (the next launch, or the Remote coming back
     // to it) it's known from the first reading, before the show is looked up again.
+    static func showKey(_ s: TVStatus.Session) -> String { "remote.show." + s.showName + "|" + (s.seasonEpisode.map { "\($0.season).\($0.episode)" } ?? "") }
     static func showPicture(_ s: TVStatus.Session, _ series: NextUp.Series?) -> String? {
-        let key = "remote.show." + s.showName + "|" + (s.seasonEpisode.map { "\($0.season).\($0.episode)" } ?? "")
+        let key = showKey(s)
         if let series, series.title.isEmpty == false, s.isShow(series.title) || TVStatus.Session.sameName(s.showName, series.title) {
             let still = NextUp.cached(series.imdb)?.episodes.first(where: { $0.id == series.current })?.thumb
             let pic = still.flatMap { $0.isEmpty ? nil : $0 } ?? (series.art.isEmpty ? nil : series.art)
@@ -1070,7 +1071,10 @@ struct MirrorView: View {
         return nextUp.series == nil
     }
     var body: some View {
-        let film = drawn ?? self.film
+        // A new picture already in hand (the model's turn waited for it) is drawn in the frame its reading lands, with the
+        // words, times and keys of that reading, rather than a frame or more later from the task below.
+        let next = self.film
+        let film = next.flatMap { ImageStore.shared.ready($0) ? $0 : nil } ?? (drawn ?? next)
         ZStack {
             Color.black.opacity(0.35)
             if let film {
@@ -1115,11 +1119,12 @@ struct MirrorView: View {
         }
         .aspectRatio(16.0 / 9, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: TVLook.card, style: .continuous))
-        .settledAnimation(.easeOut(duration: 0.25), value: film)
+        // The one curve of a change of what's on: the picture, its words, the transport and the wall (PictureTurn.curve).
+        .settledAnimation(PictureTurn.curve, value: film)
         // Every other change of what the picture is (the live screen to a poster's place, hidden and shown again) fades
         // the same way: the live picture cut to the TV glyph the frame a film's status came in, before its poster was
         // known (tv21 posture-remote 9.06 → 9.15 s), and hiding the screen swapped it for the blurred art in one frame.
-        .settledAnimation(.easeOut(duration: 0.25), value: look)
+        .settledAnimation(PictureTurn.curve, value: look)
         .task(id: self.film) {
             let next = self.film
             guard let current = drawn else {
@@ -1155,6 +1160,9 @@ struct MirrorView: View {
 // title never names a picture that isn't there yet (G-TV-03, "this isnt even whats on tv dude").
 @MainActor final class PictureTurn: ObservableObject {
     static let shared = PictureTurn()
+    // A change of what's on, one curve for every piece of it: the Remote's picture, the words on it, its transport and the
+    // wall behind every page (gate A on r9, A: "one card turn").
+    static let curve = Animation.easeInOut(duration: 0.35)
     @Published var waiting = false
     func set(_ w: Bool) { if waiting != w { waiting = w } }
 }
@@ -1174,7 +1182,7 @@ struct HeldWords: View {
             if !w[1].isEmpty { Text(w[1]).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1) }
         }
         .contentTransition(.opacity)
-        .animation(.easeOut(duration: 0.25), value: w)
+        .animation(PictureTurn.curve, value: w)
         .onChange(of: live, initial: true) { _, v in if !hold { shown = v } }
         .task(id: turn.waiting) {
             holdOver = false
@@ -1732,12 +1740,15 @@ struct RemoteTab: View {
     // The transport's row, Mint's keys while a song is what's on, dimmed and still while nothing is.
     func transportRow(_ grid: RemoteGrid) -> some View {
         ZStack {
-            if musicShown, let m = model.nowMusic { Transport(size: grid.key, playSize: grid.play, playing: .some(model.songPlaying(m))) }
+            if musicShown, let m = model.nowMusic { Transport(size: grid.key, playSize: grid.play, playing: .some(model.songPlaying(m))).transition(.opacity) }
             else {
                 // Idle: still there, dimmed and still, so no key ever moves when something starts (tv-pass-1122).
-                Transport(size: grid.key, playSize: grid.play, idle: !session)
+                Transport(size: grid.key, playSize: grid.play, idle: !session).transition(.opacity)
             }
         }
+        // A song's keys for a film's (or back) as the picture turns, on its curve: the transport switched over the old picture
+        // a frame before anything else moved (gate A on r9, A: remote-cycle 56.205 s).
+        .settledAnimation(PictureTurn.curve, value: musicShown)
         .frame(width: grid.width + grid.gap).padding(.horizontal, -grid.gap / 2)
         .opacity(model.flickHandoff ? 0 : unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
     }
@@ -3941,18 +3952,21 @@ struct Ambience: View {
     var body: some View {
         ZStack {
             Color.black
+            // The last picture, whole, under the one fading in: two half-faded pictures over black dipped the wall towards
+            // black midway through every change (gate A on r9, A: the wall went near-black between two colours). Each picture
+            // is laid on its own black, so either one alone covers the wall, and the crossfade is old to new with nothing
+            // darker between.
+            if let under = store.under { layer(under).transition(.identity) }
             if let small = store.image {
-                Color.clear
-                    .overlay { Image(tv: small).resizable().interpolation(.high).scaledToFill().opacity(0.55) }
-                    .clipped()
+                layer(small)
                     // A new picture crossfades over the last, in place.
                     .id(store.key)
                     .transition(.opacity)
             }
             // Only the colour eases, and only the colour: an animation on the whole backdrop would grow it from a corner
-            // as a page lays out.
+            // as a page lays out. On the picture's own curve.
             LinearGradient(colors: [tint.opacity(0.8), tint.opacity(0.45), .black.opacity(0.75)], startPoint: .topLeading, endPoint: .bottom)
-                .animation(appeared ? .easeInOut(duration: 0.7) : nil, value: tint)
+                .animation(appeared ? PictureTurn.curve : nil, value: tint)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
@@ -3964,6 +3978,13 @@ struct Ambience: View {
         .onChange(of: front) { _, f in if !f { appeared = false } else { Task { appeared = true } } }
     }
 }
+extension Ambience {
+    func layer(_ i: TVImage) -> some View {
+        Color.black
+            .overlay { Image(tv: i).resizable().interpolation(.high).scaledToFill().opacity(0.55) }
+            .clipped()
+    }
+}
 // The picture behind every page, held once for the whole app. It changes only when a new one is ready, never to
 // nothing, so coming back to a tab shows exactly what's behind every other tab right now.
 @MainActor
@@ -3972,6 +3993,8 @@ final class AmbienceStore: ObservableObject {
     @Published private(set) var image: TVImage?
     @Published private(set) var band: Color?
     @Published private(set) var key: String?
+    // The picture before this one, drawn whole under it while it fades in.
+    @Published private(set) var under: TVImage?
     // The last few, so going back to something played lately needs no fetching.
     private var recent: [(art: String, image: TVImage, band: Color?)] = []
     private var wanted: String?
@@ -3995,6 +4018,33 @@ final class AmbienceStore: ObservableObject {
         Task.detached(priority: .utility) { if let d = image.pngData() { try? d.write(to: file, options: .atomic) } }
         #endif
     }
+    // Whether this picture's wall is in hand, to be shown in the frame it's asked for.
+    func ready(_ art: String) -> Bool { art == key || recent.contains { $0.art == art } }
+    // Made ready without being shown: the model's turn waits on this, then shows it with the picture (showNow).
+    func prepare(_ art: String) async {
+        guard !ready(art), let u = URL(string: art) else { return }
+        await ImageStore.shared.prepare(u)
+        guard let i = ImageStore.shared.cached(u) else { return }
+        let band = await ImageStore.shared.band(u)
+        guard !ready(art) else { return }
+        recent.insert((art, ImageStore.shared.small(u, 6) ?? i, band), at: 0)
+        if recent.count > 8 { recent.removeLast() }
+    }
+    // Shown at once, in the caller's frame, if it is in hand; false otherwise (show then fetches it).
+    @discardableResult func showNow(_ art: String?) -> Bool {
+        guard let art else { return false }
+        if art == key { return true }
+        guard let i = recent.firstIndex(where: { $0.art == art }) else { return false }
+        let entry = recent.remove(at: i)
+        recent.insert(entry, at: 0)
+        commit(entry)
+        return true
+    }
+    private func commit(_ entry: (art: String, image: TVImage, band: Color?)) {
+        wanted = entry.art
+        withAnimation(PictureTurn.curve) { under = image; image = entry.image; band = entry.band; key = entry.art }
+        keep(entry.art, entry.image, entry.band)
+    }
     func show(_ art: String?) async {
         guard let art, art != key else { return }
         wanted = art
@@ -4012,9 +4062,8 @@ final class AmbienceStore: ObservableObject {
         recent.insert(entry, at: 0)
         if recent.count > 8 { recent.removeLast() }
         // A newer one asked for meanwhile wins.
-        guard wanted == art else { return }
-        withAnimation(.easeInOut(duration: 0.7)) { image = entry.image; band = entry.band; key = art }
-        keep(art, entry.image, entry.band)
+        guard wanted == art, art != key else { return }
+        commit(entry)
     }
 }
 
