@@ -141,6 +141,8 @@ jobs:
             local name=$1 display=$2 secs=$3 address=$4; shift 4
             xcrun simctl terminate "$DEVICE" local.macpro.TV > /dev/null 2>&1 || true
             rm -f /tmp/tv-home-applied.log
+            # Each film's stalls and marks labelled with its name (gate A on r8: a per-film hitch log was owed).
+            echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) FILM $name" >> /tmp/tv-hitches.log
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
             sleep 3
             xcrun simctl launch "$DEVICE" local.macpro.TV -address $address "$@"
@@ -161,6 +163,7 @@ jobs:
             local name=$1 scene=$2 display=$3 at x y
             curl -s $M/$scene/reset > /dev/null
             rm -f /tmp/tv-home-applied.log /tmp/tv-flick-sends.log
+            echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) FILM $name" >> /tmp/tv-hitches.log
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
             sleep 4
             xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/$scene -tab 3 -pose flick-starting
@@ -183,6 +186,7 @@ jobs:
             local name=$1 display=$2 x=0.15 y=0.33 at
             curl -s $M/fnormal/reset > /dev/null
             rm -f /tmp/tv-home-applied.log /tmp/tv-flick-sends.log
+            echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) FILM $name" >> /tmp/tv-hitches.log
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
             sleep 3
             xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/fnormal -tab 3 -pose shelf
@@ -242,7 +246,8 @@ jobs:
               film episodes-$p $d 16 $M/repisode -tab 0 -pose episodesclose
               film cold-open-$p $d 14 $M/repisode -tab 0
               film music-$p $d 16 $M/rmint -tab 2
-              film queue-$p $d 14 $M/rmint -tab 2 -pose queue
+              # Opened at 4 s and closed 3 s later; long enough now to film the close (gate A on r8: it ended with Up next open).
+              film queue-$p $d 20 $M/rmint -tab 2 -pose queue
             fi
           }
           if [ "$PART" = open ]; then
