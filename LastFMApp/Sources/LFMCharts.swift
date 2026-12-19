@@ -55,6 +55,31 @@ struct ChartSummary: Sendable {
     let change: Double?        // plays against the stretch before
 }
 
+extension HistoryDB {
+    // A stretch's chart and its figures in one call on the actor: the top list with each name's move against the stretch
+    // before, the plays, listening time and counts, and the change in plays.
+    func chartWhole(_ k: Kind, _ w: (from: Int, to: Int, prevFrom: Int, prevTo: Int), withPrev: Bool, change wantChange: Bool) -> ([Entry], ChartSummary) {
+        let median = medianLength()
+        var list = top(k, from: w.from, to: w.to, limit: 100, median: median)
+        if withPrev {
+            let prev = ranks(k, from: w.prevFrom, to: w.prevTo, limit: 1000)
+            for i in list.indices {
+                if let r = prev[list[i].rankKey] { list[i].move = r > list[i].rank ? .up(r - list[i].rank) : r < list[i].rank ? .down(list[i].rank - r) : .same }
+                else { list[i].move = .new }
+            }
+        }
+        let t = time(from: w.from, to: w.to)
+        let d = distinct(from: w.from, to: w.to)
+        var change: Double?
+        if wantChange {
+            let before = between(w.prevFrom, w.prevTo)
+            if before > 0 { change = Double(t.plays - before) / Double(before) }
+        }
+        return (list, ChartSummary(plays: t.plays, secs: HistoryDB.listening(plays: t.plays, secs: t.secs, known: t.known, median: median),
+                                   artists: d.artists, albums: d.albums, tracks: d.tracks, change: change))
+    }
+}
+
 @MainActor @Observable final class ChartsModel {
     static let shared = ChartsModel()
     // (-period N, -kind N, -grid N: the build's poses for a stretch, a kind and a collage other than the first.)
@@ -144,25 +169,14 @@ struct ChartSummary: Sendable {
         var list: [Entry] = []
         var sum: ChartSummary?
         if sync.complete || sync.coveredFrom <= w.from {
-            let median = await db.medianLength()
-            list = await db.top(k, from: w.from, to: w.to, limit: 100, median: median)
+            // One trip to the database, not seven (run 165 review, #90: Charts opened as a bare header ~2.5 s upright): each
+            // await came back to the main actor between queries, and at launch the main thread is busy building the first
+            // screens (twelve stalls of 100-620 ms in its first 6 s, collage-pick-portrait), so every hop waited behind one.
             let withPrev = sync.complete || sync.coveredFrom <= w.prevFrom
-            if withPrev {
-                let prev = await db.ranks(k, from: w.prevFrom, to: w.prevTo, limit: 1000)
-                for i in list.indices {
-                    if let r = prev[list[i].rankKey] { list[i].move = r > list[i].rank ? .up(r - list[i].rank) : r < list[i].rank ? .down(list[i].rank - r) : .same }
-                    else { list[i].move = .new }
-                }
-            }
-            let t = await db.time(from: w.from, to: w.to)
-            let d = await db.distinct(from: w.from, to: w.to)
-            var change: Double?
-            if withPrev, case .all = p {} else if withPrev {
-                let before = await db.between(w.prevFrom, w.prevTo)
-                if before > 0 { change = Double(t.plays - before) / Double(before) }
-            }
-            sum = ChartSummary(plays: t.plays, secs: HistoryDB.listening(plays: t.plays, secs: t.secs, known: t.known, median: median),
-                               artists: d.artists, albums: d.albums, tracks: d.tracks, change: change)
+            var isAll = false
+            if case .all = p { isAll = true }
+            let r = await db.chartWhole(k, w, withPrev: withPrev, change: withPrev && !isAll)
+            list = r.0; sum = r.1
         } else {
             var week: ChartWeek?
             if case .week(let x) = p { week = x }
@@ -250,6 +264,8 @@ struct ChartsTab: View {
     @Environment(\.paneLayout) private var pane
     @Environment(\.openRoute) private var open
     @State private var all = false
+    // The kinds and "any time" on two rows (folded, no room beside Back for both): the pivot gives the accessory both rows.
+    @State private var kindStacked = false
     // The width the figures have: folded, the plays are set smaller so the largest count he has ("33,022") fits beside
     // the change unshrunk.
     @Environment(\.pageWidth) private var figuresWidth
@@ -330,6 +346,10 @@ struct ChartsTab: View {
                       // The kinds and the way to any week on one row under the names (12-08, "the bottom like bar behavior is
                       // stupid": WP7's application bar along the foot is gone; share sits with the collage it shares).
                       accessory: AnyView(kindRow.padding(.horizontal, S.margin)),
+                      // Run 165 review (#52): folded, "any time" went under the kinds but the accessory stayed one 44 pt row
+                      // high, so the pivot's cut sliced the key across its middle: an empty half-box, his only folded door
+                      // to the presets and a custom range. Two rows get two rows' height.
+                      accessoryHeight: kindStacked ? 44 + S.pair * 2 + 44 : 44,
                       panels: pages.enumerated().map { i, p in
                           Panel(i, p.name.lowercased()) {
                               // Lazy: built a first screen at a time (every stretch's page is built at rest).
@@ -411,6 +431,8 @@ struct ChartsTab: View {
             HStack(spacing: S.gap) { kindPicker; anyWeek(words: false) }
             VStack(alignment: .leading, spacing: S.pair * 2) { kindPicker; anyWeek(words: true) }
         }
+        // Which form it took, by its height (two rows stand ~92 pt, one 44): the pivot sizes its accessory from it.
+        .onGeometryChange(for: Bool.self) { $0.size.height > 64 } action: { if kindStacked != $0 { kindStacked = $0 } }
         .clearOfBox()
     }
 
@@ -521,6 +543,7 @@ struct ChartsTab: View {
                 // Square, as Zune's covers: no rounded clip (a shape clip is drawn off screen in every frame of a scroll).
                 .animation(.smooth(duration: 0.35), value: n)
             }
+            .modifier(HoldsRoom(key: n))
             .padding(.horizontal, S.margin)
         }
     }
@@ -554,6 +577,22 @@ struct ChartsTab: View {
 
 // The collage's Share, on its own: the picture arriving redraws this button only, not every page of the pivot (the tab
 // read the picture itself, and every stretch's page was built again as it was let go and as it came).
+// A smaller size chosen keeps the room the collage stood in until the page goes (run 165 review, cpU.jpg 19.5 → 20.0:
+// 6 × 6 → 3 × 3 at the page's foot made the page shorter than where it was scrolled, the scroll view clamped, and the
+// page jumped from the collage up to the list's rows 9-10). The covers shrink in place under the picker; the ground
+// below them stays, so nothing he was looking at moves.
+private struct HoldsRoom: ViewModifier {
+    let key: Int
+    @State private var height: CGFloat = 0
+    @State private var floor: CGFloat = 0
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .frame(minHeight: floor, alignment: .top)
+            .onChange(of: key) { _, _ in floor = max(floor, height) }
+    }
+}
+
 private struct CollageShare: View {
     let current: Bool
     var bar = false
