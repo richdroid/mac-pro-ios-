@@ -1276,10 +1276,19 @@ struct W8Hub: View {
                                             .frame(height: sub, alignment: .topLeading)
                                             .accessibilityAddTraits(.isHeader)
                                     }
+                                    ScrollViewReader { proxy in
                                     ScrollView(.vertical) {
                                         // The pages were written with a 24 pt margin of their own: the section's edge is its column's.
                                         p.content.padding(.horizontal, -S.margin).padding(.bottom, foot)
                                             .frame(width: w, alignment: .topLeading)
+                                    }
+                                    // A build's pose scrolled to inside its section, as Page does (run 165 review, #61:
+                                    // lfm-range-collage-open.png was the same picture as lfm-range-open.png, the collage
+                                    // below the section's fold). Never on the phone (Pose.anchor is nil there).
+                                    .task {
+                                        guard let a = Pose.anchor else { return }
+                                        for _ in 0..<3 { try? await Task.sleep(nanoseconds: 2_000_000_000); withAnimation(.smooth) { proxy.scrollTo(a, anchor: .top) } }
+                                    }
                                     }
                                     .scrollIndicators(.hidden)
                                     .onScrollPhaseChange { _, ph in Store.shared.scrolling = ph != .idle }

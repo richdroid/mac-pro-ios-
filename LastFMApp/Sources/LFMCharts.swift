@@ -414,7 +414,7 @@ struct ChartsTab: View {
             }
         }
         figures(hit.1, p)
-        if withCollage { collage(hit.0, current: p == m.period) }
+        if withCollage { collage(hit.0, current: p == m.period).id("collage") }
     }
 
     private var kindPicker: some View {
