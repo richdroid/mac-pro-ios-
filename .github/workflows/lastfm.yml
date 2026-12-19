@@ -48,7 +48,7 @@ jobs:
   prof-probe:
     if: ${{ contains(github.event.head_commit.message, '[prof probe]') }}
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,7 +62,7 @@ jobs:
           xcodebuild -project MacPro.xcodeproj -scheme LastFM -configuration Release -sdk iphonesimulator \
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
       - name: Profile a cold launch and a fold
-        timeout-minutes: 40
+        timeout-minutes: 45
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

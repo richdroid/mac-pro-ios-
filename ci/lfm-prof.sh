@@ -139,17 +139,29 @@ prof_tpl() {
   [ -n "$PROF_TPL" ] || PROF_TPL=$(xcrun xctrace list templates 2>/dev/null | grep -i -m1 'time profil' | sed 's/ *([^)]*) *$//')
   [ -n "$PROF_TPL" ] || PROF_TPL="Time Profiler"
 }
-# prof_record_mode MODE NAME SECS target-args... -> /tmp/h-NAME.trace
+# Instruments asks for the task port of the process it records; on a runner nobody can answer that authorization (probe
+# run 169 and run 166: "Attaching to: Rotation", then nothing until killed, dtsecurity and dtarbiter waiting beside it;
+# probe 167 got through). Allowed outright here, as CI images do for lldb and Instruments, with developer mode on.
+prof_auth() {
+  [ -n "${PROF_AUTHED:-}" ] && return; PROF_AUTHED=1
+  DevToolsSecurity -status
+  sudo -n DevToolsSecurity -enable 2>&1
+  sudo -n dscl . append /Groups/_developer GroupMembership "$USER" 2>&1
+  sudo -n security authorizationdb write system.privilege.taskport allow 2>&1
+  security authorizationdb read system.privilege.taskport 2>/dev/null | grep -A1 -E '<key>(rule|class)</key>' | tr -d '\t' | tr '\n' ' '; echo
+}
+# prof_record_mode MODE NAME SECS target-args... -> /tmp/h-NAME.trace (sim: --device UDID; simroot: the same as root; host:
+# the Mac itself; root: the Mac as root)
 prof_record_mode() {
   local m=$1 n=$2 secs=$3; shift 3
   prof_tpl
   local tr=/tmp/h-$n.trace t0=$SECONDS rc pre=() dev=()
   rm -rf $tr
-  case $m in sim) dev=(--device "$DEVICE");; root) pre=(sudo -n);; esac
+  case $m in sim) dev=(--device "$DEVICE");; simroot) dev=(--device "$DEVICE"); pre=(sudo -n);; root) pre=(sudo -n);; esac
   echo "== record $n mode $m: ${pre[*]} xcrun xctrace record --template '$PROF_TPL' ${dev[*]} --time-limit ${secs}s --output $tr --no-prompt $*" >> dist/prof-records.txt
   lim $((secs + ${PROF_GRACE:-240})) "${pre[@]}" xcrun xctrace record --template "$PROF_TPL" "${dev[@]}" --time-limit ${secs}s --output $tr --no-prompt "$@" > /tmp/h-$n.log 2>&1
   rc=$?
-  [ $m = root ] && [ -e $tr ] && sudo -n chown -R "$(id -u):$(id -g)" $tr
+  [ ${#pre[@]} -gt 0 ] && [ -e $tr ] && sudo -n chown -R "$(id -u):$(id -g)" $tr
   { echo "   rc $rc after $((SECONDS - t0)) s; trace $(du -sh $tr 2>/dev/null | cut -f1)"; tail -25 /tmp/h-$n.log | sed 's/^/   | /'; } >> dist/prof-records.txt
   tail -26 dist/prof-records.txt | grep -m1 ' rc '
   return $rc
@@ -165,11 +177,15 @@ prof_ok() {
 # Which mode finishes a 6 s recording attached to the app (launched here on Start, then terminated). Sets PROF_MODE.
 prof_pick_mode() {
   [ -n "${PROF_MODE:-}" ] && return
+  prof_auth >> dist/prof-records.txt 2>&1
   local L PID m
-  L=$(xcrun simctl launch "$DEVICE" $APP -hub home); PID=${L##*: }
-  sleep 8
-  for m in sim host root; do
-    PROF_GRACE=90 prof_record_mode $m trial-$m 6 --attach "$PID"
+  # Each mode on an app of its own: a recorder killed while attached takes the app with it (probe 169: "Cannot find
+  # process for provided pid" for the modes after a hung one).
+  for m in sim simroot host root; do
+    xcrun simctl terminate "$DEVICE" $APP 2>/dev/null; sleep 1
+    L=$(xcrun simctl launch "$DEVICE" $APP -hub home); PID=${L##*: }
+    sleep 8
+    PROF_GRACE=60 prof_record_mode $m trial-$m 6 --attach "$PID"
     if prof_ok trial-$m; then PROF_MODE=$m; break; fi
   done
   xcrun simctl terminate "$DEVICE" $APP 2>/dev/null
@@ -215,8 +231,8 @@ heavy_launch() {
   app=$(xcrun simctl get_app_container "$DEVICE" $APP app 2>/dev/null)
   xcrun simctl terminate "$DEVICE" $APP 2>/dev/null; sleep 2
   local ok=0
-  if [ "$PROF_MODE" = sim ]; then
-    prof_record_mode sim $n $secs --launch -- "$app" -launchLog YES -hitchLog YES "$@"
+  if [ "$PROF_MODE" = sim ] || [ "$PROF_MODE" = simroot ]; then
+    prof_record_mode $PROF_MODE $n $secs --launch -- "$app" -launchLog YES -hitchLog YES "$@"
     prof_ok $n && ok=1
   fi
   if [ $ok = 0 ]; then

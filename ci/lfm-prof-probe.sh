@@ -28,12 +28,12 @@ pub() {
   release
   upload dist/prof-$n.txt dist/prof-records.txt dist/prof-env.txt ${2:+prof-xml-$n.zip} || echo "upload $n failed"
 }
-# The whole probe given 30 minutes at most, its own pid named (never a broad kill).
+# The whole probe given 38 minutes at most, its own pid named (never a broad kill).
 # Its children by pid too (a recorder or export left behind would hold the step's log pipe open and keep it running).
 tree() { local c; for c in $(pgrep -P $1); do tree $c; echo $c; done; }
 # The sleep holds no pipe of the step's (killed with its subshell at the end, a sleep left on the log pipe would keep the
 # step open for the rest of its half hour).
-ME=$$; ( sleep 1800 < /dev/null > /dev/null 2>&1; my=$(sh -c 'echo $PPID'); echo "probe watchdog: 30 minutes, stopping $ME and its children"
+ME=$$; ( sleep 2280 < /dev/null > /dev/null 2>&1; my=$(sh -c 'echo $PPID'); echo "probe watchdog: 38 minutes, stopping $ME and its children"
   ps -o pid,etime,command -p "$(tree $ME | tr '\n' ',' | sed 's/,$//')" 2>/dev/null | cut -c1-200
   for p in $(tree $ME); do [ $p != $my ] && kill -TERM $p 2>/dev/null; done; kill -TERM $ME ) & WD=$!
 
@@ -43,7 +43,7 @@ ME=$$; ( sleep 1800 < /dev/null > /dev/null 2>&1; my=$(sh -c 'echo $PPID'); echo
   xcrun xctrace version
   log "xctrace list templates"; xcrun xctrace list templates
   log "xctrace list instruments (head)"; xcrun xctrace list instruments 2>&1 | head -60
-  log "DevToolsSecurity"; DevToolsSecurity -status; sudo -n DevToolsSecurity -enable 2>&1; sudo -n dscl . append /Groups/_developer GroupMembership "$USER" 2>&1
+  log "DevToolsSecurity"; prof_auth
   id
   ls -d "$DSYM" 2>&1
 } > dist/prof-env.txt 2>&1
