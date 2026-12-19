@@ -733,6 +733,78 @@ final class TVModel {
     private static let everyReading = UserDefaults.standard.bool(forKey: "everyReading")
     // When the TV first stopped answering the Mac, while what was shown still had it answering.
     @ObservationIgnored private var offlineSince: Date?
+    // MARK: one turn for a change of what's on
+    // A reading that changes what's on (another film, an episode coming on over the home screen, a song) waits, at most
+    // 1.2 s, for the new picture to be in hand, and then lands whole: the Remote's picture, its words, its times and keys
+    // and the wall behind every page change in the same frame, on one curve. Landed as it came, the times and the greyed
+    // next key were drawn under the last show's words on its art, then the art and the title cut over, and the wall went
+    // purple, black, brown in three steps (gate A on r9, A: remote-cycle 40.613-40.965 s, 31.83-32.17 s, 56.0-57.1 s).
+    @ObservationIgnored private var turnNext: (status: TVStatus, data: Data)?
+    @ObservationIgnored private var turnTask: Task<Void, Never>?
+    @ObservationIgnored private var turnKey = ""
+    @ObservationIgnored private var turnPass = false
+    // What's on, as the Remote's picture and the wall see it: the same key, the same picture.
+    static func faceKey(_ s: TVStatus) -> String {
+        if let v = s.session, v.pkg != "com.codex.musicwebtv", v.playing || s.music == nil || v.pkg == s.app {
+            return "v|" + v.pkg + "|" + v.showName + "|" + (v.seasonEpisode.map { "\($0.season).\($0.episode)" } ?? "")
+        }
+        if let m = s.music, !m.title.isEmpty { return "m|" + m.title + "|" + m.artist }
+        return "i|" + (s.app ?? "")
+    }
+    // The pictures the new reading's face will draw: the film's or show's poster (else the episode's kept picture), or the
+    // song's cover. The live screen needs none.
+    private func turnArts(_ s: TVStatus) -> [URL] {
+        var a: [String] = []
+        if let v = s.session, v.pkg != "com.codex.musicwebtv", v.playing || s.music == nil || v.pkg == s.app {
+            if let p = poster(for: v) { a.append(p) }
+            else if v.pkg == "com.stremio.one", let k = UserDefaults.standard.string(forKey: MirrorView.showKey(v)) { a.append(k) }
+        } else if let m = s.music, !m.art.isEmpty { a.append(m.art) }
+        return a.compactMap(URL.init(string:))
+    }
+    // True while the reading is held for its picture; it is published again from here once the picture is in hand.
+    private func turnHolds(_ s: TVStatus, _ d: Data) -> Bool {
+        if turnPass { return false }
+        guard !staleStatus, starting == nil, let old = status, s.online, Self.faceKey(old) != Self.faceKey(s) else {
+            // Back to what's shown, or nothing to wait for: anything held is out of date.
+            turnNext = nil; turnTask?.cancel(); turnTask = nil; turnKey = ""
+            return false
+        }
+        let key = Self.faceKey(s)
+        let missing = turnArts(s).filter { !ImageStore.shared.ready($0) }
+        let wall = ambienceArt(of: s)
+        let wallMissing = wall.map { !AmbienceStore.shared.ready($0) } ?? false
+        if missing.isEmpty && !wallMissing && turnKey != key {
+            turnNext = nil; turnTask?.cancel(); turnTask = nil; turnKey = ""
+            return false
+        }
+        turnNext = (s, d)
+        guard turnKey != key else { return true }
+        turnTask?.cancel(); turnKey = key
+        turnTask = Task { [weak self] in
+            await withTaskGroup(of: Void.self) { g in
+                g.addTask {
+                    await withTaskGroup(of: Void.self) { all in
+                        for u in missing { all.addTask { await ImageStore.shared.prepare(u) } }
+                        if let wall { all.addTask { await AmbienceStore.shared.prepare(wall) } }
+                    }
+                }
+                g.addTask { try? await Task.sleep(nanoseconds: 1_200_000_000) }
+                _ = await g.next()
+                g.cancelAll()
+            }
+            guard let self, !Task.isCancelled, self.turnKey == key, let n = self.turnNext else { return }
+            self.turnNext = nil; self.turnTask = nil; self.turnKey = ""
+            self.turnPass = true
+            self.publish(n.status, data: n.data)
+            self.turnPass = false
+        }
+        return true
+    }
+    private func ambienceArt(of s: TVStatus) -> String? {
+        let a: String?
+        if let v = s.session, v.pkg != "com.codex.musicwebtv", v.playing || s.music == nil || v.pkg == s.app { a = picture(for: v) } else { a = s.music?.art }
+        return a.flatMap { $0.contains("/api/tv/icon") || $0.isEmpty ? nil : $0 }
+    }
     private func publish(_ s: TVStatus, data d: Data) {
         // A blip leaves no trace: the TV not answering for a reading or two mid-film is held off for 8 s, as the Mac's own
         // reach is (ProblemBanner), and only then said, on the lip and the Remote alike (gate on eb040c7: "Can't reach the
@@ -742,6 +814,7 @@ final class TVModel {
             offlineSince = since
             if Date().timeIntervalSince(since) < 8 { return }
         } else if s.online { offlineSince = nil }
+        if d != lastStatusBytes, s != status, turnHolds(s, d) { return }
         let unchanged = d == lastStatusBytes && status != nil
         lastStatusBytes = d
         #if os(iOS)
@@ -761,6 +834,13 @@ final class TVModel {
             // Remote and Music don't visibly change their minds a second and a half in (audit of 5b7b503).
             if staleStatus { SettleQuiet.now() }
             status = s
+            // The wall turns with the picture, in this same frame and on its curve, when its picture is in hand (the turn
+            // above waited for it); a film's colour kept after its flick gives way in the same change, never a step later.
+            if !staleStatus, AmbienceStore.shared.showNow(ambienceArt) {
+                if moodArt != nil, !(videoIsCurrent && status?.session?.pkg == "com.stremio.one") {
+                    withAnimation(PictureTurn.curve) { moodArt = nil; mood = nil }
+                }
+            }
             // Every app's banner fetched once, as soon as the list first comes, so the Apps tab and the Remote's tiles
             // never wait on one.
             if !bannersWarm, let apps = s.apps, !apps.isEmpty {

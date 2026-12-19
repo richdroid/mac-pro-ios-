@@ -489,6 +489,7 @@ struct FlickCardButton: View {
     // Where the tile is, kept without redrawing anything while the row scrolls.
     @State private var place = FrameBox()
     @Environment(\.openRow) private var openRow
+    @Environment(\.pagePush) private var pagePush
     // A film or show from Stremio's catalogue has its details a tap away, on the "i" at the picture's corner.
     // No badge on the art (2026-11-20: it covered the poster's own lettering): the title's page is the details.
     var hasInfo: Bool { false }
@@ -532,6 +533,7 @@ struct FlickCardButton: View {
                 HiddenInHand(id: item.id) {
                     if hasInfo {
                         if let openRow { InfoBadge { model.tick(); openRow(.info(item, source)) } }
+                        else if pagePush.stack >= 0 { InfoBadge { model.tick(); pagePush.push(RowRoute.info(item, source)) } }
                         else { NavigationLink(value: RowRoute.info(item, source)) { InfoBadge.mark }.buttonStyle(.plain).accessibilityLabel("Details").simultaneousGesture(TapGesture().onEnded { model.tick() }) }
                     }
                 }

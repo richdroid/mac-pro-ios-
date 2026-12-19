@@ -466,7 +466,24 @@ struct Page<C: View>: View {
             // A page pushed straight over Settings (a launch's TV settings): Settings isn't seen until Back, so it isn't timed.
             SpeedMark.cancel("settings")
         }
-        path.append(v)
+        appendLifting(v)
+    }
+    // Open upright, a tab under the lip has no system bar on its own page, and every page pushed on it has one (its Back).
+    // Shown by the push itself, the bar came in through UIKit's moving bar: 10 pt higher than where it rests for the whole
+    // push, the page under it with it, then dropped into place as the push ended, 0.5 s after it began (gate A on r9, C:
+    // the title page's top safe area 68 -> 58 -> 68 on every upright open; folded and open flat, where the tab's own page
+    // already shows the bar for its gear, one steady value). So the bar is put up, empty, on the tab's own page two frames
+    // before the first push, stays up while a page is pushed, and goes once the last page has come off: the push never
+    // changes whether the bar is shown. The tab's own page is laid out from the stack's top whether the bar is up or not
+    // (liftsBar below), so the empty bar moves nothing on it.
+    var liftsBar: Bool { !stripSide && tab != 0 && !barShown }
+    func appendLifting(_ v: any Hashable) {
+        guard liftsBar, path.isEmpty, !barForPush else { path.append(v); return }
+        barForPush = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 34_000_000)
+            path.append(v)
+        }
     }
     // One for the lip and the pages alike: equal however often it's made again (PagePush.stack).
     var pagePush: PagePush { PagePush(push: { push($0) }, pop: { if !path.isEmpty { path.removeLast() } }, stack: tab) }
@@ -474,6 +491,8 @@ struct Page<C: View>: View {
     // Whether a page is pushed over the tab's own: set from PathWatch, so Page redraws only as the first page goes on and the
     // last comes off, never on every push (reading `path` here redrew the whole tab at every move).
     @State private var pushed = false
+    // The system's bar up on the tab's own page around a push (appendLifting).
+    @State private var barForPush = false
     @State private var scrolled = PageScrollY()
     // With the bar shown (Status' gear), the room it takes above the heading where iOS puts its items in the side strip
     // (folded, open flat): taken back, so the heading sits where every other tab's does (gate of 96f5f42: 15 pt lower).
@@ -536,9 +555,12 @@ struct Page<C: View>: View {
                 
                 // Status' page, heading and all, moved up by the bar's room as one: a move, not a new layout, so nothing
                 // under it measures itself again; its foot reaches down as far.
+                // Open upright under the lip: from the stack's top with or without the bar (appendLifting), so the empty bar
+                // put up for a push moves nothing on the tab's own page.
+                .ignoresSafeArea(.container, edges: liftsBar ? .top : [])
                 .padding(.bottom, -barRoom)
                 .offset(y: -barRoom)
-                .toolbar(barShown ? .automatic : .hidden, for: .navigationBar)
+                .toolbar(barShown ? .automatic : barForPush ? .visible : .hidden, for: .navigationBar)
                 .toolbar {
                     if tab == 0 && !stripSide, let accessory {
                         // Open upright the Remote's keys (episodes, speaker, apps, power) ride in the top bar, as drawn,
@@ -602,7 +624,7 @@ struct Page<C: View>: View {
         .onChange(of: model.titleAsks) { _, _ in
             guard model.tab == tab, let t = model.titleAsk else { return }
             model.titleAsk = nil
-            path.append(TitleRoutes.add(t))
+            appendLifting(TitleRoutes.add(t))
         }
         // The lip and the name stepping aside for Search's keyboard (and back) move as one, on one curve (pre-gate on r1:
         // two steps, the field over a header for a frame, then a 47 pt jump).
@@ -618,6 +640,15 @@ struct Page<C: View>: View {
         .background {
             PathWatch(path: $path) { was, now in
                 if pushed != (now > 0) { pushed = now > 0 }
+                // Pushed some other way (a link by value): the bar stays up from here. The last page off: the bar goes once
+                // its move has ended, so the pop doesn't change it either.
+                if now > 0, liftsBar, !barForPush { barForPush = true }
+                if now == 0, barForPush {
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 700_000_000)
+                        if path.isEmpty { barForPush = false }
+                    }
+                }
                 if let at = settingsAt, now <= at { settingsAt = nil }
                 Keyboard.dismiss()
                 PageMoves.count += 1
@@ -957,13 +988,15 @@ struct RowTitle: View {
 // A row's heading: tap it to see everything in that row as one scrolling list.
 struct RowHeader: View {
     @Environment(\.openRow) private var openRow
+    @Environment(\.pagePush) private var pagePush
     let title: String
     let route: RowRoute
     var body: some View {
         Group {
             // On a page that was itself pushed by an item (an app's page), the row opens through that page (openRow);
-            // elsewhere by value on the tab's own path.
+            // elsewhere on the tab's own path, through the tab (Page.appendLifting puts the bar up first, open upright).
             if let openRow { Button { openRow(route) } label: { label } }
+            else if pagePush.stack >= 0 { Button { pagePush.push(route) } label: { label } }
             else { NavigationLink(value: route) { label } }
         }
         .buttonStyle(.plain)
@@ -1042,8 +1075,9 @@ struct MirrorView: View {
     // An episode's picture: its still when the show's episodes are known, else the show's poster; kept by the show and
     // episode as the TV names them, so the next time the same episode is on (the next launch, or the Remote coming back
     // to it) it's known from the first reading, before the show is looked up again.
+    static func showKey(_ s: TVStatus.Session) -> String { "remote.show." + s.showName + "|" + (s.seasonEpisode.map { "\($0.season).\($0.episode)" } ?? "") }
     static func showPicture(_ s: TVStatus.Session, _ series: NextUp.Series?) -> String? {
-        let key = "remote.show." + s.showName + "|" + (s.seasonEpisode.map { "\($0.season).\($0.episode)" } ?? "")
+        let key = showKey(s)
         if let series, series.title.isEmpty == false, s.isShow(series.title) || TVStatus.Session.sameName(s.showName, series.title) {
             let still = NextUp.cached(series.imdb)?.episodes.first(where: { $0.id == series.current })?.thumb
             let pic = still.flatMap { $0.isEmpty ? nil : $0 } ?? (series.art.isEmpty ? nil : series.art)
@@ -1070,7 +1104,10 @@ struct MirrorView: View {
         return nextUp.series == nil
     }
     var body: some View {
-        let film = drawn ?? self.film
+        // A new picture already in hand (the model's turn waited for it) is drawn in the frame its reading lands, with the
+        // words, times and keys of that reading, rather than a frame or more later from the task below.
+        let next = self.film
+        let film = next.flatMap { ImageStore.shared.ready($0) ? $0 : nil } ?? (drawn ?? next)
         ZStack {
             Color.black.opacity(0.35)
             if let film {
@@ -1115,11 +1152,12 @@ struct MirrorView: View {
         }
         .aspectRatio(16.0 / 9, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: TVLook.card, style: .continuous))
-        .settledAnimation(.easeOut(duration: 0.25), value: film)
+        // The one curve of a change of what's on: the picture, its words, the transport and the wall (PictureTurn.curve).
+        .settledAnimation(PictureTurn.curve, value: film)
         // Every other change of what the picture is (the live screen to a poster's place, hidden and shown again) fades
         // the same way: the live picture cut to the TV glyph the frame a film's status came in, before its poster was
         // known (tv21 posture-remote 9.06 → 9.15 s), and hiding the screen swapped it for the blurred art in one frame.
-        .settledAnimation(.easeOut(duration: 0.25), value: look)
+        .settledAnimation(PictureTurn.curve, value: look)
         .task(id: self.film) {
             let next = self.film
             guard let current = drawn else {
@@ -1155,6 +1193,9 @@ struct MirrorView: View {
 // title never names a picture that isn't there yet (G-TV-03, "this isnt even whats on tv dude").
 @MainActor final class PictureTurn: ObservableObject {
     static let shared = PictureTurn()
+    // A change of what's on, one curve for every piece of it: the Remote's picture, the words on it, its transport and the
+    // wall behind every page (gate A on r9, A: "one card turn").
+    static let curve = Animation.easeInOut(duration: 0.35)
     @Published var waiting = false
     func set(_ w: Bool) { if waiting != w { waiting = w } }
 }
@@ -1174,7 +1215,7 @@ struct HeldWords: View {
             if !w[1].isEmpty { Text(w[1]).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1) }
         }
         .contentTransition(.opacity)
-        .animation(.easeOut(duration: 0.25), value: w)
+        .animation(PictureTurn.curve, value: w)
         .onChange(of: live, initial: true) { _, v in if !hold { shown = v } }
         .task(id: turn.waiting) {
             holdOver = false
@@ -1459,13 +1500,17 @@ struct RemoteTab: View {
     // Read only inside KeysArrive, so the keys coming in redraws them alone, not the whole Remote: as a plain @State it
     // re-laid out both open panes mid-move, the 147–177 ms hitch at +0.72 s (r27).
     @State private var keysGate = KeysGate()
-    @ObservedObject private var epPanel = EpisodesPanel.shared
+    // The episodes panel is read only by the pieces it hides (UnderEpisodes) and by its own host, never by the Remote's
+    // body: observed here, its opening worked the whole Remote out again, the page's subtitle with it, and open upright
+    // that subtitle is in the system's top bar, which was rebuilt in the turn that should have started the panel's move:
+    // 0.25 s with no frame, then the panel already 95 % in (gate A on r9, E: episodes-upright 15.717 -> 15.968 s).
     // The episodes, over what they're given: a page's whole width or the left column, with a margin the pad's size.
     // Always the same panel, built once and moved (EpisodesPanelHost): a reading never takes it down and builds it again.
     func episodesPanel() -> some View { EpisodesPanelHost() }
     var state: String {
         // Not reaching it is said once, by the red note at the top; "Connecting…" under it contradicted it.
-        if unreachable || !model.reachable || epPanel.open { return "" }
+        // Not blanked while the episodes are open: the bar's subtitle changing rebuilt the top bar as the panel began to move.
+        if unreachable || !model.reachable { return "" }
         // A start under way, or one that failed: its title from the first frame, kept through a failure, so the line never
         // appears late and pushes the title up (r19).
         if let st = model.starting, !st.played { return ([st.title] + (st.line.map { [String($0.prefix { $0 != "·" }).trimmingCharacters(in: .whitespaces)] } ?? [])).joined(separator: " · ") }
@@ -1728,12 +1773,15 @@ struct RemoteTab: View {
     // The transport's row, Mint's keys while a song is what's on, dimmed and still while nothing is.
     func transportRow(_ grid: RemoteGrid) -> some View {
         ZStack {
-            if musicShown, let m = model.nowMusic { Transport(size: grid.key, playSize: grid.play, playing: .some(model.songPlaying(m))) }
+            if musicShown, let m = model.nowMusic { Transport(size: grid.key, playSize: grid.play, playing: .some(model.songPlaying(m))).transition(.opacity) }
             else {
                 // Idle: still there, dimmed and still, so no key ever moves when something starts (tv-pass-1122).
-                Transport(size: grid.key, playSize: grid.play, idle: !session)
+                Transport(size: grid.key, playSize: grid.play, idle: !session).transition(.opacity)
             }
         }
+        // A song's keys for a film's (or back) as the picture turns, on its curve: the transport switched over the old picture
+        // a frame before anything else moved (gate A on r9, A: remote-cycle 56.205 s).
+        .settledAnimation(PictureTurn.curve, value: musicShown)
         .frame(width: grid.width + grid.gap).padding(.horizontal, -grid.gap / 2)
         .opacity(model.flickHandoff ? 0 : unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
     }
@@ -2056,7 +2104,7 @@ struct RemoteTab: View {
             }
             // Typing, they step away in the dissolve (RemoteTyping), and the keyboard comes up over the empty place.
             .modifier(AwayWhileTyping())
-            .opacity(epPanel.open ? 0 : 1).allowsHitTesting(!epPanel.open)
+            .modifier(UnderEpisodes())
             Group {
                 ForEach(0..<4, id: \.self) { i in
                     boardKey(i, rest.keys[i].width).frame(width: rest.keys[i].width, height: rest.keys[i].height)
@@ -2066,7 +2114,7 @@ struct RemoteTab: View {
             // Typing, the keys by the pad step away with it (opacity only, frames unchanged).
             .modifier(AwayWhileTyping())
             .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
-            .opacity(epPanel.open ? 0 : 1).allowsHitTesting(!epPanel.open)
+            .modifier(UnderEpisodes())
             .modifier(KeysArrive(gate: keysGate))
             // Typing, the keys still wanted (left, right, OK, Back, Done) in the pad's place, at the top of it: under the
             // picture folded and open upright, at the top of the pad's column folded sideways. They never move.
@@ -2290,7 +2338,7 @@ struct RemoteTab: View {
             if on { model.warmMirror(); if wantsText && !typing { RemoteTyping.shared.begin("tv wants text", auto: true) } }
             // Leaving the tab leaves the typing too, so coming back never finds the keyboard already up.
             else {
-                RemoteTyping.shared.end("off screen", animated: false); epPanel.closeNow()
+                RemoteTyping.shared.end("off screen", animated: false); EpisodesPanel.shared.closeNow()
                 #if os(iOS)
                 // Search, the other tab with a field, keeps the system's room for its keyboard.
                 RemoteField.shared.unfocus(); KeyboardRoom.giveBack()
@@ -3937,18 +3985,21 @@ struct Ambience: View {
     var body: some View {
         ZStack {
             Color.black
+            // The last picture, whole, under the one fading in: two half-faded pictures over black dipped the wall towards
+            // black midway through every change (gate A on r9, A: the wall went near-black between two colours). Each picture
+            // is laid on its own black, so either one alone covers the wall, and the crossfade is old to new with nothing
+            // darker between.
+            if let under = store.under { layer(under).transition(.identity) }
             if let small = store.image {
-                Color.clear
-                    .overlay { Image(tv: small).resizable().interpolation(.high).scaledToFill().opacity(0.55) }
-                    .clipped()
+                layer(small)
                     // A new picture crossfades over the last, in place.
                     .id(store.key)
                     .transition(.opacity)
             }
             // Only the colour eases, and only the colour: an animation on the whole backdrop would grow it from a corner
-            // as a page lays out.
+            // as a page lays out. On the picture's own curve.
             LinearGradient(colors: [tint.opacity(0.8), tint.opacity(0.45), .black.opacity(0.75)], startPoint: .topLeading, endPoint: .bottom)
-                .animation(appeared ? .easeInOut(duration: 0.7) : nil, value: tint)
+                .animation(appeared ? PictureTurn.curve : nil, value: tint)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
@@ -3960,6 +4011,13 @@ struct Ambience: View {
         .onChange(of: front) { _, f in if !f { appeared = false } else { Task { appeared = true } } }
     }
 }
+extension Ambience {
+    func layer(_ i: TVImage) -> some View {
+        Color.black
+            .overlay { Image(tv: i).resizable().interpolation(.high).scaledToFill().opacity(0.55) }
+            .clipped()
+    }
+}
 // The picture behind every page, held once for the whole app. It changes only when a new one is ready, never to
 // nothing, so coming back to a tab shows exactly what's behind every other tab right now.
 @MainActor
@@ -3968,6 +4026,8 @@ final class AmbienceStore: ObservableObject {
     @Published private(set) var image: TVImage?
     @Published private(set) var band: Color?
     @Published private(set) var key: String?
+    // The picture before this one, drawn whole under it while it fades in.
+    @Published private(set) var under: TVImage?
     // The last few, so going back to something played lately needs no fetching.
     private var recent: [(art: String, image: TVImage, band: Color?)] = []
     private var wanted: String?
@@ -3991,6 +4051,33 @@ final class AmbienceStore: ObservableObject {
         Task.detached(priority: .utility) { if let d = image.pngData() { try? d.write(to: file, options: .atomic) } }
         #endif
     }
+    // Whether this picture's wall is in hand, to be shown in the frame it's asked for.
+    func ready(_ art: String) -> Bool { art == key || recent.contains { $0.art == art } }
+    // Made ready without being shown: the model's turn waits on this, then shows it with the picture (showNow).
+    func prepare(_ art: String) async {
+        guard !ready(art), let u = URL(string: art) else { return }
+        await ImageStore.shared.prepare(u)
+        guard let i = ImageStore.shared.cached(u) else { return }
+        let band = await ImageStore.shared.band(u)
+        guard !ready(art) else { return }
+        recent.insert((art, ImageStore.shared.small(u, 6) ?? i, band), at: 0)
+        if recent.count > 8 { recent.removeLast() }
+    }
+    // Shown at once, in the caller's frame, if it is in hand; false otherwise (show then fetches it).
+    @discardableResult func showNow(_ art: String?) -> Bool {
+        guard let art else { return false }
+        if art == key { return true }
+        guard let i = recent.firstIndex(where: { $0.art == art }) else { return false }
+        let entry = recent.remove(at: i)
+        recent.insert(entry, at: 0)
+        commit(entry)
+        return true
+    }
+    private func commit(_ entry: (art: String, image: TVImage, band: Color?)) {
+        wanted = entry.art
+        withAnimation(PictureTurn.curve) { under = image; image = entry.image; band = entry.band; key = entry.art }
+        keep(entry.art, entry.image, entry.band)
+    }
     func show(_ art: String?) async {
         guard let art, art != key else { return }
         wanted = art
@@ -4008,9 +4095,8 @@ final class AmbienceStore: ObservableObject {
         recent.insert(entry, at: 0)
         if recent.count > 8 { recent.removeLast() }
         // A newer one asked for meanwhile wins.
-        guard wanted == art else { return }
-        withAnimation(.easeInOut(duration: 0.7)) { image = entry.image; band = entry.band; key = art }
-        keep(art, entry.image, entry.band)
+        guard wanted == art, art != key else { return }
+        commit(entry)
     }
 }
 

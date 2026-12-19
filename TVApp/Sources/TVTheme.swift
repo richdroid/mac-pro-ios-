@@ -153,6 +153,22 @@ final class ImageStore {
     // The tiny versions the backdrops stretch (the wall's 16 by 16, the pages' 6 by 6), made with the picture.
     private var smalls: [URL: [Int: TVImage]] = [:]
     func small(_ url: URL, _ side: Int) -> TVImage? { smalls[url]?[side] }
+    // In memory with its tiny versions, so a view that shows it draws it whole in its first frame (the Remote's picture
+    // and its blur, the wall).
+    func ready(_ url: URL) -> Bool { cached(url) != nil && smalls[url]?[16] != nil }
+    // Fetched (or read from disk) and its tiny versions made, off the main thread: what the model's turn waits on before
+    // a new picture is shown (gate A on r9, A). A picture read from disk had no tiny versions, so the Remote's blur behind
+    // a poster was missing for its first frames: a dark grey slab with the poster at its right (r9, 40.845 s).
+    func prepare(_ url: URL) async {
+        guard let i = await load(url), smalls[url]?[16] == nil else { return }
+        async let six = Self.shrunk(i, 6)
+        async let sixteen = Self.shrunk(i, 16)
+        let (a, b) = await (six, sixteen)
+        var s = smalls[url] ?? [:]
+        if s[6] == nil { s[6] = a }
+        if s[16] == nil { s[16] = b }
+        smalls[url] = s
+    }
     // Everything a picture needs is done off the main thread, as it arrives: decoded straight to a size no screen here
     // shows bigger (1400 px, the Remote's picture open at 3x), its tiny versions drawn, and a banner checked for blank.
     // Before, full-size art was kept and shrunk or checked on the main thread while a page waited.

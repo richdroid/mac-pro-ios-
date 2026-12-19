@@ -266,15 +266,20 @@ struct TitlePage: View {
             chip.padding(10)
         }
         .frame(width: w, height: h)
+        .clipShape(RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous).strokeBorder(.white.opacity(0.12)) }
         // While its start runs, the light goes round the card's edge, as on everything loading (ruling 9, 11-05; gate A on
         // r2: "Loading…" sat for 7 s with nothing moving).
+        // Over the clipped card, not inside its clip: inside, the light's lap changed the clipped picture every frame, so the
+        // card and its shadow were drawn offscreen again 60 times a second, and open upright a frame was shown before that
+        // pass had drawn, a flat dark block over the poster and the lines round it (gate A on r9, I: flick-upright 32.137 and
+        // 33.208, flick-slow 34.857, flick-fail 29.283). The light is a stroke inside the card's own edge, so nothing of it
+        // needed the clip.
         .overlay {
             if ringOn { LoadingRing(radius: Self.cardRadius).transition(.opacity) }
         }
         // The light finishes by fading, a beat with the chip's change, not cut on the same frame (gate A on r7, blocker D).
         .animation(.easeOut(duration: 0.35), value: ringOn)
-        .clipShape(RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous).strokeBorder(.white.opacity(0.12)) }
         // The carry is read in a modifier of its own: each frame under his finger redraws the card and nothing else on
         // the page (not the streams, not the episodes).
         .modifier(Carried(carry: carry))
@@ -775,7 +780,14 @@ struct Carried: ViewModifier {
     func body(content: Content) -> some View {
         let held = carry.phase == .held
         content
-            .shadow(color: .black.opacity(held ? 0.55 : 0.35), radius: held ? 26 : 16, y: held ? 16 : 8)
+            // The shadow is the card's shape's, drawn under it, not the card's own pixels': a shadow of the content was an
+            // offscreen pass over the whole card each time anything on it changed (the chip's words, the light's lap), and one
+            // such pass shown before it was drawn was the dark block over the poster (gate A on r9, I). The shape never
+            // changes, so its shadow is drawn once.
+            .background {
+                RoundedRectangle(cornerRadius: TitlePage.cardRadius, style: .continuous).fill(Color.black)
+                    .shadow(color: .black.opacity(held ? 0.55 : 0.35), radius: held ? 26 : 16, y: held ? 16 : 8)
+            }
             .scaleEffect(carry.scale)
             .rotationEffect(.degrees(carry.tilt))
             .offset(carry.offset)
