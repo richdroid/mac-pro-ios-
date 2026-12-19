@@ -1075,7 +1075,9 @@ struct MirrorView: View {
             Color.black.opacity(0.35)
             if let film {
                 PosterOnBlur(url: film)
-                .opacity(model.staleStatus && model.starting == nil ? 0.6 : 1)
+                // The kept picture at full strength from the first frame, unless the kept reading is truly old (gate A on r8,
+                // note: dimmed 2.9 s, then brightened at once with the transport row).
+                .opacity(model.staleStatus && model.starting == nil && !model.keptFresh ? 0.6 : 1)
                 .id(film)
                 .transition(.opacity)
             } else if let s = model.starting, !s.played {
@@ -2975,7 +2977,10 @@ struct Transport: View {
         // keys): a crossfade, not a swap, as the status comes in.
         .settledAnimation(.easeOut(duration: 0.2), value: stremio)
     }
-    var connecting: Bool { playing == nil && starting == nil && model.staleStatus }
+    // Nothing heard yet this launch, and the kept reading too old to stand for now. A recent kept reading draws the row at
+    // full strength with its kept play state (gate A on r8, note: 40 % for 2.9 s on every cold open); a press before the
+    // answer goes as one with no known state (togglePlay's stale path).
+    var connecting: Bool { playing == nil && starting == nil && model.staleStatus && !model.keptFresh }
     // The Mac or the TV out of reach: nothing this row sends would land.
     var unreachable: Bool { playing == nil && (!model.reachable || (!model.staleStatus && model.status?.online == false)) }
 }
