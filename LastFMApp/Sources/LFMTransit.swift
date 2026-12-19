@@ -702,11 +702,17 @@ struct AfterTurn<C: View>: View {
     }
     // hold: begun before the page is ready, the page around the item only dims (1.04, 35 %) and waits there with the row
     // whole over it; the rest of the out (to 1.1 and gone, 80 ms) once the page is ready (continuumOutFinish).
+    // The hold is one slow motion over the wait, not a 120 ms dim that then stands (run 165 review, #33: tapF-fine
+    // 30.05-30.70, tapU-fine 22.30-22.80, the dimmed page stood still 0.5-0.65 s and read as a hang). It eases on over
+    // holdTime, about as long as a page's first build takes on CI (tap-artist: its 564 ms stall from 18.23 s), so the
+    // screen is still moving when the page is ready; a page ready sooner finishes it from wherever it is.
+    nonisolated static let holdTime = 0.6
     private static func continuumOut(_ box: UIView, at t0: CFTimeInterval, hold: Bool = false) {
         let ends: (Double, Double) = hold ? (1.04, 0.35) : (1.1, 0)
         for (key, path, from, to, f) in [("cOut", "transform.scale", 1.0, ends.0, CAMediaTimingFunctionName.easeIn), ("cFade", "opacity", 1.0, ends.1, .linear)] {
             let a = CABasicAnimation(keyPath: path); a.fromValue = from; a.toValue = to
-            a.beginTime = t0; a.duration = 0.12; a.timingFunction = CAMediaTimingFunction(name: f)
+            a.beginTime = t0; a.duration = hold ? holdTime : 0.12
+            a.timingFunction = hold ? CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1) : CAMediaTimingFunction(name: f)
             a.fillMode = .both; a.isRemovedOnCompletion = false
             a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
             box.layer.add(a, forKey: key)
@@ -714,7 +720,11 @@ struct AfterTurn<C: View>: View {
     }
     // 120 ms, linear (run 164 review: over 80 ms on the ease-in it read as a cut to black in one frame).
     private static func continuumOutFinish(_ box: UIView, at t0: CFTimeInterval) {
-        for (key, path, from, to) in [("cOut", "transform.scale", 1.04, 1.1), ("cFade", "opacity", 0.35, 0.0)] {
+        // From where the hold has got to (it may still be easing on).
+        let p = box.layer.presentation()
+        let scale = (p?.value(forKeyPath: "transform.scale") as? Double) ?? 1.04
+        let fade = Double(p?.opacity ?? 0.35)
+        for (key, path, from, to) in [("cOut", "transform.scale", scale, 1.1), ("cFade", "opacity", fade, 0.0)] {
             let a = CABasicAnimation(keyPath: path); a.fromValue = from; a.toValue = to
             a.beginTime = t0; a.duration = 0.12; a.timingFunction = CAMediaTimingFunction(name: .linear)
             a.fillMode = .both; a.isRemovedOnCompletion = false
