@@ -46,16 +46,29 @@ final class SpeakerStore {
     // When the bridge was last asked. A 404 (an older bridge, or the public link, which only Tailscale may use) or no
     // answer at all is asked again on a later visit, a minute on, rather than hiding the key for the whole launch.
     private var askedAt = Date.distantPast
+    // The ask runs in a task of the store's own, never in the asking view's: open upright the key rides in the system's
+    // top bar, whose items are built again as the page redraws, and each rebuild cancelled the view's task and its request
+    // mid-flight. The first ask was lost that way, the retries were cancelled with it, and the 60 s rule then kept every
+    // later visit from asking again, so "speaker.available" was never kept and the key stayed dimmed in every upright shot
+    // while it was lit folded and flat, where the key is in the page (gate A on r8, G).
+    private var asking: Task<Void, Never>?
     func loadIfDue() async {
-        if available == true || Date().timeIntervalSince(askedAt) > 60 { await load() }
-        // No answer at all at launch (the bridge still warming, the first request of a launch lost): asked again soon, a
-        // few times, rather than a minute on, while nothing is known yet.
-        var tries = 0
-        while answered == false, tries < 3, !Task.isCancelled {
-            tries += 1
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            await load()
+        if asking == nil, available == true || answered != true || Date().timeIntervalSince(askedAt) > 60 {
+            asking = Task { [weak self] in
+                guard let self else { return }
+                await self.load()
+                // No answer at all at launch (the bridge still warming, the first request of a launch lost): asked again
+                // soon, a few times, rather than a minute on, while nothing is known yet.
+                var tries = 0
+                while self.answered == false, tries < 3 {
+                    tries += 1
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    await self.load()
+                }
+                self.asking = nil
+            }
         }
+        await asking?.value
     }
     // Whether the last ask had any answer from the bridge.
     private var answered: Bool?

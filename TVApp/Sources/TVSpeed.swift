@@ -263,6 +263,13 @@ final class HitchLog: NSObject {
         SwipeLog.note(text)
         flushSoon()
     }
+    // A mark in any build film (a pose set), with or without -swipeLog: where a page and its safe area are, as they change,
+    // so a page that moves after it has settled is read in numbers (gate A on r8, C).
+    func mark(_ text: String) {
+        guard link != nil else { return }
+        hitches.append(["ms": 0, "at": Date().timeIntervalSince1970 * 1000, "mark": text])
+        flushSoon()
+    }
     private func flushSoon() {
         guard flushing == nil else { return }
         flushing = Task { [weak self] in

@@ -116,7 +116,7 @@ final class SeekQueue: ObservableObject {
 final class NextUp: ObservableObject {
     static let shared = NextUp()
     // The show on, and the episode of it that's playing, for its episode list over the Remote and Playing.
-    struct Series: Equatable { let imdb: String, title: String, art: String, current: String }
+    struct Series: Equatable, Codable { let imdb: String, title: String, art: String, current: String }
     @Published private(set) var next: MediaItem?
     @Published private(set) var previous: MediaItem?
     @Published private(set) var series: Series?
@@ -134,7 +134,7 @@ final class NextUp: ObservableObject {
                 return m
             }.value
             // The Mac answered with no episodes: said apart from no answer at all (the show's page, 11-25).
-            if m == nil { answeredEmpty.insert(imdb) } else { answeredEmpty.remove(imdb) }
+            if m == nil { answeredEmpty.insert(imdb) } else { answeredEmpty.remove(imdb); rawMetas[imdb] = d }
             return m
         }
         asking[imdb] = t
@@ -144,6 +144,34 @@ final class NextUp: ObservableObject {
         return m
     }
     private static var asking: [String: Task<StremioMeta?, Never>] = [:]
+    // The Mac's own answer for each show, as it came, so the show on can be kept for the next launch.
+    private static var rawMetas: [String: Data] = [:]
+    // The show on and its episodes, kept for the next launch: opened on the Remote with the show still on, its episodes
+    // panel has its rows from the first frame, before the TV has answered or the show has been looked up again (gate A
+    // on r8, E: grey rows for 0.4-1.5 s, then the real rows crossfaded over them, drawn double).
+    private struct Kept: Codable { let show: String; let series: Series; let meta: Data }
+    private static var keptFile: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("nextup.json") }
+    private func keep(_ s: Series, show: String) {
+        guard let d = Self.rawMetas[s.imdb], let e = try? JSONEncoder().encode(Kept(show: show, series: s, meta: d)) else { return }
+        let file = Self.keptFile
+        Task.detached(priority: .utility) { try? e.write(to: file, options: .atomic) }
+    }
+    // Read once at launch with the status kept from last time: only if that status still has the same show on, and with the
+    // episode it names, so nothing it shows can be another show's.
+    func seed(from status: TVStatus?) {
+        guard series == nil, let p = status?.session, p.pkg == "com.stremio.one",
+              let d = try? Data(contentsOf: Self.keptFile), let k = try? JSONDecoder().decode(Kept.self, from: d),
+              TVStatus.Session.sameName(p.showName, k.show),
+              let m = try? JSONDecoder().decode(StremioMeta.self, from: k.meta), !m.episodes.isEmpty else { return }
+        let said = p.seasonEpisode.flatMap { se in m.episodes.first { $0.season == se.season && $0.episode == se.episode } }
+        guard let current = said ?? m.episodes.first(where: { $0.id == k.series.current }) else { return }
+        Self.metas[k.series.imdb] = m
+        Self.rawMetas[k.series.imdb] = k.meta
+        let found = Series(imdb: k.series.imdb, title: k.series.title, art: k.series.art, current: current.id)
+        series = found
+        next = Self.after(current, in: m.episodes).map { Self.item(found, $0) }
+        previous = Self.before(current, in: m.episodes).map { Self.item(found, $0) }
+    }
     // Shows the Mac answered for with no episodes at all, at the last ask.
     private(set) static var answeredEmpty: Set<String> = []
     static func cached(_ imdb: String) -> StremioMeta? { metas[imdb] }
@@ -186,11 +214,17 @@ final class NextUp: ObservableObject {
         Task { [weak self] in
             let found = await Self.resolve(p)
             guard let self, self.key == k else { return }
-            // Not found yet (Stremio's rows not in, say): asked again on the next reading rather than given up on.
-            if found == nil { self.key = "" }
+            // Not found yet (Stremio's rows not in, say): asked again on the next reading rather than given up on. What is
+            // already known about this same show stays meanwhile (kept from the last launch, or found a moment ago): a
+            // lookup that missed once took the episodes panel down in front of him (gate A on r8, E).
+            if found == nil {
+                self.key = ""
+                if let have = self.series, TVStatus.Session.sameName(p.showName, have.title) { return }
+            }
             if found?.next != self.next { self.next = found?.next }
             if found?.previous != self.previous { self.previous = found?.previous }
             if found?.series != self.series { self.series = found?.series }
+            if let f = found?.series { self.keep(f, show: p.showName) }
         }
     }
     // An episode of the show on, as a card to flick: the one after, the one before, or any picked from its list.
@@ -1069,7 +1103,7 @@ struct EpisodesKey: View {
         // Always in its place: lit with a show on, dimmed otherwise.
         ZStack {
             if let w = which {
-                Button { model.tick(); withAnimation(EpisodesPanel.slide) { panel.open = true } } label: {
+                Button { model.tick(); panel.show() } label: {
                     // The glyph alone: the picture under it already says "S1 E2 · Episode Two", and with the words the
                     // folded page's name was cut to "Rem…" (gate on 0171f3b).
                     Image(systemName: "list.bullet.rectangle.portrait").foregroundStyle(w.live ? TVLook.accent : .secondary)
@@ -1082,18 +1116,6 @@ struct EpisodesKey: View {
                 .allowsHitTesting(w.live)
                 .accessibilityLabel(w.live ? "Episodes, \(w.line)" : "Starting \(w.line)")
                 .transition(.opacity)
-                // The build's shot of the episodes over the Remote ("-pose episodes").
-                .task(id: w.live) {
-                    // The build's films: the panel opened ("-pose episodes"), and opened then closed by its own close
-                    // ("-pose episodesclose": gate A on r7, the close was never filmed).
-                    let pose = UserDefaults.standard.string(forKey: "pose")
-                    guard w.live, pose == "episodes" || pose == "episodesclose" else { return }
-                    try? await Task.sleep(nanoseconds: 3_000_000_000)
-                    withAnimation(EpisodesPanel.slide) { panel.open = true }
-                    guard pose == "episodesclose" else { return }
-                    try? await Task.sleep(nanoseconds: 3_000_000_000)
-                    panel.close()
-                }
             } else {
                 // Nothing episodic on: the key stays in its place, dimmed, so the keys beside it never shift (12-16 first-time
                 // user review: every key moved one slot when a show came on).
@@ -1124,6 +1146,8 @@ struct ShowEpisodes: View {
     // (review of dfd490e, tv-episodes).
     var pinsHeader = false
     var picked: () -> Void = {}
+    // Counts the panel's openings: each puts the list at the episode playing, at once, before the panel moves up.
+    var revealed = 0
     @State private var meta: StremioMeta?
     @State private var info: SeriesInfo.Info?
     @State private var season = 0
@@ -1131,8 +1155,8 @@ struct ShowEpisodes: View {
     // Laid out with the episodes already known from its first frame (they are, once the show on has been looked up):
     // five grey rows for 0.65 s and then a crossfade to rows of other heights read double (gate A on r7, ep-arr 13.67 s).
     private let hadMeta: Bool
-    init(titled: Bool = false, bringsIntoView: Bool = true, pinsHeader: Bool = false, picked: @escaping () -> Void = {}) {
-        self.titled = titled; self.bringsIntoView = bringsIntoView; self.pinsHeader = pinsHeader; self.picked = picked
+    init(titled: Bool = false, bringsIntoView: Bool = true, pinsHeader: Bool = false, picked: @escaping () -> Void = {}, revealed: Int = 0) {
+        self.titled = titled; self.bringsIntoView = bringsIntoView; self.pinsHeader = pinsHeader; self.picked = picked; self.revealed = revealed
         let s = NextUp.shared.series
         let m = s.flatMap { NextUp.cached($0.imdb) }
         _meta = State(initialValue: m)
@@ -1150,10 +1174,21 @@ struct ShowEpisodes: View {
         }, flickItem: { NextUp.item(s, $0) }, part: part)
     }
     @ViewBuilder var title: some View {
-        if titled, let s = nextUp.series { Text(s.title).font(.title2.weight(.bold)).lineLimit(2).padding(.trailing, pinsHeader ? 56 : 0) }
+        // The show's name from the TV's own line while it is still being looked up, so the name is there from the first
+        // frame (gate A on r8: the panel came with no name, and the name arrived 0.6 s later).
+        if titled, let name = nextUp.series?.title ?? model.status?.session?.showName, !name.isEmpty {
+            Text(name).font(.title2.weight(.bold)).lineLimit(2).padding(.trailing, pinsHeader ? 56 : 0)
+        }
     }
     @ViewBuilder func rows(_ part: EpisodePicker.Part) -> some View {
         if let meta, let s = nextUp.series { picker(meta, s, part) }
+        else if pinsHeader {
+            // Over the Remote, never grey rows that real rows of other heights then crossfade over (gate A on r8: rows drawn
+            // double). The episodes are kept from the last launch (NextUp.keep), so this is only the very first time a show
+            // is looked up: one quiet line where the rows will be.
+            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Finding episodes…").font(.subheadline).foregroundStyle(.secondary) }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+        }
         else { ForEach(0..<5, id: \.self) { i in PlaceholderRow(delay: Double(i) * 0.12, thumb: true) } }
     }
     var body: some View {
@@ -1195,6 +1230,7 @@ struct ShowEpisodes: View {
             .settledAnimation(.easeOut(duration: 0.25), value: meta == nil)
             // Known from the start: in place at the episode playing before it's seen, with no scroll after.
             .onAppear { if hadMeta, bringsIntoView, let s = nextUp.series { proxy.scrollTo(s.current, anchor: .center) } }
+            .onChange(of: revealed) { _, _ in if bringsIntoView, let s = nextUp.series { proxy.scrollTo(s.current, anchor: .center) } }
             .task(id: nextUp.series) {
                 guard let s = nextUp.series else { return }
                 info = SeriesInfo.cached(s.imdb)
@@ -1203,7 +1239,9 @@ struct ShowEpisodes: View {
                 meta = m
                 if bringsIntoView, !hadMeta {
                     try? await Task.sleep(nanoseconds: 60_000_000)
-                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(s.current, anchor: .center) }
+                    // Unseen (the panel waits under the foot), it is put there at once; seen, it moves there.
+                    if EpisodesPanel.shared.open { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(s.current, anchor: .center) } }
+                    else { proxy.scrollTo(s.current, anchor: .center) }
                 }
                 if info == nil { let i = await SeriesInfo.load(s.imdb); withAnimation(.easeOut(duration: 0.2)) { info = i } }
             }
@@ -1216,17 +1254,78 @@ struct ShowEpisodes: View {
 @MainActor
 final class EpisodesPanel: ObservableObject {
     static let shared = EpisodesPanel()
-    @Published var open = false
-    // One spring each way, a real slide up from the foot and back down (gate A on r7: a two-frame dissolve).
-    static let slide = Animation.spring(response: 0.42, dampingFraction: 0.9)
-    func close() { withAnimation(Self.slide) { open = false } }
+    @Published private(set) var open = false
+    // The panel is built once, early, and then only moved: it waits laid out under the Remote's foot (clipped there),
+    // and opening it is one offset on one spring. Built at the tap, it was laid out, its glass drawn and its rows made
+    // in the same turn that should have started the move: 0.63 s with nothing drawn and then the panel fully in place,
+    // open folded, and a half-dissolve held for 1.4 s open upright (gate A on r8, E). Never taken down by a reading.
+    @Published var built = false
+    // Each opening, so the list is put at the episode playing before it is seen, not scrolled in front of him.
+    @Published private(set) var opens = 0
+    // One spring each way, a real slide up from the foot and back down (gate A on r7: a two-frame dissolve; r8: the
+    // opacity in the transition beat the move, and closing left the panel's words ghosted over the pad).
+    static let slide = Animation.spring(response: 0.36, dampingFraction: 0.9)
+    func show() {
+        guard !open else { return }
+        opens += 1
+        if !built { built = true }
+        // One turn for the list to be placed at the episode playing (and, the first time, for the panel to be laid out
+        // where it waits) before the move starts, so the move is the only thing that changes in front of him.
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 16_000_000)
+            withAnimation(Self.slide) { self.open = true }
+        }
+    }
+    func close() { guard open else { return }; withAnimation(Self.slide) { open = false } }
+    // Leaving the Remote: gone at once, no move to watch on a page he has left.
+    func closeNow() { if open { open = false } }
+}
+// Where the panel waits and moves: the Remote's own area (a page's width upright and folded, the left column open flat),
+// clipped to it, so it comes up from the foot and goes back down there.
+struct EpisodesPanelHost: View {
+    @Environment(TVModel.self) private var model
+    @ObservedObject private var panel = EpisodesPanel.shared
+    @ObservedObject private var nextUp = NextUp.shared
+    var body: some View {
+        GeometryReader { g in
+            if panel.built {
+                EpisodePanel()
+                    .frame(width: g.size.width, height: g.size.height)
+                    .offset(y: panel.open ? 0 : g.size.height + 24)
+                    .allowsHitTesting(panel.open)
+                    .accessibilityHidden(!panel.open)
+            }
+        }
+        .clipped()
+        .allowsHitTesting(panel.open)
+        // The build's films: the panel opened ("-pose episodes"), and opened then closed by its own close ("-pose
+        // episodesclose"), 3 s after the key is lit. Here rather than on the key, which rides in the system's top bar open
+        // upright: the bar's rebuilds started the key's timer again and opened the panel twice (gate A on r8, ep-u-open).
+        .task {
+            let pose = UserDefaults.standard.string(forKey: "pose")
+            guard pose == "episodes" || pose == "episodesclose" else { return }
+            while !Task.isCancelled, !(model.videoIsCurrent && model.status?.session?.episodeLine != nil) { try? await Task.sleep(nanoseconds: 100_000_000) }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            panel.show()
+            guard pose == "episodesclose" else { return }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            panel.close()
+        }
+        // Built a moment after the Remote is, once a show is on (the key beside the name is lit then), so the first tap
+        // finds it ready and the Remote's own first frame doesn't pay for it.
+        .task(id: nextUp.series?.imdb) {
+            guard !panel.built, nextUp.series != nil else { return }
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            if !Task.isCancelled { panel.built = true }
+        }
+    }
 }
 struct EpisodePanel: View {
     @Environment(TVModel.self) var model
     @ObservedObject private var nextUp = NextUp.shared
     @ObservedObject private var panel = EpisodesPanel.shared
     var body: some View {
-        ShowEpisodes(titled: true, pinsHeader: true, picked: { panel.close() })
+        ShowEpisodes(titled: true, pinsHeader: true, picked: { panel.close() }, revealed: panel.opens)
             .frame(maxWidth: 640).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.top, 18)
             // Edge to edge over the Remote, on the app's glass, not a grey card inset 12 pt (12-16 designer review; the
@@ -1244,7 +1343,7 @@ struct EpisodePanel: View {
             // Thrown to the TV, or the show gone: nothing left to pick.
             .onChange(of: model.flicking != nil) { _, on in if on { panel.close() } }
             .onChange(of: nextUp.series == nil) { _, gone in if gone { panel.close() } }
-            // No transition of its own: the Remote's slide (move from the foot) is the one; this one's dissolve won over it.
+            // No transition and no opacity of its own: it is always there, and the host's offset is the one move.
     }
 }
 

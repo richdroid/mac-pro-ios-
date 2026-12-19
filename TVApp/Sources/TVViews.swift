@@ -125,14 +125,15 @@ struct RootView: View {
             return
         }
         // Music's whole queue, the system's sheet over the player (12-16: the Music tab is back).
-        // Opened at 4 s, closed again at 10 s (the queue film shows both moves; queueopen keeps it open for the still).
+        // Opened at 4 s, closed again 3 s later (the queue film shows both moves; queueopen keeps it open for the still).
+        // Gate A on r8: closed at 10 s, the close fell after the film's end and was never seen.
         if pose == "queue" || pose == "queueopen" {
             model.tab = 2
             Task {
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
                 withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { QueueStore.shared.showing.on = true }
                 guard pose == "queue" else { return }
-                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
                 withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { QueueStore.shared.showing.on = false }
             }
             return
@@ -470,6 +471,9 @@ struct Page<C: View>: View {
     // One for the lip and the pages alike: equal however often it's made again (PagePush.stack).
     var pagePush: PagePush { PagePush(push: { push($0) }, pop: { if !path.isEmpty { path.removeLast() } }, stack: tab) }
     @State private var top = 0
+    // Whether a page is pushed over the tab's own: set from PathWatch, so Page redraws only as the first page goes on and the
+    // last comes off, never on every push (reading `path` here redrew the whole tab at every move).
+    @State private var pushed = false
     @State private var scrolled = PageScrollY()
     // With the bar shown (Status' gear), the room it takes above the heading where iOS puts its items in the side strip
     // (folded, open flat): taken back, so the heading sits where every other tab's does (gate of 96f5f42: 15 pt lower).
@@ -544,7 +548,12 @@ struct Page<C: View>: View {
                         ToolbarItem(placement: .topBarTrailing) { accessory.id(SpeakerStore.shared.available.map { $0 ? 1 : 2 } ?? 0) }
                             .sharedBackgroundVisibility(.hidden)
                     }
-                    if gearInBar {
+                    // Only while the tab's own page is the top one. The pushed page has its system Back there, and the bar in the
+                    // side strip went on drawing this gear over the pushed page until the next redraw of the tab (the first
+                    // reading, 1.8 s later): folded, a title page had no Back for 1.8 s, then the gear swapped for it in front
+                    // of him (gate A on r8, H, osf 11.735-13.528 s). Changing the root's items as the push starts makes the
+                    // bar take the pushed page's at once.
+                    if gearInBar && !pushed {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button { model.tick(); push(SettingsRoute.root) } label: { Label("Settings", systemImage: "gearshape") }
                                 // Plain, as the lip's gear is: the app's cyan read as a selected tab beside the strip's tabs
@@ -578,7 +587,11 @@ struct Page<C: View>: View {
                 .toolbar(removing: .title)
                 // Large open as well as folded, so every page's name leads the headings under it, as in the Mac Pro app
                 // (Richard, 2026-11-05). Only the Remote, which has no headings and no room to spare, keeps it in the bar.
-                .navigationBarTitleDisplayMode(alwaysInline || barShown ? .inline : .large)
+                // Inline always: the system's title is removed and every page draws its own name (MovingTitle), so .large drew
+                // nothing, but a pushed page (inline) came off a large-title bar. Open upright the title page's bar and
+                // everything under it dropped 10 pt about 0.5 s after the push (gate A on r8, C: Back 444 -> 474 px in
+                // tv-open-show-upright 12.155 -> 12.198 s, the lip and the stack's top unmoved), the bar settling late.
+                .navigationBarTitleDisplayMode(.inline)
         }
         }
         .task { await ShotPages.open(tab: tab, model: model) { push($0) } }
@@ -604,6 +617,7 @@ struct Page<C: View>: View {
         // A page opened from a search leaves the keyboard behind.
         .background {
             PathWatch(path: $path) { was, now in
+                if pushed != (now > 0) { pushed = now > 0 }
                 if let at = settingsAt, now <= at { settingsAt = nil }
                 Keyboard.dismiss()
                 PageMoves.count += 1
@@ -636,7 +650,9 @@ private struct PageGround: View {
         ZStack {
             Ambience()
             // A title page open: behind the lip, the page's own plain top colour (TitleGround.base), so lip and page are one ground.
-            if art != nil { TitleGround.base.ignoresSafeArea().transition(.opacity) }
+            // The same wash the page's own ground draws, at the same screen rows, so the lip and the page are one ground with
+            // no strip or step where the stack begins (gate A on r8, F).
+            if let art { TitleGround(art: art).transition(.opacity) }
         }
         .animation(.easeInOut(duration: 0.3), value: art)
     }
@@ -1059,7 +1075,9 @@ struct MirrorView: View {
             Color.black.opacity(0.35)
             if let film {
                 PosterOnBlur(url: film)
-                .opacity(model.staleStatus && model.starting == nil ? 0.6 : 1)
+                // The kept picture at full strength from the first frame, unless the kept reading is truly old (gate A on r8,
+                // note: dimmed 2.9 s, then brightened at once with the transport row).
+                .opacity(model.staleStatus && model.starting == nil && !model.keptFresh ? 0.6 : 1)
                 .id(film)
                 .transition(.opacity)
             } else if let s = model.starting, !s.played {
@@ -1109,7 +1127,9 @@ struct MirrorView: View {
                 if let next, !model.staleStatus { UserDefaults.standard.set(next.absoluteString, forKey: Self.keptKey); ImageStore.shared.keepOnDisk(next) }
                 return
             }
-            guard next != current else { return }
+            guard next != current else { PictureTurn.shared.set(false); return }
+            // New art on its way: the words on the picture wait for it (HeldWords).
+            PictureTurn.shared.set(next != nil && ImageStore.shared.cached(next!) == nil)
             // Nothing to draw for a moment while the show on is looked up for its picture: what's there stays (up to 3 s),
             // so the kept picture goes straight to the episode's own, not through the live screen.
             if next == nil, lookingUp, current != nil {
@@ -1119,6 +1139,7 @@ struct MirrorView: View {
             if let next, ImageStore.shared.cached(next) == nil { _ = await ImageStore.shared.load(next) }
             if Task.isCancelled { return }
             drawn = .some(next)
+            PictureTurn.shared.set(false)
             if !model.staleStatus {
                 // What's on has no picture of its own (the live screen): nothing kept, so a cold open never shows an old poster.
                 if let next { UserDefaults.standard.set(next.absoluteString, forKey: Self.keptKey); ImageStore.shared.keepOnDisk(next) }
@@ -1128,6 +1149,39 @@ struct MirrorView: View {
         // Where it is, for a flick's screen to move onto it. Nothing moves this view, so the measure moves nothing.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.mirrorSlot = $0 }
         .onScreen { model.mirrorShown($0) }
+    }
+}
+// While the Remote's picture is on its way to new art (loading it, the old one still drawn), the words on it wait too, so a
+// title never names a picture that isn't there yet (G-TV-03, "this isnt even whats on tv dude").
+@MainActor final class PictureTurn: ObservableObject {
+    static let shared = PictureTurn()
+    @Published var waiting = false
+    func set(_ w: Bool) { if waiting != w { waiting = w } }
+}
+// The name and line on the Remote's picture, held at the last ones while the picture waits (PictureTurn), at most 1.5 s.
+struct HeldWords: View {
+    let title: String
+    let line: String?
+    @ObservedObject private var turn = PictureTurn.shared
+    @State private var shown: [String]?
+    @State private var holdOver = false
+    var live: [String] { [title, line ?? ""] }
+    var body: some View {
+        let hold = turn.waiting && !holdOver
+        let w = (hold ? shown : nil) ?? live
+        VStack(alignment: .leading, spacing: 1) {
+            Text(w[0]).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+            if !w[1].isEmpty { Text(w[1]).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1) }
+        }
+        .contentTransition(.opacity)
+        .animation(.easeOut(duration: 0.25), value: w)
+        .onChange(of: live, initial: true) { _, v in if !hold { shown = v } }
+        .task(id: turn.waiting) {
+            holdOver = false
+            guard turn.waiting else { shown = live; return }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if !Task.isCancelled { holdOver = true }
+        }
     }
 }
 // What's on, with no picture of it to be had: its name on the app's purple, as a start with no poster shows it.
@@ -1158,7 +1212,10 @@ private struct ScreenPicture: View {
     }
     var body: some View {
         // The stream's own last frame, while it's newer than the latest still: what was on screen when last looked at.
-        let held = !live.showing && live.heldAt.map { $0 > store.at } == true
+        // Kept on through the moments the stream drops (a film ending, the picture coming back) even when a newer still has
+        // come: going live, still, then live again made the picture change twice for one change on the TV (gate A on r8, A:
+        // 29.295-29.70 s upright, 35.155-35.485 s folded). The still takes over only if the stream stays away.
+        let held = !live.showing && live.heldAt.map { $0 > store.at || preferHeld } == true
         ZStack {
             // The still stays under the live picture until that has faded fully in over it, so the change is one picture
             // over another, never through an empty box (r33 rjoin: the still faded out and the live one cut in after).
@@ -1206,6 +1263,12 @@ private struct ScreenPicture: View {
         // Each return to the Remote counts as a showing, the tab being kept rather than shown afresh: the frame kept from a
         // moment ago is up bright at once, not dimmed as old.
         .onScreen { on in if on { shownAt = Date(); liveIn = live.showing } }
+        .task(id: heldSince) {
+            preferHeld = true
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !Task.isCancelled { preferHeld = false }
+        }
+        .onChange(of: live.showing) { was, now in if was && !now { heldSince += 1 } }
         .task(id: live.showing) {
             guard live.showing else { liveIn = false; return }
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -1214,6 +1277,9 @@ private struct ScreenPicture: View {
     }
     // The live picture has been up long enough to have faded in over the still.
     @State private var liveIn = false
+    // For 3 s after this picture comes up or the stream drops, the stream's last frame stays rather than a newer still.
+    @State private var preferHeld = true
+    @State private var heldSince = 0
 }
 #endif
 
@@ -1395,9 +1461,8 @@ struct RemoteTab: View {
     @State private var keysGate = KeysGate()
     @ObservedObject private var epPanel = EpisodesPanel.shared
     // The episodes, over what they're given: a page's whole width or the left column, with a margin the pad's size.
-    @ViewBuilder func episodesPanel() -> some View {
-        if epPanel.open && (session || model.status?.session != nil) { EpisodePanel().transition(.move(edge: .bottom).combined(with: .opacity)) }
-    }
+    // Always the same panel, built once and moved (EpisodesPanelHost): a reading never takes it down and builds it again.
+    func episodesPanel() -> some View { EpisodesPanelHost() }
     var state: String {
         // Not reaching it is said once, by the red note at the top; "Connecting…" under it contradicted it.
         if unreachable || !model.reachable || epPanel.open { return "" }
@@ -1917,10 +1982,10 @@ struct RemoteTab: View {
         let named = [.video, .music, .starting].contains(now.kind) && !dark
         ZStack {
             if named {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(now.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                    if let l = model.status?.session?.episodeLine ?? now.line { Text(l).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1) }
-                }
+                // The words change with the picture, not before it: "Heat" and its times were written over the last show's art
+                // while Heat's poster loaded (gate A on r8, A: 21.645 s upright, 26.303 s folded). Held while the picture
+                // waits for its new art (PictureTurn), at most 1.5 s.
+                HeldWords(title: now.title, line: model.status?.session?.episodeLine ?? now.line)
                 .foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 4)
                 .padding(.horizontal, 14).padding(.top, 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -2225,7 +2290,7 @@ struct RemoteTab: View {
             if on { model.warmMirror(); if wantsText && !typing { RemoteTyping.shared.begin("tv wants text", auto: true) } }
             // Leaving the tab leaves the typing too, so coming back never finds the keyboard already up.
             else {
-                RemoteTyping.shared.end("off screen", animated: false); epPanel.open = false
+                RemoteTyping.shared.end("off screen", animated: false); epPanel.closeNow()
                 #if os(iOS)
                 // Search, the other tab with a field, keeps the system's room for its keyboard.
                 RemoteField.shared.unfocus(); KeyboardRoom.giveBack()
@@ -2912,7 +2977,10 @@ struct Transport: View {
         // keys): a crossfade, not a swap, as the status comes in.
         .settledAnimation(.easeOut(duration: 0.2), value: stremio)
     }
-    var connecting: Bool { playing == nil && starting == nil && model.staleStatus }
+    // Nothing heard yet this launch, and the kept reading too old to stand for now. A recent kept reading draws the row at
+    // full strength with its kept play state (gate A on r8, note: 40 % for 2.9 s on every cold open); a press before the
+    // answer goes as one with no known state (togglePlay's stale path).
+    var connecting: Bool { playing == nil && starting == nil && model.staleStatus && !model.keptFresh }
     // The Mac or the TV out of reach: nothing this row sends would land.
     var unreachable: Bool { playing == nil && (!model.reachable || (!model.staleStatus && model.status?.online == false)) }
 }

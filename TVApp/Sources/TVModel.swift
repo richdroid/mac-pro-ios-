@@ -23,6 +23,13 @@ final class TVModel {
     // True until the first answer since launch. Until then the status is the one kept from last time: good for laying
     // out the pages, but not for saying what's playing, where it's got to, or whether it's paused.
     var staleStatus = true
+    // When the status kept from last time was written. Opening on it, the Remote draws it at full strength unless it is
+    // truly old (gate A on r8: the kept picture and the whole transport row dimmed for 2.9 s on every cold open, then
+    // brightened at once, the most noticeable thing left on his slow bridge).
+    @ObservationIgnored private(set) var keptAt: Date?
+    static let keptFreshFor: TimeInterval = 12 * 3600
+    // Opening on a kept status recent enough to stand at full strength until the TV answers.
+    var keptFresh: Bool { staleStatus && keptAt.map { Date().timeIntervalSince($0) < Self.keptFreshFor } == true }
     let mirrorStore = MirrorStore()
     // The TV's screen on the Remote: on unless he's turned it off, and kept that way.
     var mirrorLive = true
@@ -505,6 +512,9 @@ final class TVModel {
         // Open with what was last known; the live state replaces it moments later. A small file, read before the first
         // frame on purpose, so the app opens showing what it knew rather than empty.
         if let d = try? Data(contentsOf: Self.cacheFile) { status = try? JSONDecoder().decode(TVStatus.self, from: d) }
+        keptAt = (try? FileManager.default.attributesOfItem(atPath: Self.cacheFile.path)[.modificationDate]) as? Date
+        // The show on and its episodes, kept with it, so the Remote's episodes panel has its rows from the first frame.
+        NextUp.shared.seed(from: status)
         // The Remote's last picture and the kept song's cover, decoded now from their disk copies, so the first frame draws
         // them rather than an empty box that a glyph and then the art replace (gate A on r7, blockers A and B).
         if let k = UserDefaults.standard.string(forKey: MirrorView.keptKey), let u = URL(string: k) { ImageStore.shared.primeNow(u) }
