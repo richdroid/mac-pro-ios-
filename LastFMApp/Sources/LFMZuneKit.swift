@@ -1090,6 +1090,14 @@ struct WPScroll<Content: View>: View {
     // wrote its own place over the upright one under the same "|wp" key. And while the window turns, the old layout is
     // laid out again at the new width (clamped, often to its top) before it goes: that is written under the new width now,
     // never over the posture it came from.
+    @State private var seen: CGFloat = 0
+    private func restore() {
+        guard let k = keyed, let y = ScrollKeep.y[k], y > 4 else { return }
+        pending = y; place.scrollTo(y: y)
+        #if canImport(UIKit)
+        HitchLog.shared.note(String(format: "scroll restore %@ %.0f", k, y))
+        #endif
+    }
     private var keyed: String? { keep.map { "\($0)|\(W8.on ? "w8" : "wp")|\(Int(Win.bounds.width.rounded()))" } }
     var body: some View {
         // One stack, as the scroll lays its content out itself (its default spacing and alignment): the squeeze is of the
@@ -1104,14 +1112,32 @@ struct WPScroll<Content: View>: View {
             // page under the same name (W8's panes): made there at its top, it wrote 0 over the upright place. And the place
             // is found again only once the page is long enough to hold it (Charts' rows land after the page is made; scrolled
             // to before, the scroll stopped at its top), never recorded meanwhile.
+            // Written only when a scroll comes to rest (run 166, posture-inner: still back at the top). Every geometry change
+            // wrote before, and a turn lays the page out again at the next size, clamping its offset (often to 0) with no
+            // scroll of his: that clamp landed in the store over the place he left. A clamp changes no scroll phase, so a
+            // place read as a scroll settles is always one he scrolled to (or a panorama landing put it at).
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
-                if let k = keyed, pending == nil { ScrollKeep.y[k] = y }
+                seen = y
+            }
+            .onScrollPhaseChange { old, new in
+                guard new == .idle, old != .idle, pending == nil, let k = keyed else { return }
+                ScrollKeep.y[k] = seen
+                #if canImport(UIKit)
+                HitchLog.shared.note(String(format: "scroll keep %@ %.0f", k, seen))
+                #endif
             }
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height + $0.contentInsets.top + $0.contentInsets.bottom - $0.containerSize.height } action: { _, room in
-                if let p = pending, room >= p - 1 { place.scrollTo(y: p); pending = nil }
+                if let p = pending, room >= p - 1 {
+                    place.scrollTo(y: p); pending = nil
+                    #if canImport(UIKit)
+                    HitchLog.shared.note(String(format: "scroll restored %@ %.0f", keyed ?? "", p))
+                    #endif
+                }
             }
-            .onAppear {
-                if let k = keyed, let y = ScrollKeep.y[k], y > 4 { pending = y; place.scrollTo(y: y) }
+            .onAppear { restore() }
+            // A page kept through a turn (the same view at a new width) is found again too, not only one made anew.
+            .onScrollGeometryChange(for: Int.self) { Int($0.containerSize.width.rounded()) } action: { old, new in
+                if old != new, old > 0 { restore() }
             }
             // A place that never fits (the list came back shorter) is let go, so it never jumps under his finger later.
             .task(id: pending == nil) { if pending != nil { try? await Task.sleep(nanoseconds: 4_000_000_000); pending = nil } }
