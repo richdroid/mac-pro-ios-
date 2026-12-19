@@ -1125,7 +1125,9 @@ struct MirrorView: View {
                 if let next, !model.staleStatus { UserDefaults.standard.set(next.absoluteString, forKey: Self.keptKey); ImageStore.shared.keepOnDisk(next) }
                 return
             }
-            guard next != current else { return }
+            guard next != current else { PictureTurn.shared.set(false); return }
+            // New art on its way: the words on the picture wait for it (HeldWords).
+            PictureTurn.shared.set(next != nil && ImageStore.shared.cached(next!) == nil)
             // Nothing to draw for a moment while the show on is looked up for its picture: what's there stays (up to 3 s),
             // so the kept picture goes straight to the episode's own, not through the live screen.
             if next == nil, lookingUp, current != nil {
@@ -1135,6 +1137,7 @@ struct MirrorView: View {
             if let next, ImageStore.shared.cached(next) == nil { _ = await ImageStore.shared.load(next) }
             if Task.isCancelled { return }
             drawn = .some(next)
+            PictureTurn.shared.set(false)
             if !model.staleStatus {
                 // What's on has no picture of its own (the live screen): nothing kept, so a cold open never shows an old poster.
                 if let next { UserDefaults.standard.set(next.absoluteString, forKey: Self.keptKey); ImageStore.shared.keepOnDisk(next) }
@@ -1144,6 +1147,39 @@ struct MirrorView: View {
         // Where it is, for a flick's screen to move onto it. Nothing moves this view, so the measure moves nothing.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.mirrorSlot = $0 }
         .onScreen { model.mirrorShown($0) }
+    }
+}
+// While the Remote's picture is on its way to new art (loading it, the old one still drawn), the words on it wait too, so a
+// title never names a picture that isn't there yet (G-TV-03, "this isnt even whats on tv dude").
+@MainActor final class PictureTurn: ObservableObject {
+    static let shared = PictureTurn()
+    @Published var waiting = false
+    func set(_ w: Bool) { if waiting != w { waiting = w } }
+}
+// The name and line on the Remote's picture, held at the last ones while the picture waits (PictureTurn), at most 1.5 s.
+struct HeldWords: View {
+    let title: String
+    let line: String?
+    @ObservedObject private var turn = PictureTurn.shared
+    @State private var shown: [String]?
+    @State private var holdOver = false
+    var live: [String] { [title, line ?? ""] }
+    var body: some View {
+        let hold = turn.waiting && !holdOver
+        let w = (hold ? shown : nil) ?? live
+        VStack(alignment: .leading, spacing: 1) {
+            Text(w[0]).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+            if !w[1].isEmpty { Text(w[1]).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1) }
+        }
+        .contentTransition(.opacity)
+        .animation(.easeOut(duration: 0.25), value: w)
+        .onChange(of: live, initial: true) { _, v in if !hold { shown = v } }
+        .task(id: turn.waiting) {
+            holdOver = false
+            guard turn.waiting else { shown = live; return }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if !Task.isCancelled { holdOver = true }
+        }
     }
 }
 // What's on, with no picture of it to be had: its name on the app's purple, as a start with no poster shows it.
@@ -1174,7 +1210,10 @@ private struct ScreenPicture: View {
     }
     var body: some View {
         // The stream's own last frame, while it's newer than the latest still: what was on screen when last looked at.
-        let held = !live.showing && live.heldAt.map { $0 > store.at } == true
+        // Kept on through the moments the stream drops (a film ending, the picture coming back) even when a newer still has
+        // come: going live, still, then live again made the picture change twice for one change on the TV (gate A on r8, A:
+        // 29.295-29.70 s upright, 35.155-35.485 s folded). The still takes over only if the stream stays away.
+        let held = !live.showing && live.heldAt.map { $0 > store.at || preferHeld } == true
         ZStack {
             // The still stays under the live picture until that has faded fully in over it, so the change is one picture
             // over another, never through an empty box (r33 rjoin: the still faded out and the live one cut in after).
@@ -1222,6 +1261,12 @@ private struct ScreenPicture: View {
         // Each return to the Remote counts as a showing, the tab being kept rather than shown afresh: the frame kept from a
         // moment ago is up bright at once, not dimmed as old.
         .onScreen { on in if on { shownAt = Date(); liveIn = live.showing } }
+        .task(id: heldSince) {
+            preferHeld = true
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !Task.isCancelled { preferHeld = false }
+        }
+        .onChange(of: live.showing) { was, now in if was && !now { heldSince += 1 } }
         .task(id: live.showing) {
             guard live.showing else { liveIn = false; return }
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -1230,6 +1275,9 @@ private struct ScreenPicture: View {
     }
     // The live picture has been up long enough to have faded in over the still.
     @State private var liveIn = false
+    // For 3 s after this picture comes up or the stream drops, the stream's last frame stays rather than a newer still.
+    @State private var preferHeld = true
+    @State private var heldSince = 0
 }
 #endif
 
@@ -1932,10 +1980,10 @@ struct RemoteTab: View {
         let named = [.video, .music, .starting].contains(now.kind) && !dark
         ZStack {
             if named {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(now.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                    if let l = model.status?.session?.episodeLine ?? now.line { Text(l).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1) }
-                }
+                // The words change with the picture, not before it: "Heat" and its times were written over the last show's art
+                // while Heat's poster loaded (gate A on r8, A: 21.645 s upright, 26.303 s folded). Held while the picture
+                // waits for its new art (PictureTurn), at most 1.5 s.
+                HeldWords(title: now.title, line: model.status?.session?.episodeLine ?? now.line)
                 .foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 4)
                 .padding(.horizontal, 14).padding(.top, 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
