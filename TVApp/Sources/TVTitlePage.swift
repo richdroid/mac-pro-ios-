@@ -208,8 +208,14 @@ struct TitlePage: View {
         .onChange(of: st.item.art) { _, a in
             if let i = model.titleGrounds.firstIndex(where: { $0.id == groundID }) { model.titleGrounds[i] = .init(id: groundID, tab: model.titleGrounds[i].tab, art: a) }
         }
+        #if os(iOS)
+        // The build's films: the page's place and safe area each time they change (gate A on r8, C: the page dropped 10 pt
+        // half a second after the push, and no film said why).
+        .onGeometryChange(for: [Int].self) { g in let f = g.frame(in: .global), i = g.safeAreaInsets; return [Int(f.minY), Int(f.height), Int(i.top), Int(i.bottom)] } action: { v in
+            HitchLog.shared.mark("title page y=\(v[0]) h=\(v[1]) safe top=\(v[2]) bottom=\(v[3])")
+        }
+        #endif
         .navigationTitle(st.item.title).toolbar(removing: .title).navigationBarTitleDisplayMode(.inline)
-        .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .task { await st.load(model) }

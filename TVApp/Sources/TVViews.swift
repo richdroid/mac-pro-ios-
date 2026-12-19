@@ -587,7 +587,11 @@ struct Page<C: View>: View {
                 .toolbar(removing: .title)
                 // Large open as well as folded, so every page's name leads the headings under it, as in the Mac Pro app
                 // (Richard, 2026-11-05). Only the Remote, which has no headings and no room to spare, keeps it in the bar.
-                .navigationBarTitleDisplayMode(alwaysInline || barShown ? .inline : .large)
+                // Inline always: the system's title is removed and every page draws its own name (MovingTitle), so .large drew
+                // nothing, but a pushed page (inline) came off a large-title bar. Open upright the title page's bar and
+                // everything under it dropped 10 pt about 0.5 s after the push (gate A on r8, C: Back 444 -> 474 px in
+                // tv-open-show-upright 12.155 -> 12.198 s, the lip and the stack's top unmoved), the bar settling late.
+                .navigationBarTitleDisplayMode(.inline)
         }
         }
         .task { await ShotPages.open(tab: tab, model: model) { push($0) } }
