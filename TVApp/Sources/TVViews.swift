@@ -1395,9 +1395,8 @@ struct RemoteTab: View {
     @State private var keysGate = KeysGate()
     @ObservedObject private var epPanel = EpisodesPanel.shared
     // The episodes, over what they're given: a page's whole width or the left column, with a margin the pad's size.
-    @ViewBuilder func episodesPanel() -> some View {
-        if epPanel.open && (session || model.status?.session != nil) { EpisodePanel().transition(.move(edge: .bottom).combined(with: .opacity)) }
-    }
+    // Always the same panel, built once and moved (EpisodesPanelHost): a reading never takes it down and builds it again.
+    func episodesPanel() -> some View { EpisodesPanelHost() }
     var state: String {
         // Not reaching it is said once, by the red note at the top; "Connecting…" under it contradicted it.
         if unreachable || !model.reachable || epPanel.open { return "" }
@@ -2225,7 +2224,7 @@ struct RemoteTab: View {
             if on { model.warmMirror(); if wantsText && !typing { RemoteTyping.shared.begin("tv wants text", auto: true) } }
             // Leaving the tab leaves the typing too, so coming back never finds the keyboard already up.
             else {
-                RemoteTyping.shared.end("off screen", animated: false); epPanel.open = false
+                RemoteTyping.shared.end("off screen", animated: false); epPanel.closeNow()
                 #if os(iOS)
                 // Search, the other tab with a field, keeps the system's room for its keyboard.
                 RemoteField.shared.unfocus(); KeyboardRoom.giveBack()

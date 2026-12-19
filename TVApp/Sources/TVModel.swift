@@ -505,6 +505,8 @@ final class TVModel {
         // Open with what was last known; the live state replaces it moments later. A small file, read before the first
         // frame on purpose, so the app opens showing what it knew rather than empty.
         if let d = try? Data(contentsOf: Self.cacheFile) { status = try? JSONDecoder().decode(TVStatus.self, from: d) }
+        // The show on and its episodes, kept with it, so the Remote's episodes panel has its rows from the first frame.
+        NextUp.shared.seed(from: status)
         // The Remote's last picture and the kept song's cover, decoded now from their disk copies, so the first frame draws
         // them rather than an empty box that a glyph and then the art replace (gate A on r7, blockers A and B).
         if let k = UserDefaults.standard.string(forKey: MirrorView.keptKey), let u = URL(string: k) { ImageStore.shared.primeNow(u) }
