@@ -404,6 +404,9 @@ jobs:
           STEPS="shot:6 tap=0.45,0.58:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.25,0.86:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.7,0.86:2 shot:3 tap=0.06,0.04:2 shot:3" film walk-start-portrait 3 44 -hub home
           # The collage's size upright: WP7's ListPicker, grown in place, the last size the stretch fills chosen.
           STEPS="shot:3 shot:2 shot:4" film collage-pick-portrait 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
+          # #61 (run 165 review, owed): a custom from-to used, not posed: "any time" upright, the stretch's "chart" tapped (its
+          # own named pivot), Back by the bar's button, then "report" (the report for that stretch).
+          STEPS="shot:7 tap=0.10,0.92:1 shot:3 shot:2 tap=0.06,0.04:2 shot:2 tap=0.27,0.92:2 shot:3 shot:3" film range-custom-portrait 3 30 -tab 1 -pose weeks
           STEPS="shot:8 relaunch:2 shot:1 shot:2 shot:4" extra film launch-warm-portrait 3 30 -tab 0
           STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-portrait 3 16 -hub charts
           Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-now-portrait 3 18 -hub nowPlaying
@@ -428,6 +431,8 @@ jobs:
           # The collage's size open flat: Windows 8's drop-down tapped open (over its field, inside the screen), the last size
           # tapped, closed.
           STEPS="shot:4 tap=0.13,0.89:2 shot:2 tap=0.13,0.80:2 shot:3" film collage-pick-open 3 16 -tab 1 -kind 0 -pose collage
+          # #61 open flat: the any-time hub's custom section, "chart" then (after Back) "report".
+          STEPS="shot:7 tap=0.507,0.564:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2 tap=0.621,0.564:2 shot:3 shot:3" film range-custom-open 3 30 -tab 1 -pose weeks
           # Open flat, Windows 8.1's flyout: a chart row held on Charts' hub (its second section), "Pin to Start" under it.
           STEPS="shot:4 hold=0.70,0.45:1 shot:2 shot:2 tap=0.5,0.08:1 shot:2" film pin-open 3 16 -hub charts
           # Start's edit state open flat: the now-playing tile held, W8.1's check corner on it and its bar at the foot.
@@ -438,6 +443,8 @@ jobs:
           STEPS="shot:4 hold=0.8,0.35:1 shot:3 tap=0.14,0.92:2 shot:2 tap=0.16,0.62:2 shot:3" film start-edit-open 3 20 -hub home
           # Windows 8.1's semantic zoom (#36): zoomed out at 6 s (as a pinch would), then a group tapped to zoom back in there.
           STEPS="shot:7 shot:2 tap=0.62,0.5:2 shot:1 shot:3" film semantic-zoom 3 18 -hub home -zoomOut YES
+          # The case run 164 failed and run 165 never filmed (#36): the "menu" group chosen zoomed out, landing at the hub's margin.
+          STEPS="shot:7 shot:2 tap=0.70,0.45:2 shot:1 shot:3" film semantic-zoom-menu 3 18 -hub home -zoomOut YES
           # 12-09 (fable-audit fix 3): pages open flat are Windows 8.1 hubs: Charts panned through its sections and back.
           Y=0.6 STEPS="ready=charts-list:1 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-charts-open 3 22 -hub charts
           Y=0.6 STEPS="ready=hub-profile:3 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-profile-open 3 18 -hub profile
@@ -461,6 +468,21 @@ jobs:
           (cd dist/crash && zip -q "$GITHUB_WORKSPACE/crash-logs.zip" * 2>/dev/null) || zip -q crash-logs.zip /dev/null
           echo "$GITHUB_SHA crashes run $GITHUB_RUN_NUMBER: $(cat dist/crashed.txt 2>/dev/null | tr '\n' ' ')" > crashes.txt
           release; upload crash-logs.zip crashes.txt
+          # Run 165 review items 1, 6 and 8, named by Time Profiler rather than guessed (this Mac can't profile; the app's own
+          # sampler sees only the main thread): open flat Start's hero tapped to now playing (3.4 s of bare indigo), folded
+          # Start turned sideways and back (posture-home's 6 s stall), and a launch from the process's first instruction
+          # (the 5-6 s black). Each as dist/prof-NAME.txt: tables, the app's own logs, the top 200 frames by weight, the main
+          # thread's busy stretches and heaviest stacks; published on the release at once.
+          . ci/lfm-prof.sh
+          date
+          Y=0.55 STEPS="shot:3 tap=0.2,0.5:1 shot:3 shot:3" heavy_motion prof-walk-hub-open 3 14 -hub home
+          folded
+          STEPS="shot:2 landscape:4 shot:2 portrait:6 shot:2" heavy_motion prof-posture-home 1 30 -hub home
+          heavy_launch prof-launch 1 16 -tab 0
+          # And a folded push (#33): what the artist page's first build (564 ms on run 165) spends its time on.
+          STEPS="shot:1 tap=0.4,0.62:1 shot:2 shot:2" heavy_motion prof-tap-artist 1 9 -tab 1 -kind 0
+          ls dist/prof-*.txt >/dev/null 2>&1 && { release; upload dist/prof-*.txt || echo "profile upload failed"; }
+          date
           # The simulator stopped before any film is shrunk: shrinking beside it failed with "Cannot Decode" (runs 34, 35).
           xcrun simctl shutdown "$DEVICE"
       - name: Publish films
