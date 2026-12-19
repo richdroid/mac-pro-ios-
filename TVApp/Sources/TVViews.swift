@@ -466,7 +466,24 @@ struct Page<C: View>: View {
             // A page pushed straight over Settings (a launch's TV settings): Settings isn't seen until Back, so it isn't timed.
             SpeedMark.cancel("settings")
         }
-        path.append(v)
+        appendLifting(v)
+    }
+    // Open upright, a tab under the lip has no system bar on its own page, and every page pushed on it has one (its Back).
+    // Shown by the push itself, the bar came in through UIKit's moving bar: 10 pt higher than where it rests for the whole
+    // push, the page under it with it, then dropped into place as the push ended, 0.5 s after it began (gate A on r9, C:
+    // the title page's top safe area 68 -> 58 -> 68 on every upright open; folded and open flat, where the tab's own page
+    // already shows the bar for its gear, one steady value). So the bar is put up, empty, on the tab's own page two frames
+    // before the first push, stays up while a page is pushed, and goes once the last page has come off: the push never
+    // changes whether the bar is shown. The tab's own page is laid out from the stack's top whether the bar is up or not
+    // (liftsBar below), so the empty bar moves nothing on it.
+    var liftsBar: Bool { !stripSide && tab != 0 && !barShown }
+    func appendLifting(_ v: any Hashable) {
+        guard liftsBar, path.isEmpty, !barForPush else { path.append(v); return }
+        barForPush = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 34_000_000)
+            path.append(v)
+        }
     }
     // One for the lip and the pages alike: equal however often it's made again (PagePush.stack).
     var pagePush: PagePush { PagePush(push: { push($0) }, pop: { if !path.isEmpty { path.removeLast() } }, stack: tab) }
@@ -474,6 +491,8 @@ struct Page<C: View>: View {
     // Whether a page is pushed over the tab's own: set from PathWatch, so Page redraws only as the first page goes on and the
     // last comes off, never on every push (reading `path` here redrew the whole tab at every move).
     @State private var pushed = false
+    // The system's bar up on the tab's own page around a push (appendLifting).
+    @State private var barForPush = false
     @State private var scrolled = PageScrollY()
     // With the bar shown (Status' gear), the room it takes above the heading where iOS puts its items in the side strip
     // (folded, open flat): taken back, so the heading sits where every other tab's does (gate of 96f5f42: 15 pt lower).
@@ -536,9 +555,12 @@ struct Page<C: View>: View {
                 
                 // Status' page, heading and all, moved up by the bar's room as one: a move, not a new layout, so nothing
                 // under it measures itself again; its foot reaches down as far.
+                // Open upright under the lip: from the stack's top with or without the bar (appendLifting), so the empty bar
+                // put up for a push moves nothing on the tab's own page.
+                .ignoresSafeArea(.container, edges: liftsBar ? .top : [])
                 .padding(.bottom, -barRoom)
                 .offset(y: -barRoom)
-                .toolbar(barShown ? .automatic : .hidden, for: .navigationBar)
+                .toolbar(barShown ? .automatic : barForPush ? .visible : .hidden, for: .navigationBar)
                 .toolbar {
                     if tab == 0 && !stripSide, let accessory {
                         // Open upright the Remote's keys (episodes, speaker, apps, power) ride in the top bar, as drawn,
@@ -602,7 +624,7 @@ struct Page<C: View>: View {
         .onChange(of: model.titleAsks) { _, _ in
             guard model.tab == tab, let t = model.titleAsk else { return }
             model.titleAsk = nil
-            path.append(TitleRoutes.add(t))
+            appendLifting(TitleRoutes.add(t))
         }
         // The lip and the name stepping aside for Search's keyboard (and back) move as one, on one curve (pre-gate on r1:
         // two steps, the field over a header for a frame, then a 47 pt jump).
@@ -618,6 +640,15 @@ struct Page<C: View>: View {
         .background {
             PathWatch(path: $path) { was, now in
                 if pushed != (now > 0) { pushed = now > 0 }
+                // Pushed some other way (a link by value): the bar stays up from here. The last page off: the bar goes once
+                // its move has ended, so the pop doesn't change it either.
+                if now > 0, liftsBar, !barForPush { barForPush = true }
+                if now == 0, barForPush {
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 700_000_000)
+                        if path.isEmpty { barForPush = false }
+                    }
+                }
                 if let at = settingsAt, now <= at { settingsAt = nil }
                 Keyboard.dismiss()
                 PageMoves.count += 1
@@ -957,13 +988,15 @@ struct RowTitle: View {
 // A row's heading: tap it to see everything in that row as one scrolling list.
 struct RowHeader: View {
     @Environment(\.openRow) private var openRow
+    @Environment(\.pagePush) private var pagePush
     let title: String
     let route: RowRoute
     var body: some View {
         Group {
             // On a page that was itself pushed by an item (an app's page), the row opens through that page (openRow);
-            // elsewhere by value on the tab's own path.
+            // elsewhere on the tab's own path, through the tab (Page.appendLifting puts the bar up first, open upright).
             if let openRow { Button { openRow(route) } label: { label } }
+            else if pagePush.stack >= 0 { Button { pagePush.push(route) } label: { label } }
             else { NavigationLink(value: route) { label } }
         }
         .buttonStyle(.plain)
