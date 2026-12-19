@@ -113,46 +113,114 @@ films_before() {
   STEPS="shot:8 relaunch:2 shot:1 shot:2 shot:4" film launch-warm$x $d 20 -hub home
 }
 
-# A command given SECS at most (macOS has no timeout(1)): interrupted first, as xctrace finishes its file on SIGINT.
+# A command given SECS at most (macOS has no timeout(1)): interrupted first, as xctrace finishes its file on SIGINT,
+# then a minute to write it before it is killed (run 166: 15 s was too short and every trace came back unreadable).
 lim() {
   local s=$1; shift
   "$@" & local p=$!
-  ( sleep $s; kill -INT $p 2>/dev/null; sleep 15; kill -9 $p 2>/dev/null ) & local k=$!
+  ( sleep $s; echo "lim: interrupting after $s s: $*" >&2
+    ps -axo pid,etime,command | grep -iE 'xctrace|instrument|ktrace|DTServiceHub|SecurityAgent|authorizationhost|coreauth' | grep -v grep | cut -c1-220 >&2
+    kill -INT $p 2>/dev/null; sleep 60; kill -9 $p 2>/dev/null ) & local k=$!
   wait $p; local rc=$?
   kill $k 2>/dev/null; wait $k 2>/dev/null
   return $rc
 }
+
+# Time Profiler, the run 166 way and its fixes. Run 166's four recordings were killed (lim) after xctrace record never
+# returned from a 14 s limit, and a killed recorder leaves "Document Missing Template Error". Now: the template's exact
+# name from the runner's own list (PROF_TPL), the mode that finished a trial recording on this runner (PROF_MODE: sim =
+# --device UDID, host = the Mac itself attached to the simulator app's pid, root = host as root), every command's log
+# kept in dist/prof-records.txt with its time and status, generous limits, and a trace checked by its table of contents
+# before anything is read from it.
+PROF_TPL=${PROF_TPL:-}
+prof_tpl() {
+  [ -n "$PROF_TPL" ] && return
+  PROF_TPL=$(xcrun xctrace list templates 2>/dev/null | sed -n 's/^\(Time Profiler\).*/\1/p' | head -1)
+  [ -n "$PROF_TPL" ] || PROF_TPL=$(xcrun xctrace list templates 2>/dev/null | grep -i -m1 'time profil' | sed 's/ *([^)]*) *$//')
+  [ -n "$PROF_TPL" ] || PROF_TPL="Time Profiler"
+}
+# prof_record_mode MODE NAME SECS target-args... -> /tmp/h-NAME.trace
+prof_record_mode() {
+  local m=$1 n=$2 secs=$3; shift 3
+  prof_tpl
+  local tr=/tmp/h-$n.trace t0=$SECONDS rc pre=() dev=()
+  rm -rf $tr
+  case $m in sim) dev=(--device "$DEVICE");; root) pre=(sudo -n);; esac
+  echo "== record $n mode $m: ${pre[*]} xcrun xctrace record --template '$PROF_TPL' ${dev[*]} --time-limit ${secs}s --output $tr --no-prompt $*" >> dist/prof-records.txt
+  lim $((secs + ${PROF_GRACE:-240})) "${pre[@]}" xcrun xctrace record --template "$PROF_TPL" "${dev[@]}" --time-limit ${secs}s --output $tr --no-prompt "$@" > /tmp/h-$n.log 2>&1
+  rc=$?
+  [ $m = root ] && [ -e $tr ] && sudo -n chown -R "$(id -u):$(id -g)" $tr
+  { echo "   rc $rc after $((SECONDS - t0)) s; trace $(du -sh $tr 2>/dev/null | cut -f1)"; tail -25 /tmp/h-$n.log | sed 's/^/   | /'; } >> dist/prof-records.txt
+  tail -26 dist/prof-records.txt | grep -m1 ' rc '
+  return $rc
+}
+# A trace that opens: its table of contents lists a time-profile table. Leaves /tmp/h-NAME-toc.xml.
+prof_ok() {
+  local n=$1 tr=/tmp/h-$1.trace
+  [ -d $tr ] || return 1
+  lim 180 xcrun xctrace export --input $tr --toc > /tmp/h-$n-toc.xml 2>/tmp/h-$n-toc.log
+  { echo "   toc $n: $(wc -c < /tmp/h-$n-toc.xml) bytes; schemas: $(grep -o 'schema="[^"]*"' /tmp/h-$n-toc.xml | sort -u | tr '\n' ' ')"; head -5 /tmp/h-$n-toc.log | sed 's/^/   | /'; } >> dist/prof-records.txt
+  grep -q 'schema="time-profile"' /tmp/h-$n-toc.xml
+}
+# Which mode finishes a 6 s recording attached to the app (launched here on Start, then terminated). Sets PROF_MODE.
+prof_pick_mode() {
+  [ -n "${PROF_MODE:-}" ] && return
+  local L PID m
+  L=$(xcrun simctl launch "$DEVICE" $APP -hub home); PID=${L##*: }
+  sleep 8
+  for m in sim host root; do
+    PROF_GRACE=90 prof_record_mode $m trial-$m 6 --attach "$PID"
+    if prof_ok trial-$m; then PROF_MODE=$m; break; fi
+  done
+  xcrun simctl terminate "$DEVICE" $APP 2>/dev/null
+  rm -rf /tmp/h-trial-*.trace
+  echo "prof mode: ${PROF_MODE:-none}" | tee -a dist/prof-records.txt
+  PROF_MODE=${PROF_MODE:-sim}
+}
+
 # The heaviest stacks of a trace as text for the release (run 165 review items 1, 6, 8): the table of contents, then the
-# time-profile table reduced by ci/lfm-heavy.py to the top 200 frames by weight, the main thread's busy stretches and its
-# heaviest stacks. dist/prof-NAME.txt; the trace itself is deleted (the disk is tight).
+# time-profile table reduced by ci/lfm-heavy.py to the main thread's stall windows (each busy stretch over 250 ms with its
+# heaviest stacks and the app's frames in it), the top frames by weight and the main thread's heaviest stacks overall.
+# dist/prof-NAME.txt; the trace itself is deleted (the disk is tight). PROF_DSYM, when set, symbolicates first.
 heavy() {
   local n=$1 tr=/tmp/h-$1.trace out=dist/prof-$1.txt
-  if [ ! -d $tr ]; then { echo "no trace for $n"; tail -20 /tmp/h-$n.log; } > $out; return; fi
-  lim 120 xcrun xctrace export --input $tr --toc > /tmp/h-$n-toc.xml 2>&1
-  lim 300 xcrun xctrace export --input $tr --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' > /tmp/h-$n.xml 2>/tmp/h-$n-x.log
+  if ! prof_ok $n; then
+    { echo "== $n ($GITHUB_SHA run $GITHUB_RUN_NUMBER): no readable trace (mode ${PROF_MODE:-?}, template '$PROF_TPL')"; grep -A30 "record $n " dist/prof-records.txt | head -40; cat /tmp/h-$n-toc.log 2>/dev/null | head -5; } > $out
+    rm -rf $tr; head -20 $out; return
+  fi
+  if [ -n "${PROF_DSYM:-}" ] && [ -d "$PROF_DSYM" ]; then
+    lim 300 xcrun xctrace symbolicate --input $tr --dsym "$PROF_DSYM" --output /tmp/h-$n-sym.trace > /tmp/h-$n-sym.log 2>&1 && [ -d /tmp/h-$n-sym.trace ] && { rm -rf $tr; mv /tmp/h-$n-sym.trace $tr; }
+    echo "   symbolicate $n: $(tail -2 /tmp/h-$n-sym.log | tr '\n' ' ')" >> dist/prof-records.txt
+  fi
+  lim 600 xcrun xctrace export --input $tr --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' > /tmp/h-$n.xml 2>/tmp/h-$n-x.log
   {
-    echo "== $n ($GITHUB_SHA run $GITHUB_RUN_NUMBER): $(ls -la /tmp/h-$n.xml 2>/dev/null | awk '{print $5}') bytes exported"
+    echo "== $n ($GITHUB_SHA run $GITHUB_RUN_NUMBER, mode ${PROF_MODE:-?}, template '$PROF_TPL'): $(wc -c < /tmp/h-$n.xml | tr -d ' ') bytes exported"
     echo "-- toc (tables)"; grep -o '<table [^>]*>' /tmp/h-$n-toc.xml | cut -c1-200 | head -40
     [ -f dist/launch-$n.txt ] && { echo "-- the app's launch log (s after process start)"; cat dist/launch-$n.txt; }
     [ -f dist/hitches-$n.txt ] && { echo "-- the app's hitch log (first 40 lines)"; head -40 dist/hitches-$n.txt; }
-    python3 ci/lfm-heavy.py /tmp/h-$n.xml LastFM 200 2>&1 || { echo "export unreadable"; tail -5 /tmp/h-$n-x.log; }
+    python3 ci/lfm-heavy.py /tmp/h-$n.xml LastFM 150 2>&1 || { echo "export unreadable"; tail -5 /tmp/h-$n-x.log; }
   } > $out
   rm -rf $tr /tmp/h-$n.xml /tmp/h-$n-toc.xml
   head -12 $out
 }
-# A launch profiled from the process's first instruction: xctrace launches the installed app itself (--launch with its
-# bundle), so pre-main (dyld, static initialisers) is in the trace; should the simulator refuse that, every process is
-# recorded from before a plain launch and the app's rows kept. NAME DISPLAY SECONDS app-args...
+# A launch profiled from the process's first instruction. Simulator mode: xctrace launches the installed app itself
+# (--launch with its bundle), so pre-main (dyld, static initialisers) is in the trace. Host modes (or should that fail):
+# every process recorded from a few seconds before a plain launch, and the app's rows kept. NAME DISPLAY SECONDS args...
 heavy_launch() {
   local n=$1 secs=$3; shift 3
+  prof_pick_mode
   local c app; c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null) && rm -f "$c/Library/Caches/launch-log.txt" "$c/Library/Caches/hitches.txt"
   app=$(xcrun simctl get_app_container "$DEVICE" $APP app 2>/dev/null)
   xcrun simctl terminate "$DEVICE" $APP 2>/dev/null; sleep 2
-  lim $((secs + 90)) xcrun xctrace record --template 'Time Profiler' --device "$DEVICE" --time-limit ${secs}s --output /tmp/h-$n.trace --no-prompt --launch -- "$app" -launchLog YES -hitchLog YES "$@" > /tmp/h-$n.log 2>&1
-  if [ ! -d /tmp/h-$n.trace ]; then
-    echo "launch by xctrace failed: $(tail -3 /tmp/h-$n.log | tr '\n' ' ')"; xcrun simctl terminate "$DEVICE" $APP 2>/dev/null; sleep 2
-    ( lim $((secs + 90)) xcrun xctrace record --template 'Time Profiler' --device "$DEVICE" --all-processes --time-limit ${secs}s --output /tmp/h-$n.trace --no-prompt > /tmp/h-$n.log 2>&1 ) & local P=$!
-    sleep 4; xcrun simctl launch "$DEVICE" $APP -launchLog YES -hitchLog YES "$@"
+  local ok=0
+  if [ "$PROF_MODE" = sim ]; then
+    prof_record_mode sim $n $secs --launch -- "$app" -launchLog YES -hitchLog YES "$@"
+    prof_ok $n && ok=1
+  fi
+  if [ $ok = 0 ]; then
+    xcrun simctl terminate "$DEVICE" $APP 2>/dev/null; sleep 2
+    ( prof_record_mode $PROF_MODE $n $((secs + 4)) --all-processes ) & local P=$!
+    sleep 5; xcrun simctl launch "$DEVICE" $APP -launchLog YES -hitchLog YES "$@"
     wait $P
   fi
   c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null) && { cp "$c/Library/Caches/launch-log.txt" dist/launch-$n.txt; cp "$c/Library/Caches/hitches.txt" dist/hitches-$n.txt; } 2>/dev/null
@@ -163,11 +231,12 @@ heavy_launch() {
 # while it records. NAME DISPLAY SECONDS app-args...
 heavy_motion() {
   local n=$1 secs=$3; PNAME=$1 PDISP=$2; shift 3
+  prof_pick_mode
   hitches clear
   local L PID; L=$(xcrun simctl launch "$DEVICE" $APP -launchLog YES -hitchLog YES "$@"); PID=${L##*: }
   sleep 6
-  ( lim $((secs + 90)) xcrun xctrace record --template 'Time Profiler' --device "$DEVICE" --attach "$PID" --time-limit ${secs}s --output /tmp/h-$n.trace --no-prompt > /tmp/h-$n.log 2>&1 ) & local P=$!
-  sleep 2
+  ( prof_record_mode $PROF_MODE $n $secs --attach "$PID" ) & local P=$!
+  sleep 3
   steps
   wait $P
   hitches $n

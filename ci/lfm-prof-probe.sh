@@ -1,0 +1,54 @@
+#!/bin/bash
+# The Time Profiler probe (a commit tagged [prof probe]): Release built for the simulator, the Duo booted, ONE cold
+# launch and ONE fold (posture-home: folded Start turned sideways and back) recorded with xctrace, exported and reduced
+# by ci/lfm-heavy.py to dist/prof-*.txt. About 20 minutes; nothing else runs.
+# Why (run 166): all four profiles of the films job came back "0 bytes exported ... Document Missing Template Error".
+# The films' hitch logs say why: walk-hub-open's app ran 123.9 s for a 14 s recording, i.e. xctrace record never
+# returned after its time limit, lim() sent SIGINT at 104 s and SIGKILL at 119 s, and a killed recorder leaves a trace
+# bundle with no template in it. Its own log was never printed. So this probe prints everything (the runner's template
+# list, every xctrace command, its log and how long it took) and tries the recording three ways until one finishes:
+# the simulator by UDID, the host Mac attached to the app's pid (a simulator app is a host process), and the host as
+# root (Instruments may wait on an authorization dialog no one can answer on a runner).
+# Sourced pieces: ci/lfm-sim.sh (sim_setup, folded, orient), ci/lfm-prof.sh (steps, prof_pick_mode, heavy_launch, heavy_motion).
+set +e
+cd "$(dirname "$0")/.."
+mkdir -p dist
+. ci/lfm-sim.sh
+. ci/lfm-prof.sh
+APPB=${1:-build-sim/Build/Products/Release-iphonesimulator/LastFM.app}
+DSYM=${APPB}.dSYM
+log() { echo "== $* ($(date -u +%T))"; }
+
+{
+  log env
+  sw_vers -productVersion; xcode-select -p; xcodebuild -version
+  xcrun xctrace version
+  log "xctrace list templates"; xcrun xctrace list templates
+  log "xctrace list instruments (head)"; xcrun xctrace list instruments 2>&1 | head -60
+  log "DevToolsSecurity"; DevToolsSecurity -status; sudo -n DevToolsSecurity -enable 2>&1; sudo -n dscl . append /Groups/_developer GroupMembership "$USER" 2>&1
+  id
+  ls -d "$DSYM" 2>&1
+} > dist/prof-env.txt 2>&1
+cat dist/prof-env.txt
+
+prof_tpl; echo "template: '$PROF_TPL'"
+export PROF_DSYM=$DSYM
+
+log sim_setup
+sim_setup "$APPB"
+xcrun xctrace list devices 2>&1 | tee -a dist/prof-env.txt | head -30
+folded
+# The mock's history read once, so the launch recorded is a cold process on a warm store, as his phone opens it.
+xcrun simctl launch "$DEVICE" $APP -hub home; sleep 30; xcrun simctl terminate "$DEVICE" $APP; sleep 2
+
+# Which way of recording finishes on this runner: 6 s attached to a running app, sim / host / host as root.
+log "mode trial"
+prof_pick_mode
+
+# The cold launch (#32) and the fold (#40), each reduced to dist/prof-NAME.txt.
+log "cold launch"
+heavy_launch prof-launch 1 16 -tab 0
+log "posture-home"
+STEPS="shot:4 landscape:6 shot:2 portrait:6 shot:2" heavy_motion prof-posture-home 1 26 -hub home
+xcrun simctl shutdown "$DEVICE"
+log done

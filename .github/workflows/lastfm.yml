@@ -40,8 +40,47 @@ jobs:
           { echo "$GITHUB_SHA probe run $GITHUB_RUN_NUMBER"; grep -E "ImageVersion|^Xcode |DeviceHub.app " probe/env.txt; grep -v -E 'Detected file type|Wrote screenshot|^ *$' probe/probe.log | cut -c1-400 | head -120; } > probe.txt
           release
           upload probe.zip probe.txt
+  # A commit tagged [prof probe] runs only this (12-19): Release built for the simulator, ONE cold launch and ONE fold
+  # (posture-home) recorded with xctrace and reduced to prof-*.txt on the release, about 20 minutes, until a profile with
+  # real stacks comes back (run 166's four came back "Document Missing Template Error": the recorder was killed). The
+  # runner's template list, every record command with its log, time and status go up with them (prof-env.txt,
+  # prof-records.txt). Every other commit skips it and runs the shots and films as before.
+  prof-probe:
+    if: ${{ contains(github.event.head_commit.message, '[prof probe]') }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build Release for the simulator
+        run: |
+          set -o pipefail
+          brew install xcodegen
+          xcodegen generate
+          mkdir -p dist
+          xcodebuild -project MacPro.xcodeproj -scheme LastFM -configuration Release -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
+      - name: Profile a cold launch and a fold
+        timeout-minutes: 40
+        run: |
+          set +e
+          exec > >(tee dist/prof-probe.log) 2>&1
+          bash ci/lfm-prof-probe.sh
+      - name: Publish the profiles
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          . ci/lfm-sim.sh
+          for f in prof-launch prof-posture-home; do [ -f dist/$f.txt ] || echo "$f: not recorded (see prof-probe.log)" > dist/$f.txt; done
+          echo "$GITHUB_SHA prof probe run $GITHUB_RUN_NUMBER" > prof-probe.txt
+          grep -E '^== |^template|prof mode|mode .* (works|failed)|rc [0-9]+ after' dist/prof-probe.log dist/prof-records.txt 2>/dev/null | cut -c1-300 >> prof-probe.txt
+          release
+          upload dist/prof-launch.txt dist/prof-posture-home.txt dist/prof-env.txt dist/prof-records.txt dist/prof-probe.log prof-probe.txt
   shots:
-    if: ${{ !contains(github.event.head_commit.message, '[hub probe]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[hub probe]') && !contains(github.event.head_commit.message, '[prof probe]') }}
     runs-on: xcode-27
     timeout-minutes: 120
     steps:
@@ -247,7 +286,7 @@ jobs:
   films:
     # After the shots, on the build they made; never holding them up.
     needs: shots
-    if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[hub probe]') }}
+    if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[hub probe]') && !contains(github.event.head_commit.message, '[prof probe]') }}
     runs-on: xcode-27
     timeout-minutes: 230
     steps:

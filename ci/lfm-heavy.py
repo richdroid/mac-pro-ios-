@@ -4,7 +4,8 @@
 # the app's own main-thread sampler alone; this Mac can't profile, CI can). Streamed, so a big export never sits in memory.
 # Usage: lfm-heavy.py EXPORT.xml [PROCESS-SUBSTRING] [TOP]
 # Prints: the samples by thread; the TOP frames by inclusive weight over every thread of the process (self weight beside);
-# the main thread's busy stretches over 100 ms; the 30 heaviest main-thread stacks (leaf first, 24 frames).
+# the main thread's stall windows (busy stretches over 250 ms: each one's heaviest stacks, and the frames that fill it,
+# the app's own first); the main thread's busy stretches over 100 ms; the 30 heaviest main-thread stacks (leaf first).
 import sys, xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 
@@ -71,7 +72,7 @@ for ev, e in ctx:
     selfw[bt[0]] += w
     if th and ('main' in th.lower() or 'Main Thread' in th):
         stacks[bt[:24]] += w
-        if t is not None: main.append((t, w))
+        if t is not None: main.append((t, w, bt))
 
 ms = lambda w: w / 1e6
 print(f'{path}: {rows} rows, {total / 1e6:.0f} ms of samples in processes matching "{want}"')
@@ -80,15 +81,33 @@ print('\n-- by thread (ms)')
 for k, v in bythread.most_common(12): print(f'{ms(v):9.0f}  {k}')
 print(f'\n-- top {top} frames by inclusive weight, all threads (ms incl, ms self, % of samples)')
 for n, v in incl.most_common(top): print(f'{ms(v):9.0f} {ms(selfw[n]):8.0f} {100 * v / total:5.1f}%  {n[:220]}')
+runs = []
 if main:
-    main.sort(); base = main[0][0]
-    runs, cur = [], [main[0]]
+    main.sort(key=lambda r: r[0]); base = main[0][0]
+    cur = [main[0]]
     for a, b in zip(main, main[1:]):
         if b[0] - a[0] <= 3_000_000: cur.append(b)
         else: runs.append(cur); cur = [b]
     runs.append(cur)
     print('\n-- main thread busy over 100 ms (start s from first sample : ms)')
     print('  '.join(f'{(r[0][0] - base) / 1e9:.2f}:{(r[-1][0] - r[0][0]) / 1e6:.0f}' for r in runs if r[-1][0] - r[0][0] > 100e6) or 'none')
+    # The stall windows: what the main thread ran through each stretch over 250 ms, longest first (up to 8).
+    app = want.lower()
+    stalls = sorted((r for r in runs if r[-1][0] - r[0][0] > 250e6), key=lambda r: r[0][0] - r[-1][0])[:8]
+    for r in stalls:
+        sw = Counter(); fw = Counter(); tot = 0
+        for _, w, bt in r:
+            tot += w; sw[bt[:30]] += w
+            for n in set(bt): fw[n] += w
+        print(f'\n== stall at {(r[0][0] - base) / 1e9:.2f} s, {(r[-1][0] - r[0][0]) / 1e6:.0f} ms long, {tot / 1e6:.0f} ms sampled')
+        print('-- frames in it (ms incl), the app\'s own and SwiftUI/UIKit/CA/ImageIO/dyld first')
+        key = lambda kv: (0 if any(x in kv[0] for x in ('LastFM', 'LFM', 'Rotation', '$s7LastFM')) else 1, -kv[1])
+        hot = [kv for kv in fw.items() if kv[1] >= tot * 0.03]
+        for n, v in sorted(hot, key=key)[:45]: print(f'{ms(v):8.0f} {100 * v / tot:5.1f}%  {n[:200]}')
+        print('-- heaviest stacks in it (leaf first)')
+        for st, v in sw.most_common(5):
+            print(f'\n{ms(v):7.0f} ms')
+            for n in st: print(f'          {n[:200]}')
 print('\n-- heaviest main-thread stacks (ms, leaf first)')
 for st, v in stacks.most_common(30):
     print(f'\n{ms(v):7.0f} ms')
