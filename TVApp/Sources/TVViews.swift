@@ -471,6 +471,9 @@ struct Page<C: View>: View {
     // One for the lip and the pages alike: equal however often it's made again (PagePush.stack).
     var pagePush: PagePush { PagePush(push: { push($0) }, pop: { if !path.isEmpty { path.removeLast() } }, stack: tab) }
     @State private var top = 0
+    // Whether a page is pushed over the tab's own: set from PathWatch, so Page redraws only as the first page goes on and the
+    // last comes off, never on every push (reading `path` here redrew the whole tab at every move).
+    @State private var pushed = false
     @State private var scrolled = PageScrollY()
     // With the bar shown (Status' gear), the room it takes above the heading where iOS puts its items in the side strip
     // (folded, open flat): taken back, so the heading sits where every other tab's does (gate of 96f5f42: 15 pt lower).
@@ -545,7 +548,12 @@ struct Page<C: View>: View {
                         ToolbarItem(placement: .topBarTrailing) { accessory.id(SpeakerStore.shared.available.map { $0 ? 1 : 2 } ?? 0) }
                             .sharedBackgroundVisibility(.hidden)
                     }
-                    if gearInBar {
+                    // Only while the tab's own page is the top one. The pushed page has its system Back there, and the bar in the
+                    // side strip went on drawing this gear over the pushed page until the next redraw of the tab (the first
+                    // reading, 1.8 s later): folded, a title page had no Back for 1.8 s, then the gear swapped for it in front
+                    // of him (gate A on r8, H, osf 11.735-13.528 s). Changing the root's items as the push starts makes the
+                    // bar take the pushed page's at once.
+                    if gearInBar && !pushed {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button { model.tick(); push(SettingsRoute.root) } label: { Label("Settings", systemImage: "gearshape") }
                                 // Plain, as the lip's gear is: the app's cyan read as a selected tab beside the strip's tabs
@@ -605,6 +613,7 @@ struct Page<C: View>: View {
         // A page opened from a search leaves the keyboard behind.
         .background {
             PathWatch(path: $path) { was, now in
+                if pushed != (now > 0) { pushed = now > 0 }
                 if let at = settingsAt, now <= at { settingsAt = nil }
                 Keyboard.dismiss()
                 PageMoves.count += 1
