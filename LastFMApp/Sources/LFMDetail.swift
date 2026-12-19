@@ -45,6 +45,13 @@ struct PageLayout<Head: View, Rest: View>: View {
     // The ground the page opened on, kept while it's open (WP7: one picture per visit; run 108, upright: the visit's ground
     // then the cover half a second after the turn, two grounds in one settle).
     @State private var ground: ArtRef?
+    // The ground fixed as the page is made, not at its onAppear (run 165 review B, tapO-fine.jpg 17.40-17.45: open flat the
+    // artist hub entered for two frames on a light grey ground with dark discs, then cut to its own dark one): until onAppear
+    // the page drew `ref` as it then was under one scrim, and the kept ground under another a frame later.
+    init(ref: ArtRef?, title: String = "", photoOf: String? = nil, @ViewBuilder head: @escaping (_ wide: Bool) -> Head, @ViewBuilder rest: @escaping () -> Rest) {
+        self.ref = ref; self.title = title; self.photoOf = photoOf; self.head = head; self.rest = rest
+        _ground = State(initialValue: ref)
+    }
     var body: some View {
         // The width read in the pass that lays the page out: it was measured after, so the first frame of a page (and
         // of a turn) was the narrow layout (run 39 review, fault 1).
