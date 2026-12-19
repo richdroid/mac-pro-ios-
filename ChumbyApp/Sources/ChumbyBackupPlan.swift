@@ -79,6 +79,24 @@ enum BackupPlan {
         rings.map { var r = $0; r.lead = earlyLead; r.leadAgain = earlyLead; return r }
     }
 
+    // 12-18 (late for work again: the 3:25 PM ring sounded on the Chumby for 45 min and he woke to silence from both; the
+    // phone's +90 s and +5 min alarms were listed as sounding to 4:10 PM, yet "my phone did nothing"). An iPhone alarm
+    // left to ring is reported to mute itself after about 15 minutes (the Clock app's rule; AlarmKit gives apps no say in
+    // how long its sound lasts) and to stay up silent; 12-17's was still up when he pressed it at 4:15. And iOS 26 has
+    // been reported to bring an app's alarm up with one short buzz and no sound when the screen is on. So the loud backup
+    // rings AGAIN, as a fresh alarm
+    // with its sound and vibration from the start, 15, 25, 35, 45 and 60 minutes into a ring nobody has stopped (and
+    // after a snooze's end), each a lane of its own kept and moved by the same rules as the +90 s one. Once one sounds, the
+    // one before it goes (one alarm up at a time, gate 12-13). Only for rings in the next 36 hours, so AlarmKit holds a
+    // handful more alarms, never a week's fan-out (every wake of the app tops them up).
+    static let againLeads: [TimeInterval] = [15, 25, 35, 45, 60].map { $0 * 60 }
+    static let againHorizon: TimeInterval = 36 * 3600
+    static func againRings(_ rings: [Ring], slot: Int, now: Date) -> [Ring] {
+        guard againLeads.indices.contains(slot) else { return [] }
+        let lead = againLeads[slot]
+        return rings.filter { $0.at <= now.addingTimeInterval(againHorizon) }.map { var r = $0; r.lead = lead; r.leadAgain = lead; return r }
+    }
+
     // 12-11 (Richard: "the notification didn't come through as a dynamic island thing ... I couldn't actually take action
     // on it from the phone"; 12-04: "do not disturb should not interrupt that"). The ring itself, shown on the phone as a
     // system alarm at the Chumby's own second (RingSchedule.lateBy): iOS's full alarm on the Lock Screen and in the Dynamic
@@ -132,17 +150,19 @@ enum BackupPlan {
     // `sounding`: the ids iOS says are sounding now. `unplanned`: how many alarms AlarmManager lists that the phone doesn't
     // plan and couldn't take away (BackupPlan.unplanned); the Mac wakes the phone to try again while there are any.
     // `showing`: whether he has the ring's own full-screen alarm on.
-    static func report(primary: [Entry], early: [Entry], shown: [Entry] = [], live: [UUID]?, auth: String, failures: [String], enabled: Bool = true,
+    static func report(primary: [Entry], early: [Entry], again: [Entry] = [], shown: [Entry] = [], live: [UUID]?, auth: String, failures: [String], enabled: Bool = true,
                        sounding: Set<UUID> = [], unplanned: Int = 0, showing: Bool = false,
                        note: String? = nil, now: Date, clock: (Date) -> String = { $0.formatted(date: .omitted, time: .shortened) }) -> [String: Any] {
-        func row(_ e: Entry, _ isEarly: Bool, show: Bool = false) -> [String: Any] {
+        func row(_ e: Entry, _ isEarly: Bool, show: Bool = false, again: Bool = false) -> [String: Any] {
             var r: [String: Any] = ["ring": Int(e.ringAt.timeIntervalSince1970), "fire": Int(e.fireAt.timeIntervalSince1970), "early": isEarly, "live": live?.contains(e.id) ?? true]
             if show { r["show"] = true }
+            if again { r["again"] = true }
             return r
         }
         let ahead = (primary.map { ($0, false) } + early.map { ($0, true) }).filter { $0.0.fireAt > now }
+        let againAhead = again.filter { $0.fireAt > now }
         let shownAhead = shown.filter { $0.fireAt > now }
-        var armed = ahead.map { row($0.0, $0.1) } + shownAhead.map { row($0, false, show: true) }
+        var armed = ahead.map { row($0.0, $0.1) } + againAhead.map { row($0, false, again: true) } + shownAhead.map { row($0, false, show: true) }
         armed.sort { ($0["fire"] as? Int ?? 0) < ($1["fire"] as? Int ?? 0) }
         let nextLive: Date? = ahead.filter { live?.contains($0.0.id) ?? true }.map { $0.0.fireAt }.min()
         var summary: String
