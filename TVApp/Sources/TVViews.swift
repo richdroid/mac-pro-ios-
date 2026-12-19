@@ -125,14 +125,15 @@ struct RootView: View {
             return
         }
         // Music's whole queue, the system's sheet over the player (12-16: the Music tab is back).
-        // Opened at 4 s, closed again at 10 s (the queue film shows both moves; queueopen keeps it open for the still).
+        // Opened at 4 s, closed again 3 s later (the queue film shows both moves; queueopen keeps it open for the still).
+        // Gate A on r8: closed at 10 s, the close fell after the film's end and was never seen.
         if pose == "queue" || pose == "queueopen" {
             model.tab = 2
             Task {
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
                 withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { QueueStore.shared.showing.on = true }
                 guard pose == "queue" else { return }
-                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
                 withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { QueueStore.shared.showing.on = false }
             }
             return

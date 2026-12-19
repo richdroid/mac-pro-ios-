@@ -238,18 +238,24 @@ struct MusicTab: View {
             }
             MusicNowControls(music: m)
                 .matchedGeometryEffect(id: "controls", in: coverSpace)
-            QueueList(dismiss: { withAnimation(Self.queueSpring) { showing.on = false } })
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+            // Comes up from the foot on the same spring as the cover's move: inserted with its page, its own transition never
+            // ran, and the list stood at its final place in the first frame (gate A on r8, q-u1 16.002 s).
+            RisingList { QueueList(dismiss: { withAnimation(Self.queueSpring) { showing.on = false } }) }
         }
         .padding(.horizontal, 20).padding(.top, 6)
     }
+    // The page that goes, gone in the frame the other comes: removed with no transition it stayed drawn for the whole spring
+    // under the one coming, so the title showed twice ("Sampl Sample Song"), two Up next keys sat side by side, a small cover
+    // inside the big one and the transport over the list (gate A on r8, q-u1 16.002-16.382 s). The cover, names and keys
+    // that move are the coming page's own, carried from the going page's places by their matched geometry.
+    static let goneAtOnce = AnyTransition.opacity.animation(nil)
     var body: some View {
         Group {
             // One copy of the cover, the names and the keys at any moment, each moved by its matched geometry on the one spring,
             // and only the queue list itself coming and going: the two pages crossfading drew the cover, the names and the
             // keys twice over, ghosted (gate A on r7, real-q-mid).
             if !panes, showing.on, hasSong, let m = music {
-                queueMode(m).transition(.asymmetric(insertion: .identity, removal: .identity))
+                queueMode(m).transition(.asymmetric(insertion: .identity, removal: Self.goneAtOnce))
             } else if panes {
                 FoldSplit {
                     ScrollView { now.padding(.horizontal, 20).padding(.top, Self.paneTop).padding(.bottom, 20) }.modifier(MusicSeenHeight(seen: $seen)).modifier(MusicVisible(bottom: $visibleBottom, atTop: $atTop)).backToTop()
@@ -269,7 +275,7 @@ struct MusicTab: View {
                     }
                     .padding(.bottom, 16)
                 }
-                .transition(.asymmetric(insertion: .identity, removal: .identity))
+                .transition(.asymmetric(insertion: .identity, removal: Self.goneAtOnce))
                 .modifier(MusicSeenHeight(seen: $seen))
                 .modifier(MusicVisible(bottom: $visibleBottom, atTop: $atTop))
                 .modifier(MusicWidth(width: $pageWidth))
@@ -280,6 +286,19 @@ struct MusicTab: View {
         .animation(Self.queueSpring, value: showing.on)
         // Leaving the tab closes Up next, so Music opens on the player next time.
         .onDisappear { showing.on = false }
+    }
+}
+
+// Up next's list rising from the foot as its page comes in: placed below, then moved up on the queue's spring.
+private struct RisingList<C: View>: View {
+    @ViewBuilder let content: () -> C
+    @State private var up = false
+    var body: some View {
+        GeometryReader { g in
+            content().frame(width: g.size.width, height: g.size.height)
+                .offset(y: up ? 0 : g.size.height + 40)
+        }
+        .onAppear { withAnimation(MusicTab.queueSpring) { up = true } }
     }
 }
 
