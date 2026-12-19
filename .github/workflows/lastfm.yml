@@ -48,7 +48,7 @@ jobs:
   prof-probe:
     if: ${{ contains(github.event.head_commit.message, '[prof probe]') }}
     runs-on: xcode-27
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,7 +62,7 @@ jobs:
           xcodebuild -project MacPro.xcodeproj -scheme LastFM -configuration Release -sdk iphonesimulator \
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
       - name: Profile a cold launch and a fold
-        timeout-minutes: 45
+        timeout-minutes: 62
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -515,13 +515,14 @@ jobs:
           # (the 5-6 s black). Each as dist/prof-NAME.txt: tables, the app's own logs, the top 200 frames by weight, the main
           # thread's busy stretches and heaviest stacks; published on the release at once.
           . ci/lfm-prof.sh
+          # The simulator by UDID, with ten minutes for xctrace to write each file (probes 167-170: it reaches its time
+          # limit, then takes minutes to finish; killed sooner, the trace is unreadable).
+          export PROF_MODE=sim PROF_GRACE=600
           date
           Y=0.55 STEPS="shot:3 tap=0.2,0.5:1 shot:3 shot:3" heavy_motion prof-walk-hub-open 3 14 -hub home
           folded
           STEPS="shot:2 landscape:4 shot:2 portrait:6 shot:2" heavy_motion prof-posture-home 1 30 -hub home
           heavy_launch prof-launch 1 16 -tab 0
-          # And a folded push (#33): what the artist page's first build (564 ms on run 165) spends its time on.
-          STEPS="shot:1 tap=0.4,0.62:1 shot:2 shot:2" heavy_motion prof-tap-artist 1 9 -tab 1 -kind 0
           ls dist/prof-*.txt >/dev/null 2>&1 && { release; (cd dist && zip -q0 ../prof-xml.zip xml-*.xml.gz 2>/dev/null); upload dist/prof-*.txt prof-xml.zip || echo "profile upload failed"; }
           date
           # The simulator stopped before any film is shrunk: shrinking beside it failed with "Cannot Decode" (runs 34, 35).

@@ -28,12 +28,12 @@ pub() {
   release
   upload dist/prof-$n.txt dist/prof-records.txt dist/prof-env.txt ${2:+prof-xml-$n.zip} || echo "upload $n failed"
 }
-# The whole probe given 38 minutes at most, its own pid named (never a broad kill).
+# The whole probe given 55 minutes at most, its own pid named (never a broad kill).
 # Its children by pid too (a recorder or export left behind would hold the step's log pipe open and keep it running).
 tree() { local c; for c in $(pgrep -P $1); do tree $c; echo $c; done; }
 # The sleep holds no pipe of the step's (killed with its subshell at the end, a sleep left on the log pipe would keep the
 # step open for the rest of its half hour).
-ME=$$; ( sleep 2280 < /dev/null > /dev/null 2>&1; my=$(sh -c 'echo $PPID'); echo "probe watchdog: 38 minutes, stopping $ME and its children"
+ME=$$; ( sleep 3300 < /dev/null > /dev/null 2>&1; my=$(sh -c 'echo $PPID'); echo "probe watchdog: 55 minutes, stopping $ME and its children"
   ps -o pid,etime,command -p "$(tree $ME | tr '\n' ',' | sed 's/,$//')" 2>/dev/null | cut -c1-200
   for p in $(tree $ME); do [ $p != $my ] && kill -TERM $p 2>/dev/null; done; kill -TERM $ME ) & WD=$!
 
@@ -59,14 +59,11 @@ folded
 # The mock's history read once, so the launch recorded is a cold process on a warm store, as his phone opens it.
 xcrun simctl launch "$DEVICE" $APP -hub home; sleep 30; xcrun simctl terminate "$DEVICE" $APP; sleep 2
 
-# Which way of recording finishes on this runner: 6 s attached to a running app, sim / host / host as root.
-log "mode trial"
-prof_pick_mode
-
-# The cold launch (#32) and the fold (#40), each reduced to dist/prof-NAME.txt.
-log "cold launch"
-heavy_launch prof-launch 1 16 -tab 0
-pub prof-launch xml
+# The simulator by UDID records (probe 167: trial 41 s, launch 249 s, fold 64 s to finish). What failed in 168-170 was
+# time: after "Reached specified time limit, ending recording..." xctrace takes minutes to write its file on this runner,
+# and 170's launch was killed at 256 s in that state. So no trial, ten minutes' grace per recording, the fold and the
+# open-flat push (attached, quicker to finish) before the launch, each published as it lands.
+export PROF_MODE=sim PROF_GRACE=600
 log "posture-home"
 STEPS="shot:4 landscape:6 shot:2 portrait:6 shot:2" heavy_motion prof-posture-home 1 26 -hub home
 pub prof-posture-home xml
@@ -75,6 +72,11 @@ log "walk-hub-open"
 flat
 Y=0.55 STEPS="shot:3 tap=0.2,0.5:1 shot:3 shot:3" heavy_motion prof-walk-hub-open 3 14 -hub home
 pub prof-walk-hub-open xml
+# The cold launch (#32), folded as his phone opens it most.
+log "cold launch"
+folded
+heavy_launch prof-launch 1 16 -tab 0
+pub prof-launch xml
 xcrun simctl shutdown "$DEVICE"
 kill $WD 2>/dev/null
 log done
