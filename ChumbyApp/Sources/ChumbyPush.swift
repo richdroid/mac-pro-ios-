@@ -400,7 +400,15 @@ enum AlertGap: Hashable {
             NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in Task { @MainActor in AlertGaps.shared.refresh() } }
         }
         #endif
-        guard !ChumbyNotify.shared.staged else { return }
+        // CI draws the line by name (-alertGap timeSensitiveOff); a staged run never reads this phone's settings (12-19 gate:
+        // the line had never been drawn in any posture).
+        guard !ChumbyNotify.shared.staged else {
+            let all: [String: AlertGap] = ["notAsked": .notAsked, "denied": .denied, "alertsOff": .alertsOff, "soundOff": .soundOff,
+                "timeSensitiveOff": .timeSensitiveOff, "cardsOff": .cardsOff, "alarmsNotAsked": .alarmsNotAsked,
+                "alarmsDenied": .alarmsDenied, "frequentOff": .frequentOff]
+            gap = UserDefaults.standard.string(forKey: "alertGap").flatMap { all[$0] }
+            return
+        }
         Task {
             let g = await Self.find()
             if g != gap { withAnimation(.snappy) { gap = g } }
@@ -409,6 +417,8 @@ enum AlertGap: Hashable {
         }
     }
     static func find() async -> AlertGap? {
+        // The backup alarm's permission read fresh, not as last kept: after Settings and back, the line must follow (12-19 gate).
+        ChumbyBackupAlarm.shared.refreshStatus()
         let s = await UNUserNotificationCenter.current().notificationSettings()
         let notify = ChumbyNotify.shared.enabled
         if notify {
@@ -436,6 +446,7 @@ enum AlertGap: Hashable {
     }
     // For the Mac's log, every setting that matters, plainly (fits its 120 characters).
     static func describe() async -> String {
+        ChumbyBackupAlarm.shared.refreshStatus()
         let s = await UNUserNotificationCenter.current().notificationSettings()
         func on(_ v: UNNotificationSetting) -> String { v == .enabled ? "on" : v == .disabled ? "off" : "unset" }
         let previews: String

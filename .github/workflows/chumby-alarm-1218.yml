@@ -87,6 +87,11 @@ jobs:
               sleep 35
               T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/calsettings-$A-$P.png || true
               T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+              # 12-19 gate: the Alarms line naming a phone setting that blocks the ring, with its longest words.
+              T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 2 -pose none -alertGap timeSensitiveOff || true
+              sleep 20
+              T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/alertgap-$A-$P.png || true
+              T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
               T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 2 -pose shifts -mac $M/macshifts || true
               sleep 25
               T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/shifts-$A-$P.png || true
