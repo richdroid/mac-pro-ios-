@@ -1459,13 +1459,17 @@ struct RemoteTab: View {
     // Read only inside KeysArrive, so the keys coming in redraws them alone, not the whole Remote: as a plain @State it
     // re-laid out both open panes mid-move, the 147–177 ms hitch at +0.72 s (r27).
     @State private var keysGate = KeysGate()
-    @ObservedObject private var epPanel = EpisodesPanel.shared
+    // The episodes panel is read only by the pieces it hides (UnderEpisodes) and by its own host, never by the Remote's
+    // body: observed here, its opening worked the whole Remote out again, the page's subtitle with it, and open upright
+    // that subtitle is in the system's top bar, which was rebuilt in the turn that should have started the panel's move:
+    // 0.25 s with no frame, then the panel already 95 % in (gate A on r9, E: episodes-upright 15.717 -> 15.968 s).
     // The episodes, over what they're given: a page's whole width or the left column, with a margin the pad's size.
     // Always the same panel, built once and moved (EpisodesPanelHost): a reading never takes it down and builds it again.
     func episodesPanel() -> some View { EpisodesPanelHost() }
     var state: String {
         // Not reaching it is said once, by the red note at the top; "Connecting…" under it contradicted it.
-        if unreachable || !model.reachable || epPanel.open { return "" }
+        // Not blanked while the episodes are open: the bar's subtitle changing rebuilt the top bar as the panel began to move.
+        if unreachable || !model.reachable { return "" }
         // A start under way, or one that failed: its title from the first frame, kept through a failure, so the line never
         // appears late and pushes the title up (r19).
         if let st = model.starting, !st.played { return ([st.title] + (st.line.map { [String($0.prefix { $0 != "·" }).trimmingCharacters(in: .whitespaces)] } ?? [])).joined(separator: " · ") }
@@ -2056,7 +2060,7 @@ struct RemoteTab: View {
             }
             // Typing, they step away in the dissolve (RemoteTyping), and the keyboard comes up over the empty place.
             .modifier(AwayWhileTyping())
-            .opacity(epPanel.open ? 0 : 1).allowsHitTesting(!epPanel.open)
+            .modifier(UnderEpisodes())
             Group {
                 ForEach(0..<4, id: \.self) { i in
                     boardKey(i, rest.keys[i].width).frame(width: rest.keys[i].width, height: rest.keys[i].height)
@@ -2066,7 +2070,7 @@ struct RemoteTab: View {
             // Typing, the keys by the pad step away with it (opacity only, frames unchanged).
             .modifier(AwayWhileTyping())
             .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
-            .opacity(epPanel.open ? 0 : 1).allowsHitTesting(!epPanel.open)
+            .modifier(UnderEpisodes())
             .modifier(KeysArrive(gate: keysGate))
             // Typing, the keys still wanted (left, right, OK, Back, Done) in the pad's place, at the top of it: under the
             // picture folded and open upright, at the top of the pad's column folded sideways. They never move.
@@ -2290,7 +2294,7 @@ struct RemoteTab: View {
             if on { model.warmMirror(); if wantsText && !typing { RemoteTyping.shared.begin("tv wants text", auto: true) } }
             // Leaving the tab leaves the typing too, so coming back never finds the keyboard already up.
             else {
-                RemoteTyping.shared.end("off screen", animated: false); epPanel.closeNow()
+                RemoteTyping.shared.end("off screen", animated: false); EpisodesPanel.shared.closeNow()
                 #if os(iOS)
                 // Search, the other tab with a field, keeps the system's room for its keyboard.
                 RemoteField.shared.unfocus(); KeyboardRoom.giveBack()

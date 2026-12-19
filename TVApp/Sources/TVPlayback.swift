@@ -1083,7 +1083,9 @@ struct RunningEdge: Shape {
 struct EpisodesKey: View {
     @Environment(TVModel.self) var model
     @ObservedObject private var nextUp = NextUp.shared
-    @ObservedObject private var panel = EpisodesPanel.shared
+    // Not observed: open upright this key rides in the system's top bar, and each change of the panel (built, opened, its
+    // count of openings) redrew the bar's item in the turn the panel's move should have started (gate A on r9, E).
+    private var panel: EpisodesPanel { EpisodesPanel.shared }
     struct Which: Equatable { var short: String, line: String, live: Bool }
     var which: Which? {
         if let st = model.starting, !st.played {
@@ -1212,7 +1214,9 @@ struct ShowEpisodes: View {
                         // The rows fade under the chips rather than being cut at a hard edge.
                         .mask {
                             VStack(spacing: 0) {
-                                LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                                // Deep enough that a row half under the season strip reads as going under it, never cut flat
+                                // (gate A on r9, note: episodes-sideways).
+                                LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom).frame(height: 26)
                                 Color.black
                                 LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 14)
                             }
@@ -1279,6 +1283,14 @@ final class EpisodesPanel: ObservableObject {
     func close() { guard open else { return }; withAnimation(Self.slide) { open = false } }
     // Leaving the Remote: gone at once, no move to watch on a page he has left.
     func closeNow() { if open { open = false } }
+}
+// What the open panel covers on the Remote (the pad, the transport, the tiles, the keys by the pad): gone under it, read in
+// a modifier of its own so the panel's opening redraws these pieces and nothing else of the Remote.
+struct UnderEpisodes: ViewModifier {
+    @ObservedObject private var panel = EpisodesPanel.shared
+    func body(content: Content) -> some View {
+        content.opacity(panel.open ? 0 : 1).allowsHitTesting(!panel.open)
+    }
 }
 // Where the panel waits and moves: the Remote's own area (a page's width upright and folded, the left column open flat),
 // clipped to it, so it comes up from the foot and goes back down there.
