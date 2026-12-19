@@ -39,6 +39,9 @@ struct LastFMApp: App {
                         #endif
                     }
                 }
+                // Start's sideways background made ready before any turn needs it (run 166 review item 6), and again for
+                // each new window size (a fold moves the app to the other display).
+                .background { Color.clear.onGeometryChange(for: CGSize.self) { $0.size } action: { _ in W8Warm.run() } }
                 .onAppear {
                     LaunchLog.mark("root appeared"); Store.shared.start()
                     #if canImport(UIKit)

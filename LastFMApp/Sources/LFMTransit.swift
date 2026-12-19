@@ -345,10 +345,16 @@ struct AfterTurn<C: View>: View {
             // violet then landed as a hole); a page ready sooner takes it at once (turn() drops the plan).
             // Later open flat (0.45 s): WinJS's pointerDown has already sunk the tile at the touch, and a page built in that
             // time enters right after its exit with no bare ground at all (run 157 walk-hub-open: 2.5 s of bare violet).
-            let at = CACurrentMediaTime() + Self.outDelayW8
-            Self.exitPage(still, at: at)
-            exitEnds = at + W8.exitPage
-            outAt = at
+            // Held, not faded, until the page is built (run 165 review A, #38/#34: open flat Start's hero to now playing
+            // faded at 0.3-0.45 s and left 3.4 s of bare indigo while the hub was made; the review's ask: keep the old hub
+            // on screen until the new one is built, then cross). The screen still answers at the tap: it dims slowly
+            // toward 80 % over the wait, a motion that keeps going rather than a dim that stands, and exitPage runs from
+            // wherever that is once the page is in (turn()); the page then enters as its exit ends.
+            let at = CACurrentMediaTime() + Self.holdDelayW8
+            Self.holdPage(still, at: at)
+            exitEnds = .greatestFiniteMagnitude
+            outAt = nil
+            firstMotion = Self.holdDelayW8
             // WinJS's pointerDown on the item he tapped, at the tap (run 164 review, blocker 2: open flat nothing changed for
             // ~0.5 s after the tap): the row sinks to 97.5 % over 167 ms on cubic-bezier(0.1, 0.9, 0.2, 1) and stays sunk
             // until the exit fades it with the page.
@@ -380,7 +386,7 @@ struct AfterTurn<C: View>: View {
             firstMotion = at - CACurrentMediaTime()
             HitchLog.shared.note("turn \(what) out at tap")
         }
-        if w8, firstMotion == nil { firstMotion = Self.outDelayW8 }
+
         // The first frame that changes after the tap, for the films' tap-to-motion (the "moves at" line below is when the
         // new page itself starts to come in).
         if let m = firstMotion { HitchLog.shared.note(String(format: "turn %@ answers at %.0f ms", what, (CACurrentMediaTime() - started + m) * 1000)) }
@@ -692,9 +698,23 @@ struct AfterTurn<C: View>: View {
     nonisolated static let outDelay = 0.1
     nonisolated static let holdDelay = 0.02
     nonisolated static let outDelayW8 = 0.3
-    private static func exitPage(_ v: UIView, at t0: CFTimeInterval) {
+    // The W8 hold: begun 0.1 s after the tap (inside WinJS's pointerDown), down to 80 % on the decelerate curve over the
+    // continuum hold's time, then held there; the still stays until turn() runs exitPage from it.
+    nonisolated static let holdDelayW8 = 0.1
+    private static func holdPage(_ v: UIView, at t0: CFTimeInterval) {
         let o = CABasicAnimation(keyPath: "opacity")
-        o.fromValue = 1; o.toValue = 0
+        o.fromValue = 1; o.toValue = 0.8
+        o.beginTime = t0; o.duration = holdTime
+        o.timingFunction = W8.curve
+        o.fillMode = .both; o.isRemovedOnCompletion = false
+        v.layer.add(o, forKey: "hold")
+    }
+    // From wherever the hold had brought it (holdPage), so the exit never jumps back to full strength first.
+    private static func exitPage(_ v: UIView, at t0: CFTimeInterval) {
+        let from = v.layer.animation(forKey: "hold") != nil ? (v.layer.presentation()?.opacity ?? 1) : 1
+        v.layer.removeAnimation(forKey: "hold")
+        let o = CABasicAnimation(keyPath: "opacity")
+        o.fromValue = from; o.toValue = 0
         o.beginTime = t0; o.duration = W8.exitPage
         o.timingFunction = CAMediaTimingFunction(name: .linear)
         o.fillMode = .both; o.isRemovedOnCompletion = false
@@ -936,12 +956,46 @@ struct W8Background: View {
 // or CI, where the drawn pattern stands in.
 enum W8Pattern {
     @MainActor private static var kept: [String: UIImage] = [:]
+    @MainActor private static var missing: Set<String> = []
+    // Decoded, not just opened (run 166 review item 6, posture-home's 3-6 s fold stall): UIImage(contentsOfFile:) leaves a
+    // PNG to be decoded by Core Animation inside the frame it first shows in, on the main thread, as Start turns sideways.
+    // preparingForDisplay() decodes it here into a plain bitmap Core Animation draws as it is.
+    nonisolated static func load(_ k: String) -> UIImage? {
+        guard let path = Bundle.main.path(forResource: k, ofType: "png"), let i = UIImage(contentsOfFile: path) else { return nil }
+        return i.preparingForDisplay() ?? i
+    }
     @MainActor static func image(_ pair: String, _ layer: String) -> UIImage? {
         let k = "w8p-\(pair)-\(layer)"
         if let i = kept[k] { return i }
-        guard let path = Bundle.main.path(forResource: k, ofType: "png"), let i = UIImage(contentsOfFile: path) else { return nil }
+        guard !missing.contains(k) else { return nil }
+        guard let i = load(k) else { missing.insert(k); return nil }
         kept[k] = i
         return i
+    }
+    // His copy of the patterns is in this build (put in at signing; never in CI).
+    @MainActor private static var has: [String: Bool] = [:]
+    @MainActor static func bundled(_ pair: String) -> Bool {
+        if let h = has[pair] { return h }
+        let h = Bundle.main.path(forResource: "w8p-\(pair)-a", ofType: "png") != nil
+        has[pair] = h
+        return h
+    }
+    // The chosen pair's layers decoded off the main thread soon after launch, so the first sideways turn finds them ready.
+    @MainActor static func warm(_ pair: String) {
+        let ks = ["a", "b"].map { "w8p-\(pair)-\($0)" }.filter { kept[$0] == nil && !missing.contains($0) }
+        guard !ks.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            let got = ks.map { ($0, load($0)) }
+            await MainActor.run { for (k, i) in got { if let i { kept[k] = kept[k] ?? i } else { missing.insert(k) } } }
+        }
+    }
+}
+// Start's background made ready for the window turned sideways before it is (run 166 review item 6): his patterns decoded,
+// or the stand-in drawn, off the main thread. Run after launch and whenever the window changes size (a fold, a turn).
+enum W8Warm {
+    @MainActor static func run() {
+        let p = W8Theme.shared.pair
+        if W8Pattern.bundled(p.id) { W8Pattern.warm(p.id) } else { W8DrawnCanvas.warm(p, window: Win.bounds.size) }
     }
 }
 // Its two layers, one over the other along the foot (together they make the whole design: the dragon and its swirls, the
@@ -1009,16 +1063,71 @@ private struct W8Drawn: View {
 private struct W8DrawnCanvas: View, Equatable {
     let p: W8Theme.Pair
     #if canImport(UIKit)
+    // Kept per size (the folded and open displays, upright and sideways), drawn by Core Graphics into a plain bitmap.
+    // Run 166's posture-home stall (6 s on 165): this was an ImageRenderer drawn on the main thread inside the body at the
+    // turn, and its picture is RenderBox's, finished asynchronously, so Core Animation's commit waited on it
+    // (RB::ImageProvider::wait_phase, -[_SwiftUIProxyImage finish], CGAccessSessionCreate's mutex under prepare_image:
+    // over 1,000 of the stall's 1,780 main-thread samples). A Core Graphics bitmap is complete when it is made and can
+    // be made on any thread, so it is also drawn ahead for the other orientation (warm).
     @MainActor private static var kept: [String: UIImage] = [:]
+    private static func key(_ p: W8Theme.Pair, _ size: CGSize) -> String { "\(p.id)|\(Int(size.width))x\(Int(size.height))" }
     @MainActor static func picture(_ p: W8Theme.Pair, _ size: CGSize) -> UIImage? {
         guard size.width > 1, size.height > 1 else { return nil }
-        let k = "\(p.id)|\(Int(size.width))x\(Int(size.height))"
+        let k = key(p, size)
         if let i = kept[k] { return i }
-        let r = ImageRenderer(content: W8DrawnCanvas(p: p).frame(width: size.width, height: size.height))
-        r.scale = 1
-        guard let i = r.uiImage else { return nil }
-        kept = [k: i]
+        let i = draw(colours(p), size)
+        keep(k, i)
         return i
+    }
+    @MainActor private static func keep(_ k: String, _ i: UIImage) {
+        if kept.count >= 4 { kept.removeAll() }
+        kept[k] = i
+    }
+    // The strip for every window this display can have sideways, drawn off the main thread (sizes as W8Drawn asks them).
+    @MainActor static func warm(_ p: W8Theme.Pair, window: CGSize) {
+        let h = min(window.width, window.height), w = max(window.width, window.height)
+        guard h > 1 else { return }
+        let size = CGSize(width: max(w, h / 768 * 1750), height: h)
+        let k = key(p, size)
+        guard kept[k] == nil else { return }
+        let c = colours(p)
+        Task.detached(priority: .utility) {
+            let i = draw(c, size)
+            await MainActor.run { if kept[k] == nil { keep(k, i) } }
+        }
+    }
+    struct Colours: Sendable { let background: CGColor, deep: CGColor, accent: CGColor }
+    @MainActor private static func colours(_ p: W8Theme.Pair) -> Colours {
+        Colours(background: UIColor(p.background).cgColor, deep: UIColor(p.deep).cgColor, accent: UIColor(p.accent).cgColor)
+    }
+    // The Canvas below, line for line, in Core Graphics (UIKit's y-down space, as SwiftUI's).
+    nonisolated static func draw(_ c: Colours, _ size: CGSize) -> UIImage {
+        let f = UIGraphicsImageRendererFormat()
+        f.scale = 1; f.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: f).image { r in
+            let g = r.cgContext, w = size.width, h = size.height
+            if let grad = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [c.background, c.deep] as CFArray, locations: [0, 1]) {
+                g.drawLinearGradient(grad, start: .zero, end: CGPoint(x: w, y: h), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            }
+            for i in 0..<5 {
+                let rad = h * (0.55 + Double(i) * 0.22)
+                let a = CGMutablePath()
+                a.addArc(center: CGPoint(x: w * 0.08, y: h * 1.12), radius: rad, startAngle: -88 * .pi / 180, endAngle: -8 * .pi / 180, clockwise: false)
+                g.addPath(a)
+                g.setStrokeColor(c.accent.copy(alpha: 0.10 + 0.03 * Double(i % 2)) ?? c.accent)
+                g.setLineWidth(h * (0.035 + 0.012 * Double(i)))
+                g.strokePath()
+            }
+            let step = h * 0.42
+            for i in 0..<max(1, Int(w / step)) {
+                let x0 = w * 0.3 + Double(i) * step
+                guard x0 < w else { break }
+                g.move(to: CGPoint(x: x0, y: h)); g.addLine(to: CGPoint(x: x0 + h * 0.55, y: h * 0.35))
+                g.addLine(to: CGPoint(x: x0 + h * 0.55 + h * 0.05, y: h * 0.35)); g.addLine(to: CGPoint(x: x0 + h * 0.05, y: h)); g.closePath()
+                g.setFillColor(c.accent.copy(alpha: i % 3 == 0 ? 0.12 : 0.06) ?? c.accent)
+                g.fillPath()
+            }
+        }
     }
     #endif
     var body: some View {
