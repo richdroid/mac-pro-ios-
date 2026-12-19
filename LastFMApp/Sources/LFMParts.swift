@@ -523,7 +523,20 @@ func ago(_ uts: Int) -> String {
     // How far down the strip's glyphs and Back reach, in window points. Unread (a page's first layout inside its push, the
     // bar's buttons not yet placed), 196: Back's foot measured open flat is ~181 (run 140 lfm-track-open); the old 232
     // stood 50 pt below it and its fade flattened "your tide"'s peaks (run 140 whole-app review blocker 5).
-    static var bottom: CGFloat { measured ?? 196 }
+    // Folded, Back stands lower: its ring's foot is at 221 pt in a 466 × 678 window (run 165 lfm-bio, lfm-date, lfm-lately:
+    // the box read 196 there, the open-flat figure, so the biography's first line at 209 pt, the date picker's year cells
+    // and lately's first line all sat under Back). Folded the box never ends above 229, whatever the bar said, or nothing.
+    static var bottom: CGFloat {
+        let m = measured
+        let w = Win.bounds.width
+        let v = (w > 0 && w < 600) ? max(m ?? 0, folded) : (m ?? 196)
+        #if canImport(UIKit)
+        if v != said { said = v; HitchLog.shared.note(String(format: "strip box foot %.0f (bar %@, window %.0f)", v, m.map { String(format: "%.0f", $0) } ?? "unread", w)) }
+        #endif
+        return v
+    }
+    static let folded: CGFloat = 229
+    private static var said: CGFloat = 0
     static var measured: CGFloat? {
         #if canImport(UIKit)
         if let n = TopBar.navigation(), let w = n.view.window {

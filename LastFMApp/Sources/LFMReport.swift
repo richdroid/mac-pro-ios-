@@ -70,7 +70,8 @@ struct ReportPage: View {
                     WPDots().padding(.horizontal, S.margin)
                 }
             }
-            .padding(.top, S.head)
+            // On the title line every pushed page shares (capsRow alone): the extra 12 pt stood REPORT and GLOW ~8 pt
+            // below LIBRARY, HISTORY and CHARTS upright (run 165 review, #52, u4.jpg).
         }
         .background { Backdrop(ref: r?.albums.first.map { ArtRef(artist: $0.artist, album: $0.album, url: $0.image) } ?? Ground.hubs.pick?.ref) }
         .toolbarBackground(.hidden, for: .navigationBar)

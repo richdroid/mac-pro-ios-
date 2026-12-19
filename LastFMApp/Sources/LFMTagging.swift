@@ -116,7 +116,8 @@ struct TagEditPage: View {
                 section("yours", ed.mine, empty: ed.loaded ? "No tags of yours on it yet." : nil)
                 if !ed.suggested.isEmpty { section("suggested", ed.suggested, empty: nil) }
             }
-            .padding(.top, S.head)
+            // On the title line every pushed page shares (capsRow alone): the extra 12 pt stood REPORT and GLOW ~8 pt
+            // below LIBRARY, HISTORY and CHARTS upright (run 165 review, #52, u4.jpg).
         }
         .background { Backdrop(ref: ref.ref) }
         .toolbarBackground(.hidden, for: .navigationBar)
