@@ -10,7 +10,8 @@ import sys, xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 
 path = sys.argv[1]
-want = sys.argv[2] if len(sys.argv) > 2 else 'LastFM'
+# The process is named by its display name, Rotation (probe 170: filtering on LastFM kept nothing).
+want = sys.argv[2] if len(sys.argv) > 2 else 'Rotation'
 top = int(sys.argv[3]) if len(sys.argv) > 3 else 200
 cache = {}
 
@@ -37,6 +38,7 @@ def val(e):
     return v
 
 incl = Counter(); selfw = Counter(); bythread = Counter(); stacks = Counter()
+buckets = defaultdict(Counter)
 main = []
 total = 0; rows = 0; t0 = None
 ctx = ET.iterparse(path, events=('start', 'end'))
@@ -68,6 +70,10 @@ for ev, e in ctx:
     if not bt: continue
     total += w
     bythread[(th or '?')[:90]] += w
+    if t is not None:
+        tag = 'main' if th and 'Main Thread' in th else ('t' + th.split('(')[1].split(')')[0] if th and '(' in th else '?')
+        if any('StallSampler' in f for f in bt): tag = 'SAMPLER'
+        buckets[t // 250_000_000][tag] += w
     for n in set(bt): incl[n] += w
     selfw[bt[0]] += w
     if th and ('main' in th.lower() or 'Main Thread' in th):
@@ -79,6 +85,15 @@ print(f'{path}: {rows} rows, {total / 1e6:.0f} ms of samples in processes matchi
 if not total: sys.exit()
 print('\n-- by thread (ms)')
 for k, v in bythread.most_common(12): print(f'{ms(v):9.0f}  {k}')
+# Who ran, every 250 ms: the main thread is often blocked rather than busy in a stall (off the CPU, so absent from its
+# busy stretches), and what ran beside it says why (probe 170: the app's own stall sampler, in dladdr, while main waited).
+if buckets:
+    b0 = min(buckets)
+    print('\n-- on-CPU ms per 250 ms (s from first sample: thread=ms, top 4)')
+    for k in sorted(buckets):
+        row = buckets[k]
+        if sum(row.values()) < 60e6: continue
+        print(f'{(k - b0) * 0.25:6.2f}  ' + '  '.join(f'{n}={v / 1e6:.0f}' for n, v in row.most_common(4)))
 print(f'\n-- top {top} frames by inclusive weight, all threads (ms incl, ms self, % of samples)')
 for n, v in incl.most_common(top): print(f'{ms(v):9.0f} {ms(selfw[n]):8.0f} {100 * v / total:5.1f}%  {n[:220]}')
 runs = []
