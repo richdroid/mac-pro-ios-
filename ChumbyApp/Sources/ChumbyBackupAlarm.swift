@@ -152,6 +152,10 @@ final class ChumbyBackupAlarm: ObservableObject {
     }
     // The backup ringing again 15, 25, 35, 45 and 60 min in (BackupPlan.againLeads, 12-18): a lane per slot.
     private static let againKey = "backupAlarmsAgain"
+    // 12-18 evening: the ring-again alarms are full-screen, against his 12-12 ruling (the card and notification, not full
+    // screen), so they wait behind this switch, OFF, until Richard says. Off, the lanes plan nothing and any held go.
+    static let againOnKey = "backupAgainOn"
+    static var againOn: Bool { UserDefaults.standard.bool(forKey: againOnKey) }
     private static var againSlots: Range<Int> { BackupPlan.againLeads.indices }
     private func again(_ i: Int) -> [BackupPlan.Entry] {
         UserDefaults.standard.data(forKey: Self.againKey + String(i)).flatMap { try? JSONDecoder().decode([BackupPlan.Entry].self, from: $0) } ?? []
@@ -404,6 +408,13 @@ final class ChumbyBackupAlarm: ObservableObject {
         note("after Stop (\(String(describing: ChumbyRingActions.lastOut)), \(await RingDesk.shared.lastHow)): " + (shownList.isEmpty ? "none" : lane()))
     }
 
+    // Alarms' one-line fix (PhoneAlertsRow): iOS's prompt for alarms, then the backups are planned again.
+    func ask() async {
+        if Kit.state == .notDetermined { _ = await Kit.request() }
+        refreshStatus()
+        settingsChanged()
+    }
+
     func refreshStatus() {
         next = (entries + early).map(\.fireAt).filter { $0 > Date() }.min()
         guard enabled || showing else { status = .off; return }
@@ -457,7 +468,7 @@ final class ChumbyBackupAlarm: ObservableObject {
         await commit(BackupPlan.reconcile(kept: entries, wanted: wanted, delay: delay, now: Date()), keepSounding: true)
         await commit(BackupPlan.reconcile(kept: early, wanted: BackupPlan.earlyRings(wanted), delay: 0, now: Date()), lane: .early, keepSounding: true)
         for i in Self.againSlots {
-            await commit(BackupPlan.reconcile(kept: again(i), wanted: BackupPlan.againRings(wanted, slot: i, now: Date()), delay: 0, now: Date()), lane: .again(i), keepSounding: true)
+            await commit(BackupPlan.reconcile(kept: again(i), wanted: Self.againOn ? BackupPlan.againRings(wanted, slot: i, now: Date()) : [], delay: 0, now: Date()), lane: .again(i), keepSounding: true)
         }
         if showing { await reconcileShown(wanted) }
         // A backup sounding (the app is woken as it goes off): the quiet alarm for that ring goes, one alarm up at a time.
