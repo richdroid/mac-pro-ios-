@@ -63,6 +63,8 @@ jobs:
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
       - name: Profile a cold launch and a fold
         timeout-minutes: 40
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set +e
           exec > >(tee dist/prof-probe.log) 2>&1
@@ -75,12 +77,10 @@ jobs:
           set +e
           . ci/lfm-sim.sh
           # heavy() names its file prof-NAME.txt and the names begin with prof- (probe run 167 published placeholders).
-          for f in prof-launch prof-posture-home prof-walk-hub-open; do [ -f dist/prof-$f.txt ] || echo "$f: not recorded (see prof-probe.log)" > dist/prof-$f.txt; done
           echo "$GITHUB_SHA prof probe run $GITHUB_RUN_NUMBER" > prof-probe.txt
           grep -E '^== |^template|prof mode|mode .* (works|failed)|rc [0-9]+ after' dist/prof-probe.log dist/prof-records.txt 2>/dev/null | cut -c1-300 >> prof-probe.txt
           release
-          (cd dist && zip -q0 ../prof-xml.zip xml-*.xml.gz 2>/dev/null) || zip -q prof-xml.zip /dev/null
-          upload dist/prof-prof-*.txt dist/prof-env.txt dist/prof-records.txt dist/prof-probe.log prof-xml.zip prof-probe.txt
+          upload dist/prof-env.txt dist/prof-records.txt dist/prof-probe.log prof-probe.txt
   shots:
     if: ${{ !contains(github.event.head_commit.message, '[hub probe]') && !contains(github.event.head_commit.message, '[prof probe]') }}
     runs-on: xcode-27

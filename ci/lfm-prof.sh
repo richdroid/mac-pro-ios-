@@ -118,9 +118,9 @@ films_before() {
 lim() {
   local s=$1; shift
   "$@" & local p=$!
-  ( sleep $s; echo "lim: interrupting after $s s: $*" >&2
+  ( sleep $s < /dev/null > /dev/null 2>&1; echo "lim: interrupting after $s s: $*" >&2
     ps -axo pid,etime,command | grep -iE 'xctrace|instrument|ktrace|DTServiceHub|SecurityAgent|authorizationhost|coreauth' | grep -v grep | cut -c1-220 >&2
-    kill -INT $p 2>/dev/null; sleep 60; kill -9 $p 2>/dev/null ) & local k=$!
+    kill -INT $p 2>/dev/null; sleep 60 < /dev/null > /dev/null 2>&1; kill -9 $p 2>/dev/null ) & local k=$!
   wait $p; local rc=$?
   kill $k 2>/dev/null; wait $k 2>/dev/null
   return $rc

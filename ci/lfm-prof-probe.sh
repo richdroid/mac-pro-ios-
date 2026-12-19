@@ -19,6 +19,23 @@ mkdir -p dist
 APPB=${1:-build-sim/Build/Products/Release-iphonesimulator/LastFM.app}
 DSYM=${APPB}.dSYM
 log() { echo "== $* ($(date -u +%T))"; }
+# Each profile published the moment it is reduced (probe run 168 hung after the fold, past its step and job limits, and
+# published nothing): what is done goes up whatever happens after.
+pub() {
+  local n=$1
+  [ -n "${GH_TOKEN:-}" ] || return 0
+  (cd dist && zip -q0 ../prof-xml-$n.zip xml-$n.xml.gz 2>/dev/null)
+  release
+  upload dist/prof-$n.txt dist/prof-records.txt dist/prof-env.txt ${2:+prof-xml-$n.zip} || echo "upload $n failed"
+}
+# The whole probe given 30 minutes at most, its own pid named (never a broad kill).
+# Its children by pid too (a recorder or export left behind would hold the step's log pipe open and keep it running).
+tree() { local c; for c in $(pgrep -P $1); do tree $c; echo $c; done; }
+# The sleep holds no pipe of the step's (killed with its subshell at the end, a sleep left on the log pipe would keep the
+# step open for the rest of its half hour).
+ME=$$; ( sleep 1800 < /dev/null > /dev/null 2>&1; my=$(sh -c 'echo $PPID'); echo "probe watchdog: 30 minutes, stopping $ME and its children"
+  ps -o pid,etime,command -p "$(tree $ME | tr '\n' ',' | sed 's/,$//')" 2>/dev/null | cut -c1-200
+  for p in $(tree $ME); do [ $p != $my ] && kill -TERM $p 2>/dev/null; done; kill -TERM $ME ) & WD=$!
 
 {
   log env
@@ -49,11 +66,15 @@ prof_pick_mode
 # The cold launch (#32) and the fold (#40), each reduced to dist/prof-NAME.txt.
 log "cold launch"
 heavy_launch prof-launch 1 16 -tab 0
+pub prof-launch xml
 log "posture-home"
 STEPS="shot:4 landscape:6 shot:2 portrait:6 shot:2" heavy_motion prof-posture-home 1 26 -hub home
+pub prof-posture-home xml
 # Open flat, Start's hero tapped to now playing (run 165 review A: 3.4 s of bare indigo), as the films job records it.
 log "walk-hub-open"
 flat
 Y=0.55 STEPS="shot:3 tap=0.2,0.5:1 shot:3 shot:3" heavy_motion prof-walk-hub-open 3 14 -hub home
+pub prof-walk-hub-open xml
 xcrun simctl shutdown "$DEVICE"
+kill $WD 2>/dev/null
 log done
