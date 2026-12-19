@@ -861,10 +861,31 @@ struct SectionTitle: View {
 // The page's ground: the poster's own colour, darkened, never a black void.
 struct TitleGround: View {
     let art: String
-    // Behind the page itself: the art's wash comes in from its top edge, so where it meets the lip's ground (the same
-    // plain colour, TitleTop) there is no seam (gate B on r2: Watch's tint behind the lip, a hard step to black under it).
+    // The plain top colour the wash starts from.
     static let base = Color(hex: 0x0E0B16)
+    // One wash for the whole screen, laid out from the screen's top to its foot wherever it is drawn: behind the lip (the
+    // tab's PageGround) and as the pushed page's own ground (its navigation container). Drawn from its own frame, the
+    // page's copy began at the stack's top, under the lip, at 146 pt, while the tab drew the plain base behind the lip: a
+    // flat strip from 421 to 436 px, then a step to the wash at 439 (gate A on r8, F: the same pixels as r7, because the
+    // round 8 change moved a frame edge the container clips anyway). Both copies now place the same picture at the same
+    // screen rows, so where the page's copy starts there is nothing to see.
     var body: some View {
+        GeometryReader { g in
+            let f = g.frame(in: .global)
+            wash.frame(width: g.size.width, height: max(Self.screenHeight, f.maxY))
+                .offset(y: -f.minY)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+    static var screenHeight: CGFloat {
+        #if os(iOS)
+        return UIScreen.main.bounds.height
+        #else
+        return 0
+        #endif
+    }
+    var wash: some View {
         ZStack {
             Self.base
             Art(url: URL(string: art)) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
@@ -872,11 +893,5 @@ struct TitleGround: View {
                 .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.28)], startPoint: .top, endPoint: .bottom))
             LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
         }
-        // Not up into the top's safe area: drawn there, its frame began at the screen's top, under the lip, while only the
-        // part under the lip showed, so the wash was already halfway in at the lip's foot and stepped there, a flat strip
-        // behind the lip and a lighter page under it (gate B on r2 and gate A on r7, ~146 pt). From the page's own top, it
-        // starts at nothing, where the plain ground behind the lip (PageGround) is the same colour.
-        .ignoresSafeArea(edges: [.bottom, .horizontal])
-        .allowsHitTesting(false)
     }
 }

@@ -646,7 +646,9 @@ private struct PageGround: View {
         ZStack {
             Ambience()
             // A title page open: behind the lip, the page's own plain top colour (TitleGround.base), so lip and page are one ground.
-            if art != nil { TitleGround.base.ignoresSafeArea().transition(.opacity) }
+            // The same wash the page's own ground draws, at the same screen rows, so the lip and the page are one ground with
+            // no strip or step where the stack begins (gate A on r8, F).
+            if let art { TitleGround(art: art).transition(.opacity) }
         }
         .animation(.easeInOut(duration: 0.3), value: art)
     }
