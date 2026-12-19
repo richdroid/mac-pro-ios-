@@ -247,6 +247,7 @@ jobs:
               film cold-open-$p $d 14 $M/repisode -tab 0
               film music-$p $d 16 $M/rmint -tab 2
               # Opened at 4 s and closed 3 s later; long enough now to film the close (gate A on r8: it ended with Up next open).
+              # r10: Up next is one layout with the player (one cover, one title, one key); this film shows its open and close.
               film queue-$p $d 20 $M/rmint -tab 2 -pose queue
             fi
           }
