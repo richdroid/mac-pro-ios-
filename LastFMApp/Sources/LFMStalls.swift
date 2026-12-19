@@ -6,7 +6,7 @@ import QuartzCore
 // For the build's films only (-hitchLog YES, never on the phone): what the main thread was doing when it missed frames,
 // so a hitch is named from its stack rather than guessed (Time Profiler's exports timed out on the runner, profile run 1).
 // A watchdog thread watches the display link's heartbeat; once the main thread is more than 25 ms late it samples the
-// main thread's stack every millisecond until the heartbeat returns. While the main thread is suspended nothing is
+// main thread's stack every 2 ms until the heartbeat returns (names are worked out later, off this thread). While the main thread is suspended nothing is
 // allocated (the samples go into a buffer made up front): a lock the main thread holds would never be released.
 // Caches/stalls.txt gets each stall over 40 ms: its start (seconds on the hitch log's clock), length, and every sample's
 // frames, app frames as image+offset for atos (ci/lfm-stall-stacks.py), the rest as library`symbol.
@@ -50,7 +50,9 @@ final class StallSampler: @unchecked Sendable {
             var n = 0
             while StallSampler.beat == began, StallSampler.armed, used + depth + 2 < capacity {
                 sample(); n += 1
-                usleep(1_000)
+                // Every 2 ms (was 1): each sample suspends the main thread for its stack walk (up to 48 reads), and at
+                // 1 ms that took a measurable share of the very stalls being sampled (probe 170: 340 ms of sampling).
+                usleep(2_000)
                 if CACurrentMediaTime() - began > 8 { break }
             }
             let ms = (CACurrentMediaTime() - began) * 1000
@@ -99,6 +101,11 @@ final class StallSampler: @unchecked Sendable {
     }
 
     // Each frame named: the app's own as image+offset (atos names them on the runner), the system's by dladdr.
+    // Off the sampling thread, on a utility queue, never while a stall is running, a few names at a time (probe run 170's
+    // all-thread profile of posture-home: write's dladdr took 411 ms inside the 3.5 s fold stall at userInteractive, and
+    // in the half second it ran hardest the main thread ran 1 ms: dladdr holds dyld's loader lock, which the main
+    // thread's library load at the scene change needs. The rig's own sampler was lengthening the stall it measured).
+    private let namer = DispatchQueue(label: "rotation.stalls.namer", qos: .utility)
     private var names: [UInt64: String] = [:]
     private func name(_ a: UInt64) -> String {
         if let n = names[a] { return n }
@@ -116,33 +123,52 @@ final class StallSampler: @unchecked Sendable {
         names[a] = out
         return out
     }
+    // Waits (on the namer queue) until the main thread's heartbeat is fresh, i.e. no stall is running now.
+    private func quiet() {
+        var n = 0
+        while StallSampler.armed, CACurrentMediaTime() - StallSampler.beat > 0.02, n < 400 { usleep(5_000); n += 1 }
+    }
+    private func named(_ stack: [UInt64], _ count: inout Int) -> [String] {
+        stack.map { a in
+            if names[a] == nil {
+                count += 1
+                // A breath every 16 new names, and none while the main thread is late.
+                if count % 16 == 0 { usleep(1_000); quiet() }
+            }
+            return name(a)
+        }
+    }
 
+    // Called on the sampling thread: the stall's raw addresses copied out, the buffer free again at once, and the naming
+    // and writing done by the namer.
     private func write(from: Int, to: Int, start: Double, ms: Double, at: CFTimeInterval) {
-        var lines = [String(format: "stall t %.2f ms %.0f", start, ms)]
+        var raw: [[UInt64]] = []
         var i = from
-        var stacks: [[String]] = []
         while i < to {
             let k = Int(buf[i + 1])
-            var frames: [String] = []
-            for j in 0..<k { frames.append(name(buf[i + 2 + j])) }
-            lines.append("  " + frames.joined(separator: " | "))
-            stacks.append(frames)
+            raw.append(Array(UnsafeBufferPointer(start: UnsafePointer(buf + i + 2), count: k)))
             i += 2 + k
         }
-        // On the phone: the stall's middle sample, with the episode it fell in (the app's frames as image+offset, read
-        // with atos against the CI build's binary).
-        if !StallSampler.always, !stacks.isEmpty {
-            #if canImport(UIKit)
-            MotionProbe.stall(ms, at: at, frames: stacks[stacks.count / 2])
-            #endif
-            used = from
-            return
-        }
         used = from
-        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("stalls.txt")
-        let data = Data((lines.joined(separator: "\n") + "\n").utf8)
-        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() }
-        else { try? data.write(to: url) }
+        guard !raw.isEmpty else { return }
+        let always = StallSampler.always
+        namer.async { [self] in
+            quiet()
+            var count = 0
+            // On the phone: only the stall's middle sample is kept (with the episode it fell in), so only it is named.
+            if !always {
+                #if canImport(UIKit)
+                MotionProbe.stall(ms, at: at, frames: named(raw[raw.count / 2], &count))
+                #endif
+                return
+            }
+            var lines = [String(format: "stall t %.2f ms %.0f", start, ms)]
+            for st in raw { lines.append("  " + named(st, &count).joined(separator: " | ")) }
+            let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("stalls.txt")
+            let data = Data((lines.joined(separator: "\n") + "\n").utf8)
+            if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() }
+            else { try? data.write(to: url) }
+        }
     }
 }
 #endif
