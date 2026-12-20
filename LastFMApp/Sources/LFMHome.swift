@@ -18,8 +18,12 @@ struct HomeView: View {
     @State private var short = false
     private var store: Store { Store.shared }
     var body: some View {
-        Group {
-            if pane || short {
+        // Which home is chosen in the same layout pass as the size it is for (run 172, prof-posture-home: chosen a pass later
+        // through `short`, a turn laid the panorama out sideways at the new size first, then threw it away for the hub).
+        GeometryReader { g in
+            let i = g.safeAreaInsets
+            let w = g.size.width + i.leading + i.trailing, h = g.size.height + i.top + i.bottom
+            if pane || (w > h && h < 500) {
                 // Open flat, the wide screen: a Windows 8 hub, not the phone's panorama (Richard, 11-26 on build 81: "look at
                 // a windows 8 metro app").
                 MetroHub(go: go)

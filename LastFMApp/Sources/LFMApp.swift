@@ -24,6 +24,10 @@ struct LastFMApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                // A fold or a turn runs over a still of the screen, the app held at its old size until the turn is over, then
+                // laid out once and cross-faded in (#40, P1: LFMTransit.swift PostureStill).
+                .modifier(PostureFreeze())
+                .background { PostureWatch().frame(width: 1, height: 1).allowsHitTesting(false).accessibilityHidden(true) }
                 .preferredColorScheme(.dark)
                 .onChange(of: phase) { _, p in
                     if p == .active {

@@ -115,6 +115,13 @@ struct PanoramaStrip: UIViewControllerRepresentable {
 
     func update(geo g: PanoGeo, background: AnyView, title: AnyView, sections: [AnyView]) {
         loadViewIfNeeded()
+        // Sideways and short, home is Windows 8's hub, never the panorama: a size it is about to be thrown away at is never
+        // laid out (run 172: the panorama was laid out at the turned size inside the turn, then replaced).
+        if geo != nil, g.W > g.H, g.H < 500 { return }
+        // Made again after launch (a turn back from the sideways hub, a fold): only the section at rest and the one peeking in
+        // are made now, the others one at a time once it is on screen (run 172, prof-posture-home: viewIsAppearing laid out
+        // all four, 271 ms of the turn's 837 ms layout).
+        let fresh = geo == nil && !FirstFrames.launching && sections.count > 2
         let resized = geo.map { $0 != g } ?? true
         if let old = geo, old.sec != g.sec { p = CGFloat(page) * g.sec }
         if geo == nil { p = CGFloat(page) * g.sec }
@@ -130,12 +137,17 @@ struct PanoramaStrip: UIViewControllerRepresentable {
             bgHost?.rootView = background
             titleHost?.rootView = title
         }
-        while hosts.count < sections.count { hosts.append(newHost(sections[hosts.count], in: strip)) }
+        let near: Set<Int> = [page, (page + 1) % max(1, sections.count)]
+        while hosts.count < sections.count {
+            let i = hosts.count
+            if fresh && !near.contains(i) { staged[i] = sections[i]; hosts.append(newHost(AnyView(Color.clear), in: strip)) }
+            else { hosts.append(newHost(sections[i], in: strip)) }
+        }
+        if fresh { stageLate = true }
         // A fold or a turn (run 134: posture-home 2.3 s, posture-unfold-home 2.4 s with every section made again in one
         // main-thread turn): the section at rest and the one peeking in beside it are made at the new size now; the others,
         // out of sight, keep their old view and size and are made again one per turn after it (drainStaged).
         let stage = resized && !firstGeo && view.window != nil && sections.count > 2
-        let near: Set<Int> = [page, (page + 1) % max(1, sections.count)]
         for (i, s) in sections.enumerated() {
             if (stage && !near.contains(i)) || staged[i] != nil { staged[i] = s } else { hosts[i].rootView = s }
         }
@@ -143,17 +155,23 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         if resized {
             stopLanding()
             layAll(g, "update")
-            if !staged.isEmpty { drainStaged() }
+            if !staged.isEmpty, view.window != nil { drainStaged() }
         }
     }
+    // Made after launch: the first staged section waits until the new home is on screen and the posture's still has gone.
+    private var stageLate = false
     private var firstGeo: Bool { laidIn == nil }
     private var staged: [Int: AnyView] = [:]
     private var stageGen = 0
     private func drainStaged() {
         stageGen += 1
         let gen = stageGen
+        let first = stageLate ? PostureStill.fade + 0.3 : 0.02
+        stageLate = false
+        var wait = first
         func next() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+            let w = wait; wait = 0.02
+            DispatchQueue.main.asyncAfter(deadline: .now() + w) { [weak self] in
                 guard let self, gen == self.stageGen, let g = self.geo else { return }
                 guard let i = self.staged.keys.sorted(by: { self.ringDistance($0) < self.ringDistance($1) }).first, let v = self.staged.removeValue(forKey: i) else { return }
                 let h = self.hosts[i]
@@ -212,6 +230,7 @@ struct PanoramaStrip: UIViewControllerRepresentable {
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         if let g = geo { layAll(g, "appearing") }
+        if !staged.isEmpty { drainStaged() }
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()

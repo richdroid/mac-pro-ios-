@@ -1207,3 +1207,126 @@ struct TitleMark: UIViewRepresentable {
 #else
 struct TitleMark: View { var body: some View { Color.clear } }
 #endif
+
+// MARK: - A fold or a turn (#40, proposal P1)
+// Run 172: every fold froze 2-3 s, and in the film (posture-home 21.4-22.4) home stood turned and squeezed for a second,
+// then Start cut in with a black sliver. Time Profiler (prof-posture-home): inside one 837 ms layout the panorama laid out
+// every section (layAll 327 ms, from viewIsAppearing 271) and the new trees resolved their types, all inside the system's
+// turn, so the turn itself could not start until it was done, and then the layout cut in.
+// Now: the moment the window is told it will change size, a still of the screen as it was is put over it, at its own size
+// (never stretched), centred on black, and the app goes on being laid out at the old size while the system turns: the turn
+// runs over a picture, at frame rate. When the turn is over the app is laid out at its new size under the still (one
+// section of Start first, the rest after: PanoramaController), and once frames come on time again the still cross-fades
+// into it (WinJS's crossFade). Never a cut, never a squeeze, never a layout under a moving frame.
+@MainActor @Observable final class PostureHold {
+    static let shared = PostureHold()
+    // The size the app is laid out at while the window turns (nil: the window's own).
+    var frozen: CGSize?
+}
+struct PostureFreeze: ViewModifier {
+    func body(content: Content) -> some View {
+        let f = PostureHold.shared.frozen
+        content.frame(width: f?.width, height: f?.height)
+    }
+}
+#if canImport(UIKit)
+@MainActor final class PostureStill: NSObject {
+    static let shared = PostureStill()
+    private var cover: UIView?
+    private var pending = 0
+    private var link: CADisplayLink?
+    private var releasedAt: CFTimeInterval = 0
+    private var lastTick: CFTimeInterval = 0
+    private var onTime = 0
+    private var began: CFTimeInterval = 0
+    private var gen = 0
+    // The still fades into the new layout over WinJS's crossFade time, a little longer so the eye reads it as one motion.
+    nonisolated static let fade = 0.25
+
+    func begin(to size: CGSize, _ coordinator: UIViewControllerTransitionCoordinator) {
+        guard let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+        let old = win.bounds.size
+        // A small change (a keyboard, a bar) is no turn.
+        guard abs(old.width - size.width) > 40 || abs(old.height - size.height) > 40 else { return }
+        pending += 1
+        gen += 1
+        if cover == nil {
+            // The render server's own picture of the screen (no drawing on the main thread).
+            guard let snap = win.snapshotView(afterScreenUpdates: false) else { pending -= 1; return }
+            let c = UIView(frame: win.bounds)
+            c.backgroundColor = .black
+            c.isUserInteractionEnabled = true
+            c.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            snap.frame = CGRect(origin: .zero, size: old)
+            snap.isUserInteractionEnabled = false
+            snap.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+            c.addSubview(snap)
+            win.addSubview(c)
+            cover = c
+            CATransaction.flush()
+            began = CACurrentMediaTime()
+            // The app stays at the size it was drawn at until the turn is over: the hold is taken into SwiftUI's layout now,
+            // at the old size (nothing moves), so the turn's own layout at the new size finds it already there.
+            PostureHold.shared.frozen = old
+            if let root = win.rootViewController?.view { root.setNeedsLayout(); root.layoutIfNeeded() }
+            HitchLog.shared.note(String(format: "posture still up %.0fx%.0f to %.0fx%.0f", old.width, old.height, size.width, size.height))
+        } else {
+            link?.invalidate(); link = nil
+            cover?.layer.removeAllAnimations(); cover?.alpha = 1
+        }
+        let g = gen
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            guard let c = self?.cover, let snap = c.subviews.first else { return }
+            snap.center = CGPoint(x: c.bounds.midX, y: c.bounds.midY)
+        }, completion: { [weak self] _ in self?.turned() })
+        // Never held: whatever happens to the turn, the app takes its size within 1.5 s.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, g == self.gen, self.pending > 0 else { return }
+            self.pending = 0; self.release()
+        }
+    }
+    private func turned() {
+        pending = max(0, pending - 1)
+        if pending == 0 { release() }
+    }
+    private func release() {
+        guard cover != nil else { PostureHold.shared.frozen = nil; return }
+        releasedAt = CACurrentMediaTime()
+        HitchLog.shared.note(String(format: "posture release after %.0f ms", (releasedAt - began) * 1000))
+        // Laid out at the new size now, under the still.
+        PostureHold.shared.frozen = nil
+        lastTick = 0; onTime = 0
+        link?.invalidate()
+        let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+    @objc private func tick(_ l: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        let period = max(l.targetTimestamp - l.timestamp, 1.0 / 120)
+        if lastTick > 0 { onTime = now - lastTick < period * 1.6 ? onTime + 1 : 0 }
+        lastTick = now
+        // Two frames on time after the new layout (its first frame drawn, the main thread free again), or 2.5 s at most.
+        guard (onTime >= 2 && now - releasedAt > 0.05) || now - releasedAt > 2.5 else { return }
+        l.invalidate(); link = nil
+        guard let c = cover else { return }
+        cover = nil
+        HitchLog.shared.note(String(format: "posture fade after %.0f ms (%.0f ms from the turn)", (now - releasedAt) * 1000, (now - began) * 1000))
+        UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) { c.alpha = 0 } completion: { _ in c.removeFromSuperview() }
+    }
+}
+// Told before the window changes size: a child of the root hosting controller, which hands viewWillTransition down.
+struct PostureWatch: UIViewControllerRepresentable {
+    final class Controller: UIViewController {
+        override func loadView() { let v = UIView(); v.isUserInteractionEnabled = false; v.backgroundColor = .clear; view = v }
+        override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+            super.viewWillTransition(to: size, with: coordinator)
+            PostureStill.shared.begin(to: size, coordinator)
+        }
+    }
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ c: Controller, context: Context) {}
+}
+#else
+struct PostureWatch: View { var body: some View { Color.clear } }
+#endif
