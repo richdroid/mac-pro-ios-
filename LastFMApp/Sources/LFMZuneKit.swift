@@ -1366,6 +1366,10 @@ struct WPListPicker<T: Hashable>: View {
             .clipped()
             .background(Color.white.opacity(open ? 1 : 0.75))
             .overlay(Rectangle().strokeBorder(Color.white.opacity(open ? 1 : 0.75), lineWidth: 3))
+            // Open, it lies over what is below it rather than pushing it down: the page's own height never changes as it
+            // opens and closes (run 173 review: choosing a collage size threw the page up to "show all" for half a second
+            // as the list closed and the grid changed under it, collage-pick-portrait 17.0).
+            .frame(height: row, alignment: .top)
         }
         .task {
             // The build's film of it (-pickerDemo YES): open, then the last size chosen.
