@@ -142,7 +142,7 @@ struct RotationMosaic: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: "\(store.recent.first?.id ?? "")|\(sync.complete)|\(sync.coveredFrom / 3600)") { await load() }
+        .task(id: "\(store.recent.first?.id ?? "")|\(sync.complete)|\(sync.coveredFrom / 3600)|\(store.insights.week.count)") { await load() }
     }
     private func load() async {
         let to = Int(Clock.now.timeIntervalSince1970) + 1, from = to - 7 * 86400
@@ -151,6 +151,7 @@ struct RotationMosaic: View {
             // profile's first screen is never a mosaic's hole (run 173 review, #4: the upright profile half empty).
             if albums.count < 3 { let r = Self.fromRecent(store.recent, since: from); if r.count >= 3 { albums = r } }
             if albums.count < 3 { let r = Self.fromRecent(store.recent, since: 0); if r.count >= 3 { albums = r } }
+            if albums.count < 3 { let r = Self.fromWeek(store.insights.week); if r.count >= 3 { albums = r } }
             return
         }
         var list = await HistoryDB.reader.top(.albums, from: from, to: to, limit: 9, median: LengthFill.shared.median)
@@ -159,6 +160,7 @@ struct RotationMosaic: View {
         // review, #4: folded and upright the profile went from the streak straight to empty glass).
         if list.count < 3 { let r = Self.fromRecent(store.recent, since: from); if r.count >= 3 { list = r } }
         if list.count < 3 { let r = Self.fromRecent(store.recent, since: 0); if r.count >= 3 { list = r } }
+        if list.count < 3 { let r = Self.fromWeek(store.insights.week); if r.count >= 3 { list = r } }
         // In place, no animation of its own: the tiles keep their places and only what changed changes.
         guard list.map(\.id) != albums.map(\.id) || list.map(\.plays) != albums.map(\.plays) else { return }
         albums = list
@@ -174,6 +176,15 @@ struct RotationMosaic: View {
         }
         return order.sorted { (count[$0] ?? 0) > (count[$1] ?? 0) }.prefix(9).compactMap { k in
             first[k].map { Entry(kind: .albums, artist: $0.artist, album: $0.album, track: "", plays: count[k] ?? 0, image: $0.image) }
+        }
+    }
+    // His week's artists on repeat, each as the album he played most of theirs (run 175 review, #4: upright the profile's
+    // lower 45 % stayed empty with 7cf0af4's fallback, his last plays carrying no album names there, while "plays today"
+    // beside it showed the week's artists). An artist without an album opens as the artist, still a cover in the mosaic.
+    static func fromWeek(_ week: [ArtistCount]) -> [Entry] {
+        week.prefix(9).map { a in
+            a.album.isEmpty ? Entry(kind: .artists, artist: a.name, album: "", track: "", plays: a.plays, image: a.image)
+                            : Entry(kind: .albums, artist: a.name, album: a.album, track: "", plays: a.plays, image: a.image)
         }
     }
     // The last list on the disk: artist, album, cover and plays are all a tile needs.
@@ -199,8 +210,8 @@ struct RotationMosaic: View {
                     .clipShape(Rectangle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(number(e.plays)).font(.zune(size: 34, .thin)).monospacedDigit().foregroundStyle(.white)
-                    Text(e.album).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2)
-                    Text(e.artist).font(.zune(.footnote)).foregroundStyle(.white.opacity(0.8)).lineLimit(2)
+                    Text(e.album.isEmpty ? e.artist : e.album).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2)
+                    if !e.album.isEmpty { Text(e.artist).font(.zune(.footnote)).foregroundStyle(.white.opacity(0.8)).lineLimit(2) }
                 }
                 .padding(10)
             }
