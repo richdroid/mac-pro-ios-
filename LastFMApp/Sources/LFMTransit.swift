@@ -1439,7 +1439,7 @@ struct PostureFreeze: ViewModifier {
             let c = UIView(frame: win.bounds)
             c.backgroundColor = .black
             c.isUserInteractionEnabled = true
-            c.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            c.autoresizingMask = []
             snap.bounds = CGRect(origin: .zero, size: old)
             snap.isUserInteractionEnabled = false
             c.addSubview(snap)
@@ -1450,17 +1450,30 @@ struct PostureFreeze: ViewModifier {
         } else {
             cover?.layer.removeAllAnimations(); cover?.alpha = 1
         }
-        fit(size)
+        // Until the window turns: the screen exactly as it is.
+        fit(win.bounds.size)
         CATransaction.flush()
         PostureHold.shared.frozen = nil
-        coordinator.animate(alongsideTransition: nil, completion: { [weak self] _ in self?.turned() })
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            // The turn's own pass: the window has its new bounds now.
+            guard let self, let w = self.cover?.window else { return }
+            self.fit(w.bounds.size)
+        }, completion: { [weak self] _ in self?.turned() })
         release()
     }
-    // The still at the new window's shape: scaled to fit whole, centred, no turn of its own.
+    // The still filling the window at its present shape: scaled to fill (cropped, one scale for both sides), centred.
+    // Run 175 review (#40): every fold showed a small copy of the page in a corner of a black screen for 1-2 s. Two causes:
+    // the still was fitted whole (scaled down, black round it), and it was placed in the new window's coordinates while
+    // the window still had its old bounds (the system applies them a pass later, and the first fold's main thread then
+    // stood 1.3-1.8 s in the scene update), so a 951x669 frame centred in a 669x951 window sat in the top-left corner.
+    // Now the still fills the screen as it was until the window turns (no change on screen at all), and in the turn's own
+    // pass, when the window has its new bounds, it is scaled to fill the new window (cropped, one scale, never shrunk,
+    // never black), then cross-fades once the new layout has drawn. The libraries the first fold loaded (TextInputUI,
+    // AutoFillUI, AutoFillCore) are loaded at idle (SystemWarm), so the first fold costs what the repeats do.
     private func fit(_ size: CGSize) {
         guard let c = cover, let snap = c.subviews.first else { return }
         let o = snap.bounds.size
-        let k = min(size.width / max(1, o.width), size.height / max(1, o.height))
+        let k = max(size.width / max(1, o.width), size.height / max(1, o.height))
         UIView.performWithoutAnimation {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             c.layer.removeAllAnimations(); snap.layer.removeAllAnimations()
@@ -1472,6 +1485,7 @@ struct PostureFreeze: ViewModifier {
     private func turned() {
         HitchLog.shared.note(String(format: "posture turn done after %.0f ms", (CACurrentMediaTime() - began) * 1000))
     }
+            snap.center = CGPoint(x: old.width / 2, y: old.height / 2)
     private func release() {
         guard cover != nil else { return }
         releasedAt = CACurrentMediaTime()
@@ -1480,6 +1494,7 @@ struct PostureFreeze: ViewModifier {
         let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
         l.add(to: .main, forMode: .common)
         link = l
+            if let c = cover { win.bringSubviewToFront(c) }
     }
     @objc private func tick(_ l: CADisplayLink) {
         let now = CACurrentMediaTime()
@@ -1491,10 +1506,11 @@ struct PostureFreeze: ViewModifier {
         let win = cover?.window
         let sized = win.map { abs($0.bounds.width - target.width) < 2 && abs($0.bounds.height - target.height) < 2 } ?? true
         // Centred in the window as it now is (the cover follows the window's size).
-        if sized, let c = cover, let snap = c.subviews.first, abs(snap.center.x - c.bounds.midX) > 0.5 || abs(snap.center.y - c.bounds.midY) > 0.5 { fit(c.bounds.size) }
-        guard (sized && onTime >= 2 && now - releasedAt > 0.1) || now - releasedAt > 1.5 else { return }
+        if let c = cover, let w = win, abs(c.bounds.width - w.bounds.width) > 0.5 || abs(c.bounds.height - w.bounds.height) > 0.5 { fit(w.bounds.size) }
+        guard (sized && onTime >= 3 && now - releasedAt > 0.1) || now - releasedAt > 1.5 else { return }
         l.invalidate(); link = nil
         guard let c = cover else { return }
+            c.frame = CGRect(origin: .zero, size: size)
         cover = nil
         downAt = now + Self.fade
         HitchLog.shared.note(String(format: "posture fade after %.0f ms (%.0f ms from the turn)", (now - releasedAt) * 1000, (now - began) * 1000))

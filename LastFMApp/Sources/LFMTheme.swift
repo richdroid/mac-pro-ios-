@@ -753,7 +753,9 @@ enum DyldWatch {
             let named = got.map { a, t -> (String, CFTimeInterval) in
                 var info = Dl_info()
                 guard let p = UnsafeRawPointer(bitPattern: a), dladdr(p, &info) != 0, let f = info.dli_fname else { return ("?", t) }
-                return ((String(cString: f) as NSString).lastPathComponent, t)
+                let parts = String(cString: f).split(separator: "/")
+                // The image's name, and where it lives when the name is seen twice (TextInputUI came in twice on run 175).
+                return (parts.suffix(1).joined() + (parts.count > 2 ? " (" + parts[parts.count - 3] + ")" : ""), t)
             }
             DispatchQueue.main.async { for (n, t) in named { HitchLog.shared.note("dyld " + n, at: t) } }
         }

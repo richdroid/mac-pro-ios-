@@ -445,7 +445,7 @@ private struct PanIndicator: View {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         #if canImport(UIKit)
         for _ in 0..<20 where !quiet() { try? await Task.sleep(nanoseconds: 250_000_000) }
-        if quiet() { OffscreenWarm.snapshots() }
+        if quiet() { OffscreenWarm.snapshots(); SystemWarm.preload() }
         #endif
         let order: [Hub] = pane ? [.nowPlaying, .profile, .charts, .library, .discover, .history, .scrobbling]
                                 : [.nowPlaying, .profile, .charts, .library, .discover, .history, .scrobbling]
@@ -529,6 +529,27 @@ private struct PanIndicator: View {
 // (no drifting host, no film marks); its time goes in the hitch log.
 @MainActor enum OffscreenWarm {
     // The render server's snapshot path taken once at rest, so the first push and the first fold don't pay its first use
+// The system libraries the first fold and the first keyboard load (run 175: TextInputUI, AutoFillUI and AutoFillCore came
+// in at each film's first fold, inside the scene's settings update, and at no later one; the simulator's dyld scans every
+// loaded image per dlopen, 1-2 s of the first fold's stall). Loaded once at rest, on a utility queue (dlopen takes dyld's
+// own lock, not the main thread), so the first fold costs what the repeats do. A library already loaded is a no-op.
+enum SystemWarm {
+    nonisolated(unsafe) private static var done = false
+    @MainActor static func preload() {
+        guard !done else { return }
+        done = true
+        DispatchQueue.global(qos: .utility).async {
+            let t0 = CACurrentMediaTime()
+            var got: [String] = []
+            for name in ["TextInputUI", "AutoFillCore", "AutoFillUI"] {
+                if dlopen("/System/Library/PrivateFrameworks/\(name).framework/\(name)", RTLD_LAZY) != nil { got.append(name) }
+            }
+            let ms = (CACurrentMediaTime() - t0) * 1000
+            DispatchQueue.main.async { HitchLog.shared.note(String(format: "warm libraries %@ %.0f ms", got.joined(separator: " "), ms)) }
+        }
+    }
+}
+
     // (run 174: tap-artist-portrait's first tap waited ~110 ms in each of its two snapshots, repeats ~40 ms; posture-
     // artist's first fold waited 750 ms in the still's).
     private static var snapped = false
