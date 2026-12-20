@@ -273,7 +273,7 @@ struct ArtistStats: View {
                 ].compactMap { $0 }).padding(.horizontal, S.margin)
                 let when = WhenFigures.items(stats.artistStory, noun: "artists")
                 if !when.isEmpty { BigFigures(items: when).padding(.horizontal, S.margin) }
-                if let st = stats.artistStory, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? Z.magenta) }
+                if let st = stats.artistStory, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? Z.magenta, known: ArtStore.shared.palette(s.art) != nil) }
                 if let st = stats.artistStory, !st.top.isEmpty {
                     VStack(alignment: .leading, spacing: S.head) {
                         SectionHead(text: "your top songs")

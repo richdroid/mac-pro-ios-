@@ -215,6 +215,28 @@ struct AfterTurn<C: View>: View {
     }
 }
 
+// WP7's list entrance for what comes after its page is already on screen (run 172 review item 9 and P2: Charts stood as a
+// bare header 0.8 s, then its figures and ten rows cut in on one frame). Made while the thing that brought it is new
+// (`until`), each part rises 28 pt and fades in over 0.35 s on WP7's ExponentialEase out, 20 ms after the one above it;
+// made later (scrolled to, turned to) it is simply there. Decided once, when the part is first made.
+struct ArrivesLate: ViewModifier {
+    let index: Int
+    @State private var entering: Bool
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var still
+    init(until: Date, index: Int) { self.index = index; _entering = State(initialValue: Date() < until) }
+    func body(content: Content) -> some View {
+        let hidden = entering && !shown && !still
+        content
+            .opacity(hidden ? 0 : 1)
+            .offset(y: hidden ? 28 : 0)
+            .onAppear {
+                guard entering, !shown else { return }
+                withAnimation(.timingCurve(0.17, 1, 0.42, 1, duration: 0.35).delay(Double(min(index, 12)) * 0.02)) { shown = true }
+            }
+    }
+}
+
 // MARK: - The turnstile between pages
 
 // WP7's turnstile as one motion of the render server's (audit items 9-11). The push was a cut to black, ~0.45 s of black and

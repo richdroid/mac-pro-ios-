@@ -108,6 +108,9 @@ extension HistoryDB {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var stamp = 0       // the history's size when the cache was made
     @ObservationIgnored private var emptyRemote: Set<String> = []
+    @ObservationIgnored private(set) var arrived: [String: Date] = [:]
+    // Until when a chart's parts made now still enter (they were made because it just came), for the page on screen.
+    func entering(_ p: Period) -> Date { arrived[key(p, kind)].map { $0.addingTimeInterval(0.5) } ?? .distantPast }
 
     func key(_ p: Period, _ k: Kind) -> String { "\(p)|\(k.rawValue)" }
 
@@ -186,6 +189,9 @@ extension HistoryDB {
             if list.isEmpty { emptyRemote.insert(ck) }
         }
         cache[ck] = (list, sum)
+        // When it came: a chart that comes while its page is already on screen enters as WP7's list does (ArrivesLate),
+        // rather than cutting in on one frame (run 172 review item 9: a bare header 0.8 s, then figures and rows at once).
+        if !list.isEmpty { arrived[ck] = Date() }
     }
 
     func reloadBump() {
@@ -415,7 +421,7 @@ struct ChartsTab: View {
                     .padding(.horizontal, S.margin).padding(.vertical, S.section)
             }
         }
-        figures(hit.1, p)
+        figures(hit.1, p).modifier(ArrivesLate(until: p == m.period ? m.entering(p) : .distantPast, index: 0))
         if withCollage { collage(hit.0, current: p == m.period).id("collage") }
     }
 
@@ -560,7 +566,12 @@ struct ChartsTab: View {
             VStack(alignment: .leading, spacing: S.head) {
                 if titled { SectionHead(text: "top \(m.kind.noun)") }
                 LazyVStack(spacing: 0) {
-                    ForEach(shown) { e in EntryRow(e: e, context: "chart", peak: entries.first?.plays) }
+                    ForEach(Array(shown.enumerated()), id: \.element.id) { i, e in
+                        EntryRow(e: e, context: "chart", peak: entries.first?.plays)
+                            .modifier(ArrivesLate(until: current ? m.entering(m.period) : .distantPast, index: 1 + i))
+                            // The films tap the first row of the chart in front by name (run 172: a fraction missed it).
+                            .modifier(FilmAim(name: current && e.id == shown.first?.id ? "row1" : ""))
+                    }
                 }
                 if entries.count > 10 {
                     Button { all.toggle() } label: {

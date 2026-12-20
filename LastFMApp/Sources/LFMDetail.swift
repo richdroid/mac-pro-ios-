@@ -251,9 +251,15 @@ struct YourTide: View {
     // The colour it was drawn in before the cover's own came (and how far the new one has faded in over it): the tide was
     // drawn in the accent's violet and cut to the cover's amber in one frame half a second after the page landed (run 165
     // review, tapU-fine.jpg 23.75). It now fades from one to the other over 250 ms (WinJS fadeIn).
+    // Whether `tint` is the cover's own colour (not the stand-in accent while the cover's is worked out).
+    var known = true
     @State private var drawn: Color?
     @State private var old: Color?
     @State private var mix: Double = 1
+    // The first cover colour it is drawn in stays (run 172 review item 1 and P2: it still changed after landing, dark red to
+    // amber upright and teal to violet open flat, as a later cover, or none yet, came for the page). Only a stand-in drawn
+    // before any cover colour was known gives way, once, by the fade.
+    @State private var locked: Color?
     var body: some View {
         let few = story.plays < 50 || story.months.values.filter { $0 > 0 }.count < 6
         // A tide needs more than one month to be a shape: one dot in an empty card is bare (run 27). The figures above
@@ -263,13 +269,16 @@ struct YourTide: View {
                 SectionHead(text: "your tide")
                 ZStack {
                     if let old { shape(few, old) }
-                    shape(few, drawn ?? tint).opacity(old == nil ? 1 : mix)
+                    shape(few, locked ?? drawn ?? tint).opacity(old == nil ? 1 : mix)
                 }
                 .card()
             }
             .padding(.horizontal, S.margin)
+            .onAppear { if known, locked == nil, drawn == nil { locked = tint } }
             .onChange(of: tint) { was, now in
+                guard locked == nil else { return }
                 old = drawn ?? was; drawn = now; mix = 0
+                if known { locked = now }
                 withAnimation(.linear(duration: W8.fadeIn)) { mix = 1 } completion: { old = nil }
             }
         }
@@ -454,7 +463,7 @@ struct ArtistPage: View {
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .artist, artist: name, album: cover?.album ?? "", image: cover?.url))) { EmptyView() }
         } rest: {
-            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent) }
+            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil) }
             topTracks
             AfterTurn {
             if let st = story { Panorama(title: "albums", items: st.albums) }
@@ -593,7 +602,7 @@ struct AlbumPage: View {
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .album, artist: artist, album: album, image: image))) { EmptyView() }
         } rest: {
-            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent) }
+            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil) }
             tracks(ref)
             AfterTurn {
             if let info, info.wiki != nil || !info.tags.isEmpty {
@@ -704,7 +713,7 @@ struct TrackPage: View {
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: s.image))) { EmptyView() }
         } rest: {
-            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent) }
+            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil) }
             AfterTurn {
             if let info, info.summary != nil || !info.tags.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {
