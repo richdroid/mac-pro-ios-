@@ -323,8 +323,11 @@ struct StartGrid: View {
         .offset(chosen ? layout.drag : .zero)
         .zIndex(chosen ? 1 : 0)
         .position(x: s.x + s.w / 2, y: s.y + s.h / 2)
-        .animation(W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)), value: s.x)
-        .animation(W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)), value: s.y)
+        // Moved by the edit state only (a tile moved, resized or unpinned). A new size (a fold, a turn) places them at once:
+        // run 176 review, #40 (posture-home 22.0-22.3), after a fold Start stood with its tiles where a passing size put them
+        // and they glided to the real places under a busy main thread, read as a cut.
+        .animation(editing ? W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)) : nil, value: s.x)
+        .animation(editing ? W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)) : nil, value: s.y)
     }
 
     private func dragGesture(_ t: StartTile, _ s: StartPlacement.Spot, _ place: StartPlacement) -> some Gesture {

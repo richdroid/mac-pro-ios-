@@ -1456,7 +1456,13 @@ struct PostureFreeze: ViewModifier {
     private var began: CFTimeInterval = 0
     private var gen = 0
     // The still fades into the new layout over WinJS's crossFade time, a little longer so the eye reads it as one motion.
+    // Linear (run 176 review, #40: on the ease-out most of the fade fell inside its first 0.1 s and the film showed one
+    // mixed frame, a cut; WinJS's crossFade is linear).
     nonisolated static let fade = 0.25
+    // The still's one scale for this fold, chosen the first time it is fitted to the turned window and kept (run 176 review,
+    // #40: the still stepped through three or four sizes in half a second, posture-home 21.3-21.8, posture-inner 106.2-107.3:
+    // each later notice and each tick that found the cover off the window's size fitted it again at another scale).
+    private var scale: CGFloat?
 
     // Up now, and when it last went (the panorama's sections out of sight are made only after it has faded).
     var isUp: Bool { cover != nil }
@@ -1498,10 +1504,12 @@ struct PostureFreeze: ViewModifier {
             let c = UIView(frame: win.bounds)
             c.backgroundColor = .black
             c.isUserInteractionEnabled = true
-            c.autoresizingMask = []
+            // The cover follows the window's bounds; the tick keeps the still centred in it (at its one scale).
+            c.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             snap.bounds = CGRect(origin: .zero, size: old)
             snap.center = CGPoint(x: old.width / 2, y: old.height / 2)
             snap.isUserInteractionEnabled = false
+            scale = nil
             c.addSubview(snap)
             win.addSubview(c)
             cover = c
@@ -1526,7 +1534,10 @@ struct PostureFreeze: ViewModifier {
     private func fit(_ size: CGSize) {
         guard let c = cover, let snap = c.subviews.first else { return }
         let o = snap.bounds.size
-        let k = max(size.width / max(1, o.width), size.height / max(1, o.height))
+        // Life size until the window turns; then one scale, kept for the rest of the fold.
+        let turned = abs(size.width - o.width) > 1 || abs(size.height - o.height) > 1
+        if turned, scale == nil { scale = max(size.width / max(1, o.width), size.height / max(1, o.height)) }
+        let k = scale ?? 1
         UIView.performWithoutAnimation {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             c.layer.removeAllAnimations(); snap.layer.removeAllAnimations()
@@ -1557,15 +1568,20 @@ struct PostureFreeze: ViewModifier {
         // free again), 0.1 s at least, or 1.5 s at most.
         let win = cover?.window
         let sized = win.map { abs($0.bounds.width - target.width) < 2 && abs($0.bounds.height - target.height) < 2 } ?? true
-        // Centred in the window as it now is (the cover follows the window's size).
-        if let c = cover, let w = win, abs(c.bounds.width - w.bounds.width) > 0.5 || abs(c.bounds.height - w.bounds.height) > 0.5 { fit(w.bounds.size) }
-        guard (sized && onTime >= 3 && now - releasedAt > 0.1) || now - releasedAt > 1.5 else { return }
+        // Centred in the window as it now is (the cover follows the window's size; the scale never changes here).
+        if let c = cover, let w = win, let snap = c.subviews.first,
+           abs(c.bounds.width - w.bounds.width) > 0.5 || abs(c.bounds.height - w.bounds.height) > 0.5
+            || abs(snap.center.x - c.bounds.midX) > 0.5 || abs(snap.center.y - c.bounds.midY) > 0.5 { fit(w.bounds.size) }
+        // Six frames on time (0.1 s) after the new layout is in: the layout's own late passes (the hub's tiles placed for a
+        // passing size, then for the real one) are over before the fade, so the fade shows the page at rest, never a
+        // partial one that then jumps (run 176 review: Start stood with its tiles in another arrangement, then cut).
+        guard (sized && onTime >= 6 && now - releasedAt > 0.1) || now - releasedAt > 1.5 else { return }
         l.invalidate(); link = nil
         guard let c = cover else { return }
         cover = nil
         downAt = now + Self.fade
         HitchLog.shared.note(String(format: "posture fade after %.0f ms (%.0f ms from the turn)", (now - releasedAt) * 1000, (now - began) * 1000))
-        UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) { c.alpha = 0 } completion: { _ in c.removeFromSuperview() }
+        UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { c.alpha = 0 } completion: { _ in c.removeFromSuperview() }
     }
 }
 // Told before the window changes size: a child of the root hosting controller, which hands viewWillTransition down.
