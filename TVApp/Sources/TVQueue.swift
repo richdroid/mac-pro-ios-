@@ -165,7 +165,9 @@ struct QueueRows: View {
     let toTop: (Int) -> Void
     // Where the list's scroll view stands on the screen, and a way to scroll it (it answers how far it really went): a row held
     // near either edge carries the list with it.
-    var viewport: CGRect = .zero
+    // Read when a drag starts, never observed: kept by the list in a box, so its frame changing at every frame of Up next's
+    // open no longer redraws the list and every row (gate brief r12, item 2).
+    var viewport: () -> CGRect = { .zero }
     var scroll: ((CGFloat) -> CGFloat)? = nil
     @ObservedObject private var store = QueueStore.shared
     @State private var dragging: String?
@@ -221,6 +223,7 @@ struct QueueRows: View {
         // Held near the top or the foot of the list, it scrolls (faster the nearer the edge) and the row keeps its place under the
         // finger, so a song can be carried far through a long queue.
         .task(id: dragging) {
+            let viewport = self.viewport()
             guard dragging != nil, let scroll, viewport.height > 0 else { return }
             while !Task.isCancelled {
                 guard (try? await Task.sleep(nanoseconds: 16_000_000)) != nil else { return }
@@ -334,7 +337,9 @@ struct QueueList: View {
     @State private var position = ScrollPosition(edge: .top)
     @State private var scrollY: CGFloat = 0
     @State private var maxY: CGFloat = 0
-    @State private var viewport: CGRect = .zero
+    // Where the list stands on screen, for a row carried near its edges; a box, not state, so it moves nothing as it changes.
+    final class Viewport { var rect: CGRect = .zero }
+    @State private var viewport = Viewport()
     // Scrolls by `dy` (within the list) and says how far it went.
     private func scrollBy(_ dy: CGFloat) -> CGFloat {
         let to = min(max(scrollY + dy, 0), maxY), moved = to - scrollY
@@ -342,6 +347,7 @@ struct QueueList: View {
         return moved
     }
     var body: some View {
+        let _ = SwipeLog.mark("body queue list")
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if queue.items.isEmpty {
@@ -354,7 +360,7 @@ struct QueueList: View {
                         ArrangeButton()
                     }
                     QueueRows(items: queue.items, move: { queue.move($0, to: $1) }, remove: { queue.remove($0) },
-                              jump: { queue.jump($0); dismiss() }, toTop: { queue.moveToTop($0) }, viewport: viewport, scroll: scrollBy)
+                              jump: { queue.jump($0); dismiss() }, toTop: { queue.moveToTop($0) }, viewport: { [viewport] in viewport.rect }, scroll: scrollBy)
                     if queue.total > queue.items.count {
                         Text("\(queue.total - queue.items.count) more after these").font(.footnote).foregroundStyle(.secondary).padding(.vertical, 14)
                     }
@@ -367,7 +373,7 @@ struct QueueList: View {
         .onScrollGeometryChange(for: CGPoint.self) {
             CGPoint(x: $0.contentOffset.y + $0.contentInsets.top, y: max(0, $0.contentSize.height - $0.containerSize.height + $0.contentInsets.top + $0.contentInsets.bottom))
         } action: { _, p in scrollY = p.x; maxY = p.y }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { viewport = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { viewport.rect = $0 }
         .task(id: front) {
             guard front else { queue.want(12); return }
             queue.want(500)

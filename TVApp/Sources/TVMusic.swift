@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // The Music tab (Richard, 2026-11-29: "music player back: editable queue, shuffle, lyrics and Up next, laid out like the
 // Apple Music-style player he approved on 11-21"; 2026-12-02: "Music gets its own tab (Watch, Remote, Music, Search) with
@@ -103,6 +106,10 @@ struct MusicTab: View {
     // keys; the same key closes it (rework 1202 §5.3; 12-16 designer review: a floating sheet with Done and Reorder).
     @ObservedObject private var showing = QueueStore.shared.showing
     @State private var listKept = false
+    // The scroll view's clip, lifted while Up next is open or closing so its list can run past the scroll view's frame to
+    // the screen's foot (folded, under the home indicator). Set once at the open and once after the close, never per frame:
+    // r12 tied it to the page being at its top, which the open's own move could flip as it went (gate brief r12, item 2).
+    @State private var clipLifted = false
     // The scroll view's foot on screen (under the tab bar) and how much of it the bars cover.
     @State private var pageFoot = MusicFoot.Value()
     var music: TVStatus.Music? { model.nowMusic }
@@ -133,14 +140,7 @@ struct MusicTab: View {
                     Color.clear.overlay(alignment: .top) {
                         if q || listKept {
                             QueueList(dismiss: { withAnimation(Self.queueSpring) { showing.on = false } }, foot: pageFoot.covered)
-                                .mask {
-                                    if queueFades {
-                                        VStack(spacing: 0) {
-                                            Color.black
-                                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28)
-                                        }
-                                    } else { Color.black }
-                                }
+                                .modifier(FootFade(on: queueFades))
                         }
                     }
                     .allowsHitTesting(q)
@@ -253,6 +253,7 @@ struct MusicTab: View {
         .settledAnimation(.easeOut(duration: 0.25), value: mintHome.rows.map(\.title))
     }
     var body: some View {
+        let _ = SwipeLog.mark("body music")
         Group {
             // One copy of the cover, the names and the keys at any moment, moved by PlayerLayout on the one spring, and only
             // the queue list itself coming and going (gate A on r7, real-q-mid; r9, E).
@@ -284,9 +285,9 @@ struct MusicTab: View {
                     }
                     .scrollDisabled(q)
                     // Up next's list runs past the scroll view's frame to the window's foot (folded, under the home indicator),
-                    // so the scroll view doesn't cut it there while it's open or closing. Only at the page's top, so content
-                    // scrolled above never shows over the heading while the open scrolls back up.
-                    .scrollClipDisabled((q || listKept) && atTop)
+                    // so the scroll view doesn't cut it there while it's open or closing. Lifted only with the page at its top,
+                    // so content scrolled above never shows over the lip while the open scrolls back up (clipLifted).
+                    .scrollClipDisabled(clipLifted)
                     // Opened from further down the page (the key is beside the song's name), the player goes back to the top
                     // with the same move.
                     .onChange(of: q) { _, on in if on { withAnimation(Self.queueSpring) { proxy.scrollTo(Self.topID, anchor: .top) } } }
@@ -305,10 +306,24 @@ struct MusicTab: View {
         .animation(Self.queueSpring, value: showing.on)
         // The list stays in its slot until the close has carried it below the page, then goes.
         .onChange(of: showing.on && hasSong) { _, on in
-            if on { listKept = true; return }
+            #if os(iOS)
+            HitchLog.shared.note(on ? "queue open" : "queue close")
+            #endif
+            if on {
+                listKept = true
+                // The clip is lifted once per open, never toggled as the page moves: at once from the page's top, else once
+                // the open has carried the page back up to it.
+                if atTop { clipLifted = true } else {
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 450_000_000)
+                        if showing.on && hasSong { clipLifted = true }
+                    }
+                }
+                return
+            }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 700_000_000)
-                if !(showing.on && hasSong) { listKept = false }
+                if !(showing.on && hasSong) { listKept = false; clipLifted = false }
             }
         }
         // Leaving the tab closes Up next, so Music opens on the player next time.
@@ -477,15 +492,54 @@ private struct MusicFoot: ViewModifier {
         var covered: CGFloat { inset + max(0, window - y) }
     }
     @Binding var value: Value
+    // The window's foot in the same space as the scroll view's frame (global is the window's): taken from the screen the
+    // root measures (Hand.screen) and the window itself. r12 measured it with a background told to ignore the bottom safe
+    // area, but the strip under the scroll view is not a safe area at that level, so it came back equal to the scroll
+    // view's foot and the list still stopped 34 pt short folded (gate brief r12, L). Only a strip of up to 60 pt counts:
+    // anything more is a page laid out above something else, not the home indicator's room.
+    static func windowFoot(_ y: CGFloat) -> CGFloat {
+        var w = Hand.shared.screen.maxY
+        #if canImport(UIKit)
+        if let win = Self.window {
+            w = max(w, win.bounds.maxY)
+        }
+        #endif
+        return w > y && w - y <= 60 ? w : y
+    }
+    #if canImport(UIKit)
+    static var window: UIWindow? {
+        let all = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        return all.first(where: \.isKeyWindow) ?? all.first
+    }
+    #endif
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGSize.self) { CGSize(width: $0.frame(in: .global).maxY, height: $0.safeAreaInsets.bottom) } action: { v in
-                if abs(value.y - v.width) > 1 || abs(value.inset - v.height) > 1 { value.y = v.width; value.inset = v.height }
+                let w = Self.windowFoot(v.width)
+                guard abs(value.y - v.width) > 1 || abs(value.inset - v.height) > 1 || abs(value.window - w) > 1 else { return }
+                value = Value(y: v.width, inset: v.height, window: w)
+                #if os(iOS)
+                // In the build's logs, so a list that stops short shows why in numbers (gate brief r12, L).
+                HitchLog.shared.mark(String(format: "music foot y=%.0f inset=%.0f window=%.0f screen=%.0f", v.width, v.height, w, Hand.shared.screen.maxY))
+                SwipeLog.note(String(format: "music foot y=%.0f inset=%.0f window=%.0f screen=%.0f", v.width, v.height, w, Hand.shared.screen.maxY))
+                #endif
             }
-            .background {
-                Color.clear.ignoresSafeArea(.container, edges: .bottom)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { w in if abs(value.window - w) > 1 { value.window = w } }
+    }
+}
+// Folded, with no bar over the page's foot, Up next's list fades out itself in its last points. Only there: the mask is an
+// offscreen pass for the whole list at every frame of the open, and upright, where the tab bar's own fade covers the foot,
+// a plain black mask still cost it (gate brief r12, item 2: open frames 118 and 189 ms apart, 361 ms hitches).
+private struct FootFade: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on {
+            content.mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                }
             }
+        } else { content }
     }
 }
 private struct MusicWidth: ViewModifier {
