@@ -4044,18 +4044,23 @@ struct VideoProgress: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             let now = position(at: ctx.date), shown = scrub ?? target ?? now
-            let known = live && session.position != nil
+            // Opening on a recent kept reading (the picture and words already stand at full strength from it), the bar and times
+            // stand with them, still, where that reading left them: hidden until the first fresh reading, they came in with
+            // it, by a cut folded where a 193 ms main turn after that reading ate their fade (r15 cold-open-folded 7.876 ->
+            // 7.983 s; r14 7.503 -> 7.567 s). Nothing ticks or can be dragged until the TV has answered.
+            let kept = model.staleStatus && model.keptFresh && !locked
+            let known = (live || kept) && session.position != nil
             let ahead = scrub == nil && target == nil && seeker.offset(for: session) != 0
             // No length yet (the real bridge has none for some episodes, or for the first 20 s): only where it's got to, in
             // the middle of the bar's place, never an empty track that looks like a bar and does nothing (r32). Nor before the
             // TV has said where it is (connecting): then the place is empty, not a grey bar claiming one (r33).
-            let bar = (duration > 0 || seeking) && !model.staleStatus
+            let bar = (duration > 0 || seeking) && (!model.staleStatus || kept)
             // One time label throughout: alone it sits in the middle, and when the length comes it moves to its place under
             // the bar's start as the bar fades in, rather than one fading out as another fades in, two "0:23"s at once (r33).
             VStack(spacing: 0) {
                 Group {
                     if scrubbable {
-                        ScrubBar(value: known && duration > 0 ? shown : nil, total: duration, enabled: canSeek, busy: seeking,
+                        ScrubBar(value: known && duration > 0 ? shown : nil, total: duration, enabled: canSeek, knob: canSeek || kept, busy: seeking,
                                  confirmed: ahead && duration > 0 ? confirmed(at: ctx.date) : nil,
                                  scrub: $scrub, tickEvery: 10000, label: clock) { seek(to: $0) }
                             .opacity(locked ? 0.4 : 1).allowsHitTesting(!locked && bar)
@@ -4127,11 +4132,18 @@ struct Ambience: View {
             // is laid on its own black, so either one alone covers the wall, and the crossfade is old to new with nothing
             // darker between.
             if let under = store.under { layer(under).transition(.identity) }
+            // A picture cleared (nothing on any more) fades out where it was, on the turn's curve, by itself: its removal
+            // transition didn't run, so the picture behind the wall went in one frame at film to home and only the colour
+            // eased after it (r15 remote-cycle-folded 13.46 -> 14.083 s, (60,46,49) -> (35,25,25) with nothing else moved).
+            if let gone = store.leaving {
+                layer(gone).modifier(FadeAway(curve: appeared ? PictureTurn.curve : nil)).id(store.leavingID).transition(.identity)
+            }
             if let small = store.image {
                 layer(small)
-                    // A new picture crossfades over the last, in place.
+                    // A new picture crossfades over the last, in place. Going, it goes at once: the last one is whole under it
+                    // (under) when another comes, and fading by itself (leaving) when nothing does.
                     .id(store.key)
-                    .transition(.opacity)
+                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
             }
             // Only the colour eases, and only the colour: an animation on the whole backdrop would grow it from a corner
             // as a page lays out. On the picture's own curve.
@@ -4146,6 +4158,15 @@ struct Ambience: View {
         .onDisappear { appeared = false }
         // A tab left is kept under the rail, not taken down: arriving back, it's simply there, as on a first appearance.
         .onChange(of: front) { _, f in if !f { appeared = false } else { Task { appeared = true } } }
+    }
+}
+// Full strength in its first frame, then out on the curve given (at once with none).
+private struct FadeAway: ViewModifier {
+    let curve: Animation?
+    @State private var away = false
+    func body(content: Content) -> some View {
+        content.opacity(away ? 0 : 1)
+            .onAppear { if let curve { withAnimation(curve) { away = true } } else { away = true } }
     }
 }
 extension Ambience {
@@ -4165,6 +4186,9 @@ final class AmbienceStore: ObservableObject {
     @Published private(set) var key: String?
     // The picture before this one, drawn whole under it while it fades in.
     @Published private(set) var under: TVImage?
+    // The picture just cleared, fading out by itself (Ambience's FadeAway), and which clearing it was.
+    @Published private(set) var leaving: TVImage?
+    @Published private(set) var leavingID = 0
     // The last few, so going back to something played lately needs no fetching.
     private var recent: [(art: String, image: TVImage, band: Color?)] = []
     private var wanted: String?
@@ -4205,7 +4229,16 @@ final class AmbienceStore: ObservableObject {
         guard image != nil || band != nil else { return }
         PicLog.note("wall cleared")
         wanted = nil
+        var quiet = Transaction(); quiet.disablesAnimations = true
+        withTransaction(quiet) { leaving = image; leavingID += 1 }
+        let mine = leavingID
         withAnimation(PictureTurn.curve) { under = nil; image = nil; band = nil; key = nil }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard let self, self.leavingID == mine, self.leaving != nil else { return }
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { self.leaving = nil }
+        }
         // Nor kept for the next launch: it opens on the plain wall it closed on.
         #if canImport(UIKit)
         UserDefaults.standard.removeObject(forKey: "ambienceArt"); UserDefaults.standard.removeObject(forKey: "ambienceBand")

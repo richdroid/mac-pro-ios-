@@ -810,21 +810,21 @@ final class TVModel {
         if turnBare != nil { turnBare = nil }
         let heldAt = Date()
         #if os(iOS)
-        HitchLog.shared.note("turn hold \(key)\(cold ? " (first reading)" : "") waits \(missing.count) picture(s)\(wallMissing && !cold ? " and the wall" : "")\(screen ? " and the live screen" : "")")
+        HitchLog.shared.note("turn hold \(key)\(cold ? " (first reading)" : "") waits \(missing.count) picture(s)\(wallMissing ? " and the wall" : "")\(screen ? " and the live screen" : "")")
         #endif
-        PicLog.note("turn hold \(key)\(cold ? " (first reading)" : "") for \(missing.map(\.lastPathComponent).joined(separator: ", "))\(wallMissing && !cold ? " and the wall" : "")\(screen ? " and the live screen" : "")")
+        PicLog.note("turn hold \(key)\(cold ? " (first reading)" : "") for \(missing.map(\.lastPathComponent).joined(separator: ", "))\(wallMissing ? " and the wall" : "")\(screen ? " and the live screen" : "")")
         // The fetches run on their own, and the turn waits for them only up to its time: in a task group, the group's end
         // also waited for a fetch that ignores cancellation, so a slow wall or poster held the reading 1.5 to 2.4 s, not
         // 1.2 (r13 logs: "turn land after 2418 ms" on a first reading waiting only for the wall).
-        // Opening, the wall is fetched beside the picture but never waited for: in r14 the first reading's fetches were one
-        // group, so a missing picture held the reading for its wall as well (TVModel, gate A on r14, d0b8639's leftovers).
+        // Opening, a reading held for its picture waits for its wall too, within the same 0.6 s: r15 fetched the wall beside
+        // it unwaited (as d0b8639's text said), and Heat's wall then came 1.3 s after its picture, by a cut
+        // (remote-cycle-folded 8.815 -> 10.156 s). Only a missing wall alone never holds the first reading (above).
         let fetched = TurnFetch()
         let wallToo = wall
-        if cold, let wallToo, wallMissing { Task { await AmbienceStore.shared.prepare(wallToo) } }
         Task {
             await withTaskGroup(of: Void.self) { all in
                 for u in missing { all.addTask { await ImageStore.shared.prepare(u) } }
-                if !cold, let wallToo { all.addTask { await AmbienceStore.shared.prepare(wallToo) } }
+                if let wallToo { all.addTask { await AmbienceStore.shared.prepare(wallToo) } }
             }
             fetched.done = true
         }

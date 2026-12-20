@@ -117,9 +117,11 @@ final class NextUp: ObservableObject {
     static let shared = NextUp()
     // The show on, and the episode of it that's playing, for its episode list over the Remote and Playing.
     struct Series: Equatable, Codable { let imdb: String, title: String, art: String, current: String }
-    @Published private(set) var next: MediaItem?
+    // Logged for the build's films: ⏭ greyed over an episode with a next one, 2-5 s after it came on (r15 remote-cycle-upright
+    // 19.72 s, folded 39.0-41.5 s; r14 too), and nothing said why.
+    @Published private(set) var next: MediaItem? { didSet { if next?.id != oldValue?.id { PicLog.note("nextup next \(oldValue?.subtitle ?? "none") -> \(next?.subtitle ?? "none")") } } }
     @Published private(set) var previous: MediaItem?
-    @Published private(set) var series: Series?
+    @Published private(set) var series: Series? { didSet { if series != oldValue { PicLog.note("nextup series \(oldValue.map { $0.title + " " + $0.current } ?? "none") -> \(series.map { $0.title + " " + $0.current } ?? "none")") } } }
     private var key = ""
     private static var metas: [String: StremioMeta] = [:]
     static func remember(_ m: StremioMeta, for imdb: String) { metas[imdb] = m }
@@ -345,6 +347,8 @@ struct ScrubBar: View {
     let value: Double?
     let total: Double
     var enabled = true
+    // The knob at the head, drawn whenever it can be dragged, and also on a bar shown still (a kept reading, on opening).
+    var knob: Bool? = nil
     var busy = false
     // Where the TV is known to be, when the bar is ahead of it by jumps on their way, and whether to show they're slow.
     var confirmed: Double? = nil
@@ -381,7 +385,7 @@ struct ScrubBar: View {
                 // A knob at the head, so the bar reads as something to drag (12-16 first-time user review: "nothing shows
                 // it can be dragged"); larger under the finger.
                 .overlay(alignment: .leading) {
-                    if enabled, total > 0, let v = scrub ?? value {
+                    if knob ?? enabled, total > 0, let v = scrub ?? value {
                         let d: CGFloat = scrub == nil ? 14 : 24
                         Circle().fill(.white).frame(width: d, height: d).shadow(color: .black.opacity(0.35), radius: 3, y: 1)
                             .offset(x: g.size.width * CGFloat(min(1, max(0, v / total))) - d / 2)
