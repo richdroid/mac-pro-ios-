@@ -20,6 +20,20 @@ struct LastFMApp: App {
         // page's push: 693 ms of the first hub's opening in the profile films (MTLCreateSystemDefaultDevice under dyld,
         // RenderBox's shared device). Opened here, off the main thread, while home comes up; later it is only looked up.
         DispatchQueue.global(qos: .utility).async { _ = MTLCreateSystemDefaultDevice() }
+        // The launch's steps in the launch log (run 173 review, #32: 2.4 s between "app init" and "root appeared"
+        // unexplained). Probe 173's samples: UIKit's accessibility start (CI's simulator runs with it on) 4.6-5.4 s, then
+        // didFinishLaunching, the scene, and the first commit, ~1 s of which was home's view tree resolving its types and
+        // the panorama laying out all four sections (now only the one at rest and the one peeking in).
+        #if canImport(UIKit)
+        if LaunchLog.on {
+            let nc = NotificationCenter.default
+            for (n, what) in [(UIApplication.didFinishLaunchingNotification, "did finish launching"), (UIScene.willConnectNotification, "scene connect"),
+                              (UIScene.didActivateNotification, "scene active")] {
+                var token: NSObjectProtocol?
+                token = nc.addObserver(forName: n, object: nil, queue: .main) { _ in LaunchLog.mark(what); if let token { nc.removeObserver(token) } }
+            }
+        }
+        #endif
     }
     var body: some Scene {
         WindowGroup {

@@ -121,7 +121,9 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         // Made again after launch (a turn back from the sideways hub, a fold): only the section at rest and the one peeking in
         // are made now, the others one at a time once it is on screen (run 172, prof-posture-home: viewIsAppearing laid out
         // all four, 271 ms of the turn's 837 ms layout).
-        let fresh = geo == nil && !FirstFrames.launching && sections.count > 2
+        // At launch too (run 173 review, #32: the launch's first commit spent ~200 ms of main CPU in layAll making all four
+        // sections, two of them out of sight, before the first frame).
+        let fresh = geo == nil && sections.count > 2
         let resized = geo.map { $0 != g } ?? true
         if let old = geo, old.sec != g.sec { p = CGFloat(page) * g.sec }
         if geo == nil { p = CGFloat(page) * g.sec }
