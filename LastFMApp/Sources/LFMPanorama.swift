@@ -173,6 +173,12 @@ struct PanoramaStrip: UIViewControllerRepresentable {
             let w = wait; wait = 0.02
             DispatchQueue.main.asyncAfter(deadline: .now() + w) { [weak self] in
                 guard let self, gen == self.stageGen, let g = self.geo else { return }
+                // Never under a fold's still (run 173 review, #40: the sections out of sight were made while the still
+                // waited for frames on time, and it stood the longer for them): after it has faded.
+                #if canImport(UIKit)
+                let ps = PostureStill.shared
+                if ps.isUp || CACurrentMediaTime() < ps.downAt + 0.05 { wait = 0.1; next(); return }
+                #endif
                 guard let i = self.staged.keys.sorted(by: { self.ringDistance($0) < self.ringDistance($1) }).first, let v = self.staged.removeValue(forKey: i) else { return }
                 let h = self.hosts[i]
                 h.rootView = v
