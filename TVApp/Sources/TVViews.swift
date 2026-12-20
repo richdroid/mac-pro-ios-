@@ -1061,15 +1061,15 @@ struct MirrorView: View {
     var film: URL? {
         // Mint's song: its cover, sharp on its blur, never the dark box the capture of Mint's screen often was (audit of
         // 5b7b503).
-        if model.musicIsCurrent, let m = model.nowMusic, !m.art.isEmpty { return URL(string: m.art) }
-        // Opening, before the first fresh reading: the last picture this Remote drew, read from its disk copy before the
-        // first frame (TVModel.init), dimmed, and nothing else, so the picture changes at most once, by one fade, to what's
-        // on (gate A on r7: an empty box, a glyph, then the art, in his main posture).
-        if model.staleStatus, model.starting == nil, let k = UserDefaults.standard.string(forKey: Self.keptKey), let u = URL(string: k) { return u }
-        // Opening, before a fresh reading: the song the kept status had on, rather than an empty box and then the TV's
-        // glyph for seconds (pre-gate on r1, tour 11.6-14.6 s).
-        if model.staleStatus, model.starting == nil, !model.videoIsCurrent, let m = model.nowMusic, !m.art.isEmpty,
-           m.playing || model.status?.app == "com.codex.musicwebtv" { return URL(string: m.art) }
+        // Opening, before a fresh reading: the song the kept reading had on (keptSongOn, the terms its name and keys stand
+        // on), rather than an empty box and then the TV's glyph for seconds (pre-gate on r1, tour 11.6-14.6 s).
+        if model.musicIsCurrent || model.keptSongOn, let m = model.nowMusic, !m.art.isEmpty { return URL(string: m.art) }
+        // Opening, before the first fresh reading, the picture is the kept reading's own, worked out from it exactly as a
+        // fresh reading's is below, so the picture, its words and the keys are all one reading's. The last picture drawn
+        // (keptKey) was taken as the picture whatever the kept reading said: a song's cover with no name over the home
+        // screen's row, which the first reading then turned in two steps (gate A on r22, A: folded 7.05-7.557 s, upright
+        // 11.44-14.1 s). The kept reading's picture is decoded from its disk copy before the first frame (TVModel.init), so
+        // it is still drawn from the first frame (gate A on r7).
         guard model.mirrorLive else { return nil }
         // Including the status kept from last time, on opening, so the first frame is the poster it'll stay, not the last
         // still of the screen swapped for the poster a moment later (r17).
@@ -1148,7 +1148,8 @@ struct MirrorView: View {
                 PosterOnBlur(url: film)
                 // The kept picture at full strength from the first frame, unless the kept reading is truly old (gate A on r8,
                 // note: dimmed 2.9 s, then brightened at once with the transport row).
-                .opacity(model.staleStatus && model.starting == nil && !model.keptFresh ? 0.6 : 1)
+                // Moved frame by frame with the rest of the face (TurnOpacity), so an old kept face brightens with its keys.
+                .modifier(TurnOpacity(p: model.keptOld ? 0.6 : 1))
                 .id(film)
                 .transition(.pictureSwap)
             } else if let s = model.starting, !s.played {
@@ -3210,7 +3211,8 @@ struct Transport: View {
     // Nothing heard yet this launch, and the kept reading too old to stand for now. A recent kept reading draws the row at
     // full strength with its kept play state (gate A on r8, note: 40 % for 2.9 s on every cold open); a press before the
     // answer goes as one with no known state (togglePlay's stale path).
-    var connecting: Bool { playing == nil && starting == nil && model.staleStatus && !model.keptFresh }
+    // A kept song's keys the same (gate A on r22, A): the old kept face is dimmed whole, picture and keys alike.
+    var connecting: Bool { model.keptOld }
     // The Mac or the TV out of reach: nothing this row sends would land.
     var unreachable: Bool { playing == nil && (!model.reachable || (!model.staleStatus && model.status?.online == false)) }
 }
@@ -4291,6 +4293,34 @@ final class AmbienceStore: ObservableObject {
         if let band { let c = UIColor(band).cgColor.components ?? []; if c.count >= 3 { UserDefaults.standard.set(Array(c.prefix(3)).map(Double.init), forKey: "ambienceBand") } }
         let file = Self.keptFile
         Task.detached(priority: .utility) { if let d = image.pngData() { try? d.write(to: file, options: .atomic) } }
+        #endif
+    }
+    // Opening: the wall kept from last time is the kept reading's own, as the Remote's picture is (gate A on r22, A): a wall
+    // written for another reading than the one kept beside it gave way to the first reading's by a turn of its own. Its
+    // picture is in memory by then, decoded before the first frame with its tiny copies (TVModel.init); nothing on, the
+    // app's own colour.
+    func adoptKept(_ art: String?, nothingOn: Bool) {
+        guard art != key else { return }
+        guard let art else {
+            if nothingOn { image = nil; band = nil; key = nil }
+            return
+        }
+        guard let u = URL(string: art), let small = ImageStore.shared.small(u, 6) else { return }
+        image = small; key = art; band = ImageStore.shared.cachedBand(u) ?? Self.average(small) ?? band
+    }
+    private static func average(_ i: TVImage) -> Color? {
+        #if canImport(UIKit)
+        guard let cg = i.cgImage else { return nil }
+        var px = [UInt8](repeating: 0, count: 8 * 8 * 4)
+        guard let c = CGContext(data: &px, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        c.draw(cg, in: CGRect(x: 0, y: 0, width: 8, height: 8))
+        var r = 0.0, g = 0.0, b = 0.0
+        for k in stride(from: 0, to: px.count, by: 4) { r += Double(px[k]); g += Double(px[k + 1]); b += Double(px[k + 2]) }
+        // As ImageStore.band works it out, so the first reading's own wall is the same colour.
+        let rgb = (r / 64 / 255, g / 64 / 255, b / 64 / 255), k = 0.42 / max(rgb.0, rgb.1, rgb.2, 0.01)
+        return Color(red: rgb.0 * k, green: rgb.1 * k, blue: rgb.2 * k)
+        #else
+        return nil
         #endif
     }
     // Whether this picture's wall is in hand, to be shown in the frame it's asked for.
