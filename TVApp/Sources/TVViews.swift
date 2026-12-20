@@ -460,7 +460,7 @@ struct Page<C: View>: View {
     func push(_ v: any Hashable) {
         if let r = v as? SettingsRoute, r == .root {
             guard settingsAt == nil else { return }
-            settingsAt = path.count
+            settingsAt = path.count + (heldPushes?.count ?? 0)
             SpeedMark.begin("settings")
         } else {
             // A page pushed straight over Settings (a launch's TV settings): Settings isn't seen until Back, so it isn't timed.
@@ -477,14 +477,22 @@ struct Page<C: View>: View {
     // changes whether the bar is shown. The tab's own page is laid out from the stack's top whether the bar is up or not
     // (liftsBar below), so the empty bar moves nothing on it.
     var liftsBar: Bool { !stripSide && tab != 0 && !barShown }
+    // Pushes made while the bar is going up wait behind the first, and all go on in the order they were asked: a second push
+    // in those two frames went on at once, ahead of the first, so Settings opened over the page asked for under it (gate A
+    // on r10, J: upright, status, connection, TV settings and apps on the TV all showed Settings on top).
     func appendLifting(_ v: any Hashable) {
+        if heldPushes != nil { heldPushes?.append(v); return }
         guard liftsBar, path.isEmpty, !barForPush else { path.append(v); return }
         barForPush = true
+        heldPushes = [v]
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 34_000_000)
-            path.append(v)
+            let all = heldPushes ?? []
+            heldPushes = nil
+            for x in all { path.append(x) }
         }
     }
+    @State private var heldPushes: [any Hashable]?
     // One for the lip and the pages alike: equal however often it's made again (PagePush.stack).
     var pagePush: PagePush { PagePush(push: { push($0) }, pop: { if !path.isEmpty { path.removeLast() } }, stack: tab) }
     @State private var top = 0
