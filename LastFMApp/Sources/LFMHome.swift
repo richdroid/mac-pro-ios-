@@ -486,6 +486,11 @@ private struct PanIndicator: View {
             // His pages (an artist, an album, a song) next, once now playing is ready.
             if h == .nowPlaying { await DetailWarm.run(pane: pane) }
         }
+        #if canImport(UIKit)
+        // Last, folded or upright: the home a fold to landscape will show (Windows 8's hub), so the first fold doesn't
+        // resolve its types inside the turn.
+        if !pane { await HomeFormWarm.run() }
+        #endif
     }
     private static func render<V: View>(_ v: V, pane: Bool) {
         let b = Win.bounds.size
@@ -533,6 +538,26 @@ private struct PanIndicator: View {
 }
 
 #if canImport(UIKit)
+// The other home, made once off screen at the landscape size (run 176, prof-posture-home: the first fold to landscape spent
+// 650 ms of main thread inside the system's turn, 5.12-6.85 s, making Windows 8's hub for the first time, most of it
+// resolving its types: swift_conformsToProtocol 174 samples, getTypeByMangledName 116; the repeats don't pay that).
+// Only after every other warm, and only when no finger has touched for two seconds, so it never meets a tap.
+@MainActor enum HomeFormWarm {
+    private static var done = false
+    static func run() async {
+        guard !done else { return }
+        for _ in 0..<60 {
+            if HubWarm.quiet(), Date().timeIntervalSince(TouchClock.shared.lastTouch) > 2 { break }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        guard !Task.isCancelled, HubWarm.quiet(), Date().timeIntervalSince(TouchClock.shared.lastTouch) > 2 else { return }
+        done = true
+        let b = Win.bounds.size
+        let size = CGSize(width: max(b.width, b.height), height: min(b.width, b.height))
+        OffscreenWarm.host("home w8", MetroHub(go: { _, _, _ in }).environment(\.paneLayout, true), size: size)
+    }
+}
+
 // A view built for real at the window's size in a hosting controller that is never put in the window, then let go: every
 // type in it resolved, its UIKit-backed parts made, so the push that shows it later pays none of that. Marked off screen
 // (no drifting host, no film marks); its time goes in the hitch log.
@@ -555,8 +580,8 @@ private struct PanIndicator: View {
         DispatchQueue.main.async { a?.removeFromSuperview(); b?.removeFromSuperview() }
         HitchLog.shared.note(String(format: "warm snapshots %.0f ms", ms))
     }
-    static func host<V: View>(_ name: String, _ v: V, title: Bool = false) {
-        let size = Win.bounds.size
+    static func host<V: View>(_ name: String, _ v: V, title: Bool = false, size given: CGSize? = nil) {
+        let size = given ?? Win.bounds.size
         guard size.width > 100, size.height > 100,
               let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
         let t0 = CACurrentMediaTime()
