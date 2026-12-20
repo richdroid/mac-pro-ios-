@@ -116,6 +116,16 @@ final class ImageStore {
         UserDefaults.standard.set(Array(k.suffix(12)), forKey: "keptPictures")
     }
     func warmKept() { warm(Self.kept().compactMap(URL.init(string:))) }
+    // The apps' banners kept on disk, read and decoded now, before the first frame, as the kept picture is (primeNow): the
+    // Remote's tiles opened as blank boxes and their icons came in a moment later, open flat and sideways (gate A on r20,
+    // note). Small files, decoded to the tiles' size at most; the rest come through warm() as before.
+    func primeBanners(_ urls: [URL]) {
+        for u in urls.prefix(12) where cached(u) == nil {
+            guard let file = Self.bannerFile(u), let d = try? Data(contentsOf: file), let i = Self.decode(d, maxPixels: 1400) else { continue }
+            cache.setObject(i, forKey: u as NSURL)
+            if FileManager.default.fileExists(atPath: file.path + ".flat") { flats.insert(u) }
+        }
+    }
     // A picture the next launch must draw on its very first frame (the Remote's last picture, the song's cover): kept on
     // disk by its address, written now from memory if it was fetched before it was asked to be kept (gate A on r7: the
     // kept picture was only an address, fetched after the first draw, so a cold open showed an empty box, a glyph, then
@@ -185,6 +195,9 @@ final class ImageStore {
                 return (i, FileManager.default.fileExists(atPath: file.path + ".flat"))
             }.value
             if let k = kept {
+                // Read meanwhile by the launch's warm(), and maybe on screen already: that copy stays, never a second one
+                // swapped in for it (the Remote's tiles dipped to half and came back, gate A on r20, blocker 3).
+                if let had = cached(url) { return had }
                 cache.setObject(k.0, forKey: url as NSURL)
                 if k.1 { flats.insert(url) }
                 return k.0
@@ -239,6 +252,7 @@ final class ImageStore {
         #else
         let scale: CGFloat = 1
         #endif
+        if let had = cached(url) { return had }
         cache.setObject(r.image, forKey: url as NSURL, cost: Int(r.image.size.width * r.image.size.height * scale * scale) * 4)
         return r.image
     }
@@ -332,6 +346,10 @@ struct Art<Content: View, Placeholder: View>: View {
             // 11-29: the Remote's six app tiles blank). Take it as is, no fade.
             if let kept = ImageStore.shared.cached(url) { if loaded == nil { loaded = kept }; return }
             let i = await ImageStore.shared.load(url)
+            // Art already up (this view's own, or the store's copy it was drawn from meanwhile) is never faded in again over
+            // its stand-in: the stand-in came back under it and the tiles dipped to half strength and back with nothing
+            // touched (gate A on r20, blocker 3: remote-cycle flat 12.835-13.002 s).
+            if loaded != nil { loaded = i; return }
             fading = true
             withAnimation(.easeOut(duration: 0.25)) { loaded = i }
             try? await Task.sleep(nanoseconds: 300_000_000)

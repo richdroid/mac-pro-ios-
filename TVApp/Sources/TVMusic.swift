@@ -38,8 +38,9 @@ struct MusicNowControls: View {
     static func clock(_ ms: Double) -> String { let t = Int(max(ms, 0) / 1000); return String(format: "%d:%02d", t / 60, t % 60) }
     var body: some View {
         VStack(spacing: 10) {
-            // The bar keeps its place before there's anything true to show on it.
-            if music.duration > 0 && !model.staleStatus { MusicProgress(music: music) } else { ProgressPlaceholder() }
+            // The bar keeps its place before there's anything true to show on it. From a recent kept reading it stands where
+            // the song was, as the Remote's does, so the first reading moves only the times (gate A on r20, blocker 2).
+            if music.duration > 0 && (!model.staleStatus || model.keptFresh) { MusicProgress(music: model.barMusic(music)) } else { ProgressPlaceholder() }
             // At the song's end with the TV still saying playing: an old word, shown stopped there.
             // Before the TV's first answer, what the kept reading said (⏸ for a song that was playing), as the Remote's ⏯ does,
             // never ▶ swapping to ⏸ a moment later (gate A on r7).
@@ -133,7 +134,10 @@ struct MusicTab: View {
                     songCover(m, queue: q).opacity(ended ? 0.45 : stale && !model.keptFresh ? 0.6 : 1)
                     titles(m.title, [m.artist, m.album], caption: ended ? "Last played" : nil)
                     PlayModes(keys: [.upNext], size: MusicTransport.mode)
-                    MusicNowControls(music: m, compact: sideways && !q)
+                    // One size of keys sideways in both places: smaller beside the cover and full size under the names, they
+                    // were laid out afresh at the open and ⏯'s glyph was drawn twice, offset, as the two sizes crossfaded (gate
+                    // A on r20, blocker 1: queue-sideways 14.537 and 14.628 s).
+                    MusicNowControls(music: m, compact: sideways)
                     // Up next's list, always one slot of the layout so it moves on the same curve as the keys above it, never
                     // through them (gate A on r10, K: "Up next" over shuffle, "Edit" on repeat). Filled from the open until the
                     // close has ended.
@@ -214,6 +218,15 @@ struct MusicTab: View {
     }
     // Up next's one curve, opening and closing, from the key and from the list's own close alike.
     static let queueSpring = Animation.spring(response: 0.42, dampingFraction: 0.86)
+    // Open flat, Up next's pane: the list rises from where the short Up next sat under the words, once the words have gone
+    // (a tenth of a second), on Up next's own spring; closing, it sinks a little and fades in a tenth, and the words come
+    // back only after it has gone. Never two texts in the pane at part strength at once.
+    static let paneList = AnyTransition.asymmetric(
+        insertion: .offset(y: 140).combined(with: .opacity).animation(queueSpring.delay(0.1)),
+        removal: .offset(y: 24).combined(with: .opacity).animation(.easeIn(duration: 0.1)))
+    static let paneWords = AnyTransition.asymmetric(
+        insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.12)),
+        removal: .opacity.animation(.easeOut(duration: 0.1)))
     // What sits under the player (the words, the show-on-TV line) where Up next's list travels: gone in a tenth of a second as
     // it opens, before the list comes near, and back only once the close has settled, so the list never runs through the
     // Lyrics heading (gate A on r10, K: "Lyrics" through Lazy Days, Sail Away and To the Moon, 13.785-16.912 s).
@@ -262,10 +275,16 @@ struct MusicTab: View {
                     ScrollView { now().padding(.horizontal, 20).padding(.top, Self.paneTop).padding(.bottom, 20) }.modifier(MusicSeenHeight(seen: $seen)).modifier(MusicVisible(bottom: $visibleBottom, atTop: $atTop)).backToTop()
                 } right: {
                     // Open flat, Up next is the right pane's while it's open.
+                    // One text at a time: the words and their short Up next go first, then the whole list rises into the
+                    // pane, and back the same way. Crossfaded in place, "Lyrics" printed over "Up next", two Up next headings
+                    // and two Lazy Days rows showed at once and the lyric lines ran through the rows (gate A on r20, blocker
+                    // 1: queue-flat 15.370-15.517 and 18.353-18.505 s).
                     if showing.on, hasSong {
                         QueueList(dismiss: { withAnimation(Self.queueSpring) { showing.on = false } }).padding(.horizontal, 20).padding(.top, Self.paneTop)
+                            .transition(Self.paneList)
                     } else {
                         ScrollView { belowPlayer.padding(.horizontal, 20).padding(.top, Self.paneTop).padding(.bottom, 20) }.backToTop().modifier(PaneFoot())
+                            .transition(Self.paneWords)
                     }
                 }
             } else {
@@ -428,8 +447,28 @@ struct PlayerLayout: Layout {
     // straight. Folded on its side the names sit beside the cover and everything moves on straight lines, as before.
     static func lead(_ p: CGFloat, _ k: CGFloat) -> CGFloat { p >= 1 ? 1 : p <= 0 ? k * p : 1 - pow(1 - p, k) }
     static func ease(_ u: CGFloat) -> CGFloat { let v = min(max(u, 0), 1); return v * v * (3 - 2 * v) }
+    // Folded on its side: the cover shrinks ahead (1-(1-p)^3) toward the thumbnail, the names and Up next's key ride on its
+    // curve so they keep their gap at its right edge, and the bar and keys slide left behind it (p^1.6), so they reach the
+    // cover's column only once the cover has shrunk above them. On straight lines, every piece crossed: the bar, its times
+    // and shuffle ran over the shrinking cover (gate A on r20, blocker 1: queue-sideways 14.537, 14.628 and 17.220 s).
+    // Should another size of screen bring them close all the same, the bar and keys wait at the cover's right edge.
+    private func placedSideways(_ a: [CGRect], _ b: [CGRect]) -> [CGRect] {
+        let p = progress
+        func m(_ u: CGFloat, _ v: CGFloat, _ t: CGFloat) -> CGFloat { u + (v - u) * t }
+        func r(_ i: Int, _ t: CGFloat) -> CGRect { CGRect(x: m(a[i].minX, b[i].minX, t), y: m(a[i].minY, b[i].minY, t), width: m(a[i].width, b[i].width, t), height: m(a[i].height, b[i].height, t)) }
+        let c = Self.lead(p, 3)
+        let lag = p <= 0 ? p : pow(p, 1.6)
+        let cover = r(0, c)
+        var keys = CGRect(x: m(a[3].minX, b[3].minX, lag), y: m(a[3].minY, b[3].minY, p), width: m(a[3].width, b[3].width, lag), height: m(a[3].height, b[3].height, p))
+        if keys.minY < cover.maxY + 6, keys.minX < cover.maxX + 12 {
+            let x = min(a[3].minX, cover.maxX + 12)
+            keys = CGRect(x: x, y: keys.minY, width: max(1, keys.maxX - x), height: keys.height)
+        }
+        return [cover, r(1, c), r(2, c), keys, r(4, p)]
+    }
     private func placed(_ a: [CGRect], _ b: [CGRect]) -> [CGRect] {
         let p = progress
+        if sideways, p > 0, p < 1, a.count >= 5, b.count >= 5 { return placedSideways(a, b) }
         guard !sideways, p > 0, p < 1, a.count >= 5, b.count >= 5 else { return (0..<min(a.count, b.count)).map { mix(a[$0], b[$0]) } }
         func m(_ u: CGFloat, _ v: CGFloat, _ t: CGFloat) -> CGFloat { u + (v - u) * t }
         func cover(_ t: CGFloat) -> CGRect {

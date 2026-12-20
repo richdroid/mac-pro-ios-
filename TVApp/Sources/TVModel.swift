@@ -445,6 +445,21 @@ final class TVModel {
         m.duration > 0 && m.playing && m.position + Date().timeIntervalSince1970 * 1000 - m.sampledAt >= m.duration
     }
     func songPlaying(_ m: TVStatus.Music) -> Bool? { staleStatus ? nil : (songEnded(m) ? false : m.playing) }
+    // Opening on a recent kept reading of a song that was on (the terms the Remote names it on its kept cover, TVNow): its
+    // keys and bar stand from the first frame, as a kept episode's do (gate A on r20, blocker 2).
+    var keptSongOn: Bool {
+        guard staleStatus, keptFresh, starting == nil, !videoIsCurrent, let m = nowMusic, !m.title.isEmpty else { return false }
+        return m.playing || status?.app == "com.codex.musicwebtv"
+    }
+    // A song's ⏯: the kept reading's own word before the first fresh one (⏸ for a song that was playing, as Music's keys
+    // say it), then what the TV says.
+    func songShownPlaying(_ m: TVStatus.Music) -> Bool? { staleStatus ? m.playing : songPlaying(m) }
+    // A song's bar: from the kept reading, held where it was, as a kept episode's bar is (nothing ticks on the kept
+    // picture); the first fresh reading lands it with the keys in one update.
+    func barMusic(_ m: TVStatus.Music) -> TVStatus.Music {
+        guard staleStatus, m.playing else { return m }
+        return TVStatus.Music(title: m.title, artist: m.artist, album: m.album, art: m.art, playing: false, position: m.position, duration: m.duration, sampledAt: m.sampledAt)
+    }
     // Mint's song is what's on: playing, or Mint is the app in front. A film or show on the TV, playing or paused in
     // front, is never shown beside a song left over from before.
     var musicIsCurrent: Bool {
@@ -520,8 +535,9 @@ final class TVModel {
         // them rather than an empty box that a glyph and then the art replace (gate A on r7, blockers A and B).
         if let k = UserDefaults.standard.string(forKey: MirrorView.keptKey), let u = URL(string: k) { ImageStore.shared.primeNow(u) }
         if let a = (keptSong ?? status?.music)?.art, let u = URL(string: a) { ImageStore.shared.primeNow(u) }
-        // The apps' banners kept from last time, decoded off the main thread now, so the Remote's tiles have them early
-        // without anything reading the disk while drawing.
+        // The Remote's own tiles' banners decoded now, before the first frame (ImageStore.primeBanners); the rest of the
+        // apps' banners kept from last time decoded off the main thread, so no tile reads the disk while drawing.
+        ImageStore.shared.primeBanners(AppTiles.filled(status?.apps, 8).filter(\.hasIcon).compactMap { url("/api/tv/icon?pkg=\($0.pkg)&v=2") })
         warmBanners()
         ScrollHold.onRelease = { [weak self] in self?.releaseHeld() }
     }
