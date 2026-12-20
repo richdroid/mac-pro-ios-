@@ -2153,6 +2153,11 @@ struct RemoteTab: View {
                 .padding(.horizontal, 14).padding(.top, 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(alignment: .top) { LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom).frame(height: 64) }
+                // Coming on with what's on (idle to an episode) or going with it, as the words do between two titles: in over
+                // the turn's second half, out over its first. A plain fade from the turn's first frame printed the name faintly
+                // over the home screen's untouched picture for a frame before the picture began (r17 remote-cycle folded
+                // 42.122 s).
+                .transition(.wordsTurn)
             }
             if bar && session && !musicShown {
                 progress.padding(.horizontal, 14)
