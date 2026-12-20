@@ -1158,17 +1158,13 @@ final class MirrorStore: ObservableObject {
         keptAt = Date()
         Task.detached(priority: .utility) { try? d.write(to: f, options: .atomic) }
     }
+    // Read before the first frame, as the kept status and picture are (TVModel.init): read a moment later, a cold open with
+    // no kept picture drew what's on blurred with the light round it, then this still, then the live screen, three
+    // pictures in 0.3 s before the first reading (r17 remote-cycle folded 9.500 -> 9.638 -> 9.793 s).
     init() {
-        guard let f = Self.file else { return }
-        Task { [weak self] in
-            let got: (TVImage, Date)? = await Task.detached(priority: .userInitiated) {
-                guard let d = try? Data(contentsOf: f), let i = TVModel.decoded(d) else { return nil }
-                let at = (try? FileManager.default.attributesOfItem(atPath: f.path))?[.modificationDate] as? Date ?? .distantPast
-                return (i, at)
-            }.value
-            guard let self, let got, self.image == nil else { return }
-            self.image = got.0; self.at = got.1
-        }
+        guard let f = Self.file, let d = try? Data(contentsOf: f), let i = TVModel.decoded(d) else { return }
+        image = i
+        at = (try? FileManager.default.attributesOfItem(atPath: f.path))?[.modificationDate] as? Date ?? .distantPast
     }
 }
 
