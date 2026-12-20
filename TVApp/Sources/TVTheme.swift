@@ -359,6 +359,16 @@ struct Wall: View {
 }
 
 
+// When something on screen last started to move (a change of what's on, a panel or Up next opening or closing), so work
+// that freezes the main thread for a moment (the Settings pages' prewarm) waits for the screen to sit still first: run
+// during the first seconds, it made the cold turn and the upright episodes panel step at 80-117 ms (gate A on r14, A cold
+// opens and E: "tv settings / tv manage prewarmed 142-312 ms", late frames of 205-584 ms).
+@MainActor enum Stillness {
+    private(set) static var last = Date()
+    static func moved() { last = Date() }
+    static var stillFor: TimeInterval { Date().timeIntervalSince(last) }
+}
+
 // A moment in which no settled fade runs: the first reading after opening is applied as it is.
 @MainActor enum SettleQuiet {
     static var until = Date.distantPast

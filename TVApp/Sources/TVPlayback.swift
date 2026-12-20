@@ -1278,6 +1278,7 @@ final class EpisodesPanel: ObservableObject {
     static let slide = Animation.spring(response: 0.36, dampingFraction: 0.9)
     func show() {
         guard !open else { return }
+        Stillness.moved()
         opens += 1
         if !built { built = true }
         if !warmed { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { warmed = true } }
@@ -1288,7 +1289,7 @@ final class EpisodesPanel: ObservableObject {
             withAnimation(Self.slide) { self.open = true }
         }
     }
-    func close() { guard open else { return }; withAnimation(Self.slide) { open = false } }
+    func close() { guard open else { return }; Stillness.moved(); withAnimation(Self.slide) { open = false } }
     // Leaving the Remote: gone at once, no move to watch on a page he has left.
     func closeNow() { if open { open = false } }
 }

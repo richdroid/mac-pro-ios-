@@ -902,6 +902,7 @@ final class TVModel {
                 PicLog.note("reading lands \(Self.faceKey(s))\(staleStatus ? " (first since opening)" : "")\(turnPass ? " from its turn" : "")")
             }
             status = s
+            Stillness.moved()
             // The wall turns with the picture, in this same frame and on its curve, when its picture is in hand (the turn
             // above waited for it); a film's colour kept after its flick gives way in the same change, never a step later.
             // The first reading after opening too: its wall came a step after the picture, by its own fetch.
