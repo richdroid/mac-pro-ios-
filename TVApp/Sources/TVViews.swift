@@ -1121,7 +1121,12 @@ struct MirrorView: View {
         // when it comes. Holding the old picture there drew the film's times and greyed next key under the last show's words
         // on its art (gate A on r10, A: upright 41.633 s, folded 31.115 s).
         let bare = next != nil && next == model.turnBare && drawn != .some(next)
-        let film = bare ? nil : next.flatMap { ImageStore.shared.ready($0) ? $0 : nil } ?? (drawn ?? next)
+        // Going to the TV's own screen (home after a film): in the frame its reading lands, as the wall, the words and the
+        // transport do. Held at the last poster until the task below caught up, the picture turned a frame or two after
+        // everything else (gate A on r14, A: film to home, folded 32.507 -> 32.580 s). The model's turn has waited for the
+        // live screen's first frame. Only while the show on is looked up does the last picture stay (see the task).
+        let toScreen = next == nil && !lookingUp
+        let film = bare || toScreen ? nil : next.flatMap { ImageStore.shared.ready($0) ? $0 : nil } ?? (drawn ?? next)
         // What the picture is drawn from, for the build's logs (gate brief r12, A: the folded cold open's cut had no trace).
         let source: String = {
             func name(_ u: URL?) -> String { u.map { $0.lastPathComponent.isEmpty ? $0.absoluteString : $0.lastPathComponent } ?? "none" }

@@ -568,7 +568,7 @@ final class TVModel {
                     if let self, self.mirrorLive, self.mirrorViewers > 0 {
                         // The film's poster stands in for it, and a frame from before it started mustn't show after.
                         // Nor does the box record its screen during a film: it's black anyway, and the box is small.
-                        if self.filmOnScreen {
+                        if self.filmOnScreen, !self.turnScreen {
                             if self.mirrorStore.image != nil { self.mirrorStore.set(nil) }
                             #if os(iOS)
                             self.live.stop()
@@ -750,7 +750,10 @@ final class TVModel {
     // The picture a turn landed without, its 1.2 s having run out: the Remote shows the title in its place until it comes,
     // rather than keeping the old picture under the new reading's words, times and keys (gate A on r10, A: 41.633 s).
     private(set) var turnBare: URL?
-    private func turnEnded() { if turning { turning = false } }
+    private func turnEnded() { turnScreen = false; if turning { turning = false } }
+    // A turn waiting for the live screen's first frame: the stills loop leaves the stream it started running, though the
+    // reading on show still says a film is on.
+    @ObservationIgnored private var turnScreen = false
     // Whether a turn's fetches are all in, read by the turn as it waits.
     @MainActor private final class TurnFetch { var done = false }
     // What's on, as the Remote's picture and the wall see it: the same key, the same picture.
@@ -789,9 +792,14 @@ final class TVModel {
         let missing = turnArts(s).filter { !ImageStore.shared.ready($0) }
         let wall = ambienceArt(of: s)
         let wallMissing = wall.map { !AmbienceStore.shared.ready($0) } ?? false
+        // Back to the home screen (or any app with no picture of its own) from a poster or a cover: the picture is the TV's
+        // live screen, which is stopped while a film plays, so the reading waits for that stream's first frame too, at most
+        // its time. Landed at once, the wall cleared and the transport dimmed in the reading's frame while the picture still
+        // showed Heat and only turned a step later (gate A on r14, A: film to home, folded 32.412-32.698 s, upright 17.908 s).
+        let screen = needsScreen(s, old: old)
         // Opening, only a missing picture holds the first reading (at most 0.6 s): its wall follows by itself, fading, and
         // every page is waiting on that reading.
-        if missing.isEmpty && (!wallMissing || cold) && turnKey != key {
+        if missing.isEmpty && (!wallMissing || cold) && !screen && turnKey != key {
             turnNext = nil; turnTask?.cancel(); turnTask = nil; turnKey = ""; turnEnded()
             return false
         }
@@ -802,32 +810,42 @@ final class TVModel {
         if turnBare != nil { turnBare = nil }
         let heldAt = Date()
         #if os(iOS)
-        HitchLog.shared.note("turn hold \(key)\(cold ? " (first reading)" : "") waits \(missing.count) picture(s)\(wallMissing ? " and the wall" : "")")
+        HitchLog.shared.note("turn hold \(key)\(cold ? " (first reading)" : "") waits \(missing.count) picture(s)\(wallMissing && !cold ? " and the wall" : "")\(screen ? " and the live screen" : "")")
         #endif
-        PicLog.note("turn hold \(key)\(cold ? " (first reading)" : "") for \(missing.map(\.lastPathComponent).joined(separator: ", "))\(wallMissing ? " and the wall" : "")")
+        PicLog.note("turn hold \(key)\(cold ? " (first reading)" : "") for \(missing.map(\.lastPathComponent).joined(separator: ", "))\(wallMissing && !cold ? " and the wall" : "")\(screen ? " and the live screen" : "")")
         // The fetches run on their own, and the turn waits for them only up to its time: in a task group, the group's end
         // also waited for a fetch that ignores cancellation, so a slow wall or poster held the reading 1.5 to 2.4 s, not
         // 1.2 (r13 logs: "turn land after 2418 ms" on a first reading waiting only for the wall).
+        // Opening, the wall is fetched beside the picture but never waited for: in r14 the first reading's fetches were one
+        // group, so a missing picture held the reading for its wall as well (TVModel, gate A on r14, d0b8639's leftovers).
         let fetched = TurnFetch()
         let wallToo = wall
+        if cold, let wallToo, wallMissing { Task { await AmbienceStore.shared.prepare(wallToo) } }
         Task {
             await withTaskGroup(of: Void.self) { all in
                 for u in missing { all.addTask { await ImageStore.shared.prepare(u) } }
-                if let wallToo { all.addTask { await AmbienceStore.shared.prepare(wallToo) } }
+                if !cold, let wallToo { all.addTask { await AmbienceStore.shared.prepare(wallToo) } }
             }
             fetched.done = true
         }
+        #if os(iOS)
+        turnScreen = screen
+        if screen { live.start(url("/api/tv/screen-live")) }
+        #endif
         turnTask = Task { [weak self] in
             let until = Date().addingTimeInterval(cold ? 0.6 : 1.2)
-            while !fetched.done, !Task.isCancelled, Date() < until { try? await Task.sleep(nanoseconds: 16_000_000) }
+            while !Task.isCancelled, Date() < until, !(fetched.done && (!screen || self?.liveShowing != false)) {
+                try? await Task.sleep(nanoseconds: 16_000_000)
+            }
             guard let self, !Task.isCancelled, self.turnKey == key, let n = self.turnNext else { return }
             self.turnNext = nil; self.turnTask = nil; self.turnKey = ""
             // Ran out of time: the reading lands whole all the same, with the title standing in for the picture.
             let bare = self.turnArts(n.status).first { !ImageStore.shared.ready($0) }
+            let noScreen = screen && !self.liveShowing ? " without the live screen" : ""
             #if os(iOS)
-            HitchLog.shared.note(String(format: "turn land after %.0f ms%@", Date().timeIntervalSince(heldAt) * 1000, bare == nil ? "" : " without its picture"))
+            HitchLog.shared.note(String(format: "turn land after %.0f ms%@%@", Date().timeIntervalSince(heldAt) * 1000, bare == nil ? "" : " without its picture", noScreen))
             #endif
-            PicLog.note(String(format: "turn land %@ after %.0f ms%@", key, Date().timeIntervalSince(heldAt) * 1000, bare == nil ? "" : " without its picture"))
+            PicLog.note(String(format: "turn land %@ after %.0f ms%@%@", key, Date().timeIntervalSince(heldAt) * 1000, bare == nil ? "" : " without its picture", noScreen))
             self.turnBare = bare
             self.turnPass = true
             self.publish(n.status, data: n.data)
@@ -835,6 +853,17 @@ final class TVModel {
             self.turnEnded()
         }
         return true
+    }
+    // Whether a reading turns the Remote's picture from a poster or a cover to the TV's live screen while that stream has
+    // no picture yet (it is stopped during a film), with the Remote on show.
+    private func needsScreen(_ s: TVStatus, old: TVStatus) -> Bool {
+        #if os(iOS)
+        guard mirrorLive, mirrorViewers > 0, !flickHandoff, !remoteWarming, !liveShowing, standInNow == nil,
+              Self.faceKey(s).hasPrefix("i|"), !Self.faceKey(old).hasPrefix("i|") else { return false }
+        return true
+        #else
+        return false
+        #endif
     }
     private func ambienceArt(of s: TVStatus) -> String? {
         let a: String?
