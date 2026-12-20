@@ -489,8 +489,9 @@ jobs:
           # live tiles peek on WinJS's 2 s curve; one pan right to the start group first.
           Y=0.55 STEPS="shot:2 shot:2 side:2 shot:6 shot:8 shot:6" film home-open-tiles 3 30 -hub home
           # The collage's size open flat: Windows 8's drop-down tapped open (over its field, inside the screen), the last size
-          # tapped, closed.
-          STEPS="shot:4 tap=0.13,0.89:2 shot:2 tap=0.13,0.80:2 shot:3" film collage-pick-open 3 16 -tab 1 -kind 0 -pose collage
+          # tapped, closed. Aimed where the app says the field and the last size are (run 174: the fixed (0.13, 0.89) fell on
+          # the collage's covers once the pose scrolled the collage to the section's top, and opened an artist).
+          STEPS="shot:4 aim=picker,0.13,0.89:2 shot:2 aim=picker-last,0.13,0.80:2 shot:3" film collage-pick-open 3 16 -tab 1 -kind 0 -pose collage
           # #61 open flat: the any-time hub's custom section, "chart" then (after Back) "report".
           STEPS="shot:7 tap=0.507,0.564:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2 tap=0.621,0.564:2 shot:3 shot:3" film range-custom-open 3 30 -tab 1 -pose weeks
           # Open flat, Windows 8.1's flyout: a chart row held on Charts' hub (its second section), "Pin to Start" under it.
@@ -560,8 +561,14 @@ jobs:
           python3 -m pip install --quiet --break-system-packages pillow numpy 2>/dev/null || python3 -m pip install --quiet pillow numpy 2>/dev/null || true
           python3 ci/home-offset.py dist posture-home posture-home-inner posture-unfold-home || true
           # What filled each stall, the app's frames named against the build (LFMStalls.swift, ci/lfm-stall-stacks.py).
+          # The simulator runtime's own libraries name UIKit's, SwiftUI's and the rest's frames too (run 174: the first fold's
+          # 2.4 s soft link and the first tap's build were unnamed system offsets), and each film gets its own stalls read
+          # (stacks-NAME.txt: the across-all summary kept only the 12 longest, all launch and fold stalls).
+          export SIM_ROOT=$(xcrun simctl list runtimes -j 2>/dev/null | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; print(r[-1]["bundlePath"]+"/Contents/Resources/RuntimeRoot" if r else "")' 2>/dev/null)
+          echo "stall names from runtime: $SIM_ROOT"
           ls dist/stalls-*.txt >/dev/null 2>&1 && python3 ci/lfm-stall-stacks.py sim-app/LastFM.app dist/stalls-*.txt > dist/stalls-read.txt 2>&1 || true
+          for f in dist/stalls-*.txt; do [ -f "$f" ] || continue; n=$(basename "$f" .txt | sed 's/^stalls-//'); [ "$n" = read ] && continue; timeout 300 python3 ci/lfm-stall-stacks.py sim-app/LastFM.app "$f" > dist/stacks-$n.txt 2>&1 || true; done
           [ -f dist/home-offset.txt ] && cat dist/home-offset.txt >> films.txt
-          (cd dist && zip -q ../films-logs.zip films.log publish.log hitches-*.txt home-offset.txt stalls-*.txt stalls-read.txt 2>/dev/null || zip -q ../films-logs.zip /dev/null)
+          (cd dist && zip -q ../films-logs.zip films.log publish.log hitches-*.txt home-offset.txt stalls-*.txt stalls-read.txt stacks-*.txt 2>/dev/null || zip -q ../films-logs.zip /dev/null)
           upload hitches.txt films-logs.zip
           upload films.txt

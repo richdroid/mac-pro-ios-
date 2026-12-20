@@ -1340,24 +1340,28 @@ struct WPListPicker<T: Hashable>: View {
     let label: (T) -> String
     var demo = false
     @State private var open = false
+    // The item tapped while the list closes: in the accent at once, the list closing round it; the choice is handed on
+    // only once the list has closed, so what it changes (the collage's grid) never changes under the closing list.
+    @State private var chosen: T?
     private let row: CGFloat = 44
     var body: some View {
-        let i = CGFloat(items.firstIndex(of: selection) ?? 0)
+        let cur = chosen ?? selection
+        let i = CGFloat(items.firstIndex(of: cur) ?? 0)
         VStack(alignment: .leading, spacing: 4) {
             Text(header).font(.zune(size: 20)).foregroundStyle(Z.subtle)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(items, id: \.self) { t in
                     Button {
-                        if open { selection = t; withAnimation(Self.ease) { open = false } }
-                        else { withAnimation(Self.ease) { open = true } }
+                        if open { choose(t) } else { withAnimation(Self.ease) { open = true } }
                     } label: {
                         Text(label(t)).font(.zune(size: 25))
-                            .foregroundStyle(open && t == selection ? S.accent : .black)
+                            .foregroundStyle((open || chosen != nil) && t == cur ? S.accent : .black)
                             .frame(maxWidth: .infinity, minHeight: row, maxHeight: row, alignment: .leading)
                             .padding(.horizontal, 10)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .modifier(FilmAim(name: demo && t == items.last ? "picker-last" : ""))
                     .accessibilityAddTraits(t == selection ? .isSelected : [])
                 }
             }
@@ -1365,11 +1369,13 @@ struct WPListPicker<T: Hashable>: View {
             .frame(height: open ? CGFloat(items.count) * row : row, alignment: .top)
             .clipped()
             .background(Color.white.opacity(open ? 1 : 0.75))
-            .overlay(Rectangle().strokeBorder(Color.white.opacity(open ? 1 : 0.75), lineWidth: 3))
-            // Open, it lies over what is below it rather than pushing it down: the page's own height never changes as it
-            // opens and closes (run 173 review: choosing a collage size threw the page up to "show all" for half a second
-            // as the list closed and the grid changed under it, collage-pick-portrait 17.0).
-            .frame(height: row, alignment: .top)
+            // WP's text-box border: the field's own brush closed, the accent while it is open, so the open list reads as the
+            // control it is, never a white block (run 174 review, collage picker).
+            .overlay(Rectangle().strokeBorder(open ? S.accent : Color.white.opacity(0.75), lineWidth: 3))
+            .modifier(FilmAim(name: demo ? "picker" : ""))
+            // WP7 Toolkit's inline ListPicker grows in place and pushes what is below it down, at the same ease (run 174
+            // review: "restore the push-down"); the collage under it keeps its room (HoldsRoom), and the size changes only
+            // after the list has closed, so the page never jumps.
         }
         .task {
             // The build's film of it (-pickerDemo YES): open, then the last size chosen.
@@ -1377,8 +1383,14 @@ struct WPListPicker<T: Hashable>: View {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             withAnimation(Self.ease) { open = true }
             try? await Task.sleep(nanoseconds: 1_600_000_000)
-            if let t = (selection == items.last ? items.first : items.last) { selection = t }
-            withAnimation(Self.ease) { open = false }
+            if let t = (selection == items.last ? items.first : items.last) { choose(t) }
+        }
+    }
+    private func choose(_ t: T) {
+        chosen = t
+        withAnimation(Self.ease) { open = false } completion: {
+            if selection != t { selection = t }
+            chosen = nil
         }
     }
     // WP7's exponential ease out (exponent 6), a quarter second.
@@ -1428,6 +1440,9 @@ struct W8DropDown<T: Hashable>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(W8Press())
+            // Where the films tap it (run 174 review: collage-pick-open's fixed point fell on the collage's covers, which the
+            // pose had scrolled up to the section's top, and opened an artist instead of the drop-down).
+            .modifier(FilmAim(name: demo ? "picker" : ""))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { field = $0 }
             // Off the list, a tap only closes it (run 123: it went through to the collage's cover under it). In an overlay of
             // its own: sharing the list's, it sized the list's box and put the list far off screen (run 124).
@@ -1452,6 +1467,7 @@ struct W8DropDown<T: Hashable>: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .modifier(FilmAim(name: demo && t == items.last ? "picker-last" : ""))
                         }
                     }
                     .overlay(Rectangle().strokeBorder(Color(white: 0.55), lineWidth: 2))

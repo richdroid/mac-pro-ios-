@@ -39,6 +39,45 @@ for img, offs in want.items():
             n = re.sub(r' \(in [^)]+\)', '', n)
             n = re.sub(r'\s*\([^)]*\.swift:\d+\)$', lambda m: m.group(0), n)
             names[f'@{img}+0x{o:x}'] = n[:220]
+# The system's frames too, from the simulator runtime's own files when SIM_ROOT names it (run 174: the first fold's soft
+# link and the first tap's build were bare UIKitCore/SwiftUI offsets). Each image found once under the runtime root, its
+# __TEXT address read with otool, the offsets named with atos.
+import os
+root = os.environ.get('SIM_ROOT', '')
+if root and os.path.isdir(root):
+    sysw = {}
+    for s in stalls:
+        for fr in s['samples']:
+            for x in fr:
+                m = re.match(r'([A-Za-z0-9_.+-]+)`\+0x([0-9a-f]+)$', x)
+                if m: sysw.setdefault(m.group(1), set()).add(int(m.group(2), 16))
+    found = {}
+    for base in ['System/Library/PrivateFrameworks', 'System/Library/Frameworks', 'usr/lib', 'usr/lib/swift', 'usr/lib/system']:
+        d = os.path.join(root, base)
+        if not os.path.isdir(d): continue
+        for img in sysw:
+            if img in found: continue
+            for cand in [os.path.join(d, img + '.framework', img), os.path.join(d, img)]:
+                if os.path.isfile(cand): found[img] = cand; break
+    for img, path in found.items():
+        try:
+            ol = subprocess.run(['otool', '-l', path], capture_output=True, text=True, timeout=60).stdout
+            mm = re.search(r'segname __TEXT\n\s*vmaddr (0x[0-9a-f]+)', ol)
+            vm = int(mm.group(1), 16) if mm else 0
+        except Exception:
+            vm = 0
+        offs = sorted(sysw[img])
+        for i in range(0, len(offs), 400):
+            chunk = offs[i:i + 400]
+            try:
+                out = subprocess.run(['xcrun', 'atos', '-o', path, '-l', hex(vm)] + [hex(vm + o) for o in chunk],
+                                     capture_output=True, text=True, timeout=120).stdout.splitlines()
+            except Exception:
+                out = []
+            for o, n in zip(chunk, out):
+                if n.startswith('0x'): continue
+                n = re.sub(r' \(in [^)]+\)', '', n)
+                names[f'{img}`+0x{o:x}'] = img + '`' + n[:200]
 def nm(x): return names.get(x, x)
 def isapp(x): return x.startswith('@')
 total = sum(s['ms'] for s in stalls)
