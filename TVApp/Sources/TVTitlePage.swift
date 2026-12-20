@@ -828,7 +828,12 @@ struct StreamRow: View {
     let usedLast: Bool
     var twin: Int? = nil
     let action: () -> Void
+    // "Used last time" as it stood when the row came on screen: the stream he has just flicked becomes the last used one
+    // while its row is still in view, and its line dropped out and came back with the words added, one more change after
+    // the landing (gate A on r20, note: flick 27.060-27.215 s). The next time the list is shown, it says so.
+    @State private var usedLastAtFirst: Bool?
     var body: some View {
+        let usedLast = usedLastAtFirst ?? usedLast
         Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: chosen ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
@@ -852,6 +857,7 @@ struct StreamRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(chosen ? .isSelected : [])
+        .onAppear { if usedLastAtFirst == nil { usedLastAtFirst = self.usedLast } }
     }
 }
 
