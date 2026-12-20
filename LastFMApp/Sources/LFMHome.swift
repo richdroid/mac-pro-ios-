@@ -450,8 +450,11 @@ private struct PanIndicator: View {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         #if canImport(UIKit)
         for _ in 0..<20 where !quiet() { try? await Task.sleep(nanoseconds: 250_000_000) }
-        if quiet() { OffscreenWarm.snapshots(); SystemWarm.preload() }
-        if quiet() { SystemWarm.effects() }
+        // No library preload and no effects warm any more (run 176: neither shortened what it was for — the first fold kept
+        // its stall, start-edit kept its Metal pipeline compile, 357 of 396 samples — and both ran in the first seconds of
+        // every film, where the early taps land: range-custom-portrait's first tap came at 1.0 s, beside "warm libraries
+        // 467 ms", and moved at 1135 ms).
+        if quiet() { OffscreenWarm.snapshots() }
         #endif
         let order: [Hub] = pane ? [.nowPlaying, .profile, .charts, .library, .discover, .history, .scrobbling]
                                 : [.nowPlaying, .profile, .charts, .library, .discover, .history, .scrobbling]
@@ -530,72 +533,6 @@ private struct PanIndicator: View {
 }
 
 #if canImport(UIKit)
-// The system libraries the first fold and the first keyboard load (run 175: TextInputUI, AutoFillUI and AutoFillCore came
-// in at each film's first fold, inside the scene's settings update, and at no later one; the simulator's dyld scans every
-// loaded image per dlopen, 1-2 s of the first fold's stall). Loaded once at rest, on a utility queue (dlopen takes dyld's
-// own lock, not the main thread), so the first fold costs what the repeats do. A library already loaded is a no-op.
-enum SystemWarm {
-    nonisolated(unsafe) private static var done = false
-    // Simulator only: the cost is the simulator's dyld, which has no shared cache and scans every loaded image per dlopen;
-    // on the phone these come from the shared cache in milliseconds, and no private framework path ships in his build.
-    @MainActor static func preload() {
-        #if targetEnvironment(simulator)
-        guard !done else { return }
-        done = true
-        DispatchQueue.global(qos: .utility).async {
-            let t0 = CACurrentMediaTime()
-            var got: [String] = []
-            for name in ["TextInputUI", "AutoFillCore", "AutoFillUI"] {
-                if dlopen("/System/Library/PrivateFrameworks/\(name).framework/\(name)", RTLD_LAZY) != nil { got.append(name) }
-            }
-            let ms = (CACurrentMediaTime() - t0) * 1000
-            DispatchQueue.main.async { HitchLog.shared.note(String(format: "warm libraries %@ %.0f ms", got.joined(separator: " "), ms)) }
-        }
-        #endif
-    }
-    // The first draw of what Start's edit state shows, once, at rest (run 175, #42: start-edit held main 869 ms waiting on
-    // a Metal pipeline RenderBox compiled for the dimmed tiles' compositing group at 60 %, and walk-hub-open's edit 970 ms
-    // reading SF Symbols' vector glyphs through SwiftUI's own image path, which 683fbbc's UIImage warm doesn't fill). The
-    // same effects and symbols drawn in a hosting view in the window, all but transparent, so their pipelines and glyphs
-    // are made before his first hold.
-    #if canImport(UIKit)
-    nonisolated(unsafe) private static var drawn = false
-    @MainActor static func effects() {
-        guard !drawn else { return }
-        drawn = true
-        OffscreenWarm.host("effects", EffectsWarm())
-    }
-    #else
-    @MainActor static func effects() {}
-    #endif
-}
-#if canImport(UIKit)
-private struct EffectsWarm: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 2) {
-                ZStack { Color.white; Text("a").foregroundStyle(.black) }.frame(width: 24, height: 24).compositingGroup().opacity(0.6)
-                ZStack { Color.white; Text("b").foregroundStyle(.black) }.frame(width: 24, height: 24).compositingGroup().opacity(1).scaleEffect(1.04)
-                Color.white.frame(width: 24, height: 24).rotation3DEffect(.radians(0.1), axis: (x: 1, y: 1, z: 0), perspective: 0.5)
-            }
-            HStack(spacing: 2) {
-                ForEach(["pin", "pin.slash", "arrow.up.left.and.arrow.down.right", "arrow.down.right.and.arrow.up.left"], id: \.self) { n in
-                    Image(systemName: n).font(.system(size: 15, weight: .semibold))
-                    Image(systemName: n).font(.system(size: 15, weight: .regular))
-                }
-                Image(systemName: "paintpalette").font(.system(size: 15, weight: .regular))
-                Image(systemName: "checkmark").font(.system(size: 15, weight: .regular))
-                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
-                Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
-                Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold))
-            }
-        }
-        .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-}
-#endif
-
 // A view built for real at the window's size in a hosting controller that is never put in the window, then let go: every
 // type in it resolved, its UIKit-backed parts made, so the push that shows it later pays none of that. Marked off screen
 // (no drifting host, no film marks); its time goes in the hitch log.

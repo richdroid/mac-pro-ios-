@@ -1464,7 +1464,7 @@ struct PostureFreeze: ViewModifier {
     // Now the still fills the screen as it was until the window turns (no change on screen at all), and in the turn's own
     // pass, when the window has its new bounds, it is scaled to fill the new window (cropped, one scale, never shrunk,
     // never black), then cross-fades once the new layout has drawn. The libraries the first fold loaded (TextInputUI,
-    // AutoFillUI, AutoFillCore) are loaded at idle (SystemWarm), so the first fold costs what the repeats do.
+    // AutoFillUI, AutoFillCore) were loaded at idle on run 176 (it did not shorten the first fold; removed).
     func begin(to size: CGSize, _ coordinator: UIViewControllerTransitionCoordinator) {
         guard let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
         let old = win.bounds.size
