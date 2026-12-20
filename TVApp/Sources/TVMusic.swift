@@ -131,7 +131,17 @@ struct MusicTab: View {
                     // through them (gate A on r10, K: "Up next" over shuffle, "Edit" on repeat). Filled from the open until the
                     // close has ended.
                     Color.clear.overlay(alignment: .top) {
-                        if q || listKept { QueueList(dismiss: { withAnimation(Self.queueSpring) { showing.on = false } }, foot: pageFoot.inset) }
+                        if q || listKept {
+                            QueueList(dismiss: { withAnimation(Self.queueSpring) { showing.on = false } }, foot: pageFoot.covered)
+                                .mask {
+                                    if queueFades {
+                                        VStack(spacing: 0) {
+                                            Color.black
+                                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                                        }
+                                    } else { Color.black }
+                                }
+                        }
                     }
                     .allowsHitTesting(q)
                 }
@@ -214,7 +224,13 @@ struct MusicTab: View {
     // and showed two songs folded). The scroll view's measure stands in until the page has been seen at its top.
     // It runs on under the tab bar to the scroll view's own foot, as every page's rows do, and fades there under the bar
     // (TabBarFade); its rows can scroll up clear of the bar (QueueList's foot).
-    var queueFill: CGFloat { pageFoot.y > 0 && stackTop > 0 ? max(0, pageFoot.y - stackTop - Self.paneTop) : max(0, fill - Self.paneTop) }
+    // Folded, with the tabs down the side and no bar at the foot, it runs on past the scroll view's frame to the window's foot,
+    // under the home indicator, and fades there (gate brief r11, L: it stopped 36 pt above the screen's foot, "Evening Falls"
+    // cut flat; r8 ran to the edge).
+    var queueFill: CGFloat { pageFoot.y > 0 && stackTop > 0 ? max(0, pageFoot.foot - stackTop - Self.paneTop) : max(0, fill - Self.paneTop) }
+    // No bar over the page's foot (folded, the tabs down the side): the list fades out itself in its last points, as every
+    // page's rows fade under the tab bar upright (TabBarFade, which only fades under a bar).
+    var queueFades: Bool { pageFoot.covered <= 40 }
     static let recentTitle = "Recently played"
     var showsRecent: Bool { mintHome.rows.contains { $0.title == Self.recentTitle && !$0.items.isEmpty } }
     var extras: (song: String, playing: Bool, pausedAt: Int)? {
@@ -267,6 +283,10 @@ struct MusicTab: View {
                         .padding(.bottom, q ? 0 : 16)
                     }
                     .scrollDisabled(q)
+                    // Up next's list runs past the scroll view's frame to the window's foot (folded, under the home indicator),
+                    // so the scroll view doesn't cut it there while it's open or closing. Only at the page's top, so content
+                    // scrolled above never shows over the heading while the open scrolls back up.
+                    .scrollClipDisabled((q || listKept) && atTop)
                     // Opened from further down the page (the key is beside the song's name), the player goes back to the top
                     // with the same move.
                     .onChange(of: q) { _, on in if on { withAnimation(Self.queueSpring) { proxy.scrollTo(Self.topID, anchor: .top) } } }
@@ -431,12 +451,24 @@ private struct MusicVisible: ViewModifier {
     }
 }
 private struct MusicFoot: ViewModifier {
-    struct Value: Equatable { var y: CGFloat = 0; var inset: CGFloat = 0 }
+    // The scroll view's foot and the bars over it; and the window's own foot, past the scroll view's when its frame stops at
+    // the home indicator's strip (folded, with the tabs down the side: 34 pt short of the screen's foot).
+    struct Value: Equatable {
+        var y: CGFloat = 0; var inset: CGFloat = 0; var window: CGFloat = 0
+        // As far down as the page shows anything, and how much of that the bars or the home indicator cover.
+        var foot: CGFloat { max(y, window) }
+        var covered: CGFloat { inset + max(0, window - y) }
+    }
     @Binding var value: Value
     func body(content: Content) -> some View {
-        content.onGeometryChange(for: Value.self) { Value(y: $0.frame(in: .global).maxY, inset: $0.safeAreaInsets.bottom) } action: { v in
-            if abs(value.y - v.y) > 1 || abs(value.inset - v.inset) > 1 { value = v }
-        }
+        content
+            .onGeometryChange(for: CGSize.self) { CGSize(width: $0.frame(in: .global).maxY, height: $0.safeAreaInsets.bottom) } action: { v in
+                if abs(value.y - v.width) > 1 || abs(value.inset - v.height) > 1 { value.y = v.width; value.inset = v.height }
+            }
+            .background {
+                Color.clear.ignoresSafeArea(.container, edges: .bottom)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { w in if abs(value.window - w) > 1 { value.window = w } }
+            }
     }
 }
 private struct MusicWidth: ViewModifier {
