@@ -2730,11 +2730,15 @@ struct PosterOnBlur: View {
             if wide {
                 Color.clear.overlay { Art(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear } }.clipped()
             } else {
+                // The blur fills the frame at full strength, a little richer than the poster, so the picture reads as the
+                // poster's own colour edge to edge: at 70 % over black a dark poster (Heat) was a dark grey slab with the
+                // poster in its right third, like a placeholder (gate A on r10 and r11, note: tv-remote-rfilm).
                 if let soft = soft ?? url.flatMap({ ImageStore.shared.small($0, 16) }) {
-                    Color.clear.overlay { Image(tv: soft).resizable().interpolation(.high).scaledToFill() }.clipped().opacity(0.7)
+                    Color.clear.overlay { Image(tv: soft).resizable().interpolation(.high).scaledToFill() }.clipped()
+                        .saturation(1.3).brightness(0.04)
                 } else {
                     Color.clear.overlay { Art(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear } }
-                        .clipped().blur(radius: 24).opacity(0.7)
+                        .clipped().blur(radius: 24).saturation(1.3).brightness(0.04)
                 }
                 Art(url: url) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
