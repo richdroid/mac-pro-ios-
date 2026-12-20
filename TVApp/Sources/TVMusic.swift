@@ -107,6 +107,9 @@ struct MusicTab: View {
     // keys; the same key closes it (rework 1202 §5.3; 12-16 designer review: a floating sheet with Done and Reorder).
     @ObservedObject private var showing = QueueStore.shared.showing
     @State private var listKept = false
+    // Open flat, Up next's pane: the words' strength and the list's place, one at a time (paneStep).
+    @State private var paneWords = true
+    @State private var paneList = false
     // The scroll view's clip, lifted while Up next is open or closing so its list can run past the scroll view's frame to
     // the screen's foot (folded, under the home indicator). Set once at the open and once after the close, never per frame:
     // r12 tied it to the page being at its top, which the open's own move could flip as it went (gate brief r12, item 2).
@@ -221,12 +224,21 @@ struct MusicTab: View {
     // Open flat, Up next's pane: the list rises from where the short Up next sat under the words, once the words have gone
     // (a tenth of a second), on Up next's own spring; closing, it sinks a little and fades in a tenth, and the words come
     // back only after it has gone. Never two texts in the pane at part strength at once.
-    static let paneList = AnyTransition.asymmetric(
-        insertion: .offset(y: 140).combined(with: .opacity).animation(queueSpring.delay(0.1)),
-        removal: .offset(y: 24).combined(with: .opacity).animation(.easeIn(duration: 0.1)))
-    static let paneWords = AnyTransition.asymmetric(
-        insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.12)),
-        removal: .opacity.animation(.easeOut(duration: 0.1)))
+    // Opening: the words out (0.1 s), then the list in. Closing: the list out (0.1 s), then the words back once it has gone.
+    func paneStep(_ on: Bool) {
+        if on {
+            withAnimation(.easeOut(duration: 0.1)) { paneWords = false }
+            // The list is put in the pane first, at rest below and unseen, so its rise is a move and not an insertion.
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard showing.on && hasSong else { return }
+                withAnimation(Self.queueSpring) { paneList = true }
+            }
+        } else {
+            withAnimation(.easeIn(duration: 0.1)) { paneList = false }
+            withAnimation(.easeOut(duration: 0.2).delay(0.12)) { paneWords = true }
+        }
+    }
     // What sits under the player (the words, the show-on-TV line) where Up next's list travels: gone in a tenth of a second as
     // it opens, before the list comes near, and back only once the close has settled, so the list never runs through the
     // Lyrics heading (gate A on r10, K: "Lyrics" through Lazy Days, Sail Away and To the Moon, 13.785-16.912 s).
@@ -278,13 +290,18 @@ struct MusicTab: View {
                     // One text at a time: the words and their short Up next go first, then the whole list rises into the
                     // pane, and back the same way. Crossfaded in place, "Lyrics" printed over "Up next", two Up next headings
                     // and two Lazy Days rows showed at once and the lyric lines ran through the rows (gate A on r20, blocker
-                    // 1: queue-flat 15.370-15.517 and 18.353-18.505 s).
-                    if showing.on, hasSong {
-                        QueueList(dismiss: { withAnimation(Self.queueSpring) { showing.on = false } }).padding(.horizontal, 20).padding(.top, Self.paneTop)
-                            .transition(Self.paneList)
-                    } else {
+                    // 1: queue-flat 15.370-15.517 and 18.353-18.505 s). Both stay in the pane, each moved by its own state on
+                    // its own curve in turn (paneStep): r21's insertion and removal transitions never ran in the pane, and the
+                    // two still crossfaded in place (queue-flat 14.005-14.29 s).
+                    ZStack(alignment: .top) {
                         ScrollView { belowPlayer.padding(.horizontal, 20).padding(.top, Self.paneTop).padding(.bottom, 20) }.backToTop().modifier(PaneFoot())
-                            .transition(Self.paneWords)
+                            .opacity(paneWords ? 1 : 0).allowsHitTesting(paneWords).accessibilityHidden(!paneWords)
+                        if listKept, hasSong {
+                            QueueList(dismiss: { withAnimation(Self.queueSpring) { showing.on = false } }).padding(.horizontal, 20).padding(.top, Self.paneTop)
+                                .opacity(paneList ? 1 : 0).offset(y: paneList ? 0 : 140)
+                                .allowsHitTesting(paneList).accessibilityHidden(!paneList)
+                                .transition(.identity)
+                        }
                     }
                 }
             } else {
@@ -329,6 +346,7 @@ struct MusicTab: View {
             #if os(iOS)
             HitchLog.shared.note(on ? "queue open" : "queue close")
             #endif
+            if panes { paneStep(on) }
             if on {
                 listKept = true
                 // The clip is lifted once per open, never toggled as the page moves: at once from the page's top, else once
@@ -348,6 +366,9 @@ struct MusicTab: View {
         }
         // Leaving the tab closes Up next, so Music opens on the player next time.
         .onDisappear { showing.on = false }
+        // A fold or unfold with Up next open or shut: the pane shows its state at once.
+        .onAppear { paneList = showing.on && hasSong; paneWords = !paneList; if paneList { listKept = true } }
+        .onChange(of: panes) { _, _ in paneList = showing.on && hasSong; paneWords = !paneList }
     }
 }
 

@@ -3086,7 +3086,10 @@ struct Transport: View {
         // the home screen) runs on the turn's curve with the picture and its words: snapped, or on a quicker ease-out, ⏭
         // greyed and the row dimmed a frame or more ahead of everything else (gate A on r14, A: episode to film, folded
         // 24.200 s, upright 50.122 s; film to home, folded 32.507 s).
-        rows.animation(PictureTurn.curve, value: face)
+        // A song giving way to the home screen keeps the face (a paused song is still Mint's), so the row's change of kind
+        // counts too: folded, with nothing to put it on the curve, it came in a step ahead of the picture (gate A on r20,
+        // note 4: 11.870 s; r21 remote-cycle folded 14.927 s, ⏮ and ⏭ 66-69 % against the picture's 28 %).
+        rows.animation(PictureTurn.curve, value: face).animation(PictureTurn.curve, value: playing != nil)
     }
     @ViewBuilder var rows: some View {
         // A song: Music's own five, shuffle, previous, play, next, repeat, in the same five places and sizes (12-16, all
