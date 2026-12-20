@@ -102,6 +102,9 @@ struct MusicTab: View {
     // Up next opens in place: the cover steps down to a thumbnail beside the names and the queue takes the room under the
     // keys; the same key closes it (rework 1202 §5.3; 12-16 designer review: a floating sheet with Done and Reorder).
     @ObservedObject private var showing = QueueStore.shared.showing
+    @State private var listKept = false
+    // The scroll view's foot on screen (under the tab bar) and how much of it the bars cover.
+    @State private var pageFoot = MusicFoot.Value()
     var music: TVStatus.Music? { model.nowMusic }
     // A film, show or video on the TV is the Remote's: Music doesn't show Mint's last song as a full player over it.
     var videoOn: Bool { model.videoIsCurrent }
@@ -117,20 +120,23 @@ struct MusicTab: View {
                 // Never "Last played" from the reading kept from last time: only a fresh one says a song has stopped (gate A on
                 // r7: open flat said "Last played" with ▶ over the song playing, for a second).
                 let ended = !stale && model.songEnded(m)
-                PlayerLayout(queue: q, sideways: sideways, avail: coverRoom, fill: max(0, fill - Self.paneTop)) {
+                PlayerLayout(progress: q ? 1 : 0, sideways: sideways, avail: coverRoom, fill: queueFill) {
                     // The kept song at full strength from the first frame unless the kept reading is truly old, as the Remote's
                     // kept picture (437a495; gate A on r9, note: the cover brightened from dim over 10.65-10.96 s).
                     songCover(m, queue: q).opacity(ended ? 0.45 : stale && !model.keptFresh ? 0.6 : 1)
                     titles(m.title, [m.artist, m.album], caption: ended ? "Last played" : nil)
+                    PlayModes(keys: [.upNext], size: MusicTransport.mode)
                     MusicNowControls(music: m, compact: sideways && !q)
-                    if q {
-                        // Comes up from the foot on the queue's spring; going, it goes back down on the same one.
-                        RisingList { QueueList(dismiss: { withAnimation(Self.queueSpring) { showing.on = false } }) }
-                            .transition(.asymmetric(insertion: .identity, removal: .offset(y: 600)))
+                    // Up next's list, always one slot of the layout so it moves on the same curve as the keys above it, never
+                    // through them (gate A on r10, K: "Up next" over shuffle, "Edit" on repeat). Filled from the open until the
+                    // close has ended.
+                    Color.clear.overlay(alignment: .top) {
+                        if q || listKept { QueueList(dismiss: { withAnimation(Self.queueSpring) { showing.on = false } }, foot: pageFoot.inset) }
                     }
+                    .allowsHitTesting(q)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in if atTop, !q, abs(stackTop - y) > 1 { stackTop = y } }
-                if !q { showOnTV.transition(.opacity) }
+                if !q { showOnTV.transition(Self.underPlayer) }
             } else if stale || model.status == nil {
                 // Not yet heard from the TV: nothing said rather than a guess (12-16 review: "A video is on the TV" showed
                 // for a second on opening, before the song).
@@ -173,19 +179,18 @@ struct MusicTab: View {
             // the move).
             .background { shape.fill(Color.black).shadow(color: .black.opacity(q ? 0.3 : 0.45), radius: q ? 6 : 22, y: q ? 3 : 12) }
     }
-    // The song's name and who it's by at the left under the cover, as Apple Music sets them; Up next beside them.
+    // The song's name and who it's by at the left under the cover, as Apple Music sets them; Up next's key is the layout's
+    // own piece beside them. Laid out at one width for the player and for Up next (the layout's one names width), so opening Up
+    // next only moves it: a narrower column rewrapped the artist line mid-move and drew it twice (gate A on r10, K).
     func titles(_ title: String, _ more: [String], caption: String? = nil) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                // A song that has run out is what played last, not what's on (Q-TV-18, director 12-02).
-                if let caption { Text(caption).font(.footnote.weight(.semibold)).foregroundStyle(.secondary) }
-                Text(title).font(.title2.weight(.bold)).lineLimit(2)
-                // Two lines rather than cut ("Sample Albu…" beside Up next's thumbnail, gate B on r2).
-                Text(more.filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            PlayModes(keys: [.upNext], size: MusicTransport.mode)
+        VStack(alignment: .leading, spacing: 3) {
+            // A song that has run out is what played last, not what's on (Q-TV-18, director 12-02).
+            if let caption { Text(caption).font(.footnote.weight(.semibold)).foregroundStyle(.secondary) }
+            Text(title).font(.title2.weight(.bold)).lineLimit(2)
+            // Two lines rather than cut ("Sample Albu…" beside Up next's thumbnail, gate B on r2).
+            Text(more.filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentTransition(.opacity)
         .settledAnimation(.easeInOut(duration: 0.25), value: title)
     }
@@ -199,6 +204,17 @@ struct MusicTab: View {
     }
     // Up next's one curve, opening and closing, from the key and from the list's own close alike.
     static let queueSpring = Animation.spring(response: 0.42, dampingFraction: 0.86)
+    // What sits under the player (the words, the show-on-TV line) where Up next's list travels: gone in a tenth of a second as
+    // it opens, before the list comes near, and back only once the close has settled, so the list never runs through the
+    // Lyrics heading (gate A on r10, K: "Lyrics" through Lazy Days, Sail Away and To the Moon, 13.785-16.912 s).
+    static let underPlayer = AnyTransition.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.5)),
+                                                      removal: .opacity.animation(.easeOut(duration: 0.1)))
+    // Up next's height: from the player's top to the foot of the page, as the cover's room is measured (12-16 review), so the
+    // list reaches the tab bar (gate A on r10, L: the scroll view's own height less its insets came out ~180 pt short upright
+    // and showed two songs folded). The scroll view's measure stands in until the page has been seen at its top.
+    // It runs on under the tab bar to the scroll view's own foot, as every page's rows do, and fades there under the bar
+    // (TabBarFade); its rows can scroll up clear of the bar (QueueList's foot).
+    var queueFill: CGFloat { pageFoot.y > 0 && stackTop > 0 ? max(0, pageFoot.y - stackTop - Self.paneTop) : max(0, fill - Self.paneTop) }
     static let recentTitle = "Recently played"
     var showsRecent: Bool { mintHome.rows.contains { $0.title == Self.recentTitle && !$0.items.isEmpty } }
     var extras: (song: String, playing: Bool, pausedAt: Int)? {
@@ -243,7 +259,10 @@ struct MusicTab: View {
                     ScrollView {
                         VStack(spacing: q ? 0 : 32) {
                             now(queue: q).padding(.horizontal, 20).padding(.top, q ? Self.paneTop : 0).id(Self.topID)
-                            if !q { belowPlayer.padding(.horizontal, 20).transition(.opacity) }
+                            // Below the fold: the player fills the first screen to the foot of what the scroll view says it
+                            // shows, but the page is seen a little further, to the tab bar's fade, so the words' heading
+                            // peeked there alone with nothing under it (gate A on r10, note: music-rmint-sideways; upright too).
+                            if !q { belowPlayer.padding(.horizontal, 20).padding(.top, coverRoom > 0 ? 72 : 0).transition(Self.underPlayer) }
                         }
                         .padding(.bottom, q ? 0 : 16)
                     }
@@ -257,94 +276,120 @@ struct MusicTab: View {
                     .modifier(MusicSeenHeight(seen: $seen))
                     .modifier(MusicVisible(bottom: $visibleBottom, atTop: $atTop))
                     .modifier(MusicWidth(width: $pageWidth))
+                    .modifier(MusicFoot(value: $pageFoot))
                     .backToTop()
                 }
             }
         }
         .environment(\.keysInScroll, true)
         .animation(Self.queueSpring, value: showing.on)
+        // The list stays in its slot until the close has carried it below the page, then goes.
+        .onChange(of: showing.on && hasSong) { _, on in
+            if on { listKept = true; return }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                if !(showing.on && hasSong) { listKept = false }
+            }
+        }
         // Leaving the tab closes Up next, so Music opens on the player next time.
         .onDisappear { showing.on = false }
     }
 }
 
 // The player's pieces placed for the player or for Up next, as one layout, so a change between them moves each piece from
-// where it is to where it goes on the animation in force, with no second copy of anything.
-// Subviews: the cover, the names (with Up next's key), the bar and keys, then Up next's list while it's open.
+// where it is to where it goes, with no second copy of anything.
+// Subviews: the cover, the names, Up next's key, the bar and keys, then Up next's list (an empty slot while it's shut).
 // The player upright: the cover centred at the top, as wide as the column and as tall as the page leaves it once the names,
 // bar and keys have their room; the names and keys under it. Folded on its side: the cover at the left, giving up width
 // first so the bar, its times and the keys fit whole (gate B on r2), the names and keys beside it. Up next: the cover a
 // 64 pt thumbnail beside the names, the keys under them, the list taking the rest of the page.
+// The move is the layout's own: `progress` runs 0 (player) to 1 (Up next) on the queue's spring and every frame places each
+// piece on the line between its two places, all on the one curve. Each piece keeps one size through the move except the
+// cover, so no words are laid out again mid-move. Left to SwiftUI's own geometry animation, the leaves of each piece took
+// their own paths: the artist line jumped to its end at once and was drawn twice folded, and the times ran ahead of the bar
+// into the artist line and over the queue key (gate A on r10, K: queue-folded 13.548-13.763 s, queue-upright 13.843 s).
+// The list's slot starts below the page and keeps its gap under the keys the whole way, so "Up next" and "Edit" never
+// cross shuffle or repeat.
 struct PlayerLayout: Layout {
-    var queue: Bool
+    var progress: CGFloat
     var sideways: Bool
     // From the layout's top to the foot of what the page shows; 0 while not yet known.
     var avail: CGFloat
     // With Up next open, the height the layout fills.
     var fill: CGFloat
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
     static let thumb: CGFloat = 64
     static let coverFoot: CGFloat = 16
-    private func frames(_ w: CGFloat, _ v: Subviews, height: CGFloat? = nil) -> [CGRect] {
-        guard v.count >= 3 else { return [] }
+    private struct Plan { var player: [CGRect]; var queue: [CGRect]; var playerHeight: CGFloat; var queueHeight: CGFloat }
+    private func plan(_ w: CGFloat, _ v: Subviews) -> Plan? {
+        guard v.count >= 5 else { return nil }
         func h(_ i: Int, _ width: CGFloat) -> CGFloat { v[i].sizeThatFits(ProposedViewSize(width: max(1, width), height: nil)).height }
-        var f: [CGRect]
-        if queue {
-            let tw = w - Self.thumb - 12, th = h(1, tw), row = max(Self.thumb, th)
-            let ch = h(2, w)
-            f = [CGRect(x: 0, y: (row - Self.thumb) / 2, width: Self.thumb, height: Self.thumb),
-                 CGRect(x: Self.thumb + 12, y: (row - th) / 2, width: tw, height: th),
+        let key = v[2].sizeThatFits(.unspecified)
+        let kw = key.width, kh = key.height
+        let gap: CGFloat = kw > 0 ? 12 : 0
+        // The names' one width, in both places: the narrower of beside the thumbnail and under (or beside) the cover.
+        let side0 = min(w * 0.4, avail > 0 ? max(120, avail - Self.coverFoot) : w * 0.4)
+        let queueNames = w - Self.thumb - 12 - kw - gap
+        let playerNames = sideways ? (w - side0 - 20) - kw - gap : w - kw - gap
+        let nw = max(1, min(queueNames, playerNames))
+        let th = h(1, nw), nr = max(th, kh)
+        // Up next.
+        let ch = h(3, w)
+        let row = max(Self.thumb, nr)
+        var q = [CGRect(x: 0, y: (row - Self.thumb) / 2, width: Self.thumb, height: Self.thumb),
+                 CGRect(x: Self.thumb + 12, y: (row - th) / 2, width: nw, height: th),
+                 CGRect(x: w - kw, y: (row - kh) / 2, width: kw, height: kh),
                  CGRect(x: 0, y: row + 14, width: w, height: ch)]
-            let listY = row + 14 + ch + 14
-            let total = max(height ?? fill, listY + 120)
-            if v.count > 3 { f.append(CGRect(x: 0, y: listY, width: w, height: total - listY)) }
-        } else if sideways {
-            var side = w * 0.4
-            if avail > 0 { side = min(side, max(120, avail - Self.coverFoot)) }
+        let listY = row + 14 + ch + 14
+        let queueHeight = max(fill, listY + 120)
+        let listH = queueHeight - listY
+        q.append(CGRect(x: 0, y: listY, width: w, height: listH))
+        // The player.
+        var p: [CGRect]
+        var playerHeight: CGFloat
+        if sideways {
             // The player fills the first screen, so what comes under it (the words' heading) starts at the fold, never a
             // heading peeking at the foot with nothing under it (gate A on r9, note: music-rmint-sideways).
-            let cw = w - side - 20, th = h(1, cw), ch = h(2, cw), block = th + 12 + ch
+            let side = side0, cw = w - side - 20, pch = h(3, cw), block = nr + 12 + pch
             let all = max(side, block, avail > 0 ? avail - Self.coverFoot : 0)
-            f = [CGRect(x: 0, y: (all - side) / 2, width: side, height: side),
-                 CGRect(x: side + 20, y: (all - block) / 2, width: cw, height: th),
-                 CGRect(x: side + 20, y: (all - block) / 2 + th + 12, width: cw, height: ch)]
+            let top = (all - block) / 2
+            p = [CGRect(x: 0, y: (all - side) / 2, width: side, height: side),
+                 CGRect(x: side + 20, y: top + (nr - th) / 2, width: nw, height: th),
+                 CGRect(x: w - kw, y: top + (nr - kh) / 2, width: kw, height: kh),
+                 CGRect(x: side + 20, y: top + nr + 12, width: cw, height: pch)]
+            playerHeight = all
         } else {
-            let th = h(1, w), ch = h(2, w)
             var side = w
-            if avail > 0 { side = min(w, max(120, avail - (20 + th + 12 + ch) - Self.coverFoot)) }
-            f = [CGRect(x: (w - side) / 2, y: 0, width: side, height: side),
-                 CGRect(x: 0, y: side + 20, width: w, height: th),
-                 CGRect(x: 0, y: side + 20 + th + 12, width: w, height: ch)]
+            if avail > 0 { side = min(w, max(120, avail - (20 + nr + 12 + ch) - Self.coverFoot)) }
+            p = [CGRect(x: (w - side) / 2, y: 0, width: side, height: side),
+                 CGRect(x: 0, y: side + 20 + (nr - th) / 2, width: nw, height: th),
+                 CGRect(x: w - kw, y: side + 20 + (nr - kh) / 2, width: kw, height: kh),
+                 CGRect(x: 0, y: side + 20 + nr + 12, width: w, height: ch)]
+            playerHeight = side + 20 + nr + 12 + ch
         }
-        // The list on its way out, if it is still asked to be placed: below the foot, where it goes.
-        if !queue, v.count > 3 { let foot = f.map(\.maxY).max() ?? 0; f.append(CGRect(x: 0, y: foot + 40, width: w, height: 300)) }
-        return f
+        // The list's slot below the page's foot, out of sight, the same size as when open.
+        let foot = max(playerHeight, avail)
+        p.append(CGRect(x: 0, y: foot + 120, width: w, height: listH))
+        return Plan(player: p, queue: q, playerHeight: playerHeight, queueHeight: queueHeight)
+    }
+    private func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * progress }
+    private func mix(_ a: CGRect, _ b: CGRect) -> CGRect {
+        CGRect(x: mix(a.minX, b.minX), y: mix(a.minY, b.minY), width: mix(a.width, b.width), height: mix(a.height, b.height))
     }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let w = proposal.width ?? 360
-        let f = frames(w, subviews)
-        var content = f.prefix(3).map(\.maxY).max() ?? 0
-        // Folded on its side the cover and the column beside it are centred in the first screen (frames): the layout is that tall.
-        if !queue, sideways, avail > 0 { content = max(content, avail - Self.coverFoot) }
-        return CGSize(width: w, height: queue ? max(fill, (f.count > 3 ? f[3].maxY : content)) : content)
+        guard let pl = plan(w, subviews) else { return CGSize(width: w, height: 0) }
+        return CGSize(width: w, height: mix(pl.playerHeight, pl.queueHeight))
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let f = frames(bounds.width, subviews, height: bounds.height)
-        for (i, s) in subviews.enumerated() where i < f.count {
-            s.place(at: CGPoint(x: bounds.minX + f[i].minX, y: bounds.minY + f[i].minY), anchor: .topLeading, proposal: ProposedViewSize(f[i].size))
+        guard let pl = plan(bounds.width, subviews) else { return }
+        for (i, s) in subviews.enumerated() where i < 5 {
+            let f = mix(pl.player[i], pl.queue[i])
+            s.place(at: CGPoint(x: bounds.minX + f.minX, y: bounds.minY + f.minY), anchor: .topLeading, proposal: ProposedViewSize(f.size))
         }
-    }
-}
-
-// Up next's list rising from the foot as its page comes in: placed below, then moved up on the queue's spring.
-private struct RisingList<C: View>: View {
-    @ViewBuilder let content: () -> C
-    @State private var up = false
-    var body: some View {
-        GeometryReader { g in
-            content().frame(width: g.size.width, height: g.size.height)
-                .offset(y: up ? 0 : g.size.height + 40)
-        }
-        .onAppear { withAnimation(MusicTab.queueSpring) { up = true } }
     }
 }
 
@@ -383,6 +428,15 @@ private struct MusicVisible: ViewModifier {
         content
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY - $0.safeAreaInsets.bottom } action: { y in if abs(bottom - y) > 1 { bottom = y } }
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 2 } action: { _, t in if atTop != t { atTop = t } }
+    }
+}
+private struct MusicFoot: ViewModifier {
+    struct Value: Equatable { var y: CGFloat = 0; var inset: CGFloat = 0 }
+    @Binding var value: Value
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: Value.self) { Value(y: $0.frame(in: .global).maxY, inset: $0.safeAreaInsets.bottom) } action: { v in
+            if abs(value.y - v.y) > 1 || abs(value.inset - v.inset) > 1 { value = v }
+        }
     }
 }
 private struct MusicWidth: ViewModifier {
