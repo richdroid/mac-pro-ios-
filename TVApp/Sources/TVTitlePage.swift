@@ -359,11 +359,14 @@ struct TitlePage: View {
         return Date().timeIntervalSince(st.sentAt) > 1 ? "Loading…" : "Sending…"
     }
     @ViewBuilder func chips(onTV: Bool, starting: Bool) -> some View {
-        if onTV { chipText("Playing on the TV", icon: "play.tv.fill", lit: true) }
+        // "Loading…" out, then "Playing on the TV" in, on the turn's two halves: a plain crossfade printed the two through
+        // each other on the chip for three frames (gate B on r18, note: flick folded 24.713-24.757 s).
+        if onTV { chipText("Playing on the TV", icon: "play.tv.fill", lit: true).transition(.wordsTurn) }
         // 12-15: the start's own step in place of a bare "Starting…" for its ten seconds (the Remote's words, StartingWords).
         else if starting {
             let s = model.starting.flatMap { $0.token == st.sentToken && $0.phase == "player" && !$0.played ? $0 : nil }
             HeldWord(word: startWord, key: "card \(st.sentToken ?? "") \(st.cardItem.title)", later: s.map { ($0.phaseAt, 8, "Still loading…") }) { chipText($0, icon: "tv", lit: true) }
+                .transition(.wordsTurn)
         }
         else if st.ref != nil {
             // What the card does, said once on it: the ticked stream row under it already names the stream, and a pill with
@@ -415,10 +418,14 @@ struct TitlePage: View {
         .onChange(of: wanted) { was, now in
             guard was, !now else { if now { resumeLeaving = false }; return }
             resumeLeaving = true
+            // Its room closes in the same move as its fade and the chip's change of words, one frame later: faded, then
+            // resting 0.4 s, then closing, the page settled twice after one landing (gate B on r18, note: flick folded
+            // 24.7-25.78 s). Never all in one frame, as before r7 (blocker D): the fade leads by a frame and the close rides
+            // a spring.
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 650_000_000)
+                try? await Task.sleep(nanoseconds: 16_000_000)
                 guard !resumeWanted else { return }
-                withAnimation(.spring(response: 0.45, dampingFraction: 0.9)) { resumeLeaving = false }
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.92)) { resumeLeaving = false }
             }
         }
     }
