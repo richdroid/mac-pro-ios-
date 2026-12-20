@@ -445,6 +445,21 @@ final class TVModel {
         m.duration > 0 && m.playing && m.position + Date().timeIntervalSince1970 * 1000 - m.sampledAt >= m.duration
     }
     func songPlaying(_ m: TVStatus.Music) -> Bool? { staleStatus ? nil : (songEnded(m) ? false : m.playing) }
+    // Opening on a recent kept reading of a song that was on (the terms the Remote names it on its kept cover, TVNow): its
+    // keys and bar stand from the first frame, as a kept episode's do (gate A on r20, blocker 2).
+    var keptSongOn: Bool {
+        guard staleStatus, keptFresh, starting == nil, !videoIsCurrent, let m = nowMusic, !m.title.isEmpty else { return false }
+        return m.playing || status?.app == "com.codex.musicwebtv"
+    }
+    // A song's ⏯: the kept reading's own word before the first fresh one (⏸ for a song that was playing, as Music's keys
+    // say it), then what the TV says.
+    func songShownPlaying(_ m: TVStatus.Music) -> Bool? { staleStatus ? m.playing : songPlaying(m) }
+    // A song's bar: from the kept reading, held where it was, as a kept episode's bar is (nothing ticks on the kept
+    // picture); the first fresh reading lands it with the keys in one update.
+    func barMusic(_ m: TVStatus.Music) -> TVStatus.Music {
+        guard staleStatus, m.playing else { return m }
+        return TVStatus.Music(title: m.title, artist: m.artist, album: m.album, art: m.art, playing: false, position: m.position, duration: m.duration, sampledAt: m.sampledAt)
+    }
     // Mint's song is what's on: playing, or Mint is the app in front. A film or show on the TV, playing or paused in
     // front, is never shown beside a song left over from before.
     var musicIsCurrent: Bool {

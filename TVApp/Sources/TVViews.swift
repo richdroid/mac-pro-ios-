@@ -1871,10 +1871,19 @@ struct RemoteTab: View {
     // Dimmed and out of reach with every other key while the TV can't be reached (its ▶ stayed bright and live, r32).
     // Not from the status kept from last time: opening, the cached song's player showed under "Connecting…" and went a
     // moment later, the send bar jumping up after it (r34). It comes in with the TV's first answer, if it's on.
-    var musicShown: Bool { !model.staleStatus && model.musicIsCurrent }
+    // Opening on a recent kept reading of a song that was on, the song's keys and bar stand from the first frame with the
+    // kept cover and its name, as a kept episode's do: the home row under the kept cover read as paused, and the bar and
+    // then the keys turned in two more steps once the first reading came (gate A on r20, blocker 2: upright 12.582 and
+    // 12.847 s, folded 9.495 and 10.6 s). The first reading then turns only what it changes.
+    var musicShown: Bool { (!model.staleStatus && model.musicIsCurrent) || model.keptSongOn }
+    // The song's state for its keys, while a song's keys are shown: the kept reading's own word before the first fresh one.
+    var songKeys: Bool?? {
+        guard musicShown, let m = model.nowMusic else { return nil }
+        return .some(model.songShownPlaying(m))
+    }
     @ViewBuilder var music: some View {
         if musicShown, let m = model.nowMusic {
-            Transport(playing: .some(model.songPlaying(m))).opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable).transition(.opacity)
+            Transport(playing: .some(model.songShownPlaying(m))).opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable).transition(.opacity)
         }
     }
     // What hangs under the picture, with its spacing: the bar's place, always there. The picture never changes size as
@@ -2172,7 +2181,7 @@ struct RemoteTab: View {
             // A song gets its bar on the picture's foot too, as a video does (backlog 5; gate B on r2: no bar for a song on
             // the Remote in any posture). Mint can't be moved from here, so it only shows.
             if bar && musicShown, let m = model.nowMusic, m.duration > 0 {
-                MusicProgress(music: m).padding(.horizontal, 14).padding(.bottom, 4)
+                MusicProgress(music: model.barMusic(m)).padding(.horizontal, 14).padding(.bottom, 4)
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .background(alignment: .bottom) { LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).frame(height: 70) }
                     .modifier(AwayWhileTyping())

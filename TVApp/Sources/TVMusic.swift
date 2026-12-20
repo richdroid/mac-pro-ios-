@@ -38,8 +38,9 @@ struct MusicNowControls: View {
     static func clock(_ ms: Double) -> String { let t = Int(max(ms, 0) / 1000); return String(format: "%d:%02d", t / 60, t % 60) }
     var body: some View {
         VStack(spacing: 10) {
-            // The bar keeps its place before there's anything true to show on it.
-            if music.duration > 0 && !model.staleStatus { MusicProgress(music: music) } else { ProgressPlaceholder() }
+            // The bar keeps its place before there's anything true to show on it. From a recent kept reading it stands where
+            // the song was, as the Remote's does, so the first reading moves only the times (gate A on r20, blocker 2).
+            if music.duration > 0 && (!model.staleStatus || model.keptFresh) { MusicProgress(music: model.barMusic(music)) } else { ProgressPlaceholder() }
             // At the song's end with the TV still saying playing: an old word, shown stopped there.
             // Before the TV's first answer, what the kept reading said (⏸ for a song that was playing), as the Remote's ⏯ does,
             // never ▶ swapping to ⏸ a moment later (gate A on r7).
