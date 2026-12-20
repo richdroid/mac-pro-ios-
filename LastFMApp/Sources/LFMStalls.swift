@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import MachO
 #if canImport(UIKit)
 import QuartzCore
 
@@ -107,8 +108,53 @@ final class StallSampler: @unchecked Sendable {
     // thread's library load at the scene change needs. The rig's own sampler was lengthening the stall it measured).
     private let namer = DispatchQueue(label: "rotation.stalls.namer", qos: .utility)
     private var names: [UInt64: String] = [:]
-    private func name(_ a: UInt64) -> String {
+    // The loaded images' __TEXT ranges, read once from their headers: a frame's image and offset found without dladdr, whose
+    // symbol search (NListSymbolTable::findClosestDefinedSymbol over the simulator's unshared libraries) burned 60-96 ms of
+    // every 250 ms for the first 6 s after launch, holding dyld's lock the main thread's library loads wait on (run 172
+    // review, prof-posture-home: dladdr 1,304 ms). Only the four frames nearest the leaf still get a symbol by dladdr.
+    private struct Img { let lo: UInt64; let hi: UInt64; let name: String; let app: Bool }
+    private var imgs: [Img] = []
+    private func loadImages() {
+        var out: [Img] = []
+        for i in 0..<_dyld_image_count() {
+            guard let h = _dyld_get_image_header(i), let c = _dyld_get_image_name(i) else { continue }
+            let path = String(cString: c)
+            let slide = UInt64(bitPattern: Int64(_dyld_get_image_vmaddr_slide(i)))
+            var p = UnsafeRawPointer(h).advanced(by: MemoryLayout<mach_header_64>.size)
+            for _ in 0..<h.pointee.ncmds {
+                let lc = p.assumingMemoryBound(to: load_command.self).pointee
+                if lc.cmd == UInt32(LC_SEGMENT_64) {
+                    let seg = p.assumingMemoryBound(to: segment_command_64.self).pointee
+                    let segname = withUnsafeBytes(of: seg.segname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+                    if segname == "__TEXT" {
+                        let lo = seg.vmaddr &+ slide
+                        out.append(Img(lo: lo, hi: lo &+ seg.vmsize, name: (path as NSString).lastPathComponent,
+                                       app: path.contains(".app/") && !path.contains("/Frameworks/")))
+                        break
+                    }
+                }
+                p = p.advanced(by: Int(lc.cmdsize))
+            }
+        }
+        imgs = out.sorted { $0.lo < $1.lo }
+    }
+    private func image(_ a: UInt64) -> Img? {
+        var lo = 0, hi = imgs.count - 1
+        while lo <= hi {
+            let m = (lo + hi) / 2
+            if a < imgs[m].lo { hi = m - 1 } else if a >= imgs[m].hi { lo = m + 1 } else { return imgs[m] }
+        }
+        return nil
+    }
+    private func name(_ a: UInt64, symbol: Bool) -> String {
         if let n = names[a] { return n }
+        if imgs.isEmpty { loadImages() }
+        if let img = image(a), img.app || !symbol {
+            // The app's frames for atos on the runner; the system's deeper frames as image+offset (the Time Profiler names them).
+            let n = String(format: "@%@+0x%llx", img.name, a - img.lo)
+            if img.app { names[a] = n; return n }
+            return img.name + "`+" + String(format: "0x%llx", a - img.lo)
+        }
         var info = Dl_info()
         var out = String(format: "0x%llx", a)
         if dladdr(UnsafeRawPointer(bitPattern: UInt(a)), &info) != 0, let f = info.dli_fname {
@@ -129,13 +175,13 @@ final class StallSampler: @unchecked Sendable {
         while StallSampler.armed, CACurrentMediaTime() - StallSampler.beat > 0.02, n < 400 { usleep(5_000); n += 1 }
     }
     private func named(_ stack: [UInt64], _ count: inout Int) -> [String] {
-        stack.map { a in
-            if names[a] == nil {
+        stack.enumerated().map { i, a in
+            if names[a] == nil, i < 4 {
                 count += 1
                 // A breath every 16 new names, and none while the main thread is late.
                 if count % 16 == 0 { usleep(1_000); quiet() }
             }
-            return name(a)
+            return name(a, symbol: i < 4)
         }
     }
 

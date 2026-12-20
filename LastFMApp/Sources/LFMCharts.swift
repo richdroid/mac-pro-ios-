@@ -369,6 +369,8 @@ struct ChartsTab: View {
             }
         }
         .onAppear { m.appear(); if let i = pages.firstIndex(of: m.period), i != page { page = i } }
+        // His pages warmed while Charts rests (#33: the films, and he, tap a row here first).
+        .task(id: pane) { try? await Task.sleep(nanoseconds: 2_000_000_000); await DetailWarm.run(pane: pane) }
         .onChange(of: page) { _, i in if i < pages.count, pages[i] != m.period { m.period = pages[i] } }
         .onChange(of: m.period) { _, p in all = false; if let i = pages.firstIndex(of: p), i != page { page = i } }
         .onChange(of: m.kind) { _, _ in all = false }

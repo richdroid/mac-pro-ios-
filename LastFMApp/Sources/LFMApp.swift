@@ -380,6 +380,7 @@ struct RootView: View {
 struct HubView: View {
     let hub: Hub
     let panel: Int?
+    @Environment(\.offscreen) private var offscreen
     var body: some View {
         Group {
             switch hub {
@@ -393,7 +394,7 @@ struct HubView: View {
             }
         }
         .environment(\.hubName, hub == .nowPlaying ? nil : hub.word)
-        .onAppear { FilmReady.mark("hub-\(hub.rawValue)") }
+        .onAppear { if !offscreen { FilmReady.mark("hub-\(hub.rawValue)") } }
         .background { if hub == .nowPlaying { NowBackdrop(song: Store.shared.shown) } else { Backdrop(ref: Ground.hubs.pick?.ref) } }
         // Under the edge swipe UIKit re-insets the page in every frame, and both pages were laid out again and their type
         // redrawn each frame of the drag (profile films: 41-48 fps through the swipe). Held at rest size while it moves.

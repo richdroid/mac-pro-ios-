@@ -404,40 +404,111 @@ private struct PanIndicator: View {
     // Run 166's open-flat push still spent 1,963 ms making the now-playing hub (walk-hub-open t 55.63: a quarter of it in
     // swift_conformsToProtocol, SF Symbols read from the catalog) because this drew every hub as a pivot at 390x844 only.
     private static var done: Set<String> = []
-    private static var quiet: Bool {
+    static func quiet(pushed: Bool = false) -> Bool {
         guard !Store.shared.scrolling, !HomeSwipe.moving, HomeLeave.shared.chosen == nil, !NavTransit.shared.inFlight,
+              PostureHold.shared.frozen == nil, !PushTurn.shared.busy,
               TouchClock.shared.fingers == 0, Date().timeIntervalSince(TouchClock.shared.lastTouch) > 1 else { return false }
         #if canImport(UIKit)
-        if let nav = TopBar.navigation(), nav.viewControllers.count > 1 || nav.transitionCoordinator != nil { return false }
+        if let nav = TopBar.navigation(), (!pushed && nav.viewControllers.count > 1) || nav.transitionCoordinator != nil { return false }
         #endif
         return true
     }
     static func run(pane: Bool) async {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let order: [Hub] = pane ? [.nowPlaying, .profile, .charts, .library, .discover, .history, .scrobbling]
-                                : [.profile, .nowPlaying, .charts, .library, .discover, .history, .scrobbling]
+                                : [.nowPlaying, .profile, .charts, .library, .discover, .history, .scrobbling]
         for h in order where !done.contains("\(h.rawValue)|\(pane)") {
             // Only while home is at rest, in front, and no finger is on the glass or was in the last second: an edge swipe
             // Back to home let go while a hub was drawn here lost its last 18 % in one frame (run 137 edge-back-open: this
             // ImageRenderer inside the 885 ms stall at the release).
             for _ in 0..<40 {
-                if quiet { break }
+                if quiet() { break }
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
             guard !Task.isCancelled, HomeLeave.shared.chosen == nil else { return }
-            guard quiet else { continue }
-            let b = Win.bounds.size
-            let size = pane && b.width > 100 ? b : CGSize(width: 390, height: 844)
-            let r = ImageRenderer(content: HubView(hub: h, panel: nil).environment(\.turnstileArrived, true).environment(\.offscreen, true)
-                .environment(\.paneLayout, pane).frame(width: size.width, height: size.height))
-            r.scale = 0.05
-            _ = r.cgImage
+            guard quiet() else { continue }
+            let hub = HubView(hub: h, panel: nil).environment(\.paneLayout, pane)
+            #if canImport(UIKit)
+            if h == .nowPlaying {
+                // Now playing, his most opened (and open flat Start's hero): built for real, off screen. Run 172 walk-hub-open
+                // still stood 2.2 s at the tap (stall 2,377 ms in swift_conformsToProtocol) with it "warmed": an ImageRenderer
+                // draws no UIKit-backed view (a ScrollView, the pivot's pages, the W8 hub's pan), so the hub's whole body,
+                // which lives inside them, was never resolved. A hosting controller never put in the window builds it all.
+                OffscreenWarm.host("hub \(h.rawValue)\(pane ? " w8" : "")", hub)
+            } else { render(hub, pane: pane) }
+            #else
+            render(hub, pane: pane)
+            #endif
             done.insert("\(h.rawValue)|\(pane)")
             if h == .profile { await Totals.warm() }
             try? await Task.sleep(nanoseconds: 250_000_000)
+            // His pages (an artist, an album, a song) next, once now playing is ready.
+            if h == .nowPlaying { await DetailWarm.run(pane: pane) }
+        }
+    }
+    private static func render<V: View>(_ v: V, pane: Bool) {
+        let b = Win.bounds.size
+        let size = pane && b.width > 100 ? b : CGSize(width: 390, height: 844)
+        let r = ImageRenderer(content: v.environment(\.turnstileArrived, true).environment(\.offscreen, true)
+            .frame(width: size.width, height: size.height))
+        r.scale = 0.05
+        _ = r.cgImage
+    }
+}
+
+// An artist's, an album's and a song's page built once, off screen, per layout, while the screen rests (#33, run 172:
+// tap-artist moved at 808 ms upright and 745 open flat, the push's first build 0.5 s of swift_conformsToProtocol, every
+// type of the page resolved for the first time inside the tap). Run from home and from Charts (the films open there).
+@MainActor enum DetailWarm {
+    private static var done: Set<String> = []
+    private static var running = false
+    static func run(pane: Bool) async {
+        guard !running else { return }
+        running = true; defer { running = false }
+        let recent = Store.shared.recent
+        guard let s = recent.first else { return }
+        let routes: [(String, Route)] = [("artist", .artist(ChartsModel.shared.entries.first(where: { $0.kind == .artists })?.artist ?? s.artist)),
+                                          ("album", .album(s.artist, s.album)), ("track", .track(s))]
+        for (name, r) in routes where !done.contains("\(name)|\(pane)") {
+            for _ in 0..<40 {
+                if HubWarm.quiet(pushed: true) { break }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            guard !Task.isCancelled, HubWarm.quiet(pushed: true) else { return }
+            #if canImport(UIKit)
+            let page = Group {
+                switch r {
+                case .artist(let a): ArtistPage(name: a)
+                case .album(let a, let l): AlbumPage(artist: a, album: l)
+                case .track(let t): TrackPage(s: t)
+                }
+            }
+            OffscreenWarm.host("page \(name)\(pane ? " w8" : "")", page.environment(\.paneLayout, pane))
+            #endif
+            done.insert("\(name)|\(pane)")
+            try? await Task.sleep(nanoseconds: 400_000_000)
         }
     }
 }
+
+#if canImport(UIKit)
+// A view built for real at the window's size in a hosting controller that is never put in the window, then let go: every
+// type in it resolved, its UIKit-backed parts made, so the push that shows it later pays none of that. Marked off screen
+// (no drifting host, no film marks); its time goes in the hitch log.
+@MainActor enum OffscreenWarm {
+    static func host<V: View>(_ name: String, _ v: V) {
+        let size = Win.bounds.size
+        guard size.width > 100, size.height > 100 else { return }
+        let t0 = CACurrentMediaTime()
+        let h = UIHostingController(rootView: v.environment(\.turnstileArrived, true).environment(\.offscreen, true)
+            .frame(width: size.width, height: size.height))
+        h.safeAreaRegions = []
+        h.view.frame = CGRect(origin: .zero, size: size)
+        h.view.setNeedsLayout(); h.view.layoutIfNeeded()
+        HitchLog.shared.note(String(format: "warm %@ %.0f ms", name, (CACurrentMediaTime() - t0) * 1000))
+    }
+}
+#endif
 
 // The panorama between a finger's touch and its rest (the landing included): a tap let go then is never an opening.
 @MainActor enum HomeSwipe { static var moving = false }
