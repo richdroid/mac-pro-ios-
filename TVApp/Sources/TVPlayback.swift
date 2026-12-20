@@ -1337,6 +1337,13 @@ struct EpisodesPanelHost: View {
                 EpisodePanel(opens: panel.opens)
                     .frame(width: g.size.width, height: g.size.height)
                     .offset(y: panel.open || !panel.warmed ? 0 : g.size.height + 24)
+                    // Warming, it is laid out and drawn whole at its full size (its glass, material, rows and stills all
+                    // rendered, so the first slide draws nothing for the first time), but shrunk by a render transform into
+                    // a speck in the area's bottom corner at 2 %: drawn at 2 % across the Remote, its list showed through as a
+                    // ghost over the pad and transport about a second after every episode came on (gate B on r18, B1:
+                    // remote-cycle folded 31.458 s, upright 33.345 s). A scale is only a transform: nothing is laid out again
+                    // when it goes back to 1, and the layers keep what they drew.
+                    .scaleEffect(panel.open || panel.warmed ? 1 : 0.01, anchor: .bottomTrailing)
                     .opacity(panel.open || panel.warmed ? 1 : 0.02)
                     .allowsHitTesting(panel.open)
                     .accessibilityHidden(!panel.open)
@@ -1364,8 +1371,8 @@ struct EpisodesPanelHost: View {
             try? await Task.sleep(nanoseconds: 900_000_000)
             if !Task.isCancelled { panel.built = true }
         }
-        // Built, it is drawn in place at 2 % for a quarter of a second (its stills decoded, its glass drawn), then put under
-        // the foot at once, where it waits.
+        // Built, it is drawn as a 2 % speck for a quarter of a second (its stills decoded, its glass drawn, never over the
+        // Remote), then put under the foot at once, full size, where it waits.
         .task(id: panel.built) {
             guard panel.built, !panel.warmed else { return }
             try? await Task.sleep(nanoseconds: 250_000_000)
