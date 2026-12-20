@@ -1247,6 +1247,12 @@ private struct SwapIn: ViewModifier, Animatable {
     var animatableData: Double { get { p } set { p = newValue } }
     func body(content: Content) -> some View { content.opacity(min(1, max(0, p))) }
 }
+// Seen only over the half of the turn nearest its own end: coming in, the second half; going, the first.
+private struct HalfFade: ViewModifier, Animatable {
+    var p: Double
+    var animatableData: Double { get { p } set { p = newValue } }
+    func body(content: Content) -> some View { content.opacity(min(1, max(0, 2 * p - 1))) }
+}
 private struct SwapOut: ViewModifier, Animatable {
     var p: Double
     var animatableData: Double { get { p } set { p = newValue } }
@@ -1254,11 +1260,13 @@ private struct SwapOut: ViewModifier, Animatable {
 }
 extension AnyTransition {
     // The old out over the turn's first half, the new in over its second (PictureTurn.outHalf / inHalf).
-    // Moved frame by frame (TurnOpacity), as the picture's SwapIn is: a plain opacity ran on by itself while the main
-    // thread was stuck after a reading landed, ahead of the picture (gate A on r22, A).
+    // Moved frame by frame, as the picture's SwapIn is: a plain opacity ran on by itself while the main thread was stuck
+    // after a reading landed, ahead of the picture (gate A on r22, A). One number on the turn's whole curve, from the turn's
+    // own start, each half read off it (HalfFade): the second half as a delayed animation of its own began only once the
+    // main thread came back from that stall, and the new words came 0.2-0.45 s after the picture had finished turning
+    // (r23 remote-cycle-sideways 13.48-13.94 s, kept-old-song-upright 14.53-15.0 s).
     static var wordsTurn: AnyTransition {
-        .asymmetric(insertion: turnFade.animation(PictureTurn.inHalf),
-                    removal: turnFade.animation(PictureTurn.outHalf))
+        AnyTransition.modifier(active: HalfFade(p: 0), identity: HalfFade(p: 1)).animation(PictureTurn.curve)
     }
     // A plain fade in and out, on whatever curve brings it, moved frame by frame with the picture.
     static var turnFade: AnyTransition { .modifier(active: TurnOpacity(p: 0), identity: TurnOpacity(p: 1)) }
