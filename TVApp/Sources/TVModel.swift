@@ -833,9 +833,17 @@ final class TVModel {
         if screen { live.start(url("/api/tv/screen-live")) }
         #endif
         turnTask = Task { [weak self] in
-            let until = Date().addingTimeInterval(cold ? 0.6 : 1.2)
-            while !Task.isCancelled, Date() < until, !(fetched.done && (!screen || self?.liveShowing != false)) {
+            // The time allowed is counted only while this phone is running: a launch's main thread stuck for a second ate
+            // all of the first reading's 0.6 s, and the reading landed with the title card standing in, the still cutting in
+            // over it 0.2 s later (r16 remote-cycle folded: "main stuck 997 ms", "turn land after 974 ms without its picture",
+            // 13.588 -> 13.800 s). Each wait counts at most 50 ms, and the whole is never more than twice the time allowed.
+            let cap = cold ? 0.6 : 1.2, hardStop = Date().addingTimeInterval(cap * 2)
+            var spent = 0.0, last = Date()
+            while !Task.isCancelled, spent < cap, Date() < hardStop, !(fetched.done && (!screen || self?.liveShowing != false)) {
                 try? await Task.sleep(nanoseconds: 16_000_000)
+                let now = Date()
+                spent += min(now.timeIntervalSince(last), 0.05)
+                last = now
             }
             guard let self, !Task.isCancelled, self.turnKey == key, let n = self.turnNext else { return }
             self.turnNext = nil; self.turnTask = nil; self.turnKey = ""
@@ -899,6 +907,7 @@ final class TVModel {
             // Remote and Music don't visibly change their minds a second and a half in (audit of 5b7b503).
             if staleStatus { SettleQuiet.now() }
             if status.map(Self.faceKey) != Self.faceKey(s) || staleStatus {
+                NextUp.turnAt = Date()
                 PicLog.note("reading lands \(Self.faceKey(s))\(staleStatus ? " (first since opening)" : "")\(turnPass ? " from its turn" : "")")
             }
             status = s
@@ -910,9 +919,11 @@ final class TVModel {
                 if moodArt != nil, !(videoIsCurrent && status?.session?.pkg == "com.stremio.one") {
                     withAnimation(PictureTurn.curve) { moodArt = nil; mood = nil }
                 }
-            } else if !staleStatus, s.online, s.session == nil, s.music == nil {
+            } else if s.online, s.session == nil, s.music == nil {
                 // Nothing on: the wall goes back to the app's own purple on the same curve, rather than keeping the colour of
-                // a film that has ended under the home screen (gate A on r10, note: Heat's brown 50.2-57.1 s).
+                // a film that has ended under the home screen (gate A on r10, note: Heat's brown 50.2-57.1 s). The first
+                // reading after opening too: opened on the home screen after a film, the wall kept the film's brown from the
+                // last launch for as long as nothing came on (r16 ridle shots).
                 AmbienceStore.shared.clearNow()
                 if moodArt != nil { withAnimation(PictureTurn.curve) { moodArt = nil; mood = nil } }
             }

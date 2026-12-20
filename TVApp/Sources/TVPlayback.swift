@@ -123,6 +123,14 @@ final class NextUp: ObservableObject {
     @Published private(set) var previous: MediaItem?
     @Published private(set) var series: Series? { didSet { if series != oldValue { PicLog.note("nextup series \(oldValue.map { $0.title + " " + $0.current } ?? "none") -> \(series.map { $0.title + " " + $0.current } ?? "none")") } } }
     private var key = ""
+    // A reading that found no show (a film, mostly) is asked about again only after a while, not on every reading: each
+    // ask is a Stremio search and a lookup on the Mac, once a second for as long as a film plays.
+    private var missKey = "", missUntil = Date.distantPast
+    // When what's on last changed (TVModel.publish): what's worked out about the new show waits for the turn's curve to
+    // finish before it's published, since every view that reads NextUp is redrawn by it, and that redraw (140-175 ms on
+    // the build's phones) landed in the middle of the turn and froze it there (r16 swipe logs: "main busy 140 ms" just
+    // after each "nextup" line, remote-cycle folded 42.860 s, 11.784 s, upright 32.905 s).
+    static var turnAt: Date?
     private static var metas: [String: StremioMeta] = [:]
     static func remember(_ m: StremioMeta, for imdb: String) { metas[imdb] = m }
     static func meta(_ imdb: String) async -> StremioMeta? {
@@ -191,11 +199,11 @@ final class NextUp: ObservableObject {
     }
     nonisolated static func link(_ imdb: String, _ video: String) -> String { "stremio:///detail/series/\(imdb)/" + video.replacingOccurrences(of: ":", with: "%3A") }
     // Asked again after a flick, which may have changed what's known.
-    func forget() { key = "" }
+    func forget() { key = ""; missKey = "" }
     // Everything known about the show on, dropped, so it's worked out again from nothing: the build's realnext pose, to
     // show ⏭ pressed before the next episode is known (r21: forgetting only the key left `series` and `next` set).
     func forgetAll() {
-        key = ""
+        key = ""; missKey = ""
         if series != nil { series = nil }
         if next != nil { next = nil }
         if previous != nil { previous = nil }
@@ -211,16 +219,28 @@ final class NextUp: ObservableObject {
             return
         }
         let k = p.description.joined(separator: "\n") + "\(p.season ?? -1)/\(p.episode ?? -1)"
-        guard k != key else { return }
+        guard k != key, !(k == missKey && Date() < missUntil) else { return }
         key = k
+        // Another show on (a film after an episode): what's known is about the last one, so it goes in this reading's own
+        // update, with the turn, rather than a lookup later, mid-turn (r16: ⏭ greyed 30 ms after the turn had begun).
+        if let have = series, !TVStatus.Session.sameName(p.showName, have.title) {
+            if next != nil { next = nil }
+            if previous != nil { previous = nil }
+            series = nil
+        }
         Task { [weak self] in
             let found = await Self.resolve(p)
             guard let self, self.key == k else { return }
+            if let at = Self.turnAt, case let left = 0.42 - Date().timeIntervalSince(at), left > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000))
+                guard self.key == k else { return }
+            }
             // Not found yet (Stremio's rows not in, say): asked again on the next reading rather than given up on. What is
             // already known about this same show stays meanwhile (kept from the last launch, or found a moment ago): a
             // lookup that missed once took the episodes panel down in front of him (gate A on r8, E).
             if found == nil {
                 self.key = ""
+                if p.seasonEpisode == nil { self.missKey = k; self.missUntil = Date().addingTimeInterval(5) }
                 if let have = self.series, TVStatus.Session.sameName(p.showName, have.title) { return }
             }
             if found?.next != self.next { self.next = found?.next }

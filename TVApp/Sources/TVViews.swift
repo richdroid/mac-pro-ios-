@@ -3026,7 +3026,7 @@ struct Transport: View {
     // Whichever ⏭ is up: the next episode's own key when it's known, otherwise the one still working it out.
     @MainActor static func pressNext(_ model: TVModel) {
         if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true, autoplay: true)) }
-        else { NotificationCenter.default.post(name: ResolvingNextKey.press, object: nil) }
+        else { NotificationCenter.default.post(name: NextEpisodeKey.press, object: nil) }
     }
     @Environment(TVModel.self) var model
     @ObservedObject private var nextUp = NextUp.shared
@@ -3077,9 +3077,28 @@ struct Transport: View {
             videoRow
         }
     }
+    // The next episode as the show on knows it: NextUp's, only while NextUp is about the show on (or the one being
+    // started) and, when the TV names the episode, about that episode. Read this way, ⏭ follows the reading itself and
+    // turns in its frame, on its curve: NextUp is worked out a moment after each reading, so ⏭ keyed to it greyed 30 ms
+    // after the turn had begun (episode to film), or lit alone ahead of it (idle to episode), as a snap while the rest
+    // eased (r16 remote-cycle folded 16.325 s and 47.362 s, upright 38.545 s).
+    var knownNext: (known: Bool, next: MediaItem?) {
+        guard let s = nextUp.series else { return (false, nil) }
+        let session = model.status?.session
+        let names = [session?.showName, starting?.title].compactMap { $0 }
+        guard names.contains(where: { TVStatus.Session.sameName($0, s.title) }) else { return (false, nil) }
+        if starting == nil, let se = session?.seasonEpisode, let m = NextUp.cached(s.imdb),
+           let cur = m.episodes.first(where: { $0.id == s.current }), cur.season != se.season || cur.episode != se.episode {
+            return (false, nil)
+        }
+        return (true, nextUp.next)
+    }
     @ViewBuilder var videoRow: some View {
         let stremio = playing == nil && (model.status?.session?.pkg == "com.stremio.one" || starting != nil)
-        let four = stremio && nextUp.next == nil && !(episodeOn && nextUp.series == nil)
+        let known = knownNext
+        // Nothing follows: a film, or the last episode of a show whose episodes are known. An episode whose next isn't
+        // worked out yet keeps ⏭ lit (it works it out on the press).
+        let nothingNext = known.next == nil && (known.known || !episodeOn)
         let slot: CGFloat? = .infinity
         HStack(spacing: 0) {
             Group {
@@ -3124,24 +3143,11 @@ struct Transport: View {
                 if stremio { SeekButton(icon: "goforward.10", label: "Forward 10 seconds", step: 1, size: size) } else { GlassKey(icon: "goforward.10", label: "Fast forward", key: "forward", size: size) }
             }.idleDim(idle).frame(maxWidth: slot)
             // Nothing follows: ⏭ in its place, dimmed, as with nothing on, never a hole that reads as a missing key
-            // (Richard, 11-05; gate on 5dea295).
-            if four {
-                GlassButton(icon: "forward.end.fill", label: "Nothing next", size: size) {}
-                    .disabled(true).opacity(0.35).frame(maxWidth: .infinity)
-            } else {
+            // (Richard, 11-05; gate on 5dea295). One key whatever it knows, so nothing NextUp learns later swaps it.
             Group {
-                if !stremio { GlassKey(icon: "forward.end.fill", label: "Next", key: "next", size: size) }
-                else if let next = nextUp.next {
-                    GlassButton(icon: "forward.end.fill", label: "Next episode, \(next.subtitle)", size: size) {
-                        model.flick(FlickTarget(item: next, source: .stremio, ready: true, autoplay: true))
-                    }
-                } else if episodeOn && nextUp.series == nil {
-                    // Not worked out yet: asked for on the press, and the TV's own next if it still can't be. A series never
-                    // dims ⏭ for not knowing (r19), and the key shows it's working on it until it throws.
-                    ResolvingNextKey(size: size)
-                }
+                if stremio { NextEpisodeKey(next: known.next, nothing: nothingNext, size: size) }
+                else { GlassKey(icon: "forward.end.fill", label: "Next", key: "next", size: size) }
             }.idleDim(idle).frame(maxWidth: .infinity)
-            }
         }
         // Failed: nothing to control but stopping, which is the held ⏯.
         // Connecting (nothing heard from the TV yet this launch, and no start under way): the row waits at 40 %, like the
@@ -3163,20 +3169,30 @@ struct Transport: View {
     var unreachable: Bool { playing == nil && (!model.reachable || (!model.staleStatus && model.status?.online == false)) }
 }
 
-// ⏭ for an episode whose next isn't worked out yet: the light runs round the key from the press until the next one is
-// thrown (or the TV's own next is sent), so the press answers at once (r19: up to 2 s with no response).
-struct ResolvingNextKey: View {
+// Stremio's ⏭: the next episode's own key when it's known; for an episode whose next isn't worked out yet, the light runs
+// round the key from the press until the next one is thrown (or it says it couldn't), so the press answers at once (r19:
+// up to 2 s with no response); dimmed in its place when nothing follows. One view for all three, so a change between them
+// is an opacity on the turn's curve, never a view swapped in on its own a frame from the rest (r16).
+struct NextEpisodeKey: View {
     @Environment(TVModel.self) var model
+    var next: MediaItem?
+    var nothing = false
     var size: CGFloat
     @State private var busy = false
     // The build's recording presses it the way a finger does (the realnext pose).
     static let press = Notification.Name("ResolvingNextKey.press")
     var body: some View {
-        GlassButton(icon: "forward.end.fill", label: "Next episode", size: size) { go() }
+        GlassButton(icon: "forward.end.fill", label: nothing ? "Nothing next" : next.map { "Next episode, \($0.subtitle)" } ?? "Next episode", size: size) { press() }
         // Its own press, or the Now Playing card's next-episode link working the same thing out.
-        .overlay { if busy || model.resolvingNext { LoadingRing(radius: size / 2).frame(width: size, height: size).transition(.opacity) } }
+        .overlay { if !nothing, busy || model.resolvingNext { LoadingRing(radius: size / 2).frame(width: size, height: size).transition(.opacity) } }
         .animation(.easeOut(duration: 0.15), value: busy || model.resolvingNext)
-        .onReceive(NotificationCenter.default.publisher(for: Self.press)) { _ in go() }
+        .disabled(nothing)
+        .opacity(nothing ? 0.35 : 1)
+        .onReceive(NotificationCenter.default.publisher(for: Self.press)) { _ in if next == nil, !nothing { go() } }
+    }
+    func press() {
+        guard !nothing else { return }
+        if let next { model.flick(FlickTarget(item: next, source: .stremio, ready: true, autoplay: true)) } else { go() }
     }
     func go() {
             guard !busy, !model.resolvingNext else { return }
