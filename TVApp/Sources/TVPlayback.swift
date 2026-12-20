@@ -1264,6 +1264,11 @@ final class EpisodesPanel: ObservableObject {
     // in the same turn that should have started the move: 0.63 s with nothing drawn and then the panel fully in place,
     // open folded, and a half-dissolve held for 1.4 s open upright (gate A on r8, E). Never taken down by a reading.
     @Published var built = false
+    // Drawn once, in place and all but invisible, before it first waits under the foot: open upright its first frames in
+    // view were the first time its glass, material and stills were drawn at all, and the slide stalled 0.17 s after its
+    // first frame, then jumped 87 % of the way (gate A on r10, E: episodes-upright 12.972 -> 13.145 s). Folded the
+    // smaller panel hid the cost.
+    @Published var warmed = false
     // Each opening, so the list is put at the episode playing before it is seen, not scrolled in front of him.
     @Published private(set) var opens = 0
     // One spring each way, a real slide up from the foot and back down (gate A on r7: a two-frame dissolve; r8: the
@@ -1273,6 +1278,7 @@ final class EpisodesPanel: ObservableObject {
         guard !open else { return }
         opens += 1
         if !built { built = true }
+        if !warmed { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { warmed = true } }
         // One turn for the list to be placed at the episode playing (and, the first time, for the panel to be laid out
         // where it waits) before the move starts, so the move is the only thing that changes in front of him.
         Task { @MainActor in
@@ -1301,9 +1307,10 @@ struct EpisodesPanelHost: View {
     var body: some View {
         GeometryReader { g in
             if panel.built {
-                EpisodePanel()
+                EpisodePanel(opens: panel.opens)
                     .frame(width: g.size.width, height: g.size.height)
-                    .offset(y: panel.open ? 0 : g.size.height + 24)
+                    .offset(y: panel.open || !panel.warmed ? 0 : g.size.height + 24)
+                    .opacity(panel.open || panel.warmed ? 1 : 0.02)
                     .allowsHitTesting(panel.open)
                     .accessibilityHidden(!panel.open)
             }
@@ -1330,14 +1337,26 @@ struct EpisodesPanelHost: View {
             try? await Task.sleep(nanoseconds: 900_000_000)
             if !Task.isCancelled { panel.built = true }
         }
+        // Built, it is drawn in place at 2 % for a quarter of a second (its stills decoded, its glass drawn), then put under
+        // the foot at once, where it waits.
+        .task(id: panel.built) {
+            guard panel.built, !panel.warmed else { return }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !panel.warmed else { return }
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { panel.warmed = true }
+        }
     }
 }
 struct EpisodePanel: View {
     @Environment(TVModel.self) var model
     @ObservedObject private var nextUp = NextUp.shared
-    @ObservedObject private var panel = EpisodesPanel.shared
+    // Not observing the panel: its opening changes only the host's offset, so the list isn't made again in the turn the
+    // slide starts.
+    private var panel: EpisodesPanel { EpisodesPanel.shared }
+    let opens: Int
     var body: some View {
-        ShowEpisodes(titled: true, pinsHeader: true, picked: { panel.close() }, revealed: panel.opens)
+        ShowEpisodes(titled: true, pinsHeader: true, picked: { panel.close() }, revealed: opens)
             .frame(maxWidth: 640).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.top, 18)
             // Edge to edge over the Remote, on the app's glass, not a grey card inset 12 pt (12-16 designer review; the

@@ -329,6 +329,8 @@ struct QueueList: View {
     // Open flat it's a pane on the Music page, kept under the rail when he leaves the tab: read only while it's in front.
     @Environment(\.tabInFront) private var front
     let dismiss: () -> Void
+    // Room under the last row for the bars it runs under (Music's Up next reaches the page's foot, under the tab bar).
+    var foot: CGFloat = 0
     @State private var position = ScrollPosition(edge: .top)
     @State private var scrollY: CGFloat = 0
     @State private var maxY: CGFloat = 0
@@ -360,6 +362,7 @@ struct QueueList: View {
             }
             .padding(.bottom, 24)
         }
+        .contentMargins(.bottom, foot, for: .scrollContent)
         .scrollPosition($position)
         .onScrollGeometryChange(for: CGPoint.self) {
             CGPoint(x: $0.contentOffset.y + $0.contentInsets.top, y: max(0, $0.contentSize.height - $0.containerSize.height + $0.contentInsets.top + $0.contentInsets.bottom))
