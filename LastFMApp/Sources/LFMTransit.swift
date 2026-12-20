@@ -668,6 +668,7 @@ extension EnvironmentValues {
             // The page around the item went at the tap (A1); else it goes now.
             // Begun at the plan: it waits dimmed; it finishes now (80 ms). Else the whole out runs now (120 ms).
             let itemAt: CFTimeInterval
+            let startedOut = outAt ?? t0
             if continuumOutAll, let o = outAt { itemAt = max(t0, o + 0.12) }
             else if outAt != nil { Self.continuumOutFinish(box, at: t0); itemAt = t0 + 0.08 }
             else { Self.continuumOut(box, at: t0); itemAt = t0 + 0.12 }
@@ -738,7 +739,10 @@ extension EnvironmentValues {
                 a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
                 return a
             }
-            v.layer.add(grow("transform.scale", 0.5, 1), forKey: "cIn")
+            // Rising in at full size, never grown from half (run 175 review, #25 folded: the page came as a dim scaled-down
+            // rectangle with its edges showing, 16.53-16.67): WP8.1's continuum page-in lifts the page into place as it fades
+            // up, so its ground always fills the screen's width and no edge is ever seen.
+            v.layer.add(grow("transform.translation.y", 60, 0), forKey: "cIn")
             v.layer.add(grow("opacity", 0, 1), forKey: "cInFade")
             TurnState.shared.arrive(at: begin)
             // The new page's title as its own layer (fidelity-audit-1214 F25; WinJS phone continuum): it comes in from rotateX
@@ -780,7 +784,9 @@ extension EnvironmentValues {
             }
             CATransaction.commit()
             CATransaction.flush()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { box.removeFromSuperview() }
+            // Its turn-out played whole (0.25 s from the tap) before it goes.
+            let outGone = max(0.2, startedOut + Self.outTime + 0.03 - CACurrentMediaTime())
+            DispatchQueue.main.asyncAfter(deadline: .now() + outGone) { box.removeFromSuperview() }
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0.2, max(itemAt + 0.32, flewEnds + 0.1) - CACurrentMediaTime())) { item?.removeFromSuperview() }
             TurnState.shared.quiet(after: 0.02 + 0.152 + 0.35 + 0.6)
             let ms = (now - started) * 1000
@@ -883,6 +889,25 @@ extension EnvironmentValues {
     // screen is still moving when the page is ready; a page ready sooner finishes it from wherever it is.
     nonisolated static let holdTime = 0.6
     private static func continuumOut(_ box: UIView, at t0: CFTimeInterval, hold: Bool = false) {
+        if !hold {
+            // A real turn-out (run 175 review, #25 folded forward: the old page faded out in two frames, 1 → 1.1 in 120 ms):
+            // WP's forward turnstile out about the left edge, 0 to 50 degrees over 0.25 s on ExponentialEase(6) in, the fade
+            // only in its last frames, while the tapped name flies on its own above it.
+            for still in box.subviews {
+                let t = CABasicAnimation(keyPath: "transform.rotation.y")
+                t.fromValue = 0; t.toValue = 50 * CGFloat.pi / 180
+                t.timingFunction = CAMediaTimingFunction(controlPoints: 0.62, 0, 0.84, 0.04)
+                let o = CAKeyframeAnimation(keyPath: "opacity")
+                o.values = [1, 1, 0]; o.keyTimes = [0, 0.96, 1]
+                for a in [t, o] as [CAAnimation] {
+                    a.beginTime = t0; a.duration = outTime
+                    a.fillMode = .both; a.isRemovedOnCompletion = false
+                    a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+                }
+                still.layer.add(t, forKey: "outTurn"); still.layer.add(o, forKey: "outFade")
+            }
+            return
+        }
         let ends: (Double, Double) = hold ? (1.04, 0.35) : (1.1, 0)
         for (key, path, from, to, f) in [("cOut", "transform.scale", 1.0, ends.0, CAMediaTimingFunctionName.easeIn), ("cFade", "opacity", 1.0, ends.1, .linear)] {
             let a = CABasicAnimation(keyPath: path); a.fromValue = from; a.toValue = to
@@ -1432,6 +1457,14 @@ struct PostureFreeze: ViewModifier {
     // frame: the old screen scaled to fit the new window whole (one scale for both sides, never stretched), centred on
     // black, upright in the new window, set without animation; a second notice only refits it. It turns with the window,
     // never against it, and cross-fades into the new layout as soon as that has drawn.
+    // Run 175 review (#40): every fold showed a small copy of the page in a corner of a black screen for 1-2 s. Two causes:
+    // the still was fitted whole (scaled down, black round it), and it was placed in the new window's coordinates while
+    // the window still had its old bounds (the system applies them a pass later, and the first fold's main thread then
+    // stood 1.3-1.8 s in the scene update), so a 951x669 frame centred in a 669x951 window sat in the top-left corner.
+    // Now the still fills the screen as it was until the window turns (no change on screen at all), and in the turn's own
+    // pass, when the window has its new bounds, it is scaled to fill the new window (cropped, one scale, never shrunk,
+    // never black), then cross-fades once the new layout has drawn. The libraries the first fold loaded (TextInputUI,
+    // AutoFillUI, AutoFillCore) are loaded at idle (SystemWarm), so the first fold costs what the repeats do.
     func begin(to size: CGSize, _ coordinator: UIViewControllerTransitionCoordinator) {
         guard let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
         let old = win.bounds.size
@@ -1447,6 +1480,7 @@ struct PostureFreeze: ViewModifier {
             c.isUserInteractionEnabled = true
             c.autoresizingMask = []
             snap.bounds = CGRect(origin: .zero, size: old)
+            snap.center = CGPoint(x: old.width / 2, y: old.height / 2)
             snap.isUserInteractionEnabled = false
             c.addSubview(snap)
             win.addSubview(c)
@@ -1455,6 +1489,7 @@ struct PostureFreeze: ViewModifier {
             HitchLog.shared.note(String(format: "posture still up %.0fx%.0f to %.0fx%.0f", old.width, old.height, size.width, size.height))
         } else {
             cover?.layer.removeAllAnimations(); cover?.alpha = 1
+            if let c = cover { win.bringSubviewToFront(c) }
         }
         // Until the window turns: the screen exactly as it is.
         fit(win.bounds.size)
@@ -1468,14 +1503,6 @@ struct PostureFreeze: ViewModifier {
         release()
     }
     // The still filling the window at its present shape: scaled to fill (cropped, one scale for both sides), centred.
-    // Run 175 review (#40): every fold showed a small copy of the page in a corner of a black screen for 1-2 s. Two causes:
-    // the still was fitted whole (scaled down, black round it), and it was placed in the new window's coordinates while
-    // the window still had its old bounds (the system applies them a pass later, and the first fold's main thread then
-    // stood 1.3-1.8 s in the scene update), so a 951x669 frame centred in a 669x951 window sat in the top-left corner.
-    // Now the still fills the screen as it was until the window turns (no change on screen at all), and in the turn's own
-    // pass, when the window has its new bounds, it is scaled to fill the new window (cropped, one scale, never shrunk,
-    // never black), then cross-fades once the new layout has drawn. The libraries the first fold loaded (TextInputUI,
-    // AutoFillUI, AutoFillCore) are loaded at idle (SystemWarm), so the first fold costs what the repeats do.
     private func fit(_ size: CGSize) {
         guard let c = cover, let snap = c.subviews.first else { return }
         let o = snap.bounds.size
@@ -1483,6 +1510,7 @@ struct PostureFreeze: ViewModifier {
         UIView.performWithoutAnimation {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             c.layer.removeAllAnimations(); snap.layer.removeAllAnimations()
+            c.frame = CGRect(origin: .zero, size: size)
             snap.transform = CGAffineTransform(scaleX: k, y: k)
             snap.center = CGPoint(x: size.width / 2, y: size.height / 2)
             CATransaction.commit()
@@ -1491,7 +1519,6 @@ struct PostureFreeze: ViewModifier {
     private func turned() {
         HitchLog.shared.note(String(format: "posture turn done after %.0f ms", (CACurrentMediaTime() - began) * 1000))
     }
-            snap.center = CGPoint(x: old.width / 2, y: old.height / 2)
     private func release() {
         guard cover != nil else { return }
         releasedAt = CACurrentMediaTime()
@@ -1500,7 +1527,6 @@ struct PostureFreeze: ViewModifier {
         let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
         l.add(to: .main, forMode: .common)
         link = l
-            if let c = cover { win.bringSubviewToFront(c) }
     }
     @objc private func tick(_ l: CADisplayLink) {
         let now = CACurrentMediaTime()
@@ -1516,7 +1542,6 @@ struct PostureFreeze: ViewModifier {
         guard (sized && onTime >= 3 && now - releasedAt > 0.1) || now - releasedAt > 1.5 else { return }
         l.invalidate(); link = nil
         guard let c = cover else { return }
-            c.frame = CGRect(origin: .zero, size: size)
         cover = nil
         downAt = now + Self.fade
         HitchLog.shared.note(String(format: "posture fade after %.0f ms (%.0f ms from the turn)", (now - releasedAt) * 1000, (now - began) * 1000))
