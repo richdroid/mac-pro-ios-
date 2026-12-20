@@ -414,22 +414,45 @@ struct PlayerLayout: Layout {
     private func mix(_ a: CGRect, _ b: CGRect) -> CGRect {
         CGRect(x: mix(a.minX, b.minX), y: mix(a.minY, b.minY), width: mix(a.width, b.width), height: mix(a.height, b.height))
     }
-    // The cover shrinks a little ahead of the move and the pieces under it rise a little behind it, so the names, coming up
-    // from under the cover to beside its thumbnail, never pass over it: on one straight line each, the title ran across the
-    // shrinking cover for most of the move (gate brief r11, K: upright 11.252-11.357 s, folded 10.953-11.08 s). The names'
-    // sideways step leads further, so they are clear of the thumbnail's edge before they reach its height. Measured on the
-    // gates' geometry (upright 626 pt column, 358 pt cover; folded 345 pt, 252 pt; names of one to three lines) they keep
-    // 2 pt or more off the cover in every frame. Each curve runs on straight past 0 and 1 (the spring's small overshoot),
-    // so no piece stops dead at the end. Folded on its side the names are beside the cover and stay as they were.
+    // The cover shrinks a little ahead of the move, and the names ride up just under its foot the whole way, the keys, bar
+    // and list with them: one block rising as the cover shrinks, then the names slip up beside the thumbnail as the cover
+    // finishes. r12 sent the names up a little behind (p^1.5) and the cover ahead (1-(1-p)^2.2): they never crossed, but the
+    // gap between the cover's foot and the names opened to 125 pt mid-move and the cover had stopped about 115 ms before
+    // the names arrived, which read as two moves (gate brief r12, K). Now the gap closes smoothly from its rest (20 pt) to
+    // 2 pt by the moment the names' left edge is clear of the cover's right edge, then opens upward to the names' place
+    // beside the thumbnail on an ease that starts from rest, so nothing jumps. The names' sideways step leads (1-(1-p)^3) so
+    // that moment comes early. On the gates' geometry (upright 626 pt column, 358 pt cover; folded 345, 252; names of one to
+    // three lines) the names keep 2 pt or more off the cover in every frame, the cover is home ~70 ms before them (was
+    // ~115) and no piece moves faster than 3 pt per ms. Past 0 and 1 (the spring's small overshoot) every piece runs on
+    // straight. Folded on its side the names sit beside the cover and everything moves on straight lines, as before.
     static func lead(_ p: CGFloat, _ k: CGFloat) -> CGFloat { p >= 1 ? 1 : p <= 0 ? k * p : 1 - pow(1 - p, k) }
-    static func lag(_ p: CGFloat, _ k: CGFloat) -> CGFloat { p >= 1 ? 1 + k * (p - 1) : p <= 0 ? 0 : pow(p, k) }
-    private func at(_ i: Int, _ a: CGRect, _ b: CGRect) -> CGRect {
-        guard !sideways else { return mix(a, b) }
+    static func ease(_ u: CGFloat) -> CGFloat { let v = min(max(u, 0), 1); return v * v * (3 - 2 * v) }
+    private func placed(_ a: [CGRect], _ b: [CGRect]) -> [CGRect] {
+        let p = progress
+        guard !sideways, p > 0, p < 1, a.count >= 5, b.count >= 5 else { return (0..<min(a.count, b.count)).map { mix(a[$0], b[$0]) } }
         func m(_ u: CGFloat, _ v: CGFloat, _ t: CGFloat) -> CGFloat { u + (v - u) * t }
-        let c = Self.lead(progress, 2.2), y = Self.lag(progress, 1.5)
-        if i == 0 { return CGRect(x: m(a.minX, b.minX, c), y: m(a.minY, b.minY, c), width: m(a.width, b.width, c), height: m(a.height, b.height, c)) }
-        let x = i == 1 ? Self.lead(progress, 3) : y
-        return CGRect(x: m(a.minX, b.minX, x), y: m(a.minY, b.minY, y), width: m(a.width, b.width, y), height: m(a.height, b.height, y))
+        func cover(_ t: CGFloat) -> CGRect {
+            let c = Self.lead(t, 2)
+            return CGRect(x: m(a[0].minX, b[0].minX, c), y: m(a[0].minY, b[0].minY, c), width: m(a[0].width, b[0].width, c), height: m(a[0].height, b[0].height, c))
+        }
+        func namesX(_ t: CGFloat) -> CGFloat { m(a[1].minX, b[1].minX, Self.lead(t, 3)) }
+        // Where the names' left edge first clears the cover's right edge (the cover narrows as the names step right).
+        guard cover(1).maxX <= namesX(1) - 2 else { return (0..<5).map { mix(a[$0], b[$0]) } }
+        var lo: CGFloat = 0, hi: CGFloat = 1
+        for _ in 0..<16 { let mid = (lo + hi) / 2; if cover(mid).maxX <= namesX(mid) - 2 { hi = mid } else { lo = mid } }
+        let clear = hi
+        let c = cover(p)
+        let g0 = a[1].minY - a[0].maxY, g1 = b[1].minY - b[0].maxY
+        let gap = p < clear ? 2 + (g0 - 2) * (1 - Self.ease(p / clear)) : 2 + (g1 - 2) * Self.ease((p - clear) / max(0.001, 1 - clear))
+        let ny = c.maxY + gap
+        var out = [c, CGRect(x: namesX(p), y: ny, width: m(a[1].width, b[1].width, p), height: m(a[1].height, b[1].height, p))]
+        // The key beside the names, the bar and keys, and the list: each held at its own distance under the names' top,
+        // that distance going from the player's to Up next's, so they move as one with the names and keep their order.
+        for i in 2..<5 {
+            let off = m(a[i].minY - a[1].minY, b[i].minY - b[1].minY, p)
+            out.append(CGRect(x: m(a[i].minX, b[i].minX, p), y: ny + off, width: m(a[i].width, b[i].width, p), height: m(a[i].height, b[i].height, p)))
+        }
+        return out
     }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let w = proposal.width ?? 360
@@ -438,8 +461,9 @@ struct PlayerLayout: Layout {
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let pl = plan(bounds.width, subviews) else { return }
-        for (i, s) in subviews.enumerated() where i < 5 {
-            let f = at(i, pl.player[i], pl.queue[i])
+        let all = placed(pl.player, pl.queue)
+        for (i, s) in subviews.enumerated() where i < min(5, all.count) {
+            let f = all[i]
             s.place(at: CGPoint(x: bounds.minX + f.minX, y: bounds.minY + f.minY), anchor: .topLeading, proposal: ProposedViewSize(f.size))
         }
     }
