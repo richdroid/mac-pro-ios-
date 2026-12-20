@@ -1,5 +1,7 @@
 import SwiftUI
 import Darwin
+import os
+import MachO
 #if canImport(UIKit)
 import UIKit
 #else
@@ -688,6 +690,12 @@ enum Diag {
         // And what the main thread was doing in each stall (LFMStalls.swift).
         StallSampler.always = true; StallSampler.armed = true
         StallSampler.shared.start()
+        DyldWatch.start()
+    }
+    // A line at a given media time (a library loaded on another thread, named later).
+    func note(_ s: String, at t: CFTimeInterval) {
+        guard link != nil else { return }
+        lines.append(String(format: "t %5.1f ", max(0, t - began)) + s)
     }
     // Where a horizontal swipe came to rest, relative to where it began ("land 1" a page on, "land 0" sprung back), for
     // the films' check that a swipe turned the page it should (ci/lfm-sim.sh lands).
@@ -707,6 +715,7 @@ enum Diag {
         if late { total.late += 1; second.late += 1; total.missed += missed; second.missed += missed }
         total.longest = max(total.longest, gap); second.longest = max(second.longest, gap)
         guard now - mark >= 1 else { return }
+        DyldWatch.drain()
         // (pager: how many times a pivot told its names where it is in this second; in a drag it should match the frames.)
         lines.append(String(format: "t %5.1f frames %3d late %2d missed %3d longest_ms %4.0f pager %3d", now - began, second.frames, second.late, second.missed, second.longest * 1000, PagerMotion.moves))
         PagerMotion.moves = 0
@@ -715,6 +724,39 @@ enum Diag {
         let head = String(format: "total seconds %.1f frames %d late %d missed %d longest_ms %.0f interval_ms %.1f peak_mb %.0f", now - began, total.frames, total.late, total.missed, total.longest * 1000, interval * 1000, peakMB)
         let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("hitches.txt")
         try? Data(([head] + lines).joined(separator: "\n").utf8).write(to: url, options: .atomic)
+    }
+}
+#endif
+
+#if canImport(UIKit)
+// Which system libraries are loaded while the app runs, and when (films only, with the hitch log): run 174's first fold
+// stood 2.4 s in a UIKit soft link (SoftLinking _sl_dlopen under the scene's settings update) and the first tap paid
+// first-use costs the sampler can't name. Each image loaded after launch goes in the log as "dyld NAME", so the next
+// round can load it during idle instead. The callback only records the header's address (no dladdr under dyld's lock);
+// names are read on a utility queue.
+enum DyldWatch {
+    private static let pending = OSAllocatedUnfairLock<[(UInt, CFTimeInterval)]>(initialState: [])
+    nonisolated(unsafe) private static var live = false
+    static func start() {
+        guard !live else { return }
+        _dyld_register_func_for_add_image { mh, _ in
+            guard DyldWatch.live, let mh else { return }
+            let t = CACurrentMediaTime(), a = UInt(bitPattern: mh)
+            DyldWatch.pending.withLock { $0.append((a, t)) }
+        }
+        live = true
+    }
+    @MainActor static func drain() {
+        let got = pending.withLock { p -> [(UInt, CFTimeInterval)] in let o = p; p.removeAll(); return o }
+        guard !got.isEmpty else { return }
+        DispatchQueue.global(qos: .utility).async {
+            let named = got.map { a, t -> (String, CFTimeInterval) in
+                var info = Dl_info()
+                guard let p = UnsafeRawPointer(bitPattern: a), dladdr(p, &info) != 0, let f = info.dli_fname else { return ("?", t) }
+                return ((String(cString: f) as NSString).lastPathComponent, t)
+            }
+            DispatchQueue.main.async { for (n, t) in named { HitchLog.shared.note("dyld " + n, at: t) } }
+        }
     }
 }
 #endif
