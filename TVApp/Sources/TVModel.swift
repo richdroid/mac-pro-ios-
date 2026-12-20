@@ -899,6 +899,7 @@ final class TVModel {
             // Remote and Music don't visibly change their minds a second and a half in (audit of 5b7b503).
             if staleStatus { SettleQuiet.now() }
             if status.map(Self.faceKey) != Self.faceKey(s) || staleStatus {
+                NextUp.turnAt = Date()
                 PicLog.note("reading lands \(Self.faceKey(s))\(staleStatus ? " (first since opening)" : "")\(turnPass ? " from its turn" : "")")
             }
             status = s
