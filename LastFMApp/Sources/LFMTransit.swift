@@ -154,6 +154,21 @@ struct W8Press: ButtonStyle {
 struct W8TiltPress: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { W8TiltBody(label: configuration.label, pressed: configuration.isPressed) }
 }
+// Where Windows 8's pressable tiles are, for the press drawn in the render server at the tap (PushTurn): the probes of every
+// W8TiltPress on screen, weakly held; the smallest one under the finger.
+@MainActor enum W8Pressed {
+    private static let boxes = NSHashTable<FrameBox>.weakObjects()
+    static func add(_ b: FrameBox) { boxes.add(b) }
+    static func frame(at p: CGPoint) -> CGRect? {
+        #if canImport(UIKit)
+        guard Date().timeIntervalSince(TouchClock.shared.lastTouch) < 2 else { return nil }
+        return boxes.allObjects.compactMap { b -> CGRect? in let f = b.frame; return f.width > 0 && f.contains(p) ? f : nil }
+            .min { $0.width * $0.height < $1.width * $1.height }
+        #else
+        return nil
+        #endif
+    }
+}
 private struct W8TiltBody<L: View>: View {
     let label: L
     let pressed: Bool
@@ -165,6 +180,7 @@ private struct W8TiltBody<L: View>: View {
         let off = min(1, hypot(tip.dx, tip.dy) / sqrt(2) * 1.25)
         label
             .background(FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true))
+            .onAppear { W8Pressed.add(box) }
             .scaleEffect(on ? 1 - (1 - off) * (1 - W8.pressScale) : 1)
             .rotation3DEffect(.radians(on ? 0.17 * off : 0), axis: (x: -tip.dy, y: tip.dx, z: 0), perspective: on ? 0.5 : 0)
             .animation(W8.decelerate(W8.press), value: on)
@@ -474,7 +490,10 @@ extension EnvironmentValues {
         let tapped = CACurrentMediaTime() - continuumAt < 0.5 ? continuumFrom : nil
         continuum = (what == "page" && !w8) ? tapped : nil
         continuumFrom = nil
-        if let f = continuum, let shot = win.resizableSnapshotView(from: f, afterScreenUpdates: false, withCapInsets: .zero) {
+        // The tapped row cut from the picture already taken, not a second render-server picture (run 176,
+        // tap-artist-portrait: the tap's two pictures were 79 of the 243 samples in its 785 ms stall, waiting on the render
+        // server, before the page was even begun).
+        if let f = continuum, let shot = Self.piece(of: snapshot, f, in: win) ?? win.resizableSnapshotView(from: f, afterScreenUpdates: false, withCapInsets: .zero) {
             // The tapped row, over the leaving page, ready to lift away.
             shot.frame = f
             shot.isUserInteractionEnabled = false
@@ -503,13 +522,18 @@ extension EnvironmentValues {
             // WinJS's pointerDown on the item he tapped, at the tap (run 164 review, blocker 2: open flat nothing changed for
             // ~0.5 s after the tap): the row sinks to 97.5 % over 167 ms on cubic-bezier(0.1, 0.9, 0.2, 1) and stays sunk
             // until the exit fades it with the page.
-            if let f = tapped, let row = win.resizableSnapshotView(from: f, afterScreenUpdates: false, withCapInsets: .zero) {
+            // And tips toward the finger as Windows 8 Start's press does (run 176 review, #37/B: no tilt in any frame open flat;
+            // the SwiftUI tilt needs main-thread frames, and the main thread is building the page from the lift on). In the
+            // render server, so it plays through the build; a Start tile too (its frame from the press probes, W8Pressed).
+            let down = TouchClock.shared.downPoint
+            if let f = tapped ?? W8Pressed.frame(at: down), let row = Self.piece(of: snapshot, f, in: win) ?? win.resizableSnapshotView(from: f, afterScreenUpdates: false, withCapInsets: .zero) {
                 row.frame = still.convert(f, from: win)
                 row.isUserInteractionEnabled = false
                 still.addSubview(row)
                 still.bringSubviewToFront(row)
-                let a = CABasicAnimation(keyPath: "transform.scale")
-                a.fromValue = 1; a.toValue = 0.975
+                let a = CABasicAnimation(keyPath: "transform")
+                a.fromValue = CATransform3DIdentity
+                a.toValue = Self.pressTilt(f, at: down)
                 a.beginTime = CACurrentMediaTime() + 0.005; a.duration = 0.167
                 a.timingFunction = CAMediaTimingFunction(controlPoints: 0.1, 0.9, 0.2, 1)
                 a.fillMode = .both; a.isRemovedOnCompletion = false
@@ -641,6 +665,9 @@ extension EnvironmentValues {
                     box.removeFromSuperview()
                     box.frame = r
                     sup.insertSubview(box, belowSubview: v)
+                    // The hub leaves by its exit while the page enters over it (run 176 review, B: the hub cut to the artist
+                    // page with no exit): WinJS exitPage, 117 ms linear, from the tap's press state, beneath the page.
+                    Self.exitPage(box, at: begin)
                     // Not faded beneath the page any more (run 174 review: a 1-2 px violet line down the left edge 22.80-23.00,
                     // the ground showing in the slide's last points once the old page had faded): it stays whole under the
                     // entering page and goes when the slide is over, when nothing of it shows.
@@ -882,6 +909,46 @@ extension EnvironmentValues {
     // The W8 hold: begun 0.1 s after the tap (inside WinJS's pointerDown), down to 80 % on the decelerate curve over the
     // continuum hold's time, then held there; the still stays until turn() runs exitPage from it.
     nonisolated static let holdDelayW8 = 0.1
+    // A part of a picture the render server has already made (a snapshot view), as a view of its own: the same contents,
+    // cropped, so no second round trip. Only when the picture's contents are a plain image or surface; else nil and the
+    // caller takes its own picture. The kind found is logged once (hitch log "turn piece").
+    private static var pieceSaid = false
+    static func piece(of shot: UIView, _ r: CGRect, in win: UIView) -> UIView? {
+        let l = shot.layer.contents != nil ? shot.layer : shot.layer.sublayers?.first(where: { $0.contents != nil })
+        let ok: Bool = {
+            guard let c = l?.contents else { return false }
+            let id = CFGetTypeID(c as CFTypeRef)
+            return id == CGImage.typeID || id == IOSurfaceGetTypeID()
+        }()
+        if !pieceSaid {
+            pieceSaid = true
+            HitchLog.shared.note("turn piece " + (l?.contents.map { String(describing: type(of: $0)) } ?? "none") + (ok ? " cropped" : " retaken"))
+        }
+        guard ok, let l, let c = l.contents else { return nil }
+        let b = shot.bounds
+        guard b.width > 1, b.height > 1 else { return nil }
+        let local = shot.convert(r, from: win)
+        let v = UIView(frame: r)
+        v.layer.contents = c
+        v.layer.contentsScale = l.contentsScale
+        v.layer.contentsGravity = .resize
+        v.layer.contentsRect = CGRect(x: local.minX / b.width, y: local.minY / b.height, width: local.width / b.width, height: local.height / b.height)
+        v.clipsToBounds = true
+        return v
+    }
+    // Windows 8 Start's press as one transform: the side under the finger tips in (up to ~10 degrees at a corner, W8TiltPress)
+    // and the whole sinks toward WinJS's 97.5 % (most at the centre), with the press's own perspective.
+    static func pressTilt(_ f: CGRect, at d: CGPoint) -> CATransform3D {
+        let inside = f.insetBy(dx: -8, dy: -8).contains(d)
+        let dx = inside ? max(-1, min(1, (d.x - f.midX) / max(1, f.width / 2))) : 0
+        let dy = inside ? max(-1, min(1, (d.y - f.midY) / max(1, f.height / 2))) : 0
+        let off = min(1, hypot(dx, dy) / sqrt(2) * 1.25)
+        let k = 1 - (1 - off) * (1 - W8.pressScale) - 0.01
+        var t = CATransform3DIdentity
+        t.m34 = -1 / max(400, max(f.width, f.height) * 2)
+        if off > 0.01 { t = CATransform3DRotate(t, 0.17 * off, -dy, dx, 0) }
+        return CATransform3DScale(t, k, k, 1)
+    }
     private static func holdPage(_ v: UIView, at t0: CFTimeInterval) {
         let o = CABasicAnimation(keyPath: "opacity")
         o.fromValue = 1; o.toValue = 0.8
