@@ -1453,42 +1453,48 @@ private struct SemanticZoom: View {
     var body: some View {
         let store = Store.shared
         let hero = store.shown
-        let covers = Array(Quickplay.albums(store.recent).prefix(6))
         // The three groups across the width as 8.1's zoomed-out Start spreads them (run 164 review: at 230 pt each they sat
-        // small at the left with most of the screen empty), no taller than half the screen.
+        // small at the left with most of the screen empty). Run 172 review item 10 / P5: squares capped at half the screen's
+        // height still filled only ~40 % of the width open flat. Each group now takes a third of the width, its miniature as
+        // tall as fits (no more than 60 % of the screen), as 8.1's zoomed-out groups run edge to edge.
         GeometryReader { g in
-        let side = max(200 * u, min((g.size.width - left - 120 * u - 2 * 40 * u) / 3, g.size.height * 0.55))
-        HStack(alignment: .top, spacing: 40 * u) {
-            group("z-hero", hero?.nowPlaying == true ? "now playing" : "last played", side: side) {
-                if let hero { ArtView(hero.art, px: 400, corner: 0) } else { W8Theme.tile("now") }
+        let gap = 40 * u
+        let w = max(200 * u, (g.size.width - left - 120 * u - 2 * gap) / 3)
+        let h = max(160 * u, min(w, g.size.height * 0.6))
+        HStack(alignment: .top, spacing: gap) {
+            group("z-hero", hero?.nowPlaying == true ? "now playing" : "last played", w: w, h: h) {
+                if let hero { ArtView(hero.art, px: 600, corner: 0).frame(width: w, height: h).clipped() } else { W8Theme.tile("now") }
             }
-            group("z-start", "start", side: side) {
-                let cell = (side - 2 * 6 * u) / 3
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: 6 * u), count: 3), spacing: 6 * u) {
-                    ForEach(Array(covers.enumerated()), id: \.offset) { _, c in
-                        ArtView(ArtRef(artist: c.artist, album: c.album, url: c.image), px: 160, corner: 0).frame(width: cell, height: cell)
+            group("z-start", "start", w: w, h: h) {
+                // His covers as Start's tiles in miniature: as many columns as fill the group at two rows.
+                let cell = min((h - 6 * u) / 2, (w - 2 * 6 * u) / 3)
+                let cols = max(3, Int((w + 6 * u) / (cell + 6 * u)))
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: 6 * u), count: cols), alignment: .leading, spacing: 6 * u) {
+                    ForEach(Array(Quickplay.albums(store.recent).prefix(cols * 2).enumerated()), id: \.offset) { _, c in
+                        ArtView(ArtRef(artist: c.artist, album: c.album, url: c.image), px: 200, corner: 0).frame(width: cell, height: cell)
                     }
                 }
-                .frame(width: side, height: side, alignment: .topLeading)
+                .frame(width: w, height: h, alignment: .topLeading)
             }
-            group("z-menu", "menu", side: side) {
+            group("z-menu", "menu", w: w, h: h) {
                 VStack(alignment: .leading, spacing: 4 * u) {
-                    ForEach(["profile", "charts", "library", "discover", "history"], id: \.self) { w in
-                        Text(w).font(.zuneLower(size: 34 * side / 230)).foregroundStyle(.white).lineLimit(1)
+                    ForEach(["profile", "charts", "library", "discover", "history"], id: \.self) { word in
+                        Text(word).font(.zuneLower(size: min(h / 6.2, w / 5))).foregroundStyle(.white).lineLimit(1)
                     }
                 }
-                .frame(width: side, height: side, alignment: .topLeading)
+                .frame(width: w, height: h, alignment: .topLeading)
             }
         }
         .padding(.leading, left)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
     }
-    private func group<C: View>(_ id: String, _ name: String, side: CGFloat, @ViewBuilder _ face: () -> C) -> some View {
+    private func group<C: View>(_ id: String, _ name: String, w: CGFloat, h: CGFloat, @ViewBuilder _ face: () -> C) -> some View {
         Button { go(id) } label: {
             VStack(alignment: .leading, spacing: 10 * u) {
-                face().frame(width: side, height: side).clipped()
-                Text(name).font(.w8UI(20 * u, .light)).foregroundStyle(.white).lineLimit(1)
+                face().frame(width: w, height: h).clipped()
+                // 8.1's zoomed-out group names: Segoe UI Light, larger than a tile's name, under each group.
+                Text(name).font(.w8UI(26 * u, .light)).foregroundStyle(.white).lineLimit(1)
             }
         }
         .buttonStyle(W8Press())
