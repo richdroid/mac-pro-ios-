@@ -251,7 +251,7 @@ struct ArrivesLate: ViewModifier {
     func body(content: Content) -> some View {
         let hidden = entering && !shown && !still
         content
-            .opacity(hidden ? 0 : 1)
+            .opacity(hidden ? Enters.hiddenAlpha : 1)
             .offset(y: hidden ? rise : 0)
             .onAppear {
                 guard entering, !shown else { return }
@@ -281,13 +281,19 @@ struct Enters: ViewModifier {
     }
     // How long after a page lands its parts still enter (rather than simply being there).
     static let window = 1.5
+    // A hidden part is all but transparent, never 0 (run 175 review, #26/#34 upright: the page froze 0.1 s in its grow-in and
+    // the tide and songs cut in whole). SwiftUI leaves a fully transparent view out of what it draws, so every figure's text
+    // was rasterised for the first time in the frame its entrance began (stall 384 ms in CABackingStoreUpdate under the
+    // commit, tap-artist-portrait t 14.67), and a SwiftUI entrance runs on the main thread: the stall ate it. At 0.001 the
+    // parts are drawn with the page's first frame, before the turn-in, and the entrance only changes their opacity.
+    static let hiddenAlpha = 0.001
     func body(content: Content) -> some View {
         let t = TurnState.shared
         // In once the page is coming in (its turn-in has begun) or has landed.
         let open = t.quiet || t.arriving
         let on = shown || offscreen || (still && ready && open)
         content
-            .opacity(on ? 1 : 0)
+            .opacity(on ? 1 : Self.hiddenAlpha)
             .offset(y: on || still ? 0 : 24)
             .onAppear { decide(open) }
             .onChange(of: ready) { _, _ in decide(open) }

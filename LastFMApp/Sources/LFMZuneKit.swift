@@ -273,9 +273,14 @@ private struct TiltBody<L: View>: View {
     // The finger has travelled: a swipe begun on the tile, not a press. The tilt lets go at once (WP7 drops it as a pan
     // starts); held through its 0.2 s release, a tile stayed tipped while the panorama or pivot moved off under it.
     @State private var travelled = false
+    // The finger is down on it (run 175 review, #33: open flat nothing changed for 0.5 s after a tap). In a scroll view the
+    // button's own pressed state comes late (the scroll waits to see whether the touch is a pan), and on a quick tap it
+    // comes at the lift, the same moment the page starts building, so the tilt's frames were never drawn. WP7 tilts at
+    // touch-down: the recogniser's own began is the press; a pan (travel) lets it go at once, as before.
+    @State private var touching = false
     @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
-        let on = pressed && !still && !travelled
+        let on = (pressed || touching) && !still && !travelled
         // Where the finger is, as −1…1 across and down from the centre; the centre if it isn't known.
         let p = at ?? CGPoint(x: size.width / 2, y: size.height / 2)
         let dx = size.width > 0 ? max(-1, min(1, (p.x - size.width / 2) / (size.width / 2))) : 0
@@ -291,7 +296,7 @@ private struct TiltBody<L: View>: View {
             .animation(on ? .easeOut(duration: 0.05) : .easeOut(duration: 0.1).delay(travelled ? 0 : 0.2), value: on)
             #if canImport(UIKit)
             // A UIKit recogniser that recognises beside everything and never cancels the button's touch.
-            .gesture(TouchDown(down: { at = $0; travelled = false }, moved: { travelled = true }))
+            .gesture(TouchDown(down: { at = $0; travelled = false; touching = true }, moved: { travelled = true }, up: { touching = false }))
             #endif
     }
 }
@@ -304,6 +309,7 @@ private struct TiltBody<L: View>: View {
 private struct TouchDown: UIGestureRecognizerRepresentable {
     let down: (CGPoint) -> Void
     var moved: () -> Void = {}
+    var up: () -> Void = {}
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
     func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
         let g = UILongPressGestureRecognizer()
@@ -326,6 +332,7 @@ private struct TouchDown: UIGestureRecognizerRepresentable {
         if g.state == .changed, let f = context.coordinator.from, !context.coordinator.gone, hypot(w.x - f.x, w.y - f.y) > 10 {
             context.coordinator.gone = true; TouchTravel.swiped = true; moved()
         }
+        if g.state == .ended || g.state == .cancelled || g.state == .failed { up() }
     }
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var from: CGPoint?
