@@ -557,16 +557,23 @@ struct ChartsTab: View {
                     }
                 }
                 .zIndex(1)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: n), spacing: 1) {
-                    ForEach(cells) { e in
-                        Opens(route: e.route, zoom: "collage|\(e.id)") {
-                            ArtView(e.art, px: n >= 6 ? 200 : n >= 5 ? 300 : 500, corner: 0).zoomSource("collage|\(e.id)")
+                // A new size cross-fades in place, the old grid under the new one (run 175 review, collage U: the old grid
+                // stood 0.5 s under "3 × 3", then the cells slid and grew into the new grid after the page had jumped).
+                // Both grids are the section's width square, so nothing below moves.
+                ZStack(alignment: .top) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: n), spacing: 1) {
+                        ForEach(cells) { e in
+                            Opens(route: e.route, zoom: "collage|\(e.id)") {
+                                ArtView(e.art, px: n >= 6 ? 200 : n >= 5 ? 300 : 500, corner: 0).zoomSource("collage|\(e.id)")
+                            }
+                            .accessibilityLabel("\(e.rank). \(e.title)")
                         }
-                        .accessibilityLabel("\(e.rank). \(e.title)")
                     }
+                    .id(n)
+                    .transition(.opacity)
                 }
                 // Square, as Zune's covers: no rounded clip (a shape clip is drawn off screen in every frame of a scroll).
-                .animation(.smooth(duration: 0.35), value: n)
+                .animation(.linear(duration: W8.fadeIn), value: n)
             }
             .modifier(HoldsRoom(key: n))
             .padding(.horizontal, S.margin)
@@ -625,15 +632,17 @@ struct ChartsTab: View {
 // 6 × 6 → 3 × 3 at the page's foot made the page shorter than where it was scrolled, the scroll view clamped, and the
 // page jumped from the collage up to the list's rows 9-10). The covers shrink in place under the picker; the ground
 // below them stays, so nothing he was looking at moves.
+// Run 175 review (collage U, regressed): the page jumped ~130 pt as the size was chosen. The open list had pushed the page
+// 132 pt longer (three rows), he (and the film) stood at the foot of that longer page, the list closed, and at the next
+// layout (the new size) the scroll view clamped the offset to the shorter page. Now the room the section ever stood in is
+// kept, the open list's included, so the page never gets shorter under him while it is open; the offset stays put.
 private struct HoldsRoom: ViewModifier {
     let key: Int
-    @State private var height: CGFloat = 0
     @State private var floor: CGFloat = 0
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in if h > floor + 0.5 { floor = h } }
             .frame(minHeight: floor, alignment: .top)
-            .onChange(of: key) { _, _ in floor = max(floor, height) }
     }
 }
 

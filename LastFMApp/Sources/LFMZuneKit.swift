@@ -1393,12 +1393,12 @@ struct WPListPicker<T: Hashable>: View {
             if let t = (selection == items.last ? items.first : items.last) { choose(t) }
         }
     }
+    // The size is handed on as the list starts to close (run 175 review: the old grid stood 0.5 s under the new size's name,
+    // waiting for the close to finish); the grid cross-fades to it in place while the list closes over it.
     private func choose(_ t: T) {
         chosen = t
-        withAnimation(Self.ease) { open = false } completion: {
-            if selection != t { selection = t }
-            chosen = nil
-        }
+        withAnimation(Self.ease) { open = false } completion: { chosen = nil }
+        if selection != t { DispatchQueue.main.async { selection = t } }
     }
     // WP7's exponential ease out (exponent 6), a quarter second.
     static var ease: Animation { .timingCurve(0.17, 1, 0.42, 1, duration: 0.25) }
@@ -1424,8 +1424,11 @@ struct W8DropDown<T: Hashable>: View {
     // Where the list sits against the field: as Windows 8's ComboBox drops it, the chosen item over the field, moved up or
     // down only as far as keeps the whole list inside the window (run 120 gate: dropped under a field at the foot of the
     // screen, 4 × 4 to 7 × 7 were off it).
+    // The item chosen when the list opened: a tap moves the accent, never the list (run 175 review, collage O: on the press
+    // the flyout jumped ~35 px up and lost its first row, placed again round the new choice as it faded).
+    @State private var openedAt: T?
     private var listTop: CGFloat {
-        let i = CGFloat(items.firstIndex(of: selection) ?? 0)
+        let i = CGFloat(items.firstIndex(of: openedAt ?? selection) ?? 0)
         let h = CGFloat(items.count) * row
         let want = field.minY + (34 - row) / 2 - i * row
         let lo: CGFloat = 12, hi = Win.bounds.height - 12 - h
@@ -1495,7 +1498,7 @@ struct W8DropDown<T: Hashable>: View {
     }
     private func toggle() {
         if open { withAnimation(.linear(duration: W8.fadeOut)) { shown = false } completion: { open = false } }
-        else { open = true; DispatchQueue.main.async { withAnimation(.linear(duration: 0.083)) { shown = true } } }
+        else { openedAt = selection; open = true; DispatchQueue.main.async { withAnimation(.linear(duration: 0.083)) { shown = true } } }
     }
     private func pick(_ t: T) {
         selection = t
