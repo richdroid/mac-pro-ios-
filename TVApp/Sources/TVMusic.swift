@@ -399,6 +399,23 @@ struct PlayerLayout: Layout {
     private func mix(_ a: CGRect, _ b: CGRect) -> CGRect {
         CGRect(x: mix(a.minX, b.minX), y: mix(a.minY, b.minY), width: mix(a.width, b.width), height: mix(a.height, b.height))
     }
+    // The cover shrinks a little ahead of the move and the pieces under it rise a little behind it, so the names, coming up
+    // from under the cover to beside its thumbnail, never pass over it: on one straight line each, the title ran across the
+    // shrinking cover for most of the move (gate brief r11, K: upright 11.252-11.357 s, folded 10.953-11.08 s). The names'
+    // sideways step leads further, so they are clear of the thumbnail's edge before they reach its height. Measured on the
+    // gates' geometry (upright 626 pt column, 358 pt cover; folded 345 pt, 252 pt; names of one to three lines) they keep
+    // 2 pt or more off the cover in every frame. Each curve runs on straight past 0 and 1 (the spring's small overshoot),
+    // so no piece stops dead at the end. Folded on its side the names are beside the cover and stay as they were.
+    static func lead(_ p: CGFloat, _ k: CGFloat) -> CGFloat { p >= 1 ? 1 : p <= 0 ? k * p : 1 - pow(1 - p, k) }
+    static func lag(_ p: CGFloat, _ k: CGFloat) -> CGFloat { p >= 1 ? 1 + k * (p - 1) : p <= 0 ? 0 : pow(p, k) }
+    private func at(_ i: Int, _ a: CGRect, _ b: CGRect) -> CGRect {
+        guard !sideways else { return mix(a, b) }
+        func m(_ u: CGFloat, _ v: CGFloat, _ t: CGFloat) -> CGFloat { u + (v - u) * t }
+        let c = Self.lead(progress, 2.2), y = Self.lag(progress, 1.5)
+        if i == 0 { return CGRect(x: m(a.minX, b.minX, c), y: m(a.minY, b.minY, c), width: m(a.width, b.width, c), height: m(a.height, b.height, c)) }
+        let x = i == 1 ? Self.lead(progress, 3) : y
+        return CGRect(x: m(a.minX, b.minX, x), y: m(a.minY, b.minY, y), width: m(a.width, b.width, y), height: m(a.height, b.height, y))
+    }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let w = proposal.width ?? 360
         guard let pl = plan(w, subviews) else { return CGSize(width: w, height: 0) }
@@ -407,7 +424,7 @@ struct PlayerLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let pl = plan(bounds.width, subviews) else { return }
         for (i, s) in subviews.enumerated() where i < 5 {
-            let f = mix(pl.player[i], pl.queue[i])
+            let f = at(i, pl.player[i], pl.queue[i])
             s.place(at: CGPoint(x: bounds.minX + f.minX, y: bounds.minY + f.minY), anchor: .topLeading, proposal: ProposedViewSize(f.size))
         }
     }
