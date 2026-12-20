@@ -270,7 +270,13 @@ final class ImageStore {
         let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                                      kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: maxPixels]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return TVImage(data: d) }
-        return TVImage(cgImage: cg)
+        // And redrawn here into the screen's own pixel format, so the first frame that shows it hands the bitmap to the
+        // screen as it is: decoded but in the file's own format and colour space, a picture shown for the first time was
+        // converted on the main thread as the turn that brought it landed, a 206-263 ms frame 0.2 s into every turn to a
+        // picture not seen before, 4 of 4, and none for pictures already shown (gate B on r18, B4: remote-cycle folded
+        // "10.192 late frame 263 ms", upright "11.075 ... 241 ms"). The turn waits for this (ImageStore.ready).
+        let image = TVImage(cgImage: cg)
+        return image.preparingForDisplay() ?? image
         #else
         return TVImage(data: d)
         #endif
@@ -363,10 +369,40 @@ struct Wall: View {
 // that freezes the main thread for a moment (the Settings pages' prewarm) waits for the screen to sit still first: run
 // during the first seconds, it made the cold turn and the upright episodes panel step at 80-117 ms (gate A on r14, A cold
 // opens and E: "tv settings / tv manage prewarmed 142-312 ms", late frames of 205-584 ms).
+// Counted in frames drawn, not by the wall clock: a frame that comes late adds at most 50 ms, so a main thread stuck for a
+// second counts as 50 ms of stillness, not a second of a screen that was never drawn. By the clock, the first reading's turn
+// was still being drawn when the prewarm ran on it, after a 1.4 s launch stall (gate A on r18, prewarm; remote-cycle upright
+// log 8.44-8.81). The frame clock runs only until the screen has been still long enough for anyone asking (5 s).
 @MainActor enum Stillness {
     private(set) static var last = Date()
-    static func moved() { last = Date() }
-    static var stillFor: TimeInterval { Date().timeIntervalSince(last) }
+    private static var counted: TimeInterval = 0
+    static func moved() { last = Date(); counted = 0; FrameClock.run() }
+    static var stillFor: TimeInterval { FrameClock.run(); return counted }
+    #if canImport(UIKit)
+    @MainActor private final class FrameClock: NSObject {
+        static var shared: FrameClock?
+        private var link: CADisplayLink?
+        private var previous: CFTimeInterval = 0
+        static func run() {
+            if shared == nil { shared = FrameClock() }
+            shared?.start()
+        }
+        func start() {
+            guard link == nil, Stillness.counted < 5 else { return }
+            previous = 0
+            let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            l.add(to: .main, forMode: .common)
+            link = l
+        }
+        @objc func tick(_ l: CADisplayLink) {
+            if previous > 0 { Stillness.counted += min(max(l.timestamp - previous, 0), 0.05) }
+            previous = l.timestamp
+            if Stillness.counted >= 5 { l.invalidate(); link = nil }
+        }
+    }
+    #else
+    @MainActor private enum FrameClock { static func run() { Stillness.counted = Date().timeIntervalSince(Stillness.last) } }
+    #endif
 }
 
 // A moment in which no settled fade runs: the first reading after opening is applied as it is.
