@@ -535,8 +535,9 @@ final class TVModel {
         // them rather than an empty box that a glyph and then the art replace (gate A on r7, blockers A and B).
         if let k = UserDefaults.standard.string(forKey: MirrorView.keptKey), let u = URL(string: k) { ImageStore.shared.primeNow(u) }
         if let a = (keptSong ?? status?.music)?.art, let u = URL(string: a) { ImageStore.shared.primeNow(u) }
-        // The apps' banners kept from last time, decoded off the main thread now, so the Remote's tiles have them early
-        // without anything reading the disk while drawing.
+        // The Remote's own tiles' banners decoded now, before the first frame (ImageStore.primeBanners); the rest of the
+        // apps' banners kept from last time decoded off the main thread, so no tile reads the disk while drawing.
+        ImageStore.shared.primeBanners(AppTiles.filled(status?.apps, 8).filter(\.hasIcon).compactMap { url("/api/tv/icon?pkg=\($0.pkg)&v=2") })
         warmBanners()
         ScrollHold.onRelease = { [weak self] in self?.releaseHeld() }
     }
