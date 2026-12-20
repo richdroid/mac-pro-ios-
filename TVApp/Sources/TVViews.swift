@@ -4147,6 +4147,7 @@ struct Ambience: View {
     @ObservedObject private var store = AmbienceStore.shared
     @State private var appeared = false
     @Environment(\.tabInFront) private var front
+    @Environment(\.self) private var environment
     var tint: Color { model.mood ?? store.band ?? Color(hex: 0x4A1A5C) }
     var body: some View {
         ZStack {
@@ -4167,11 +4168,11 @@ struct Ambience: View {
                     // A new picture crossfades over the last, in place. Going, it goes at once: the last one is whole under it
                     // (under) when another comes, and fading by itself (leaving) when nothing does.
                     .id(store.key)
-                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                    .transition(.asymmetric(insertion: .modifier(active: TurnOpacity(p: 0), identity: TurnOpacity(p: 1)), removal: .identity))
             }
             // Only the colour eases, and only the colour: an animation on the whole backdrop would grow it from a corner
             // as a page lays out. On the picture's own curve.
-            LinearGradient(colors: [tint.opacity(0.8), tint.opacity(0.45), .black.opacity(0.75)], startPoint: .topLeading, endPoint: .bottom)
+            WallTint(c: tint.resolve(in: environment))
                 .animation(appeared ? PictureTurn.curve : nil, value: tint)
         }
         .ignoresSafeArea()
@@ -4184,12 +4185,30 @@ struct Ambience: View {
         .onChange(of: front) { _, f in if !f { appeared = false } else { Task { appeared = true } } }
     }
 }
+// The wall's parts move by values worked out frame by frame with everything else on a turn (the picture's SwapIn, the
+// words, the transport), never as animations the render server runs by itself: under a main thread stuck for a second, the
+// wall's colour and fade ran on to their end while the picture, its words and the transport stood at their start, a frame of
+// the home wall under the song's cover and keys (r19 remote-cycle folded 10.852 s; gate B on r18, B3: upright 12.865 s).
+// Moved together, a stall holds every part at the same point of the turn and they go on together after it.
+struct TurnOpacity: ViewModifier, Animatable {
+    var p: Double
+    var animatableData: Double { get { p } set { p = newValue } }
+    func body(content: Content) -> some View { content.opacity(min(1, max(0, p))) }
+}
+private struct WallTint: View, Animatable {
+    var c: Color.Resolved
+    var animatableData: Color.Resolved.AnimatableData { get { c.animatableData } set { c.animatableData = newValue } }
+    var body: some View {
+        let tint = Color(c)
+        LinearGradient(colors: [tint.opacity(0.8), tint.opacity(0.45), .black.opacity(0.75)], startPoint: .topLeading, endPoint: .bottom)
+    }
+}
 // Full strength in its first frame, then out on the curve given (at once with none).
 private struct FadeAway: ViewModifier {
     let curve: Animation?
     @State private var away = false
     func body(content: Content) -> some View {
-        content.opacity(away ? 0 : 1)
+        content.modifier(TurnOpacity(p: away ? 0 : 1))
             .onAppear { if let curve { withAnimation(curve) { away = true } } else { away = true } }
     }
 }
