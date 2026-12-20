@@ -258,9 +258,13 @@ final class HitchLog: NSObject {
     // What he just did (a tab changed, a page pushed or popped), written between the slow frames with its own time, so the
     // log says which move each stall belongs to. Only in the build's films run with -swipeLog YES; never on the phone.
     func note(_ text: String) {
-        guard link != nil, SwipeLog.on else { return }
-        hitches.append(["ms": 0, "at": Date().timeIntervalSince1970 * 1000, "mark": text])
+        guard SwipeLog.on else { return }
+        // Into the swipe log in every logged film, with or without a pose: the turn's holds and landings and the first
+        // reading went nowhere in the films that set no pose (remote-cycle, cold-open), so the gate brief r12's cold-open cut
+        // had no trace.
         SwipeLog.note(text)
+        guard link != nil else { return }
+        hitches.append(["ms": 0, "at": Date().timeIntervalSince1970 * 1000, "mark": text])
         flushSoon()
     }
     // A mark in any build film (a pose set), with or without -swipeLog: where a page and its safe area are, as they change,

@@ -772,7 +772,13 @@ final class TVModel {
     // True while the reading is held for its picture; it is published again from here once the picture is in hand.
     private func turnHolds(_ s: TVStatus, _ d: Data) -> Bool {
         if turnPass { return false }
-        guard !staleStatus, starting == nil, let old = status, s.online, Self.faceKey(old) != Self.faceKey(s) else {
+        // The first fresh reading after opening turns the same way, from the kept picture and words to what's on, whether or
+        // not it changes what the kept reading said: it landed at once, so its words and times were written over the kept
+        // picture (a song's cover under "Heat", 50:00) while the picture's own task fetched the poster, and that picture then
+        // changed by itself 2.5 s later, by a cut (gate brief r12, A: folded cold open 11.218-13.797 s). Held, it lands whole
+        // once its picture and wall are in hand, or after 1.2 s with the title standing in, as every turn does.
+        let cold = staleStatus && status != nil
+        guard starting == nil, let old = status, s.online, cold || (!staleStatus && Self.faceKey(old) != Self.faceKey(s)) else {
             // Back to what's shown, or nothing to wait for: anything held is out of date.
             turnNext = nil; turnTask?.cancel(); turnTask = nil; turnKey = ""; turnEnded()
             return false
@@ -792,8 +798,9 @@ final class TVModel {
         if turnBare != nil { turnBare = nil }
         let heldAt = Date()
         #if os(iOS)
-        HitchLog.shared.note("turn hold \(key) waits \(missing.count) picture(s)\(wallMissing ? " and the wall" : "")")
+        HitchLog.shared.note("turn hold \(key)\(cold ? " (first reading)" : "") waits \(missing.count) picture(s)\(wallMissing ? " and the wall" : "")")
         #endif
+        PicLog.note("turn hold \(key)\(cold ? " (first reading)" : "") for \(missing.map(\.lastPathComponent).joined(separator: ", "))\(wallMissing ? " and the wall" : "")")
         turnTask = Task { [weak self] in
             await withTaskGroup(of: Void.self) { g in
                 g.addTask {
@@ -813,6 +820,7 @@ final class TVModel {
             #if os(iOS)
             HitchLog.shared.note(String(format: "turn land after %.0f ms%@", Date().timeIntervalSince(heldAt) * 1000, bare == nil ? "" : " without its picture"))
             #endif
+            PicLog.note(String(format: "turn land %@ after %.0f ms%@", key, Date().timeIntervalSince(heldAt) * 1000, bare == nil ? "" : " without its picture"))
             self.turnBare = bare
             self.turnPass = true
             self.publish(n.status, data: n.data)
@@ -854,10 +862,14 @@ final class TVModel {
             // The first reading after opening replaces the one kept from last time: it lands as it is, no fades, so the
             // Remote and Music don't visibly change their minds a second and a half in (audit of 5b7b503).
             if staleStatus { SettleQuiet.now() }
+            if status.map(Self.faceKey) != Self.faceKey(s) || staleStatus {
+                PicLog.note("reading lands \(Self.faceKey(s))\(staleStatus ? " (first since opening)" : "")\(turnPass ? " from its turn" : "")")
+            }
             status = s
             // The wall turns with the picture, in this same frame and on its curve, when its picture is in hand (the turn
             // above waited for it); a film's colour kept after its flick gives way in the same change, never a step later.
-            if !staleStatus, AmbienceStore.shared.showNow(ambienceArt) {
+            // The first reading after opening too: its wall came a step after the picture, by its own fetch.
+            if AmbienceStore.shared.showNow(ambienceArt) {
                 if moodArt != nil, !(videoIsCurrent && status?.session?.pkg == "com.stremio.one") {
                     withAnimation(PictureTurn.curve) { moodArt = nil; mood = nil }
                 }

@@ -29,6 +29,9 @@ extension View {
 @MainActor
 final class ImageStore {
     static let shared = ImageStore()
+    // The build's logs (the app sets it when -swipeLog is on; the widget, which shares this file, never does): how long a
+    // picture took to fetch and why a fetch failed.
+    nonisolated(unsafe) static var log: (@Sendable (String) -> Void)?
     private let cache: NSCache<NSURL, TVImage> = {
         let c = NSCache<NSURL, TVImage>()
         c.totalCostLimit = 120 << 20
@@ -192,10 +195,20 @@ final class ImageStore {
         let job = Task.detached(priority: .utility) { () -> Ready? in
             // Tried three times: one failed fetch left a cover waiting, its light running, for good (r29: open Watch).
             var got: Data?
+            let began = Date()
             for wait in [0.0, 0.6, 1.8] {
                 if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
-                if let (d, resp) = try? await Self.session.data(from: url), (resp as? HTTPURLResponse)?.statusCode == 200 { got = d; break }
+                do {
+                    let (d, resp) = try await Self.session.data(from: url)
+                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                    if code == 200 { got = d; break }
+                    if !icon { ImageStore.log?("picture fetch \(url.lastPathComponent) answered \(code)") }
+                } catch {
+                    // In the build's logs: a poster that took seconds to come (gate brief r12, A: 2.5 s on the cold open).
+                    if !icon { ImageStore.log?("picture fetch \(url.lastPathComponent) failed: \(error.localizedDescription)") }
+                }
             }
+            if !icon, let log = ImageStore.log { log(String(format: "picture fetched %@ in %.0f ms", url.lastPathComponent, Date().timeIntervalSince(began) * 1000)) }
             guard let d = got, let i = Self.decode(d, maxPixels: 1400) else { return nil }
             if let file = Self.bannerFile(url) { try? d.write(to: file, options: .atomic) }
             #if canImport(UIKit)
@@ -374,7 +387,10 @@ struct SettledAnimation<V: Equatable>: ViewModifier {
     func body(content: Content) -> some View {
         content
             .animation(settled && (evenQuiet || !SettleQuiet.quiet) ? animation : nil, value: value)
-            .task(id: front) { guard front else { settled = false; return }; try? await Task.sleep(nanoseconds: 400_000_000); if !Task.isCancelled { settled = true } }
+            // The Remote's picture and its words (evenQuiet) settle after 0.1 s: a tab's deferred updates land in the frame it
+            // comes back, and the first fresh reading of a cold open can land 0.3 s after the first frame, which at 0.4 s
+            // changed the kept picture by a cut (gate brief r12, A: folded cold open).
+            .task(id: front) { guard front else { settled = false; return }; try? await Task.sleep(nanoseconds: evenQuiet ? 100_000_000 : 400_000_000); if !Task.isCancelled { settled = true } }
             .onDisappear { settled = false }
     }
 }

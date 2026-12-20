@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // The Music tab (Richard, 2026-11-29: "music player back: editable queue, shuffle, lyrics and Up next, laid out like the
 // Apple Music-style player he approved on 11-21"; 2026-12-02: "Music gets its own tab (Watch, Remote, Music, Search) with
@@ -103,6 +106,10 @@ struct MusicTab: View {
     // keys; the same key closes it (rework 1202 §5.3; 12-16 designer review: a floating sheet with Done and Reorder).
     @ObservedObject private var showing = QueueStore.shared.showing
     @State private var listKept = false
+    // The scroll view's clip, lifted while Up next is open or closing so its list can run past the scroll view's frame to
+    // the screen's foot (folded, under the home indicator). Set once at the open and once after the close, never per frame:
+    // r12 tied it to the page being at its top, which the open's own move could flip as it went (gate brief r12, item 2).
+    @State private var clipLifted = false
     // The scroll view's foot on screen (under the tab bar) and how much of it the bars cover.
     @State private var pageFoot = MusicFoot.Value()
     var music: TVStatus.Music? { model.nowMusic }
@@ -133,14 +140,7 @@ struct MusicTab: View {
                     Color.clear.overlay(alignment: .top) {
                         if q || listKept {
                             QueueList(dismiss: { withAnimation(Self.queueSpring) { showing.on = false } }, foot: pageFoot.covered)
-                                .mask {
-                                    if queueFades {
-                                        VStack(spacing: 0) {
-                                            Color.black
-                                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28)
-                                        }
-                                    } else { Color.black }
-                                }
+                                .modifier(FootFade(on: queueFades))
                         }
                     }
                     .allowsHitTesting(q)
@@ -253,6 +253,7 @@ struct MusicTab: View {
         .settledAnimation(.easeOut(duration: 0.25), value: mintHome.rows.map(\.title))
     }
     var body: some View {
+        let _ = SwipeLog.mark("body music")
         Group {
             // One copy of the cover, the names and the keys at any moment, moved by PlayerLayout on the one spring, and only
             // the queue list itself coming and going (gate A on r7, real-q-mid; r9, E).
@@ -284,9 +285,9 @@ struct MusicTab: View {
                     }
                     .scrollDisabled(q)
                     // Up next's list runs past the scroll view's frame to the window's foot (folded, under the home indicator),
-                    // so the scroll view doesn't cut it there while it's open or closing. Only at the page's top, so content
-                    // scrolled above never shows over the heading while the open scrolls back up.
-                    .scrollClipDisabled((q || listKept) && atTop)
+                    // so the scroll view doesn't cut it there while it's open or closing. Lifted only with the page at its top,
+                    // so content scrolled above never shows over the lip while the open scrolls back up (clipLifted).
+                    .scrollClipDisabled(clipLifted)
                     // Opened from further down the page (the key is beside the song's name), the player goes back to the top
                     // with the same move.
                     .onChange(of: q) { _, on in if on { withAnimation(Self.queueSpring) { proxy.scrollTo(Self.topID, anchor: .top) } } }
@@ -305,10 +306,24 @@ struct MusicTab: View {
         .animation(Self.queueSpring, value: showing.on)
         // The list stays in its slot until the close has carried it below the page, then goes.
         .onChange(of: showing.on && hasSong) { _, on in
-            if on { listKept = true; return }
+            #if os(iOS)
+            HitchLog.shared.note(on ? "queue open" : "queue close")
+            #endif
+            if on {
+                listKept = true
+                // The clip is lifted once per open, never toggled as the page moves: at once from the page's top, else once
+                // the open has carried the page back up to it.
+                if atTop { clipLifted = true } else {
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 450_000_000)
+                        if showing.on && hasSong { clipLifted = true }
+                    }
+                }
+                return
+            }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 700_000_000)
-                if !(showing.on && hasSong) { listKept = false }
+                if !(showing.on && hasSong) { listKept = false; clipLifted = false }
             }
         }
         // Leaving the tab closes Up next, so Music opens on the player next time.
@@ -399,22 +414,45 @@ struct PlayerLayout: Layout {
     private func mix(_ a: CGRect, _ b: CGRect) -> CGRect {
         CGRect(x: mix(a.minX, b.minX), y: mix(a.minY, b.minY), width: mix(a.width, b.width), height: mix(a.height, b.height))
     }
-    // The cover shrinks a little ahead of the move and the pieces under it rise a little behind it, so the names, coming up
-    // from under the cover to beside its thumbnail, never pass over it: on one straight line each, the title ran across the
-    // shrinking cover for most of the move (gate brief r11, K: upright 11.252-11.357 s, folded 10.953-11.08 s). The names'
-    // sideways step leads further, so they are clear of the thumbnail's edge before they reach its height. Measured on the
-    // gates' geometry (upright 626 pt column, 358 pt cover; folded 345 pt, 252 pt; names of one to three lines) they keep
-    // 2 pt or more off the cover in every frame. Each curve runs on straight past 0 and 1 (the spring's small overshoot),
-    // so no piece stops dead at the end. Folded on its side the names are beside the cover and stay as they were.
+    // The cover shrinks a little ahead of the move, and the names ride up just under its foot the whole way, the keys, bar
+    // and list with them: one block rising as the cover shrinks, then the names slip up beside the thumbnail as the cover
+    // finishes. r12 sent the names up a little behind (p^1.5) and the cover ahead (1-(1-p)^2.2): they never crossed, but the
+    // gap between the cover's foot and the names opened to 125 pt mid-move and the cover had stopped about 115 ms before
+    // the names arrived, which read as two moves (gate brief r12, K). Now the gap closes smoothly from its rest (20 pt) to
+    // 2 pt by the moment the names' left edge is clear of the cover's right edge, then opens upward to the names' place
+    // beside the thumbnail on an ease that starts from rest, so nothing jumps. The names' sideways step leads (1-(1-p)^3) so
+    // that moment comes early. On the gates' geometry (upright 626 pt column, 358 pt cover; folded 345, 252; names of one to
+    // three lines) the names keep 2 pt or more off the cover in every frame, the cover is home ~70 ms before them (was
+    // ~115) and no piece moves faster than 3 pt per ms. Past 0 and 1 (the spring's small overshoot) every piece runs on
+    // straight. Folded on its side the names sit beside the cover and everything moves on straight lines, as before.
     static func lead(_ p: CGFloat, _ k: CGFloat) -> CGFloat { p >= 1 ? 1 : p <= 0 ? k * p : 1 - pow(1 - p, k) }
-    static func lag(_ p: CGFloat, _ k: CGFloat) -> CGFloat { p >= 1 ? 1 + k * (p - 1) : p <= 0 ? 0 : pow(p, k) }
-    private func at(_ i: Int, _ a: CGRect, _ b: CGRect) -> CGRect {
-        guard !sideways else { return mix(a, b) }
+    static func ease(_ u: CGFloat) -> CGFloat { let v = min(max(u, 0), 1); return v * v * (3 - 2 * v) }
+    private func placed(_ a: [CGRect], _ b: [CGRect]) -> [CGRect] {
+        let p = progress
+        guard !sideways, p > 0, p < 1, a.count >= 5, b.count >= 5 else { return (0..<min(a.count, b.count)).map { mix(a[$0], b[$0]) } }
         func m(_ u: CGFloat, _ v: CGFloat, _ t: CGFloat) -> CGFloat { u + (v - u) * t }
-        let c = Self.lead(progress, 2.2), y = Self.lag(progress, 1.5)
-        if i == 0 { return CGRect(x: m(a.minX, b.minX, c), y: m(a.minY, b.minY, c), width: m(a.width, b.width, c), height: m(a.height, b.height, c)) }
-        let x = i == 1 ? Self.lead(progress, 3) : y
-        return CGRect(x: m(a.minX, b.minX, x), y: m(a.minY, b.minY, y), width: m(a.width, b.width, y), height: m(a.height, b.height, y))
+        func cover(_ t: CGFloat) -> CGRect {
+            let c = Self.lead(t, 2)
+            return CGRect(x: m(a[0].minX, b[0].minX, c), y: m(a[0].minY, b[0].minY, c), width: m(a[0].width, b[0].width, c), height: m(a[0].height, b[0].height, c))
+        }
+        func namesX(_ t: CGFloat) -> CGFloat { m(a[1].minX, b[1].minX, Self.lead(t, 3)) }
+        // Where the names' left edge first clears the cover's right edge (the cover narrows as the names step right).
+        guard cover(1).maxX <= namesX(1) - 2 else { return (0..<5).map { mix(a[$0], b[$0]) } }
+        var lo: CGFloat = 0, hi: CGFloat = 1
+        for _ in 0..<16 { let mid = (lo + hi) / 2; if cover(mid).maxX <= namesX(mid) - 2 { hi = mid } else { lo = mid } }
+        let clear = hi
+        let c = cover(p)
+        let g0 = a[1].minY - a[0].maxY, g1 = b[1].minY - b[0].maxY
+        let gap = p < clear ? 2 + (g0 - 2) * (1 - Self.ease(p / clear)) : 2 + (g1 - 2) * Self.ease((p - clear) / max(0.001, 1 - clear))
+        let ny = c.maxY + gap
+        var out = [c, CGRect(x: namesX(p), y: ny, width: m(a[1].width, b[1].width, p), height: m(a[1].height, b[1].height, p))]
+        // The key beside the names, the bar and keys, and the list: each held at its own distance under the names' top,
+        // that distance going from the player's to Up next's, so they move as one with the names and keep their order.
+        for i in 2..<5 {
+            let off = m(a[i].minY - a[1].minY, b[i].minY - b[1].minY, p)
+            out.append(CGRect(x: m(a[i].minX, b[i].minX, p), y: ny + off, width: m(a[i].width, b[i].width, p), height: m(a[i].height, b[i].height, p)))
+        }
+        return out
     }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let w = proposal.width ?? 360
@@ -423,8 +461,9 @@ struct PlayerLayout: Layout {
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let pl = plan(bounds.width, subviews) else { return }
-        for (i, s) in subviews.enumerated() where i < 5 {
-            let f = at(i, pl.player[i], pl.queue[i])
+        let all = placed(pl.player, pl.queue)
+        for (i, s) in subviews.enumerated() where i < min(5, all.count) {
+            let f = all[i]
             s.place(at: CGPoint(x: bounds.minX + f.minX, y: bounds.minY + f.minY), anchor: .topLeading, proposal: ProposedViewSize(f.size))
         }
     }
@@ -477,15 +516,54 @@ private struct MusicFoot: ViewModifier {
         var covered: CGFloat { inset + max(0, window - y) }
     }
     @Binding var value: Value
+    // The window's foot in the same space as the scroll view's frame (global is the window's): taken from the screen the
+    // root measures (Hand.screen) and the window itself. r12 measured it with a background told to ignore the bottom safe
+    // area, but the strip under the scroll view is not a safe area at that level, so it came back equal to the scroll
+    // view's foot and the list still stopped 34 pt short folded (gate brief r12, L). Only a strip of up to 60 pt counts:
+    // anything more is a page laid out above something else, not the home indicator's room.
+    static func windowFoot(_ y: CGFloat) -> CGFloat {
+        var w = Hand.shared.screen.maxY
+        #if canImport(UIKit)
+        if let win = Self.window {
+            w = max(w, win.bounds.maxY)
+        }
+        #endif
+        return w > y && w - y <= 60 ? w : y
+    }
+    #if canImport(UIKit)
+    static var window: UIWindow? {
+        let all = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        return all.first(where: \.isKeyWindow) ?? all.first
+    }
+    #endif
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGSize.self) { CGSize(width: $0.frame(in: .global).maxY, height: $0.safeAreaInsets.bottom) } action: { v in
-                if abs(value.y - v.width) > 1 || abs(value.inset - v.height) > 1 { value.y = v.width; value.inset = v.height }
+                let w = Self.windowFoot(v.width)
+                guard abs(value.y - v.width) > 1 || abs(value.inset - v.height) > 1 || abs(value.window - w) > 1 else { return }
+                value = Value(y: v.width, inset: v.height, window: w)
+                #if os(iOS)
+                // In the build's logs, so a list that stops short shows why in numbers (gate brief r12, L).
+                HitchLog.shared.mark(String(format: "music foot y=%.0f inset=%.0f window=%.0f screen=%.0f", v.width, v.height, w, Hand.shared.screen.maxY))
+                SwipeLog.note(String(format: "music foot y=%.0f inset=%.0f window=%.0f screen=%.0f", v.width, v.height, w, Hand.shared.screen.maxY))
+                #endif
             }
-            .background {
-                Color.clear.ignoresSafeArea(.container, edges: .bottom)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { w in if abs(value.window - w) > 1 { value.window = w } }
+    }
+}
+// Folded, with no bar over the page's foot, Up next's list fades out itself in its last points. Only there: the mask is an
+// offscreen pass for the whole list at every frame of the open, and upright, where the tab bar's own fade covers the foot,
+// a plain black mask still cost it (gate brief r12, item 2: open frames 118 and 189 ms apart, 361 ms hitches).
+private struct FootFade: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on {
+            content.mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                }
             }
+        } else { content }
     }
 }
 private struct MusicWidth: ViewModifier {
