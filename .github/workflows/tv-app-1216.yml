@@ -143,13 +143,21 @@ jobs:
             rm -f /tmp/tv-home-applied.log
             # Each film's stalls and marks labelled with its name (gate A on r8: a per-film hitch log was owed).
             echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) FILM $name" >> /tmp/tv-hitches.log
+            # r13: the app's swipe log in every film (-swipeLog YES): the Remote's picture sources, words, wall, turns and
+            # readings with the wall clock ("pic <epoch> ..."), its late frames and main-thread turns. The film's clock
+            # starts about when "rec" says; "launch" is when the app was started.
+            local c; c=$(xcrun simctl get_app_container "$DEVICE" local.macpro.TV data 2>/dev/null) && rm -f "$c/Library/Caches/swipe-log.txt"
+            local rec; rec=$(python3 -c 'import time; print("%.3f" % time.time())')
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
             sleep 3
-            xcrun simctl launch "$DEVICE" local.macpro.TV -address $address "$@"
+            local launched; launched=$(python3 -c 'import time; print("%.3f" % time.time())')
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $address -swipeLog YES "$@"
             sleep $secs
             xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name-end.png
             kill -INT $REC; wait $REC
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+            { echo "rec $rec"; echo "launch $launched"; cat "${c:-/nonexistent}/Library/Caches/swipe-log.txt" 2>/dev/null || true; } > dist/tv-$name-swipe.log
+            rm -f "${c:-/nonexistent}/Library/Caches/swipe-log.txt" 2>/dev/null || true
             echo "dist/tv-$name.mp4 dist/tv-$name-end.png -1" >> dist/orient.txt
             cp /tmp/tv-home-applied.log dist/tv-$name-applied.log 2>/dev/null || true
             [ "$(stat -f %z dist/tv-$name.mp4 2>/dev/null || echo 0)" -lt 20000 ] && echo "film $name empty" | tee -a dist/PROBLEMS.txt
@@ -250,6 +258,7 @@ jobs:
               # r10: Up next is one layout with the player (one cover, one title, one key); this film shows its open and close.
               # r11: the layout itself moves every piece frame by frame and the list reaches the tab bar.
               # r12: the names come up beside the cover without crossing it; folded the list runs to the screen's foot.
+              # r13: the names ride up under the cover's foot as one move; folded the list reaches the screen's foot (MARK music foot).
               film queue-$p $d 20 $M/rmint -tab 2 -pose queue
             fi
           }
