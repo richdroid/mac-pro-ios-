@@ -4044,18 +4044,23 @@ struct VideoProgress: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             let now = position(at: ctx.date), shown = scrub ?? target ?? now
-            let known = live && session.position != nil
+            // Opening on a recent kept reading (the picture and words already stand at full strength from it), the bar and times
+            // stand with them, still, where that reading left them: hidden until the first fresh reading, they came in with
+            // it, by a cut folded where a 193 ms main turn after that reading ate their fade (r15 cold-open-folded 7.876 ->
+            // 7.983 s; r14 7.503 -> 7.567 s). Nothing ticks or can be dragged until the TV has answered.
+            let kept = model.staleStatus && model.keptFresh && !locked
+            let known = (live || kept) && session.position != nil
             let ahead = scrub == nil && target == nil && seeker.offset(for: session) != 0
             // No length yet (the real bridge has none for some episodes, or for the first 20 s): only where it's got to, in
             // the middle of the bar's place, never an empty track that looks like a bar and does nothing (r32). Nor before the
             // TV has said where it is (connecting): then the place is empty, not a grey bar claiming one (r33).
-            let bar = (duration > 0 || seeking) && !model.staleStatus
+            let bar = (duration > 0 || seeking) && (!model.staleStatus || kept)
             // One time label throughout: alone it sits in the middle, and when the length comes it moves to its place under
             // the bar's start as the bar fades in, rather than one fading out as another fades in, two "0:23"s at once (r33).
             VStack(spacing: 0) {
                 Group {
                     if scrubbable {
-                        ScrubBar(value: known && duration > 0 ? shown : nil, total: duration, enabled: canSeek, busy: seeking,
+                        ScrubBar(value: known && duration > 0 ? shown : nil, total: duration, enabled: canSeek, knob: canSeek || kept, busy: seeking,
                                  confirmed: ahead && duration > 0 ? confirmed(at: ctx.date) : nil,
                                  scrub: $scrub, tickEvery: 10000, label: clock) { seek(to: $0) }
                             .opacity(locked ? 0.4 : 1).allowsHitTesting(!locked && bar)

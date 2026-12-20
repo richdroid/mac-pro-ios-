@@ -345,6 +345,8 @@ struct ScrubBar: View {
     let value: Double?
     let total: Double
     var enabled = true
+    // The knob at the head, drawn whenever it can be dragged, and also on a bar shown still (a kept reading, on opening).
+    var knob: Bool? = nil
     var busy = false
     // Where the TV is known to be, when the bar is ahead of it by jumps on their way, and whether to show they're slow.
     var confirmed: Double? = nil
@@ -381,7 +383,7 @@ struct ScrubBar: View {
                 // A knob at the head, so the bar reads as something to drag (12-16 first-time user review: "nothing shows
                 // it can be dragged"); larger under the finger.
                 .overlay(alignment: .leading) {
-                    if enabled, total > 0, let v = scrub ?? value {
+                    if knob ?? enabled, total > 0, let v = scrub ?? value {
                         let d: CGFloat = scrub == nil ? 14 : 24
                         Circle().fill(.white).frame(width: d, height: d).shadow(color: .black.opacity(0.35), radius: 3, y: 1)
                             .offset(x: g.size.width * CGFloat(min(1, max(0, v / total))) - d / 2)
