@@ -150,9 +150,15 @@ struct RotationMosaic: View {
             // Nothing kept and his week not read yet (a first launch): his last plays counted by album meanwhile, so the
             // profile's first screen is never a mosaic's hole (run 173 review, #4: the upright profile half empty).
             if albums.count < 3 { let r = Self.fromRecent(store.recent, since: from); if r.count >= 3 { albums = r } }
+            if albums.count < 3 { let r = Self.fromRecent(store.recent, since: 0); if r.count >= 3 { albums = r } }
             return
         }
-        let list = await HistoryDB.reader.top(.albums, from: from, to: to, limit: 9, median: LengthFill.shared.median)
+        var list = await HistoryDB.reader.top(.albums, from: from, to: to, limit: 9, median: LengthFill.shared.median)
+        // Fewer than three albums in his week (a quiet week, or a history whose albums aren't named): his last plays counted
+        // by album instead, the week's first, then any, so the profile's first screen never has the mosaic's hole (run 174
+        // review, #4: folded and upright the profile went from the streak straight to empty glass).
+        if list.count < 3 { let r = Self.fromRecent(store.recent, since: from); if r.count >= 3 { list = r } }
+        if list.count < 3 { let r = Self.fromRecent(store.recent, since: 0); if r.count >= 3 { list = r } }
         // In place, no animation of its own: the tiles keep their places and only what changed changes.
         guard list.map(\.id) != albums.map(\.id) || list.map(\.plays) != albums.map(\.plays) else { return }
         albums = list
