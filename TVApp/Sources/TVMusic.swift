@@ -306,6 +306,7 @@ struct MusicTab: View {
         .animation(Self.queueSpring, value: showing.on)
         // The list stays in its slot until the close has carried it below the page, then goes.
         .onChange(of: showing.on && hasSong) { _, on in
+            Stillness.moved()
             #if os(iOS)
             HitchLog.shared.note(on ? "queue open" : "queue close")
             #endif

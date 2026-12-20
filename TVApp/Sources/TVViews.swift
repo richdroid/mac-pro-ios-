@@ -1121,7 +1121,12 @@ struct MirrorView: View {
         // when it comes. Holding the old picture there drew the film's times and greyed next key under the last show's words
         // on its art (gate A on r10, A: upright 41.633 s, folded 31.115 s).
         let bare = next != nil && next == model.turnBare && drawn != .some(next)
-        let film = bare ? nil : next.flatMap { ImageStore.shared.ready($0) ? $0 : nil } ?? (drawn ?? next)
+        // Going to the TV's own screen (home after a film): in the frame its reading lands, as the wall, the words and the
+        // transport do. Held at the last poster until the task below caught up, the picture turned a frame or two after
+        // everything else (gate A on r14, A: film to home, folded 32.507 -> 32.580 s). The model's turn has waited for the
+        // live screen's first frame. Only while the show on is looked up does the last picture stay (see the task).
+        let toScreen = next == nil && !lookingUp
+        let film = bare || toScreen ? nil : next.flatMap { ImageStore.shared.ready($0) ? $0 : nil } ?? (drawn ?? next)
         // What the picture is drawn from, for the build's logs (gate brief r12, A: the folded cold open's cut had no trace).
         let source: String = {
             func name(_ u: URL?) -> String { u.map { $0.lastPathComponent.isEmpty ? $0.absoluteString : $0.lastPathComponent } ?? "none" }
@@ -1244,6 +1249,11 @@ private struct SwapOut: ViewModifier, Animatable {
     func body(content: Content) -> some View { content.opacity(min(1, p / 0.2)).zIndex(p < 1 ? -1 : 0) }
 }
 extension AnyTransition {
+    // The old out over the turn's first half, the new in over its second (PictureTurn.outHalf / inHalf).
+    static var wordsTurn: AnyTransition {
+        .asymmetric(insertion: AnyTransition.opacity.animation(PictureTurn.inHalf),
+                    removal: AnyTransition.opacity.animation(PictureTurn.outHalf))
+    }
     static var pictureSwap: AnyTransition {
         .asymmetric(insertion: .modifier(active: SwapIn(p: 0), identity: SwapIn(p: 1)),
                     removal: .modifier(active: SwapOut(p: 0), identity: SwapOut(p: 1)))
@@ -1269,6 +1279,10 @@ enum PicLog {
     // A change of what's on, one curve for every piece of it: the Remote's picture, the words on it, its transport and the
     // wall behind every page (gate A on r9, A: "one card turn").
     static let curve = Animation.easeInOut(duration: 0.35)
+    // Its two halves, for what is never drawn twice over (the words, the bar and its knob): the old goes out over the first,
+    // the new comes in over the second.
+    static let outHalf = Animation.easeIn(duration: 0.175)
+    static let inHalf = Animation.easeOut(duration: 0.175).delay(0.175)
     @Published var waiting = false
     func set(_ w: Bool) { if waiting != w { waiting = w } }
 }
@@ -1283,11 +1297,23 @@ struct HeldWords: View {
     var body: some View {
         let hold = turn.waiting && !holdOver
         let w = (hold ? shown : nil) ?? live
-        VStack(alignment: .leading, spacing: 1) {
-            Text(w[0]).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-            if !w[1].isEmpty { Text(w[1]).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1) }
+        // One block of words at a time: the old name and line fade out over the turn's first half and the new ones fade in
+        // over its second, so no frame prints both. A plain crossfade of the texts printed "Heat" through "Sample Series"
+        // ("Heaple Series") mid-turn (gate A on r14, A: episode to film, folded 24.372 s, upright 50.332 s).
+        ZStack(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(w[0]).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                // The line alone changing (the next episode of the same show, or its name found): the same, out then in.
+                ZStack(alignment: .leading) {
+                    if !w[1].isEmpty {
+                        Text(w[1]).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                            .id(w[1]).transition(.wordsTurn)
+                    }
+                }
+            }
+            .id(w[0])
+            .transition(.wordsTurn)
         }
-        .contentTransition(.opacity)
         .animation(PictureTurn.curve, value: w)
         .onChange(of: live, initial: true) { _, v in if !hold { shown = v } }
         .onChange(of: w) { was, now in PicLog.note("words \(was[0]) -> \(now[0])\(hold ? " (held)" : "")") }
@@ -1652,9 +1678,11 @@ struct RemoteTab: View {
                     // One bar per thing on: a change of what's on crossfades the old bar and times into the new on the turn's
                     // curve, with the words and the picture, rather than the new times and knob snapping in under the old
                     // show's words and art in the turn's first frame (gate brief r11, A: upright 26.273 s, folded 14.157 s).
+                    // The old bar and times out, then the new in (wordsTurn), with the words on the picture: crossfaded at
+                    // once, two knobs stood side by side mid-turn (gate A on r14, A: episode to film, folded 24.430 s).
                     VideoProgress(session: s, live: !model.staleStatus && !unreachable)
                         .id(barKey)
-                        .transition(.opacity)
+                        .transition(.wordsTurn)
                 } else if model.starting != nil {
                     // While a flicked start is under way: the bar's place, at 40 %, with "Still starting" after 8 s under it.
                     ProgressPlaceholder().opacity(0.4)
@@ -1817,7 +1845,7 @@ struct RemoteTab: View {
         .padding(.horizontal, -grid.gap / 2)
         // The TV's status is never set inside an animation, so the row came and went in one frame as something started
         // or ended on the TV. It fades, like the lines under the picture (the 2026-11-10 motion pass).
-        .settledAnimation(.easeOut(duration: 0.25), value: session)
+        .settledAnimation(PictureTurn.curve, value: session)
     }
     // The pad with volume, across the column's whole width: − and + at the column's two edges (over the first and last
     // keys of the row below) with the pad between them and a slim level bar under it; or, where the column is tall, the
@@ -3022,7 +3050,16 @@ struct Transport: View {
     // Nothing after this (a film, or the last episode): ⏭ stays in its place, dimmed, so every key keeps its place and
     // play stays in the middle (later list 11-26: spread out as four, play sat off-centre; 11-22 ruling: keys keep fixed
     // places; Richard 11-05: an empty slot reads as a missing button).
+    // What's on, as the picture and its words see it (TVModel.faceKey).
+    var face: String { model.status.map(TVModel.faceKey) ?? "" }
     var body: some View {
+        // Every key's change that comes with a change of what's on (⏭ greying for a film, ⏯'s glyph, the row dimming for
+        // the home screen) runs on the turn's curve with the picture and its words: snapped, or on a quicker ease-out, ⏭
+        // greyed and the row dimmed a frame or more ahead of everything else (gate A on r14, A: episode to film, folded
+        // 24.200 s, upright 50.122 s; film to home, folded 32.507 s).
+        rows.animation(PictureTurn.curve, value: face)
+    }
+    @ViewBuilder var rows: some View {
         // A song: Music's own five, shuffle, previous, play, next, repeat, in the same five places and sizes (12-16, all
         // three reviews: the same song had ±10 keys here and shuffle and repeat on Music; "No ten-second jumps on a song",
         // 2026-11-20; one transport per app).
@@ -3115,8 +3152,8 @@ struct Transport: View {
         // Coming up only once ⏯ has swapped to what the TV said: as one, the bright ▶ showed for a frame before ⏸ (r34).
         .settledAnimation(.easeOut(duration: 0.2).delay(connecting ? 0 : 0.3), value: connecting)
         // The outer keys change kind with the app on the TV (Stremio's own seek and episode keys, else the TV's media
-        // keys): a crossfade, not a swap, as the status comes in.
-        .settledAnimation(.easeOut(duration: 0.2), value: stremio)
+        // keys): a crossfade, not a swap, as the status comes in. On the turn's curve, as the rest of what's on changes.
+        .settledAnimation(PictureTurn.curve, value: stremio)
     }
     // Nothing heard yet this launch, and the kept reading too old to stand for now. A recent kept reading draws the row at
     // full strength with its kept play state (gate A on r8, note: 40 % for 2.9 s on every cold open); a press before the
@@ -4037,11 +4074,14 @@ struct VideoProgress: View {
                         Spacer()
                         Text("-" + clock(duration - shown)).opacity(known && duration > 0 ? (locked ? 0.4 : 1) : 0)
                     }
+                    // Where the bar will be while nothing is known yet but the length is (opening on the kept reading), so
+                    // the time fades in where it stays rather than sliding down into place as it comes.
+                    let placed = bar || (!known && duration > 0)
                     Text(clock(shown))
-                        .scaleEffect(bar ? 1 : 1.25, anchor: bar || alone == .leading ? .leading : .center)
-                        .frame(maxWidth: .infinity, alignment: bar || alone == .leading ? .leading : .center)
+                        .scaleEffect(placed ? 1 : 1.25, anchor: placed || alone == .leading ? .leading : .center)
+                        .frame(maxWidth: .infinity, alignment: placed || alone == .leading ? .leading : .center)
                         // Alone, level with the middle of the bar's place.
-                        .offset(y: bar ? 0 : -14)
+                        .offset(y: placed ? 0 : -14)
                         .opacity(known ? (locked ? 0.4 : 1) : 0)
                 }
                 .font(.caption.monospacedDigit().weight(.medium)).foregroundStyle(.secondary)
@@ -4050,6 +4090,10 @@ struct VideoProgress: View {
             .animation(.snappy(duration: 0.25), value: seeker.pending)
             .animation(.spring(response: 0.5, dampingFraction: 0.88), value: locked)
         }
+        // Opening, the bar and times come in with the first reading on the turn's curve, with the picture and the words, even
+        // in that reading's quiet (evenQuiet): they cut in at full in one frame on every cold open (gate A on r14, A:
+        // cold-open-folded 7.503 -> 7.567 s, cold-open-upright 11.733 -> 11.817 s).
+        .settledAnimation(PictureTurn.curve, value: model.staleStatus, evenQuiet: true)
         .settledAnimation(.spring(response: 0.45, dampingFraction: 0.9), value: duration > 0 && !model.staleStatus)
         // The build's shot of a drag along the bar, its bubble up ("-pose scrub"): held at 40 %, never let go.
         // Waits for the film's length (the real bridge's comes about 20 s in) rather than for the TV to allow seeking, which

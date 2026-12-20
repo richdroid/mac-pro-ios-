@@ -37,9 +37,19 @@ struct SettingsPages: ViewModifier {
         #if os(iOS)
         guard !PageWarm.asked("tv settings") else { return }
         let model = self.model, store = self.store, panes = self.panes
+        // Only once the TV's first reading has landed and its turn is done, and the screen has then sat still for about a
+        // second (no change of what's on, no panel or Up next moving, no page sliding, no scroll): two seconds after the tab
+        // showed, it ran over the cold open's turn and the upright episodes panel's opening, which stepped at 80-117 ms
+        // (gate A on r14, A cold opens and E). At most 20 s of waiting, then it runs anyway.
+        func still() async {
+            for _ in 0..<200 {
+                if !model.staleStatus, !model.turning, Stillness.stillFor > 1.2, !NavTransit.shared.active, !ScrollHold.holding { return }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            for _ in 0..<20 where NavTransit.shared.active { try? await Task.sleep(nanoseconds: 250_000_000) }
+            await still()
             guard UIApplication.shared.applicationState == .active, !NavTransit.shared.active else { return }
             PageWarm.run("tv settings", [
                 AnyView(TVSettingsPage().environment(model).environment(\.paneLayout, panes)),
@@ -48,6 +58,7 @@ struct SettingsPages: ViewModifier {
             // TV settings again once the TV's settings are in: made before they came, only its waiting rows were made, and
             // the push from Settings still stopped 317 ms open upright on the build's Release run (CI e49abf6).
             for _ in 0..<40 where store.state == nil { try? await Task.sleep(nanoseconds: 250_000_000) }
+            await still()
             guard store.state != nil, !NavTransit.shared.active else { return }
             PageWarm.run("tv manage", [AnyView(ManageSettingsView(store: store).environment(model).environment(\.paneLayout, panes))])
         }
