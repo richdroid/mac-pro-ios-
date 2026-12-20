@@ -121,7 +121,12 @@ private struct MetroHub: View {
             GeometryReader { g in
                 let H = max(g.size.height, 1)
                 let u = min(1.15, max(0.8, H / 768))
-                let left = insets.leading + 120 * u
+                // Folded and turned (678 × 466 beside the strip) the hub's two sections were squeezed to 60 % to stand whole
+                // side by side, and their names cut ("Nadia So…", "first list…", "scrobbling since…" on three lines; run
+                // 174 review): there each section keeps its own width, the margins are a third tighter, and the hub pans to
+                // the next section, which peeks at the edge as a Windows 8.1 hub's does in a narrow window.
+                let compact = H < 500 && g.size.width < 800
+                let left = insets.leading + (compact ? 40 : 120) * u
                 let headSize = 56 * u
                 let m = HomePanorama.metrics(headSize)
                 let headTop = 100 * u - m.ascender
@@ -161,10 +166,12 @@ private struct MetroHub: View {
                                     }
                                     .id("z-menu").modifier(ZoomSpot(id: "z-menu", spots: spots))
                                     if !Quickplay.albums(store.recent).isEmpty {
-                                        group("just played", 3, sub, u, key: "h-played", opens: (.history, 1)) { covers(t, gap) }
+                                        group("just played", 3, sub, u, key: "h-played", opens: (.history, 1)) { covers(t, gap).modifier(ZoomSize(id: "z-played", spots: spots)) }
+                                            .id("z-played").modifier(ZoomSpot(id: "z-played", spots: spots))
                                     }
                                     if !store.insights.week.isEmpty {
-                                        group("on repeat", 3, sub, u, key: "h-repeat", opens: (.charts, nil)) { artists(t, gap) }
+                                        group("on repeat", 3, sub, u, key: "h-repeat", opens: (.charts, nil)) { artists(t, gap).modifier(ZoomSize(id: "z-repeat", spots: spots)) }
+                                            .id("z-repeat").modifier(ZoomSpot(id: "z-repeat", spots: spots))
                                     }
                                 }
                             }
@@ -213,13 +220,24 @@ private struct MetroHub: View {
                     .overlay {
                         if zoomedOut {
                             SemanticZoom(u: u, left: left, faces: [
-                                .init(id: "z-hero", name: store.shown?.nowPlaying == true ? "now playing" : "last played", size: CGSize(width: heroW, height: H),
+                                SemanticZoom.Face(id: "z-hero", name: store.shown?.nowPlaying == true ? "now playing" : "last played", size: CGSize(width: heroW, height: H),
                                       top: 0, view: AnyView(MetroHero(top: contentTop, u: u, left: left))),
-                                .init(id: "z-start", name: "start", size: spots.size["z-start"] ?? CGSize(width: 4 * t + 3 * gap, height: 3 * t + 2 * gap),
+                                SemanticZoom.Face(id: "z-start", name: "start", size: spots.size["z-start"] ?? CGSize(width: 4 * t + 3 * gap, height: 3 * t + 2 * gap),
                                       top: contentTop + sub, view: AnyView(startTiles(t, gap))),
-                                .init(id: "z-menu", name: "menu", size: spots.size["z-menu"] ?? CGSize(width: 6 * t, height: 3 * t + 2 * gap),
-                                      top: contentTop + sub, view: AnyView(menuFace(t, gap, u))),
-                            ]) { id in
+                                SemanticZoom.Face(id: "z-menu", name: "menu", size: spots.size["z-words"] ?? CGSize(width: 4 * t, height: 3 * t + 2 * gap),
+                                      top: contentTop + sub, view: AnyView(words(t, gap, u))),
+                                // The menu's list of tiles, its own column zoomed out, so named as one (run 174 review, #36: a fourth
+                                // column of small squares had no caption).
+                                SemanticZoom.Face(id: "z-tiles", name: "tiles", size: spots.size["z-tiles"] ?? CGSize(width: 2 * t, height: 3 * t + 2 * gap),
+                                      top: contentTop + sub, view: AnyView(TileList(w8: true, rows: max(1, Int((t * 3 + gap * 2) / 62)), go: go))),
+                            ] + (Quickplay.albums(store.recent).isEmpty ? [] : [
+                                SemanticZoom.Face(id: "z-played", name: "just played", size: spots.size["z-played"] ?? CGSize(width: 4 * t + 3 * gap, height: 3 * t + 2 * gap),
+                                                  top: contentTop + sub, view: AnyView(covers(t, gap))),
+                            ]) + (store.insights.week.isEmpty ? [] : [
+                                SemanticZoom.Face(id: "z-repeat", name: "on repeat", size: spots.size["z-repeat"] ?? CGSize(width: 4 * t + 3 * gap, height: 3 * t + 2 * gap),
+                                                  top: contentTop + sub, view: AnyView(artists(t, gap))),
+                            ])) { picked in
+                                let id = picked == "z-tiles" ? "z-menu" : picked
                                 withAnimation(.linear(duration: W8.crossFade)) { zoomedOut = false }
                                 // The group lands at the hub's left margin, as 8.1's Start lands a group chosen zoomed out (run 164
                                 // review, blocker 10: scrolled to its leading edge, "menu" sat against the screen's edge with
@@ -284,8 +302,8 @@ private struct MetroHub: View {
     // name; press and hold one: "Pin to Start").
     private func menuFace(_ t: CGFloat, _ gap: CGFloat, _ u: CGFloat) -> some View {
         HStack(alignment: .top, spacing: 56 * u) {
-            words(t, gap, u)
-            TileList(w8: true, rows: max(1, Int((t * 3 + gap * 2) / 62)), go: go)
+            words(t, gap, u).modifier(ZoomSize(id: "z-words", spots: spots))
+            TileList(w8: true, rows: max(1, Int((t * 3 + gap * 2) / 62)), go: go).modifier(ZoomSize(id: "z-tiles", spots: spots))
         }
     }
     private func words(_ t: CGFloat, _ gap: CGFloat, _ u: CGFloat) -> some View {
@@ -425,6 +443,10 @@ private struct PanIndicator: View {
     }
     static func run(pane: Bool) async {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
+        #if canImport(UIKit)
+        for _ in 0..<20 where !quiet() { try? await Task.sleep(nanoseconds: 250_000_000) }
+        if quiet() { OffscreenWarm.snapshots() }
+        #endif
         let order: [Hub] = pane ? [.nowPlaying, .profile, .charts, .library, .discover, .history, .scrobbling]
                                 : [.nowPlaying, .profile, .charts, .library, .discover, .history, .scrobbling]
         for h in order where !done.contains("\(h.rawValue)|\(pane)") {
@@ -506,6 +528,24 @@ private struct PanIndicator: View {
 // type in it resolved, its UIKit-backed parts made, so the push that shows it later pays none of that. Marked off screen
 // (no drifting host, no film marks); its time goes in the hitch log.
 @MainActor enum OffscreenWarm {
+    // The render server's snapshot path taken once at rest, so the first push and the first fold don't pay its first use
+    // (run 174: tap-artist-portrait's first tap waited ~110 ms in each of its two snapshots, repeats ~40 ms; posture-
+    // artist's first fold waited 750 ms in the still's).
+    private static var snapped = false
+    static func snapshots() {
+        guard !snapped, let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+        snapped = true
+        let t0 = CACurrentMediaTime()
+        let a = win.snapshotView(afterScreenUpdates: false)
+        let b = win.resizableSnapshotView(from: CGRect(x: 0, y: 0, width: 64, height: 64), afterScreenUpdates: false, withCapInsets: .zero)
+        for v in [a, b].compactMap({ $0 }) {
+            v.alpha = 0.01; v.isUserInteractionEnabled = false; v.frame = CGRect(x: 0, y: 0, width: 2, height: 2)
+            win.insertSubview(v, at: 0)
+        }
+        let ms = (CACurrentMediaTime() - t0) * 1000
+        DispatchQueue.main.async { a?.removeFromSuperview(); b?.removeFromSuperview() }
+        HitchLog.shared.note(String(format: "warm snapshots %.0f ms", ms))
+    }
     static func host<V: View>(_ name: String, _ v: V, title: Bool = false) {
         let size = Win.bounds.size
         guard size.width > 100, size.height > 100,
@@ -1356,7 +1396,12 @@ struct W8Hub: View {
             GeometryReader { g in
                 let H = max(g.size.height, 1)
                 let u = min(1.15, max(0.8, H / 768))
-                let left = insets.leading + 120 * u
+                // Folded and turned (678 × 466 beside the strip) the hub's two sections were squeezed to 60 % to stand whole
+                // side by side, and their names cut ("Nadia So…", "first list…", "scrobbling since…" on three lines; run
+                // 174 review): there each section keeps its own width, the margins are a third tighter, and the hub pans to
+                // the next section, which peeks at the edge as a Windows 8.1 hub's does in a narrow window.
+                let compact = H < 500 && g.size.width < 800
+                let left = insets.leading + (compact ? 40 : 120) * u
                 let headSize = 56 * u
                 let m = HomePanorama.metrics(headSize)
                 let headTop = 100 * u - m.ascender
@@ -1365,7 +1410,7 @@ struct W8Hub: View {
                 let sub = 44 * u
                 ZStack(alignment: .topLeading) {
                     ScrollView(.horizontal) {
-                        HStack(alignment: .top, spacing: 80 * u) {
+                        HStack(alignment: .top, spacing: (compact ? 56 : 80) * u) {
                             // Two sections or fewer: both whole on the screen at rest, never the last one's controls cut by
                             // its edge (run 144 whole-app review, blocker 5: scrobbling's "Disconnect" read "Disc").
                             // With more sections, the first two whole at rest and the third peeking (run 150 review B2: now
@@ -1373,7 +1418,7 @@ struct W8Hub: View {
                             let lead = Array(sections.prefix(2))
                             let room = g.size.width - left - insets.trailing - 40 * u - 80 * u * CGFloat(max(0, lead.count - 1))
                             let want = lead.reduce(CGFloat(0)) { $0 + width($1.id) * u }
-                            let fit: CGFloat = want > room ? max(0.6, room / want) : 1
+                            let fit: CGFloat = compact ? 1 : want > room ? max(0.6, room / want) : 1
                             ForEach(sections) { p in
                                 let scale = sections.count <= 2 || lead.contains(where: { $0.id == p.id }) ? fit : 1
                                 let w = min(width(p.id) * u * scale, g.size.width - left - 40 * u)
@@ -1488,35 +1533,43 @@ private struct SemanticZoom: View {
     // "history" cut by the caption; now playing a third of the height). The real groups are drawn here, scaled as one, so
     // the miniatures are the groups themselves and their sizes keep their proportions; the row runs from the hub's margin
     // to the right edge's margin, as tall as that allows (60 % of the screen at most).
+    // Run 174 review (#36): the row stood ~35 % of the height in the middle of an empty screen, the captions on three
+    // baselines (each group centred on its own height), and the menu's tile list had no caption. Now the groups are drawn
+    // as the hub lays them (each at its own top), at one scale that gives the row Windows 8.1's zoomed-out height (two thirds of
+    // the screen with the names), panning across if they run past the edge as 8.1's does; every name on one baseline
+    // under the lowest group; every column named.
     var body: some View {
         GeometryReader { g in
             let gap = 48 * u
-            let room = max(200, g.size.width - left - 72 * u - gap * CGFloat(max(0, faces.count - 1)))
-            let sumW = max(1, faces.reduce(0) { $0 + $1.size.width })
-            let maxH = max(1, faces.map(\.size.height).max() ?? 1)
-            let k = min(room / sumW, g.size.height * 0.6 / maxH)
-            HStack(alignment: .center, spacing: gap) {
-                ForEach(faces, id: \.id) { f in
-                    group(f.id, f.name, w: f.size.width * k, h: f.size.height * k) {
-                        f.view
-                            .frame(width: f.size.width, height: f.size.height, alignment: .topLeading)
-                            .scaleEffect(k, anchor: .topLeading)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
+            let capH = 44 * u
+            let bottom = max(1, faces.map { $0.top + $0.size.height }.max() ?? 1)
+            let k = max(0.1, (g.size.height * 0.66 - capH) / bottom)
+            ScrollView(.horizontal) {
+                HStack(alignment: .top, spacing: gap) {
+                    ForEach(faces, id: \.id) { f in group(f, k: k, slot: bottom * k) }
                 }
+                .padding(.leading, left).padding(.trailing, 72 * u)
+                .frame(minHeight: g.size.height, alignment: .center)
             }
-            .padding(.leading, left)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .scrollIndicators(.hidden)
         }
     }
-    private func group<C: View>(_ id: String, _ name: String, w: CGFloat, h: CGFloat, @ViewBuilder _ face: () -> C) -> some View {
-        Button { go(id) } label: {
+    private func group(_ f: Face, k: CGFloat, slot: CGFloat) -> some View {
+        Button { go(f.id) } label: {
             VStack(alignment: .leading, spacing: 10 * u) {
-                face().frame(width: w, height: h, alignment: .topLeading).clipped()
-                // 8.1's zoomed-out group names: Segoe UI Light, larger than a tile's name, under each group.
-                Text(name).font(.w8UI(26 * u, .light)).foregroundStyle(.white).lineLimit(1)
+                f.view
+                    .frame(width: f.size.width, height: f.size.height, alignment: .topLeading)
+                    .scaleEffect(k, anchor: .topLeading)
+                    .frame(width: f.size.width * k, height: f.size.height * k, alignment: .topLeading)
+                    .clipped()
+                    .padding(.top, f.top * k)
+                    .frame(width: f.size.width * k, height: slot, alignment: .topLeading)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                // 8.1's zoomed-out group names: Segoe UI Light, larger than a tile's name, under each group, one baseline.
+                Text(f.name).font(.w8UI(26 * u, .light)).foregroundStyle(.white).lineLimit(1).fixedSize()
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(W8Press())
     }
