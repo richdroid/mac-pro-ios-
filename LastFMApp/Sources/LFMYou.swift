@@ -60,6 +60,7 @@ struct Totals: View {
     // Last.fm's (gate on build 71: tracks 5,108 then 5,056 after a wrap).
     @MainActor private static var kept: (artists: Int, albums: Int, tracks: Int)?
     @State private var own: (artists: Int, albums: Int, tracks: Int)? = Totals.kept
+    @State private var waited = false
     // Worked out before the profile is first opened (home at rest), so it opens on these figures.
     static func warm() async {
         guard kept == nil, HistorySync.shared.complete else { return }
@@ -79,13 +80,18 @@ struct Totals: View {
             }
             .accessibilityElement(children: .combine)
             if let p {
+                // Held (their places kept, entering when known) until his own counts are worked out, never Last.fm's shown
+                // first and then cut to his (run 173 review: songs 4,983 → 5,030 in front of him, launch-warm 11.0-11.5);
+                // Last.fm's only if his history is still coming in 3 s after the page opened.
+                let lastfm = !HistorySync.shared.complete && waited
                 FigureGrid(items: [
-                    (number(own?.artists ?? p.artists), "artists"),
-                    (number(own?.albums ?? p.albums), "albums"),
-                    (number(own?.tracks ?? p.tracks), "songs"),
+                    (own.map { number($0.artists) } ?? (lastfm ? number(p.artists) : "–"), "artists"),
+                    (own.map { number($0.albums) } ?? (lastfm ? number(p.albums) : "–"), "albums"),
+                    (own.map { number($0.tracks) } ?? (lastfm ? number(p.tracks) : "–"), "songs"),
                 ])
             }
         }
+        .task { if own == nil { try? await Task.sleep(nanoseconds: 3_000_000_000); waited = true } }
         .task(id: HistorySync.shared.complete) {
             guard HistorySync.shared.complete else { own = nil; Totals.kept = nil; return }
             let c = await HistoryDB.reader.distinct(from: 0, to: Int(Int32.max))

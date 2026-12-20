@@ -344,6 +344,7 @@ struct WaysOut: View {
 struct FigureGrid: View {
     let items: [(String, String)]
     var size: CGFloat = 30
+    @Environment(\.entranceIndex) private var entrance
     var body: some View {
         // A column is as wide as the longest figure needs, allowing it to shrink to 72 % (Figure's own limit is 70 %),
         // so no figure is ever cut short ("Mar 14, 20…" open flat, run 12).
@@ -354,7 +355,7 @@ struct FigureGrid: View {
         // The columns chosen from the width offered, in the same layout pass: the grid measured its own width and laid
         // out one frame late, at 360 pt first whatever the room (run 39 review, fault 1).
         FigureLayout(need: need) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, f in Figure(value: f.0, label: f.1, size: size) }
+            ForEach(Array(items.enumerated()), id: \.offset) { i, f in Figure(value: f.0, label: f.1, size: size).environment(\.entranceIndex, entrance + 1 + i) }
         }
     }
     // The most columns that fit and leave no row short, else as many as fit.

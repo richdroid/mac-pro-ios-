@@ -143,7 +143,9 @@ struct StoryFigures: View {
             // No fade of its own: the page sets it at once before its turn-in is pictured, and with WinJS's fadeIn when it
             // lands after (fidelity-audit-1214 F24: a 0.2 s fade here was mid-way when the turn-in's picture was taken 50 ms
             // after the story came, so the page turned in with a hole and the figure popped in at the swap).
-            .opacity(st == nil ? 0 : 1)
+            // His plays lead the page's entrance (Enters): hidden, its place kept, until the page has landed and the story is
+            // in, then risen in first, the grid's figures after it (run 173 review, #34).
+            .enters(0, ready: st != nil)
             .accessibilityElement(children: .combine)
     }
     @ViewBuilder private func grid(_ st: Story?) -> some View {
@@ -463,8 +465,8 @@ struct ArtistPage: View {
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .artist, artist: name, album: cover?.album ?? "", image: cover?.url))) { EmptyView() }
         } rest: {
-            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil) }
-            topTracks
+            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil).enters(8) }
+            topTracks.enters(9)
             AfterTurn {
             if let st = story { Panorama(title: "albums", items: st.albums) }
             about
@@ -602,8 +604,8 @@ struct AlbumPage: View {
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .album, artist: artist, album: album, image: image))) { EmptyView() }
         } rest: {
-            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil) }
-            tracks(ref)
+            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil).enters(8) }
+            tracks(ref).enters(9)
             AfterTurn {
             if let info, info.wiki != nil || !info.tags.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {
@@ -713,7 +715,7 @@ struct TrackPage: View {
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: s.image))) { EmptyView() }
         } rest: {
-            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil) }
+            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil).enters(8) }
             AfterTurn {
             if let info, info.summary != nil || !info.tags.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {

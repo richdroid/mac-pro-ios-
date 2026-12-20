@@ -189,7 +189,11 @@ private struct W8TiltBody<L: View>: View {
     static let shared = TurnState()
     private(set) var quiet = true
     @ObservationIgnored private var serial = 0
-    func busy() { serial += 1; if quiet { quiet = false } }
+    // The same, unobserved (read while a view is made, so its parent isn't made again when a turn begins or lands), and
+    // when it last became quiet: a page's figures enter (Enters) once it has landed, as one staggered motion.
+    @ObservationIgnored private(set) var quietNow = true
+    @ObservationIgnored private(set) var quietAt: CFTimeInterval = 0
+    func busy() { serial += 1; quietNow = false; if quiet { quiet = false } }
     // Quiet again once this long has passed (the turn's own remaining time), unless another turn began meanwhile.
     func quiet(after s: Double) {
         let id = serial
@@ -198,7 +202,9 @@ private struct W8TiltBody<L: View>: View {
             // Not inside an animation: that made every change in the same update animate, and a whole page dimmed and came
             // back as its lists arrived (run 105, tap-artist-portrait 25.60-25.80 s). AfterTurn's own transition fades in what
             // waited.
-            MainActor.assumeIsolated { if let self, self.serial == id, !self.quiet { self.quiet = true } }
+            MainActor.assumeIsolated {
+                if let self, self.serial == id, !self.quiet { self.quietNow = true; self.quietAt = CACurrentMediaTime(); self.quiet = true }
+            }
         }
     }
     // Waits until no page is turning (polled: callers are a page's tasks, never a frame).
@@ -235,6 +241,52 @@ struct ArrivesLate: ViewModifier {
                 withAnimation(.timingCurve(0.17, 1, 0.42, 1, duration: 0.35).delay(Double(min(index, 12)) * 0.02)) { shown = true }
             }
     }
+}
+
+// One entrance for a page's figures (run 173 review, #34/#90: folded the artist page landed with its title and six faint
+// labels and no figures for 0.5 s, then every figure cut in; Charts stood as a bare header). WP7's list entrance: a figure
+// and its label are one part, hidden (its place kept) until both the page has landed and its value is known; then it rises
+// 24 pt and fades in over 0.35 s on ExponentialEase(6) out, 30 ms after the part before it. A value that comes later joins
+// the entrance from wherever it has got to (a short delay, the same rise), never cut in. A part made long after its page
+// landed (scrolled to, a lazy row) is simply there; so is one drawn off screen (warm) or with Reduce Motion.
+struct Enters: ViewModifier {
+    let index: Int
+    let ready: Bool
+    @State private var shown: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.offscreen) private var offscreen
+    init(index: Int, ready: Bool) {
+        self.index = index; self.ready = ready
+        let t = TurnState.shared
+        _shown = State(initialValue: ready && t.quietNow && CACurrentMediaTime() - t.quietAt > Self.window)
+    }
+    // How long after a page lands its parts still enter (rather than simply being there).
+    static let window = 1.5
+    func body(content: Content) -> some View {
+        let quiet = TurnState.shared.quiet
+        let on = shown || offscreen || (still && ready && quiet)
+        content
+            .opacity(on ? 1 : 0)
+            .offset(y: on || still ? 0 : 24)
+            .onAppear { decide(quiet) }
+            .onChange(of: ready) { _, _ in decide(quiet) }
+            .onChange(of: quiet) { _, q in decide(q) }
+    }
+    private func decide(_ quiet: Bool) {
+        guard !shown, ready, quiet else { return }
+        let since = CACurrentMediaTime() - TurnState.shared.quietAt
+        // Landed just now: the staggered entrance; later: a short one, so a late value still rises into its place.
+        let delay = since < 0.4 ? min(0.33, Double(max(0, index)) * 0.03) : min(0.09, Double(max(0, index % 4)) * 0.03)
+        withAnimation(.timingCurve(0.17, 1, 0.42, 1, duration: 0.35).delay(delay)) { shown = true }
+    }
+}
+extension View {
+    func enters(_ index: Int, ready: Bool = true) -> some View { modifier(Enters(index: index, ready: ready)) }
+}
+private struct EntranceIndexKey: EnvironmentKey { static let defaultValue = 0 }
+extension EnvironmentValues {
+    // Where a part stands in its page's entrance (a figure grid's cells count on from it).
+    var entranceIndex: Int { get { self[EntranceIndexKey.self] } set { self[EntranceIndexKey.self] = newValue } }
 }
 
 // MARK: - The turnstile between pages

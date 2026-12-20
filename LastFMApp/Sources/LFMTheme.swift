@@ -166,6 +166,7 @@ struct Figure: View {
     let value: String
     let label: String
     var size: CGFloat = 30
+    @Environment(\.entranceIndex) private var entrance
     var body: some View {
         // Not known yet ("–"): its place held but empty and its label faint, then the value fades in (WinJS fadeIn), never a
         // row of dashes for seconds that cut to figures (run 140 whole-app review: the album page's "–" for ~4 s).
@@ -183,6 +184,9 @@ struct Figure: View {
                 .opacity(pending ? 0.45 : 1)
         }
         .animation(.linear(duration: 0.25), value: pending)
+        // The value and its label enter together, once the page has landed and the value is known (Enters): never a faint
+        // label standing alone, never a figure cut in (run 173 review, #34: the folded artist page's six labels stood bare).
+        .enters(entrance, ready: !pending)
         .accessibilityElement(children: .combine)
     }
 }

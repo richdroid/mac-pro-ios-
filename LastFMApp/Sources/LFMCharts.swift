@@ -342,7 +342,7 @@ struct ChartsTab: View {
                                         .padding(.horizontal, S.margin)
                                 }
                             }
-                            list(m.entries); BumpSection()
+                            list(m.entries, loading: m.cache[m.key(m.period, m.kind)] == nil); BumpSection()
                         }
                         .padding(.top, S.section)
                     }
@@ -363,7 +363,7 @@ struct ChartsTab: View {
                                   // His top list straight after the figures, the collage after it: the list is what he
                                   // comes for, and it sat more than a screen down under the picture (review, run 27).
                                   content(p, onlyLeft: false, collage: false)
-                                  list(m.cache[m.key(p, m.kind)]?.0 ?? [], current: p == m.period)
+                                  list(m.cache[m.key(p, m.kind)]?.0 ?? [], current: p == m.period, loading: m.cache[m.key(p, m.kind)] == nil)
                                   if folded, let sum = m.cache[m.key(p, m.kind)]?.1 ?? (p == m.period ? m.summary : nil) {
                                       smallFigures(sum).padding(.horizontal, S.margin)
                                   }
@@ -570,8 +570,13 @@ struct ChartsTab: View {
     // "Show all" opens the stretch on show only, its rows made as they scroll in: `all` was one flag for every stretch's
     // page, so a tap built ~100 rows with covers on each built page at once, inside an animation (his phone, build 85:
     // a charts tap held the main thread 2.1 s).
-    @ViewBuilder private func list(_ entries: [Entry], current: Bool = true, titled: Bool = true) -> some View {
-        if !entries.isEmpty {
+    @ViewBuilder private func list(_ entries: [Entry], current: Bool = true, titled: Bool = true, loading: Bool = false) -> some View {
+        if entries.isEmpty && loading {
+            // Never a bare header while the chart is worked out (run 173 review, #90: 0.4-1.0 s of header alone, then the
+            // rows): the list's own shape, its ranks and cover places, rising in as WP7's list does; the rows take their
+            // places when they come.
+            ChartGhost(title: titled ? "top \(m.kind.noun)" : nil)
+        } else if !entries.isEmpty {
             let open = all && current
             let shown = open ? entries : Array(entries.prefix(10))
             VStack(alignment: .leading, spacing: S.head) {
@@ -904,5 +909,33 @@ struct WorldChart: View {
             out = out.enumerated().map { i, e in Entry(kind: e.kind, artist: e.artist, album: "", track: e.track, plays: mine[i], image: e.image, rank: e.rank) }
             withAnimation(.linear(duration: W8.fadeIn)) { list = out; loaded = true }
         }
+    }
+}
+
+// A chart's shape before it is in (run 173 review, #90): its first seven ranks, each with its cover's place in a quiet tint
+// of the accent (WP's own stand-in for missing art) and the height of a row, entering as WP7's list does, so the page is
+// never a header alone; the rows land in the same places.
+struct ChartGhost: View {
+    var title: String?
+    var rows = 7
+    @Environment(\.w8Section) private var w8
+    var body: some View {
+        VStack(alignment: .leading, spacing: S.head) {
+            if let title { SectionHead(text: title) }
+            VStack(spacing: 0) {
+                ForEach(1...rows, id: \.self) { i in
+                    HStack(spacing: S.gap) {
+                        Text("\(i)").font(.zune(size: 28, .thin)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 40)
+                        Rectangle().fill(S.accent.opacity(0.16)).frame(width: ListItem.art(w8), height: ListItem.art(w8))
+                        VStack(alignment: .leading, spacing: 0) { Text("M").font(ListItem.title(w8)); Text("M").font(ListItem.line(w8)) }.hidden()
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, S.row / 2)
+                    .enters(i)
+                }
+            }
+        }
+        .padding(.horizontal, S.margin)
+        .accessibilityHidden(true)
     }
 }
