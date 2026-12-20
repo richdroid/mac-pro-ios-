@@ -20,7 +20,8 @@ private struct WaitingNote: View {
     var body: some View {
         VStack(alignment: .leading, spacing: S.head) {
             Text("not set up").font(.zuneLower(size: 54)).tracking(-1).foregroundStyle(.white)
-            Text("Scrobbling isn't set up in this copy of the app. Nothing is sent.")
+            // Plain words for him, not the build's (run 172 review: "in this copy of the app").
+            Text("This build has no Last.fm key for sending plays, so nothing is sent from this phone. Your history still comes from Last.fm.")
                 .font(.zune(.body)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, S.margin)
@@ -138,12 +139,15 @@ private struct LogRow: View {
             Text(Date(timeIntervalSince1970: n.played).formatted(date: .omitted, time: .shortened).plainSpaces)
                 .font(.zune(.subheadline)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 66, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
-                Text(n.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(1)
+                // Two lines before a name is cut (run 172 review: open flat "Open Wat…" beside "now playing").
+                Text(n.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.9)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(n.artist + (n.how == "caught up" ? " · caught up" : "")).font(.zune(.subheadline)).foregroundStyle(Z.subtle).lineLimit(1)
                 if let d = n.detail, n.kind != .duplicate { Text(d).font(.zune(.footnote)).foregroundStyle(.white.opacity(0.45)).lineLimit(1) }
             }
+            .layoutPriority(1)
             Spacer(minLength: 0)
-            mark
+            mark.fixedSize()
         }
         .padding(.vertical, 8)
         .accessibilityElement(children: .combine)

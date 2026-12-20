@@ -364,6 +364,9 @@ struct ChartsTab: View {
                                   // comes for, and it sat more than a screen down under the picture (review, run 27).
                                   content(p, onlyLeft: false, collage: false)
                                   list(m.cache[m.key(p, m.kind)]?.0 ?? [], current: p == m.period)
+                                  if folded, let sum = m.cache[m.key(p, m.kind)]?.1 ?? (p == m.period ? m.summary : nil) {
+                                      smallFigures(sum).padding(.horizontal, S.margin)
+                                  }
                                   collage(m.cache[m.key(p, m.kind)]?.0 ?? [], current: p == m.period).id("collage")
                                   // The last twelve weeks are three months: they belong on that page.
                                   if p == .days(90) { BumpSection() }
@@ -500,7 +503,16 @@ struct ChartsTab: View {
                     Spacer(minLength: 0)
                 }
                 // The four small figures in one row in every posture: two rows of them folded filled the first screen
-                // before the list he comes for (run 32).
+                // before the list he comes for (run 32). Folded they now follow the list (run 172 review item 6: with
+                // "any time" on its own row the first row of the chart began 72 % down the screen, 2.5 rows showing).
+                if !folded { smallFigures(s) }
+            }
+            .padding(.horizontal, S.margin)
+        }
+    }
+    // Folded, under 440 pt for the figures: the pivot's chart puts the small figures after the list.
+    private var folded: Bool { figuresWidth < 440 && !pane }
+    @ViewBuilder private func smallFigures(_ s: ChartSummary) -> some View {
                 // Folded a year's "2,187 h" ran into "533" (run 37): a size smaller there, and more air between them.
                 HStack(alignment: .top, spacing: figuresWidth < 440 ? 16 : S.figures) {
                     ForEach(Array([
@@ -512,9 +524,6 @@ struct ChartsTab: View {
                         Figure(value: f.0, label: f.1, size: figuresWidth < 440 ? 21 : 24).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-            }
-            .padding(.horizontal, S.margin)
-        }
     }
 
     // The covers edge to edge, a hairline apart, in the grid chosen; shared as one picture.
@@ -527,7 +536,9 @@ struct ChartsTab: View {
             let n = sizes.contains(m.size) ? m.size : (sizes.last ?? 3)
             let cells = collageCells(entries, n * n)
             VStack(alignment: .leading, spacing: S.head) {
-                SectionHead(text: "collage")
+                // Air above its name, so scrolled up under the kinds it never reads as a fourth kind wrapped onto its own
+                // line (run 172 review: "collage" alone under "artists albums songs", lfm-charts-5x5-portrait).
+                SectionHead(text: "collage").padding(.top, S.head)
                 // The size as a picker (Richard, 12-04): WP7's ListPicker folded and upright, Windows 8's drop-down open flat.
                 let pick = Binding(get: { n }, set: { m.size = $0; UserDefaults.standard.set($0, forKey: "grid"); m.render() })
                 HStack(alignment: .bottom, spacing: S.gap) {
