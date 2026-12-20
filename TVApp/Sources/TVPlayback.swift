@@ -456,7 +456,7 @@ struct ProgressPlaceholder: View {
 // dead holes on Mint's purple (gate 276, item 10, the designer's ruling).
 struct KeyGlass: ViewModifier {
     @Environment(TVModel.self) var model
-    @ObservedObject private var store = AmbienceStore.shared
+    private var store: AmbienceStore { AmbienceStore.shared }
     func body(content: Content) -> some View {
         let wall = model.mood ?? store.band ?? Color(hex: 0x4A1A5C)
         // 80 %: at half, a wall of several colours still came through each key (third pass, the YouTube wall).
