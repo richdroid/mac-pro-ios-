@@ -249,6 +249,7 @@ jobs:
               # Opened at 4 s and closed 3 s later; long enough now to film the close (gate A on r8: it ended with Up next open).
               # r10: Up next is one layout with the player (one cover, one title, one key); this film shows its open and close.
               # r11: the layout itself moves every piece frame by frame and the list reaches the tab bar.
+              # r12: the names come up beside the cover without crossing it; folded the list runs to the screen's foot.
               film queue-$p $d 20 $M/rmint -tab 2 -pose queue
             fi
           }
