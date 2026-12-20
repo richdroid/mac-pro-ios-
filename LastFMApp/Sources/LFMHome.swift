@@ -483,7 +483,7 @@ private struct PanIndicator: View {
                 case .track(let t): TrackPage(s: t)
                 }
             }
-            OffscreenWarm.host("page \(name)\(pane ? " w8" : "")", page.environment(\.paneLayout, pane))
+            OffscreenWarm.host("page \(name)\(pane ? " w8" : "")", page.environment(\.paneLayout, pane), title: !pane)
             #endif
             done.insert("\(name)|\(pane)")
             try? await Task.sleep(nanoseconds: 400_000_000)
@@ -496,16 +496,31 @@ private struct PanIndicator: View {
 // type in it resolved, its UIKit-backed parts made, so the push that shows it later pays none of that. Marked off screen
 // (no drifting host, no film marks); its time goes in the hitch log.
 @MainActor enum OffscreenWarm {
-    static func host<V: View>(_ name: String, _ v: V) {
+    static func host<V: View>(_ name: String, _ v: V, title: Bool = false) {
         let size = Win.bounds.size
-        guard size.width > 100, size.height > 100 else { return }
+        guard size.width > 100, size.height > 100,
+              let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
         let t0 = CACurrentMediaTime()
         let h = UIHostingController(rootView: v.environment(\.turnstileArrived, true).environment(\.offscreen, true)
             .frame(width: size.width, height: size.height))
         h.safeAreaRegions = []
         h.view.frame = CGRect(origin: .zero, size: size)
+        // In the window, under everything and all but transparent (run 173: "warm page artist 9 ms", "warm hub nowPlaying
+        // w8 3 ms" — a hosting view outside a window builds nothing, so the first tap still spent 0.6 s resolving the
+        // page's types): a hosting view only makes its graph, its UIKit-backed parts and its first display list in a window.
+        h.view.isUserInteractionEnabled = false
+        h.view.accessibilityElementsHidden = true
+        h.view.alpha = 0.01
+        win.insertSubview(h.view, at: 0)
         h.view.setNeedsLayout(); h.view.layoutIfNeeded()
-        HitchLog.shared.note(String(format: "warm %@ %.0f ms", name, (CACurrentMediaTime() - t0) * 1000))
+        // Where a page's title lies at this size, so continuum can fly the tapped name to it before the page is built.
+        if title, let t = TitleMarkView.find(in: h.view), PushTurn.titleGuess[PushTurn.sizeKey(win.bounds.size)] == nil {
+            PushTurn.titleGuess[PushTurn.sizeKey(win.bounds.size)] = t.convert(t.bounds, to: nil)
+        }
+        let ms = (CACurrentMediaTime() - t0) * 1000
+        // Its first commit drawn, then let go.
+        DispatchQueue.main.async { h.view.removeFromSuperview() }
+        HitchLog.shared.note(String(format: "warm %@ %.0f ms", name, ms))
     }
 }
 #endif

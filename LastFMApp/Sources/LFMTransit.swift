@@ -339,6 +339,14 @@ extension EnvironmentValues {
     private var titleBox: UIView?
     // When the turn-out began, if it began at the tap (WP7 folded and upright, not continuum).
     private var outAt: CFTimeInterval?
+    // Continuum's whole page-out was run at the tap (not a hold to finish later).
+    private var continuumOutAll = false
+    // Where the tapped name was flown at the tap (the new page's title as guessed), if it was.
+    private var flown: CGRect?
+    // Where a page's title lies in the window, by window size: learnt from each page opened and from the pages drawn off
+    // screen (OffscreenWarm), so continuum can fly the name to it at the tap, before the page is built.
+    static var titleGuess: [String: CGRect] = [:]
+    static func sizeKey(_ s: CGSize) -> String { "\(Int(s.width))x\(Int(s.height))" }
     // When the W8 exitPage begun at the tap is over.
     private var exitEnds: CFTimeInterval = 0
     // How soon after the tap the screen first changes (seconds), for the log.
@@ -398,7 +406,9 @@ extension EnvironmentValues {
         CATransaction.flush()
         before = nav.topViewController
         started = CACurrentMediaTime()
-        outAngle = out; inFrom = angle; self.waits = waits; readyAt = nil; found = nil
+        // No page waits for its figures any more (run 173 review, #33: the tap stood 0.6-0.8 s while the artist page's story
+        // was read): it turns in as soon as it is built, and its figures enter after it lands (Enters), one staggered motion.
+        outAngle = out; inFrom = angle; self.waits = false; readyAt = nil; found = nil
         w8 = W8.on
         let tapped = CACurrentMediaTime() - continuumAt < 0.5 ? continuumFrom : nil
         continuum = (what == "page" && !w8) ? tapped : nil
@@ -424,11 +434,11 @@ extension EnvironmentValues {
             // on screen until the new one is built, then cross). The screen still answers at the tap: it dims slowly
             // toward 80 % over the wait, a motion that keeps going rather than a dim that stands, and exitPage runs from
             // wherever that is once the page is in (turn()); the page then enters as its exit ends.
-            let at = CACurrentMediaTime() + Self.holdDelayW8
-            Self.holdPage(still, at: at)
+            // No dim that stands (run 173 review, #33: open flat a violet tint stood 0.55 s before anything turned): the old
+            // page stays whole until the new one is built, then the new one enters over it (turn()), so no bare ground shows.
             exitEnds = .greatestFiniteMagnitude
             outAt = nil
-            firstMotion = Self.holdDelayW8
+            firstMotion = nil
             // WinJS's pointerDown on the item he tapped, at the tap (run 164 review, blocker 2: open flat nothing changed for
             // ~0.5 s after the tap): the row sinks to 97.5 % over 167 ms on cubic-bezier(0.1, 0.9, 0.2, 1) and stays sunk
             // until the exit fades it with the page.
@@ -456,7 +466,18 @@ extension EnvironmentValues {
             // is planned 0.1 s on, so a page built quickly still meets it without a dark wait.
             let at = CACurrentMediaTime() + (continuum == nil ? Self.outDelay : Self.holdDelay)
             outAt = at
-            if continuum == nil { turnOut(box, at: at) } else { Self.continuumOut(box, at: at, hold: true) }
+            if continuum == nil { turnOut(box, at: at) } else {
+                // Continuum runs whole from the touch-up (run 173 review, #33: a dimmed page stood 0.55-0.8 s under the row
+                // while the page was built): the page around the row goes (1 → 1.1 and gone, 120 ms), and the name flies to
+                // where the new page's title will be (known from the page drawn off screen, or the last one opened at this
+                // size) and rests there as the page's title until the page grows in around it.
+                Self.continuumOut(box, at: at)
+                continuumOutAll = true
+                if let item = itemShot, let tw = Self.titleGuess[Self.sizeKey(win.bounds.size)] {
+                    flyItem(item, to: tw, at: at + 0.08)
+                    flown = tw
+                }
+            }
             firstMotion = at - CACurrentMediaTime()
             HitchLog.shared.note("turn \(what) out at tap")
         }
@@ -545,16 +566,28 @@ extension EnvironmentValues {
             // The still faded at the tap; the ground colour moves under the page, so the page's slide in from 100 pt never
             // shows what lies behind the stack.
             // The exit planned for later was dropped (the page came first): it runs now, the page enters as it ends.
-            if outAt == nil, let s0 = still?.subviews.first, exitEnds > t0 { Self.exitPage(s0, at: t0); exitEnds = t0 + W8.exitPage }
+            // Exit and enter overlap (run 173 review, #38 and A: 0.2 s of bare indigo, the still was taken off the screen the
+            // moment its exit was planned, and the page entered only after the exit's time): the old page stays whole UNDER
+            // the entering page, which slides in and fades up over it, and fades out beneath it once the page is opaque. The
+            // ground colour lies under both, so the only ground ever seen is the slide's last few points at the left edge.
             outAt = nil
-            let begin = max(t0, exitEnds)
-            if let sh, let v = vc?.view, let sup = v.superview {
-                sh.removeFromSuperview()
-                sh.frame = v.frame
-                sup.insertSubview(sh, belowSubview: v)
-                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, begin - CACurrentMediaTime()) + W8.enterPageMove) { sh.removeFromSuperview() }
+            let begin = t0
+            if let v = vc?.view, let sup = v.superview {
+                if let sh {
+                    sh.removeFromSuperview()
+                    sh.frame = v.frame
+                    sup.insertSubview(sh, belowSubview: v)
+                }
+                if let box = still, let from = box.superview {
+                    let r = sup.convert(box.frame, from: from)
+                    box.removeFromSuperview()
+                    box.frame = r
+                    sup.insertSubview(box, belowSubview: v)
+                    if let s0 = box.subviews.first { Self.exitPage(s0, at: begin + W8.enterPageFade) }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, begin - CACurrentMediaTime()) + W8.enterPageMove) { sh?.removeFromSuperview(); still?.removeFromSuperview() }
             } else {
-                sh?.removeFromSuperview()
+                sh?.removeFromSuperview(); still?.removeFromSuperview()
             }
             if let layer = vc?.view.layer {
                 let m = CABasicAnimation(keyPath: "transform.translation.x")
@@ -570,7 +603,6 @@ extension EnvironmentValues {
             }
             CATransaction.commit()
             CATransaction.flush()
-            still?.removeFromSuperview()
             // Quiet once the page has faded in (its held-back parts then fade in with W8's fadeIn while the slide's slight
             // tail finishes; run 116: the open-flat right pane stayed empty 0.7 s).
             TurnState.shared.quiet(after: max(0, begin - CACurrentMediaTime()) + W8.enterPageFade + 0.05)
@@ -595,9 +627,11 @@ extension EnvironmentValues {
             // The page around the item went at the tap (A1); else it goes now.
             // Begun at the plan: it waits dimmed; it finishes now (80 ms). Else the whole out runs now (120 ms).
             let itemAt: CFTimeInterval
-            if outAt != nil { Self.continuumOutFinish(box, at: t0); itemAt = t0 + 0.08 }
+            if continuumOutAll, let o = outAt { itemAt = max(t0, o + 0.12) }
+            else if outAt != nil { Self.continuumOutFinish(box, at: t0); itemAt = t0 + 0.08 }
             else { Self.continuumOut(box, at: t0); itemAt = t0 + 0.12 }
             outAt = nil
+            continuumOutAll = false
             // The tapped item stays whole while the page around it goes (fidelity-audit-1214 F25: it faded with the page, so
             // the eye lost the name), then leaves on its own once the page has gone.
             // Where the new page's title will be, in window points (TitleProbe), if it is on this page.
@@ -605,7 +639,28 @@ extension EnvironmentValues {
             // title, so the row faded where it was and the page only grew in, an iOS zoom).
             let titleView = TitleMarkView.find(in: v)
             let titleWin: CGRect? = titleView.map { $0.convert($0.bounds, to: nil) }
-            if let item = itemShot {
+            if let tw = titleWin { Self.titleGuess[Self.sizeKey(win.bounds.size)] = tw }
+            let guessed = flown
+            flown = nil
+            // Flown at the tap: the page grows in around the name as soon as the page is out, and the title takes over from
+            // the name where it rests (or as it arrives, if the page was quicker).
+            let flewEnds = flownEnds
+            if let item = itemShot, guessed != nil {
+                if let tw = titleWin, let g = guessed, abs(tw.minX - g.minX) > 1.5 || abs(tw.minY - g.minY) > 1.5 || abs(tw.height - g.height) > 1.5 {
+                    // The guess was off (a first page at this size): the name moves on to the real title from where it is.
+                    let f = item.frame
+                    let k = max(0.6, min(3.0, tw.height / max(1, f.height)))
+                    let pres = item.layer.presentation()
+                    let px = (pres?.value(forKeyPath: "transform.translation.x") as? CGFloat) ?? 0
+                    let py = (pres?.value(forKeyPath: "transform.translation.y") as? CGFloat) ?? 0
+                    let pk = (pres?.value(forKeyPath: "transform.scale") as? CGFloat) ?? 1
+                    let fly = CAMediaTimingFunction(controlPoints: 0.33, 0.18, 0.11, 1)
+                    item.layer.add(anim("transform.translation.x", px, tw.minX - f.minX, t0, 0.15, fly), forKey: "cItemX")
+                    item.layer.add(anim("transform.translation.y", py, tw.minY - f.minY, t0, 0.15, fly), forKey: "cItemY")
+                    item.layer.add(anim("transform.scale", pk, k, t0, 0.15, fly), forKey: "cItemK")
+                }
+            }
+            if let item = itemShot, guessed == nil {
                 if let tw = titleWin {
                     // The name carried to the title (warden #35, "continuum carrying the name"): the tapped row flies from its
                     // place to the title's, its top-left onto the title's, grown to the title's height, and gives way to the
@@ -635,7 +690,12 @@ extension EnvironmentValues {
                 pic.frame = nav.view.convert(r, from: win)
                 nav.view.insertSubview(pic, belowSubview: nav.navigationBar)
             } else { win.addSubview(pic) }
-            let begin = itemAt + 0.152
+            let begin = guessed != nil ? itemAt : itemAt + 0.152
+            if let item = itemShot, guessed != nil {
+                // Gone as the title flips in over it (the title's own fade is 0.1 s), never doubled.
+                let tb = max(begin, flewEnds - 0.12)
+                item.layer.add(anim("opacity", 1, 0, tb + 0.04, 0.1, CAMediaTimingFunction(name: .linear)), forKey: "cItemFade")
+            }
             pic.layer.opacity = 0
             pic.layer.add(anim("transform.scale", 0.5, 1, begin, 0.35, ease), forKey: "cIn")
             pic.layer.add(anim("opacity", 0, 1, begin, 0.35, ease), forKey: "cInFade")
@@ -658,7 +718,7 @@ extension EnvironmentValues {
                     tbox.addSubview(ts)
                     sup.insertSubview(tbox, aboveSubview: pic)
                     ts.layer.opacity = 0
-                    let tBegin = itemShot != nil && titleWin != nil ? itemAt + 0.18 : begin
+                    let tBegin = guessed != nil ? max(begin, flewEnds - 0.12) : (itemShot != nil && titleWin != nil ? itemAt + 0.18 : begin)
                     ts.layer.add(anim("transform.rotation.x", 80 * CGFloat.pi / 180, 0, tBegin, 0.35, ease), forKey: "cTitle")
                     ts.layer.add(anim("opacity", 0, 1, tBegin, 0.1, CAMediaTimingFunction(name: .linear)), forKey: "cTitleFade")
                     titleBox = tbox
@@ -682,7 +742,7 @@ extension EnvironmentValues {
             CATransaction.commit()
             CATransaction.flush()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { box.removeFromSuperview() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + max(0.2, itemAt + 0.32 - CACurrentMediaTime())) { item?.removeFromSuperview() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0.2, max(itemAt + 0.32, flewEnds + 0.1) - CACurrentMediaTime())) { item?.removeFromSuperview() }
             TurnState.shared.quiet(after: 0.02 + 0.152 + 0.35 + 0.6)
             let ms = (now - started) * 1000
             HitchLog.shared.note(String(format: "turn %@ continuum moves at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
@@ -768,6 +828,23 @@ extension EnvironmentValues {
         busy = false
     }
 
+    // The tapped name flown to where the page's title will be: its top-left onto the title's, grown to the title's height,
+    // 0.3 s on continuum's curve, and held there (no fade) until the title takes over (turn()).
+    private var flownEnds: CFTimeInterval = 0
+    private func flyItem(_ item: UIView, to tw: CGRect, at t: CFTimeInterval) {
+        let f = item.frame
+        let k = max(0.6, min(3.0, tw.height / max(1, f.height)))
+        item.layer.anchorPoint = .zero; item.layer.position = f.origin
+        let fly = CAMediaTimingFunction(controlPoints: 0.33, 0.18, 0.11, 1)
+        for (key, path, to) in [("cItemX", "transform.translation.x", tw.minX - f.minX), ("cItemY", "transform.translation.y", tw.minY - f.minY), ("cItemK", "transform.scale", k)] {
+            let a = CABasicAnimation(keyPath: path); a.fromValue = path == "transform.scale" ? 1 : 0; a.toValue = to
+            a.beginTime = t; a.duration = 0.3; a.timingFunction = fly
+            a.fillMode = .both; a.isRemovedOnCompletion = false
+            a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            item.layer.add(a, forKey: key)
+        }
+        flownEnds = t + 0.3
+    }
     // Continuum's page out (WinJS phone): the screen around the tapped item scales 1 → 1.1 and fades, 120 ms.
     nonisolated static let outDelay = 0.1
     nonisolated static let holdDelay = 0.02
