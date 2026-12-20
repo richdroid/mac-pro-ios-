@@ -919,9 +919,11 @@ final class TVModel {
                 if moodArt != nil, !(videoIsCurrent && status?.session?.pkg == "com.stremio.one") {
                     withAnimation(PictureTurn.curve) { moodArt = nil; mood = nil }
                 }
-            } else if !staleStatus, s.online, s.session == nil, s.music == nil {
+            } else if s.online, s.session == nil, s.music == nil {
                 // Nothing on: the wall goes back to the app's own purple on the same curve, rather than keeping the colour of
-                // a film that has ended under the home screen (gate A on r10, note: Heat's brown 50.2-57.1 s).
+                // a film that has ended under the home screen (gate A on r10, note: Heat's brown 50.2-57.1 s). The first
+                // reading after opening too: opened on the home screen after a film, the wall kept the film's brown from the
+                // last launch for as long as nothing came on (r16 ridle shots).
                 AmbienceStore.shared.clearNow()
                 if moodArt != nil { withAnimation(PictureTurn.curve) { moodArt = nil; mood = nil } }
             }
