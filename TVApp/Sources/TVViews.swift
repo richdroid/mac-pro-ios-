@@ -1566,17 +1566,37 @@ struct PlayKey: View {
             else { model.togglePlay(shown: playing) }
         } label: {
             // Not knowing (offline, or nothing reported yet), the one plain play glyph rather than the two-in-one "▶︎II" (r26).
-            Image(systemName: playing == true ? "pause.fill" : "play.fill")
-                .font(.system(size: size * 0.36, weight: .semibold)).foregroundStyle(.black.opacity(0.85))
-                .contentTransition(.symbolEffect(.replace))
-                // The swap is the symbol's own, on the press and on the TV's word alike: neither set the glyph inside an
-                // animation, so the replace never ran and ▶ cut to ⏸ (tv21 realpause 8.49 → 8.59 s, no frame between).
-                .settledAnimation(.snappy(duration: 0.25), value: playing)
+            // One glyph moved by one number on whatever curve brings the change: with a change of what's on, the turn's
+            // (Transport.body), so ▶ becomes ⏸ in step with the picture; on a press or the TV's own word alone, a quick one of
+            // its own. The symbol's own replace ran on its own clock and came a frame behind every turn (gate A on r20, note
+            // 3: folded 20.240 s ⏯ 7 % against the picture's 49 %). The old glyph is gone by the middle and the new one
+            // comes in after it, so no frame prints both.
+            PlayGlyph(t: playing == true ? 1 : 0, size: size)
+                .transaction(value: playing) { t in if t.animation == nil, !t.disablesAnimations { t.animation = .snappy(duration: 0.25) } }
                 .frame(width: size, height: size).background(tint, in: Circle())
                 .shadow(color: tint.opacity(glow ? 0.45 : 0), radius: 14, y: 4)
-                .animation(.easeOut(duration: 0.2), value: glow)
+                .transaction(value: glow) { t in if t.animation == nil, !t.disablesAnimations { t.animation = .easeOut(duration: 0.2) } }
         }
         .buttonStyle(PressCard()).accessibilityLabel(playing == true ? "Pause" : playing == false ? "Play" : "Play or pause")
+    }
+}
+
+// ⏯'s glyph: ▶ at 0, ⏸ at 1. The old one shrinks a little and fades out over the first half, the new one grows back in
+// over the second.
+private struct PlayGlyph: View, Animatable {
+    var t: CGFloat
+    var size: CGFloat
+    var animatableData: CGFloat {
+        get { t }
+        set { t = newValue }
+    }
+    var body: some View {
+        let out = min(max(1 - 2 * t, 0), 1), into = min(max(2 * t - 1, 0), 1)
+        ZStack {
+            Image(systemName: "play.fill").opacity(out).scaleEffect(0.7 + 0.3 * out)
+            Image(systemName: "pause.fill").opacity(into).scaleEffect(0.7 + 0.3 * into)
+        }
+        .font(.system(size: size * 0.36, weight: .semibold)).foregroundStyle(.black.opacity(0.85))
     }
 }
 
@@ -1830,12 +1850,8 @@ struct RemoteTab: View {
             // Its row is always there (open flat and folded sideways too, gate on 05e457f: idle and Mint dropped the keys
             // into its place and the pad slid 20 pt): Mint's own keys while a song is what's on, dimmed and still idle.
             if transport && !lay {
-                ZStack {
-                    if musicShown, let m = model.nowMusic { Transport(size: grid.key, playSize: grid.play, playing: .some(model.songPlaying(m))) }
-                    else {
-                        Transport(glow: session, size: grid.key, playSize: grid.play, idle: !session)
-                    }
-                }
+                // One row, Mint's keys or the TV's changing in their places on the turn's curve (Transport.rows).
+                Transport(glow: session || musicShown, size: grid.key, playSize: grid.play, idle: !session, playing: songKeys)
                 .frame(height: grid.play)
                 .opacity(model.flickHandoff ? 0 : 1)
             }
@@ -1899,13 +1915,9 @@ struct RemoteTab: View {
     }
     // The transport's row, Mint's keys while a song is what's on, dimmed and still while nothing is.
     func transportRow(_ grid: RemoteGrid) -> some View {
-        ZStack {
-            if musicShown, let m = model.nowMusic { Transport(size: grid.key, playSize: grid.play, playing: .some(model.songPlaying(m))).transition(.opacity) }
-            else {
-                // Idle: still there, dimmed and still, so no key ever moves when something starts (tv-pass-1122).
-                Transport(size: grid.key, playSize: grid.play, idle: !session).transition(.opacity)
-            }
-        }
+        // Idle: still there, dimmed and still, so no key ever moves when something starts (tv-pass-1122). One row, Mint's
+        // keys or the TV's changing in their places on the turn's curve, ⏯ shared (Transport.rows).
+        Transport(size: grid.key, playSize: grid.play, idle: !session, playing: songKeys)
         // A song's keys for a film's (or back) as the picture turns, on its curve: the transport switched over the old picture
         // a frame before anything else moved (gate A on r9, A: remote-cycle 56.205 s).
         .settledAnimation(PictureTurn.curve, value: musicShown, evenQuiet: true)
@@ -3079,20 +3091,102 @@ struct Transport: View {
     @ViewBuilder var rows: some View {
         // A song: Music's own five, shuffle, previous, play, next, repeat, in the same five places and sizes (12-16, all
         // three reviews: the same song had ±10 keys here and shuffle and repeat on Music; "No ten-second jumps on a song",
-        // 2026-11-20; one transport per app).
-        if let p = playing {
-            HStack(spacing: 0) {
-                PlayModes(keys: [.shuffle], size: size).frame(maxWidth: .infinity)
-                GlassKey(icon: "backward.end.fill", label: "Previous song", key: "previous", size: size).frame(maxWidth: .infinity)
-                PlayKey(playing: ended ? false : p, tint: unreachable ? Color(white: 0.62) : TVLook.accent, size: playSize, glow: glow && !unreachable).frame(maxWidth: .infinity)
-                GlassKey(icon: "forward.end.fill", label: "Next song", key: "next", size: size).frame(maxWidth: .infinity)
-                PlayModes(keys: [.repeatMode], size: size).frame(maxWidth: .infinity)
+        // 2026-11-20; one transport per app). A video, or nothing on: the TV's five.
+        // One row for both, with one ⏯ in the middle: a song's row and a video's row crossfaded as two rows drew two cyan
+        // discs at half strength each, so ⏯ itself dimmed mid-turn on song to home (gate A on r20, note 4: upright 13.847 s),
+        // and the swapped row came in off the turn's curve (folded, ⏮ and ⏭ ahead of the picture). Now ⏯ stays at full and
+        // changes only its glyph, and each outer place changes its key in place, all on the turn's curve (Transport.body).
+        let song = playing != nil
+        let stremio = !song && (model.status?.session?.pkg == "com.stremio.one" || starting != nil)
+        let known = knownNext
+        // Nothing follows: a film, or the last episode of a show whose episodes are known. An episode whose next isn't
+        // worked out yet keeps ⏭ lit (it works it out on the press).
+        let nothingNext = known.next == nil && (known.known || !episodeOn)
+        let videoIdle = idle && !song
+        HStack(spacing: 0) {
+            place(song) { PlayModes(keys: [.shuffle], size: size) } video: {
+                Group {
+                    if stremio { GlassButton(icon: "backward.end.fill", label: nextUp.previous.map { "Start over, or \($0.subtitle)" } ?? "Start over", size: size) { StremioBack.press(model) } }
+                    else { GlassKey(icon: "backward.end.fill", label: "Previous", key: "previous", size: size) }
+                }.idleDim(videoIdle)
             }
-            // Shuffle and repeat show what Mint says: read here too, not only on Music.
-            .task { await QueueStore.shared.read() }
-        } else {
-            videoRow
+            place(song) { GlassKey(icon: "backward.end.fill", label: "Previous song", key: "previous", size: size) } video: {
+                Group {
+                    if stremio { SeekButton(icon: "gobackward.10", label: "Back 10 seconds", step: -1, size: size) } else { GlassKey(icon: "gobackward.10", label: "Rewind", key: "rewind", size: size) }
+                }.idleDim(videoIdle)
+            }
+            playKey(song: song, stremio: stremio).frame(maxWidth: .infinity)
+            place(song) { GlassKey(icon: "forward.end.fill", label: "Next song", key: "next", size: size) } video: {
+                Group {
+                    if stremio { SeekButton(icon: "goforward.10", label: "Forward 10 seconds", step: 1, size: size) } else { GlassKey(icon: "goforward.10", label: "Fast forward", key: "forward", size: size) }
+                }.idleDim(videoIdle)
+            }
+            // Nothing follows: ⏭ in its place, dimmed, as with nothing on, never a hole that reads as a missing key
+            // (Richard, 11-05; gate on 5dea295). One key whatever it knows, so nothing NextUp learns later swaps it.
+            place(song) { PlayModes(keys: [.repeatMode], size: size) } video: {
+                Group {
+                    if stremio { NextEpisodeKey(next: known.next, nothing: nothingNext, size: size) }
+                    else { GlassKey(icon: "forward.end.fill", label: "Next", key: "next", size: size) }
+                }.idleDim(videoIdle)
+            }
         }
+        // Shuffle and repeat show what Mint says: read here too, not only on Music.
+        .task(id: song) { if song { await QueueStore.shared.read() } }
+        // Failed: nothing to control but stopping, which is the held ⏯.
+        // Connecting (nothing heard from the TV yet this launch, and no start under way): the row waits at 40 %, like the
+        // bar's place in a start, rather than a bright ▶ saying it's paused when it may be playing (r33: ▶, then ⏸ a
+        // second later).
+        .opacity(!song && (failed || connecting) ? 0.4 : 1)
+        .allowsHitTesting(song || !connecting)
+        // Coming up only once ⏯ has swapped to what the TV said: as one, the bright ▶ showed for a frame before ⏸ (r34).
+        .settledAnimation(.easeOut(duration: 0.2).delay(connecting ? 0 : 0.3), value: connecting)
+        // The outer keys change kind with the app on the TV (Stremio's own seek and episode keys, else the TV's media
+        // keys): a crossfade, not a swap, as the status comes in. On the turn's curve, as the rest of what's on changes.
+        .settledAnimation(PictureTurn.curve, value: stremio)
+    }
+    // One of the four outer places: the song's key or the video's, the other faded out in the same place and out of reach.
+    func place<A: View, B: View>(_ song: Bool, @ViewBuilder _ a: () -> A, @ViewBuilder video b: () -> B) -> some View {
+        ZStack {
+            a().opacity(song ? 1 : 0).allowsHitTesting(song).accessibilityHidden(!song)
+            b().opacity(song ? 0 : 1).allowsHitTesting(!song).accessibilityHidden(song)
+        }
+        .frame(maxWidth: .infinity)
+    }
+    // ⏯, the one key both rows share.
+    func playKey(song: Bool, stremio: Bool) -> some View {
+        // Says which it'll do, as on the Playing tab, once the TV's word is fresh.
+        // Held, it stops: the flick's own control screen is gone, and Stop went with it to here.
+        // A start shows pause from the throw on (r19: the key changed glyph mid-start for no reason). Failed, nothing is
+        // playing, so it says play, with the row dimmed, never a dimmed pause over nothing (review of dfd490e); what the
+        // TV says is on, if anything, decides it.
+        // Dimmed with the row, it doesn't glow; with the TV out of reach it's grey, not a teal key that looks live
+        // (later list 11-26).
+        let videoIdle = idle && !song
+        let shows: Bool? = ended ? false : song ? playing ?? nil : (failed ? (model.status?.session?.playing ?? false) : starting != nil ? true : model.status?.session?.playing)
+        return PlayKey(playing: shows, tint: unreachable ? Color(white: 0.62) : TVLook.accent, size: playSize,
+                       glow: glow && !(song ? unreachable : (failed || connecting || unreachable)))
+            // Idle, ⏯ is live only when there is a song of Mint's to carry on with; with none it would send a bare play
+            // to whatever holds the TV's media key (gate on 56b9d60), so it waits dimmed with the others.
+            .idleDim(videoIdle && model.nowMusic == nil)
+            // Idle with a song of Mint's to carry on: ⏯ says it's the music's key (12-16 reviews: a half-lit ⏯ among
+            // dead keys, nobody could tell what it would do).
+            .overlay(alignment: .topTrailing) {
+                Image(systemName: "music.note").font(.system(size: 11, weight: .bold)).foregroundStyle(.black)
+                    .frame(width: 22, height: 22).background(.white, in: Circle()).offset(x: 4, y: -4)
+                    .opacity(videoIdle && model.nowMusic != nil && !unreachable ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .accessibilityHint(videoIdle && model.nowMusic != nil ? "Plays the last song in Mint" : "")
+            .contextMenu {
+                if !song {
+                    Button("Stop", systemImage: "stop.fill") {
+                        // Held while a flicked film is still starting, it calls the start off too.
+                        if model.starting != nil { model.post("stop-playing", ["pkg": "com.stremio.one"]); model.clearStart() }
+                        model.key(stremio ? "back" : "stop")
+                        Task { try? await Task.sleep(nanoseconds: 1_200_000_000); await model.load() }
+                    }
+                }
+            }
     }
     // The next episode as the show on knows it: NextUp's, only while NextUp is about the show on (or the one being
     // started) and, when the TV names the episode, about that episode. Read this way, ⏭ follows the reading itself and
@@ -3109,74 +3203,6 @@ struct Transport: View {
             return (false, nil)
         }
         return (true, nextUp.next)
-    }
-    @ViewBuilder var videoRow: some View {
-        let stremio = playing == nil && (model.status?.session?.pkg == "com.stremio.one" || starting != nil)
-        let known = knownNext
-        // Nothing follows: a film, or the last episode of a show whose episodes are known. An episode whose next isn't
-        // worked out yet keeps ⏭ lit (it works it out on the press).
-        let nothingNext = known.next == nil && (known.known || !episodeOn)
-        let slot: CGFloat? = .infinity
-        HStack(spacing: 0) {
-            Group {
-                if stremio { GlassButton(icon: "backward.end.fill", label: nextUp.previous.map { "Start over, or \($0.subtitle)" } ?? "Start over", size: size) { StremioBack.press(model) } }
-                else { GlassKey(icon: "backward.end.fill", label: "Previous", key: "previous", size: size) }
-            }.idleDim(idle).frame(maxWidth: slot)
-            Group {
-                if stremio { SeekButton(icon: "gobackward.10", label: "Back 10 seconds", step: -1, size: size) } else { GlassKey(icon: "gobackward.10", label: "Rewind", key: "rewind", size: size) }
-            }.idleDim(idle).frame(maxWidth: slot)
-            // Says which it'll do, as on the Playing tab, once the TV's word is fresh.
-            // Held, it stops: the flick's own control screen is gone, and Stop went with it to here.
-            // A start shows pause from the throw on (r19: the key changed glyph mid-start for no reason). Failed, nothing is
-            // playing, so it says play, with the row dimmed, never a dimmed pause over nothing (review of dfd490e); what the
-            // TV says is on, if anything, decides it.
-            // Dimmed with the row, it doesn't glow; with the TV out of reach it's grey, not a teal key that looks live
-            // (later list 11-26).
-            PlayKey(playing: ended ? false : playing ?? (failed ? (model.status?.session?.playing ?? false) : starting != nil ? true : model.status?.session?.playing),
-                    tint: unreachable ? Color(white: 0.62) : TVLook.accent, size: playSize, glow: glow && !(failed || connecting || unreachable))
-                // Idle, ⏯ is live only when there is a song of Mint's to carry on with; with none it would send a bare play
-                // to whatever holds the TV's media key (gate on 56b9d60), so it waits dimmed with the others.
-                .idleDim(idle && model.nowMusic == nil)
-                // Idle with a song of Mint's to carry on: ⏯ says it's the music's key (12-16 reviews: a half-lit ⏯ among
-                // dead keys, nobody could tell what it would do).
-                .overlay(alignment: .topTrailing) {
-                    if idle, model.nowMusic != nil, !unreachable {
-                        Image(systemName: "music.note").font(.system(size: 11, weight: .bold)).foregroundStyle(.black)
-                            .frame(width: 22, height: 22).background(.white, in: Circle()).offset(x: 4, y: -4)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .accessibilityHint(idle && model.nowMusic != nil ? "Plays the last song in Mint" : "")
-                .contextMenu {
-                    Button("Stop", systemImage: "stop.fill") {
-                        // Held while a flicked film is still starting, it calls the start off too.
-                        if model.starting != nil { model.post("stop-playing", ["pkg": "com.stremio.one"]); model.clearStart() }
-                        model.key(stremio ? "back" : "stop")
-                        Task { try? await Task.sleep(nanoseconds: 1_200_000_000); await model.load() }
-                    }
-                }
-                .frame(maxWidth: slot)
-            Group {
-                if stremio { SeekButton(icon: "goforward.10", label: "Forward 10 seconds", step: 1, size: size) } else { GlassKey(icon: "goforward.10", label: "Fast forward", key: "forward", size: size) }
-            }.idleDim(idle).frame(maxWidth: slot)
-            // Nothing follows: ⏭ in its place, dimmed, as with nothing on, never a hole that reads as a missing key
-            // (Richard, 11-05; gate on 5dea295). One key whatever it knows, so nothing NextUp learns later swaps it.
-            Group {
-                if stremio { NextEpisodeKey(next: known.next, nothing: nothingNext, size: size) }
-                else { GlassKey(icon: "forward.end.fill", label: "Next", key: "next", size: size) }
-            }.idleDim(idle).frame(maxWidth: .infinity)
-        }
-        // Failed: nothing to control but stopping, which is the held ⏯.
-        // Connecting (nothing heard from the TV yet this launch, and no start under way): the row waits at 40 %, like the
-        // bar's place in a start, rather than a bright ▶ saying it's paused when it may be playing (r33: ▶, then ⏸ a
-        // second later).
-        .opacity(failed || connecting ? 0.4 : 1)
-        .allowsHitTesting(!connecting)
-        // Coming up only once ⏯ has swapped to what the TV said: as one, the bright ▶ showed for a frame before ⏸ (r34).
-        .settledAnimation(.easeOut(duration: 0.2).delay(connecting ? 0 : 0.3), value: connecting)
-        // The outer keys change kind with the app on the TV (Stremio's own seek and episode keys, else the TV's media
-        // keys): a crossfade, not a swap, as the status comes in. On the turn's curve, as the rest of what's on changes.
-        .settledAnimation(PictureTurn.curve, value: stremio)
     }
     // Nothing heard yet this launch, and the kept reading too old to stand for now. A recent kept reading draws the row at
     // full strength with its kept play state (gate A on r8, note: 40 % for 2.9 s on every cold open); a press before the
