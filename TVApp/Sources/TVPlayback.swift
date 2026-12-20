@@ -1130,7 +1130,9 @@ struct EpisodesKey: View {
                     .transition(.opacity)
             }
         }
-        .settledAnimation(.easeOut(duration: 0.2), value: which)
+        // On the turn's curve, with the picture and its words: on a 0.2 s ease-out it dimmed a frame ahead of them (gate A on
+        // r14, A: episode to film, folded 24.200 s).
+        .settledAnimation(PictureTurn.curve, value: which, evenQuiet: true)
     }
 }
 
