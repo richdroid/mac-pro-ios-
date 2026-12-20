@@ -220,8 +220,13 @@ private struct MetroHub: View {
                     .overlay {
                         if zoomedOut {
                             SemanticZoom(u: u, left: left, faces: [
-                                SemanticZoom.Face(id: "z-hero", name: store.shown?.nowPlaying == true ? "now playing" : "last played", size: CGSize(width: heroW, height: H),
-                                      top: 0, view: AnyView(MetroHero(top: contentTop, u: u, left: left))),
+                                // The hero drawn in the tile groups' band, the same top and height as theirs (run 175 review, #36: the
+                                // tile groups stood half the hero's height and started lower, so the row read as two scales). Every
+                                // group is now one band of the hub, scaled as one, so they line up top and foot at full height.
+                                SemanticZoom.Face(id: "z-hero", name: store.shown?.nowPlaying == true ? "now playing" : "last played",
+                                      size: CGSize(width: heroW, height: 3 * t + 2 * gap), top: contentTop + sub,
+                                      view: AnyView(MetroHero(top: contentTop, u: u, left: left).frame(width: heroW, height: H, alignment: .topLeading)
+                                        .offset(y: -(contentTop + sub)).frame(width: heroW, height: 3 * t + 2 * gap, alignment: .topLeading).clipped())),
                                 SemanticZoom.Face(id: "z-start", name: "start", size: spots.size["z-start"] ?? CGSize(width: 4 * t + 3 * gap, height: 3 * t + 2 * gap),
                                       top: contentTop + sub, view: AnyView(startTiles(t, gap))),
                                 SemanticZoom.Face(id: "z-menu", name: "menu", size: spots.size["z-words"] ?? CGSize(width: 4 * t, height: 3 * t + 2 * gap),
@@ -524,11 +529,6 @@ private struct PanIndicator: View {
 }
 
 #if canImport(UIKit)
-// A view built for real at the window's size in a hosting controller that is never put in the window, then let go: every
-// type in it resolved, its UIKit-backed parts made, so the push that shows it later pays none of that. Marked off screen
-// (no drifting host, no film marks); its time goes in the hitch log.
-@MainActor enum OffscreenWarm {
-    // The render server's snapshot path taken once at rest, so the first push and the first fold don't pay its first use
 // The system libraries the first fold and the first keyboard load (run 175: TextInputUI, AutoFillUI and AutoFillCore came
 // in at each film's first fold, inside the scene's settings update, and at no later one; the simulator's dyld scans every
 // loaded image per dlopen, 1-2 s of the first fold's stall). Loaded once at rest, on a utility queue (dlopen takes dyld's
@@ -550,6 +550,11 @@ enum SystemWarm {
     }
 }
 
+// A view built for real at the window's size in a hosting controller that is never put in the window, then let go: every
+// type in it resolved, its UIKit-backed parts made, so the push that shows it later pays none of that. Marked off screen
+// (no drifting host, no film marks); its time goes in the hitch log.
+@MainActor enum OffscreenWarm {
+    // The render server's snapshot path taken once at rest, so the first push and the first fold don't pay its first use
     // (run 174: tap-artist-portrait's first tap waited ~110 ms in each of its two snapshots, repeats ~40 ms; posture-
     // artist's first fold waited 750 ms in the still's).
     private static var snapped = false
@@ -1563,11 +1568,13 @@ private struct SemanticZoom: View {
         GeometryReader { g in
             let gap = 48 * u
             let capH = 44 * u
-            let bottom = max(1, faces.map { $0.top + $0.size.height }.max() ?? 1)
+            // Measured from the highest group's top, so the band itself fills the row (no empty hub top above it).
+            let top0 = faces.map(\.top).min() ?? 0
+            let bottom = max(1, (faces.map { $0.top + $0.size.height }.max() ?? 1) - top0)
             let k = max(0.1, (g.size.height * 0.66 - capH) / bottom)
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: gap) {
-                    ForEach(faces, id: \.id) { f in group(f, k: k, slot: bottom * k) }
+                    ForEach(faces, id: \.id) { f in group(f, k: k, slot: bottom * k, top0: top0) }
                 }
                 .padding(.leading, left).padding(.trailing, 72 * u)
                 .frame(minHeight: g.size.height, alignment: .center)
@@ -1575,7 +1582,7 @@ private struct SemanticZoom: View {
             .scrollIndicators(.hidden)
         }
     }
-    private func group(_ f: Face, k: CGFloat, slot: CGFloat) -> some View {
+    private func group(_ f: Face, k: CGFloat, slot: CGFloat, top0: CGFloat) -> some View {
         Button { go(f.id) } label: {
             VStack(alignment: .leading, spacing: 10 * u) {
                 f.view
@@ -1583,7 +1590,7 @@ private struct SemanticZoom: View {
                     .scaleEffect(k, anchor: .topLeading)
                     .frame(width: f.size.width * k, height: f.size.height * k, alignment: .topLeading)
                     .clipped()
-                    .padding(.top, f.top * k)
+                    .padding(.top, (f.top - top0) * k)
                     .frame(width: f.size.width * k, height: slot, alignment: .topLeading)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
