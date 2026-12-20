@@ -315,7 +315,9 @@ struct MusicTab: View {
                             // Below the fold: the player fills the first screen to the foot of what the scroll view says it
                             // shows, but the page is seen a little further, to the tab bar's fade, so the words' heading
                             // peeked there alone with nothing under it (gate A on r10, note: music-rmint-sideways; upright too).
-                            if !q { belowPlayer.padding(.horizontal, 20).padding(.top, coverRoom > 0 ? 72 : 0).transition(Self.underPlayer) }
+                            // Only under a song's player: with nothing on, "Recently played" sat 72 pt down under "Search music",
+                            // an empty band r8 never had (gate A on r22, note).
+                            if !q { belowPlayer.padding(.horizontal, 20).padding(.top, hasSong && coverRoom > 0 ? 72 : 0).transition(Self.underPlayer) }
                         }
                         .padding(.bottom, q ? 0 : 16)
                     }
