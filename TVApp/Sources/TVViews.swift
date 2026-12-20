@@ -4074,11 +4074,14 @@ struct VideoProgress: View {
                         Spacer()
                         Text("-" + clock(duration - shown)).opacity(known && duration > 0 ? (locked ? 0.4 : 1) : 0)
                     }
+                    // Where the bar will be while nothing is known yet but the length is (opening on the kept reading), so
+                    // the time fades in where it stays rather than sliding down into place as it comes.
+                    let placed = bar || (!known && duration > 0)
                     Text(clock(shown))
-                        .scaleEffect(bar ? 1 : 1.25, anchor: bar || alone == .leading ? .leading : .center)
-                        .frame(maxWidth: .infinity, alignment: bar || alone == .leading ? .leading : .center)
+                        .scaleEffect(placed ? 1 : 1.25, anchor: placed || alone == .leading ? .leading : .center)
+                        .frame(maxWidth: .infinity, alignment: placed || alone == .leading ? .leading : .center)
                         // Alone, level with the middle of the bar's place.
-                        .offset(y: bar ? 0 : -14)
+                        .offset(y: placed ? 0 : -14)
                         .opacity(known ? (locked ? 0.4 : 1) : 0)
                 }
                 .font(.caption.monospacedDigit().weight(.medium)).foregroundStyle(.secondary)
@@ -4087,6 +4090,10 @@ struct VideoProgress: View {
             .animation(.snappy(duration: 0.25), value: seeker.pending)
             .animation(.spring(response: 0.5, dampingFraction: 0.88), value: locked)
         }
+        // Opening, the bar and times come in with the first reading on the turn's curve, with the picture and the words, even
+        // in that reading's quiet (evenQuiet): they cut in at full in one frame on every cold open (gate A on r14, A:
+        // cold-open-folded 7.503 -> 7.567 s, cold-open-upright 11.733 -> 11.817 s).
+        .settledAnimation(PictureTurn.curve, value: model.staleStatus, evenQuiet: true)
         .settledAnimation(.spring(response: 0.45, dampingFraction: 0.9), value: duration > 0 && !model.staleStatus)
         // The build's shot of a drag along the bar, its bubble up ("-pose scrub"): held at 40 %, never let go.
         // Waits for the film's length (the real bridge's comes about 20 s in) rather than for the TV to allow seeking, which
