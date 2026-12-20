@@ -278,12 +278,16 @@ jobs:
               has sweep && sweep 3 flat
               if has flick; then flickfilm flick-flat fnormal 3; fi
               if has flows; then film open-show-flat 3 14 $M -tab 3 -pose details; film music-flat 3 16 $M/rmint -tab 2; fi
+              # r19 (gate B on r18, evidence gap): the Remote's states cycling and Up next filmed flat too.
+              if has flows; then film remote-cycle-flat 3 48 $M/rcycle -tab 0; film queue-flat 3 20 $M/rmint -tab 2 -pose queue; fi
             fi
           else
             if has sideways; then
               dh_rot 3 || true; sleep 4
               turn_to 1 landscape
               has sweep && sweep 1 sideways
+              # r19 (gate B on r18: no film at all sideways): the Remote's states cycling and Up next.
+              if has flows; then film remote-cycle-sideways 1 48 $M/rcycle -tab 0; film queue-sideways 1 20 $M/rmint -tab 2 -pose queue; fi
               dh_rot 1 || true; sleep 4
             fi
             if has folded; then
