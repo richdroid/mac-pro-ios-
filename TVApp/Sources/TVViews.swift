@@ -4127,11 +4127,18 @@ struct Ambience: View {
             // is laid on its own black, so either one alone covers the wall, and the crossfade is old to new with nothing
             // darker between.
             if let under = store.under { layer(under).transition(.identity) }
+            // A picture cleared (nothing on any more) fades out where it was, on the turn's curve, by itself: its removal
+            // transition didn't run, so the picture behind the wall went in one frame at film to home and only the colour
+            // eased after it (r15 remote-cycle-folded 13.46 -> 14.083 s, (60,46,49) -> (35,25,25) with nothing else moved).
+            if let gone = store.leaving {
+                layer(gone).modifier(FadeAway(curve: appeared ? PictureTurn.curve : nil)).id(store.leavingID).transition(.identity)
+            }
             if let small = store.image {
                 layer(small)
-                    // A new picture crossfades over the last, in place.
+                    // A new picture crossfades over the last, in place. Going, it goes at once: the last one is whole under it
+                    // (under) when another comes, and fading by itself (leaving) when nothing does.
                     .id(store.key)
-                    .transition(.opacity)
+                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
             }
             // Only the colour eases, and only the colour: an animation on the whole backdrop would grow it from a corner
             // as a page lays out. On the picture's own curve.
@@ -4146,6 +4153,15 @@ struct Ambience: View {
         .onDisappear { appeared = false }
         // A tab left is kept under the rail, not taken down: arriving back, it's simply there, as on a first appearance.
         .onChange(of: front) { _, f in if !f { appeared = false } else { Task { appeared = true } } }
+    }
+}
+// Full strength in its first frame, then out on the curve given (at once with none).
+private struct FadeAway: ViewModifier {
+    let curve: Animation?
+    @State private var away = false
+    func body(content: Content) -> some View {
+        content.opacity(away ? 0 : 1)
+            .onAppear { if let curve { withAnimation(curve) { away = true } } else { away = true } }
     }
 }
 extension Ambience {
@@ -4165,6 +4181,9 @@ final class AmbienceStore: ObservableObject {
     @Published private(set) var key: String?
     // The picture before this one, drawn whole under it while it fades in.
     @Published private(set) var under: TVImage?
+    // The picture just cleared, fading out by itself (Ambience's FadeAway), and which clearing it was.
+    @Published private(set) var leaving: TVImage?
+    @Published private(set) var leavingID = 0
     // The last few, so going back to something played lately needs no fetching.
     private var recent: [(art: String, image: TVImage, band: Color?)] = []
     private var wanted: String?
@@ -4205,7 +4224,16 @@ final class AmbienceStore: ObservableObject {
         guard image != nil || band != nil else { return }
         PicLog.note("wall cleared")
         wanted = nil
+        var quiet = Transaction(); quiet.disablesAnimations = true
+        withTransaction(quiet) { leaving = image; leavingID += 1 }
+        let mine = leavingID
         withAnimation(PictureTurn.curve) { under = nil; image = nil; band = nil; key = nil }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard let self, self.leavingID == mine, self.leaving != nil else { return }
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { self.leaving = nil }
+        }
         // Nor kept for the next launch: it opens on the plain wall it closed on.
         #if canImport(UIKit)
         UserDefaults.standard.removeObject(forKey: "ambienceArt"); UserDefaults.standard.removeObject(forKey: "ambienceBand")
