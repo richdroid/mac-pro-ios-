@@ -536,7 +536,10 @@ private struct PanIndicator: View {
 // own lock, not the main thread), so the first fold costs what the repeats do. A library already loaded is a no-op.
 enum SystemWarm {
     nonisolated(unsafe) private static var done = false
+    // Simulator only: the cost is the simulator's dyld, which has no shared cache and scans every loaded image per dlopen;
+    // on the phone these come from the shared cache in milliseconds, and no private framework path ships in his build.
     @MainActor static func preload() {
+        #if targetEnvironment(simulator)
         guard !done else { return }
         done = true
         DispatchQueue.global(qos: .utility).async {
@@ -548,6 +551,7 @@ enum SystemWarm {
             let ms = (CACurrentMediaTime() - t0) * 1000
             DispatchQueue.main.async { HitchLog.shared.note(String(format: "warm libraries %@ %.0f ms", got.joined(separator: " "), ms)) }
         }
+        #endif
     }
     // The first draw of what Start's edit state shows, once, at rest (run 175, #42: start-edit held main 869 ms waiting on
     // a Metal pipeline RenderBox compiled for the dimmed tiles' compositing group at 60 %, and walk-hub-open's edit 970 ms
