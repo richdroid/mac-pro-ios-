@@ -1247,6 +1247,12 @@ private struct SwapIn: ViewModifier, Animatable {
     var animatableData: Double { get { p } set { p = newValue } }
     func body(content: Content) -> some View { content.opacity(min(1, max(0, p))) }
 }
+// Seen only over the half of the turn nearest its own end: coming in, the second half; going, the first.
+private struct HalfFade: ViewModifier, Animatable {
+    var p: Double
+    var animatableData: Double { get { p } set { p = newValue } }
+    func body(content: Content) -> some View { content.opacity(min(1, max(0, 2 * p - 1))) }
+}
 private struct SwapOut: ViewModifier, Animatable {
     var p: Double
     var animatableData: Double { get { p } set { p = newValue } }
@@ -1254,11 +1260,13 @@ private struct SwapOut: ViewModifier, Animatable {
 }
 extension AnyTransition {
     // The old out over the turn's first half, the new in over its second (PictureTurn.outHalf / inHalf).
-    // Moved frame by frame (TurnOpacity), as the picture's SwapIn is: a plain opacity ran on by itself while the main
-    // thread was stuck after a reading landed, ahead of the picture (gate A on r22, A).
+    // Moved frame by frame, as the picture's SwapIn is: a plain opacity ran on by itself while the main thread was stuck
+    // after a reading landed, ahead of the picture (gate A on r22, A). One number on the turn's whole curve, from the turn's
+    // own start, each half read off it (HalfFade): the second half as a delayed animation of its own began only once the
+    // main thread came back from that stall, and the new words came 0.2-0.45 s after the picture had finished turning
+    // (r23 remote-cycle-sideways 13.48-13.94 s, kept-old-song-upright 14.53-15.0 s).
     static var wordsTurn: AnyTransition {
-        .asymmetric(insertion: turnFade.animation(PictureTurn.inHalf),
-                    removal: turnFade.animation(PictureTurn.outHalf))
+        AnyTransition.modifier(active: HalfFade(p: 0), identity: HalfFade(p: 1)).animation(PictureTurn.curve)
     }
     // A plain fade in and out, on whatever curve brings it, moved frame by frame with the picture.
     static var turnFade: AnyTransition { .modifier(active: TurnOpacity(p: 0), identity: TurnOpacity(p: 1)) }
@@ -4199,7 +4207,7 @@ struct Ambience: View {
     @Environment(TVModel.self) var model
     // One picture and colour for every page at once, so a page shows the current one the moment it appears, never
     // whatever it showed last time.
-    @ObservedObject private var store = AmbienceStore.shared
+    private var store: AmbienceStore { AmbienceStore.shared }
     @State private var appeared = false
     @Environment(\.tabInFront) private var front
     @Environment(\.self) private var environment
@@ -4266,21 +4274,26 @@ extension Ambience {
 }
 // The picture behind every page, held once for the whole app. It changes only when a new one is ready, never to
 // nothing while something is on (clearNow, with nothing on the TV, goes to the app's own colour), so coming back to a tab shows exactly what's behind every other tab right now.
-@MainActor
-final class AmbienceStore: ObservableObject {
+// Observed as the model is (Observation, not ObservableObject): its changes on a turn land in the same update as the
+// reading's own, the picture's, the words' and the keys'. Published through ObservableObject, the wall turned an update
+// apart from them: ahead of the picture on the first reading, when the model's update ran late (kept-old-song-upright r23
+// 14.213 s, the wall half turned and the picture, words and keys untouched), and a frame behind it in session (gate A on
+// r22, episode to film).
+@MainActor @Observable
+final class AmbienceStore {
     static let shared = AmbienceStore()
-    @Published private(set) var image: TVImage?
-    @Published private(set) var band: Color?
-    @Published private(set) var key: String?
+    private(set) var image: TVImage?
+    private(set) var band: Color?
+    private(set) var key: String?
     // The picture before this one, drawn whole under it while it fades in.
-    @Published private(set) var under: TVImage?
+    private(set) var under: TVImage?
     // The picture cleared (nothing on), fading out where it is until it is let go; and which picture is shown, for its
     // fade in.
-    @Published private(set) var faded = false
-    @Published private(set) var shownID = 0
+    private(set) var faded = false
+    private(set) var shownID = 0
     // The last few, so going back to something played lately needs no fetching.
-    private var recent: [(art: String, image: TVImage, band: Color?)] = []
-    private var wanted: String?
+    @ObservationIgnored private var recent: [(art: String, image: TVImage, band: Color?)] = []
+    @ObservationIgnored private var wanted: String?
     // The last background, kept for the next launch, so the first frame is already the right colour rather than a
     // stand-in that changes a second later (r17: blue-grey, then brown).
     private static let keptFile = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("ambience.png")
