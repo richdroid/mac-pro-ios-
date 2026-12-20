@@ -26,7 +26,9 @@ pub() {
   [ -n "${GH_TOKEN:-}" ] || return 0
   (cd dist && zip -q0 ../prof-xml-$n.zip xml-$n.xml.gz 2>/dev/null)
   release
-  upload dist/prof-$n.txt dist/prof-records.txt dist/prof-env.txt ${2:+prof-xml-$n.zip} || echo "upload $n failed"
+  # The app's whole hitch log beside it (probe 177: the "moves at" lines fall after the first 40 lines the reduction keeps).
+  [ -f dist/hitches-$n.txt ] && cp dist/hitches-$n.txt dist/prof-hitches-$n.txt
+  upload dist/prof-$n.txt dist/prof-records.txt dist/prof-env.txt ${2:+prof-xml-$n.zip} $( [ -f dist/prof-hitches-$n.txt ] && echo dist/prof-hitches-$n.txt ) || echo "upload $n failed"
 }
 # The whole probe given 55 minutes at most, its own pid named (never a broad kill).
 # Its children by pid too (a recorder or export left behind would hold the step's log pipe open and keep it running).
@@ -67,16 +69,19 @@ export PROF_MODE=sim PROF_GRACE=600
 log "posture-home"
 STEPS="shot:4 landscape:6 shot:2 portrait:6 shot:2" heavy_motion prof-posture-home 1 26 -hub home
 pub prof-posture-home xml
-# Open flat, Start's hero tapped to now playing (run 165 review A: 3.4 s of bare indigo), as the films job records it.
-log "walk-hub-open"
-flat
-Y=0.55 STEPS="shot:3 tap=0.2,0.5:1 shot:3 shot:3" heavy_motion prof-walk-hub-open 3 14 -hub home
-pub prof-walk-hub-open xml
-# The cold launch (#32), folded as his phone opens it most.
-log "cold launch"
-folded
-heavy_launch prof-launch 1 16 -tab 0
-pub prof-launch xml
+# Probe 177: the upright first tap (run 176: 755 ms to motion, the page in as an empty box, every figure in one frame),
+# recorded three ways by launch argument: as built (hidden parts left out of the first frame), as run 176 had it (drawn
+# at 0.001), and each entering part drawn in its own layer (drawingGroup). Same film as tap-artist-portrait.
+upright
+log "tapU"
+STEPS="aim=row1,0.4,0.75:6 shot:2 shot:2" heavy_motion prof-tapU 3 14 -tab 1 -kind 0
+pub prof-tapU xml
+log "tapU-176"
+STEPS="aim=row1,0.4,0.75:6 shot:2 shot:2" heavy_motion prof-tapU-176 3 14 -tab 1 -kind 0 -entersAlpha 0.001
+pub prof-tapU-176 xml
+log "tapU-layer"
+STEPS="aim=row1,0.4,0.75:6 shot:2 shot:2" heavy_motion prof-tapU-layer 3 14 -tab 1 -kind 0 -entersIsolate 1
+pub prof-tapU-layer xml
 xcrun simctl shutdown "$DEVICE"
 kill $WD 2>/dev/null
 log done

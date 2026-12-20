@@ -16,6 +16,11 @@ steps() {
       flingback) $D "$DEVICE" drag ${X:-0.5} 0.25 ${X:-0.5} 0.8 0.12 || echo "drag failed";;
       slow) $D "$DEVICE" drag ${X:-0.5} 0.75 ${X:-0.5} 0.35 0.9 || echo "drag failed";;
       tap) $D "$DEVICE" touch ${arg%,*} ${arg#*,} 0.05 || echo "tap failed";;
+      # A tap on what the app names (Caches/aim.txt, FilmAim), as the films' aim step (probe 177: the upright first tap).
+      aim) local c n=0 xy="" an=${arg%%,*}; c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null)
+        while [ $n -lt 20 ]; do xy=$(awk -v k="$an" '$1==k{p=$2" "$3} END{print p}' "$c/Library/Caches/aim.txt" 2>/dev/null); [ -n "$xy" ] && break; sleep 0.5; n=$((n + 1)); done
+        if [ -z "$xy" ]; then xy=$(echo "${arg#*,}" | tr , ' '); echo "AIM MISSING $PNAME $an, tapped $xy"; else echo "aim $PNAME $an at $xy"; fi
+        $D "$DEVICE" touch $xy 0.05 || echo "tap failed";;
       shot) xcrun simctl io "$DEVICE" screenshot --display=$PDISP dist/prof-$PNAME-$SECONDS.png > /dev/null 2>&1;;
       # Posture changes, as the films make them (posture-home: folded on Start, turned sideways and back).
       open|partial|closed) $D "$DEVICE" pose $cmd || echo "pose failed";;
