@@ -1115,20 +1115,28 @@ struct MirrorView: View {
         // A new picture already in hand (the model's turn waited for it) is drawn in the frame its reading lands, with the
         // words, times and keys of that reading, rather than a frame or more later from the task below.
         let next = self.film
-        let film = next.flatMap { ImageStore.shared.ready($0) ? $0 : nil } ?? (drawn ?? next)
+        // The model's turn ran out of time before this picture came: the reading has landed whole (words, times, keys,
+        // wall), so the picture changes with it too, to the title on the app's purple, and the poster fades in over that
+        // when it comes. Holding the old picture there drew the film's times and greyed next key under the last show's words
+        // on its art (gate A on r10, A: upright 41.633 s, folded 31.115 s).
+        let bare = next != nil && next == model.turnBare && drawn != .some(next)
+        let film = bare ? nil : next.flatMap { ImageStore.shared.ready($0) ? $0 : nil } ?? (drawn ?? next)
         ZStack {
-            Color.black.opacity(0.35)
-            if let film {
+            Color.black.opacity(0.35).zIndex(-2)
+            if bare {
+                TitleCard(title: model.status?.session?.showName ?? model.nowMusic?.title ?? "")
+                    .transition(.pictureSwap)
+            } else if let film {
                 PosterOnBlur(url: film)
                 // The kept picture at full strength from the first frame, unless the kept reading is truly old (gate A on r8,
                 // note: dimmed 2.9 s, then brightened at once with the transport row).
                 .opacity(model.staleStatus && model.starting == nil && !model.keptFresh ? 0.6 : 1)
                 .id(film)
-                .transition(.opacity)
+                .transition(.pictureSwap)
             } else if let s = model.starting, !s.played {
                 // While a flicked film starts, never the TV's own picture under its poster: a launcher still read through
                 // PosterOnBlur's first frames (r26). The start's own picture (StartingPicture) is opaque over this.
-                Color.black.opacity(0.25)
+                Color.black.opacity(0.25).transition(.pictureSwap)
             } else if model.mirrorLive && model.filmOnScreen && self.film == nil && !lookingUp {
                 // A film playing with no poster to stand in (YouTube, a stream without art): the stream is stopped for it, and
                 // the frame it left was the launcher from before the film, dimmed with a spinner for as long as it played
@@ -1139,8 +1147,8 @@ struct MirrorView: View {
                 // picture for an episode with no poster). YouTube's banner is, near enough. With nothing, the title on the
                 // app's purple, as a start with no poster shows it: never the TV glyph (gate A on r7, "never a glyph").
                 if model.status?.session?.pkg != "com.stremio.one", let art = model.nowArt.flatMap(URL.init(string:)) {
-                    PosterOnBlur(url: art).id(art).transition(.opacity)
-                } else { TitleCard(title: model.status?.session?.showName ?? "") }
+                    PosterOnBlur(url: art).id(art).transition(.pictureSwap)
+                } else { TitleCard(title: model.status?.session?.showName ?? "").transition(.pictureSwap) }
             } else if model.mirrorLive {
                 // Also while the poster for what's just come on loads, or while the show is looked up for its picture: the
                 // picture that was there stays until the new one fades in over it, never a dark box or a glyph between
@@ -1149,13 +1157,14 @@ struct MirrorView: View {
                 #if os(iOS)
                 // Never an app's own banner as what's on (ambienceArt, not nowArt): Stremio's logo stood in for an episode on its
                 // way, over the home screen's still (gate A on r7, ep-arr 13.20 s).
-                ScreenPicture(live: model.live, store: store, art: model.ambienceArt)
+                ScreenPicture(live: model.live, store: store, art: model.ambienceArt).transition(.pictureSwap)
                 #else
                 if let m = store.image { Image(tv: m).resizable().scaledToFit() }
                 #endif
             } else {
                 // Never an empty box and never a key asking to be shown (2026-11-20): what is on, sharp, else the TV's glyph.
-                if let art = model.nowArt.flatMap(URL.init(string:)) { PosterOnBlur(url: art).id(art) } else { NoPicture() }
+                Group { if let art = model.nowArt.flatMap(URL.init(string:)) { PosterOnBlur(url: art).id(art) } else { NoPicture() } }
+                    .transition(.pictureSwap)
             }
         }
         .aspectRatio(16.0 / 9, contentMode: .fit)
@@ -1174,15 +1183,18 @@ struct MirrorView: View {
                 return
             }
             guard next != current else { PictureTurn.shared.set(false); return }
-            // New art on its way: the words on the picture wait for it (HeldWords).
-            PictureTurn.shared.set(next != nil && ImageStore.shared.cached(next!) == nil)
+            // New art on its way: the words on the picture wait for it (HeldWords). Not after a turn that ran out of time: those
+            // words have landed with the title card standing in.
+            PictureTurn.shared.set(next != nil && next != model.turnBare && ImageStore.shared.cached(next!) == nil)
             // Nothing to draw for a moment while the show on is looked up for its picture: what's there stays (up to 3 s),
             // so the kept picture goes straight to the episode's own, not through the live screen.
             if next == nil, lookingUp, current != nil {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 if Task.isCancelled { return }
             }
-            if let next, ImageStore.shared.cached(next) == nil { _ = await ImageStore.shared.load(next) }
+            // With its tiny copies, so the blur behind a poster is there in its first frame (gate A on r10, note: the dark slab
+            // with the poster in its right third).
+            if let next, !ImageStore.shared.ready(next) { await ImageStore.shared.prepare(next) }
             if Task.isCancelled { return }
             drawn = .some(next)
             PictureTurn.shared.set(false)
@@ -1195,6 +1207,27 @@ struct MirrorView: View {
         // Where it is, for a flick's screen to move onto it. Nothing moves this view, so the measure moves nothing.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.mirrorSlot = $0 }
         .onScreen { model.mirrorShown($0) }
+    }
+}
+// The Remote's pictures change over each other: the new one fades in on top over the first 60 % of the turn while the one
+// going stays whole underneath, then the old one goes under the new one, which by then covers it. Two opacity transitions
+// faded the old one out as the new one came in, so midway the picture was darker than either (gate A on r10, A: episode
+// to film 41.782 s (81,47,44), between the orange (207,81,40) and Heat (88,66,70); home to song 57.140 s). A poster on its
+// blur lets a little of what is under it through, so the old one can't simply be cut at the end: it fades under.
+private struct SwapIn: ViewModifier, Animatable {
+    var p: Double
+    var animatableData: Double { get { p } set { p = newValue } }
+    func body(content: Content) -> some View { content.opacity(min(1, p / 0.6)) }
+}
+private struct SwapOut: ViewModifier, Animatable {
+    var p: Double
+    var animatableData: Double { get { p } set { p = newValue } }
+    func body(content: Content) -> some View { content.opacity(min(1, p / 0.4)).zIndex(p < 1 ? -1 : 0) }
+}
+extension AnyTransition {
+    static var pictureSwap: AnyTransition {
+        .asymmetric(insertion: .modifier(active: SwapIn(p: 0), identity: SwapIn(p: 1)),
+                    removal: .modifier(active: SwapOut(p: 0), identity: SwapOut(p: 1)))
     }
 }
 // While the Remote's picture is on its way to new art (loading it, the old one still drawn), the words on it wait too, so a
@@ -1248,6 +1281,7 @@ struct TitleCard: View {
 // The TV's screen itself: the live stream once it has a picture, and until then (or without one) the latest still,
 // shown dimmed with the light running round it once it's more than a few seconds old, so an old picture never passes for now.
 private struct ScreenPicture: View {
+    @Environment(TVModel.self) private var model
     @ObservedObject var live: LiveMirror
     @ObservedObject var store: MirrorStore
     let art: String?
@@ -1264,14 +1298,18 @@ private struct ScreenPicture: View {
         // Kept on through the moments the stream drops (a film ending, the picture coming back) even when a newer still has
         // come: going live, still, then live again made the picture change twice for one change on the TV (gate A on r8, A:
         // 29.295-29.70 s upright, 35.155-35.485 s folded). The still takes over only if the stream stays away.
-        let held = !live.showing && live.heldAt.map { $0 > store.at || preferHeld } == true
+        // While the model holds a new reading for its picture (TVModel.turning), what's here stays as it is, at full strength,
+        // until the turn lands over it: never dimmed as old, never dropped for a still (gate A on r10, A: the old picture
+        // dimmed a frame before the new one, idle to episode 33.442 s, home to song 57.140 s).
+        let freeze = model.turning
+        let held = !live.showing && (live.heldAt.map { $0 > store.at || preferHeld } == true || (freeze && live.heldAt != nil))
         ZStack {
             // The still stays under the live picture until that has faded fully in over it, so the change is one picture
             // over another, never through an empty box (r33 rjoin: the still faded out and the live one cut in after).
             if !held && !liveIn {
                 if let m = store.image {
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                        let old = isOld(store.at, ctx.date)
+                        let old = isOld(store.at, ctx.date) && !freeze
                         Image(tv: m).resizable().scaledToFit().opacity(old ? 0.5 : 1)
                             // The light only once the picture has been up a moment: in the half second before a new still
                             // lands (a film ending), it sat stuck at its corner rather than running (Remote gate 3).
@@ -1302,7 +1340,7 @@ private struct ScreenPicture: View {
             // One layer throughout, kept frame and live stream alike: swapping one for another faded the picture from
             // nothing. Old the same way a still is, once it's a few seconds old and the stream still isn't back.
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                let old = held && live.heldAt.map { isOld($0, ctx.date) } == true
+                let old = held && !freeze && live.heldAt.map { isOld($0, ctx.date) } == true
                 LiveMirrorLayer(mirror: live).opacity(live.showing || held ? (old ? 0.5 : 1) : 0)
                     .overlay { if old && !live.stalled { LoadingRing(radius: TVLook.card).transition(.opacity) } }
                     .animation(.easeOut(duration: 0.3), value: old)
@@ -4027,7 +4065,7 @@ extension Ambience {
     }
 }
 // The picture behind every page, held once for the whole app. It changes only when a new one is ready, never to
-// nothing, so coming back to a tab shows exactly what's behind every other tab right now.
+// nothing while something is on (clearNow, with nothing on the TV, goes to the app's own colour), so coming back to a tab shows exactly what's behind every other tab right now.
 @MainActor
 final class AmbienceStore: ObservableObject {
     static let shared = AmbienceStore()
@@ -4070,6 +4108,18 @@ final class AmbienceStore: ObservableObject {
         guard !ready(art) else { return }
         recent.insert((art, ImageStore.shared.small(u, 6) ?? i, band), at: 0)
         if recent.count > 8 { recent.removeLast() }
+    }
+    // Nothing on: no picture, the app's own colour, faded on the picture's curve.
+    func clearNow() {
+        guard image != nil || band != nil else { return }
+        wanted = nil
+        withAnimation(PictureTurn.curve) { under = nil; image = nil; band = nil; key = nil }
+        // Nor kept for the next launch: it opens on the plain wall it closed on.
+        #if canImport(UIKit)
+        UserDefaults.standard.removeObject(forKey: "ambienceArt"); UserDefaults.standard.removeObject(forKey: "ambienceBand")
+        let file = Self.keptFile
+        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: file) }
+        #endif
     }
     // Shown at once, in the caller's frame, if it is in hand; false otherwise (show then fetches it).
     @discardableResult func showNow(_ art: String?) -> Bool {

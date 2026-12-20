@@ -743,6 +743,14 @@ final class TVModel {
     @ObservationIgnored private var turnTask: Task<Void, Never>?
     @ObservationIgnored private var turnKey = ""
     @ObservationIgnored private var turnPass = false
+    // Observed: a reading is held for its picture. The live picture neither dims as old nor drops while it is, so the
+    // outgoing picture never fades ahead of the incoming one (gate A on r10, A: idle to episode 33.442 s and home to song
+    // 57.140 s, a dim frame of the old picture before anything new).
+    private(set) var turning = false
+    // The picture a turn landed without, its 1.2 s having run out: the Remote shows the title in its place until it comes,
+    // rather than keeping the old picture under the new reading's words, times and keys (gate A on r10, A: 41.633 s).
+    private(set) var turnBare: URL?
+    private func turnEnded() { if turning { turning = false } }
     // What's on, as the Remote's picture and the wall see it: the same key, the same picture.
     static func faceKey(_ s: TVStatus) -> String {
         if let v = s.session, v.pkg != "com.codex.musicwebtv", v.playing || s.music == nil || v.pkg == s.app {
@@ -766,7 +774,7 @@ final class TVModel {
         if turnPass { return false }
         guard !staleStatus, starting == nil, let old = status, s.online, Self.faceKey(old) != Self.faceKey(s) else {
             // Back to what's shown, or nothing to wait for: anything held is out of date.
-            turnNext = nil; turnTask?.cancel(); turnTask = nil; turnKey = ""
+            turnNext = nil; turnTask?.cancel(); turnTask = nil; turnKey = ""; turnEnded()
             return false
         }
         let key = Self.faceKey(s)
@@ -774,12 +782,18 @@ final class TVModel {
         let wall = ambienceArt(of: s)
         let wallMissing = wall.map { !AmbienceStore.shared.ready($0) } ?? false
         if missing.isEmpty && !wallMissing && turnKey != key {
-            turnNext = nil; turnTask?.cancel(); turnTask = nil; turnKey = ""
+            turnNext = nil; turnTask?.cancel(); turnTask = nil; turnKey = ""; turnEnded()
             return false
         }
         turnNext = (s, d)
         guard turnKey != key else { return true }
         turnTask?.cancel(); turnKey = key
+        if !turning { turning = true }
+        if turnBare != nil { turnBare = nil }
+        let heldAt = Date()
+        #if os(iOS)
+        HitchLog.shared.note("turn hold \(key) waits \(missing.count) picture(s)\(wallMissing ? " and the wall" : "")")
+        #endif
         turnTask = Task { [weak self] in
             await withTaskGroup(of: Void.self) { g in
                 g.addTask {
@@ -794,9 +808,16 @@ final class TVModel {
             }
             guard let self, !Task.isCancelled, self.turnKey == key, let n = self.turnNext else { return }
             self.turnNext = nil; self.turnTask = nil; self.turnKey = ""
+            // Ran out of time: the reading lands whole all the same, with the title standing in for the picture.
+            let bare = self.turnArts(n.status).first { !ImageStore.shared.ready($0) }
+            #if os(iOS)
+            HitchLog.shared.note(String(format: "turn land after %.0f ms%@", Date().timeIntervalSince(heldAt) * 1000, bare == nil ? "" : " without its picture"))
+            #endif
+            self.turnBare = bare
             self.turnPass = true
             self.publish(n.status, data: n.data)
             self.turnPass = false
+            self.turnEnded()
         }
         return true
     }
@@ -840,6 +861,11 @@ final class TVModel {
                 if moodArt != nil, !(videoIsCurrent && status?.session?.pkg == "com.stremio.one") {
                     withAnimation(PictureTurn.curve) { moodArt = nil; mood = nil }
                 }
+            } else if !staleStatus, s.online, s.session == nil, s.music == nil {
+                // Nothing on: the wall goes back to the app's own purple on the same curve, rather than keeping the colour of
+                // a film that has ended under the home screen (gate A on r10, note: Heat's brown 50.2-57.1 s).
+                AmbienceStore.shared.clearNow()
+                if moodArt != nil { withAnimation(PictureTurn.curve) { moodArt = nil; mood = nil } }
             }
             // Every app's banner fetched once, as soon as the list first comes, so the Apps tab and the Remote's tiles
             // never wait on one.
