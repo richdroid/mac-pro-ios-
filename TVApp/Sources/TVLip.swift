@@ -48,6 +48,12 @@ struct TVNow: Equatable {
             return TVNow(kind: .video, title: p.showName, line: p.seasonEpisode.map { "S\($0.season) E\($0.episode)" } ?? p.channel,
                          art: model.picture(for: p), playing: model.staleStatus ? nil : p.playing)
         }
+        // Opening on a kept song that was on, before the TV's first answer: its name and artist over its kept cover, as a
+        // kept episode has its words, never the cover under a blank home face (gate A on r18, note 5). The picture shows the
+        // cover on the same terms (MirrorView.film).
+        if model.staleStatus, model.starting == nil, !model.videoIsCurrent, let m = model.nowMusic, !m.title.isEmpty, m.playing || s.app == "com.codex.musicwebtv" {
+            return TVNow(kind: .music, title: m.title, line: m.artist, art: m.art, playing: nil)
+        }
         if let m = model.nowMusic, !m.title.isEmpty, model.songPlaying(m) == true || s.app == "com.codex.musicwebtv" {
             return TVNow(kind: .music, title: m.title, line: m.artist, art: m.art, playing: model.songPlaying(m))
         }
