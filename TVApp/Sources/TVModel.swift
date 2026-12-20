@@ -751,6 +751,8 @@ final class TVModel {
     // rather than keeping the old picture under the new reading's words, times and keys (gate A on r10, A: 41.633 s).
     private(set) var turnBare: URL?
     private func turnEnded() { if turning { turning = false } }
+    // Whether a turn's fetches are all in, read by the turn as it waits.
+    @MainActor private final class TurnFetch { var done = false }
     // What's on, as the Remote's picture and the wall see it: the same key, the same picture.
     static func faceKey(_ s: TVStatus) -> String {
         if let v = s.session, v.pkg != "com.codex.musicwebtv", v.playing || s.music == nil || v.pkg == s.app {
@@ -787,7 +789,9 @@ final class TVModel {
         let missing = turnArts(s).filter { !ImageStore.shared.ready($0) }
         let wall = ambienceArt(of: s)
         let wallMissing = wall.map { !AmbienceStore.shared.ready($0) } ?? false
-        if missing.isEmpty && !wallMissing && turnKey != key {
+        // Opening, only a missing picture holds the first reading (at most 0.6 s): its wall follows by itself, fading, and
+        // every page is waiting on that reading.
+        if missing.isEmpty && (!wallMissing || cold) && turnKey != key {
             turnNext = nil; turnTask?.cancel(); turnTask = nil; turnKey = ""; turnEnded()
             return false
         }
@@ -801,18 +805,21 @@ final class TVModel {
         HitchLog.shared.note("turn hold \(key)\(cold ? " (first reading)" : "") waits \(missing.count) picture(s)\(wallMissing ? " and the wall" : "")")
         #endif
         PicLog.note("turn hold \(key)\(cold ? " (first reading)" : "") for \(missing.map(\.lastPathComponent).joined(separator: ", "))\(wallMissing ? " and the wall" : "")")
-        turnTask = Task { [weak self] in
-            await withTaskGroup(of: Void.self) { g in
-                g.addTask {
-                    await withTaskGroup(of: Void.self) { all in
-                        for u in missing { all.addTask { await ImageStore.shared.prepare(u) } }
-                        if let wall { all.addTask { await AmbienceStore.shared.prepare(wall) } }
-                    }
-                }
-                g.addTask { try? await Task.sleep(nanoseconds: 1_200_000_000) }
-                _ = await g.next()
-                g.cancelAll()
+        // The fetches run on their own, and the turn waits for them only up to its time: in a task group, the group's end
+        // also waited for a fetch that ignores cancellation, so a slow wall or poster held the reading 1.5 to 2.4 s, not
+        // 1.2 (r13 logs: "turn land after 2418 ms" on a first reading waiting only for the wall).
+        let fetched = TurnFetch()
+        let wallToo = wall
+        Task {
+            await withTaskGroup(of: Void.self) { all in
+                for u in missing { all.addTask { await ImageStore.shared.prepare(u) } }
+                if let wallToo { all.addTask { await AmbienceStore.shared.prepare(wallToo) } }
             }
+            fetched.done = true
+        }
+        turnTask = Task { [weak self] in
+            let until = Date().addingTimeInterval(cold ? 0.6 : 1.2)
+            while !fetched.done, !Task.isCancelled, Date() < until { try? await Task.sleep(nanoseconds: 16_000_000) }
             guard let self, !Task.isCancelled, self.turnKey == key, let n = self.turnNext else { return }
             self.turnNext = nil; self.turnTask = nil; self.turnKey = ""
             // Ran out of time: the reading lands whole all the same, with the title standing in for the picture.
