@@ -261,3 +261,13 @@ heavy_motion() {
   xcrun simctl terminate "$DEVICE" $APP 2>/dev/null
   heavy $n
 }
+
+# One profile published the moment it is reduced (run 172: two of three hung for 11 minutes each; whatever is done goes up
+# whatever happens after). Its text, the records so far and its raw export (gzipped) for a later reduction.
+prof_pub() {
+  local n=$1
+  [ -n "${GH_TOKEN:-}" ] && [ -f dist/prof-$n.txt ] || return 0
+  rm -f prof-xml-$n.zip; [ -f dist/xml-$n.xml.gz ] && (cd dist && zip -q0 ../prof-xml-$n.zip xml-$n.xml.gz)
+  release
+  upload dist/prof-$n.txt dist/prof-records.txt $( [ -f prof-xml-$n.zip ] && echo prof-xml-$n.zip ) || echo "profile upload $n failed"
+}

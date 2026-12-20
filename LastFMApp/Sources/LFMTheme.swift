@@ -586,6 +586,66 @@ enum FilmReady {
     }
 }
 
+// For the build's films (-launchLog YES): where a thing a film taps is on screen, by name (Caches/aim.txt, "name x y" in
+// fractions of the window, the newest line last), so the rig taps a real row rather than a fraction a layout change moves.
+// Run 172: since d52b965 put "any time" on its own row, folded (0.4, 0.62) fell in the gap above "top artists" and the
+// folded tap-artist, tap-album, tap-track and back-swipe-slow films never opened a page.
+struct FilmAim: ViewModifier {
+    let name: String
+    @Environment(\.offscreen) private var offscreen
+    func body(content: Content) -> some View {
+        #if canImport(UIKit)
+        // Read by UIKit in window points (a pivot's pages are hosted on their own, where SwiftUI's global space is the
+        // page's, not the window's), twice a second while it is in a window.
+        if LaunchLog.on && !offscreen && !name.isEmpty {
+            content.background(FilmAimProbe(name: name).allowsHitTesting(false).accessibilityHidden(true))
+        } else { content }
+        #else
+        content
+        #endif
+    }
+}
+#if canImport(UIKit)
+private struct FilmAimProbe: UIViewRepresentable {
+    let name: String
+    final class Probe: UIView {
+        var name = ""
+        private var timer: Timer?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            timer?.invalidate(); timer = nil
+            guard window != nil else { return }
+            timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.report() }
+            }
+            report()
+        }
+        func report() {
+            guard let w = window, !isHidden, alpha > 0 else { return }
+            FilmAimFile.note(name, convert(bounds, to: w))
+        }
+    }
+    func makeUIView(context: Context) -> Probe { let v = Probe(); v.isUserInteractionEnabled = false; v.backgroundColor = .clear; v.name = name; return v }
+    func updateUIView(_ v: Probe, context: Context) { v.name = name }
+}
+#endif
+@MainActor enum FilmAimFile {
+    private static var last: [String: CGPoint] = [:]
+    static func note(_ name: String, _ r: CGRect) {
+        let w = Win.bounds
+        guard w.width > 100, r.width > 20, r.height > 10 else { return }
+        let c = CGPoint(x: r.midX, y: r.midY)
+        // On screen and clear of the edges (a pivot builds its neighbours off to the side).
+        guard c.x > 24, c.x < w.width - 24, c.y > 24, c.y < w.height - 24 else { return }
+        if let p = last[name], abs(p.x - c.x) < 2, abs(p.y - c.y) < 2 { return }
+        last[name] = c
+        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("aim.txt")
+        let line = String(format: "%@ %.4f %.4f\n", name, c.x / w.width, c.y / w.height)
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+        else { try? Data(line.utf8).write(to: url) }
+    }
+}
+
 // For the build's films (-hitchLog YES, never on the phone): the frame times, so a film's smoothness is read in numbers
 // rather than from the runner's own recording (run 39 review, F-B). A display link counts every frame later than one
 // and a half refresh intervals. Caches/hitches.txt gets one line a second (that second's frames, late frames, frames

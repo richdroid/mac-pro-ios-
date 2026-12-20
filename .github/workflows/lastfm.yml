@@ -324,6 +324,25 @@ jobs:
           STEPS="shot:6 shot:8 shot:8" film sync 1 34 -tab 0 -fresh YES -mockSyncSlow YES -pose sync
           shot films-ready 1 40 -tab 0
           shot films-ready-discover 1 20 -tab 3
+          # Time Profiler first, on the fresh simulator, as probe 171 recorded all three (run 165 review items 1, 6 and 8:
+          # the open-flat Start → now playing wait, the fold stall and the launch black, named rather than guessed; this Mac
+          # can't profile). Run 172 recorded them after 100 minutes of films and two of three never finished: walk-hub-open
+          # hung after "ending recording" and the launch never began, each killed after 676 s. Shorter recordings (less to
+          # write), ten minutes' grace for the launch only (it took over 256 s to write in probe 170), and each published the
+          # moment it is reduced. dist/prof-NAME.txt: tables, the app's logs, the top frames, the main thread's busy stretches.
+          . ci/lfm-prof.sh
+          export PROF_MODE=sim PROF_GRACE=420
+          date
+          STEPS="shot:2 landscape:4 shot:2 portrait:6 shot:2" heavy_motion prof-posture-home 1 26 -hub home
+          prof_pub prof-posture-home
+          flat
+          Y=0.55 STEPS="shot:3 tap=0.2,0.5:1 shot:3 shot:3" heavy_motion prof-walk-hub-open 3 12 -hub home
+          prof_pub prof-walk-hub-open
+          folded
+          PROF_GRACE=600 heavy_launch prof-launch 1 12 -tab 0
+          prof_pub prof-launch
+          date
+          folded
           # Which moving thing costs the frames (run 41): his page at rest with a song on, then with nothing on, then today. Their frame times go up at once, before the long films.
           STEPS="shot:14" extra film rest-all 1 16 -tab 0
           STEPS="shot:14" extra film rest-idle 1 16 -tab 0 -playing NO
@@ -385,10 +404,10 @@ jobs:
           STEPS="shot:8 shot:4 shot:4 shot:4 shot:4" extra film live-gap 1 30 -tab 0 -panel 1 -mockGap YES -pollEvery 3
           # A page opened by a tap on a row (an artist, an album, a song), and Back by its button; then by a slow drag
           # from the edge, held most of the way across.
-          STEPS="tap=0.4,0.62:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-artist 1 18 -tab 1 -kind 0
-          STEPS="tap=0.4,0.62:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-album 1 18 -tab 1 -kind 1
-          STEPS="tap=0.4,0.62:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-track 1 18 -tab 1 -kind 2
-          STEPS="tap=0.4,0.62:7 shot:3 edgeslow:1 shot:1 shot:3" film back-swipe-slow 1 20 -tab 1 -kind 0
+          STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-artist 1 18 -tab 1 -kind 0
+          STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-album 1 18 -tab 1 -kind 1
+          STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-track 1 18 -tab 1 -kind 2
+          STEPS="aim=row1,0.4,0.75:7 shot:3 edgeslow:1 shot:1 shot:3" film back-swipe-slow 1 20 -tab 1 -kind 0
           # Build 84: a list flung to its foot and pushed past it, WP7's squeeze at the end (at most 8 %).
           STEPS="slow:6 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 shot:1 push:2 shot:2" film scroll-foot 1 24 -tab 1
           early films-folded
@@ -440,7 +459,7 @@ jobs:
           STEPS="sideslow:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" extra film pan-name-portrait 3 20 -tab 0 -mockName midnightsignal
           STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" extra film scroll-charts-portrait 3 26 -tab 1
           Y=0.6 STEPS="side2:6 shot:2 sideback2:2 shot:2" extra film pivot-quick-portrait 3 16 -tab 1
-          STEPS="tap=0.4,0.62:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-portrait 3 20 -tab 1 -kind 0
+          STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-portrait 3 20 -tab 1 -kind 0
           # Open upright, Start walked: now playing, profile, today, each opened and Back by the bar's button.
           STEPS="shot:6 tap=0.45,0.58:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.25,0.86:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.7,0.86:2 shot:3 tap=0.06,0.04:2 shot:3" film walk-start-portrait 3 44 -hub home
           # The collage's size upright: WP7's ListPicker, grown in place, the last size the stretch fills chosen.
@@ -509,22 +528,6 @@ jobs:
           (cd dist/crash && zip -q "$GITHUB_WORKSPACE/crash-logs.zip" * 2>/dev/null) || zip -q crash-logs.zip /dev/null
           echo "$GITHUB_SHA crashes run $GITHUB_RUN_NUMBER: $(cat dist/crashed.txt 2>/dev/null | tr '\n' ' ')" > crashes.txt
           release; upload crash-logs.zip crashes.txt
-          # Run 165 review items 1, 6 and 8, named by Time Profiler rather than guessed (this Mac can't profile; the app's own
-          # sampler sees only the main thread): open flat Start's hero tapped to now playing (3.4 s of bare indigo), folded
-          # Start turned sideways and back (posture-home's 6 s stall), and a launch from the process's first instruction
-          # (the 5-6 s black). Each as dist/prof-NAME.txt: tables, the app's own logs, the top 200 frames by weight, the main
-          # thread's busy stretches and heaviest stacks; published on the release at once.
-          . ci/lfm-prof.sh
-          # The simulator by UDID, with ten minutes for xctrace to write each file (probes 167-170: it reaches its time
-          # limit, then takes minutes to finish; killed sooner, the trace is unreadable).
-          export PROF_MODE=sim PROF_GRACE=600
-          date
-          Y=0.55 STEPS="shot:3 tap=0.2,0.5:1 shot:3 shot:3" heavy_motion prof-walk-hub-open 3 14 -hub home
-          folded
-          STEPS="shot:2 landscape:4 shot:2 portrait:6 shot:2" heavy_motion prof-posture-home 1 30 -hub home
-          heavy_launch prof-launch 1 16 -tab 0
-          ls dist/prof-*.txt >/dev/null 2>&1 && { release; (cd dist && zip -q0 ../prof-xml.zip xml-*.xml.gz 2>/dev/null); upload dist/prof-*.txt prof-xml.zip || echo "profile upload failed"; }
-          date
           # The simulator stopped before any film is shrunk: shrinking beside it failed with "Cannot Decode" (runs 34, 35).
           xcrun simctl shutdown "$DEVICE"
       - name: Publish films
