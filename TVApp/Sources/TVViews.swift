@@ -795,6 +795,9 @@ enum ScrollHold {
     private static var settling: Task<Void, Never>?
     static var onRelease: (() -> Void)?
     static var holding: Bool { (!moving.isEmpty || settling != nil) && Date().timeIntervalSince(since) < 4 }
+    // A tab left: whatever was moving on it moves no more under his finger, so nothing is held for it. The model puts a
+    // held reading on screen itself, in the tab change (TVModel.tab), so the tab he arrives on already shows it.
+    static func leave() { moving.removeAll(); settling?.cancel(); settling = nil }
     static func set(_ id: UUID, moving now: Bool) {
         let was = !moving.isEmpty || settling != nil
         if now { moving.insert(id); settling?.cancel(); settling = nil } else { moving.remove(id) }

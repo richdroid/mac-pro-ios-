@@ -483,6 +483,7 @@ final class TVModel {
             if tab == 9 || tab == 5 { let box = tab == 5; tab = [0, 2, 3, 6].contains(oldValue) ? oldValue : 3; settingsBox = box; settingsAsked += 1; return }
             if tab == 1 || tab == 4 { tab = 0; return }
             if tab != oldValue, !SendDraft.shared.wantsFocus { Keyboard.dismiss() }
+            if tab != oldValue { ScrollHold.leave(); releaseHeldQuietly() }
         }
     }
     // Each ask for Settings (tab 9), for Status to push it.
@@ -532,6 +533,17 @@ final class TVModel {
         guard let h = heldStatus else { return }
         heldStatus = nil
         Timing.measure("publish held status") { publish(h.status, data: h.data) }
+    }
+    // The tab changing: a reading held for the page he was scrolling lands now, in the tab change's own update and with
+    // nothing animated, so the tab he arrives on is drawn on it from its first frame. Released by the scroll's settling
+    // instead, it landed 0.4 s after he came back to the Remote, which showed the old song and then turned to the home
+    // screen in front of him (gate B on r18, B2: tour folded 13.54-14.30 s, "status held" 0.7 s before "tab 3→0").
+    private func releaseHeldQuietly() {
+        guard let h = heldStatus else { return }
+        heldStatus = nil
+        SwipeLog.note("held status landed with the tab change")
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) { Timing.measure("publish held status") { publish(h.status, data: h.data, quiet: true) } }
     }
     func warmBanners() {
         let urls = (status?.apps ?? []).filter(\.hasIcon).compactMap { url("/api/tv/icon?pkg=\($0.pkg)&v=2") }
@@ -799,7 +811,12 @@ final class TVModel {
         let screen = needsScreen(s, old: old)
         // Opening, only a missing picture holds the first reading (at most 0.6 s): its wall follows by itself, fading, and
         // every page is waiting on that reading.
-        if missing.isEmpty && (!wallMissing || cold) && !screen && turnKey != key {
+        // Except the first reading turning what's on (a kept song's cover to the home screen): it goes through the turn too,
+        // with nothing to wait for, so it lands on a step of its own, from the turn's task, with the wall, the picture, its
+        // words and the transport all set in that one update. Landed inside the opening's status step, the wall led the
+        // picture by 190 ms and the picture then hung half-turned (gate B on r18, B3: remote-cycle upright 12.865-13.395 s).
+        let coldTurn = cold && Self.faceKey(old) != key
+        if missing.isEmpty && (!wallMissing || cold) && !screen && !coldTurn && turnKey != key {
             turnNext = nil; turnTask?.cancel(); turnTask = nil; turnKey = ""; turnEnded()
             return false
         }
@@ -878,7 +895,9 @@ final class TVModel {
         if let v = s.session, v.pkg != "com.codex.musicwebtv", v.playing || s.music == nil || v.pkg == s.app { a = picture(for: v) } else { a = s.music?.art }
         return a.flatMap { $0.contains("/api/tv/icon") || $0.isEmpty ? nil : $0 }
     }
-    private func publish(_ s: TVStatus, data d: Data) {
+    // The first reading since opening has been put in place by this step (status and staleStatus together).
+    @ObservationIgnored private var firstLanded = false
+    private func publish(_ s: TVStatus, data d: Data, quiet: Bool = false) {
         // A blip leaves no trace: the TV not answering for a reading or two mid-film is held off for 8 s, as the Mac's own
         // reach is (ProblemBanner), and only then said, on the lip and the Remote alike (gate on eb040c7: "Can't reach the
         // TV" for 5 s mid-play).
@@ -887,7 +906,13 @@ final class TVModel {
             offlineSince = since
             if Date().timeIntervalSince(since) < 8 { return }
         } else if s.online { offlineSince = nil }
-        if d != lastStatusBytes, s != status, turnHolds(s, d) { return }
+        // Landed quietly with a tab change (releaseHeldQuietly): no turn to watch on a tab he is only now arriving on. Any
+        // turn under way gives way to it, and a picture not yet in hand has the title standing in, as a turn that ran out.
+        if quiet {
+            turnNext = nil; turnTask?.cancel(); turnTask = nil; turnKey = ""; turnEnded()
+            let bare = turnArts(s).first { !ImageStore.shared.ready($0) }
+            if turnBare != bare { turnBare = bare }
+        } else if d != lastStatusBytes, s != status, turnHolds(s, d) { return }
         let unchanged = d == lastStatusBytes && status != nil
         lastStatusBytes = d
         #if os(iOS)
@@ -911,6 +936,12 @@ final class TVModel {
                 PicLog.note("reading lands \(Self.faceKey(s))\(staleStatus ? " (first since opening)" : "")\(turnPass ? " from its turn" : "")")
             }
             status = s
+            // No longer the kept reading, in the same breath as the reading itself: everything the kept reading decides on
+            // screen (the kept picture, its dimming, the song's keys) turns with the wall below, from one start. Flipped at the
+            // end of this, after the step's other work, the wall had begun its fade 190 ms before the picture left the kept
+            // cover, and reached its end colour with the picture a quarter in (gate B on r18, B3: remote-cycle upright
+            // 12.865 s; log "wall cleared" 6.908, "picture kept art.png -> screen" 7.096).
+            if staleStatus { staleStatus = false; firstLanded = true }
             Stillness.moved()
             // The wall turns with the picture, in this same frame and on its curve, when its picture is in hand (the turn
             // above waited for it); a film's colour kept after its flick gives way in the same change, never a step later.
@@ -961,8 +992,8 @@ final class TVModel {
             }
         }
         settlePlayHold(s)
-        if staleStatus {
-            staleStatus = false
+        if staleStatus || firstLanded {
+            staleStatus = false; firstLanded = false
             #if os(iOS)
             HitchLog.shared.note(String(format: "first status %.2f s after the foreground", Date().timeIntervalSince(foregroundAt)))
             #endif
