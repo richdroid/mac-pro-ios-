@@ -155,14 +155,9 @@ private struct MetroHub: View {
                             VStack(alignment: .leading, spacing: 0) {
                                 Color.clear.frame(height: contentTop)
                                 HStack(alignment: .top, spacing: 80 * u) {
-                                    group("start", 1, sub, u, tilesEnter: true) { startTiles(t, gap) }.id("z-start").modifier(ZoomSpot(id: "z-start", spots: spots))
+                                    group("start", 1, sub, u, tilesEnter: true) { startTiles(t, gap).modifier(ZoomSize(id: "z-start", spots: spots)) }.id("z-start").modifier(ZoomSpot(id: "z-start", spots: spots))
                                     group("menu", 2, sub, u) {
-                                        HStack(alignment: .top, spacing: 56 * u) {
-                                            words(t, gap, u)
-                                            // The live tiles that aren't hubs, as 8.1's All apps listed apps: small tile, name.
-                                            // Press and hold one: "Pin to Start".
-                                            TileList(w8: true, rows: max(1, Int((t * 3 + gap * 2) / 62)), go: go)
-                                        }
+                                        menuFace(t, gap, u).modifier(ZoomSize(id: "z-menu", spots: spots))
                                     }
                                     .id("z-menu").modifier(ZoomSpot(id: "z-menu", spots: spots))
                                     if !Quickplay.albums(store.recent).isEmpty {
@@ -217,7 +212,14 @@ private struct MetroHub: View {
                     }
                     .overlay {
                         if zoomedOut {
-                            SemanticZoom(u: u, left: left) { id in
+                            SemanticZoom(u: u, left: left, faces: [
+                                .init(id: "z-hero", name: store.shown?.nowPlaying == true ? "now playing" : "last played", size: CGSize(width: heroW, height: H),
+                                      top: 0, view: AnyView(MetroHero(top: contentTop, u: u, left: left))),
+                                .init(id: "z-start", name: "start", size: spots.size["z-start"] ?? CGSize(width: 4 * t + 3 * gap, height: 3 * t + 2 * gap),
+                                      top: contentTop + sub, view: AnyView(startTiles(t, gap))),
+                                .init(id: "z-menu", name: "menu", size: spots.size["z-menu"] ?? CGSize(width: 6 * t, height: 3 * t + 2 * gap),
+                                      top: contentTop + sub, view: AnyView(menuFace(t, gap, u))),
+                            ]) { id in
                                 withAnimation(.linear(duration: W8.crossFade)) { zoomedOut = false }
                                 // The group lands at the hub's left margin, as 8.1's Start lands a group chosen zoomed out (run 164
                                 // review, blocker 10: scrolled to its leading edge, "menu" sat against the screen's edge with
@@ -277,6 +279,14 @@ private struct MetroHub: View {
         // His start (LFMStartTiles.swift) in the hub's three rows of tiles, W8's press; more tiles run on in blocks to the
         // right, as Windows 8's start groups did.
         StartGrid(medium: t, gap: gap, maxRows: 6, blockGap: gap, groupGap: 80 * (t / 150), w8: true, go: go)
+    }
+    // The menu group: his hubs as words, then the live tiles that aren't hubs, as 8.1's All apps listed apps (small tile,
+    // name; press and hold one: "Pin to Start").
+    private func menuFace(_ t: CGFloat, _ gap: CGFloat, _ u: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: 56 * u) {
+            words(t, gap, u)
+            TileList(w8: true, rows: max(1, Int((t * 3 + gap * 2) / 62)), go: go)
+        }
     }
     private func words(_ t: CGFloat, _ gap: CGFloat, _ u: CGFloat) -> some View {
         let size = min(64 * u, floor(t * 0.5))
@@ -1450,7 +1460,15 @@ struct W8Hub: View {
     }
 }
 
-@MainActor final class ZoomSpots { var x: [String: CGFloat] = [:] }
+@MainActor final class ZoomSpots { var x: [String: CGFloat] = [:]; var size: [String: CGSize] = [:] }
+// A group's own size in the hub, for its true miniature zoomed out.
+private struct ZoomSize: ViewModifier {
+    let id: String
+    let spots: ZoomSpots
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGSize.self) { $0.size } action: { spots.size[id] = $0 }
+    }
+}
 private struct ZoomSpot: ViewModifier {
     let id: String
     let spots: ZoomSpots
@@ -1458,56 +1476,44 @@ private struct ZoomSpot: ViewModifier {
         content.onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("w8hub.content")).minX } action: { spots.x[id] = $0 }
     }
 }
-// The hub zoomed out: its sections as big tiles in a row, each named, in Start's colours; a tap goes to it.
+// The hub zoomed out: each group as a true miniature of itself, its name under it; a tap goes to it.
 private struct SemanticZoom: View {
+    struct Face { let id: String; let name: String; let size: CGSize; let top: CGFloat; let view: AnyView }
     let u: CGFloat
     let left: CGFloat
+    let faces: [Face]
     let go: (String) -> Void
-    // Windows 8.1's zoomed-out Start: each group as a miniature of its own tiles, its name under it, never flat colour
-    // squares with a glyph and a word (run 157 reviews; Richard 12-05: "colored text only tiles r literally knockoff").
+    // Windows 8.1's zoomed-out Start: every group drawn as it is, all at one scale, side by side across the screen, each
+    // named under it (run 173 review, #36: "start" was six small tiles, nothing like the group; "menu" a list of words with
+    // "history" cut by the caption; now playing a third of the height). The real groups are drawn here, scaled as one, so
+    // the miniatures are the groups themselves and their sizes keep their proportions; the row runs from the hub's margin
+    // to the right edge's margin, as tall as that allows (60 % of the screen at most).
     var body: some View {
-        let store = Store.shared
-        let hero = store.shown
-        // The three groups across the width as 8.1's zoomed-out Start spreads them (run 164 review: at 230 pt each they sat
-        // small at the left with most of the screen empty). Run 172 review item 10 / P5: squares capped at half the screen's
-        // height still filled only ~40 % of the width open flat. Each group now takes a third of the width, its miniature as
-        // tall as fits (no more than 60 % of the screen), as 8.1's zoomed-out groups run edge to edge.
         GeometryReader { g in
-        let gap = 40 * u
-        let w = max(200 * u, (g.size.width - left - 120 * u - 2 * gap) / 3)
-        let h = max(160 * u, min(w, g.size.height * 0.6))
-        HStack(alignment: .top, spacing: gap) {
-            group("z-hero", hero?.nowPlaying == true ? "now playing" : "last played", w: w, h: h) {
-                if let hero { ArtView(hero.art, px: 600, corner: 0).frame(width: w, height: h).clipped() } else { W8Theme.tile("now") }
-            }
-            group("z-start", "start", w: w, h: h) {
-                // His covers as Start's tiles in miniature: as many columns as fill the group at two rows.
-                let cell = min((h - 6 * u) / 2, (w - 2 * 6 * u) / 3)
-                let cols = max(3, Int((w + 6 * u) / (cell + 6 * u)))
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: 6 * u), count: cols), alignment: .leading, spacing: 6 * u) {
-                    ForEach(Array(Quickplay.albums(store.recent).prefix(cols * 2).enumerated()), id: \.offset) { _, c in
-                        ArtView(ArtRef(artist: c.artist, album: c.album, url: c.image), px: 200, corner: 0).frame(width: cell, height: cell)
+            let gap = 48 * u
+            let room = max(200, g.size.width - left - 72 * u - gap * CGFloat(max(0, faces.count - 1)))
+            let sumW = max(1, faces.reduce(0) { $0 + $1.size.width })
+            let maxH = max(1, faces.map(\.size.height).max() ?? 1)
+            let k = min(room / sumW, g.size.height * 0.6 / maxH)
+            HStack(alignment: .center, spacing: gap) {
+                ForEach(faces, id: \.id) { f in
+                    group(f.id, f.name, w: f.size.width * k, h: f.size.height * k) {
+                        f.view
+                            .frame(width: f.size.width, height: f.size.height, alignment: .topLeading)
+                            .scaleEffect(k, anchor: .topLeading)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
                 }
-                .frame(width: w, height: h, alignment: .topLeading)
             }
-            group("z-menu", "menu", w: w, h: h) {
-                VStack(alignment: .leading, spacing: 4 * u) {
-                    ForEach(["profile", "charts", "library", "discover", "history"], id: \.self) { word in
-                        Text(word).font(.zuneLower(size: min(h / 6.2, w / 5))).foregroundStyle(.white).lineLimit(1)
-                    }
-                }
-                .frame(width: w, height: h, alignment: .topLeading)
-            }
-        }
-        .padding(.leading, left)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .padding(.leading, left)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
     }
     private func group<C: View>(_ id: String, _ name: String, w: CGFloat, h: CGFloat, @ViewBuilder _ face: () -> C) -> some View {
         Button { go(id) } label: {
             VStack(alignment: .leading, spacing: 10 * u) {
-                face().frame(width: w, height: h).clipped()
+                face().frame(width: w, height: h, alignment: .topLeading).clipped()
                 // 8.1's zoomed-out group names: Segoe UI Light, larger than a tile's name, under each group.
                 Text(name).font(.w8UI(26 * u, .light)).foregroundStyle(.white).lineLimit(1)
             }
