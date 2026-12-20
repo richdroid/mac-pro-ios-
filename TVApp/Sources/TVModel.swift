@@ -833,9 +833,17 @@ final class TVModel {
         if screen { live.start(url("/api/tv/screen-live")) }
         #endif
         turnTask = Task { [weak self] in
-            let until = Date().addingTimeInterval(cold ? 0.6 : 1.2)
-            while !Task.isCancelled, Date() < until, !(fetched.done && (!screen || self?.liveShowing != false)) {
+            // The time allowed is counted only while this phone is running: a launch's main thread stuck for a second ate
+            // all of the first reading's 0.6 s, and the reading landed with the title card standing in, the still cutting in
+            // over it 0.2 s later (r16 remote-cycle folded: "main stuck 997 ms", "turn land after 974 ms without its picture",
+            // 13.588 -> 13.800 s). Each wait counts at most 50 ms, and the whole is never more than twice the time allowed.
+            let cap = cold ? 0.6 : 1.2, hardStop = Date().addingTimeInterval(cap * 2)
+            var spent = 0.0, last = Date()
+            while !Task.isCancelled, spent < cap, Date() < hardStop, !(fetched.done && (!screen || self?.liveShowing != false)) {
                 try? await Task.sleep(nanoseconds: 16_000_000)
+                let now = Date()
+                spent += min(now.timeIntervalSince(last), 0.05)
+                last = now
             }
             guard let self, !Task.isCancelled, self.turnKey == key, let n = self.turnNext else { return }
             self.turnNext = nil; self.turnTask = nil; self.turnKey = ""
