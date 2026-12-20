@@ -1254,10 +1254,14 @@ private struct SwapOut: ViewModifier, Animatable {
 }
 extension AnyTransition {
     // The old out over the turn's first half, the new in over its second (PictureTurn.outHalf / inHalf).
+    // Moved frame by frame (TurnOpacity), as the picture's SwapIn is: a plain opacity ran on by itself while the main
+    // thread was stuck after a reading landed, ahead of the picture (gate A on r22, A).
     static var wordsTurn: AnyTransition {
-        .asymmetric(insertion: AnyTransition.opacity.animation(PictureTurn.inHalf),
-                    removal: AnyTransition.opacity.animation(PictureTurn.outHalf))
+        .asymmetric(insertion: turnFade.animation(PictureTurn.inHalf),
+                    removal: turnFade.animation(PictureTurn.outHalf))
     }
+    // A plain fade in and out, on whatever curve brings it, moved frame by frame with the picture.
+    static var turnFade: AnyTransition { .modifier(active: TurnOpacity(p: 0), identity: TurnOpacity(p: 1)) }
     static var pictureSwap: AnyTransition {
         .asymmetric(insertion: .modifier(active: SwapIn(p: 0), identity: SwapIn(p: 1)),
                     removal: .modifier(active: SwapOut(p: 0), identity: SwapOut(p: 1)))
@@ -1864,8 +1868,9 @@ struct RemoteTab: View {
         // (folded sideways and typing upright, Menu and ⏭ sat 13 pt from the right edge, gate 2026-11-11).
         .padding(.horizontal, -grid.gap / 2)
         // The TV's status is never set inside an animation, so the row came and went in one frame as something started
-        // or ended on the TV. It fades, like the lines under the picture (the 2026-11-10 motion pass).
-        .settledAnimation(PictureTurn.curve, value: session)
+        // or ended on the TV. It fades, like the lines under the picture (the 2026-11-10 motion pass), the first reading's
+        // turn included (gate A on r22, A).
+        .settledAnimation(PictureTurn.curve, value: session, evenQuiet: true)
     }
     // The pad with volume, across the column's whole width: − and + at the column's two edges (over the first and last
     // keys of the row below) with the pad between them and a slim level bar under it; or, where the column is tall, the
@@ -2193,12 +2198,14 @@ struct RemoteTab: View {
             }
             // A song gets its bar on the picture's foot too, as a video does (backlog 5; gate B on r2: no bar for a song on
             // the Remote in any posture). Mint can't be moved from here, so it only shows.
-            if bar && musicShown, let m = model.nowMusic, m.duration > 0 {
+            // Opening on an old kept reading, its bar waits for the first fresh one, as a kept episode's does (VideoProgress):
+            // an old kept face is the same face for a song and a film (gate A on r22, A).
+            if bar && musicShown, !model.keptOld, let m = model.nowMusic, m.duration > 0 {
                 MusicProgress(music: model.barMusic(m)).padding(.horizontal, 14).padding(.bottom, 4)
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .background(alignment: .bottom) { LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).frame(height: 70) }
                     .modifier(AwayWhileTyping())
-                    .transition(.opacity)
+                    .transition(.turnFade)
             }
         }
         // Always the picture's whole size, whatever is in it: with nothing written on it (the home screen) the layer was an
@@ -2210,6 +2217,8 @@ struct RemoteTab: View {
         // On the turn's own curve, as the picture and the bar: on a quicker ease-out the words came up a frame ahead of the
         // picture on idle to episode and home to song (gate brief r12, A). The first reading after opening too (evenQuiet).
         .settledAnimation(PictureTurn.curve, value: named, evenQuiet: true)
+        // And a song's bar coming in with the first fresh reading after an old kept one, on the same curve.
+        .settledAnimation(PictureTurn.curve, value: model.staleStatus, evenQuiet: true)
     }
     func board(_ g: GeometryProxy, crease: CGRect?, beside: Bool = false) -> some View {
         // The board ignores the keyboard: its size is the screen's, and the keyboard's height (`kb`) is the one input that
@@ -3112,18 +3121,18 @@ struct Transport: View {
                 Group {
                     if stremio { GlassButton(icon: "backward.end.fill", label: nextUp.previous.map { "Start over, or \($0.subtitle)" } ?? "Start over", size: size) { StremioBack.press(model) } }
                     else { GlassKey(icon: "backward.end.fill", label: "Previous", key: "previous", size: size) }
-                }.idleDim(videoIdle)
+                }.turnDim(videoIdle)
             }
             place(song) { GlassKey(icon: "backward.end.fill", label: "Previous song", key: "previous", size: size) } video: {
                 Group {
                     if stremio { SeekButton(icon: "gobackward.10", label: "Back 10 seconds", step: -1, size: size) } else { GlassKey(icon: "gobackward.10", label: "Rewind", key: "rewind", size: size) }
-                }.idleDim(videoIdle)
+                }.turnDim(videoIdle)
             }
             playKey(song: song, stremio: stremio).frame(maxWidth: .infinity)
             place(song) { GlassKey(icon: "forward.end.fill", label: "Next song", key: "next", size: size) } video: {
                 Group {
                     if stremio { SeekButton(icon: "goforward.10", label: "Forward 10 seconds", step: 1, size: size) } else { GlassKey(icon: "goforward.10", label: "Fast forward", key: "forward", size: size) }
-                }.idleDim(videoIdle)
+                }.turnDim(videoIdle)
             }
             // Nothing follows: ⏭ in its place, dimmed, as with nothing on, never a hole that reads as a missing key
             // (Richard, 11-05; gate on 5dea295). One key whatever it knows, so nothing NextUp learns later swaps it.
@@ -3131,28 +3140,34 @@ struct Transport: View {
                 Group {
                     if stremio { NextEpisodeKey(next: known.next, nothing: nothingNext, size: size) }
                     else { GlassKey(icon: "forward.end.fill", label: "Next", key: "next", size: size) }
-                }.idleDim(videoIdle)
+                }.turnDim(videoIdle)
             }
         }
         // Shuffle and repeat show what Mint says: read here too, not only on Music.
         .task(id: song) { if song { await QueueStore.shared.read() } }
         // Failed: nothing to control but stopping, which is the held ⏯.
-        // Connecting (nothing heard from the TV yet this launch, and no start under way): the row waits at 40 %, like the
-        // bar's place in a start, rather than a bright ▶ saying it's paused when it may be playing (r33: ▶, then ⏸ a
-        // second later).
-        .opacity(!song && (failed || connecting) ? 0.4 : 1)
-        .allowsHitTesting(song || !connecting)
-        // Coming up only once ⏯ has swapped to what the TV said: as one, the bright ▶ showed for a frame before ⏸ (r34).
-        .settledAnimation(.easeOut(duration: 0.2).delay(connecting ? 0 : 0.3), value: connecting)
+        // Connecting on an old kept reading (nothing heard from the TV yet this launch, no start under way): the row, a
+        // song's or the TV's, waits at 40 % with the kept picture dimmed over it, rather than a bright ▶ saying it's paused
+        // when it may be playing (r33: ▶, then ⏸ a second later).
+        // Moved frame by frame (TurnOpacity), as the picture is: a plain opacity ran on by itself while the main thread was
+        // stuck after the first reading, and the keys stood full over a picture that hadn't begun to turn (gate A on r22, A:
+        // upright 14.230 s, keys 74-78 % with the picture at 0 %; sideways 11.677 s).
+        .modifier(TurnOpacity(p: connecting || (!song && failed) ? 0.4 : 1))
+        .allowsHitTesting(!connecting)
+        // The first reading's turn too (evenQuiet), on the picture's curve, with ⏯'s glyph turning on the same curve: snapped
+        // in that reading's quiet, and held 0.3 s for the glyph, the row went grey to full in one frame while the picture was
+        // still the kept one (gate A on r22, A: folded 7.557 -> 7.625 s).
+        .settledAnimation(PictureTurn.curve, value: connecting, evenQuiet: true)
         // The outer keys change kind with the app on the TV (Stremio's own seek and episode keys, else the TV's media
-        // keys): a crossfade, not a swap, as the status comes in. On the turn's curve, as the rest of what's on changes.
-        .settledAnimation(PictureTurn.curve, value: stremio)
+        // keys): a crossfade, not a swap, as the status comes in. On the turn's curve, as the rest of what's on changes,
+        // the first reading's turn included.
+        .settledAnimation(PictureTurn.curve, value: stremio, evenQuiet: true)
     }
     // One of the four outer places: the song's key or the video's, the other faded out in the same place and out of reach.
     func place<A: View, B: View>(_ song: Bool, @ViewBuilder _ a: () -> A, @ViewBuilder video b: () -> B) -> some View {
         ZStack {
-            a().opacity(song ? 1 : 0).allowsHitTesting(song).accessibilityHidden(!song)
-            b().opacity(song ? 0 : 1).allowsHitTesting(!song).accessibilityHidden(song)
+            a().modifier(TurnOpacity(p: song ? 1 : 0)).allowsHitTesting(song).accessibilityHidden(!song)
+            b().modifier(TurnOpacity(p: song ? 0 : 1)).allowsHitTesting(!song).accessibilityHidden(song)
         }
         .frame(maxWidth: .infinity)
     }
@@ -3168,16 +3183,16 @@ struct Transport: View {
         let videoIdle = idle && !song
         let shows: Bool? = ended ? false : song ? playing ?? nil : (failed ? (model.status?.session?.playing ?? false) : starting != nil ? true : model.status?.session?.playing)
         return PlayKey(playing: shows, tint: unreachable ? Color(white: 0.62) : TVLook.accent, size: playSize,
-                       glow: glow && !(song ? unreachable : (failed || connecting || unreachable)))
+                       glow: glow && !(connecting || unreachable || (!song && failed)))
             // Idle, ⏯ is live only when there is a song of Mint's to carry on with; with none it would send a bare play
             // to whatever holds the TV's media key (gate on 56b9d60), so it waits dimmed with the others.
-            .idleDim(videoIdle && model.nowMusic == nil)
+            .turnDim(videoIdle && model.nowMusic == nil)
             // Idle with a song of Mint's to carry on: ⏯ says it's the music's key (12-16 reviews: a half-lit ⏯ among
             // dead keys, nobody could tell what it would do).
             .overlay(alignment: .topTrailing) {
                 Image(systemName: "music.note").font(.system(size: 11, weight: .bold)).foregroundStyle(.black)
                     .frame(width: 22, height: 22).background(.white, in: Circle()).offset(x: 4, y: -4)
-                    .opacity(videoIdle && model.nowMusic != nil && !unreachable ? 1 : 0)
+                    .modifier(TurnOpacity(p: videoIdle && model.nowMusic != nil && !unreachable ? 1 : 0))
                     .accessibilityHidden(true)
             }
             .accessibilityHint(videoIdle && model.nowMusic != nil ? "Plays the last song in Mint" : "")
@@ -3235,7 +3250,7 @@ struct NextEpisodeKey: View {
         .overlay { if !nothing, busy || model.resolvingNext { LoadingRing(radius: size / 2).frame(width: size, height: size).transition(.opacity) } }
         .animation(.easeOut(duration: 0.15), value: busy || model.resolvingNext)
         .disabled(nothing)
-        .opacity(nothing ? 0.35 : 1)
+        .modifier(TurnOpacity(p: nothing ? 0.35 : 1))
         .onReceive(NotificationCenter.default.publisher(for: Self.press)) { _ in if next == nil, !nothing { go() } }
     }
     func press() {
@@ -4197,17 +4212,16 @@ struct Ambience: View {
             // is laid on its own black, so either one alone covers the wall, and the crossfade is old to new with nothing
             // darker between.
             if let under = store.under { layer(under).transition(.identity) }
-            // A picture cleared (nothing on any more) fades out where it was, on the turn's curve, by itself: its removal
-            // transition didn't run, so the picture behind the wall went in one frame at film to home and only the colour
-            // eased after it (r15 remote-cycle-folded 13.46 -> 14.083 s, (60,46,49) -> (35,25,25) with nothing else moved).
-            if let gone = store.leaving {
-                layer(gone).modifier(FadeAway(curve: appeared ? PictureTurn.curve : nil)).id(store.leavingID).transition(.identity)
-            }
             if let small = store.image {
                 layer(small)
+                    // A picture cleared (nothing on any more) fades out where it is, in the clearing's own transaction, on the
+                    // turn's curve: its removal transition didn't run (r15 remote-cycle-folded 13.46 -> 14.083 s), and a copy
+                    // laid over it to fade by itself from its own appearance went in one frame, the wall at its end while the
+                    // picture was a quarter turned (gate A on r22, A: sideways 11.677 s).
+                    .modifier(TurnOpacity(p: store.faded ? 0 : 1))
                     // A new picture crossfades over the last, in place. Going, it goes at once: the last one is whole under it
-                    // (under) when another comes, and fading by itself (leaving) when nothing does.
-                    .id(store.key)
+                    // (under) when another comes.
+                    .id(store.shownID)
                     .transition(.asymmetric(insertion: .modifier(active: TurnOpacity(p: 0), identity: TurnOpacity(p: 1)), removal: .identity))
             }
             // Only the colour eases, and only the colour: an animation on the whole backdrop would grow it from a corner
@@ -4243,15 +4257,6 @@ private struct WallTint: View, Animatable {
         LinearGradient(colors: [tint.opacity(0.8), tint.opacity(0.45), .black.opacity(0.75)], startPoint: .topLeading, endPoint: .bottom)
     }
 }
-// Full strength in its first frame, then out on the curve given (at once with none).
-private struct FadeAway: ViewModifier {
-    let curve: Animation?
-    @State private var away = false
-    func body(content: Content) -> some View {
-        content.modifier(TurnOpacity(p: away ? 0 : 1))
-            .onAppear { if let curve { withAnimation(curve) { away = true } } else { away = true } }
-    }
-}
 extension Ambience {
     func layer(_ i: TVImage) -> some View {
         Color.black
@@ -4269,9 +4274,10 @@ final class AmbienceStore: ObservableObject {
     @Published private(set) var key: String?
     // The picture before this one, drawn whole under it while it fades in.
     @Published private(set) var under: TVImage?
-    // The picture just cleared, fading out by itself (Ambience's FadeAway), and which clearing it was.
-    @Published private(set) var leaving: TVImage?
-    @Published private(set) var leavingID = 0
+    // The picture cleared (nothing on), fading out where it is until it is let go; and which picture is shown, for its
+    // fade in.
+    @Published private(set) var faded = false
+    @Published private(set) var shownID = 0
     // The last few, so going back to something played lately needs no fetching.
     private var recent: [(art: String, image: TVImage, band: Color?)] = []
     private var wanted: String?
@@ -4337,18 +4343,16 @@ final class AmbienceStore: ObservableObject {
     }
     // Nothing on: no picture, the app's own colour, faded on the picture's curve.
     func clearNow() {
-        guard image != nil || band != nil else { return }
+        guard (image != nil && !faded) || band != nil else { return }
         PicLog.note("wall cleared")
         wanted = nil
-        var quiet = Transaction(); quiet.disablesAnimations = true
-        withTransaction(quiet) { leaving = image; leavingID += 1 }
-        let mine = leavingID
-        withAnimation(PictureTurn.curve) { under = nil; image = nil; band = nil; key = nil }
+        withAnimation(PictureTurn.curve) { under = nil; faded = image != nil; band = nil; key = nil }
+        let mine = shownID
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 600_000_000)
-            guard let self, self.leavingID == mine, self.leaving != nil else { return }
+            guard let self, self.shownID == mine, self.faded else { return }
             var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { self.leaving = nil }
+            withTransaction(t) { self.image = nil; self.faded = false }
         }
         // Nor kept for the next launch: it opens on the plain wall it closed on.
         #if canImport(UIKit)
@@ -4370,7 +4374,7 @@ final class AmbienceStore: ObservableObject {
     private func commit(_ entry: (art: String, image: TVImage, band: Color?)) {
         PicLog.note("wall " + (URL(string: entry.art)?.lastPathComponent ?? entry.art))
         wanted = entry.art
-        withAnimation(PictureTurn.curve) { under = image; image = entry.image; band = entry.band; key = entry.art }
+        withAnimation(PictureTurn.curve) { under = faded ? nil : image; image = entry.image; shownID += 1; faded = false; band = entry.band; key = entry.art }
         keep(entry.art, entry.image, entry.band)
     }
     func show(_ art: String?) async {
@@ -4682,4 +4686,6 @@ struct MotionProbe: UIViewRepresentable {
 extension View {
     // A transport key with nothing on to control: in its place, dimmed, not pressable, not read out.
     func idleDim(_ idle: Bool) -> some View { opacity(idle ? 0.35 : 1).allowsHitTesting(!idle).accessibilityHidden(idle) }
+    // The same, moved frame by frame with the picture on a turn (TurnOpacity): the transport's keys.
+    func turnDim(_ idle: Bool) -> some View { modifier(TurnOpacity(p: idle ? 0.35 : 1)).allowsHitTesting(!idle).accessibilityHidden(idle) }
 }
