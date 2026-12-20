@@ -451,6 +451,7 @@ private struct PanIndicator: View {
         #if canImport(UIKit)
         for _ in 0..<20 where !quiet() { try? await Task.sleep(nanoseconds: 250_000_000) }
         if quiet() { OffscreenWarm.snapshots(); SystemWarm.preload() }
+        if quiet() { SystemWarm.effects() }
         #endif
         let order: [Hub] = pane ? [.nowPlaying, .profile, .charts, .library, .discover, .history, .scrobbling]
                                 : [.nowPlaying, .profile, .charts, .library, .discover, .history, .scrobbling]
@@ -548,7 +549,48 @@ enum SystemWarm {
             DispatchQueue.main.async { HitchLog.shared.note(String(format: "warm libraries %@ %.0f ms", got.joined(separator: " "), ms)) }
         }
     }
+    // The first draw of what Start's edit state shows, once, at rest (run 175, #42: start-edit held main 869 ms waiting on
+    // a Metal pipeline RenderBox compiled for the dimmed tiles' compositing group at 60 %, and walk-hub-open's edit 970 ms
+    // reading SF Symbols' vector glyphs through SwiftUI's own image path, which 683fbbc's UIImage warm doesn't fill). The
+    // same effects and symbols drawn in a hosting view in the window, all but transparent, so their pipelines and glyphs
+    // are made before his first hold.
+    #if canImport(UIKit)
+    nonisolated(unsafe) private static var drawn = false
+    @MainActor static func effects() {
+        guard !drawn else { return }
+        drawn = true
+        OffscreenWarm.host("effects", EffectsWarm())
+    }
+    #else
+    @MainActor static func effects() {}
+    #endif
 }
+#if canImport(UIKit)
+private struct EffectsWarm: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 2) {
+                ZStack { Color.white; Text("a").foregroundStyle(.black) }.frame(width: 24, height: 24).compositingGroup().opacity(0.6)
+                ZStack { Color.white; Text("b").foregroundStyle(.black) }.frame(width: 24, height: 24).compositingGroup().opacity(1).scaleEffect(1.04)
+                Color.white.frame(width: 24, height: 24).rotation3DEffect(.radians(0.1), axis: (x: 1, y: 1, z: 0), perspective: 0.5)
+            }
+            HStack(spacing: 2) {
+                ForEach(["pin", "pin.slash", "arrow.up.left.and.arrow.down.right", "arrow.down.right.and.arrow.up.left"], id: \.self) { n in
+                    Image(systemName: n).font(.system(size: 15, weight: .semibold))
+                    Image(systemName: n).font(.system(size: 15, weight: .regular))
+                }
+                Image(systemName: "paintpalette").font(.system(size: 15, weight: .regular))
+                Image(systemName: "checkmark").font(.system(size: 15, weight: .regular))
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
+                Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
+                Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold))
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+#endif
 
 // A view built for real at the window's size in a hosting controller that is never put in the window, then let go: every
 // type in it resolved, its UIKit-backed parts made, so the push that shows it later pays none of that. Marked off screen
