@@ -30,6 +30,9 @@ final class TVModel {
     static let keptFreshFor: TimeInterval = 12 * 3600
     // Opening on a kept status recent enough to stand at full strength until the TV answers.
     var keptFresh: Bool { staleStatus && keptAt.map { Date().timeIntervalSince($0) < Self.keptFreshFor } == true }
+    // Opening on a kept reading too old to stand for now: its whole face (picture, words, keys) is drawn from it, dimmed
+    // together, and the first fresh reading turns all of it at once (gate A on r22, A).
+    var keptOld: Bool { staleStatus && starting == nil && !keptFresh }
     let mirrorStore = MirrorStore()
     // The TV's screen on the Remote: on unless he's turned it off, and kept that way.
     var mirrorLive = true
@@ -445,10 +448,11 @@ final class TVModel {
         m.duration > 0 && m.playing && m.position + Date().timeIntervalSince1970 * 1000 - m.sampledAt >= m.duration
     }
     func songPlaying(_ m: TVStatus.Music) -> Bool? { staleStatus ? nil : (songEnded(m) ? false : m.playing) }
-    // Opening on a recent kept reading of a song that was on (the terms the Remote names it on its kept cover, TVNow): its
-    // keys and bar stand from the first frame, as a kept episode's do (gate A on r20, blocker 2).
+    // Opening on a kept reading of a song that was on (the terms the Remote names it on its kept cover, TVNow): its keys
+    // and bar stand from the first frame, as a kept episode's do (gate A on r20, blocker 2). However old the reading: an
+    // old one is the same face, dimmed whole (keptOld), never the song's cover over the home screen's row (gate A on r22, A).
     var keptSongOn: Bool {
-        guard staleStatus, keptFresh, starting == nil, !videoIsCurrent, let m = nowMusic, !m.title.isEmpty else { return false }
+        guard staleStatus, starting == nil, !videoIsCurrent, let m = nowMusic, !m.title.isEmpty else { return false }
         return m.playing || status?.app == "com.codex.musicwebtv"
     }
     // A song's ⏯: the kept reading's own word before the first fresh one (⏸ for a song that was playing, as Music's keys
@@ -533,7 +537,11 @@ final class TVModel {
         NextUp.shared.seed(from: status)
         // The Remote's last picture and the kept song's cover, decoded now from their disk copies, so the first frame draws
         // them rather than an empty box that a glyph and then the art replace (gate A on r7, blockers A and B).
-        if let k = UserDefaults.standard.string(forKey: MirrorView.keptKey), let u = URL(string: k) { ImageStore.shared.primeNow(u) }
+        // The kept reading's own picture (its poster, its episode's still, its song's cover), as the Remote draws it from that
+        // reading (MirrorView.film); the last picture drawn, only when it is that one (gate A on r22, A).
+        if let s = status { for u in turnArts(s) { ImageStore.shared.primeNow(u) } }
+        // The kept wall the same reading's (AmbienceStore.adoptKept).
+        if let s = status { AmbienceStore.shared.adoptKept(ambienceArt(of: s), nothingOn: s.online && s.session == nil && s.music == nil) }
         if let a = (keptSong ?? status?.music)?.art, let u = URL(string: a) { ImageStore.shared.primeNow(u) }
         // The Remote's own tiles' banners decoded now, before the first frame (ImageStore.primeBanners); the rest of the
         // apps' banners kept from last time decoded off the main thread, so no tile reads the disk while drawing.
