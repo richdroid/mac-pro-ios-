@@ -140,31 +140,67 @@ struct TroubleNote: View {
 // empty page (audit item 20: the system's activity wheel alone for seconds, scroll-foot 9.85-12.6 s).
 struct WPDots: View {
     var body: some View {
-        TimelineView(.animation) { tl in
-            Canvas { c, size in
-                let t = tl.date.timeIntervalSinceReferenceDate
-                let cycle = 2.4, d: CGFloat = 4
-                for i in 0..<5 {
-                    var f = (t - Double(i) * 0.13).truncatingRemainder(dividingBy: cycle) / cycle
-                    if f < 0 { f += 1 }
-                    // In (0-0.22): eased in from off the left to 40 %; across (0.22-0.6): 40 % to 60 %; out (0.6-0.82): to past
-                    // the right; then gone until the next round.
-                    let x: Double
-                    if f < 0.22 { let k = f / 0.22; x = -0.05 + 0.45 * (1 - pow(1 - k, 3)) }
-                    else if f < 0.6 { x = 0.4 + 0.2 * (f - 0.22) / 0.38 }
-                    else if f < 0.82 { let k = (f - 0.6) / 0.22; x = 0.6 + 0.5 * k * k * k }
-                    else { continue }
-                    let r = CGRect(x: CGFloat(x) * size.width - d / 2 - CGFloat(i) * 9, y: (size.height - d) / 2, width: d, height: d)
-                    c.fill(Path(r), with: .color(S.accent))
-                }
-            }
-        }
-        .frame(height: 12)
-        .frame(maxWidth: .infinity)
-        .allowsHitTesting(false)
-        .accessibilityLabel("Loading")
+        // WP's indeterminate progress, five dots that run in from the left, drift across the middle and run out to the
+        // right. Run by Core Animation in the render server (run 173, #42: as a Canvas redrawn every frame in a TimelineView
+        // each loading page's dots drew on the main thread and waited on the render server's surfaces: pivot-charts-
+        // portrait's 1,163 ms stall at launch was RBLayer display in wait_image_queue, seven stretches' dots at once).
+        #if canImport(UIKit)
+        DotsLayer()
+            .frame(height: 12)
+            .frame(maxWidth: .infinity)
+            .allowsHitTesting(false)
+            .accessibilityLabel("Loading")
+        #else
+        Color.clear.frame(height: 12)
+        #endif
     }
 }
+#if canImport(UIKit)
+private struct DotsLayer: UIViewRepresentable {
+    func makeUIView(context: Context) -> DotsView { DotsView() }
+    func updateUIView(_ v: DotsView, context: Context) {}
+    final class DotsView: UIView {
+        private var dots: [CALayer] = []
+        private var laidFor: CGFloat = -1
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            clipsToBounds = true
+            for _ in 0..<5 {
+                let d = CALayer(); d.backgroundColor = UIColor(S.accent).cgColor
+                d.bounds = CGRect(x: 0, y: 0, width: 4, height: 4)
+                layer.addSublayer(d); dots.append(d)
+            }
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func didMoveToWindow() { super.didMoveToWindow(); laidFor = -1; setNeedsLayout() }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let w = bounds.width
+            guard window != nil, w > 0, w != laidFor else { return }
+            laidFor = w
+            let now = CACurrentMediaTime()
+            for (i, d) in dots.enumerated() {
+                d.removeAllAnimations()
+                d.position = CGPoint(x: -20, y: bounds.midY)
+                let x = CAKeyframeAnimation(keyPath: "position.x")
+                // In (0-0.22): eased in from off the left to 40 %; across (0.22-0.6): 40 % to 60 %; out (0.6-0.82): past
+                // the right; then gone until the next round. Each dot 9 pt behind the one before, 0.13 s later.
+                x.values = [-0.05, 0.4, 0.6, 1.1, 1.1].map { $0 * w - CGFloat(i) * 9 }
+                x.keyTimes = [0, 0.22, 0.6, 0.82, 1]
+                x.timingFunctions = [CAMediaTimingFunction(controlPoints: 0.215, 0.61, 0.355, 1), CAMediaTimingFunction(name: .linear),
+                                     CAMediaTimingFunction(controlPoints: 0.55, 0.055, 0.675, 0.19), CAMediaTimingFunction(name: .linear)]
+                let o = CAKeyframeAnimation(keyPath: "opacity")
+                o.values = [1, 0]; o.keyTimes = [0, 0.82, 1]; o.calculationMode = .discrete
+                let g = CAAnimationGroup()
+                g.animations = [x, o]; g.duration = 2.4; g.repeatCount = .infinity
+                g.beginTime = now + Double(i) * 0.13; g.fillMode = .backwards
+                d.add(g, forKey: "run")
+            }
+        }
+    }
+}
+#endif
 
 struct NowHero: View {
     enum Layout { case column, wide, short, stage }

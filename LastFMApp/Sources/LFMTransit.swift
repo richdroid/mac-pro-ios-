@@ -1147,6 +1147,22 @@ enum W8Warm {
     @MainActor static func run() {
         let p = W8Theme.shared.pair
         if W8Pattern.bundled(p.id) { W8Pattern.warm(p.id) } else { W8DrawnCanvas.warm(p, window: Win.bounds.size) }
+        symbols()
+    }
+    // Start's edit symbols looked up once, off the main thread (run 173 #42: start-edit held main 1162 ms, the SF Symbols
+    // catalog opened inside the first long press's update for the badges and command bar). Once per launch.
+    private static var symbolsWarm = false
+    @MainActor private static func symbols() {
+        guard !symbolsWarm else { return }
+        symbolsWarm = true
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+            let names = ["pin", "pin.slash", "arrow.up.left.and.arrow.down.right", "arrow.down.right.and.arrow.up.left", "chevron.right", "chevron.down"]
+            for n in names {
+                for w in [UIImage.SymbolWeight.light, .regular, .semibold] {
+                    _ = UIImage(systemName: n, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: w))?.preparingForDisplay()
+                }
+            }
+        }
     }
 }
 // Its two layers, one over the other along the foot (together they make the whole design: the dragon and its swirls, the
