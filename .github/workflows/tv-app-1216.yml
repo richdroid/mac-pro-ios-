@@ -210,6 +210,21 @@ jobs:
             echo "dist/tv-$name.mp4 dist/tv-$name-end.png -1" >> dist/orient.txt
             handlog $name
           }
+          # r23 (gate A on r22, A): opening on a kept reading of known contents and age. The status file is written from a
+          # scene's own reading (kept), dated now or 13 hours back (age), then the app is opened on another scene, so the
+          # first reading turns the kept face in front of the camera.
+          keptfilm() {
+            local name=$1 display=$2 kept=$3 age=$4 address=$5; shift 5
+            xcrun simctl terminate "$DEVICE" local.macpro.TV > /dev/null 2>&1 || true
+            local c; c=$(xcrun simctl get_app_container "$DEVICE" local.macpro.TV data 2>/dev/null)
+            if [ -n "$c" ]; then
+              mkdir -p "$c/Library/Caches"
+              curl -s $M/$kept/api/tv/status -o "$c/Library/Caches/tv.json"
+              if [ "$age" = old ]; then touch -t $(date -v-13H +%Y%m%d%H%M.%S) "$c/Library/Caches/tv.json"; fi
+              echo "kept $name: $kept $age $(stat -f '%Sm' "$c/Library/Caches/tv.json") $(head -c 160 "$c/Library/Caches/tv.json")"
+            else echo "no container for $name" | tee -a dist/PROBLEMS.txt; fi
+            film $name $display 16 $address "$@"
+          }
           # Every screen in one posture.
           sweep() {
             local d=$1 p=$2
@@ -253,6 +268,11 @@ jobs:
               # Opened, then closed by its own close 3 s later (gate A on r7: the close was never filmed).
               film episodes-$p $d 16 $M/repisode -tab 0 -pose episodesclose
               film cold-open-$p $d 14 $M/repisode -tab 0
+              # r23: an old kept song opening on a film, a recent kept song opening on the same song, an old kept film opening
+              # on the home screen.
+              keptfilm kept-old-song-$p $d rmint old $M/rfilm -tab 0
+              keptfilm kept-recent-song-$p $d rmint recent $M/rmint -tab 0
+              keptfilm kept-old-film-$p $d rfilm old $M/ridle -tab 0
               film music-$p $d 16 $M/rmint -tab 2
               # Opened at 4 s and closed 3 s later; long enough now to film the close (gate A on r8: it ended with Up next open).
               # r10: Up next is one layout with the player (one cover, one title, one key); this film shows its open and close.
