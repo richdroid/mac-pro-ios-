@@ -235,11 +235,14 @@ heavy_launch() {
     prof_record_mode $PROF_MODE $n $secs --launch -- "$app" -launchLog YES -hitchLog YES "$@"
     prof_ok $n && ok=1
   fi
+  # Run 175: --launch sat at "Launching process" for 10 minutes and the all-processes fallback never finished writing
+  # (rc 137 twice, 22 minutes, no trace). The fallback is now the attach that records every motion: the app launched by
+  # simctl and recorded from its pid at once, which misses pre-main (the simulator's, not ours) but holds App.init to
+  # the first frame, the part that is ours. Short grace: a hang costs 4 minutes, not 11.
   if [ $ok = 0 ]; then
     xcrun simctl terminate "$DEVICE" $APP 2>/dev/null; sleep 2
-    ( prof_record_mode $PROF_MODE $n $((secs + 4)) --all-processes ) & local P=$!
-    sleep 5; xcrun simctl launch "$DEVICE" $APP -launchLog YES -hitchLog YES "$@"
-    wait $P
+    local L PID; L=$(xcrun simctl launch "$DEVICE" $APP -launchLog YES -hitchLog YES "$@"); PID=${L##*: }
+    PROF_GRACE=240 prof_record_mode $PROF_MODE $n $secs --attach "$PID"
   fi
   c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null) && { cp "$c/Library/Caches/launch-log.txt" dist/launch-$n.txt; cp "$c/Library/Caches/hitches.txt" dist/hitches-$n.txt; } 2>/dev/null
   xcrun simctl terminate "$DEVICE" $APP 2>/dev/null

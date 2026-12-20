@@ -333,14 +333,17 @@ jobs:
           . ci/lfm-prof.sh
           export PROF_MODE=sim PROF_GRACE=420
           date
+          # The launch first, on its own (run 175: recorded third it never began and both tries were killed, rc 137): an
+          # 8 s window holds App.init to the first frame (4.3-6.9 s on CI), and less to write; 5 minutes' grace.
+          PROF_GRACE=300 heavy_launch prof-launch 1 8 -tab 0
+          prof_pub prof-launch
+          date
           STEPS="shot:2 landscape:4 shot:2 portrait:6 shot:2" heavy_motion prof-posture-home 1 26 -hub home
           prof_pub prof-posture-home
           flat
           Y=0.55 STEPS="shot:3 tap=0.2,0.5:1 shot:3 shot:3" heavy_motion prof-walk-hub-open 3 12 -hub home
           prof_pub prof-walk-hub-open
           folded
-          PROF_GRACE=600 heavy_launch prof-launch 1 12 -tab 0
-          prof_pub prof-launch
           date
           folded
           # Which moving thing costs the frames (run 41): his page at rest with a song on, then with nothing on, then today. Their frame times go up at once, before the long films.
