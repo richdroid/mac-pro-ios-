@@ -311,12 +311,13 @@ struct ChartsTab: View {
                         // The section's own header names it (run 133: "top albums" twice). Until the list is in, dots, and
                         // the 12 weeks' chart only under the list: it stood alone at the top, then the list arrived over it and
                         // pushed it down ~3 s in (run 140 whole-app review blocker 3).
-                        if m.entries.isEmpty {
-                            WPDots().padding(.vertical, S.head).frame(maxWidth: .infinity)
-                        } else {
-                            VStack(alignment: .leading, spacing: S.section) { list(m.entries, titled: false); BumpSection() }
-                                .onAppear { FilmReady.mark("charts-list") }
+                        // Open flat too, the ghost ranks while it's worked out, then the rows in their places (run 174 review,
+                        // #90: a bare header 0.9 s, then the rows).
+                        VStack(alignment: .leading, spacing: S.section) {
+                            list(m.entries, titled: false, loading: m.cache[m.key(m.period, m.kind)] == nil)
+                            if !m.entries.isEmpty { BumpSection() }
                         }
+                        .onChange(of: m.entries.isEmpty, initial: true) { _, e in if !e { FilmReady.mark("charts-list") } }
                     },
                     Panel(2, "world") { WorldChart(kind: m.kind) },
                 ], width: { $0 == 0 ? 440 : 520 })
@@ -333,10 +334,8 @@ struct ChartsTab: View {
                     Page(top: top) {
                         VStack(alignment: .leading, spacing: S.section) {
                             // Never a bare pane while a stretch is worked out: the spinner, or the note when it's empty.
-                            if m.entries.isEmpty {
-                                if m.cache[m.key(m.period, m.kind)] == nil {
-                                    WPDots().padding(.vertical, S.head)
-                                } else if !Store.shared.trouble {
+                            if m.entries.isEmpty, m.cache[m.key(m.period, m.kind)] != nil {
+                                if !Store.shared.trouble {
                                     // (Last.fm gone: the left pane's card says so; this one doesn't call it empty.)
                                     Text("Nothing in the top \(m.kind.noun) for this stretch.").font(.zune(.body)).foregroundStyle(S.soft)
                                         .padding(.horizontal, S.margin)
@@ -412,10 +411,10 @@ struct ChartsTab: View {
         let hit = m.cache[m.key(p, m.kind)] ?? (p == m.period ? (m.entries, m.summary) : ([], nil))
         // A spinner only while it's being worked out: a stretch with nothing in it (a quiet past week) or a chart
         // Last.fm didn't send says so, instead of spinning for ever.
-        if hit.0.isEmpty {
-            if m.cache[m.key(p, m.kind)] == nil {
-                WPDots().padding(.vertical, S.head)
-            } else if Store.shared.trouble {
+        // While it's worked out, nothing here: the list's ghost ranks say so (run 174 review, #90: dots stood over the figures'
+        // empty place, then went as the figures came in, and "top artists" jumped ~23 pt on the frame the rows came).
+        if hit.0.isEmpty, m.cache[m.key(p, m.kind)] != nil {
+            if Store.shared.trouble {
                 // The same card as on his page and Now, not bare grey words (run 35); here nothing was kept.
                 TroubleNote(nothing: true).padding(.horizontal, S.margin).clearOfStrip().padding(.vertical, S.head)
             } else {
@@ -475,7 +474,15 @@ struct ChartsTab: View {
     }
 
     @ViewBuilder private func figures(_ s: ChartSummary?, _ p: Period) -> some View {
-        if let s {
+        if let s { figuresRow(s, p) }
+        else if m.cache[m.key(p, m.kind)] == nil {
+            // Its room kept while the chart is worked out (run 174 review, #90: the figures row had no place, so the heading
+            // and the ghost ranks under it jumped down when it came): the same row, unseen, at its own height.
+            figuresRow(ChartSummary(plays: 8888, secs: 360000, artists: 888, albums: 888, tracks: 888, change: 0.88), p)
+                .hidden().accessibilityHidden(true)
+        }
+    }
+    @ViewBuilder private func figuresRow(_ s: ChartSummary, _ p: Period) -> some View {
             let size: CGFloat = figuresWidth < 440 ? 50 : 64
             VStack(alignment: .leading, spacing: S.inner) {
                 HStack(alignment: .lastTextBaseline, spacing: S.figures) {
@@ -508,7 +515,6 @@ struct ChartsTab: View {
                 if !folded { smallFigures(s) }
             }
             .padding(.horizontal, S.margin)
-        }
     }
     // Folded, under 440 pt for the figures: the pivot's chart puts the small figures after the list.
     private var folded: Bool { figuresWidth < 440 && !pane }
@@ -571,12 +577,21 @@ struct ChartsTab: View {
     // page, so a tap built ~100 rows with covers on each built page at once, inside an animation (his phone, build 85:
     // a charts tap held the main thread 2.1 s).
     @ViewBuilder private func list(_ entries: [Entry], current: Bool = true, titled: Bool = true, loading: Bool = false) -> some View {
-        if entries.isEmpty && loading {
-            // Never a bare header while the chart is worked out (run 173 review, #90: 0.4-1.0 s of header alone, then the
-            // rows): the list's own shape, its ranks and cover places, rising in as WP7's list does; the rows take their
-            // places when they come.
-            ChartGhost(title: titled ? "top \(m.kind.noun)" : nil)
-        } else if !entries.isEmpty {
+        // The ghost and the rows in one place (run 174 review, #90: the ghost ranks went, one bare frame, then the rows rose
+        // in from 28 pt below): the rows fade in where the ghost's ranks stand while the ghost fades out over them, so the
+        // heading and every rank stay put and no frame is ever bare.
+        ZStack(alignment: .topLeading) {
+            if entries.isEmpty && loading {
+                // Never a bare header while the chart is worked out (run 173 review, #90): the list's own shape, its ranks
+                // and cover places, rising in as WP7's list does; the rows take their places when they come.
+                ChartGhost(title: titled ? "top \(m.kind.noun)" : nil)
+                    .transition(.opacity.animation(.linear(duration: 0.22)))
+            }
+            rows(entries, current: current, titled: titled)
+        }
+    }
+    @ViewBuilder private func rows(_ entries: [Entry], current: Bool, titled: Bool) -> some View {
+        if !entries.isEmpty {
             let open = all && current
             let shown = open ? entries : Array(entries.prefix(10))
             VStack(alignment: .leading, spacing: S.head) {
@@ -584,7 +599,7 @@ struct ChartsTab: View {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { i, e in
                         EntryRow(e: e, context: "chart", peak: entries.first?.plays)
-                            .modifier(ArrivesLate(until: current ? m.entering(m.period) : .distantPast, index: 1 + i))
+                            .modifier(ArrivesLate(until: current ? m.entering(m.period) : .distantPast, index: 1 + i, rise: 0))
                             // The films tap the first row of the chart in front by name (run 172: a fraction missed it).
                             .modifier(FilmAim(name: current && e.id == shown.first?.id ? "row1" : ""))
                     }

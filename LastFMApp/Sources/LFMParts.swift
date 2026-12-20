@@ -132,7 +132,10 @@ struct RankShade: View {
 enum ListItem {
     // Open flat, Windows 8's list item (F30): the title Semibold and the line under it Regular, one size (its 11 pt, scaled
     // to the phone's page), the line in the subtle colour.
-    static func title(_ w8: Bool) -> Font { w8 ? .zune(size: 15, .semibold) : .zune(size: 30, .light) }
+    // Run 174 review (#18): open flat the chart's rows read small and heavy beside Discover's large light ones; the app's
+    // ramp is light everywhere (no bold), so the W8 item title is Windows 8.1's Subheader (20 pt Light, here 22) over the
+    // regular line, one voice with the hubs' "for you" rows.
+    static func title(_ w8: Bool) -> Font { w8 ? .zune(size: 22, .light) : .zune(size: 30, .light) }
     static func line(_ w8: Bool) -> Font { w8 ? .zune(size: 15) : .zune(size: 19) }
     static func art(_ w8: Bool) -> CGFloat { w8 ? S.art : 60 }
 }
