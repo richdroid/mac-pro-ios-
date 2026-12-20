@@ -146,12 +146,29 @@ struct RotationMosaic: View {
     }
     private func load() async {
         let to = Int(Clock.now.timeIntervalSince1970) + 1, from = to - 7 * 86400
-        guard sync.complete || sync.coveredFrom <= from else { return }
+        guard sync.complete || sync.coveredFrom <= from else {
+            // Nothing kept and his week not read yet (a first launch): his last plays counted by album meanwhile, so the
+            // profile's first screen is never a mosaic's hole (run 173 review, #4: the upright profile half empty).
+            if albums.count < 3 { let r = Self.fromRecent(store.recent, since: from); if r.count >= 3 { albums = r } }
+            return
+        }
         let list = await HistoryDB.reader.top(.albums, from: from, to: to, limit: 9, median: LengthFill.shared.median)
         // In place, no animation of its own: the tiles keep their places and only what changed changes.
         guard list.map(\.id) != albums.map(\.id) || list.map(\.plays) != albums.map(\.plays) else { return }
         albums = list
         Self.keep(list)
+    }
+    // His recent plays (the last 200 Last.fm sent) counted by album, most played first.
+    static func fromRecent(_ recent: [Scrobble], since: Int) -> [Entry] {
+        var count: [String: Int] = [:], first: [String: Scrobble] = [:], order: [String] = []
+        for s in recent where !s.album.isEmpty && (s.date.map { Int($0.timeIntervalSince1970) >= since } ?? true) {
+            let k = (s.artist + "|" + s.album).lowercased()
+            if first[k] == nil { first[k] = s; order.append(k) }
+            count[k, default: 0] += 1
+        }
+        return order.sorted { (count[$0] ?? 0) > (count[$1] ?? 0) }.prefix(9).compactMap { k in
+            first[k].map { Entry(kind: .albums, artist: $0.artist, album: $0.album, track: "", plays: count[k] ?? 0, image: $0.image) }
+        }
     }
     // The last list on the disk: artist, album, cover and plays are all a tile needs.
     private static var file: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent(LastFM.shared.mock ? "rotation-mock.json" : "rotation.json") }

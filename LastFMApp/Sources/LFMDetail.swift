@@ -852,14 +852,56 @@ struct BioPage: View {
         // Open flat a Windows 8.1 hub: the text in one column that stays on its side of the hinge (run 157 early review: the
         // lines ran straight across it).
         if pane {
-            W8Hub(title: artist, sections: [
-                Panel(0, "biography") { paragraphs.padding(.horizontal, S.margin) },
-            ], width: { _ in 560 })
+            // Flowed into W8's reading columns across the screen, panning on as a hub does (run 173 review, #4: one column
+            // at the left and two thirds of the screen empty), the licence at the end of the last.
+            let cols = text.map { Self.columns($0, height: Win.bounds.height) } ?? []
+            W8Hub(title: artist, sections: cols.isEmpty ? [Panel(0, "biography") { WPDots().padding(.horizontal, S.margin) }]
+                  : cols.enumerated().map { i, c in Panel(i, i == 0 ? "biography" : "") { column(c, last: i == cols.count - 1).padding(.horizontal, S.margin) } },
+                  width: { _ in 440 })
             .background { Backdrop(ref: Seed.art[artist] ?? ArtRef(artist: artist, album: "", url: nil), dim: 0.35) }
             .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .task { await load() }
         } else { phone }
+    }
+    private func column(_ ps: [String], last: Bool) -> some View {
+        VStack(alignment: .leading, spacing: S.head) {
+            ForEach(Array(ps.enumerated()), id: \.offset) { _, p in
+                Text(p).font(.zune(size: 20)).foregroundStyle(.white.opacity(0.92)).fixedSize(horizontal: false, vertical: true)
+            }
+            if last {
+                Text("From Last.fm. User-contributed text under the Creative Commons By-SA licence.")
+                    .font(.zune(size: 18.667)).foregroundStyle(S.soft).padding(.top, S.head)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .transition(.opacity)
+    }
+    // The paragraphs dealt into columns of about a screen's height at 20 pt in a 440 pt column (≈ 46 characters a line,
+    // 26 pt a line); a paragraph longer than the room left is broken between sentences.
+    static func columns(_ text: String, height: CGFloat) -> [[String]] {
+        let u = min(1.15, max(0.8, height / 768))
+        let lines = max(8, Int((height - 140 * u - max(50 * u, 24) - 44 * u - 40) / 26))
+        let cap = lines * 46
+        var out: [[String]] = [[]], used = 0
+        func put(_ p: String) {
+            let cost = (p.count / 46 + 1) * 46 + 46 / 2
+            if used + cost > cap, !(out.last?.isEmpty ?? true) { out.append([]); used = 0 }
+            out[out.count - 1].append(p); used += cost
+        }
+        for raw in text.components(separatedBy: "\n\n") {
+            let p = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !p.isEmpty else { continue }
+            if (p.count / 46 + 1) * 46 <= cap - used || p.count < cap / 3 { put(p); continue }
+            // Long: sentence by sentence, as many as fit, the rest on in the next column.
+            var cur = ""
+            for sentence in p.split(separator: ". ", omittingEmptySubsequences: false).map(String.init) {
+                let next = cur.isEmpty ? sentence : cur + ". " + sentence
+                if (next.count / 46 + 1) * 46 > cap - used, !cur.isEmpty { put(cur + "."); cur = sentence } else { cur = next }
+            }
+            if !cur.isEmpty { put(cur) }
+        }
+        return out.filter { !$0.isEmpty }
     }
     @ViewBuilder private var paragraphs: some View {
         if let text {

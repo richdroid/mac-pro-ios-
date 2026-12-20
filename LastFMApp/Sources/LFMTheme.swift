@@ -51,10 +51,13 @@ struct HubTitle: View {
         // The size chosen in the same layout pass that draws it, from the width offered: it was measured after the first
         // frame, so a long title drew at full size for a frame, then shrank (run 39 review, fault 9). Steps of 5 %
         // down to the least; past that a title keeps its size (runs off), his own name stays at its least.
-        let steps = stride(from: 1.0, through: Double(least) - 0.001, by: -0.05).map { CGFloat($0) }
+        // Folded (the side strip beside it, 466 pt of glass) a page's name steps down to 70 % before it is cut (run 173
+        // review: "velvet garde", "the past 3 d" stood cut at the strip in the folded stills); wider, WP's one size.
+        let floor = strip > 0 ? min(least, 0.7) : least
+        let steps = stride(from: 1.0, through: Double(floor) - 0.001, by: -0.05).map { CGFloat($0) }
         ViewThatFits(in: .horizontal) {
             ForEach(steps, id: \.self) { s in line(base, s).padding(.trailing, S.margin) }
-            line(base, least < 0.7 ? least : 1)
+            line(base, floor < 0.7 ? floor : 1)
         }
         // Both bounds, so the frame is the page's width however long the name: with only a maximum it took the text's
         // own width, and a long album's title pushed the whole page off the left edge (run 11).

@@ -160,7 +160,11 @@ struct DatePickPage: View {
                 }
                 .padding(.horizontal, S.margin)
             },
-        ], width: { _ in 400 })
+            // The month around the day, as Windows 8.1's Calendar shows a month (run 173 review, #4: the drop-downs alone
+            // left two thirds of the screen empty): each day tinted by how much he played it, the stretch he is choosing
+            // marked, the day chosen outlined; a tap chooses a day.
+            Panel(1, "the month") { W8Month(day: $day, from: from).padding(.horizontal, S.margin) },
+        ], width: { $0 == 0 ? 400 : 460 })
         .background { Backdrop(ref: Ground.hubs.pick?.ref, dim: 0.2) }
     }
     private var phone: some View {
@@ -328,5 +332,56 @@ struct W8DateField: View {
     }
     private func set(_ y: Int, _ m: Int, _ d: Int) {
         day = min(LocalDay.key(year: y, month: m, day: min(d, LocalDay.daysIn(month: m, year: y))), LocalDay.today)
+    }
+}
+
+// A month as Windows 8.1's Calendar sets it: its name in Segoe UI Light, the weekdays' initials, the days in squares. Each day
+// carries his plays as the accent's strength; the stretch being chosen (from the other end to this day) is lit; the chosen day
+// is outlined; days to come are dim and can't be chosen.
+struct W8Month: View {
+    @Binding var day: Int
+    let from: Bool
+    var body: some View {
+        let p = LocalDay.parts(day)
+        let first = LocalDay.key(year: p.year, month: p.month, day: 1)
+        let n = LocalDay.daysIn(month: p.month, year: p.year)
+        let cal = Calendar.current
+        let wd = cal.component(.weekday, from: LocalDay.date(first).addingTimeInterval(43200))
+        let lead = (wd - cal.firstWeekday + 7) % 7
+        let days = Store.shared.insights.days
+        let peak = max(1, (0..<n).map { days[first + $0] ?? 0 }.max() ?? 1)
+        let other = from ? RangeChoice.shared.toDay : RangeChoice.shared.fromDay
+        let lo = min(day, other), hi = max(day, other)
+        let today = LocalDay.today
+        let names = cal.veryShortStandaloneWeekdaySymbols
+        let cell: CGFloat = 52, gap: CGFloat = 4
+        VStack(alignment: .leading, spacing: 12) {
+            Text("\(cal.monthSymbols[p.month - 1].lowercased()) \(String(p.year))").font(.w8UI(28, .light)).foregroundStyle(.white)
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: gap), count: 7), alignment: .leading, spacing: gap) {
+                ForEach(0..<7, id: \.self) { i in
+                    Text(names[(i + cal.firstWeekday - 1) % 7].lowercased()).font(.w8UI(13)).foregroundStyle(Z.subtle)
+                        .frame(width: cell, alignment: .leading)
+                }
+                ForEach(0..<lead, id: \.self) { _ in Color.clear.frame(width: cell, height: cell) }
+                ForEach(0..<n, id: \.self) { i in
+                    let k = first + i
+                    let plays = days[k] ?? 0
+                    let ahead = k > today
+                    Button { if !ahead { day = k } } label: {
+                        ZStack(alignment: .topLeading) {
+                            Rectangle().fill(S.accent.opacity(plays > 0 ? 0.18 + 0.72 * Double(plays) / Double(peak) : 0.06))
+                            if k >= lo && k <= hi { Rectangle().fill(.white.opacity(0.12)) }
+                            Text("\(i + 1)").font(.w8UI(15)).foregroundStyle(.white.opacity(ahead ? 0.3 : 1)).padding(6)
+                        }
+                        .frame(width: cell, height: cell)
+                        .overlay(Rectangle().strokeBorder(.white, lineWidth: k == day ? 2 : 0))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(W8Press())
+                    .disabled(ahead)
+                    .accessibilityLabel("\(i + 1), \(plays == 1 ? "1 play" : "\(plays) plays")")
+                }
+            }
+        }
     }
 }

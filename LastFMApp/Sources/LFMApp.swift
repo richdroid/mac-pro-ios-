@@ -209,7 +209,7 @@ struct RootView: View {
                 withTransaction(t) { stack.wrappedValue.append(.hub(h, panel)) }
             }
         }
-        return PaneReader {
+        return PaneReader { SidewaysPane {
             NavigationStack(path: $path) {
                 HomeView()
                     .restsWhileMoving("home")
@@ -237,7 +237,7 @@ struct RootView: View {
             .environment(\.zoomSpace, space)
             .environment(\.openRoute, opener)
             .tint(.white)
-        }
+        } }
         // WP7's ContextMenu (LFMPin.swift): the page behind, as a picture, zooms to 0.94 while an item's menu is open.
         .overlay { PinMenuLayer() }
         // WP's progress dots across the top edge while a refresh he asked for takes over half a second (Store.asking).
@@ -459,4 +459,21 @@ extension EnvironmentValues {
     static func turnOut() -> AnyObject? { nil }
     static func restore(_ l: AnyObject?) {}
     #endif
+}
+
+// Folded and turned sideways (short and wide) the app is Windows 8's throughout, as Start already is there and every push is
+// (W8.on): its hubs and pages too, not WP pivots turned on their side (run 173 review: folded landscape had the W8 Start
+// beside a sideways WP now-playing pivot, two languages in one posture). Upright and folded stay WP's.
+private struct SidewaysPane<C: View>: View {
+    @Environment(\.paneLayout) private var pane
+    @State private var sideways = { let b = Win.bounds.size; return b.width > b.height && b.height < 500 }()
+    @ViewBuilder let content: () -> C
+    var body: some View {
+        content()
+            .environment(\.paneLayout, pane || sideways)
+            .background {
+                Color.clear.ignoresSafeArea()
+                    .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height && $0.size.height < 500 } action: { sideways = $0 }
+            }
+    }
 }

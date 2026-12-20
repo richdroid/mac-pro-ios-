@@ -20,8 +20,9 @@ private struct WaitingNote: View {
     var body: some View {
         VStack(alignment: .leading, spacing: S.head) {
             Text("not set up").font(.zuneLower(size: 54)).tracking(-1).foregroundStyle(.white)
-            // Plain words for him, not the build's (run 172 review: "in this copy of the app").
-            Text("This build has no Last.fm key for sending plays, so nothing is sent from this phone. Your history still comes from Last.fm.")
+            // Plain words for him, never the build's (run 172 review: "in this copy of the app"; run 173: "build", "key").
+            // Only a build signed without Last.fm's secret shows it (CI's); his signed builds have it.
+            Text("Rotation can't send your plays to Last.fm yet, so nothing goes from this phone. Your history still comes in from Last.fm as always.")
                 .font(.zune(.body)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, S.margin)

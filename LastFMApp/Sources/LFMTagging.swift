@@ -78,15 +78,32 @@ struct TagEditPage: View {
         // Open flat a Windows 8.1 hub under the thing's name (run 157 early review: WP's caps title and controls open flat):
         // "yours" with the new-tag box, then "add".
         if pane {
-            W8Hub(title: name, sections: [
-                Panel(0, "yours") { VStack(alignment: .leading, spacing: S.section) { newRow; section(nil, ed.mine, empty: ed.loaded ? "No tags of yours on it yet." : nil) } },
-                Panel(1, "add") { section(nil, ed.suggested, empty: nil) },
-            ], width: { _ in 440 })
+            // The tags to add flow on in columns across the screen, as a W8 hub's groups do (run 173 review, #4: one column
+            // of them at the left, most of the screen empty).
+            W8Hub(title: name, sections: hubSections, width: { _ in 400 })
             .background { Backdrop(ref: ref.ref) }
             .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .task { await ed.load() }
         } else { phone }
+    }
+    private var hubSections: [Panel] {
+        let u: CGFloat = min(1.15, max(0.8, Win.bounds.height / 768))
+        let room: CGFloat = Win.bounds.height - 140 * u - max(50 * u, 24) - 44 * u - 24
+        let per: Int = max(4, Int(room / 56))
+        let tags: [String] = ed.suggested
+        var out: [Panel] = [Panel(0, "yours") { yours }]
+        var i = 0
+        while i < max(1, tags.count) {
+            let c: [String] = Array(tags.dropFirst(i).prefix(per))
+            let n = out.count
+            out.append(Panel(n, n == 1 ? "add" : "") { section(nil, c, empty: nil) })
+            i += per
+        }
+        return out
+    }
+    private var yours: some View {
+        VStack(alignment: .leading, spacing: S.section) { newRow; section(nil, ed.mine, empty: ed.loaded ? "No tags of yours on it yet." : nil) }
     }
     private var newRow: some View {
         HStack(spacing: S.gap) {
