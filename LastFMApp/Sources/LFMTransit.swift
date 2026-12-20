@@ -251,6 +251,7 @@ struct ArrivesLate: ViewModifier {
     func body(content: Content) -> some View {
         let hidden = entering && !shown && !still
         content
+            .entranceLayer()
             .opacity(hidden ? Enters.hiddenAlpha : 1)
             .offset(y: hidden ? rise : 0)
             .onAppear {
@@ -286,13 +287,24 @@ struct Enters: ViewModifier {
     // was rasterised for the first time in the frame its entrance began (stall 384 ms in CABackingStoreUpdate under the
     // commit, tap-artist-portrait t 14.67), and a SwiftUI entrance runs on the main thread: the stall ate it. At 0.001 the
     // parts are drawn with the page's first frame, before the turn-in, and the entrance only changes their opacity.
-    static let hiddenAlpha = 0.001
+    // Run 176 (lastfm 8bee247) undid it: drawn in the first frame, the hidden parts made the page's first commit the costly
+    // one. tap-artist-portrait: the page turned in as an empty box of its ground (film 27.80-28.10) while the main thread
+    // spent 17.22-17.9 s in CA layout_and_display (CABackingStoreUpdate, RBLayer display waiting on its workers), and every
+    // figure, the tide and the songs came in one frame at 28.20 (their stagger had run out inside the stall); first tap to
+    // motion 755 ms against 471, Start -> now playing 1276 against 1027. Hidden is 0 again (SwiftUI leaves it out of the
+    // first frame); `entersAlpha` (a launch argument) keeps the 176 value reachable for the probe's comparison.
+    static let hiddenAlpha: Double = UserDefaults.standard.object(forKey: "entersAlpha") != nil ? UserDefaults.standard.double(forKey: "entersAlpha") : 0
+    // How an entering part is drawn (probe 177's comparison, launch argument `entersIsolate`): 0 in the page's own drawing,
+    // 1 its own offscreen layer (drawingGroup), 2 a compositing group. A part in the page's shared drawing makes every frame
+    // of its rise and fade redraw that drawing on the main thread (the 650 ms of RBLayer display above).
+    static let isolate: Int = UserDefaults.standard.integer(forKey: "entersIsolate")
     func body(content: Content) -> some View {
         let t = TurnState.shared
         // In once the page is coming in (its turn-in has begun) or has landed.
         let open = t.quiet || t.arriving
         let on = shown || offscreen || (still && ready && open)
         content
+            .entranceLayer()
             .opacity(on ? 1 : Self.hiddenAlpha)
             .offset(y: on || still ? 0 : 24)
             .onAppear { decide(open) }
@@ -318,6 +330,14 @@ struct Enters: ViewModifier {
 }
 extension View {
     func enters(_ index: Int, ready: Bool = true) -> some View { modifier(Enters(index: index, ready: ready)) }
+    // Fixed for the process (a launch argument), so a part's structure never changes under it.
+    @ViewBuilder func entranceLayer() -> some View {
+        switch Enters.isolate {
+        case 1: drawingGroup()
+        case 2: compositingGroup()
+        default: self
+        }
+    }
 }
 private struct EntranceIndexKey: EnvironmentKey { static let defaultValue = 0 }
 extension EnvironmentValues {
