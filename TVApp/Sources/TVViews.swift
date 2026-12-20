@@ -23,6 +23,7 @@ struct TVApp: App {
         }
         #endif
         Task.detached(priority: .utility) { TVShortcuts.updateAppShortcutParameters() }
+        if SwipeLog.on { ImageStore.log = { PicLog.note($0) } }
         // Must be known before launch finishes: the Now Playing card's occasional refresh while the app is closed.
         #if os(iOS)
         TVBackground.register()
@@ -1121,6 +1122,15 @@ struct MirrorView: View {
         // on its art (gate A on r10, A: upright 41.633 s, folded 31.115 s).
         let bare = next != nil && next == model.turnBare && drawn != .some(next)
         let film = bare ? nil : next.flatMap { ImageStore.shared.ready($0) ? $0 : nil } ?? (drawn ?? next)
+        // What the picture is drawn from, for the build's logs (gate brief r12, A: the folded cold open's cut had no trace).
+        let source: String = {
+            func name(_ u: URL?) -> String { u.map { $0.lastPathComponent.isEmpty ? $0.absoluteString : $0.lastPathComponent } ?? "none" }
+            if bare { return "title card (turn ran out) for " + name(next) }
+            if let film { return (model.staleStatus ? "kept " : film == next ? "fresh " : "held ") + name(film) + (film != next ? ", waiting for " + name(next) : "") }
+            if let s = model.starting, !s.played { return "starting" }
+            if model.mirrorLive && model.filmOnScreen && next == nil && !lookingUp { return "no poster" }
+            return model.mirrorLive ? "screen" : "off"
+        }()
         ZStack {
             Color.black.opacity(0.35).zIndex(-2)
             if bare {
@@ -1175,9 +1185,13 @@ struct MirrorView: View {
         // Every other change of what the picture is (the live screen to a poster's place, hidden and shown again) fades
         // the same way: the live picture cut to the TV glyph the frame a film's status came in, before its poster was
         // known (tv21 posture-remote 9.06 → 9.15 s), and hiding the screen swapped it for the blurred art in one frame.
-        .settledAnimation(PictureTurn.curve, value: look)
+        .settledAnimation(PictureTurn.curve, value: look, evenQuiet: true)
+        .onChange(of: source, initial: true) { was, now in
+            PicLog.note("picture \(was == now ? "first" : was) -> \(now)" + PicLog.state(model))
+        }
         .task(id: self.film) {
             let next = self.film
+            let asked = Date()
             guard let current = drawn else {
                 drawn = .some(next)
                 if let next, !model.staleStatus { UserDefaults.standard.set(next.absoluteString, forKey: Self.keptKey); ImageStore.shared.keepOnDisk(next) }
@@ -1197,6 +1211,7 @@ struct MirrorView: View {
             // with the poster in its right third).
             if let next, !ImageStore.shared.ready(next) { await ImageStore.shared.prepare(next) }
             if Task.isCancelled { return }
+            PicLog.note(String(format: "picture drawn %@ %.0f ms after it was asked for", next?.lastPathComponent ?? "none", Date().timeIntervalSince(asked) * 1000) + PicLog.state(model))
             drawn = .some(next)
             PictureTurn.shared.set(false)
             if !model.staleStatus {
@@ -1210,20 +1225,23 @@ struct MirrorView: View {
         .onScreen { model.mirrorShown($0) }
     }
 }
-// The Remote's pictures change over each other: the new one fades in on top over the first 60 % of the turn while the one
-// going stays whole underneath, then the old one goes under the new one, which by then covers it. Two opacity transitions
+// The Remote's pictures change over each other: the new one fades in on top while the one going stays whole underneath,
+// then the old one goes under the new one, which by then covers it. Two opacity transitions
 // faded the old one out as the new one came in, so midway the picture was darker than either (gate A on r10, A: episode
 // to film 41.782 s (81,47,44), between the orange (207,81,40) and Heat (88,66,70); home to song 57.140 s). A poster on its
 // blur lets a little of what is under it through, so the old one can't simply be cut at the end: it fades under.
+// The new one fades in over the whole of the turn, as the words, times and bar do (each a plain crossfade on the same curve),
+// so nothing leads by a frame: r12 had it whole at 60 %, ahead of the words on episode to film (gate brief r12, A). The old
+// one stays whole under it for the first 80 % and fades under only in the last 20 %, by when the new one all but covers it.
 private struct SwapIn: ViewModifier, Animatable {
     var p: Double
     var animatableData: Double { get { p } set { p = newValue } }
-    func body(content: Content) -> some View { content.opacity(min(1, p / 0.6)) }
+    func body(content: Content) -> some View { content.opacity(min(1, max(0, p))) }
 }
 private struct SwapOut: ViewModifier, Animatable {
     var p: Double
     var animatableData: Double { get { p } set { p = newValue } }
-    func body(content: Content) -> some View { content.opacity(min(1, p / 0.4)).zIndex(p < 1 ? -1 : 0) }
+    func body(content: Content) -> some View { content.opacity(min(1, p / 0.2)).zIndex(p < 1 ? -1 : 0) }
 }
 extension AnyTransition {
     static var pictureSwap: AnyTransition {
@@ -1233,6 +1251,19 @@ extension AnyTransition {
 }
 // While the Remote's picture is on its way to new art (loading it, the old one still drawn), the words on it wait too, so a
 // title never names a picture that isn't there yet (G-TV-03, "this isnt even whats on tv dude").
+// Every change of the Remote's picture, its words and the wall, with the wall clock, in the build's films (-swipeLog YES):
+// what the picture was drawn from (kept, fresh, held for a turn, the turn's title card), when, and whether the reading was
+// held or quiet then, so a cut or a mismatch in a film can be read off the log (gate brief r12, A).
+enum PicLog {
+    static func note(_ s: String) {
+        guard SwipeLog.on else { return }
+        SwipeLog.note(String(format: "pic %.3f ", Date().timeIntervalSince1970) + s)
+    }
+    @MainActor static func state(_ m: TVModel) -> String {
+        guard SwipeLog.on else { return "" }
+        return " [\(m.staleStatus ? "stale" : "fresh")\(m.turning ? ", turn held" : "")\(PictureTurn.shared.waiting ? ", words waiting" : "")\(SettleQuiet.quiet ? ", quiet" : "")]"
+    }
+}
 @MainActor final class PictureTurn: ObservableObject {
     static let shared = PictureTurn()
     // A change of what's on, one curve for every piece of it: the Remote's picture, the words on it, its transport and the
@@ -1259,6 +1290,7 @@ struct HeldWords: View {
         .contentTransition(.opacity)
         .animation(PictureTurn.curve, value: w)
         .onChange(of: live, initial: true) { _, v in if !hold { shown = v } }
+        .onChange(of: w) { was, now in PicLog.note("words \(was[0]) -> \(now[0])\(hold ? " (held)" : "")") }
         .task(id: turn.waiting) {
             holdOver = false
             guard turn.waiting else { shown = live; return }
@@ -1836,7 +1868,7 @@ struct RemoteTab: View {
         }
         // A song's keys for a film's (or back) as the picture turns, on its curve: the transport switched over the old picture
         // a frame before anything else moved (gate A on r9, A: remote-cycle 56.205 s).
-        .settledAnimation(PictureTurn.curve, value: musicShown)
+        .settledAnimation(PictureTurn.curve, value: musicShown, evenQuiet: true)
         .frame(width: grid.width + grid.gap).padding(.horizontal, -grid.gap / 2)
         .opacity(model.flickHandoff ? 0 : unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
     }
@@ -2117,7 +2149,9 @@ struct RemoteTab: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: TVLook.card, style: .continuous))
         .allowsHitTesting(bar && session && !musicShown)
-        .settledAnimation(.easeOut(duration: 0.25), value: named)
+        // On the turn's own curve, as the picture and the bar: on a quicker ease-out the words came up a frame ahead of the
+        // picture on idle to episode and home to song (gate brief r12, A). The first reading after opening too (evenQuiet).
+        .settledAnimation(PictureTurn.curve, value: named, evenQuiet: true)
     }
     func board(_ g: GeometryProxy, crease: CGRect?, beside: Bool = false) -> some View {
         // The board ignores the keyboard: its size is the screen's, and the keyboard's height (`kb`) is the one input that
@@ -4125,6 +4159,7 @@ final class AmbienceStore: ObservableObject {
     // Nothing on: no picture, the app's own colour, faded on the picture's curve.
     func clearNow() {
         guard image != nil || band != nil else { return }
+        PicLog.note("wall cleared")
         wanted = nil
         withAnimation(PictureTurn.curve) { under = nil; image = nil; band = nil; key = nil }
         // Nor kept for the next launch: it opens on the plain wall it closed on.
@@ -4145,6 +4180,7 @@ final class AmbienceStore: ObservableObject {
         return true
     }
     private func commit(_ entry: (art: String, image: TVImage, band: Color?)) {
+        PicLog.note("wall " + (URL(string: entry.art)?.lastPathComponent ?? entry.art))
         wanted = entry.art
         withAnimation(PictureTurn.curve) { under = image; image = entry.image; band = entry.band; key = entry.art }
         keep(entry.art, entry.image, entry.band)
