@@ -365,16 +365,19 @@ extension EnvironmentValues { var tabInFront: Bool { get { self[TabInFrontKey.se
 struct SettledAnimation<V: Equatable>: ViewModifier {
     let animation: Animation
     let value: V
+    // Fades in the first reading after opening too (SettleQuiet): the Remote's picture, which goes from the one kept from
+    // last time to what's on by one fade, never a cut (gate brief r11, A: folded cold open 10.707 -> 10.782 s).
+    var evenQuiet = false
     // A tab left is kept under the rail rather than taken down, so leaving it counts as going: back, it's simply there.
     @Environment(\.tabInFront) private var front
     @State private var settled = false
     func body(content: Content) -> some View {
         content
-            .animation(settled && !SettleQuiet.quiet ? animation : nil, value: value)
+            .animation(settled && (evenQuiet || !SettleQuiet.quiet) ? animation : nil, value: value)
             .task(id: front) { guard front else { settled = false; return }; try? await Task.sleep(nanoseconds: 400_000_000); if !Task.isCancelled { settled = true } }
             .onDisappear { settled = false }
     }
 }
 extension View {
-    func settledAnimation<V: Equatable>(_ animation: Animation, value: V) -> some View { modifier(SettledAnimation(animation: animation, value: value)) }
+    func settledAnimation<V: Equatable>(_ animation: Animation, value: V, evenQuiet: Bool = false) -> some View { modifier(SettledAnimation(animation: animation, value: value, evenQuiet: evenQuiet)) }
 }

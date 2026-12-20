@@ -1170,7 +1170,8 @@ struct MirrorView: View {
         .aspectRatio(16.0 / 9, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: TVLook.card, style: .continuous))
         // The one curve of a change of what's on: the picture, its words, the transport and the wall (PictureTurn.curve).
-        .settledAnimation(PictureTurn.curve, value: film)
+        // The first fresh reading after opening too (evenQuiet): the kept picture gives way to what's on by this same fade.
+        .settledAnimation(PictureTurn.curve, value: film, evenQuiet: true)
         // Every other change of what the picture is (the live screen to a poster's place, hidden and shown again) fades
         // the same way: the live picture cut to the TV glyph the frame a film's status came in, before its poster was
         // known (tv21 posture-remote 9.06 → 9.15 s), and hiding the screen swapped it for the blurred art in one frame.
@@ -1608,13 +1609,20 @@ struct RemoteTab: View {
     // stand-in, "Still starting", or the failed line. Whatever changes inside it, nothing around it moves (r18: the pad
     // and keys jumped 40 px the moment playing arrived).
     static let barSlot: CGFloat = 46
+    // What's on, as the picture and its words see it (TVModel.faceKey): the bar is one per thing on.
+    var barKey: String { model.status.map(TVModel.faceKey) ?? "" }
     @ViewBuilder var progress: some View {
         if session {
             ZStack {
                 if let st = model.starting, !st.played, st.failed {
                     StartingNote()
                 } else if model.videoIsCurrent, model.starting == nil || model.starting?.played == true, let s = model.status?.session {
+                    // One bar per thing on: a change of what's on crossfades the old bar and times into the new on the turn's
+                    // curve, with the words and the picture, rather than the new times and knob snapping in under the old
+                    // show's words and art in the turn's first frame (gate brief r11, A: upright 26.273 s, folded 14.157 s).
                     VideoProgress(session: s, live: !model.staleStatus && !unreachable)
+                        .id(barKey)
+                        .transition(.opacity)
                 } else if model.starting != nil {
                     // While a flicked start is under way: the bar's place, at 40 %, with "Still starting" after 8 s under it.
                     ProgressPlaceholder().opacity(0.4)
@@ -1624,6 +1632,7 @@ struct RemoteTab: View {
                 // something it didn't know (r33).
                 Color.clear
             }
+            .animation(PictureTurn.curve, value: barKey)
             .frame(height: Self.barSlot)
             .opacity(model.flickHandoff ? 0 : unreachable ? Self.dim : 1)
             .allowsHitTesting(!unreachable)
@@ -2721,11 +2730,15 @@ struct PosterOnBlur: View {
             if wide {
                 Color.clear.overlay { Art(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear } }.clipped()
             } else {
+                // The blur fills the frame at full strength, a little richer than the poster, so the picture reads as the
+                // poster's own colour edge to edge: at 70 % over black a dark poster (Heat) was a dark grey slab with the
+                // poster in its right third, like a placeholder (gate A on r10 and r11, note: tv-remote-rfilm).
                 if let soft = soft ?? url.flatMap({ ImageStore.shared.small($0, 16) }) {
-                    Color.clear.overlay { Image(tv: soft).resizable().interpolation(.high).scaledToFill() }.clipped().opacity(0.7)
+                    Color.clear.overlay { Image(tv: soft).resizable().interpolation(.high).scaledToFill() }.clipped()
+                        .saturation(1.3).brightness(0.04)
                 } else {
                     Color.clear.overlay { Art(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear } }
-                        .clipped().blur(radius: 24).opacity(0.7)
+                        .clipped().blur(radius: 24).saturation(1.3).brightness(0.04)
                 }
                 Art(url: url) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
