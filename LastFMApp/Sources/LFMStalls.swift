@@ -37,6 +37,9 @@ final class StallSampler: @unchecked Sendable {
     // (MotionProbe, whose display link runs only then: with no heartbeat between episodes it would read as one stall).
     nonisolated(unsafe) static var armed = false
     nonisolated(unsafe) static var always = false
+    // When the last stall ended (the sampling thread writes it, the namer reads it): names wait until the main thread has
+    // been on time for half a second.
+    nonisolated(unsafe) static var lastStall: CFTimeInterval = 0
     private var main: thread_act_t = 0
     private let depth = 48
     private let capacity = 600_000
@@ -73,6 +76,7 @@ final class StallSampler: @unchecked Sendable {
                 if CACurrentMediaTime() - began > 8 { break }
             }
             let ms = (CACurrentMediaTime() - began) * 1000
+            StallSampler.lastStall = CACurrentMediaTime()
             if ms >= 40, n > 0, StallSampler.armed { write(from: from, to: used, start: began - StallSampler.origin, ms: ms, at: began) }
             else { used = from }
         }
@@ -122,7 +126,10 @@ final class StallSampler: @unchecked Sendable {
     // all-thread profile of posture-home: write's dladdr took 411 ms inside the 3.5 s fold stall at userInteractive, and
     // in the half second it ran hardest the main thread ran 1 ms: dladdr holds dyld's loader lock, which the main
     // thread's library load at the scene change needs. The rig's own sampler was lengthening the stall it measured).
-    private let namer = DispatchQueue(label: "rotation.stalls.namer", qos: .utility)
+    // Background, and only after half a second without a stall (run 178, prof-walk-hub-open: the namer took 860 ms of CPU
+    // in the two seconds after the open-flat tap, 148-175 ms of every 250, dladdr 510 of it, beside the main thread
+    // building the page on a runner of few cores: the rig lengthened the very stalls it names, and the films' tap times).
+    private let namer = DispatchQueue(label: "rotation.stalls.namer", qos: .background)
     private var names: [UInt64: String] = [:]
     // The loaded images' __TEXT ranges, read once from their headers: a frame's image and offset found without dladdr, whose
     // symbol search (NListSymbolTable::findClosestDefinedSymbol over the simulator's unshared libraries) burned 60-96 ms of
@@ -188,7 +195,11 @@ final class StallSampler: @unchecked Sendable {
     // Waits (on the namer queue) until the main thread's heartbeat is fresh, i.e. no stall is running now.
     private func quiet() {
         var n = 0
-        while StallSampler.armed, CACurrentMediaTime() - StallSampler.beat > 0.02, n < 400 { usleep(5_000); n += 1 }
+        while StallSampler.armed, n < 400 {
+            let now = CACurrentMediaTime()
+            if now - StallSampler.beat <= 0.02, now - StallSampler.lastStall > 0.5 { break }
+            usleep(5_000); n += 1
+        }
     }
     private func named(_ stack: [UInt64], _ count: inout Int) -> [String] {
         stack.enumerated().map { i, a in
