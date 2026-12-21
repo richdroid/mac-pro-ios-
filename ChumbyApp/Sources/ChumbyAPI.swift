@@ -864,6 +864,9 @@ enum JustOnce {
     static let suffix = " (just this once)"
     // How far after the usual time it may go: never past the next morning's.
     static let longest = 12 * 60
+    // How far before it (12-20, Richard: "make it so i can go earler"): just under twelve hours, so the ring it stands in
+    // for is always the nearest of its alarm's rings (justOnce(), below).
+    static let earliest = 12 * 60 - 5
     static func isOne(_ a: Alarm) -> Bool { a.when == "once" && a.name.hasSuffix(suffix) }
     static func name(for a: Alarm) -> String {
         let base = a.isCalendar ? String(a.name.dropFirst(Alarm.calendarPrefix.count)) : a.name.isEmpty ? "\(a.clock) \(a.meridiem) alarm" : a.name
@@ -893,13 +896,26 @@ extension ChumbyState {
     // The first "just this once" still to ring.
     func justOnce(now: Date = Date()) -> JustOnceNow? {
         guard let (one, at) = alarms.filter({ JustOnce.isOne($0) && $0.isOn }).compactMap({ a in a.nextFire(after: now).map { (a, $0) } }).min(by: { $0.1 < $1.1 }) else { return nil }
-        // The alarm it stands in for: same name before the suffix, with a ring in the 12 hours up to it.
-        let from = at.addingTimeInterval(-Double(JustOnce.longest * 60) - 60)
-        let candidates = alarms.filter { !JustOnce.isOne($0) && JustOnce.name(for: $0) == one.name }
-            .compactMap { a in ring(of: a, after: from, skip: false).flatMap { $0 <= at ? (a, $0) : nil } }
-        let best = candidates.max { $0.1 < $1.1 }
+        // The alarm it stands in for: same name before the suffix, with a ring within 12 hours of it, before or after
+        // (12-20: a ring may be moved earlier as well as later). A repeating alarm's rings are a day apart, so one ring is
+        // that near; where two could be (a clock change, two alarms of one name, a one-off 12 h later), the ring the
+        // Chumby's skip is on wins, then the nearer, then the earlier (as it was when a one-off could only be later).
+        let span = Double(JustOnce.longest * 60) + 60
         let skip = skipped.flatMap { $0.date > now ? $0 : nil }
-        let pinned = best.map { b in skip.map { $0.name == b.0.name && abs($0.date.timeIntervalSince(b.1)) < 60 } ?? false } ?? false
+        var candidates: [(Alarm, Date)] = []
+        for a in alarms where !JustOnce.isOne(a) && JustOnce.name(for: a) == one.name {
+            var from = at.addingTimeInterval(-span)
+            for _ in 0..<2 {
+                guard let d = ring(of: a, after: from, skip: false), d <= at.addingTimeInterval(span) else { break }
+                candidates.append((a, d)); from = d
+            }
+        }
+        func onSkip(_ c: (Alarm, Date)) -> Bool { skip.map { $0.name == c.0.name && abs($0.date.timeIntervalSince(c.1)) < 60 } ?? false }
+        let best = candidates.first(where: onSkip) ?? candidates.min { x, y in
+            let dx = abs(x.1.timeIntervalSince(at)), dy = abs(y.1.timeIntervalSince(at))
+            return dx != dy ? dx < dy : x.1 < y.1
+        }
+        let pinned = best.map(onSkip) ?? false
         return JustOnceNow(alarm: one, at: at, original: best?.0, usual: best?.1, pinned: pinned, skip: skip)
     }
 }

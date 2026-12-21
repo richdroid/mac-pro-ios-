@@ -253,6 +253,29 @@ do {
     let unnamed = alarm("", "daily", "600")
     expect(JustOnce.name(for: unnamed) == "10:00 AM alarm (just this once)", "an unnamed alarm's one-off is named by its time")
     expect(JustOnce.isOne(once("x (just this once)", now)) && !JustOnce.isOne(alarm("x (just this once)", "daily", "1")), "only a one-off is one")
+    // 12-20: earlier as well as later. His 11 AM moved to 8 AM: the 11 AM is still the ring it stands in for.
+    let early = once(JustOnce.name(for: usual), at(2026, 11, 11, 10))
+    var e = state([usual, early])
+    e.skipped = SkippedAlarm(name: "omg", at: at(2026, 11, 11, 11).timeIntervalSince1970, when: "daily")
+    var je = e.justOnce(now: now)
+    expect(je?.pinned == true && je?.usual == at(2026, 11, 11, 11) && je?.at == at(2026, 11, 11, 10), "a one-off earlier than usual is paired with the later usual ring")
+    expect(je?.replaces?.name == "omg", "standing behind the skip of the usual ring (canUndo and orphan read the real clock)")
+    expect(e.nextRing(after: now)?.at == at(2026, 11, 11, 10), "the earlier one-off rings while the usual ring is skipped")
+    e.skipped = nil
+    je = e.justOnce(now: now)
+    expect(je?.pinned == false && je?.usual == at(2026, 11, 11, 11), "without its skip, an earlier one-off is known as both ringing")
+    // Nearly twelve hours early: tomorrow's 11 AM moved to 11:05 PM tonight is tomorrow's, not this morning's.
+    let night = once(JustOnce.name(for: usual), at(2026, 11, 11, 23, 5))
+    var n = state([usual, night])
+    expect(n.justOnce(now: now)?.usual == at(2026, 11, 12, 11), "the nearer ring is the one it stands in for")
+    n.skipped = SkippedAlarm(name: "omg", at: at(2026, 11, 12, 11).timeIntervalSince1970, when: "daily")
+    expect(n.justOnce(now: now)?.pinned == true, "and pinned when the skip is on it")
+    // Exactly twelve hours later, as before 12-20: this morning's.
+    let late = once(JustOnce.name(for: usual), at(2026, 11, 11, 23))
+    expect(state([usual, late]).justOnce(now: now)?.usual == at(2026, 11, 11, 11), "a one-off twelve hours late is this morning's ring's")
+    var lk = state([usual, late])
+    lk.skipped = SkippedAlarm(name: "omg", at: at(2026, 11, 12, 11).timeIntervalSince1970, when: "daily")
+    expect(lk.justOnce(now: now)?.usual == at(2026, 11, 12, 11), "unless the skip says it's tomorrow's")
 }
 
 // MARK: The calendar planner

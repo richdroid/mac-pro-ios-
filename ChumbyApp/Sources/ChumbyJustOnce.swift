@@ -1,7 +1,7 @@
 import SwiftUI
 
 // MARK: - Just this once
-// An alarm's next ring, later or with another sound, for that one ring only (Richard, 2026-11-07: "like one instance of an
+// An alarm's next ring, earlier, later or with another sound, for that one ring only (Richard, 2026-11-07: "like one instance of an
 // alarm like say im tired and want more time before it goes off or a diff sound"). Built from what the Chumby does:
 // - a one-off at the new time with the chosen sound, named "<alarm> (just this once)". It's saved switched off first and
 //   then switched on, with the same name, repeat and time both times, so the Chumby's newest_wins never counts it as a new
@@ -11,7 +11,9 @@ import SwiftUI
 //   the Chumby's own answer.
 // The order means a failure never leaves silence: until the skip lands, both ring. Since 2c90cc9 a one-off at the same
 // minute rings (the hook's same-minute rule only skips a copy with the same name), so it may keep the usual time and only
-// change the sound.
+// change the sound. Since 12-20 it may also ring earlier (Richard, on his noon "omg": "it wont let me select am", "make it
+// so i can go earler"): up to just under 12 hours before the usual ring, never sooner than a few minutes from now. The
+// one-off rings while the skip waits on the later usual ring (the hook holds the skip for that alarm and minute only).
 // The Chumby holds only one skip at a time: a new one replaces it, earlier or later. So starting one while another skip
 // is set says so first, and then takes the old one back properly (its one-off removed, so its alarm rings as usual).
 // JustOnce, JustOnceNow and ChumbyState.justOnce() live in ChumbyAPI.swift, which the widgets compile too.
@@ -56,9 +58,11 @@ extension ChumbyModel {
         guard let api else { return "No Chumby address set." }
         tick()
         let late = at.timeIntervalSince(due)
-        // One of his own alarms only ever later (its usual ring is skipped and a one-off stands in for it); a calendar
-        // day's alarm is moved by the calendar's own update, which has its own limits (before the event, not too soon).
-        guard original.isCalendar || late >= 0, late <= Double(JustOnce.longest * 60) else { return "Pick a time from \(due.formatted(date: .omitted, time: .shortened)), on the same night." }
+        // One of his own alarms up to just under 12 hours earlier or 12 later (its usual ring is skipped and a one-off
+        // stands in for it), never in the next few minutes; a calendar day's alarm is moved by the calendar's own update,
+        // which has its own limits (before the event, not too soon).
+        guard original.isCalendar || late >= -Double(JustOnce.earliest * 60), late <= Double(JustOnce.longest * 60) else { return "Pick a time within 12 hours of \(due.formatted(date: .omitted, time: .shortened)). Nothing was changed." }
+        guard original.isCalendar || at.timeIntervalSinceNow >= 180 else { return "That’s too soon. Pick a time a few minutes from now. Nothing was changed." }
         // A calendar day is one alarm of its own already: that day's time (and sound) simply change, through the
         // calendar's own update, in one save. No skip, no second alarm, nothing for the panel's reload to lose (11-08:
         // his "just this once" on the shift's alarm went through the skip path and came back with an error).
@@ -77,7 +81,6 @@ extension ChumbyModel {
             // pinned the skip to the wrong one (11-24).
             return "That calendar day couldn’t be found, so nothing was changed. Pull down on Alarms to update and try again."
         }
-        guard late >= 0 else { return "It can ring later than usual, not earlier. Nothing was changed." }
         // Fresh from the Chumby: that ring is still ahead and not about to ring, and what the one skip is on now.
         var old: JustOnceNow?
         do {
@@ -158,6 +161,9 @@ extension ChumbyModel {
             catch ChumbyError.message(let m) where m.contains("token") { try await api.post("once", body: body) }
         }
         catch ChumbyError.message(let m) where m == "unknown action" { return .older }
+        // A Chumby whose a=once takes only a later time (`to` before `at` is "bad time" there, answered before anything
+        // is written) moves it earlier the long way, which never compares the two (12-20).
+        catch ChumbyError.message(let m) where m == "bad time" && (Int(one.time) ?? minute) < minute { return .older }
         // Turned down by the Chumby in its own words: nothing was changed.
         catch ChumbyError.message(let m) where m != "No answer from the Chumby." { return .failed(AlarmWriter.explain(ChumbyError.message(m))) }
         catch { lost = true }      // no answer: it may still have been done, so the state decides
@@ -295,8 +301,8 @@ struct JustOnceMenu: View {
 
 // One ring's own time and sound: a time wheel, +5 and +10 from wherever it stands, and the editor's own sound rows
 // (Richard, 2026-11-14: "i should be able to tap and set the time pressely however maybe have + 5 or +10 shortcuts").
-// One of his own alarms can only ring later than usual (the usual ring is skipped and a one-off rings in its place); a
-// calendar day's alarm is simply moved, so it can ring earlier too. `adjusting`: this ring was already moved just this
+// One of his own alarms can ring up to just under 12 hours earlier or 12 later (the usual ring is skipped and a one-off
+// rings in its place; earlier since 12-20); a calendar day's alarm is simply moved, earlier or later. `adjusting`: this ring was already moved just this
 // once, and Set puts the usual one back first and then sets the new time, so there is never a moment with neither.
 // When the Chumby's one skip is already on another alarm, it says what Set will replace before it does.
 struct JustOnceSheet: View {
@@ -324,9 +330,10 @@ struct JustOnceSheet: View {
     @State private var loaded = false
     @State private var confirm = false
     var at: Date { due.addingTimeInterval(Double(minutes * 60)) }
-    // How far it may go: his own alarms from the usual time to twelve hours on; a calendar day's from a few minutes from
-    // now (never more than six hours early) to twelve hours on, and the calendar's own check keeps it before the event.
-    var earliest: Int { original.isCalendar ? max(-360, Int((Date().addingTimeInterval(240).timeIntervalSince(due) / 60).rounded(.up))) : 0 }
+    // How far it may go, never sooner than a few minutes from now: his own alarms from just under twelve hours before the
+    // usual time (12-20; it was the usual time, which hid AM for his noon alarm) to twelve hours on; a calendar day's from
+    // six hours early to twelve hours on, and the calendar's own check keeps it before the event.
+    var earliest: Int { max(original.isCalendar ? -360 : -JustOnce.earliest, Int((Date().addingTimeInterval(240).timeIntervalSince(due) / 60).rounded(.up))) }
     func step(_ by: Int) { Haptic.fire(.tick); withAnimation(.snappy) { minutes = min(max(minutes + by, min(earliest, 0)), JustOnce.longest) } }
     // "25 min later than usual", "At its usual time"
     var offsetText: String {
@@ -395,7 +402,7 @@ struct JustOnceSheet: View {
         }
         Section {
             // The time itself. A time on the clock is taken as the one nearest the usual time; one this ring can't have
-            // (earlier than usual for his own alarms, already gone for a calendar day) settles on the nearest it can.
+            // (gone by or about to come, or 12 hours or more early) settles on the nearest it can.
             DatePicker("Rings at", selection: Binding(get: { at }, set: { d in
                 var m = Int((d.timeIntervalSince(due) / 60).rounded()) % 1440
                 if m > 720 { m -= 1440 } else if m < -720 { m += 1440 }
@@ -419,7 +426,7 @@ struct JustOnceSheet: View {
         Section { SoundRows(choice: $sound, alarm: $alarm) } header: { SectionHead(icon: "music.note", text: "Sound") }
         Section {} footer: {
             SectionFoot(original.isCalendar ? "Only that day’s alarm changes. The other days are as they were."
-                 : "For this ring only, and never earlier than usual. It repeats as usual after.")
+                 : "Earlier or later, for this ring only. It repeats as usual after.")
         }
     }
     func load() {
@@ -443,7 +450,7 @@ struct JustOnceSheet: View {
         var a = alarm
         if let why = sound.apply(to: &a, state: model.state, stations: model.pandoraStations) { problem = why.errorDescription; return }
         // Nothing changed: nothing to send.
-        if minutes == (movedAlready ? Int((model.state.justOnce()?.at.timeIntervalSince(due) ?? 0) / 60) : later) && soundKey(a) == loadedSound { dismiss(); return }
+        if minutes == (movedAlready ? Int(((model.state.justOnce()?.at.timeIntervalSince(due) ?? 0) / 60).rounded()) : later) && soundKey(a) == loadedSound { dismiss(); return }
         saving = true; problem = nil
         Task {
             // A ring already moved goes back to its usual time first (the skip taken back, the one-off removed), so the

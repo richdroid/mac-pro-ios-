@@ -3653,7 +3653,8 @@ struct SkipCard: View {
     // What a tap on the time would change, when there is something it can: the next ring, or the ring already moved
     // just this once (changed again from its usual time). Nil while it's skipped, ringing, about to ring, or a nap.
     private var changeable: Change? {
-        if let j = movedOne, let o = j.original, let u = j.usual, u.timeIntervalSinceNow >= 180, !model.unreachable {
+        // (12-20: a ring moved earlier has its one-off before the usual time, so that must not be about to ring either.)
+        if let j = movedOne, let o = j.original, let u = j.usual, u.timeIntervalSinceNow >= 180, j.at.timeIntervalSinceNow >= 180, !model.unreachable {
             return Change(original: o, due: u, later: Int((j.at.timeIntervalSince(u) / 60).rounded()), adjusting: true)
         }
         if case .ok(let a, let due, _) = model.justOnceOffer() { return Change(original: a, due: due) }
