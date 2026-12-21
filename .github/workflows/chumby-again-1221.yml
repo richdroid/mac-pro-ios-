@@ -11,6 +11,10 @@ name: Chumby alarm card check (chumby-again-1221)
 #    (justonce-*, justonceearlier-*, justonceearlierfoot-*), and the pins film in every posture: See all's push, Edit, two
 #    removals (one the last of its group), Done and Back, with each step's time in pins-swipe-log-*.txt. The app is the
 #    Release build for the simulator.
+#  - 12-21 round 3: open flat See all is Tinker's right pane (the film fades it in and out); the main thread's stacks for
+#    every stall in the films (pins-stalls-*.txt, named in pins-stalls-named.txt); his real one-pin list with its photo
+#    (pinsone-*: the cover and "Edit pins"; pinsoneedit-*: the page opened straight into Edit); the footer shots scrolled
+#    to the foot; a greyed hour on the wheel (justonceearliergrey-*, the app's clock set to about 5 AM by TZ).
 # Published to the chumby-again-1221-shots release. Removed before the branch merges.
 on:
   push:
@@ -76,6 +80,14 @@ jobs:
           xcrun simctl list devices available | grep -m1 "$DEVICE"
           xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
           T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/Chumby.app || true
+          C=$(xcrun simctl get_app_container "$DEVICE" local.macpro.Chumby data 2>/dev/null)
+          # His one real pin's picture where the app keeps it (the Mac's /pins/<id>/image, -pose pinsone*).
+          mkdir -p "$C/Library/Caches" && cp ci/pin-44f676a46b.jpg "$C/Library/Caches/chumby-pin-44f676a46b.jpg" || echo "no pin picture copied"
+          # A time zone where it is about 5 AM, for the greyed-hour shot: the wheel can grey hours only when what the ring
+          # may have is one stretch of its day (a noon ring opened before noon).
+          H=$((10#$(date -u +%H))); O=$(( (5 - H + 24) % 24 )); [ $O -gt 14 ] && O=$((O - 24))
+          if [ $O -eq 0 ]; then FIVE=UTC; elif [ $O -gt 0 ]; then FIVE="Etc/GMT-$O"; else FIVE="Etc/GMT+$((-O))"; fi
+          echo "five o'clock zone: $FIVE"
           git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
           D=/tmp/dh/.build/release/devicehubctl
           open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
@@ -100,6 +112,14 @@ jobs:
               sleep 18
               T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/pins-scrolled-$A-$P.png || true
               T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+              # 12-21: his real list, one pin with its photo: the cover and "Edit pins"; then "Edit pins" tapped, the page
+              # (open flat, the right pane) straight in Edit.
+              for J in pinsone pinsoneedit; do
+                T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -pose $J || true
+                sleep 16
+                T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$J-$A-$P.png || true
+                T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+              done
               # 12-20: Just this once, open on the next ring; its wheel reaches earlier than the usual time now.
               T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 0 -pose justonce || true
               sleep 20
@@ -113,12 +133,17 @@ jobs:
                 T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$J-$A-$P.png || true
                 T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
               done
+              # 12-21: the wheel with the hours before now+4 min greyed above the pick (the app's clock at about 5 AM).
+              T 60 env SIMCTL_CHILD_TZ="$FIVE" xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 0 -pose justonceearliergrey || true
+              sleep 22
+              T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/justonceearliergrey-$A-$P.png || true
+              T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
             done
             # See all pushed on its own (2.5 s after Tinker's first drawn frames), then, timed from the push having landed:
             # Edit, the second pin taken off, the last pin of a group taken off (its heading goes too), Done, Back. The
             # swipe log has each step's time (push asked, page body, page drawn, push landed) and how long the sea's ghost
             # took to draw, so a freeze is read in numbers too.
-            C=$(xcrun simctl get_app_container "$DEVICE" local.macpro.Chumby data 2>/dev/null); rm -f "$C/Library/Caches/swipe-log.txt"
+            C=$(xcrun simctl get_app_container "$DEVICE" local.macpro.Chumby data 2>/dev/null); rm -f "$C/Library/Caches/swipe-log.txt" "$C/Library/Caches/stalls.txt"
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/pins-edit-film-$P.mp4 > /dev/null 2>&1 & REC=$!
             sleep 3
             T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -pose pinsedit -swipeLog YES || true
@@ -126,7 +151,10 @@ jobs:
             stoprec; echo "pins film $P exit $?"
             T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
             cp "$C/Library/Caches/swipe-log.txt" dist/pins-swipe-log-$P.txt 2>/dev/null || echo "no swipe log for $P"
+            # The main thread's stacks for every stall over 40 ms in that film (FrameStalls), for the gates to read.
+            cp "$C/Library/Caches/stalls.txt" dist/pins-stalls-$P.txt 2>/dev/null || echo "no stalls file for $P"
           done
+          ls dist/pins-stalls-*.txt >/dev/null 2>&1 && T 600 python3 ci/stall-names.py build-sim/Build/Products/Release-iphonesimulator/Chumby.app dist/pins-stalls-*.txt > dist/pins-stalls-named.txt 2>&1 || true
           T 60 xcrun simctl shutdown "$DEVICE" || true
           ls dist
       - name: Publish
