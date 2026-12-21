@@ -1285,9 +1285,11 @@ extension AnyTransition {
     // The bar and its times: strictly out over the first half and in over the second, so two knobs never stand side by side
     // (gate A on r14, A), on the reading's own transaction as the words are.
     static var barTurn: AnyTransition { .modifier(active: HalfFade(p: 0), identity: HalfFade(p: 1)) }
-    // A chip on the title page, with nothing to keep step with: its own curve, out then in.
+    // A chip on the title page, with nothing to keep step with: its own curve, the old out over its first 70 % and the new in
+    // over its last 70 %, the same eased fade each way. Strict halves left both at nothing at the middle, a bare poster
+    // between "Loading…" and "Playing on the TV"; here they cross at about 30 % each, laid over each other in place.
     static var chipTurn: AnyTransition {
-        AnyTransition.modifier(active: HalfFade(p: 0), identity: HalfFade(p: 1)).animation(PictureTurn.curve)
+        AnyTransition.modifier(active: WordsIn(p: 0), identity: WordsIn(p: 1)).animation(PictureTurn.curve)
     }
     // A plain fade in and out, on whatever curve brings it, moved frame by frame with the picture.
     static var turnFade: AnyTransition { .modifier(active: TurnOpacity(p: 0), identity: TurnOpacity(p: 1)) }
