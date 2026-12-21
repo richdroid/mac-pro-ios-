@@ -216,11 +216,16 @@ final class FeedReader<T: Decodable & Equatable>: ObservableObject {
     @Published var unsupported = false
     let path: String
     private var misses = MissClock()
+    // The first reading lands as it is, with no fade over the waiting card (the Sound card's slider showed two thumbs
+    // crossing, 12-21).
+    private let firstStill: Bool
     // What the Mac last said, at once: a page or tile drawn with a dash or "Reading…" and filled a second later read as
     // the app loading (designer gate, 2026-11-18; the 11-11 rule: the last reading at once, refreshed quietly).
-    init(_ path: String) {
+    // seedInPose: the build's posed launches keep the last reading too (the Sound card, whose films came up empty).
+    init(_ path: String, seedInPose: Bool = false, firstStill: Bool = false) {
         self.path = path
-        if MacConsole.pose.isEmpty, let d = FeedCache.load(path) { value = try? JSONDecoder().decode(T.self, from: d) }
+        self.firstStill = firstStill
+        if MacConsole.pose.isEmpty || seedInPose, let d = FeedCache.load(path) { value = try? JSONDecoder().decode(T.self, from: d) }
     }
     func set(_ v: T) { value = v; lastRead = Date(); away = false }
     func read(_ api: API, query: String = "") async {
@@ -229,7 +234,7 @@ final class FeedReader<T: Decodable & Equatable>: ObservableObject {
             misses.hit(); away = false
             guard let v else { unsupported = true; return }
             unsupported = false
-            if v != value { withAnimation(Motion.quick) { value = v } }
+            if value == nil, firstStill { value = v } else if v != value { withAnimation(Motion.quick) { value = v } }
             lastRead = Date()
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {

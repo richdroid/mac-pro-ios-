@@ -20,7 +20,9 @@ struct MacAudio: Decodable, Equatable {
 
 struct MacSoundSection: View {
     @EnvironmentObject var model: AppModel
-    @StateObject private var feed = FeedReader<MacAudio>("/api/mac/audio")
+    // The last reading kept on disk, shown at once (posed launches too), so the card arrives whole; the very first one
+    // lands with no fade (12-21: a placeholder thumb at 0 cross-faded to 62, two thumbs on screen).
+    @StateObject private var feed = FeedReader<MacAudio>("/api/mac/audio", seedInPose: true, firstStill: true)
     // What his finger set, shown until the Mac's reading agrees (or a few seconds pass).
     @State private var level: Double?
     @State private var muted: Bool?
@@ -50,7 +52,7 @@ struct MacSoundSection: View {
                 // (gate 12-14). The Mac out of reach says so in the first row.
                 if feed.away { Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary) }
                 else { outputRow.redacted(reason: .placeholder).disabled(true) }
-                volumeRow.redacted(reason: .placeholder).disabled(true)
+                volumePlaceholder
             } else {
                 outputRow
                 if feed.value?.volume != nil { volumeRow }
@@ -89,6 +91,16 @@ struct MacSoundSection: View {
         .accessibilityIdentifier("sound.output")
     }
 
+    // The volume row's shape with no thumb and no figure: a thumb at 0 read as muted.
+    private var volumePlaceholder: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "speaker.wave.1.fill").foregroundStyle(.quaternary).frame(width: 26, height: 30)
+            Capsule().fill(.quaternary).frame(height: 6).frame(maxWidth: .infinity)
+            Color.clear.frame(width: 30, height: 1)
+        }
+        .frame(minHeight: 30)
+        .accessibilityHidden(true)
+    }
     private var volumeRow: some View {
         HStack(spacing: 12) {
             Button { setMuted(!shownMuted) } label: {
