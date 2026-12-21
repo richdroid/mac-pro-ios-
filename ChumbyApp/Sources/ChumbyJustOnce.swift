@@ -329,6 +329,7 @@ struct JustOnceSheet: View {
     @State private var problem: String?
     @State private var loaded = false
     @State private var confirm = false
+    @State private var footScroll = ScrollPosition(edge: .top)
     var at: Date { due.addingTimeInterval(Double(minutes * 60)) }
     // How far it may go, never sooner than a few minutes from now: his own alarms from just under twelve hours before the
     // usual time (12-20; it was the usual time, which hid AM for his noon alarm) to twelve hours on; a calendar day's from
@@ -358,12 +359,18 @@ struct JustOnceSheet: View {
             ScrollViewReader { scroll in
                 Form { sections.listRowBackground(GlassRow()) }
                     .seaList()
-                    // For the shot (-pose justonceearlierfoot): scrolled to its foot, so the footer is in view.
-                    .defaultScrollAnchor(ChumbyModel.pose == "justonceearlierfoot" ? .bottom : nil)
+                    // For the shot (-pose justonceearlierfoot): scrolled to its foot, so the footer is in view. The id
+                    // on the footer of an empty section was never a place a Form scrolls to (gate 12-21: the shots never
+                    // moved), so the Form is taken to its bottom edge, and then to the last Sound row's foot as well.
+                    .modifier(FootScroll(on: ChumbyModel.pose == "justonceearlierfoot", position: $footScroll))
                     .task {
                         guard ChumbyModel.pose == "justonceearlierfoot" else { return }
                         try? await Task.sleep(nanoseconds: 1_500_000_000)
-                        withAnimation(.snappy) { scroll.scrollTo("justfoot", anchor: .bottom) }
+                        withAnimation(.snappy) { footScroll.scrollTo(edge: .bottom) }
+                        try? await Task.sleep(nanoseconds: 900_000_000)
+                        withAnimation(.snappy) { scroll.scrollTo("justfootrow", anchor: .top) }
+                        try? await Task.sleep(nanoseconds: 900_000_000)
+                        withAnimation(.snappy) { footScroll.scrollTo(edge: .bottom) }
                     }
             }
             .background { SeaBackground().ignoresSafeArea() }
@@ -442,10 +449,15 @@ struct JustOnceSheet: View {
                 .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 11, trailing: 20))
         } header: { SectionHead(icon: "clock", text: "When") }
         Section { SoundRows(choice: $sound, alarm: $alarm) } header: { SectionHead(icon: "music.note", text: "Sound") }
-        Section {} footer: {
+        Section {
+            // The shot's own scroll mark (-pose justonceearlierfoot only): a real row, which a Form can scroll to, right
+            // above the footer; at its top, the Form is at its end, footer in view. Not in the sheet he uses.
+            if ChumbyModel.pose == "justonceearlierfoot" {
+                Color.clear.frame(height: 1).listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden).id("justfootrow")
+            }
+        } footer: {
             SectionFoot(original.isCalendar ? "Only that day’s alarm changes. The other days are as they were."
                  : "Earlier or later, for this ring only. It repeats as usual after.")
-                .id("justfoot")
         }
     }
     func load() {
@@ -462,8 +474,14 @@ struct JustOnceSheet: View {
         }
         if moving, let j = model.state.justOnce() { alarm.takeSettings(from: j.alarm) }
         sound = SoundChoice(alarm, state: model.state, stations: model.pandoraStations)
-        // For the shots (-pose justonceearlier, justonceearlierfoot): opened 4 h earlier than usual.
-        if ChumbyModel.pose.hasPrefix("justonceearlier") { minutes = max(-240, min(earliest, 0)) }
+        // For the shots (-pose justonceearlier, justonceearlierfoot): opened 4 h earlier than usual. -pose
+        // justonceearliergrey: on the first whole hour it may have, so the hours before now+4 min stand greyed just
+        // above it on the wheel (gate 12-21: no greyed hour was ever in view).
+        if ChumbyModel.pose == "justonceearliergrey" {
+            let first = due.addingTimeInterval(Double(earliest * 60)), cal = Calendar.current
+            let hour = cal.dateInterval(of: .hour, for: first).map { $0.start == first ? first : $0.end } ?? first
+            minutes = min(max(Int((hour.timeIntervalSince(due) / 60).rounded()), min(earliest, 0)), 0)
+        } else if ChumbyModel.pose.hasPrefix("justonceearlier") { minutes = max(-240, min(earliest, 0)) }
         var a = alarm
         if sound.apply(to: &a, state: model.state, stations: model.pandoraStations) == nil { loadedSound = soundKey(a) }
     }
@@ -484,6 +502,13 @@ struct JustOnceSheet: View {
             if let why { problem = moving ? "It’s back at its usual time. \(why)" : why } else { dismiss() }
         }
     }
+}
+
+// The shot's scroll to the sheet's foot (-pose justonceearlierfoot); the sheet he uses keeps its own plain scroll.
+private struct FootScroll: ViewModifier {
+    let on: Bool
+    @Binding var position: ScrollPosition
+    func body(content: Content) -> some View { if on { content.scrollPosition($position) } else { content } }
 }
 
 // "today", "tomorrow", "Friday": the day in a sentence, a weekday keeping its capital (never "monday").
