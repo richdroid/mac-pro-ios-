@@ -55,8 +55,12 @@ struct MacCycleButton: View {
     // (gate 12-15: the description swapped to the result 0.4 s after arriving). A run kept mid-way isn't shown as running.
     @State private var cycle: MacCycle?
     @MainActor static var kept: MacCycle?
-    init(model: AppModel) {
+    // Restart the Mac…, on the button's own line where there's room (12-21: folded it sat a row lower, cut by the bottom
+    // edge on arrival).
+    let extra: AnyView?
+    init(model: AppModel, extra: AnyView? = nil) {
         self.model = model
+        self.extra = extra
         let disk = FeedCache.load(API.cycleKey(model.api.base)).flatMap { try? JSONDecoder().decode(MacCycle.self, from: $0) }
         _cycle = State(initialValue: (Self.kept ?? disk).flatMap { $0.running ? nil : $0 })
     }
@@ -85,8 +89,9 @@ struct MacCycleButton: View {
             let now = c.list.first { $0.state == "running" }?.name
             // The run's own words when it has them ("Restarting the Mac dashboard…", "Waiting for AirPlay to end, then …").
             let base = !(c.line ?? "").isEmpty ? c.line! : c.list.isEmpty ? "Starting…" : "Checking · step \(step) of \(c.list.count)" + (now.map { " · \($0)" } ?? "")
-            // Reads fail mid-run while the Mac dashboard restarts: said as that, not "reconnecting" (gate 12-15).
-            return (missed > 0 ? base + " · waiting for the Mac dashboard" : base, .secondary)
+            // Reads fail mid-run while the Mac dashboard restarts: said as that, not "reconnecting" (gate 12-15), and alone,
+            // so it never runs past the card's edge folded (12-21: "… step 12 of 12 · waiting for the Mac dashboar").
+            return (missed > 0 ? "Waiting for the Mac dashboard to come back…" : base, .secondary)
         }
         // "Last check": the run's own result at its time, which Everything's parts above may have moved on from.
         // All in order says so without the run's count of steps (12 under a list of 9 parts read as 12 of what?), and in
@@ -97,20 +102,17 @@ struct MacCycleButton: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button { Task { await start() } } label: {
-                HStack(spacing: 8) {
-                    Text("Check & restart")
-                    if running { ProgressView().controlSize(.small).transition(.opacity) }
+            if let extra {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { startButton; extra }
+                    VStack(alignment: .leading, spacing: 8) { startButton; extra }
                 }
-            }
-            .buttonStyle(.bordered).controlSize(.regular)
-            .disabled(running)
-            .accessibilityIdentifier("cycle-start")
-            .haptic(.tap, trigger: starting, when: { !$0 && $1 })
-            // Under the button's own label, not the row's edge (CI 8c7fc08: the line's first letter was cut there).
+            } else { startButton }
+            // Under the button's own label, not the row's edge (CI 8c7fc08: the line's first letter was cut there), and
+            // clear of the card's right edge (12-21: its last letter was cut there folded).
             Text(line.0).font(.footnote).foregroundStyle(line.1)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 14)
+                .padding(.leading, 14).padding(.trailing, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .animation(Motion.quick, value: line.0)
                 .accessibilityIdentifier("cycle-line")
@@ -120,6 +122,18 @@ struct MacCycleButton: View {
         .haptic(.done, trigger: answered, when: { _, _ in !answerWarn })
         .haptic(.warn, trigger: answered, when: { _, _ in answerWarn })
         .taskInFront { await poll() }
+    }
+    private var startButton: some View {
+        Button { Task { await start() } } label: {
+            HStack(spacing: 8) {
+                Text("Check & restart")
+                if running { ProgressView().controlSize(.small).transition(.opacity) }
+            }
+        }
+        .buttonStyle(.bordered).controlSize(.regular)
+        .disabled(running)
+        .accessibilityIdentifier("cycle-start")
+        .haptic(.tap, trigger: starting, when: { !$0 && $1 })
     }
     // Every 2 s while a run is under way, every 15 s otherwise, only while the page is up.
     func poll() async {

@@ -120,11 +120,27 @@ enum MacParts {
                 if let semi = t.range(of: "; ") { return String(t[..<semi.lowerBound]) }
             case ("oclp", _):
                 if t.hasPrefix("HEALTHY: ") { t = "Healthy: " + t.dropFirst(9) }
+            case ("tv", true): return tvSay(t)
             default: break
             }
         } else if p.part == "keep", !p.bad { return "Saved, so nothing is lost in the restart" }
         else if p.part == "oclp", t.hasPrefix("OCLP isn’t healthy: ") || t.hasPrefix("OCLP isn't healthy: ") { t = "Not healthy" }
         return t
+    }
+    // The TV's red line, in his words. The Mac (mac-bringup.sh) says "The TV isn't answering on its adb port (asleep, off,
+    // or adb turned off at the TV)" or "TV link needs a reconnect from the Mac … (from a Claude session: adb connect …)":
+    // plumbing words on Everything's lead card (gates 12-21, F-MP-13). Whatever else it sends loses its brackets and "adb".
+    static func tvSay(_ t: String) -> String {
+        let l = t.lowercased()
+        if l.contains("isn't answering") || l.contains("isn’t answering") || l.contains("not answering") {
+            return "The TV isn’t answering. If it’s on, turn debugging back on in its Developer options, then Reconnect the TV."
+        }
+        if l.contains("reconnect") { return "The TV is on, but the Mac lost its link to it." }
+        var s = t
+        if let open = s.range(of: " (") { s = String(s[..<open.lowerBound]) }
+        if let colon = s.range(of: ": ") { s = String(s[..<colon.lowerBound]) }
+        s = s.replacingOccurrences(of: "adb ", with: "", options: .caseInsensitive).replacingOccurrences(of: " adb", with: "", options: .caseInsensitive)
+        return s
     }
     // What his hands would do, for a red part the Mac can't fix by itself.
     static func hand(_ p: String, check: Bool = false) -> String? {
@@ -810,14 +826,13 @@ struct MacHealthView: View {
                         }
                     }
                     if side == .all, roomy { Section { detailCard } }
-                    if side == .all, !awaited, !down { cycleButton }
-                    if side == .all, !awaited, !down, !badGroups.contains(where: needsRestart) { restartButton }
+                    // Check & restart with Restart the Mac… on its line (12-21); Restart alone if the check can't run.
+                    if side == .all, !awaited, !down { cycleButton(withRestart: !badGroups.contains(where: needsRestart)) }
                 }
                 if side == .right {
                     // No heading over it, so its card starts level with the hero beside it.
                     Section { detailCard }
-                    if !awaited, !down { cycleButton }
-                    if !awaited, !down, !badGroups.contains(where: needsRestart) { restartButton }
+                    if !awaited, !down { cycleButton(withRestart: !badGroups.contains(where: needsRestart)) }
                 }
             }
             .environment(\.defaultMinListRowHeight, 40)
@@ -832,16 +847,10 @@ struct MacHealthView: View {
     }
     // Check & restart (MacCycle.swift, 12-15): the one button that runs every check and restarts what's down; the Mac
     // shows the steps on its own screen, this says how it went.
-    var cycleButton: some View {
-        Section { MacCycleButton(model: model) }
+    // Restart the Mac… rides on its line (an action, not a row), unless a part above already offers it.
+    func cycleButton(withRestart: Bool) -> some View {
+        Section { MacCycleButton(model: model, extra: withRestart ? AnyView(restartAction) : nil) }
             .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
-    }
-    // An action, not a row: the way to a restart, under the parts.
-    var restartButton: some View {
-        Section {
-            restartAction.frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
     }
     var body: some View {
         Group {
