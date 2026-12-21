@@ -498,19 +498,37 @@ final class MacMusicStore: ObservableObject {
     // the song to the Mac's own Music at the same place, on the same speaker; Back to iPhone pauses the Mac first (one Apple
     // Music stream per account), then this iPhone's Music plays from the Mac's place and AirPlays to the Mac again.
     var onMac: Bool { s?.takeover != nil }
-    func keepOnMac(_ model: AppModel) async {
-        guard !pending.contains("takeover") else { return }
-        pending.insert("takeover"); if sayFor == "takeover" { say = nil }
+    // The press itself, in the touch's own frame: the capsule's spinner and "Starting it on the Mac…" at once (12-21: 0.65 s
+    // of nothing after the tap, the card waiting on a Task to be scheduled). False if one is already out.
+    @discardableResult func begin(_ key: String) -> Bool {
+        guard !pending.contains(key) else { return false }
+        pending.insert(key); if sayFor == key { say = nil }
         pressed += 1
-        let a: MacTakeoverAnswer? = try? await model.api.macPost("/api/mac/music/takeover", [:], timeout: 60)
-        pending.remove("takeover")
-        if a?.ok == true { answered += 1 } else { tell("takeover", a?.say ?? "Couldn’t reach the Mac.", ok: false) }
-        await read(model); kick(model)
+        return true
     }
-    func backToPhone(_ model: AppModel) async {
-        guard !pending.contains("handback") else { return }
-        pending.insert("handback"); if sayFor == "handback" { say = nil }
-        pressed += 1
+    // Reads until the Mac's own reading agrees (about 8 s at most), so a pending press never gives way to the state before
+    // it: the POST's answer alone came 0.6 s before the reading, and the card fell back to "Paused on your iPhone" between
+    // "Starting it on the Mac…" and "Playing on the Mac" (CI 529b347 takeover-press 20.675-21.30).
+    private func confirm(_ model: AppModel, _ done: (MacSession?) -> Bool) async {
+        for _ in 0..<16 {
+            await read(model)
+            if done(s) || Task.isCancelled { return }
+            try? await Task.sleep(for: .seconds(0.5))
+        }
+    }
+    func keepOnMac(_ model: AppModel, begun: Bool = false) async {
+        if !begun { guard begin("takeover") else { return } }
+        let a: MacTakeoverAnswer? = try? await model.api.macPost("/api/mac/music/takeover", [:], timeout: 60)
+        if a?.ok == true {
+            await confirm(model) { $0?.takeover != nil }
+            answered += 1
+        } else { tell("takeover", a?.say ?? "Couldn’t reach the Mac.", ok: false); await read(model) }
+        // Let go in the same turn as the reading that says it plays on the Mac: one change on the card, never two.
+        pending.remove("takeover")
+        kick(model)
+    }
+    func backToPhone(_ model: AppModel, begun: Bool = false) async {
+        if !begun { guard begin("handback") else { return } }
         defer { pending.remove("handback") }
         guard await PhoneMusic.authorize() else { tell("handback", "Allow Mac Pro to use Apple Music (Settings › Apps › Mac Pro) to carry on here.", ok: false); return }
         let title = s?.takeover?.title ?? s?.song?.title ?? ""
@@ -531,8 +549,13 @@ final class MacMusicStore: ObservableObject {
         }
         PhoneMusic.play(from: a.position ?? 0)
         MusicLog.note(String(format: "handed back in %.1f s", Date().timeIntervalSince(asked)))
+        // Held until the Mac's reading says it let the song go, so "Playing on the Mac" never comes back for a moment; and a
+        // little longer (1.2 s in all) for the phone's AirPlay route to settle before it is named.
+        let handed = Date()
+        await confirm(model) { $0?.takeover == nil }
         answered += 1
-        try? await Task.sleep(for: .seconds(1.2))
+        let rest = 1.2 - Date().timeIntervalSince(handed)
+        if rest > 0 { try? await Task.sleep(for: .seconds(rest)) }
         if PhoneRoute.toMac { tell("handback", "Back on your iPhone, AirPlaying to the Mac.", ok: true) }
         else { pickRoute += 1; tell("handback", "Back on your iPhone. Choose Mac Pro to hear it on \(MacMusicSection.plain(s?.speaker ?? speaker?.name)).", ok: true) }
         await read(model); kick(model)
@@ -934,7 +957,11 @@ struct MacMusicSection: View {
         if handoverShown {
             let back = store.onMac
             let busy = store.busy("takeover") || store.busy("handback")
-            Button { Task { if back { await store.backToPhone(model) } else { await store.keepOnMac(model) } } } label: {
+            Button {
+                // Pending at the touch (store.begin), the work after.
+                guard store.begin(back ? "handback" : "takeover") else { return }
+                Task { if back { await store.backToPhone(model, begun: true) } else { await store.keepOnMac(model, begun: true) } }
+            } label: {
                 HStack(spacing: 8) {
                     if busy { ProgressView().controlSize(.small).tint(.black) }
                     else { Image(systemName: back ? "iphone" : "macpro.gen3").font(.body.weight(.semibold)) }
