@@ -1,0 +1,146 @@
+name: Mac Pro polish (macpro-remote-1214)
+# Temporary, branch-only (restored 12-21 from 1a49799^, with main's DeviceHub-by-path fix 9ced2ef and the TV rig's attach wait): Downloads, Desktop and Documents on the Mac; the AirPlay cover after failed loads; Control's Sound card. Control's Files card; the page cold from -pose files (folders, files, an
+# app that only opens on the Mac); a film pushing into From iPhone and back, and one fetching a file into Quick Look.
+on:
+  push:
+    branches: [macpro-remote-1214]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: macpro-remote-1214
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Draw the launch art
+        run: swift ci/launch-glow.swift Assets.xcassets/LaunchHero.imageset
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          xcodebuild -project MacPro.xcodeproj -scheme MacPro -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
+      - name: Shots and films
+        continue-on-error: true
+        timeout-minutes: 60
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          P=build-sim/Build/Products/Debug-iphonesimulator
+          xcrun simctl install "$DEVICE" $P/MacPro.app
+          node ci/mock-chumby.js > dist/mock.log 2>&1 &
+          sleep 2
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          # 9ced2ef: DeviceHub from the selected Xcode by path (the runner's Xcode 27.3 RC DeviceHub has a bar devicehubctl can't read).
+          open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
+          # Asked until it lists this device's controls (tv-app-1216's rig): up to 3 min, brought forward every 30 s, one reboot.
+          dh_ready() {
+            local want=$1 i out
+            for i in $(seq 1 36); do
+              out=$($D "$DEVICE" pose $want 2>&1)
+              if ! printf '%s\n' "$out" | grep -Eq 'This device has: *$'; then echo "device hub ready after $((i * 5 - 5)) s"; return 0; fi
+              if [ $i = 24 ]; then
+                echo "device hub still not attached: rebooting the simulator"
+                xcrun simctl shutdown "$DEVICE"; sleep 3; xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+                open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 15
+              fi
+              if [ $((i % 6)) = 0 ]; then
+                echo "device hub not attached yet ($out)"
+                open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"
+                xcrun simctl io "$DEVICE" screenshot /tmp/wake.png > /dev/null 2>&1
+              fi
+              sleep 5
+            done
+            echo "DEVICE HUB NEVER ATTACHED" | tee -a dist/PROBLEMS.txt
+            return 1
+          }
+          MAC=local.macpro.MacPro
+          PORT=9001
+          film() {
+            local n=$1 d=$2 tail=$3 touches=$4; shift 4
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/macpro-$n.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -frameLog YES "$@" > /dev/null
+            sleep ${PRE:-8}
+            ( IFS=';'; for t in $touches; do eval "$D \"$DEVICE\" $t" || echo "touch failed: $t"; sleep ${GAP:-2.5}; done )
+            sleep $tail
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-end.png > /dev/null 2>&1
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" $MAC || true
+          }
+          shot() {
+            local n=$1 d=$2 wait=$3; shift 3
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT "$@" > /dev/null
+            sleep $wait
+            xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n.png > /dev/null 2>&1
+            xcrun simctl terminate "$DEVICE" $MAC || true
+          }
+          posture() {
+            local d=$1 x=$2 sx=$3 sy=$4 look=$5
+            date; echo "posture $x"
+            # Polish 12-15: every tab, Settings (cold and from the gear), the metric page, the Screen, Claude's sign-in.
+            for T in 0 1 2 5 6; do shot tab$T$x $d 9 -tab $T; done
+            shot tab9$x $d 9 -tab 9
+            PRE=8 GAP=2 film gear$x $d 3 "tap gear" -tab 0
+            shot history$x $d 9 -tab 0 -openHistory cpu
+            shot screen$x $d 10 -tab 0 -pose screen -openScreen YES
+            PORT=9083 shot claude-signin-card$x $d 10 -tab 2
+            PORT=9083 shot claude-signin-sheet$x $d 10 -tab 2 -openLink macproapp://claude/signin
+            PORT=9001 shot claude-end$x $d 9 -tab 2 -pose claudecard
+            PORT=9001
+            # Control's Files card and its pages: whole-point rows (no 1 px gap), folders, Quick Look sliding in.
+            shot control$x $d 10 -tab 5
+            shot files$x $d 10 -tab 5 -pose files
+            shot files-desktop$x $d 10 -tab 5 -pose filesdesktop
+            PRE=9 GAP=3 film files-folder$x $d 3 "tap 'files.folder.From iPhone';drag 0.02 0.5 0.75 0.5 0.4" -tab 5 -pose files
+            PRE=9 GAP=4 film files-fetch$x $d 9 "tap 'files.file.$look'" -tab 5 -pose files
+            PRE=9 GAP=4 film files-image$x $d 9 "tap 'files.file.Screenshot 2026-12-13 at 22.14.06.png'" -tab 5 -pose files
+            # Control's Sound card: cold arrival, mute twice, the volume dragged from its thumb (this posture's place), the output menu.
+            PORT=9001 PRE=12 GAP=2.5 film sound$x $d 3 "tap sound.mute;tap sound.mute;drag $sx $sy $(python3 -c "print(round($sx-0.15,3))") $sy 1.2;tap sound.output" -tab 5 -pose sound
+            # Check & restart (macpro-cycle-1215, merged): last run in order, two needing him, and the button pressed.
+            PORT=9091 shot cycle-ok$x $d 11 -tab 5 -openLink macproapp://health
+            PORT=9093 shot cycle-needs$x $d 11 -tab 5 -openLink macproapp://health
+            PRE=10 GAP=1 PORT=9092 film cycle-press$x $d 24 "tap cycle-start" -tab 5 -openLink macproapp://health
+            PORT=9001
+            # The AirPlay card's cover, which the Mac fails twice before it has it: it must arrive by itself.
+            PORT=9091 PRE=4 film cover-retry$x $d 10 "" -tab 6 -pose consoleboard -openLink macproapp://music
+            PORT=9001
+          }
+          dh_ready closed || true; sleep 5
+          # The run's first launch is slow to its first read: once, unfilmed, so every film is an ordinary cold start.
+          xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 5 > /dev/null; sleep 25; xcrun simctl terminate "$DEVICE" $MAC || true
+          posture 1 "" 0.479 0.59 "Lease renewal.pdf"
+          dh_ready open || true; sleep 5
+          $D "$DEVICE" rotate 1 || true; sleep 5
+          posture 3 -portrait 0.40 0.567 setlist.txt
+          $D "$DEVICE" rotate 3 || true; sleep 5
+          posture 3 -open 0.688 0.359 "Lease renewal.pdf"
+          date; ls dist | wc -l; du -sh dist
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && zip -qr ../shots.zip . -i '*.png' || zip -q ../shots.zip /dev/null)
+          (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
+          (cd dist && zip -qr ../logs.zip . -i '*.log' || zip -q ../logs.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }} $(cat dist/PROBLEMS.txt 2>/dev/null | tr '\n' ' ')" > status.txt
+          gh release view macpro-remote-1214 >/dev/null 2>&1 || gh release create macpro-remote-1214 --prerelease --title "Mac Pro Downloads on the Mac (macpro-remote-1214)" --notes "Temporary shots for the macpro-remote-1214 branch."
+          for f in shots.zip films.zip logs.zip status.txt; do
+            for i in 1 2 3; do gh release upload macpro-remote-1214 "$f" --clobber && break; sleep 15; done
+          done
