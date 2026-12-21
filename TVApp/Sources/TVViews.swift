@@ -4282,7 +4282,17 @@ struct TurnOpacity: ViewModifier, Animatable {
 }
 private struct WallTint: View, Animatable {
     var c: Color.Resolved
-    var animatableData: Color.Resolved.AnimatableData { get { c.animatableData } set { c.animatableData = newValue } }
+    // Moved through the sRGB components as drawn, as the pictures' crossfades blend: Color.Resolved's own animatableData
+    // moves through linear light, which from a bright colour to a dark one holds the bright side through most of the turn,
+    // so the wall read a frame or more behind the picture on episode to film, the orange still to Heat's brown (gate A on
+    // r24, note: folded 40.858 s, picture about 98 %, wall about 60 %; r22 47.68 s, 40 % against 20-30 %).
+    var animatableData: AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>> {
+        get { AnimatablePair(AnimatablePair(Double(c.red), Double(c.green)), AnimatablePair(Double(c.blue), Double(c.opacity))) }
+        set {
+            c = Color.Resolved(colorSpace: .sRGB, red: Float(newValue.first.first), green: Float(newValue.first.second),
+                               blue: Float(newValue.second.first), opacity: Float(newValue.second.second))
+        }
+    }
     var body: some View {
         let tint = Color(c)
         LinearGradient(colors: [tint.opacity(0.8), tint.opacity(0.45), .black.opacity(0.75)], startPoint: .topLeading, endPoint: .bottom)
