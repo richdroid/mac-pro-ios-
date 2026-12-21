@@ -936,11 +936,15 @@ function tvPose(q, s) {
   const scene = (q.url.match(/^\/(tour|flickstream|blankbanner|cold|rtvoff|rtvwaking|rtvawayfilm|rtvaway|rcecoff|rasleep|roffline|ryoutubebare|ryoutube|rmintplain|rmidturn|rmint|rcycle|ridle|repisode|rfilm|rjoin|rstall|rnoruntime|realscrub|reallong|real|live|fnormal|fslow|ffail|foffline|falready|fbridgeon|fjoined|slowhome|slowdev|outage|fslowlist|freal|wsparse)(?=\/)/) || [])[1];
   if (scene) q.url = q.url.slice(scene.length + 1);
   const path = q.url.split('?')[0], query = new URL(q.url, 'http://x').searchParams;
-  // /rmidturn (r26, gate A on r25: the mid-turn wait never logged): Heat until 9 s after GET /rmidturn/reset (the app
-  // opens about 3 s in and its first reading comes 1-3 s later), then the song for one reading only, then the home screen.
-  // With the app's -midTurnProbe asking again 150 ms into the song's turn, the home screen's reading lands inside that
-  // turn and must wait for it ("waits … for the turn under way").
-  if (scene === 'rmidturn' && path === '/reset') { tvPose.midturn = { at: Date.now(), phase: 0 }; return json({ ok: true }); }
+  // /rmidturn (r26, gate A on r25: the mid-turn wait never logged): Heat, then the song for one reading only, then the home
+  // screen. With the app's -midTurnProbe asking again 150 ms into the song's turn, the home screen's reading lands inside
+  // that turn and must wait for it ("waits … for the turn under way").
+  // r27 (gate A on r26: no evidence, the probe's reading came 1.56 s and 0.79 s after the song's): counted from the app's
+  // own first reading, not from the reset. Timed from the reset, a slow launch made the first reading the song itself, a
+  // cold reading the probe leaves alone, and the turn it did probe (song to home) had nothing after it. Now the first
+  // reading is always Heat; the song comes on the first reading 6.5 s after that, past the launch's prewarms and stalls
+  // (3.5-5 s after the first reading on CI), and is answered once; every reading after it is the home screen.
+  if (scene === 'rmidturn' && path === '/reset') { tvPose.midturn = { first: 0, phase: 0 }; return json({ ok: true }); }
   if (scene === 'real') { tvReal.known = false; tvReal.long = false; return tvReal(q, s, path, query, json); }
   // The same show with a name that takes two lines and words that run past every reserve: the cut description (faded,
   // "More") and, open flat, the poster's budget under a two-line name with "On the TV" at the foot.
@@ -1019,8 +1023,12 @@ function tvPose(q, s) {
   // /rcycle: what's on changes every 8 s, as it does on his TV (a show, a film, nothing, Mint, then an episode whose
   // length isn't known), so the Remote is filmed for anything that moves or resizes as a state comes and goes.
   const midTurn = () => {
-    const m = tvPose.midturn || (tvPose.midturn = { at: Date.now(), phase: 0 });
-    if (path === '/api/tv/status') { if (m.phase === 0 && Date.now() - m.at >= 9000) m.phase = 1; else if (m.phase === 1) m.phase = 2; }
+    const m = tvPose.midturn || (tvPose.midturn = { first: 0, phase: 0 });
+    if (path === '/api/tv/status') {
+      const now = Date.now();
+      if (!m.first) m.first = now;
+      if (m.phase === 0 && now - m.first >= 6500) m.phase = 1; else if (m.phase === 1) m.phase = 2;
+    }
     return ['rfilm', 'rmint', 'ridle'][m.phase];
   };
   const sc = scene === 'rcycle' ? ['repisode', 'rfilm', 'ridle', 'rmint', 'rnoruntime'][Math.floor(Date.now() / 8000) % 5] : scene === 'rmidturn' ? midTurn() : scene;
