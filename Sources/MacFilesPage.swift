@@ -304,7 +304,8 @@ struct MacFilesView: View {
                     LabeledContent("Files", value: "\(files.count)")
                     LabeledContent("Size", value: MacFiles.bytes(files.reduce(0) { $0 + ($1.size ?? 0) }))
                     if let n = l.files.first { LabeledContent("Newest", value: MacFilesStore.when(n.at)) }
-                    ForEach(folders) { e in folderRow(e) }
+                    // Under the place's figures, never first: each draws its line above it.
+                    ForEach(folders) { e in folderRow(e, first: false) }
                 }
                 .monospacedDigit()
             }
@@ -342,7 +343,7 @@ struct MacFilesView: View {
     }
 
     // One shape for folders and files: the 34 pt picture, the name on up to two lines, its line under it.
-    func rowBody(_ e: MacFolderList.Entry, detail: String, fail: String? = nil, trailing: AnyView) -> some View {
+    func rowBody(_ e: MacFolderList.Entry, first: Bool, detail: String, fail: String? = nil, trailing: AnyView) -> some View {
         HStack(spacing: 12) {
             FileIcon(model: model, folder: folder, entry: e)
             VStack(alignment: .leading, spacing: 2) {
@@ -357,9 +358,14 @@ struct MacFilesView: View {
         // Still open (12-15): a 1 px black line between two rows open upright and folded (CI 9afe09f y=2099, 1967), two
         // cells laid out a pixel apart; neither the cell's background nor a strip drawn by the row reached it.
         .frame(height: 72)
+        // 12-21, a seventh try at the line: the rows draw their own separator on their top edge (OwnSeparator's way, under
+        // the name, to the card's edge) and the List's is hidden on them, so no system separator sits between two cells.
+        .overlay(alignment: .top) { if !first { Divider().padding(.leading, 46).padding(.trailing, -16) } }
         .contentShape(Rectangle())
     }
-    func folderRow(_ e: MacFolderList.Entry) -> some View {
+    // The first row of the files card (one column: folders, then files; open flat the right pane's files alone).
+    func isFirst(_ e: MacFolderList.Entry) -> Bool { (panes ? files.first : (folders.first ?? files.first))?.id == e.id }
+    func folderRow(_ e: MacFolderList.Entry, first: Bool? = nil) -> some View {
         let next = MacFolder(place: folder.place, path: MacFilesStore.join(folder.path, e.name), name: e.name)
         return Button {
             // Pushed once its list is there (read ahead with this folder; else read now, a moment at most).
@@ -375,10 +381,11 @@ struct MacFilesView: View {
                 if opening == next.id { opening = nil; open = next }
             }
         } label: {
-            rowBody(e, detail: MacFilesStore.when(e.at), trailing: AnyView(Group { if opening == next.id { ProgressView().controlSize(.small) } else { RowChevron() } }))
+            rowBody(e, first: first ?? isFirst(e), detail: MacFilesStore.when(e.at), trailing: AnyView(Group { if opening == next.id { ProgressView().controlSize(.small) } else { RowChevron() } }))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("files.folder.\(e.name)")
+        .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
     }
     func fileRow(_ e: MacFolderList.Entry) -> some View {
@@ -396,13 +403,14 @@ struct MacFilesView: View {
             let api = model.api, f = folder
             store.tap(api, folder: f, entry: e) { look = $0 }
         } label: {
-            rowBody(e, detail: detail, fail: store.fetchFailed[k], trailing: trailing)
+            rowBody(e, first: isFirst(e), detail: detail, fail: store.fetchFailed[k], trailing: trailing)
         }
         .buttonStyle(.plain)
         .contextMenu {
             Button { openOnMac(e) } label: { Label("Open on the Mac", systemImage: "desktopcomputer") }
         }
         .accessibilityIdentifier("files.file.\(e.name)")
+        .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
     }
     func openOnMac(_ e: MacFolderList.Entry) {
