@@ -31,7 +31,7 @@ struct ChumbyApp: App {
                 .font(.custom("Trebuchet MS", size: 16))
                 .toggleStyle(SwitchToggleStyle(tint: ChumbyPalette.on))
                 .onChange(of: phase) { _, p in
-                    if p == .active { ChumbyBackupAlarm.shared.rearm(); model.start(); RingPresenter.sync(model); if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }; CalendarWake.shared.syncIfDue(); ChumbyNotify.shared.share(); if model.tab == 2 { ChumbyNotify.shared.clearDelivered() }; Task { await model.loadSongs(force: true); await model.loadMacPlaying() } } else { model.stop() }
+                    if p == .active { ChumbyBackupAlarm.shared.rearm(); model.start(); RingPresenter.sync(model); if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }; CalendarWake.shared.syncIfDue(); ChumbyNotify.shared.share(); if model.tab == 2 { ChumbyNotify.shared.clearDelivered() }; Task { await model.loadSongs(force: true); await model.loadMacPlaying() }; Task { await PinStore.shared.refresh() } } else { model.stop() }
                     #if os(iOS)
                     if p == .background { CalendarWake.shared.scheduleRefresh() }
                     if p != .active { model.widgetsOnLeaving() }
@@ -65,6 +65,8 @@ struct ChumbyApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: ChumbyNotify.openedRing)) { _ in
                     if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }
                 }
+                // A pin's notification, tapped: Tinker, which opens the article (TinkerTab, PinStore.opening).
+                .onReceive(NotificationCenter.default.publisher(for: ChumbyNotify.openedPin)) { _ in model.tab = 4 }
                 // While music plays on the Chumby, "Woke up to" and its widget follow it song by song, on any tab.
                 .task(id: model.state.musicPlaying) {
                     while model.state.musicPlaying && !Task.isCancelled {
@@ -3178,6 +3180,17 @@ struct TinkerTab: View {
         .onAppear { address = model.address; if model.unreachable { connection = true } }
         // Pins asked for as Tinker appears and again each time the app comes to the front (PinStore.load is patient).
         .task(id: phase) { if phase == .active { await PinStore.shared.load() } }
+        // A pin's notification tapped: its article, once the list has it (asked for again if it doesn't yet). Only the
+        // one value is watched: the page isn't redrawn for every change to the pins (the section under it is).
+        .onReceive(PinStore.shared.$opening.receive(on: DispatchQueue.main)) { id in
+            guard let id else { return }
+            let store = PinStore.shared
+            Task {
+                if !store.pins.contains(where: { $0.id == id }) { await store.refresh() }
+                if let p = store.pins.first(where: { $0.id == id }) { reading = p.reader }
+                store.opening = nil
+            }
+        }
         #if canImport(SafariServices) && canImport(UIKit)
         .fullScreenCover(item: $reading) { ReaderSheet(url: $0.url).ignoresSafeArea() }
         #endif
