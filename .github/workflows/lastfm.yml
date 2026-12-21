@@ -338,11 +338,20 @@ jobs:
           PROF_GRACE=300 heavy_launch prof-launch 1 8 -tab 0
           prof_pub prof-launch
           date
-          STEPS="shot:2 landscape:4 shot:2 portrait:6 shot:2" heavy_motion prof-posture-home 1 26 -hub home
+          # Run 178: the app's log put the fold at 42 s, 36 s after the recording began (the posture step waited on Device
+          # Hub), so the 26 s recording ended before it and the profile held no fold at all. 56 s now.
+          STEPS="shot:2 landscape:4 shot:2 portrait:6 shot:2" heavy_motion prof-posture-home 1 56 -hub home
           prof_pub prof-posture-home
           flat
           Y=0.55 STEPS="shot:3 tap=0.2,0.5:1 shot:3 shot:3" heavy_motion prof-walk-hub-open 3 12 -hub home
           prof_pub prof-walk-hub-open
+          # The upright first tap (run 178 review: tap-to-motion 471 -> 755 -> 649 ms over runs 175/176/178, and no stacks for
+          # it): tap-artist-portrait's tap, recorded on the fresh simulator as probe 177 tried (its attach hung there; the
+          # films' attach recorded all three above on run 178). Its whole hitch log (hitches-prof-tapU.txt, films-logs.zip)
+          # has the "moves at" line with the main thread's CPU.
+          upright
+          STEPS="aim=row1,0.4,0.75:6 shot:2 shot:2" heavy_motion prof-tapU 3 30 -tab 1 -kind 0
+          prof_pub prof-tapU
           folded
           date
           folded
@@ -570,8 +579,11 @@ jobs:
           export SIM_ROOT=$(xcrun simctl list runtimes -j 2>/dev/null | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; print(r[-1]["bundlePath"]+"/Contents/Resources/RuntimeRoot" if r else "")' 2>/dev/null)
           echo "stall names from runtime: $SIM_ROOT"
           ls dist/stalls-*.txt >/dev/null 2>&1 && python3 ci/lfm-stall-stacks.py sim-app/LastFM.app dist/stalls-*.txt > dist/stalls-read.txt 2>&1 || true
-          for f in dist/stalls-*.txt; do [ -f "$f" ] || continue; n=$(basename "$f" .txt | sed 's/^stalls-//'); [ "$n" = read ] && continue; timeout 300 python3 ci/lfm-stall-stacks.py sim-app/LastFM.app "$f" > dist/stacks-$n.txt 2>&1 || true; done
+          for f in dist/stalls-*.txt; do [ -f "$f" ] || continue; n=$(basename "$f" .txt | sed 's/^stalls-//'); [ "$n" = read ] && continue; perl -e 'alarm shift; exec @ARGV' 300 python3 ci/lfm-stall-stacks.py sim-app/LastFM.app "$f" > dist/stacks-$n.txt 2>&1 || true; done
           [ -f dist/home-offset.txt ] && cat dist/home-offset.txt >> films.txt
-          (cd dist && zip -q ../films-logs.zip films.log publish.log hitches-*.txt home-offset.txt stalls-*.txt stalls-read.txt stacks-*.txt 2>/dev/null || zip -q ../films-logs.zip /dev/null)
+          # Run 178: every stacks-NAME.txt held only "timeout: command not found" (the runner has no GNU timeout; perl's alarm
+          # above), and the run's profiles were overwritten on the release by a probe that finished later: this run's
+          # profiles (text and raw export) go in its own logs too.
+          (cd dist && zip -q ../films-logs.zip films.log publish.log hitches-*.txt home-offset.txt stalls-*.txt stalls-read.txt stacks-*.txt prof-*.txt xml-prof-*.xml.gz 2>/dev/null || zip -q ../films-logs.zip /dev/null)
           upload hitches.txt films-logs.zip
           upload films.txt
