@@ -339,9 +339,10 @@ struct JustOnceSheet: View {
     // "25 min later than usual", "At its usual time"
     var offsetText: String {
         let d = minutes - usual
-        if d == 0 { return original.isCalendar ? "At the calendar’s time" : "At its usual time" }
+        let once = original.when == "once"
+        if d == 0 { return original.isCalendar ? "At the calendar’s time" : once ? "At the time it’s set for" : "At its usual time" }
         let m = abs(d), words = m >= 60 ? "\(m / 60) h\(m % 60 > 0 ? " \(m % 60) min" : "")" : "\(m) min"
-        return "\(words) \(d > 0 ? "later" : "earlier") than usual"
+        return "\(words) \(d > 0 ? "later" : "earlier") than \(once ? "set" : "usual")"
     }
     func soundKey(_ a: Alarm) -> String { [a.type, a.arg, a.param, a.param_description, a.duration, a.snooze, a.auto_dismiss].joined(separator: "\u{1}") }
     // The same pill as the nap's lengths: outlined in the accent.
@@ -413,7 +414,8 @@ struct JustOnceSheet: View {
                 Text(name).font(.custom("Trebuchet MS", size: 24).weight(.bold)).lineLimit(2)
                 // The alarm and its day, and the usual time once. The new time lives only in "Rings at", the picker
                 // under When: the hero said it too, so the sheet showed it twice (designer, 11-11).
-                Text("\(dayWord(due)) · usually \(due.addingTimeInterval(Double(usual * 60)).formatted(date: .omitted, time: .shortened))").foregroundStyle(.secondary)
+                // A one-time alarm has no "usually" (Richard 12-21: "usually doesnt make sense for a one time"): its set time.
+                Text("\(dayWord(due)) · \(original.when == "once" ? "set for" : "usually") \(due.addingTimeInterval(Double(usual * 60)).formatted(date: .omitted, time: .shortened))").foregroundStyle(.secondary)
             }
             .padding(.vertical, 4)
         }
