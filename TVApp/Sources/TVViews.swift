@@ -1253,6 +1253,12 @@ private struct HalfFade: ViewModifier, Animatable {
     var animatableData: Double { get { p } set { p = newValue } }
     func body(content: Content) -> some View { content.opacity(min(1, max(0, 2 * p - 1))) }
 }
+// The new words: seen from 0.3 of the turn's curve, whole at its end.
+private struct WordsIn: ViewModifier, Animatable {
+    var p: Double
+    var animatableData: Double { get { p } set { p = newValue } }
+    func body(content: Content) -> some View { content.opacity(min(1, max(0, (p - 0.3) / 0.7))) }
+}
 private struct SwapOut: ViewModifier, Animatable {
     var p: Double
     var animatableData: Double { get { p } set { p = newValue } }
@@ -1265,7 +1271,22 @@ extension AnyTransition {
     // own start, each half read off it (HalfFade): the second half as a delayed animation of its own began only once the
     // main thread came back from that stall, and the new words came 0.2-0.45 s after the picture had finished turning
     // (r23 remote-cycle-sideways 13.48-13.94 s, kept-old-song-upright 14.53-15.0 s).
+    // No animation of its own (gate A on r24, A2): a transition carrying its own animation started its run only once the
+    // picture's turn had ended, so the old title stood at full over the finished picture, then a blank card, then the new
+    // title 0.1-0.66 s late, on every turn and every open (r24 remote-cycle folded 40.973-41.232 s, upright 29.482 s, flat
+    // 8.485-10.178 s). Like the picture's own pictureSwap, it runs on the transaction of the reading that brings it, the same
+    // curve from the same start, moved frame by frame, so a stall stops the words where it stops the picture. The old words
+    // go over the curve's first half and the new come in over 0.3-1.0 of it: never a blank card between two titles, and
+    // never both read at once (the old under 40 % where the new begins).
     static var wordsTurn: AnyTransition {
+        .asymmetric(insertion: .modifier(active: WordsIn(p: 0), identity: WordsIn(p: 1)),
+                    removal: .modifier(active: HalfFade(p: 0), identity: HalfFade(p: 1)))
+    }
+    // The bar and its times: strictly out over the first half and in over the second, so two knobs never stand side by side
+    // (gate A on r14, A), on the reading's own transaction as the words are.
+    static var barTurn: AnyTransition { .modifier(active: HalfFade(p: 0), identity: HalfFade(p: 1)) }
+    // A chip on the title page, with nothing to keep step with: its own curve, out then in.
+    static var chipTurn: AnyTransition {
         AnyTransition.modifier(active: HalfFade(p: 0), identity: HalfFade(p: 1)).animation(PictureTurn.curve)
     }
     // A plain fade in and out, on whatever curve brings it, moved frame by frame with the picture.
@@ -1330,7 +1351,9 @@ struct HeldWords: View {
             .id(w[0])
             .transition(.wordsTurn)
         }
-        .animation(PictureTurn.curve, value: w)
+        // On the turn's curve and on the terms the picture turns on (settled, the first reading too), so the words' change
+        // is in the picture's own transaction: a plain animation here moved them while the picture cut on a tab's return.
+        .settledAnimation(PictureTurn.curve, value: w, evenQuiet: true)
         .onChange(of: live, initial: true) { _, v in if !hold { shown = v } }
         .onChange(of: w) { was, now in PicLog.note("words \(was[0]) -> \(now[0])\(hold ? " (held)" : "")") }
         .task(id: turn.waiting) {
@@ -1718,7 +1741,7 @@ struct RemoteTab: View {
                     // once, two knobs stood side by side mid-turn (gate A on r14, A: episode to film, folded 24.430 s).
                     VideoProgress(session: s, live: !model.staleStatus && !unreachable)
                         .id(barKey)
-                        .transition(.wordsTurn)
+                        .transition(.barTurn)
                 } else if model.starting != nil {
                     // While a flicked start is under way: the bar's place, at 40 %, with "Still starting" after 8 s under it.
                     ProgressPlaceholder().opacity(0.4)
@@ -1728,7 +1751,7 @@ struct RemoteTab: View {
                 // something it didn't know (r33).
                 Color.clear
             }
-            .animation(PictureTurn.curve, value: barKey)
+            .settledAnimation(PictureTurn.curve, value: barKey, evenQuiet: true)
             .frame(height: Self.barSlot)
             .opacity(model.flickHandoff ? 0 : unreachable ? Self.dim : 1)
             .allowsHitTesting(!unreachable)
