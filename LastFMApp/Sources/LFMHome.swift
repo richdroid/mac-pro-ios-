@@ -443,6 +443,11 @@ private struct PanIndicator: View {
               TouchClock.shared.fingers == 0, Date().timeIntervalSince(TouchClock.shared.lastTouch) > 1 else { return false }
         #if canImport(UIKit)
         if let nav = TopBar.navigation(), (!pushed && nav.viewControllers.count > 1) || nav.transitionCoordinator != nil { return false }
+        // Never under a fold's still or in the second after its fade (run 178: the fold changes the layout, this task starts
+        // again for it, and "warm hub nowPlaying w8" took 473-725 ms of main thread at the first fold: inside the still on
+        // posture-home-inner, 10.1 s, whose fade came 2.5 s after the turn; at the fade on posture-home, 15.1 s, and on
+        // prof-posture-home, 42.0 s, fade 3.1 s after the turn), then its pages after it.
+        if PostureStill.shared.isUp || CACurrentMediaTime() < PostureStill.shared.downAt + 1.0 { return false }
         #endif
         return true
     }
