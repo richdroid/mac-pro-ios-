@@ -3779,7 +3779,14 @@ struct SkipCard: View {
                 guard ChumbyModel.pose.hasPrefix("justonce"), model.tab == 0, !posed, let c = changeable, model.stateConfirmed else { return }
                 try? await Task.sleep(nanoseconds: 800_000_000)
                 guard !Task.isCancelled, !posed else { return }
-                posed = true; change = c
+                posed = true
+                // "justonceearlier": his noon case, on a ring about six hours off (the next whole hour after now + 6 h), so
+                // the sheet can open moved 4 h earlier with the hours before now greyed (gate 12-20).
+                if ChumbyModel.pose.hasPrefix("justonceearlier") {
+                    let six = Date().addingTimeInterval(6 * 3600), cal = Calendar.current
+                    let hour = cal.dateInterval(of: .hour, for: six).map { $0.end } ?? six
+                    change = Change(original: c.original, due: hour)
+                } else { change = c }
             }
             .fillCover(item: $change) { c in JustOnceSheet(original: c.original, due: c.due, later: c.later, adjusting: c.adjusting).environmentObject(model) }
             // For the build's film: skip the next alarm, then undo it.

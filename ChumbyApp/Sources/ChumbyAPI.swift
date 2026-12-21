@@ -867,6 +867,45 @@ enum JustOnce {
     // How far before it (12-20, Richard: "make it so i can go earler"): just under twelve hours, so the ring it stands in
     // for is always the nearest of its alarm's rings (justOnce(), below).
     static let earliest = 12 * 60 - 5
+    // The sheet's time wheel shows only a time of day, and a wheel bounded across two calendar days snapped a pick before
+    // midnight back to the later end (gate 12-20: his 11 AM moved to 11:30 PM the night before read as 11 PM the same day,
+    // twelve hours LATER). So the wheel works on the usual ring's own day, and a time picked there is read as the ring
+    // nearest the usual one (twelve hours either way; exactly twelve is later), then settled into what this ring may have.
+    static func wheelMinutes(hour: Int, minute: Int, due: Date, earliest: Int, longest: Int = longest, calendar: Calendar = .current) -> Int {
+        let day = calendar.startOfDay(for: due)
+        var best: Int?
+        for shift in -1...1 {
+            guard let d0 = calendar.date(byAdding: .day, value: shift, to: day),
+                  let d = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: d0) else { continue }
+            let m = Int((d.timeIntervalSince(due) / 60).rounded())
+            if let b = best, abs(b) < abs(m) || (abs(b) == abs(m) && b > m) { continue }
+            best = m
+        }
+        return min(max(best ?? 0, min(earliest, 0)), longest)
+    }
+    // Where the wheel stands for a ring `minutes` from `due`: that time of day on the usual ring's own day.
+    static func wheelDate(minutes: Int, due: Date, calendar: Calendar = .current) -> Date {
+        let c = calendar.dateComponents([.hour, .minute], from: due.addingTimeInterval(Double(minutes * 60)))
+        return calendar.date(bySettingHour: c.hour ?? 0, minute: c.minute ?? 0, second: 0, of: due) ?? due
+    }
+    // The times of day the wheel greys out, as a range on the usual ring's day, when what this ring may have is one unbroken
+    // stretch of that day (his noon alarm opened at 4 AM: 4:04 AM to 11:59 PM). nil when it runs across midnight with a gap
+    // inside the day (11 AM: 11:05 PM the night before to 11 PM): the wheel then greys nothing and the pick settles instead.
+    static func wheelRange(due: Date, earliest: Int, longest: Int = longest, calendar: Calendar = .current) -> ClosedRange<Date>? {
+        let lo = min(earliest, 0)
+        guard longest - lo < 1439 else { return nil }
+        func tod(_ m: Int) -> Int {
+            let c = calendar.dateComponents([.hour, .minute], from: due.addingTimeInterval(Double(m * 60)))
+            return (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        }
+        let s = tod(lo)
+        var e = tod(longest)
+        if e == 0 && s > 0 { e = 1439 }
+        guard s <= e,
+              let a = calendar.date(bySettingHour: s / 60, minute: s % 60, second: 0, of: due),
+              let b = calendar.date(bySettingHour: e / 60, minute: e % 60, second: 0, of: due) else { return nil }
+        return a...b
+    }
     static func isOne(_ a: Alarm) -> Bool { a.when == "once" && a.name.hasSuffix(suffix) }
     static func name(for a: Alarm) -> String {
         let base = a.isCalendar ? String(a.name.dropFirst(Alarm.calendarPrefix.count)) : a.name.isEmpty ? "\(a.clock) \(a.meridiem) alarm" : a.name

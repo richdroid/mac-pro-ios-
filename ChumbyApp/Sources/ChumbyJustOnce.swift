@@ -355,30 +355,40 @@ struct JustOnceSheet: View {
     var name: String { original.isCalendar ? String(original.name.dropFirst(Alarm.calendarPrefix.count)) : alarmLabel(original).capitalizedFirst }
     var body: some View {
         NavigationStack {
-            Form { sections.listRowBackground(GlassRow()) }
-                .seaList().background { SeaBackground().ignoresSafeArea() }
-                .navigationTitle("Just this once").navigationBarTitleDisplayMode(.inline)
-                // Edge to edge (fillCover, from Home and the editor), Cancel and Set in the Duo's side bar as the alarm
-                // editor's Cancel and Save are: the system's items, each with a glyph (2026-11-10).
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Label("Cancel", systemImage: "xmark") }.disabled(saving) }
-                    ToolbarItem(placement: .confirmationAction) {
-                        if saving { ProgressView() } else {
-                            Button { if !original.isCalendar, !moving, model.pinWarning != nil { confirm = true } else { save(replacing: false) } } label: { Label("Set", systemImage: "checkmark") }.fontWeight(.semibold)
-                                // What it replaces is said once, in the note at the top of the sheet; this only asks
-                                // (Richard, 2026-11-10: the same sentence twice).
-                                .confirmationDialog("Replace that skip?", isPresented: $confirm, titleVisibility: .visible) {
-                                    Button("Replace and set") { save(replacing: true) }
-                                }
-                        }
+            ScrollViewReader { scroll in
+                Form { sections.listRowBackground(GlassRow()) }
+                    .seaList()
+                    // For the shot (-pose justonceearlierfoot): scrolled to its foot, so the footer is in view.
+                    .defaultScrollAnchor(ChumbyModel.pose == "justonceearlierfoot" ? .bottom : nil)
+                    .task {
+                        guard ChumbyModel.pose == "justonceearlierfoot" else { return }
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        withAnimation(.snappy) { scroll.scrollTo("justfoot", anchor: .bottom) }
+                    }
+            }
+            .background { SeaBackground().ignoresSafeArea() }
+            .navigationTitle("Just this once").navigationBarTitleDisplayMode(.inline)
+            // Edge to edge (fillCover, from Home and the editor), Cancel and Set in the Duo's side bar as the alarm
+            // editor's Cancel and Save are: the system's items, each with a glyph (2026-11-10).
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Label("Cancel", systemImage: "xmark") }.disabled(saving) }
+                ToolbarItem(placement: .confirmationAction) {
+                    if saving { ProgressView() } else {
+                        Button { if !original.isCalendar, !moving, model.pinWarning != nil { confirm = true } else { save(replacing: false) } } label: { Label("Set", systemImage: "checkmark") }.fontWeight(.semibold)
+                            // What it replaces is said once, in the note at the top of the sheet; this only asks
+                            // (Richard, 2026-11-10: the same sentence twice).
+                            .confirmationDialog("Replace that skip?", isPresented: $confirm, titleVisibility: .visible) {
+                                Button("Replace and set") { save(replacing: true) }
+                            }
                     }
                 }
-                .interactiveDismissDisabled(saving)
-                .onAppear {
-                    if !loaded { load(); loaded = true }
-                    // For the shot: Set pressed with the Chumby's one skip already on another alarm.
-                    if ChumbyModel.pose == "reskip" { Task { try? await Task.sleep(nanoseconds: 1_500_000_000); if model.pinWarning != nil { confirm = true } } }
-                }
+            }
+            .interactiveDismissDisabled(saving)
+            .onAppear {
+                if !loaded { load(); loaded = true }
+                // For the shot: Set pressed with the Chumby's one skip already on another alarm.
+                if ChumbyModel.pose == "reskip" { Task { try? await Task.sleep(nanoseconds: 1_500_000_000); if model.pinWarning != nil { confirm = true } } }
+            }
         }
         .tint(ChumbyPalette.acc(scheme == .dark))
     }
@@ -403,12 +413,20 @@ struct JustOnceSheet: View {
         Section {
             // The time itself. A time on the clock is taken as the one nearest the usual time; one this ring can't have
             // (gone by or about to come, or 12 hours or more early) settles on the nearest it can.
-            DatePicker("Rings at", selection: Binding(get: { at }, set: { d in
-                var m = Int((d.timeIntervalSince(due) / 60).rounded()) % 1440
-                if m > 720 { m -= 1440 } else if m < -720 { m += 1440 }
-                minutes = min(max(m, min(earliest, 0)), JustOnce.longest)
-            }), in: due.addingTimeInterval(Double(min(earliest, 0) * 60))...due.addingTimeInterval(Double(JustOnce.longest * 60)), displayedComponents: .hourAndMinute)
-                .datePickerStyle(.wheel).labelsHidden().frame(maxWidth: .infinity)
+            // The wheel works on the usual ring's own day (JustOnce.wheelMinutes): bounded across two days it snapped a
+            // time before midnight to the later end, twelve hours the wrong way (gate 12-20).
+            let wheel = Binding(get: { JustOnce.wheelDate(minutes: minutes, due: due) }, set: { d in
+                let c = Calendar.current.dateComponents([.hour, .minute], from: d)
+                minutes = JustOnce.wheelMinutes(hour: c.hour ?? 0, minute: c.minute ?? 0, due: due, earliest: earliest)
+            })
+            Group {
+                if let range = JustOnce.wheelRange(due: due, earliest: earliest) {
+                    DatePicker("Rings at", selection: wheel, in: range, displayedComponents: .hourAndMinute)
+                } else {
+                    DatePicker("Rings at", selection: wheel, displayedComponents: .hourAndMinute)
+                }
+            }
+            .datePickerStyle(.wheel).labelsHidden().frame(maxWidth: .infinity)
             // Five or ten more from wherever it stands, and the way back to the usual time once it has left it.
             HStack(spacing: 8) {
                 stepChip("+5 min", label: "Five minutes later") { step(5) }
@@ -427,6 +445,7 @@ struct JustOnceSheet: View {
         Section {} footer: {
             SectionFoot(original.isCalendar ? "Only that day’s alarm changes. The other days are as they were."
                  : "Earlier or later, for this ring only. It repeats as usual after.")
+                .id("justfoot")
         }
     }
     func load() {
@@ -443,6 +462,8 @@ struct JustOnceSheet: View {
         }
         if moving, let j = model.state.justOnce() { alarm.takeSettings(from: j.alarm) }
         sound = SoundChoice(alarm, state: model.state, stations: model.pandoraStations)
+        // For the shots (-pose justonceearlier, justonceearlierfoot): opened 4 h earlier than usual.
+        if ChumbyModel.pose.hasPrefix("justonceearlier") { minutes = max(-240, min(earliest, 0)) }
         var a = alarm
         if sound.apply(to: &a, state: model.state, stations: model.pandoraStations) == nil { loadedSound = soundKey(a) }
     }

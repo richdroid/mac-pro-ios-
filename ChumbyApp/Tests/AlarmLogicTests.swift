@@ -278,6 +278,38 @@ do {
     expect(lk.justOnce(now: now)?.usual == at(2026, 11, 12, 11), "unless the skip says it's tomorrow's")
 }
 
+// MARK: Just this once: the time wheel (gate 12-20: a time before midnight snapped twelve hours the wrong way)
+section("just this once: the time wheel")
+do {
+    let eleven = at(2026, 11, 12, 11)                       // tomorrow's 11 AM, opened today at 9 AM: the full 12 h early
+    func wheel(_ h: Int, _ m: Int, _ due: Date, earliest: Int = JustOnce.earliest) -> Int {
+        JustOnce.wheelMinutes(hour: h, minute: m, due: due, earliest: -earliest, calendar: ny)
+    }
+    expect(wheel(23, 30, eleven) == -690, "11:30 PM is the night before an 11 AM ring, 11 h 30 min earlier, never 12 h 30 min later")
+    expect(wheel(23, 10, eleven) == -710 && wheel(23, 5, eleven) == -715, "11:05 PM, the earliest it may go, is reached")
+    expect(wheel(23, 0, eleven) == 720, "11 PM, twelve hours either way, is the later one (as before 12-20)")
+    expect(wheel(8, 0, eleven) == -180 && wheel(13, 15, eleven) == 135, "same-day earlier and later read as they are")
+    expect(wheel(11, 0, eleven) == 0, "the usual time is 0")
+    expect(wheel(1, 0, at(2026, 11, 11, 23)) == 120, "1 AM after an 11 PM ring is two hours later, the next day")
+    expect(wheel(22, 0, at(2026, 11, 12, 1)) == -180, "10 PM before a 1 AM ring is three hours earlier, the day before")
+    // His noon alarm opened at 4:04 AM: never sooner than now + 4 min, so earlier than that settles there.
+    let noon = at(2026, 11, 12, 12)
+    expect(wheel(2, 0, noon, earliest: 476) == -476, "a time already gone by settles on the earliest it may have")
+    expect(wheel(8, 0, noon, earliest: 476) == -240, "8 AM is four hours earlier")
+    expect(wheel(23, 59, noon, earliest: 476) == 719 && wheel(0, 30, noon, earliest: 476) == -476, "past twelve hours later is out of reach")
+    // The wheel stands on the usual ring's own day, whatever day the ring it shows falls on.
+    let w = JustOnce.wheelDate(minutes: -690, due: eleven, calendar: ny)
+    expect(ny.isDate(w, inSameDayAs: eleven) && ny.component(.hour, from: w) == 23 && ny.component(.minute, from: w) == 30, "11:30 PM the night before shows as 11:30 PM on the ring's day")
+    expect(JustOnce.wheelDate(minutes: 0, due: eleven, calendar: ny) == eleven, "at its usual time, the wheel is the ring")
+    // What it greys: one unbroken stretch of the day, or nothing.
+    let r = JustOnce.wheelRange(due: noon, earliest: -476, calendar: ny)
+    expect(r?.lowerBound == at(2026, 11, 12, 4, 4) && r?.upperBound == at(2026, 11, 12, 23, 59), "noon opened at 4:04 AM greys the hours before 4:04 AM")
+    expect(JustOnce.wheelRange(due: eleven, earliest: -JustOnce.earliest, calendar: ny) == nil, "a stretch across midnight with a gap inside the day greys nothing")
+    let r6 = JustOnce.wheelRange(due: at(2026, 11, 12, 6, 45), earliest: -146, calendar: ny)
+    expect(r6?.lowerBound == at(2026, 11, 12, 4, 19) && r6?.upperBound == at(2026, 11, 12, 18, 45), "6:45 AM opened at 4:15 AM: 4:19 AM to 6:45 PM")
+    expect(JustOnce.wheelRange(due: noon, earliest: 30, calendar: ny)?.lowerBound == noon, "a ring already close keeps its usual time")
+}
+
 // MARK: The calendar planner
 section("the calendar planner")
 func event(_ id: String, _ title: String, _ start: Date, hours: Double = 8, cal: String = "Home", allDay: Bool = false) -> CalEvent {
