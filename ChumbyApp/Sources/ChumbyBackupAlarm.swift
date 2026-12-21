@@ -153,9 +153,10 @@ final class ChumbyBackupAlarm: ObservableObject {
     // The backup ringing again 15, 25, 35, 45 and 60 min in (BackupPlan.againLeads, 12-18): a lane per slot.
     private static let againKey = "backupAlarmsAgain"
     // 12-18 evening: the ring-again alarms are full-screen, against his 12-12 ruling (the card and notification, not full
-    // screen), so they wait behind this switch, OFF, until Richard says. Off, the lanes plan nothing and any held go.
+    // screen), so they waited behind this switch, OFF. 12-20: Richard turned them ON (the backup rang near him and he slept
+    // through it). ON unless the key is set false; off, the lanes plan nothing and any held go.
     static let againOnKey = "backupAgainOn"
-    static var againOn: Bool { UserDefaults.standard.bool(forKey: againOnKey) }
+    static var againOn: Bool { UserDefaults.standard.object(forKey: againOnKey) as? Bool ?? true }
     private static var againSlots: Range<Int> { BackupPlan.againLeads.indices }
     private func again(_ i: Int) -> [BackupPlan.Entry] {
         UserDefaults.standard.data(forKey: Self.againKey + String(i)).flatMap { try? JSONDecoder().decode([BackupPlan.Entry].self, from: $0) } ?? []
