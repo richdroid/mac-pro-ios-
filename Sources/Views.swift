@@ -1995,6 +1995,8 @@ struct AppsTab: View {
                                 .accessibilityIdentifier("apps.row.\(a.name)")
                             }
                                 .buttonStyle(.plain)
+                                // And on the Menu, for an iOS that makes the Menu itself the element (its label then hidden).
+                                .accessibilityIdentifier("apps.row.\(a.name)")
                         } else {
                             appLabel(a)
                         }
