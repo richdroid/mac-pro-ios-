@@ -217,10 +217,7 @@ private struct W8TiltBody<L: View>: View {
     // Quiet for a while (0.45 s): what a page holds back below its fold (AfterTurn) is built only now, after its figures'
     // entrance has played, so that build never lands on the entrance's frames.
     private(set) var calm = true
-    func busy() { serial += 1; quietNow = false; if quiet { quiet = false }; if arriving { arriving = false }; if calm { calm = false }; cutTitle(false) }
-    // The page's own title hidden while continuum's flipped copy of it turns in over it (PushTurn), shown again as it lands.
-    private(set) var titleCut = false
-    func cutTitle(_ on: Bool) { if titleCut != on { titleCut = on } }
+    func busy() { serial += 1; quietNow = false; if quiet { quiet = false }; if arriving { arriving = false }; if calm { calm = false } }
     func arrive(at t: CFTimeInterval) { arrivingAt = t; if !arriving { arriving = true } }
     // Quiet again once this long has passed (the turn's own remaining time), unless another turn began meanwhile.
     func quiet(after s: Double) {
@@ -235,7 +232,7 @@ private struct W8TiltBody<L: View>: View {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                 MainActor.assumeIsolated {
-                    if let self, self.serial == id, self.quiet, !self.calm { self.calm = true; self.cutTitle(false) }
+                    if let self, self.serial == id, self.quiet, !self.calm { self.calm = true }
                 }
             }
         }
@@ -793,22 +790,24 @@ extension EnvironmentValues {
             // rectangle with its edges showing, 16.53-16.67): WP8.1's continuum page-in lifts the page into place as it fades
             // up, so its ground always fills the screen's width and no edge is ever seen.
             v.layer.add(grow("transform.translation.y", 60, 0), forKey: "cIn")
-            // Faded layer by layer, not as one group: as a group the render server drew the whole page off screen every frame
-            // of the rise (with the title's mask, two passes of a 669 x 951 page upright), while the main thread's commits
-            // waited on it (run 176 tap-artist-portrait 17.36 s: 57 of 68 samples in mach_msg under CABackingStoreUpdate).
-            v.layer.allowsGroupOpacity = false
             v.layer.add(grow("opacity", 0, 1), forKey: "cInFade")
             TurnState.shared.arrive(at: begin)
             // The new page's title as its own layer (fidelity-audit-1214 F25; WinJS phone continuum): it comes in from rotateX
             // 80° to flat about its top edge over the same 350 ms while the page grows, so the eye follows the name from the
-            // row to the title. The live page's own title is hidden meanwhile (TurnState.titleCut, read by HubTitle), so it
-            // isn't drawn twice; it was a mask on the whole page, an off-screen pass of the page every frame of the turn-in.
+            // row to the title. Cut out of the live page (a mask, taken off as it lands) so it isn't drawn twice.
+            // Run 178 review (#35, NEW b): efadfd5 hid the title through SwiftUI instead (a state change the busy main thread
+            // drew late) and faded the page layer by layer; a slanted title in a dark band with a word fragment under Back
+            // showed at every landing (tap-artist-portrait 28.25-28.30, tap-artist 18.20), and the rise still waited on the
+            // render server (178: 14.65-15.2 s, 120 of 134 samples in mach_msg). Back to run 176's mask and group fade.
             let nav = TopBar.navigation()
             let sup: UIView? = (nav?.view.window === win) ? nav?.view : win
             if let tv = titleView, let sup {
                 let tr = tv.convert(tv.bounds, to: v).intersection(v.bounds)
                 if tr.width > 20, tr.height > 10, let ts = v.resizableSnapshotView(from: tr, afterScreenUpdates: false, withCapInsets: .zero) {
-                    TurnState.shared.cutTitle(true)
+                    let hole = CAShapeLayer()
+                    let path = UIBezierPath(rect: v.bounds); path.append(UIBezierPath(rect: tr)); path.usesEvenOddFillRule = true
+                    hole.frame = v.bounds; hole.path = path.cgPath; hole.fillRule = .evenOdd
+                    v.layer.mask = hole
                     let tbox = UIView(frame: sup.convert(v.convert(tr, to: nil), from: nil))
                     tbox.isUserInteractionEnabled = false
                     var p3 = CATransform3DIdentity; p3.m34 = -1 / 600
@@ -828,12 +827,11 @@ extension EnvironmentValues {
             let item = itemShot; itemShot = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) {
                 TurnState.shared.quiet(after: 0)
-                // Landed: the page's own title shown again where its flipped copy lies flat (the same pixels), the copy gone
-                // a moment later, once SwiftUI has drawn the title again (never a frame with neither).
-                v.layer.allowsGroupOpacity = true
-                TurnState.shared.cutTitle(false)
-                let tb = self.titleBox; self.titleBox = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { tb?.removeFromSuperview() }
+                // Landed: the page's own title shown again where its flipped copy lies flat (the same pixels), the copy gone.
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                v.layer.mask = nil
+                self.titleBox?.removeFromSuperview(); self.titleBox = nil
+                CATransaction.commit()
             }
             CATransaction.commit()
             CATransaction.flush()
@@ -918,31 +916,35 @@ extension EnvironmentValues {
     // A part of a picture the render server has already made (a snapshot view), as a view of its own: the same contents,
     // cropped, so no second round trip. Only when the picture's contents are a plain image or surface; else nil and the
     // caller takes its own picture. The kind found is logged once (hitch log "turn piece").
+    // Run 178 review (#35, NEW a/b): a7be049 laid the whole CASlotProxy picture under a clipping box at the row instead,
+    // and the row showed twice at the tap (a copy above the original, tap-artist-portrait 27.50-27.60, tap-artist
+    // 17.70-17.75) and flew to the title as a word fragment in a dark band (28.25, 18.20). Back to b6233de: a slot proxy is
+    // taken again as its own picture, as on run 176, where the folded push passed.
+    // The kind is named by the Objective-C runtime, not String(describing: type(of:)): on the first tap that asked the Swift runtime
+    // whether the picture's metatype conforms to TextOutputStreamable and its kin, a scan of every image's conformances in
+    // the simulator (run 178 stalls-tap-artist-portrait t 13.79: 14 of the tap stall's 50 samples in swift_dynamicCast >
+    // swift_conformsToProtocol under the tap).
     private static var pieceSaid = false
     static func piece(of shot: UIView, _ r: CGRect, in win: UIView) -> UIView? {
         let l = shot.layer.contents != nil ? shot.layer : shot.layer.sublayers?.first(where: { $0.contents != nil })
+        let obj: AnyObject? = l?.contents.map { $0 as AnyObject }
+        let id: CFTypeID? = obj.map { CFGetTypeID($0) }
+        let ok = id == CGImage.typeID || id == IOSurfaceGetTypeID()
         if !pieceSaid {
             pieceSaid = true
-            HitchLog.shared.note("turn piece " + (l?.contents.map { String(describing: type(of: $0)) } ?? "none") + (l != nil ? " shared" : " retaken"))
+            let kind = obj.map { String(cString: object_getClassName($0)) } ?? "none"
+            HitchLog.shared.note("turn piece " + kind + (ok ? " cropped" : " retaken"))
         }
-        guard let l, let c = l.contents else { return nil }
+        guard ok, let l, let c = l.contents else { return nil }
         let b = shot.bounds
         guard b.width > 1, b.height > 1 else { return nil }
-        // Probe run 177: the picture is a CASlotProxy, which a contentsRect crop was not trusted with. The piece is a window
-        // onto the same picture instead: a clipping box at the row holding a layer with the whole snapshot's contents, laid
-        // where the snapshot lies, so any kind of contents shows exactly as it does in the snapshot, with no second capture.
         let local = shot.convert(r, from: win)
         let v = UIView(frame: r)
+        v.layer.contents = c
+        v.layer.contentsScale = l.contentsScale
+        v.layer.contentsGravity = .resize
+        v.layer.contentsRect = CGRect(x: local.minX / b.width, y: local.minY / b.height, width: local.width / b.width, height: local.height / b.height)
         v.clipsToBounds = true
-        let inner = CALayer()
-        inner.contents = c
-        inner.contentsScale = l.contentsScale
-        inner.contentsGravity = l.contentsGravity
-        inner.contentsRect = l.contentsRect
-        inner.contentsCenter = l.contentsCenter
-        let lf = l === shot.layer ? CGRect(origin: .zero, size: b.size) : l.frame
-        inner.frame = lf.offsetBy(dx: -local.minX, dy: -local.minY)
-        v.layer.addSublayer(inner)
         return v
     }
     // Windows 8 Start's press as one transform: the side under the finger tips in (up to ~10 degrees at a corner, W8TiltPress)

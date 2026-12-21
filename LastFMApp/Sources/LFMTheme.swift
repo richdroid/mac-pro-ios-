@@ -71,8 +71,6 @@ struct HubTitle: View {
         // drifts left; "avoid animating the Panorama title", hh202912).
         // Where it is, for continuum's title flip (F25): the page's title as its own layer while the page grows in.
         .background(TitleMark().allowsHitTesting(false).accessibilityHidden(true))
-        // Hidden while continuum's copy of it flips in over it (PushTurn; was a mask on the whole page).
-        .opacity(TurnState.shared.titleCut ? 0 : 1)
         // Tapped, the page goes back to its top (warden #48).
         .contentShape(Rectangle())
         .onTapGesture { toTop?() }
