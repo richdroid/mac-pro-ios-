@@ -921,25 +921,28 @@ extension EnvironmentValues {
     private static var pieceSaid = false
     static func piece(of shot: UIView, _ r: CGRect, in win: UIView) -> UIView? {
         let l = shot.layer.contents != nil ? shot.layer : shot.layer.sublayers?.first(where: { $0.contents != nil })
-        let ok: Bool = {
-            guard let c = l?.contents else { return false }
-            let id = CFGetTypeID(c as CFTypeRef)
-            return id == CGImage.typeID || id == IOSurfaceGetTypeID()
-        }()
         if !pieceSaid {
             pieceSaid = true
-            HitchLog.shared.note("turn piece " + (l?.contents.map { String(describing: type(of: $0)) } ?? "none") + (ok ? " cropped" : " retaken"))
+            HitchLog.shared.note("turn piece " + (l?.contents.map { String(describing: type(of: $0)) } ?? "none") + (l != nil ? " shared" : " retaken"))
         }
-        guard ok, let l, let c = l.contents else { return nil }
+        guard let l, let c = l.contents else { return nil }
         let b = shot.bounds
         guard b.width > 1, b.height > 1 else { return nil }
+        // Probe run 177: the picture is a CASlotProxy, which a contentsRect crop was not trusted with. The piece is a window
+        // onto the same picture instead: a clipping box at the row holding a layer with the whole snapshot's contents, laid
+        // where the snapshot lies, so any kind of contents shows exactly as it does in the snapshot, with no second capture.
         let local = shot.convert(r, from: win)
         let v = UIView(frame: r)
-        v.layer.contents = c
-        v.layer.contentsScale = l.contentsScale
-        v.layer.contentsGravity = .resize
-        v.layer.contentsRect = CGRect(x: local.minX / b.width, y: local.minY / b.height, width: local.width / b.width, height: local.height / b.height)
         v.clipsToBounds = true
+        let inner = CALayer()
+        inner.contents = c
+        inner.contentsScale = l.contentsScale
+        inner.contentsGravity = l.contentsGravity
+        inner.contentsRect = l.contentsRect
+        inner.contentsCenter = l.contentsCenter
+        let lf = l === shot.layer ? CGRect(origin: .zero, size: b.size) : l.frame
+        inner.frame = lf.offsetBy(dx: -local.minX, dy: -local.minY)
+        v.layer.addSublayer(inner)
         return v
     }
     // Windows 8 Start's press as one transform: the side under the finger tips in (up to ~10 degrees at a corner, W8TiltPress)
@@ -1528,10 +1531,9 @@ struct PostureFreeze: ViewModifier {
     private var onTime = 0
     private var began: CFTimeInterval = 0
     private var gen = 0
-    // The still fades into the new layout over WinJS's crossFade time, a little longer so the eye reads it as one motion.
-    // Linear (run 176 review, #40: on the ease-out most of the fade fell inside its first 0.1 s and the film showed one
-    // mixed frame, a cut; WinJS's crossFade is linear).
-    nonisolated static let fade = 0.25
+    // The still fades into the new layout over 0.2 s, linear (run 176 review, #40: on the ease-out most of the fade fell
+    // inside its first 0.1 s and the film showed one mixed frame, a cut; the review's ask, a true 0.2 s cross-fade).
+    nonisolated static let fade = 0.2
     // The still's one scale for this fold, chosen the first time it is fitted to the turned window and kept (run 176 review,
     // #40: the still stepped through three or four sizes in half a second, posture-home 21.3-21.8, posture-inner 106.2-107.3:
     // each later notice and each tick that found the cover off the window's size fitted it again at another scale).
