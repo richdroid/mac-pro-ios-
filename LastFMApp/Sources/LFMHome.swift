@@ -522,6 +522,25 @@ private struct PanIndicator: View {
             }
             guard !Task.isCancelled, HubWarm.quiet(pushed: true) else { return }
             #if canImport(UIKit)
+            // Built with his story in it (run 178, stalls-tap-artist-portrait t 13.80, the first tap's 546 ms page build:
+            // 38 of 124 samples resolving types, swift_conformsToProtocol and getTypeByMangledName; t 14.34, 236 ms in the
+            // arrival: Date.FormatStyle's first use under dyld). The story is read off the main thread and lent to the page
+            // only while it is made here, so the figures, tide and songs are made once at rest; it lived one run-loop turn,
+            // and its own story came after it was let go, so those parts were first made at his first tap.
+            var lent: (() -> Void)?
+            let median = LengthFill.shared.median
+            switch r {
+            case .artist(let a) where ArtistPage.kept[a] == nil:
+                let st = await HistoryDB.pages.story(artist: a, median: median)
+                if ArtistPage.kept[a] == nil { ArtistPage.kept[a] = (nil, st); lent = { if ArtistPage.kept[a]?.cover == nil { ArtistPage.kept[a] = nil } } }
+            case .album(let a, let l) where AlbumPage.kept[a.lowercased() + "|" + l.lowercased()] == nil:
+                let k = a.lowercased() + "|" + l.lowercased()
+                let st = await HistoryDB.pages.story(artist: a, album: l, median: median)
+                if AlbumPage.kept[k] == nil { AlbumPage.kept[k] = st; lent = { AlbumPage.kept[k] = nil } }
+            default: break
+            }
+            // The read may have taken a moment: never built under a touch or a turn that began meanwhile.
+            guard !Task.isCancelled, HubWarm.quiet(pushed: true) else { lent?(); return }
             let page = Group {
                 switch r {
                 case .artist(let a): ArtistPage(name: a)
@@ -530,6 +549,7 @@ private struct PanIndicator: View {
                 }
             }
             OffscreenWarm.host("page \(name)\(pane ? " w8" : "")", page.environment(\.paneLayout, pane), title: !pane)
+            lent?()
             #endif
             done.insert("\(name)|\(pane)")
             try? await Task.sleep(nanoseconds: 400_000_000)
