@@ -45,23 +45,35 @@ final class ImageStore {
         if let b = bands[url] { return b }
         guard let image = await load(url) else { return nil }
         #if canImport(UIKit)
-        let rgb: (Double, Double, Double)? = await Task.detached(priority: .utility) {
-            guard let cg = image.cgImage else { return nil }
-            var px = [UInt8](repeating: 0, count: 8 * 8 * 4)
-            guard let c = CGContext(data: &px, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-            c.draw(cg, in: CGRect(x: 0, y: 0, width: 8, height: 8))
-            var r = 0.0, g = 0.0, b = 0.0
-            for i in stride(from: 0, to: px.count, by: 4) { r += Double(px[i]); g += Double(px[i + 1]); b += Double(px[i + 2]) }
-            return (r / 64 / 255, g / 64 / 255, b / 64 / 255)
-        }.value
+        let rgb: (Double, Double, Double)? = await Task.detached(priority: .utility) { ImageStore.averageRGB(image) }.value
         guard let rgb else { return nil }
-        let top = max(rgb.0, rgb.1, rgb.2, 0.01), k = 0.42 / top
-        let color = Color(red: rgb.0 * k, green: rgb.1 * k, blue: rgb.2 * k)
+        if let b = bands[url] { return b }
+        let color = Self.bandColor(rgb)
         bands[url] = color
         return color
         #else
         return nil
         #endif
+    }
+    // The picture's average over an 8 by 8 grid, worked out off the main thread: the one source of a picture's band, the wall's
+    // colour included. Measured with the picture as it is made ready (load, prepare), so the wall made from a picture in hand
+    // (AmbienceStore.fromPicture) has this same colour in its first frame, never a stand-in worked out another way.
+    nonisolated static func averageRGB(_ image: TVImage) -> (Double, Double, Double)? {
+        #if canImport(UIKit)
+        guard let cg = image.cgImage else { return nil }
+        var px = [UInt8](repeating: 0, count: 8 * 8 * 4)
+        guard let c = CGContext(data: &px, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        c.draw(cg, in: CGRect(x: 0, y: 0, width: 8, height: 8))
+        var r = 0.0, g = 0.0, b = 0.0
+        for i in stride(from: 0, to: px.count, by: 4) { r += Double(px[i]); g += Double(px[i + 1]); b += Double(px[i + 2]) }
+        return (r / 64 / 255, g / 64 / 255, b / 64 / 255)
+        #else
+        return nil
+        #endif
+    }
+    nonisolated static func bandColor(_ rgb: (Double, Double, Double)) -> Color {
+        let top = max(rgb.0, rgb.1, rgb.2, 0.01), k = 0.42 / top
+        return Color(red: rgb.0 * k, green: rgb.1 * k, blue: rgb.2 * k)
     }
     func cachedBand(_ url: URL?) -> Color? { url.flatMap { bands[$0] } }
     // Memory only: never a disk read or a decode on the main thread, which is what drawing calls this from (r21: banners
@@ -176,7 +188,10 @@ final class ImageStore {
         guard let i = await load(url), smalls[url]?[16] == nil else { return }
         async let six = Self.shrunk(i, 6)
         async let sixteen = Self.shrunk(i, 16)
-        let (a, b) = await (six, sixteen)
+        // Its band with them, so it is known whenever the picture is ready (averageRGB).
+        async let tone = Self.measured(i)
+        let (a, b, t) = await (six, sixteen, tone)
+        if bands[url] == nil, let t { bands[url] = Self.bandColor(t) }
         var s = smalls[url] ?? [:]
         if s[6] == nil { s[6] = a }
         if s[16] == nil { s[16] = b }
@@ -185,7 +200,7 @@ final class ImageStore {
     // Everything a picture needs is done off the main thread, as it arrives: decoded straight to a size no screen here
     // shows bigger (1400 px, the Remote's picture open at 3x), its tiny versions drawn, and a banner checked for blank.
     // Before, full-size art was kept and shrunk or checked on the main thread while a page waited.
-    struct Ready: @unchecked Sendable { let image: TVImage; let six: TVImage?; let sixteen: TVImage?; let flat: Bool }
+    struct Ready: @unchecked Sendable { let image: TVImage; let six: TVImage?; let sixteen: TVImage?; let flat: Bool; var tone: (Double, Double, Double)? = nil }
     func load(_ url: URL) async -> TVImage? {
         if let i = cached(url) { return i }
         // A banner kept on disk: read and decoded off the main thread, before going to the network.
@@ -229,7 +244,9 @@ final class ImageStore {
             func shrink(_ side: Int) -> TVImage {
                 UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in i.draw(in: CGRect(x: 0, y: 0, width: side, height: side)) }
             }
-            return Ready(image: i, six: shrink(6), sixteen: shrink(16), flat: icon && flatPicture(i))
+            // A picture's band with it (never an app's banner, which no wall shows), so it is known whenever the picture is
+            // ready (averageRGB).
+            return Ready(image: i, six: shrink(6), sixteen: shrink(16), flat: icon && flatPicture(i), tone: icon ? nil : ImageStore.averageRGB(i))
             #else
             return Ready(image: i, six: i, sixteen: i, flat: false)
             #endif
@@ -244,6 +261,7 @@ final class ImageStore {
             flats.insert(url)
             if let file = Self.bannerFile(url) { FileManager.default.createFile(atPath: file.path + ".flat", contents: Data()) }
         }
+        if bands[url] == nil, let t = r.tone { bands[url] = Self.bandColor(t) }
         var s: [Int: TVImage] = [:]; s[6] = r.six; s[16] = r.sixteen
         if smalls.count > 400 { smalls.removeAll(keepingCapacity: true) }
         smalls[url] = s
@@ -264,6 +282,13 @@ final class ImageStore {
         c.timeoutIntervalForRequest = 15
         return URLSession(configuration: c)
     }()
+    // Its average (averageRGB), off the main thread.
+    nonisolated static func measured(_ i: TVImage) async -> (Double, Double, Double)? {
+        struct Box: @unchecked Sendable { let i: TVImage }
+        struct Out: @unchecked Sendable { let v: (Double, Double, Double)? }
+        let box = Box(i: i)
+        return await Task.detached(priority: .userInitiated) { Out(v: ImageStore.averageRGB(box.i)) }.value.v
+    }
     // A picture shrunk to a few pixels a side, off the main thread, for a soft background with no live blur.
     nonisolated static func shrunk(_ i: TVImage, _ side: Int) async -> TVImage? {
         #if canImport(UIKit)

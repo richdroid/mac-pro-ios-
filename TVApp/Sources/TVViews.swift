@@ -4256,7 +4256,12 @@ struct Ambience: View {
             // black midway through every change (gate A on r9, A: the wall went near-black between two colours). Each picture
             // is laid on its own black, so either one alone covers the wall, and the crossfade is old to new with nothing
             // darker between.
-            if let under = store.under { layer(under).transition(.identity) }
+            // Swapped at once, never on the turn's curve: it is the picture already on the wall, and an animated update eased
+            // its own change (the picture before that one to this one) as a crossfade, so a turn opened on the picture before
+            // the last. Episode to film, the song's navy wall came back under the unchanged episode for 120-290 ms, then
+            // Heat's brown: three walls in one turn (gate A on r27, N1: cycle folded 42.643 s, bottom (11,13,23), the song's
+            // own (11,13,24), against the episode's (28,18,8) and Heat's (22,17,14); upright 41.50, flat 32.14, sideways 22.58).
+            if let under = store.under { layer(under).transaction { $0.animation = nil }.transition(.identity) }
             if let small = store.image {
                 layer(small)
                     // A picture cleared (nothing on any more) fades out where it is, in the clearing's own transaction, on the
