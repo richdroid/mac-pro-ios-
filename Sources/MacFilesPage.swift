@@ -1,5 +1,8 @@
 import QuickLook
 import SwiftUI
+#if os(iOS)
+import PDFKit
+#endif
 
 // Downloads on the Mac, from the phone (macpro-remote-1214, Richard 12-14: "full access to all the Mac Pro functions as a
 // server"). A pushed page from Control's Files card: the folder's files newest first, its folders, each folder one more
@@ -217,6 +220,10 @@ extension MacFilesStore {
         let name = key.unicodeScalars.reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1.value)) &* 1099511628211 }
         return base.appendingPathComponent(String(name, radix: 16) + ".jpg")
     }
+    // The picture already in memory, for the preview's first frame.
+    func cachedThumb(_ f: MacFolder, _ e: MacFolderList.Entry) -> Image? {
+        thumbs.object(forKey: "\(f.place)/\(Self.join(f.path, e.name))|\(e.at)" as NSString)?.image
+    }
     // Whether this picture is already on the phone (memory or disk): drawn at once, else faded in when it lands.
     func hasThumb(_ f: MacFolder, _ e: MacFolderList.Entry) -> Bool {
         let key = "\(f.place)/\(Self.join(f.path, e.name))|\(e.at)"
@@ -264,6 +271,8 @@ struct MacFilesView: View {
     @ObservedObject private var store = MacFilesStore.shared
     @Environment(\.paneLayout) private var panes
     @State private var look: URL?
+    // The tapped row's picture, drawn in the preview until the file itself is drawn (12-21).
+    @State private var lookThumb: Image?
     @State private var open: MacFolder?
     @State private var opening: String?
     @State private var asking = false
@@ -324,8 +333,16 @@ struct MacFilesView: View {
                 Section { Text("No files here, only folders").foregroundStyle(.secondary) }
             } else {
                 Section {
-                    if !panes { ForEach(folders) { e in folderRow(e) } }
-                    ForEach(files) { e in fileRow(e) }
+                    // 12-21, the eighth try at the 1 px black line (CI 529b347 files.png y=1967, files-portrait.png y=2099,
+                    // between setlist.txt and IMG_3988.MOV): the card is one List cell holding a VStack of whole-point rows
+                    // with their own separators, so no two cells meet inside it and no cell boundary can land on a half
+                    // pixel. Each row is still its own button (plain style, so a tap is one row's), with its identifier.
+                    VStack(spacing: 0) {
+                        if !panes { ForEach(folders) { e in folderButton(e, first: isFirst(e)).padding(.horizontal, 16) } }
+                        ForEach(files) { e in fileButton(e).padding(.horizontal, 16) }
+                    }
+                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                    .listRowSeparator(.hidden)
                 } header: {
                     // One column only: open flat the left card has no heading and its first row already says Files, so a
                     // heading here set the two cards on different edges (gate 12-15).
@@ -353,19 +370,23 @@ struct MacFilesView: View {
             Spacer(minLength: 8)
             trailing
         }
-        // One whole-point height for every row; its List insets go on the row's outermost view (folderRow, fileRow):
+        // One whole-point height for every row; its List insets go on the row's outermost view (folderRow; the files card is one cell):
         // inside the Button's label they were never read and the cell kept the system's (94 pt rows in CI b6a7d55).
-        // Still open (12-15): a 1 px black line between two rows open upright and folded (CI 9afe09f y=2099, 1967), two
-        // cells laid out a pixel apart; neither the cell's background nor a strip drawn by the row reached it.
         .frame(height: 72)
-        // 12-21, a seventh try at the line: the rows draw their own separator on their top edge (OwnSeparator's way, under
-        // the name, to the card's edge) and the List's is hidden on them, so no system separator sits between two cells.
+        // Each row draws its own separator on its top edge, under the name, to the card's edge (the files card is one
+        // VStack in one cell, 12-21; open flat the left pane's folder rows are cells with the List's own line hidden).
         .overlay(alignment: .top) { if !first { Divider().padding(.leading, 46).padding(.trailing, -16) } }
         .contentShape(Rectangle())
     }
     // The first row of the files card (one column: folders, then files; open flat the right pane's files alone).
     func isFirst(_ e: MacFolderList.Entry) -> Bool { (panes ? files.first : (folders.first ?? files.first))?.id == e.id }
-    func folderRow(_ e: MacFolderList.Entry, first: Bool? = nil) -> some View {
+    // Open flat, the left pane's folders: one List cell each.
+    func folderRow(_ e: MacFolderList.Entry, first: Bool) -> some View {
+        folderButton(e, first: first)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+    }
+    func folderButton(_ e: MacFolderList.Entry, first: Bool) -> some View {
         let next = MacFolder(place: folder.place, path: MacFilesStore.join(folder.path, e.name), name: e.name)
         return Button {
             // Pushed once its list is there (read ahead with this folder; else read now, a moment at most).
@@ -381,14 +402,12 @@ struct MacFilesView: View {
                 if opening == next.id { opening = nil; open = next }
             }
         } label: {
-            rowBody(e, first: first ?? isFirst(e), detail: MacFilesStore.when(e.at), trailing: AnyView(Group { if opening == next.id { ProgressView().controlSize(.small) } else { RowChevron() } }))
+            rowBody(e, first: first, detail: MacFilesStore.when(e.at), trailing: AnyView(Group { if opening == next.id { ProgressView().controlSize(.small) } else { RowChevron() } }))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("files.folder.\(e.name)")
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
     }
-    func fileRow(_ e: MacFolderList.Entry) -> some View {
+    func fileButton(_ e: MacFolderList.Entry) -> some View {
         let k = MacFilesStore.key(folder.place, MacFilesStore.join(folder.path, e.name))
         let progress = store.fetching[k]
         let detail = said?.name == e.name ? said!.text : e.pkg == true ? "App · \(MacFilesStore.when(e.at))" : "\(MacFiles.bytes(e.size ?? 0)) · \(MacFilesStore.when(e.at))"
@@ -401,17 +420,20 @@ struct MacFilesView: View {
         return Button {
             if e.pkg == true { openOnMac(e); return }
             let api = model.api, f = folder
+            lookThumb = store.cachedThumb(f, e)
             store.tap(api, folder: f, entry: e) { look = $0 }
         } label: {
             rowBody(e, first: isFirst(e), detail: detail, fail: store.fetchFailed[k], trailing: trailing)
         }
         .buttonStyle(.plain)
+        // The row alone lifts for its menu, not the whole card.
+        #if os(iOS)
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
+        #endif
         .contextMenu {
             Button { openOnMac(e) } label: { Label("Open on the Mac", systemImage: "desktopcomputer") }
         }
         .accessibilityIdentifier("files.file.\(e.name)")
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
     }
     func openOnMac(_ e: MacFolderList.Entry) {
         let api = model.api, f = folder
@@ -427,7 +449,7 @@ struct MacFilesView: View {
     var body: some View {
         ConsolePage(title: folder.name, place: "macfiles:" + key, away: store.away.contains(key), lastRead: store.readAt[key]) { if panes { leftPane } } right: { filesPane }
             // Quick Look over the page, as Files does: its own Done, and Share to save to the iPhone.
-            .modifier(LookCover(look: $look))
+            .modifier(LookCover(look: $look, thumb: lookThumb))
             // Each level pushes the next itself, as the app's other pages do (a value link found no destination: CI 18a1e56).
             .navigationDestination(item: $open) { MacFilesView(model: model, folder: $0) }
             .taskInFront(id: key) {
@@ -445,9 +467,10 @@ struct MacFilesView: View {
 struct LookItem: Identifiable { let url: URL; var id: String { url.path } }
 private struct LookCover: ViewModifier {
     @Binding var look: URL?
+    let thumb: Image?
     func body(content: Content) -> some View {
         #if os(iOS)
-        content.fullScreenCover(item: Binding(get: { look.map(LookItem.init) }, set: { look = $0?.url })) { QuickLookView(url: $0.url).ignoresSafeArea() }
+        content.fullScreenCover(item: Binding(get: { look.map(LookItem.init) }, set: { look = $0?.url })) { FilePreview(url: $0.url, thumb: thumb) }
         #else
         content
         #endif
@@ -455,6 +478,125 @@ private struct LookCover: ViewModifier {
 }
 
 #if os(iOS)
+// The file's own page (12-21): pictures, PDFs and text drawn in the app at once, the row's picture first while a big
+// picture decodes. Quick Look's page stayed black 7 to 9 s after the cover landed (CI 529b347 files-fetch, files-image),
+// waiting on its own process. Films, documents and the rest still open in Quick Look. The same system bar either way:
+// Done, the name, Share (to save it to the iPhone or send it on).
+struct FilePreview: View {
+    let url: URL
+    let thumb: Image?
+    @Environment(\.dismiss) private var dismiss
+    @State private var image: UIImage?
+    @State private var text: String?
+    @State private var failed = false
+    enum Kind { case image, pdf, text, other }
+    static func kind(_ url: URL) -> Kind {
+        switch url.pathExtension.lowercased() {
+        case "png", "jpg", "jpeg", "heic", "heif", "gif", "tif", "tiff", "bmp", "webp": return .image
+        case "pdf": return .pdf
+        case "txt", "text", "md", "log", "csv", "json", "ics", "yml", "yaml", "xml", "sh", "js", "py", "swift": return .text
+        default: return .other
+        }
+    }
+    var body: some View {
+        if Self.kind(url) == .other || failed {
+            QuickLookView(url: url).ignoresSafeArea()
+        } else {
+            NavigationStack {
+                page
+                    .navigationTitle(url.lastPathComponent)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
+                        ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
+                    }
+            }
+        }
+    }
+    @ViewBuilder var page: some View {
+        switch Self.kind(url) {
+        case .image:
+            ZStack {
+                Color(uiColor: .systemBackground).ignoresSafeArea()
+                // The row's picture in the very place the picture lands (fitted, the same edges), so the swap is a sharpening.
+                if let image { ZoomImage(image: image).ignoresSafeArea(edges: .bottom).transition(.opacity) }
+                else if let thumb { thumb.resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea(edges: .bottom) }
+                else { ProgressView() }
+            }
+            .task(id: url) {
+                let path = url.path
+                let ui = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                    guard let i = UIImage(contentsOfFile: path) else { return nil }
+                    return i.preparingForDisplay() ?? i
+                }.value
+                if let ui { withAnimation(.easeOut(duration: 0.15)) { image = ui } } else { failed = true }
+            }
+        case .pdf:
+            PDFPage(url: url).ignoresSafeArea(edges: .bottom)
+        case .text:
+            ScrollView {
+                Text(text ?? "").font(.body).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(20)
+            }
+            .background(Color(uiColor: .systemBackground))
+            .task(id: url) {
+                if let t = (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) { text = t } else { failed = true }
+            }
+        case .other:
+            EmptyView()
+        }
+    }
+}
+// A picture that pinches and pans, fitted to the page at first.
+private struct ZoomImage: UIViewRepresentable {
+    let image: UIImage
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        let view = UIImageView()
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { view }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIView(context: Context) -> UIScrollView {
+        let s = UIScrollView()
+        s.delegate = context.coordinator
+        s.minimumZoomScale = 1
+        s.maximumZoomScale = 6
+        s.showsHorizontalScrollIndicator = false
+        s.showsVerticalScrollIndicator = false
+        s.contentInsetAdjustmentBehavior = .never
+        let v = context.coordinator.view
+        v.image = image
+        v.contentMode = .scaleAspectFit
+        v.translatesAutoresizingMaskIntoConstraints = false
+        s.addSubview(v)
+        NSLayoutConstraint.activate([
+            v.leadingAnchor.constraint(equalTo: s.contentLayoutGuide.leadingAnchor),
+            v.trailingAnchor.constraint(equalTo: s.contentLayoutGuide.trailingAnchor),
+            v.topAnchor.constraint(equalTo: s.contentLayoutGuide.topAnchor),
+            v.bottomAnchor.constraint(equalTo: s.contentLayoutGuide.bottomAnchor),
+            v.widthAnchor.constraint(equalTo: s.frameLayoutGuide.widthAnchor),
+            v.heightAnchor.constraint(equalTo: s.frameLayoutGuide.heightAnchor),
+        ])
+        return s
+    }
+    func updateUIView(_ s: UIScrollView, context: Context) {
+        if context.coordinator.view.image !== image { context.coordinator.view.image = image }
+    }
+}
+// A PDF drawn by PDFKit in the app, page after page, fitted to the width.
+private struct PDFPage: UIViewRepresentable {
+    let url: URL
+    func makeUIView(context: Context) -> PDFView {
+        let v = PDFView()
+        v.autoScales = true
+        v.displayMode = .singlePageContinuous
+        v.displayDirection = .vertical
+        v.backgroundColor = .secondarySystemBackground
+        v.document = PDFDocument(url: url)
+        return v
+    }
+    func updateUIView(_ v: PDFView, context: Context) {}
+}
+
 struct QuickLookView: UIViewControllerRepresentable {
     let url: URL
     @Environment(\.dismiss) private var dismiss
