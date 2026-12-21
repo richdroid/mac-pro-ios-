@@ -376,6 +376,9 @@ extension View { func onScreen(_ change: @escaping (Bool) -> Void) -> some View 
 // RootView itself reading the status.
 private struct StatusFollower: View {
     @Environment(TVModel.self) var model
+    // An episode's picture can come from the show's lookup (model.ambienceArt reads it): followed here too, so the wall
+    // takes the episode's picture when the Remote's picture does.
+    @ObservedObject private var nextUp = NextUp.shared
     @Binding var playingSymbol: String
     // A TV for a film or show, a note for Mint, AirPlay for the phone's own sound.
     var symbol: String {
@@ -1441,12 +1444,15 @@ private struct ScreenPicture: View {
             // nothing. Old the same way a still is, once it's a few seconds old and the stream still isn't back.
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let old = held && !freeze && live.heldAt.map { isOld($0, ctx.date) } == true
-                LiveMirrorLayer(mirror: live).opacity(live.showing || held ? (old ? 0.5 : 1) : 0)
+                LiveMirrorLayer(mirror: live).modifier(TurnOpacity(p: live.showing || held ? (old ? 0.5 : 1) : 0))
                     .overlay { if old && !live.stalled { LoadingRing(radius: TVLook.card).transition(.opacity) } }
                     .animation(.easeOut(duration: 0.3), value: old)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: live.showing)
+        // The live screen over the kept screenshot on the turn's curve, moved frame by frame as the picture's own turns are:
+        // a 0.2 s ease-out replaced an old screenshot in about two recorded frames on opening (gate A on r26, note: midturn
+        // upright 9.37-9.82 s, cycle upright 9.2 s). The screenshot stays under it until the curve is over (liveIn).
+        .animation(PictureTurn.curve, value: live.showing)
         // Each return to the Remote counts as a showing, the tab being kept rather than shown afresh: the frame kept from a
         // moment ago is up bright at once, not dimmed as old.
         .onScreen { on in if on { shownAt = Date(); liveIn = live.showing } }
@@ -1458,7 +1464,7 @@ private struct ScreenPicture: View {
         .onChange(of: live.showing) { was, now in if was && !now { heldSince += 1 } }
         .task(id: live.showing) {
             guard live.showing else { liveIn = false; return }
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? await Task.sleep(nanoseconds: 450_000_000)
             if !Task.isCancelled, live.showing { liveIn = true }
         }
     }
@@ -4265,16 +4271,21 @@ struct Ambience: View {
             }
             // Only the colour eases, and only the colour: an animation on the whole backdrop would grow it from a corner
             // as a page lays out. On the picture's own curve.
+            // On the picture's own gate (SettledAnimation, evenQuiet), as the picture, its words and the keys are: gated on
+            // the wall's own appearance instead, it ran on another clock from the picture's (gate A on r26, A3 folded:
+            // kept-old-film 11.060 s, the wall 72 % and the keys 54 % with the picture at 9 %).
             WallTint(c: tint.resolve(in: environment))
-                .animation(appeared ? PictureTurn.curve : nil, value: tint)
+                .settledAnimation(PictureTurn.curve, value: tint, evenQuiet: true)
         }
         // The picture's fade in and its clearing on the picture's curve, set by the wall itself rather than by a withAnimation
         // in the store: the reading lands as one update, and the wall's parts start with the picture's (gate A on r25, A3).
-        // Not held back in a first reading's quiet (as evenQuiet), which the picture and the keys aren't either.
-        .animation(appeared ? PictureTurn.curve : nil, value: store.shownID)
-        .animation(appeared ? PictureTurn.curve : nil, value: store.faded)
-        // For the build's films: what the wall shows, logged in the update that draws it, beside the picture's and the keys'.
-        .onChange(of: WallDrawn.key(store, model.mood)) { _, k in if front { WallDrawn.note(k) } }
+        // Not held back in a first reading's quiet (evenQuiet), which the picture and the keys aren't either; the same gate as
+        // theirs (above).
+        .settledAnimation(PictureTurn.curve, value: store.shownID, evenQuiet: true)
+        .settledAnimation(PictureTurn.curve, value: store.faded, evenQuiet: true)
+        // For the build's films: what the wall shows, logged in the update that draws it, beside the picture's and the keys';
+        // and what it shows on the first frame, so a cold open's wall is in the log beside "picture first" (gate A on r26, A4).
+        .onChange(of: WallDrawn.key(store, model.mood), initial: true) { _, k in if front { WallDrawn.note(k) } }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         // Arriving on a page it's simply there, as it was: nothing eases in as the page appears.
@@ -4322,16 +4333,22 @@ private struct WallTint: View, Animatable {
     // moves through linear light, which from a bright colour to a dark one holds the bright side through most of the turn,
     // so the wall read a frame or more behind the picture on episode to film, the orange still to Heat's brown (gate A on
     // r24, note: folded 40.858 s, picture about 98 %, wall about 60 %; r22 47.68 s, 40 % against 20-30 %).
-    var animatableData: AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>> {
-        get { AnimatablePair(AnimatablePair(Double(c.red), Double(c.green)), AnimatablePair(Double(c.blue), Double(c.opacity))) }
-        set {
-            c = Color.Resolved(colorSpace: .sRGB, red: Float(newValue.first.first), green: Float(newValue.first.second),
-                               blue: Float(newValue.second.first), opacity: Float(newValue.second.second))
-        }
-    }
+    var animatableData: Color.Resolved.Drawn { get { c.drawn } set { c.drawn = newValue } }
     var body: some View {
         let tint = Color(c)
         LinearGradient(colors: [tint.opacity(0.8), tint.opacity(0.45), .black.opacity(0.75)], startPoint: .topLeading, endPoint: .bottom)
+    }
+}
+extension Color.Resolved {
+    typealias Drawn = AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>>
+    // Its components as drawn (sRGB), for a colour moved frame by frame through what the pictures' crossfades blend (the
+    // wall's tint, the keys' glass).
+    var drawn: Drawn {
+        get { AnimatablePair(AnimatablePair(Double(red), Double(green)), AnimatablePair(Double(blue), Double(opacity))) }
+        set {
+            self = Color.Resolved(colorSpace: .sRGB, red: Float(newValue.first.first), green: Float(newValue.first.second),
+                                  blue: Float(newValue.second.first), opacity: Float(newValue.second.second))
+        }
     }
 }
 extension Ambience {
@@ -4411,8 +4428,14 @@ final class AmbienceStore {
         return nil
         #endif
     }
-    // Whether this picture's wall is in hand, to be shown in the frame it's asked for.
-    func ready(_ art: String) -> Bool { art == key || recent.contains { $0.art == art } }
+    // Whether this picture's wall is in hand, to be shown in the frame it's asked for: kept, or its picture ready with its
+    // tiny copies (the wall is the picture's 6 px copy, its colour worked out from that in the same frame). Waiting for the
+    // colour's own off-thread pass held the wall back from a reading whose picture was in hand (gate A on r26, A5).
+    func ready(_ art: String) -> Bool { art == key || recent.contains { $0.art == art } || fromPicture(art) != nil }
+    private func fromPicture(_ art: String) -> (art: String, image: TVImage, band: Color?)? {
+        guard let u = URL(string: art), ImageStore.shared.ready(u), let small = ImageStore.shared.small(u, 6) else { return nil }
+        return (art, small, ImageStore.shared.cachedBand(u) ?? Self.average(small))
+    }
     // Made ready without being shown: the model's turn waits on this, then shows it with the picture (showNow).
     func prepare(_ art: String) async {
         guard !ready(art), let u = URL(string: art) else { return }
@@ -4449,9 +4472,13 @@ final class AmbienceStore {
     @discardableResult func showNow(_ art: String?) -> Bool {
         guard let art else { return false }
         if art == key { return true }
-        guard let i = recent.firstIndex(where: { $0.art == art }) else { return false }
-        let entry = recent.remove(at: i)
+        let entry: (art: String, image: TVImage, band: Color?)
+        if let i = recent.firstIndex(where: { $0.art == art }) { entry = recent.remove(at: i) }
+        // Its picture in hand (the Remote's picture is drawn from it in this same update): the wall from it, now.
+        else if let e = fromPicture(art) { entry = e }
+        else { return false }
         recent.insert(entry, at: 0)
+        if recent.count > 8 { recent.removeLast() }
         commit(entry)
         return true
     }
@@ -4465,7 +4492,7 @@ final class AmbienceStore {
         guard let art, art != key else { return }
         wanted = art
         let hit = recent.firstIndex { $0.art == art }.map { recent.remove(at: $0) }
-        var entry = hit
+        var entry = hit ?? fromPicture(art)
         if entry == nil {
             guard let u = URL(string: art), let i = await ImageStore.shared.load(u) else { return }
             let band = await ImageStore.shared.band(u)

@@ -172,7 +172,19 @@ final class TVModel {
         picture(for: s).flatMap { $0.contains("/api/tv/icon") ? nil : $0 }
     }
     // The picture behind every page: what's on, and never a banner; with none, the last real one stays.
-    var ambienceArt: String? { nowArt.flatMap { $0.contains("/api/tv/icon") ? nil : $0 } }
+    // A Stremio episode with no poster of its own: the episode's picture (its still, else the show's poster), the one the
+    // Remote's picture draws (MirrorView.film), so the wall is that episode's colour. Taken from nowArt alone it was the
+    // app's banner, which the wall never shows, so an episode never had a wall: opened on one, the wall stayed the last
+    // film's brown or the idle purple for good (gate A on r26, A4: typing-upright 13.56 s, cold-open-folded 7.09 s on).
+    var ambienceArt: String? {
+        if !otherAirPlay, !keptSongFirst, videoIsCurrent, let s = status?.session, let a = episodeArt(s) { return a }
+        return nowArt.flatMap { $0.contains("/api/tv/icon") ? nil : $0 }
+    }
+    // The episode's own picture, for an episode on Stremio that has no poster.
+    func episodeArt(_ s: TVStatus.Session) -> String? {
+        guard s.pkg == "com.stremio.one", poster(for: s) == nil else { return nil }
+        return MirrorView.showPicture(s, NextUp.shared.series)
+    }
     func picture(for s: TVStatus.Session) -> String? {
         if let a = s.art, !a.isEmpty { return a }
         if s.pkg == lastArtPkg, let a = lastArt, let t = lastArtTitle, let now = s.description.first,
@@ -849,7 +861,7 @@ final class TVModel {
         var a: [String] = []
         if let v = s.session, v.pkg != "com.codex.musicwebtv", v.playing || s.music == nil || v.pkg == s.app {
             if let p = poster(for: v) { a.append(p) }
-            else if v.pkg == "com.stremio.one", let k = UserDefaults.standard.string(forKey: MirrorView.showKey(v)) { a.append(k) }
+            else if let k = episodeArt(v) { a.append(k) }
         } else if let m = s.music, !m.art.isEmpty { a.append(m.art) }
         return a.compactMap(URL.init(string:))
     }
@@ -924,7 +936,13 @@ final class TVModel {
             // 13.588 -> 13.800 s). Each wait counts at most 50 ms, and the whole is never more than twice the time allowed.
             let cap = cold ? 0.6 : 1.2, hardStop = Date().addingTimeInterval(cap * 2)
             var spent = 0.0, last = Date()
-            while !Task.isCancelled, spent < cap, Date() < hardStop, !(fetched.done && (!screen || self?.liveShowing != false)) {
+            // In hand counts as soon as it is, not only once the fetches' group has ended: the wall's colour is worked out
+            // off the main thread after its picture is ready, and a main thread stuck for a second held that end past the
+            // turn's time, so the reading landed without the wall and the wall followed 0.46 s after the picture, by a
+            // task of its own (gate A on r26, A5: remote-cycle-upright, "picture screen -> fresh poster.png" 6.982, "wall
+            // drawn poster.png" 7.442, "turn land after 1224 ms"). The wall is in hand once its picture is (AmbienceStore.ready).
+            let inHand = { missing.allSatisfy { ImageStore.shared.ready($0) } && (wallToo.map { AmbienceStore.shared.ready($0) } ?? true) }
+            while !Task.isCancelled, spent < cap, Date() < hardStop, !((fetched.done || inHand()) && (!screen || self?.liveShowing != false)) {
                 try? await Task.sleep(nanoseconds: 16_000_000)
                 let now = Date()
                 spent += min(now.timeIntervalSince(last), 0.05)
@@ -967,7 +985,8 @@ final class TVModel {
     }
     private func ambienceArt(of s: TVStatus) -> String? {
         let a: String?
-        if let v = s.session, v.pkg != "com.codex.musicwebtv", v.playing || s.music == nil || v.pkg == s.app { a = picture(for: v) } else { a = s.music?.art }
+        // The episode's picture for an episode with no poster, as the Remote draws it (ambienceArt).
+        if let v = s.session, v.pkg != "com.codex.musicwebtv", v.playing || s.music == nil || v.pkg == s.app { a = episodeArt(v) ?? picture(for: v) } else { a = s.music?.art }
         return a.flatMap { $0.contains("/api/tv/icon") || $0.isEmpty ? nil : $0 }
     }
     // The first reading since opening has been put in place by this step (status and staleStatus together).

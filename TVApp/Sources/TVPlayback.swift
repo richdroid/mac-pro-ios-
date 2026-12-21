@@ -456,17 +456,31 @@ struct ProgressPlaceholder: View {
 // dead holes on Mint's purple (gate 276, item 10, the designer's ruling).
 struct KeyGlass: ViewModifier {
     @Environment(TVModel.self) var model
+    @Environment(\.self) private var environment
     private var store: AmbienceStore { AmbienceStore.shared }
     func body(content: Content) -> some View {
         let wall = model.mood ?? store.band ?? Color(hex: 0x4A1A5C)
         // 80 %: at half, a wall of several colours still came through each key (third pass, the YouTube wall).
         // And a solid disc of that colour under the key's face, so no wall, however busy, reaches through (fourth pass).
         let tone = wall.mix(with: .black, by: 0.45)
-        content.background(Circle().fill(tone))
-            .glassEffect(.regular.tint(tone.opacity(0.8)).interactive(), in: Circle())
+        content.modifier(KeyTone(c: tone.resolve(in: environment)))
             // On the picture's curve, with the wall it is tinted from, the first reading's turn included (evenQuiet): the wall
             // no longer changes inside a withAnimation of its own, which split the reading's update in two (gate A on r25, A3).
             .settledAnimation(PictureTurn.curve, value: tone, evenQuiet: true)
+    }
+}
+// The keys' colour moved frame by frame with the picture, the words and the wall (as WallTint is), and set on the glass
+// as a plain value each frame: handed to the glass as an animated change, the glass ran its tint on a clock of its own,
+// a step behind the picture on a turn (gate A on r26: episode to film, folded 41.935-42.132 s, keys 45/65/78/84 % against
+// the picture's 74/90/100/100; flat 29.283 s) and on ahead of it while the main thread was stuck (kept-old-film folded
+// 11.060 s, keys 54 % with the picture at 9 %).
+private struct KeyTone: ViewModifier, Animatable {
+    var c: Color.Resolved
+    var animatableData: Color.Resolved.Drawn { get { c.drawn } set { c.drawn = newValue } }
+    func body(content: Content) -> some View {
+        let tone = Color(c)
+        content.background(Circle().fill(tone))
+            .glassEffect(.regular.tint(tone.opacity(0.8)).interactive(), in: Circle())
     }
 }
 extension View { func keyGlass() -> some View { modifier(KeyGlass()) } }
