@@ -464,6 +464,9 @@ struct KeyGlass: ViewModifier {
         let tone = wall.mix(with: .black, by: 0.45)
         content.background(Circle().fill(tone))
             .glassEffect(.regular.tint(tone.opacity(0.8)).interactive(), in: Circle())
+            // On the picture's curve, with the wall it is tinted from, the first reading's turn included (evenQuiet): the wall
+            // no longer changes inside a withAnimation of its own, which split the reading's update in two (gate A on r25, A3).
+            .settledAnimation(PictureTurn.curve, value: tone, evenQuiet: true)
     }
 }
 extension View { func keyGlass() -> some View { modifier(KeyGlass()) } }

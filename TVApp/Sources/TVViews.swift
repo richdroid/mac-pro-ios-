@@ -3131,6 +3131,12 @@ struct Transport: View {
         // counts too: folded, with nothing to put it on the curve, it came in a step ahead of the picture (gate A on r20,
         // note 4: 11.870 s; r21 remote-cycle folded 14.927 s, ⏮ and ⏭ 66-69 % against the picture's 28 %).
         rows.animation(PictureTurn.curve, value: face).animation(PictureTurn.curve, value: playing != nil)
+            // For the build's films: the keys' turn logged in the update that draws it, beside the picture's and the wall's.
+            .onChange(of: drawnKey) { _, k in KeysDrawn.note(k) }
+    }
+    private var drawnKey: String {
+        let known = knownNext
+        return face + (playing != nil ? " song" : idle ? " idle" : "") + (known.next == nil && (known.known || !episodeOn) ? ", next dimmed" : "")
     }
     @ViewBuilder var rows: some View {
         // A song: Music's own five, shuffle, previous, play, next, repeat, in the same five places and sizes (12-16, all
@@ -4260,6 +4266,13 @@ struct Ambience: View {
             WallTint(c: tint.resolve(in: environment))
                 .animation(appeared ? PictureTurn.curve : nil, value: tint)
         }
+        // The picture's fade in and its clearing on the picture's curve, set by the wall itself rather than by a withAnimation
+        // in the store: the reading lands as one update, and the wall's parts start with the picture's (gate A on r25, A3).
+        // Not held back in a first reading's quiet (as evenQuiet), which the picture and the keys aren't either.
+        .animation(appeared ? PictureTurn.curve : nil, value: store.shownID)
+        .animation(appeared ? PictureTurn.curve : nil, value: store.faded)
+        // For the build's films: what the wall shows, logged in the update that draws it, beside the picture's and the keys'.
+        .onChange(of: WallDrawn.key(store, model.mood)) { _, k in if front { WallDrawn.note(k) } }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         // Arriving on a page it's simply there, as it was: nothing eases in as the page appears.
@@ -4279,6 +4292,27 @@ struct TurnOpacity: ViewModifier, Animatable {
     var p: Double
     var animatableData: Double { get { p } set { p = newValue } }
     func body(content: Content) -> some View { content.opacity(min(1, max(0, p))) }
+}
+// One line per change of the transport's keys, however many pages draw them.
+@MainActor enum KeysDrawn {
+    private static var last = ""
+    static func note(_ k: String) {
+        guard k != last else { return }
+        last = k
+        PicLog.note("keys drawn " + k)
+    }
+}
+// One line per change of what the wall shows, however many pages draw it.
+@MainActor enum WallDrawn {
+    private static var last = ""
+    static func key(_ s: AmbienceStore, _ mood: Color?) -> String {
+        (s.key.flatMap { URL(string: $0)?.lastPathComponent } ?? "none") + (s.faded ? " faded" : "") + (s.band == nil && mood == nil ? " plain" : "")
+    }
+    static func note(_ k: String) {
+        guard k != last else { return }
+        last = k
+        PicLog.note("wall drawn " + k)
+    }
 }
 private struct WallTint: View, Animatable {
     var c: Color.Resolved
@@ -4392,7 +4426,9 @@ final class AmbienceStore {
         guard (image != nil && !faded) || band != nil else { return }
         PicLog.note("wall cleared")
         wanted = nil
-        withAnimation(PictureTurn.curve) { under = nil; faded = image != nil; band = nil; key = nil }
+        // No withAnimation here (nor in commit): called from a reading's update, it made SwiftUI apply that update in two
+        // (gate A on r25, A3). The wall moves these on the picture's curve by itself (Ambience).
+        under = nil; faded = image != nil; band = nil; key = nil
         let mine = shownID
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 600_000_000)
@@ -4420,7 +4456,7 @@ final class AmbienceStore {
     private func commit(_ entry: (art: String, image: TVImage, band: Color?)) {
         PicLog.note("wall " + (URL(string: entry.art)?.lastPathComponent ?? entry.art))
         wanted = entry.art
-        withAnimation(PictureTurn.curve) { under = faded ? nil : image; image = entry.image; shownID += 1; faded = false; band = entry.band; key = entry.art }
+        under = faded ? nil : image; image = entry.image; shownID += 1; faded = false; band = entry.band; key = entry.art
         keep(entry.art, entry.image, entry.band)
     }
     func show(_ art: String?) async {
