@@ -273,6 +273,8 @@ jobs:
               keptfilm kept-old-song-$p $d rmint old $M/rfilm -tab 0
               keptfilm kept-recent-song-$p $d rmint recent $M/rmint -tab 0
               keptfilm kept-old-film-$p $d rfilm old $M/ridle -tab 0
+              # r26: a reading that lands inside a turn waits for it (9501227), forced by -midTurnProbe on mock scene rmidturn.
+              curl -s $M/rmidturn/reset > /dev/null; film midturn-$p $d 16 $M/rmidturn -tab 0 -midTurnProbe YES
               film music-$p $d 16 $M/rmint -tab 2
               # Opened at 4 s and closed 3 s later; long enough now to film the close (gate A on r8: it ended with Up next open).
               # r10: Up next is one layout with the player (one cover, one title, one key); this film shows its open and close.
