@@ -1064,17 +1064,37 @@ struct StackPages: ViewModifier {
     let tab: Int
     let model: AppModel
     @ObservedObject var nav: NavStore
+    // This stack has pushed Settings at launch (a stack built again starts without it, so it pushes again).
+    @State private var pushedAtLaunch = false
+    // Which of a tab's stacks is in the window: the last to come to the front. A stack the open layouts took down never
+    // closes Settings on the one that replaced it (12-21, tab9-open).
+    @State private var token = UUID()
+    @MainActor static var live: [Int: UUID] = [:]
     func body(content: Content) -> some View {
         content
             // Status's histories and processes, or the Dashboard's own (NavStore keeps the two stacks apart).
             .navigationDestination(item: tab == 0 ? $nav.history : tab == 6 ? $nav.dashHistory : Binding<HistoryMetric?>.constant(nil)) { HistoryView(metric: $0).environment(\.onDashboard, tab == 6) }
             // Settings, behind the gear in the bar, on the stack of the tab it was opened from.
-            .navigationDestination(isPresented: Binding(get: { nav.settingsOpen && nav.settingsTab == tab }, set: { if !$0, nav.settingsTab == tab { nav.settingsOpen = false } })) { MacSettings(pushed: true) }
+            .navigationDestination(isPresented: Binding(get: { nav.settingsOpen && nav.settingsTab == tab }, set: { if !$0, nav.settingsTab == tab, Self.live[tab].map({ $0 == token }) ?? true { nav.settingsOpen = false } })) {
+                // Shown on this stack (maybe pushed as the stack was built, its root never in front): this one is live,
+                // and at launch it counts as pushed, so Back from it is final.
+                MacSettings(pushed: true).onAppear { Self.live[tab] = token; if AppModel.settingsAtLaunch { pushedAtLaunch = true } }
+            }
             .task {
-                // Each Status stack that comes up in the launch's first seconds pushes it (the open layouts build theirs
-                // again as the posture settles), so the one he ends up with has Settings.
+                Self.live[tab] = token
+                // Settings at launch: each Status stack that comes up pushes it once (the open layouts build theirs again
+                // as the posture settles, and a stack taken down may say Settings closed), so the one he ends up with has
+                // it. No timer (12-21). This stack's root back in front after it pushed, with Settings closed, means he
+                // went Back (or tapped Status again): asked for no more.
                 guard tab == 0, AppModel.settingsAtLaunch else { return }
-                try? await Task.sleep(nanoseconds: 150_000_000)
+                if pushedAtLaunch {
+                    if !(nav.settingsOpen && nav.settingsTab == 0) { AppModel.settingsAtLaunch = false }
+                    return
+                }
+                // One turn of the main queue, so the stack this root sits in has taken its destinations.
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                pushedAtLaunch = true
                 nav.settingsTab = 0; nav.settingsOpen = true
             }
             // All processes, from the tab itself; from a history, that page opens them over itself.
@@ -1923,9 +1943,11 @@ struct AppsTab: View {
         if let e = await model.run(hide ? "app-hide" : "app-show", ["pid": a.pid]) { say("\(a.pid)", (hide ? "Didn’t hide: " : "Didn’t show: ") + e); return }
         say("\(a.pid)", hide ? "Hidden on the Mac" : "Showing on the Mac", ok: true)
     }
+    // A hidden app says so first, so after the 3 s note the row still tells him (gate B 12-21).
     static func figures(_ a: Status.App) -> String {
         let mem = Format.memory(a.mem ?? 0), cpu = a.cpu ?? 0
-        return cpu >= 1 ? "\(mem) · \(Int(cpu.rounded()))% CPU" : mem
+        let f = cpu >= 1 ? "\(mem) · \(Int(cpu.rounded()))% CPU" : mem
+        return a.hidden == true ? "Hidden · " + f : f
     }
     var body: some View {
         if side != .right {
@@ -1958,9 +1980,21 @@ struct AppsTab: View {
                                 }
                                 Divider()
                                 Button(role: .destructive) { pending = a } label: { Label("Quit…", systemImage: "xmark.circle") }
-                            } label: { appLabel(a) }
-                                .buttonStyle(.plain)
+                            } label: {
+                                // A small grey "…" at the label's end says the row opens a menu (gate B 12-21: nothing
+                                // showed it was tappable beside the Quit capsule). One accessibility element with the row's
+                                // identifier, so the build's touches find it (the Menu alone dropped it, 12-21 CI).
+                                HStack(spacing: 8) {
+                                    appLabel(a)
+                                    Image(systemName: "ellipsis.circle").font(.body).foregroundStyle(.secondary).accessibilityHidden(true)
+                                }
+                                .contentShape(Rectangle())
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityHint("Hide, show or quit it on the Mac")
                                 .accessibilityIdentifier("apps.row.\(a.name)")
+                            }
+                                .buttonStyle(.plain)
                         } else {
                             appLabel(a)
                         }
