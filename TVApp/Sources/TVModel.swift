@@ -798,6 +798,8 @@ final class TVModel {
     @ObservationIgnored private var midTurnTask: Task<Void, Never>?
     // The turn's curve and a frame or two over.
     private static let turnRest = 0.4
+    private static let midTurnProbe = UserDefaults.standard.bool(forKey: "midTurnProbe")
+    @ObservationIgnored private var midTurnProbed = false
     // What the Remote's face shows for a reading, as finely as the picture tells it: the face key, and for a song whether it
     // is on (its cover) or not (the TV's screen), which the face key alone doesn't say.
     private func faceShown(_ s: TVStatus) -> String {
@@ -1007,6 +1009,13 @@ final class TVModel {
             // Remote and Music don't visibly change their minds a second and a half in (audit of 5b7b503).
             if staleStatus { SettleQuiet.now() }
             if status.map(faceShown) != faceShown(s) || staleStatus { faceTurnAt = Date() }
+            // The build's proof of the wait above ("-midTurnProbe YES", with the mock's rmidturn scene): once, another reading
+            // asked for 150 ms after a turn in session has begun, so the next change of what's on lands inside the turn.
+            if Self.midTurnProbe, !midTurnProbed, !staleStatus, status.map(faceShown) != faceShown(s) {
+                midTurnProbed = true
+                PicLog.note("probe: another reading asked for 150 ms into this turn")
+                Task { [weak self] in try? await Task.sleep(nanoseconds: 150_000_000); await self?.load() }
+            }
             if status.map(Self.faceKey) != Self.faceKey(s) || staleStatus {
                 NextUp.turnAt = Date()
                 PicLog.note("reading lands \(Self.faceKey(s))\(staleStatus ? " (first since opening)" : "")\(turnPass ? " from its turn" : "")")
