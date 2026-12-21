@@ -636,7 +636,7 @@ struct Page<C: View>: View {
         .onChange(of: model.titleAsks) { _, _ in
             guard model.tab == tab, let t = model.titleAsk else { return }
             model.titleAsk = nil
-            appendLifting(TitleRoutes.add(t))
+            appendLifting(TitleRoutes.add(t, model: model))
         }
         // The lip and the name stepping aside for Search's keyboard (and back) move as one, on one curve (pre-gate on r1:
         // two steps, the field over a header for a frame, then a 47 pt jump).
