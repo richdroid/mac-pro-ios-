@@ -787,6 +787,45 @@ final class TVModel {
     // rather than keeping the old picture under the new reading's words, times and keys (gate A on r10, A: 41.633 s).
     private(set) var turnBare: URL?
     private func turnEnded() { turnScreen = false; if turning { turning = false } }
+    // A reading that lands while the last one's turn is still on screen waits for that turn to end, then lands as a turn
+    // of its own: landed at once, a third picture blended into the turn under way, the first picture's words still
+    // showing (gate A on r24, sideways cycle open 11.003-11.218 s: Heat, the song's cover and the home tiles in one frame,
+    // and a faint "Sample Song" over the home screen, from a reading 270 ms after the first).
+    @ObservationIgnored private var faceTurnAt = Date.distantPast
+    @ObservationIgnored private var midTurn: (status: TVStatus, data: Data)?
+    @ObservationIgnored private var midTurnTask: Task<Void, Never>?
+    // The turn's curve and a frame or two over.
+    private static let turnRest = 0.4
+    // What the Remote's face shows for a reading, as finely as the picture tells it: the face key, and for a song whether it
+    // is on (its cover) or not (the TV's screen), which the face key alone doesn't say.
+    private func faceShown(_ s: TVStatus) -> String {
+        let k = Self.faceKey(s)
+        guard k.hasPrefix("m|"), let m = s.music else { return k }
+        return k + ((m.playing && !songEnded(m)) || s.app == "com.codex.musicwebtv" ? "|on" : "|off")
+    }
+    // True while the reading waits behind the turn under way; it is published from here when that turn has ended. Once one
+    // waits, every reading after it waits with it, the latest kept, so nothing older lands over it.
+    private func holdsMidTurn(_ s: TVStatus, _ d: Data) -> Bool {
+        let since = Date().timeIntervalSince(faceTurnAt)
+        if midTurn == nil {
+            guard d != lastStatusBytes, s != status, let old = status, !staleStatus, starting == nil, since < Self.turnRest,
+                  faceShown(old) != faceShown(s) else { return false }
+            PicLog.note(String(format: "reading %@ waits %.0f ms for the turn under way", Self.faceKey(s), (Self.turnRest - since) * 1000))
+        }
+        midTurn = (s, d)
+        if midTurnTask == nil {
+            let wait = max(0, Self.turnRest - since)
+            midTurnTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                guard let self, !Task.isCancelled else { return }
+                self.midTurnTask = nil
+                guard let n = self.midTurn else { return }
+                self.midTurn = nil
+                self.publish(n.status, data: n.data)
+            }
+        }
+        return true
+    }
     // A turn waiting for the live screen's first frame: the stills loop leaves the stream it started running, though the
     // reading on show still says a film is on.
     @ObservationIgnored private var turnScreen = false
@@ -933,10 +972,12 @@ final class TVModel {
         // Landed quietly with a tab change (releaseHeldQuietly): no turn to watch on a tab he is only now arriving on. Any
         // turn under way gives way to it, and a picture not yet in hand has the title standing in, as a turn that ran out.
         if quiet {
+            midTurn = nil; midTurnTask?.cancel(); midTurnTask = nil
             turnNext = nil; turnTask?.cancel(); turnTask = nil; turnKey = ""; turnEnded()
             let bare = turnArts(s).first { !ImageStore.shared.ready($0) }
             if turnBare != bare { turnBare = bare }
-        } else if d != lastStatusBytes, s != status, turnHolds(s, d) { return }
+        } else if !turnPass, holdsMidTurn(s, d) { return }
+        else if d != lastStatusBytes, s != status, turnHolds(s, d) { return }
         let unchanged = d == lastStatusBytes && status != nil
         lastStatusBytes = d
         #if os(iOS)
@@ -955,6 +996,7 @@ final class TVModel {
             // The first reading after opening replaces the one kept from last time: it lands as it is, no fades, so the
             // Remote and Music don't visibly change their minds a second and a half in (audit of 5b7b503).
             if staleStatus { SettleQuiet.now() }
+            if status.map(faceShown) != faceShown(s) || staleStatus { faceTurnAt = Date() }
             if status.map(Self.faceKey) != Self.faceKey(s) || staleStatus {
                 NextUp.turnAt = Date()
                 PicLog.note("reading lands \(Self.faceKey(s))\(staleStatus ? " (first since opening)" : "")\(turnPass ? " from its turn" : "")")
