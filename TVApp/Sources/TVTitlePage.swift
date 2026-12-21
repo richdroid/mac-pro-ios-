@@ -425,12 +425,23 @@ struct TitlePage: View {
     @ViewBuilder func chips(onTV: Bool, starting: Bool) -> some View {
         // "Loading…" out, then "Playing on the TV" in, on the turn's two halves: a plain crossfade printed the two through
         // each other on the chip for three frames (gate B on r18, note: flick folded 24.713-24.757 s).
-        if onTV { chipText("Playing on the TV", icon: "play.tv.fill", lit: true).transition(.chipTurn) }
-        // 12-15: the start's own step in place of a bare "Starting…" for its ten seconds (the Remote's words, StartingWords).
-        else if starting {
+        // The start's chip and "Playing on the TV" are one pair, both always laid in place while either is up, and the change
+        // between them is their two opacities moved frame by frame on the chip's curve (ChipShare), never one view taken out
+        // and another put in: taken out, "Loading…" went in one frame while "Playing on the TV" faded in, and the poster
+        // stood bare for 0.1 s between them, with the chip's own log changing once, "starting -> on the TV" (gate A on r27:
+        // flick folded 28.458-28.563 s, upright 33.940-34.062 s). The pair comes and goes as a whole as before (chipTurn).
+        if onTV || starting {
+            // 12-15: the start's own step in place of a bare "Starting…" for its ten seconds (the Remote's words, StartingWords).
             let s = model.starting.flatMap { $0.token == st.sentToken && $0.phase == "player" && !$0.played ? $0 : nil }
-            HeldWord(word: startWord, key: "card \(st.sentToken ?? "") \(st.cardItem.title)", later: s.map { ($0.phaseAt, 8, "Still loading…") }) { chipText($0, icon: "tv", lit: true) }
-                .transition(.chipTurn)
+            ZStack {
+                HeldWord(word: startWord, key: "card \(st.sentToken ?? "") \(st.cardItem.title)", later: s.map { ($0.phaseAt, 8, "Still loading…") }) { chipText($0, icon: "tv", lit: true) }
+                    .modifier(ChipShare(p: onTV ? 0 : 1))
+                    .accessibilityHidden(onTV)
+                chipText("Playing on the TV", icon: "play.tv.fill", lit: true)
+                    .modifier(ChipShare(p: onTV ? 1 : 0))
+                    .accessibilityHidden(!onTV)
+            }
+            .transition(.chipTurn)
         }
         else if st.ref != nil {
             // What the card does, said once on it: the ticked stream row under it already names the stream, and a pill with
@@ -989,4 +1000,13 @@ struct TitleGround: View {
             LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
         }
     }
+}
+
+// One of the title page chip's pair, seen from 0.3 of its share and whole at 1 (as the words on the Remote's picture come
+// in): moved together on one curve, the going chip and the coming one cross at about a third each, laid over each other in
+// place, never both at nothing.
+private struct ChipShare: ViewModifier, Animatable {
+    var p: Double
+    var animatableData: Double { get { p } set { p = newValue } }
+    func body(content: Content) -> some View { content.opacity(min(1, max(0, (p - 0.3) / 0.7))) }
 }
