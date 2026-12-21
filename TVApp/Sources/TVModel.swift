@@ -618,7 +618,9 @@ final class TVModel {
                 }
             },
         ]
-        if mirrorLive && mirrorViewers > 0 { warmMirror() }
+        // Opening on the Remote with a kept reading: the live stream starts now, before the Remote's picture has said it is on
+        // screen, so a first reading that turns to the TV's own screen finds its first frame there or nearly (gate A on r25, A3).
+        if mirrorLive && (mirrorViewers > 0 || (staleStatus && tab == 0)) { warmMirror() }
     }
     func stop() {
         loops.forEach { $0.cancel() }; loops = []
@@ -796,6 +798,8 @@ final class TVModel {
     @ObservationIgnored private var midTurnTask: Task<Void, Never>?
     // The turn's curve and a frame or two over.
     private static let turnRest = 0.4
+    private static let midTurnProbe = UserDefaults.standard.bool(forKey: "midTurnProbe")
+    @ObservationIgnored private var midTurnProbed = false
     // What the Remote's face shows for a reading, as finely as the picture tells it: the face key, and for a song whether it
     // is on (its cover) or not (the TV's screen), which the face key alone doesn't say.
     private func faceShown(_ s: TVStatus) -> String {
@@ -871,7 +875,7 @@ final class TVModel {
         // live screen, which is stopped while a film plays, so the reading waits for that stream's first frame too, at most
         // its time. Landed at once, the wall cleared and the transport dimmed in the reading's frame while the picture still
         // showed Heat and only turned a step later (gate A on r14, A: film to home, folded 32.412-32.698 s, upright 17.908 s).
-        let screen = needsScreen(s, old: old)
+        let screen = needsScreen(s, old: old, cold: cold)
         // Opening, only a missing picture holds the first reading (at most 0.6 s): its wall follows by itself, fading, and
         // every page is waiting on that reading.
         // Except the first reading turning what's on (a kept song's cover to the home screen): it goes through the turn too,
@@ -911,6 +915,7 @@ final class TVModel {
         #if os(iOS)
         turnScreen = screen
         if screen { live.start(url("/api/tv/screen-live")) }
+        if screen && cold { HitchLog.shared.note("first reading waits for the live screen"); PicLog.note("first reading waits for the live screen") }
         #endif
         turnTask = Task { [weak self] in
             // The time allowed is counted only while this phone is running: a launch's main thread stuck for a second ate
@@ -944,10 +949,17 @@ final class TVModel {
     }
     // Whether a reading turns the Remote's picture from a poster or a cover to the TV's live screen while that stream has
     // no picture yet (it is stopped during a film), with the Remote on show.
-    private func needsScreen(_ s: TVStatus, old: TVStatus) -> Bool {
+    // The first reading after opening too, on the Remote, whatever the picture has said yet about being on screen (gate A on
+    // r25, A3: opened on a kept film with the TV on its home screen, the wall and keys turned 0.26-0.34 s before the picture
+    // and title, and upright the picture then cut in; the first reading took no hold for the screen).
+    private func needsScreen(_ s: TVStatus, old: TVStatus, cold: Bool = false) -> Bool {
         #if os(iOS)
-        guard mirrorLive, mirrorViewers > 0, !flickHandoff, !remoteWarming, !liveShowing, standInNow == nil,
+        guard mirrorLive, mirrorViewers > 0 || (cold && tab == 0), !flickHandoff, !remoteWarming || cold, standInNow == nil,
               Self.faceKey(s).hasPrefix("i|"), !Self.faceKey(old).hasPrefix("i|") else { return false }
+        if liveShowing {
+            if cold { HitchLog.shared.note("first reading: the live screen is already showing"); PicLog.note("first reading: the live screen is already showing") }
+            return false
+        }
         return true
         #else
         return false
@@ -997,6 +1009,13 @@ final class TVModel {
             // Remote and Music don't visibly change their minds a second and a half in (audit of 5b7b503).
             if staleStatus { SettleQuiet.now() }
             if status.map(faceShown) != faceShown(s) || staleStatus { faceTurnAt = Date() }
+            // The build's proof of the wait above ("-midTurnProbe YES", with the mock's rmidturn scene): once, another reading
+            // asked for 150 ms after a turn in session has begun, so the next change of what's on lands inside the turn.
+            if Self.midTurnProbe, !midTurnProbed, !staleStatus, status.map(faceShown) != faceShown(s) {
+                midTurnProbed = true
+                PicLog.note("probe: another reading asked for 150 ms into this turn")
+                Task { [weak self] in try? await Task.sleep(nanoseconds: 150_000_000); await self?.load() }
+            }
             if status.map(Self.faceKey) != Self.faceKey(s) || staleStatus {
                 NextUp.turnAt = Date()
                 PicLog.note("reading lands \(Self.faceKey(s))\(staleStatus ? " (first since opening)" : "")\(turnPass ? " from its turn" : "")")
@@ -1012,17 +1031,20 @@ final class TVModel {
             // The wall turns with the picture, in this same frame and on its curve, when its picture is in hand (the turn
             // above waited for it); a film's colour kept after its flick gives way in the same change, never a step later.
             // The first reading after opening too: its wall came a step after the picture, by its own fetch.
+            // Nothing here runs a withAnimation of its own: one in the middle of this reading made SwiftUI apply what had
+            // changed so far there and then, apart from the rest, so the wall and the keys drew a step apart from the picture
+            // and its words, ahead on a cold open (gate A on r25, A3: sideways 9.947 s, the wall dark with Heat still up) and
+            // a frame behind in session (episode to film, ⏭ last). The wall's parts are moved by the wall itself, on the
+            // picture's curve, off the values this reading sets (Ambience), so the whole reading is one update.
             if AmbienceStore.shared.showNow(ambienceArt) {
-                if moodArt != nil, !(videoIsCurrent && status?.session?.pkg == "com.stremio.one") {
-                    withAnimation(PictureTurn.curve) { moodArt = nil; mood = nil }
-                }
+                if moodArt != nil, !(videoIsCurrent && status?.session?.pkg == "com.stremio.one") { moodArt = nil; mood = nil }
             } else if s.online, s.session == nil, s.music == nil {
                 // Nothing on: the wall goes back to the app's own purple on the same curve, rather than keeping the colour of
                 // a film that has ended under the home screen (gate A on r10, note: Heat's brown 50.2-57.1 s). The first
                 // reading after opening too: opened on the home screen after a film, the wall kept the film's brown from the
                 // last launch for as long as nothing came on (r16 ridle shots).
                 AmbienceStore.shared.clearNow()
-                if moodArt != nil { withAnimation(PictureTurn.curve) { moodArt = nil; mood = nil } }
+                if moodArt != nil { moodArt = nil; mood = nil }
             }
             // Every app's banner fetched once, as soon as the list first comes, so the Apps tab and the Remote's tiles
             // never wait on one.

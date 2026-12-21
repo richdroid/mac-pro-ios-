@@ -97,12 +97,19 @@ struct TitleRoute: Hashable { let id: UUID }
     }
     func loadEpisodes(_ model: TVModel) async {
         guard let r = ref, r.type == "series" else { return }
-        if let m = NextUp.cached(r.imdb) { apply(m, model); return }
+        if let m = NextUp.cached(r.imdb) { if meta == nil { apply(m, model) }; return }
         findingEpisodes = true; episodesFailed = false; episodesEmpty = false
         let m = await NextUp.meta(r.imdb)
         findingEpisodes = false
         if let m { apply(m, model); if about == nil, item.about?.isEmpty != false { about = m.about } }
         else { episodesFailed = true; episodesEmpty = NextUp.answeredEmpty.contains(r.imdb) }
+    }
+    // A show whose episodes are already in hand (the Remote looked them up for the episode on the TV): set as the page
+    // appears, so its first frame says "S2 E3" rather than the line under the title filling in a frame later (gate A on
+    // r24, note: open-realshow-folded 11.782 -> 11.833 s, the page laid out twice).
+    func seed(_ model: TVModel) {
+        guard meta == nil, let r = ref, r.type == "series", let m = NextUp.cached(r.imdb) else { return }
+        apply(m, model)
     }
     private func apply(_ m: StremioMeta, _ model: TVModel) {
         meta = m
@@ -196,6 +203,7 @@ struct TitlePage: View {
         // The page's ground is drawn by its tab, behind the lip and the page as one piece (the lip sits above the stack,
         // so a ground of the page's own ended in a hard line under it: gates on 654ff00 and 6bf2944).
         .onAppear {
+            st.seed(model)
             SpeedMark.end("title")
             HandFeel.warm()
             model.titleGrounds.removeAll { $0.id == groundID }
@@ -338,12 +346,11 @@ struct TitlePage: View {
         // And through the moment after the start is over and before the TV's status names it (gate on 654ff00: the
         // stream's chip showed for a frame between "Starting…" and "Playing on the TV").
         let starting = st.sentToken != nil && (model.starting.map { !$0.failed && $0.token == st.sentToken && $0.title == st.cardItem.title } ?? (Date().timeIntervalSince(st.sentAt) < 20))
-        // Side by side where the card is wide enough for both in full; otherwise one over the other. Never cut short
-        // ("1080p ·…" and "Resu…" on a 224 pt card, CI 53b4243).
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) { chips(onTV: onTV, starting: starting) }
-            VStack(spacing: 6) { chips(onTV: onTV, starting: starting) }
-        }
+        // One chip at a time, the going one and the coming one laid over each other in its place while they change. In a
+        // ViewThatFits of a row and a column, the two side by side (each fixed at its own width) no longer fitted the row, so
+        // the column took over mid-change: "Loading…" went in one frame and the poster stood bare for 0.1 s before "Playing
+        // on the TV" faded in (gate A on r25, regressed: flick folded 27.675-27.757 s, upright 24.265-24.435 s).
+        ZStack { chips(onTV: onTV, starting: starting) }
         .lineLimit(1)
         // "Playing on the TV" comes in as a crossfade, as every other step of the chip's words does.
         .animation(.easeOut(duration: 0.25), value: onTV)
