@@ -1836,15 +1836,15 @@ struct AppsTab: View {
     @State private var pending: Status.App?
     // What didn't happen, under the row it happened on (the app's one way of saying a failure, FailText), gone after a
     // few seconds; it was a modal "That did not work" alert here and nowhere else (2026-11-18, consistency).
-    @State private var failed: (key: String, text: String)?
+    @State private var failed: (key: String, text: String, ok: Bool)?
     @State private var fails = 0
-    func say(_ key: String, _ text: String?) {
+    func say(_ key: String, _ text: String?, ok: Bool = false) {
         guard let text else { return }
-        withAnimation(Motion.quick) { failed = (key, text) }; fails += 1
+        withAnimation(Motion.quick) { failed = (key, text, ok) }; if !ok { fails += 1 }
         // The build's posed failure stays up: folded, the open apps are drawn only once scrolled to, and the shot was
         // taken before the failure was said, or after it had gone (designer gate, 2026-11-19).
         if model.pose == "appsfail" { return }
-        Task { try? await Task.sleep(nanoseconds: 6_000_000_000); if failed?.text == text { withAnimation(Motion.quick) { failed = nil } } }
+        Task { try? await Task.sleep(nanoseconds: ok ? 3_000_000_000 : 6_000_000_000); if failed?.text == text { withAnimation(Motion.quick) { failed = nil } } }
     }
     // Quitting, the way the Processes page does it: asked to close first, and Force Quit offered only for an app that
     // was asked and stayed. The two were offered side by side in one alert here (audit, 2026-11-10).
@@ -1894,6 +1894,31 @@ struct AppsTab: View {
         default: "app"
         }
     }
+    // The row's glyph, name and figures (one box for every row; the Mac doesn't send its apps' icons, designer gate 11-19).
+    @ViewBuilder func appLabel(_ a: Status.App) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: Self.symbol(a.name)).font(.body).foregroundStyle(macBlue).frame(width: 26, height: 22)
+            VStack(alignment: .leading) {
+                // One line each, so the CPU figure coming and going with each reading never changes the row's height.
+                Text(a.name).lineLimit(1).foregroundStyle(.primary)
+                // A quit that didn't happen is said in red in the figures' own place for a few seconds, so the rows never
+                // move (designer gate, 2026-11-18); a hide or show that worked says so there, grey, likewise.
+                if let f = failed, f.key == "\(a.pid)" {
+                    Text(f.text).font(.footnote).foregroundStyle(f.ok ? Color.secondary : Color.red).lineLimit(1).minimumScaleFactor(0.85).transition(.opacity)
+                } else {
+                    Text(Self.figures(a)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+    // Hide or Show one app on the Mac; the next reading carries its new state into the menu.
+    func setHidden(_ a: Status.App, _ hide: Bool) async {
+        working = a.pid; defer { working = nil }
+        if let e = await model.run(hide ? "app-hide" : "app-show", ["pid": a.pid]) { say("\(a.pid)", (hide ? "Didn’t hide: " : "Didn’t show: ") + e); return }
+        say("\(a.pid)", hide ? "Hidden on the Mac" : "Showing on the Mac", ok: true)
+    }
     static func figures(_ a: Status.App) -> String {
         let mem = Format.memory(a.mem ?? 0), cpu = a.cpu ?? 0
         return cpu >= 1 ? "\(mem) · \(Int(cpu.rounded()))% CPU" : mem
@@ -1917,19 +1942,24 @@ struct AppsTab: View {
                     // dim grey ✕ read as unavailable though it worked (Richard, 2026-11-07: "the greyed out xs when they r
                     // seemingly actionable r confusing and fucked"). Never a swipe (no swipe-to-delete on glass cards).
                     HStack(spacing: 12) {
-                        // A glyph like every other row's: the Mac doesn't send its apps' icons, so each app has a symbol of its
-                        // own, in one box (designer gate, 2026-11-19).
-                        Image(systemName: Self.symbol(a.name)).font(.body).foregroundStyle(macBlue).frame(width: 26, height: 22)
-                        VStack(alignment: .leading) {
-                            // One line each, so the CPU figure coming and going with each reading never changes the row's height.
-                            Text(a.name).lineLimit(1)
-                            // A quit that didn't happen is said in red in the figures' own place for a few seconds, so the
-                            // rows never move (designer gate, 2026-11-18).
-                            if let f = failed, f.key == "\(a.pid)" {
-                                Text(f.text).font(.footnote).foregroundStyle(.red).lineLimit(1).minimumScaleFactor(0.85).transition(.opacity)
-                            } else {
-                                Text(Self.figures(a)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-                            }
+                        // The app's name and figures open its menu, the Finder's way: Hide or Show it on the Mac (12-21, the
+                        // feature table's "hide one app"), Quit as the capsule beside it does. The Mac's own Console and Hub,
+                        // and an older Mac that doesn't say what's hidden, keep a plain row.
+                        if a.hideable {
+                            Menu {
+                                if a.hidden == true {
+                                    Button { Task { await setHidden(a, false) } } label: { Label("Show on the Mac", systemImage: "macwindow") }
+                                } else {
+                                    Button { Task { await setHidden(a, true) } } label: { Label("Hide on the Mac", systemImage: "eye.slash") }
+                                }
+                                Divider()
+                                Button(role: .destructive) { pending = a } label: { Label("Quit…", systemImage: "xmark.circle") }
+                            } label: { appLabel(a) }
+                                .buttonStyle(.plain)
+                                .disabled(working != nil)
+                                .accessibilityIdentifier("apps.row.\(a.name)")
+                        } else {
+                            appLabel(a)
                         }
                         Spacer(minLength: 8)
                         // The button stays mounted while the quit is in flight, so the questions hung off it can present.

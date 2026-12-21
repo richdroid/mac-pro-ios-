@@ -11,7 +11,13 @@ struct Status: Decodable {
     // The Mac's graphics cards (two on this Mac Pro): how busy each is, and its video memory. Nil from a bridge older than 12-08.
     struct GPUCard: Decodable, Hashable { let busy: Double; var vramUsed: Double?; var vramTotal: Double? }
     struct GPU: Decodable, Hashable { let gpus: [GPUCard]; let total: Double }
-    struct App: Decodable, Identifiable { let name: String; let pid: Int; let cpu: Double?; let mem: Double?; var id: Int { pid } }
+    // hidden and bundle from a bridge of 12-21 on (nil before): the row's Hide or Show, never offered for the Mac's own
+    // Console and Hub (local.macpro.*), which the Mac keeps up.
+    struct App: Decodable, Identifiable {
+        let name: String; let pid: Int; let cpu: Double?; let mem: Double?; var hidden: Bool?; var bundle: String?
+        var id: Int { pid }
+        var hideable: Bool { hidden != nil && !(bundle ?? "").hasPrefix("local.macpro.") }
+    }
     struct Process: Decodable, Identifiable { let pid: Int; let cpu: Double; let mem: Double; let name: String; var id: Int { pid } }
     struct Peer: Decodable, Identifiable { let name: String; let os: String; let online: Bool; var id: String { name } }
     struct Tailscale: Decodable { let state: String; let name: String?; let peers: [Peer] }
