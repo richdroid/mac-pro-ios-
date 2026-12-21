@@ -7,8 +7,21 @@ import SwiftUI
 struct TitleRoute: Hashable { let id: UUID }
 @MainActor enum TitleRoutes {
     private static var targets: [UUID: FlickTarget] = [:]
-    static func add(_ t: FlickTarget) -> TitleRoute { targets[t.id] = t; return TitleRoute(id: t.id) }
+    // Each page's state, made and seeded at the tap, before the push: the page's first frame already has what's known.
+    private static var states: [UUID: TitleState] = [:]
+    private static var order: [UUID] = []
+    static func add(_ t: FlickTarget, model: TVModel) -> TitleRoute {
+        targets[t.id] = t
+        let st = TitleState(t)
+        st.seed(model)
+        states[t.id] = st
+        order.append(t.id)
+        // A page keeps its own once it has been built; only the last few taps' are held for their pages to take.
+        if order.count > 12 { states[order.removeFirst()] = nil }
+        return TitleRoute(id: t.id)
+    }
     static func target(_ r: TitleRoute) -> FlickTarget? { targets[r.id] }
+    static func state(_ t: FlickTarget) -> TitleState? { states[t.id] }
 }
 
 @MainActor @Observable final class TitleState {
@@ -35,6 +48,8 @@ struct TitleRoute: Hashable { let id: UUID }
     // The token this page last sent, so its start's failure is this page's to answer.
     @ObservationIgnored var sentToken: String?
     @ObservationIgnored var sentAt = Date.distantPast
+    // When the TV said this page's last start plays (the chip's "Loading…" holds from then until the TV names it).
+    @ObservationIgnored var playedAt: Date?
     @ObservationIgnored var failedAt = Date.distantPast
     // Opened for another choice after a start failed: the streams that didn't start come set apart.
     init(_ t: FlickTarget) { target = t; failed = t.avoid }
@@ -104,15 +119,37 @@ struct TitleRoute: Hashable { let id: UUID }
         if let m { apply(m, model); if about == nil, item.about?.isEmpty != false { about = m.about } }
         else { episodesFailed = true; episodesEmpty = NextUp.answeredEmpty.contains(r.imdb) }
     }
-    // A show whose episodes are already in hand (the Remote looked them up for the episode on the TV): set as the page
-    // appears, so its first frame says "S2 E3" rather than the line under the title filling in a frame later (gate A on
-    // r24, note: open-realshow-folded 11.782 -> 11.833 s, the page laid out twice).
+    // A show's episode line from the page's first frame, set at the tap before the push (TitleRoutes.add): its episodes when
+    // they are in hand (the Remote looked them up for the episode on the TV); else the episode the TV has on, when it is
+    // this show, or the one the card names, as "S2 E3" until the episodes come. Seeded as the page appeared, it came after
+    // the page's first frame; and with the episodes still on their way (3 s on the real catalogue), the line popped in
+    // 0.6 s after the page had come to rest (gate A on r26: open-realshow-folded 12.313 s, upright 14.100 s).
     func seed(_ model: TVModel) {
-        guard meta == nil, let r = ref, r.type == "series", let m = NextUp.cached(r.imdb) else { return }
-        apply(m, model)
+        guard meta == nil, episode == nil, let r = ref, r.type == "series" else { return }
+        if let m = NextUp.cached(r.imdb) { apply(m, model); return }
+        guard let e = Self.knownEpisode(item: item, imdb: r.imdb, video: r.video, model: model) else { return }
+        episode = e; season = e.season; provisional = true
     }
+    // Known without the show's episodes: the TV's own season and episode when this show is on, else the card's.
+    private static func knownEpisode(item: MediaItem, imdb: String, video: String?, model: TVModel) -> StremioEpisode? {
+        if !model.staleStatus, model.videoIsCurrent, let p = model.status?.session, p.pkg == "com.stremio.one",
+           TVStatus.Session.sameName(p.showName, item.title), let se = p.seasonEpisode {
+            return StremioEpisode(id: "\(imdb):\(se.season):\(se.episode)", season: se.season, episode: se.episode, name: "", thumb: "")
+        }
+        if let v = video {
+            let parts = v.split(separator: ":")
+            if parts.count == 3, let s = Int(parts[1]), let e = Int(parts[2]) { return StremioEpisode(id: v, season: s, episode: e, name: "", thumb: "") }
+        }
+        return nil
+    }
+    // The episode set from the TV's or the card's word alone, given its whole entry when the episodes come.
+    @ObservationIgnored private var provisional = false
     private func apply(_ m: StremioMeta, _ model: TVModel) {
         meta = m
+        if provisional, let e = episode {
+            provisional = false
+            episode = m.episodes.first { $0.id == e.id } ?? Self.resumeEpisode(item: item, meta: m, model: model)
+        }
         if episode == nil { episode = Self.resumeEpisode(item: item, meta: m, model: model) }
         season = episode?.season ?? seasons.first ?? 0
         Task { await findStreams() }
@@ -159,7 +196,8 @@ struct TitlePage: View {
     @State private var st: TitleState
     @State private var carry = Carry()
     @State private var groundID = UUID()
-    init(target: FlickTarget) { _st = State(initialValue: TitleState(target)) }
+    // The state seeded at the tap (TitleRoutes.add), so the page's first frame, mid-slide, has the episode line.
+    init(target: FlickTarget) { _st = State(initialValue: TitleRoutes.state(target) ?? TitleState(target)) }
     var body: some View {
         GeometryReader { g in
             // Folded on its side too (about 590 x 400 pt beside the rail): stacked there, the card was 95 pt wide.
@@ -345,15 +383,34 @@ struct TitlePage: View {
         // the player answering and the TV's own word (gate on b97a5e7).
         // And through the moment after the start is over and before the TV's status names it (gate on 654ff00: the
         // stream's chip showed for a frame between "Starting…" and "Playing on the TV").
-        let starting = st.sentToken != nil && (model.starting.map { !$0.failed && $0.token == st.sentToken && $0.title == st.cardItem.title } ?? (Date().timeIntervalSince(st.sentAt) < 20))
+        let mine = st.sentToken != nil && (model.starting.map { !$0.failed && $0.token == st.sentToken && $0.title == st.cardItem.title } ?? (Date().timeIntervalSince(st.sentAt) < 20))
+        // And once the TV has said this card's start plays, "Loading…" holds until the TV's reading names it (onTV), for up
+        // to 2.5 s after the start has ended, whatever else reads differently meanwhile: the chip went from "Loading…" to
+        // nothing, the poster bare for 0.1 s, before "Playing on the TV" (gate A on r26: flick folded 25.635-25.765 s, upright
+        // 26.065-26.200 s). Failed or called off, the page lets go of its token (sentToken), and the hold with it.
+        let landing = st.sentToken != nil && st.playedAt != nil && model.starting == nil && Date().timeIntervalSince(model.startEndedAt) < 2.5
+        let starting = mine || (landing && !onTV)
         // One chip at a time, the going one and the coming one laid over each other in its place while they change. In a
         // ViewThatFits of a row and a column, the two side by side (each fixed at its own width) no longer fitted the row, so
         // the column took over mid-change: "Loading…" went in one frame and the poster stood bare for 0.1 s before "Playing
         // on the TV" faded in (gate A on r25, regressed: flick folded 27.675-27.757 s, upright 24.265-24.435 s).
+        let face = onTV ? "on the TV" : starting ? "starting" : "card"
         ZStack { chips(onTV: onTV, starting: starting) }
         .lineLimit(1)
-        // "Playing on the TV" comes in as a crossfade, as every other step of the chip's words does.
-        .animation(.easeOut(duration: 0.25), value: onTV)
+        // Every change of which chip it is crossfades in place, whichever value moved and whatever update brought it, an
+        // update with its animations turned off included: keyed to onTV alone, "Loading…" went in one frame when the start
+        // ended and the poster stood bare until the TV's word came (gate A on r26, flick folded 25.635-25.765 s).
+        .transaction(value: face) { t in t.disablesAnimations = false; t.animation = PictureTurn.curve }
+        // For the build's films: which chip, and why, with the wall clock, in the hand log.
+        .onChange(of: face, initial: true) { was, now in
+            HandLog.note(String(format: "chip %@ -> %@ at %.3f (onTV %@, start %@, token %@, held %@)", was == now ? "first" : was, now, Date().timeIntervalSince1970,
+                                onTV ? "yes" : "no", model.starting.map { $0.played ? "played" : $0.failed ? "failed" : "running" } ?? "none", st.sentToken ?? "none",
+                                !mine && landing ? "yes" : "no"))
+        }
+        // This card's start played on the TV: the time, for the hold above.
+        .onChange(of: model.starting?.played == true && model.starting?.token == st.sentToken && model.starting?.title == st.cardItem.title) { _, played in
+            if played { st.playedAt = Date() }
+        }
     }
     // The start's step on this card: only a start of this title (tokens are positional, s0, s1, so the title is checked
     // too). Once the start is let go and before the TV names the film, "Loading…" stays (never back to "Starting…").
@@ -512,7 +569,7 @@ struct TitlePage: View {
         var send: (@MainActor () -> Void)?
         if st.ref != nil {
             if let s = st.stream {
-                st.sentToken = s.token; st.sentAt = Date()
+                st.sentToken = s.token; st.sentAt = Date(); st.playedAt = nil
                 let item = st.cardItem, list = st.streams, avoid = st.failed, over = st.startOver
                 send = { Thrower.sendStream(m, item: item, stream: s, list: list, velocity: v, avoid: avoid, startOver: over) }
             } else if st.noStreams || (st.isSeries && st.meta == nil && st.episodesFailed) {
@@ -525,7 +582,7 @@ struct TitlePage: View {
                 // rather than the card bouncing back with "Still finding streams". A show whose episodes haven't come goes
                 // at its next episode, found on the way.
                 let item = st.isSeries && st.meta == nil ? st.item : st.cardItem
-                st.sentToken = ""; st.sentAt = Date()
+                st.sentToken = ""; st.sentAt = Date(); st.playedAt = nil
                 send = { Thrower.sendBest(m, item: item, velocity: v) }
             }
         } else {
