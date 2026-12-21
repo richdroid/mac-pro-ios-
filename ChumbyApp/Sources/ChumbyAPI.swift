@@ -1012,3 +1012,104 @@ enum RingPress {
         return (cardAgain ?? .distantPast) > now
     }
 }
+
+// MARK: - A song's cover
+// Richard, 12-17: "the woke up to section is broken like wrong album art". Each song's cover was the first answer of an
+// iTunes search for "artist title", whatever it was: "I Feel (Album Version)" by The Sundays showed Aminé's "Sundays",
+// "ARE WE STILL FRIENDS?" another Tyler, The Creator album, "From The Start" a single, not Bewitched. Now an answer only
+// counts when it is that song by that artist, and the cover is the album Pandora named: the song on that album first,
+// then that album's own cover (another of its songs, or the album itself), and only then the song on another release.
+// Nothing that fits is no cover (the octopus tile), never another song's.
+enum CoverMatch {
+    struct Hit: Decodable, Equatable {
+        var trackName: String?; var artistName: String?; var collectionName: String?
+        var artworkUrl100: String?; var trackViewUrl: String?; var collectionViewUrl: String?; var trackTimeMillis: Double?
+    }
+    struct Results: Decodable { let results: [Hit] }
+    // How well an answer fits: the song on Pandora's album; that album's cover; the same song on another release.
+    enum Fit: Int, Comparable { case otherRelease = 1, album = 2, song = 3; static func < (a: Fit, b: Fit) -> Bool { a.rawValue < b.rawValue } }
+    struct Choice: Equatable { var hit: Hit; var fit: Fit
+        // The cover at a size the largest tile (220 pt) is sharp at.
+        var art: URL? { hit.artworkUrl100.flatMap { URL(string: $0.replacingOccurrences(of: "100x100", with: "600x600")) } }
+        // The song itself when it was found; otherwise the album.
+        var link: URL? { (fit == .album ? (hit.collectionViewUrl ?? hit.trackViewUrl) : (hit.trackViewUrl ?? hit.collectionViewUrl)).flatMap(URL.init(string:)) }
+        // Its length only when it is this song (the ring's songs are told apart by it).
+        var length: Double? { fit == .album ? nil : hit.trackTimeMillis.map { $0 / 1000 } }
+    }
+    // What a release adds in brackets or after a dash ("(Album Version)", "[Remastered]", " - Single").
+    static func bare(_ s: String) -> String {
+        var t = s.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\s+[-–]\s+.*$"#, with: "", options: .regularExpression)
+        t = t.trimmingCharacters(in: CharacterSet(charactersIn: "'‘’\"“” "))
+        return t.isEmpty ? s : t
+    }
+    // Compared without case, accents, punctuation or what a release adds.
+    static func norm(_ s: String) -> String {
+        let t = bare(s).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX")).replacingOccurrences(of: "&", with: " and ")
+        return String(t.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init)).lowercased()
+    }
+    // The versions that sound (and look) different: these must agree, so "Step On Me (Sped Up Version)" is never the
+    // original's cover, nor a song its instrumental's.
+    static let versions = ["sped up", "slowed", "remix", "live", "acoustic", "instrumental", "demo", "karaoke", "unplugged", "reverb", "nightcore", "8d"]
+    static func version(_ s: String) -> Set<String> {
+        let low = s.lowercased()
+        var extra = ""
+        if let r = try? NSRegularExpression(pattern: #"[\(\[]([^\)\]]*)[\)\]]|\s[-–]\s(.*)$"#) {
+            for m in r.matches(in: low, range: NSRange(low.startIndex..., in: low)) {
+                for g in 1...2 { if let x = Range(m.range(at: g), in: low) { extra += " " + low[x] } }
+            }
+        }
+        return Set(versions.filter { extra.range(of: "\\b" + $0 + "s?\\b", options: .regularExpression) != nil })
+    }
+    static func artists(_ s: String) -> Set<String> {
+        let parts = s.lowercased().replacingOccurrences(of: #"\s+(feat\.?|ft\.?|featuring|with|x|and)\s+|[,&/]"#, with: "|", options: .regularExpression).split(separator: "|")
+        return Set(parts.map { norm(String($0)) }.filter { $0.count > 1 })
+    }
+    static func sameArtist(_ a: String, _ b: String) -> Bool {
+        let x = norm(a), y = norm(b)
+        guard !x.isEmpty, !y.isEmpty else { return false }
+        if x == y || (min(x.count, y.count) >= 4 && (x.contains(y) || y.contains(x))) { return true }
+        return !artists(a).isDisjoint(with: artists(b))
+    }
+    static func sameTitle(_ a: String, _ b: String) -> Bool { let x = norm(a); return !x.isEmpty && x == norm(b) && version(a) == version(b) }
+    static func sameAlbum(_ a: String, _ b: String) -> Bool { let x = norm(a); return !x.isEmpty && x == norm(b) && version(a) == version(b) }
+    // The best answer for this song, or nil when none is it. Ties go to the search's own order.
+    static func best(_ s: Song, _ hits: [Hit]) -> Choice? {
+        var out: Choice?
+        for h in hits where h.artworkUrl100 != nil {
+            guard sameArtist(s.artist, h.artistName ?? "") else { continue }
+            let title = h.trackName.map { sameTitle(s.title, $0) } ?? false
+            let album = sameAlbum(s.album, h.collectionName ?? "")
+            let fit: Fit? = title && album ? .song : album ? .album : title ? .otherRelease : nil
+            if let fit, fit > (out?.fit ?? .otherRelease) || out == nil { out = Choice(hit: h, fit: fit) }
+        }
+        return out
+    }
+    // The searches, in turn, each only if the ones before found no cover from Pandora's album: the song by its artist;
+    // the album by its artist; the song by its album (a name of three artists found nothing, as Pandora writes it).
+    static func searches(_ s: Song) -> [(term: String, entity: String)] {
+        var out = [(s.artist + " " + bare(s.title), "song")]
+        if !bare(s.album).isEmpty {
+            out.append((s.artist + " " + bare(s.album), "album"))
+            out.append((bare(s.title) + " " + bare(s.album), "song"))
+        }
+        return out
+    }
+    // A title as shown: Pandora's "(Album Version)", "(2022 Remaster)", " - Single Version" are release notes, not the
+    // song's name, and read as clutter under a cover (12-17, "weird formatting"). What tells the song apart stays: "(Sped
+    // Up Version)", "(Live)", "(feat. …)".
+    static func shown(_ title: String) -> String {
+        let note = #"(album|single|lp|original|mono|stereo|radio|explicit|clean|bonus|digital|deluxe)? ?(version|edit|mix|track)?|.*remaster(ed)?.*|explicit|clean"#
+        var t = title
+        for p in [#"\s*[\(\[]\s*(?i:"# + note + #")\s*[\)\]]"#, #"\s+[-–]\s+(?i:"# + note + #")\s*$"#] {
+            t = t.replacingOccurrences(of: p, with: "", options: .regularExpression)
+        }
+        t = t.trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? title : t
+    }
+    static func url(_ term: String, _ entity: String) -> URL? {
+        var c = URLComponents(string: "https://itunes.apple.com/search")!
+        c.queryItems = [.init(name: "term", value: term), .init(name: "entity", value: entity), .init(name: "limit", value: "25")]
+        return c.url
+    }
+}

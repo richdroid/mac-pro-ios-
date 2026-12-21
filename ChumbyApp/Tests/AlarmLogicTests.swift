@@ -1181,6 +1181,59 @@ do {
     expect(BackupPlan.yielding([e], to: [movedMain], now: ringAt.addingTimeInterval(301)).cancel.isEmpty, "a second backup moved on by a snooze takes nothing yet")
 }
 
+// 12-18: the 3:25 PM ring sounded 45 min; the phone's two loud alarms were up and "sounding" to 4:10, silent by then.
+// The backup rings again as a fresh alarm 15, 25, 35, 45 and 60 min in, each its own lane, one alarm up at a time.
+section("the backup rings again while nobody stops it (12-18)")
+do {
+    let ringAt = at(2026, 12, 19, 7, 25), before = ringAt.addingTimeInterval(-3600)
+    let ring = BackupPlan.Ring(at: ringAt, name: "Calendar: CR Shift: Screener", lead: 90, leadAgain: 60)
+    var n = 0
+    let mk = { () -> UUID in n += 1; return UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", n))! }
+    expect(BackupPlan.againLeads == [900, 1500, 2100, 2700, 3600], "15, 25, 35, 45 and 60 min in")
+    var lanes: [[BackupPlan.Entry]] = []
+    for i in BackupPlan.againLeads.indices {
+        let r = BackupPlan.reconcile(kept: [], wanted: BackupPlan.againRings([ring], slot: i, now: before), delay: 0, now: before, makeID: mk)
+        expect(r.add.count == 1 && r.add[0].fireAt == ringAt.addingTimeInterval(BackupPlan.againLeads[i]), "slot \(i) rings at +\(Int(BackupPlan.againLeads[i] / 60)) min")
+        expect(r.add[0].again == BackupPlan.againLeads[i], "and the same lead after a snooze's end")
+        expect(BackupPlan.reconcile(kept: r.entries, wanted: BackupPlan.againRings([ring], slot: i, now: before), delay: 0, now: before, makeID: mk).add.isEmpty, "slot \(i) planned twice adds nothing")
+        lanes.append(r.entries)
+    }
+    expect(BackupPlan.againRings([ring], slot: 0, now: ringAt.addingTimeInterval(-40 * 3600)).isEmpty, "a ring more than 36 h off gets none yet")
+    expect(BackupPlan.againRings([ring], slot: 9, now: before).isEmpty, "no such slot, no ring")
+    // a ring under way keeps them as it sounds (never cancelled as old by a wake of the app)
+    let at20 = ringAt.addingTimeInterval(20 * 60)
+    let kept0 = BackupPlan.reconcile(kept: lanes[0], wanted: BackupPlan.againRings([ring], slot: 0, now: at20), delay: 0, now: at20, makeID: mk)
+    expect(kept0.cancel.isEmpty && kept0.add.isEmpty, "the +15 min one sounding at +20 is left to sound")
+    // one up at a time: the +25 one sounding takes the +15 one; nothing goes before it sounds
+    expect(BackupPlan.yielding(lanes[0], to: lanes[1], now: ringAt.addingTimeInterval(24 * 60)).cancel.isEmpty, "+24: the +15 one stays")
+    expect(BackupPlan.yielding(lanes[0], to: lanes[1], now: ringAt.addingTimeInterval(25 * 60 + 1)).cancel.map(\.id) == lanes[0].map(\.id), "+25: it goes as the next rings")
+    let mainE = BackupPlan.Entry(id: mk(), ringAt: ringAt, name: ring.name, fireAt: ringAt.addingTimeInterval(300), again: 60)
+    expect(BackupPlan.yielding([mainE], to: lanes.flatMap { $0 }, now: ringAt.addingTimeInterval(15 * 60 + 1)).cancel.map(\.id) == [mainE.id], "+15: the +5 min backup gives way")
+    // a Stop (here, on the Chumby, or the Mac's word) takes every lane's alarm for the ring; a Snooze moves each
+    for (i, l) in lanes.enumerated() {
+        let stop = BackupPlan.handled(l, now: ringAt.addingTimeInterval(200), name: ring.name)
+        expect(stop.entries.isEmpty && stop.cancel.count == 1, "a Stop at +3 min takes slot \(i)")
+        let chumbyStop = BackupPlan.stoppedRing(l, now: ringAt.addingTimeInterval(200), at: ringAt.addingTimeInterval(2))
+        expect(chumbyStop.cancel.count == 1, "so does a Stop on the Chumby (slot \(i))")
+        let until = ringAt.addingTimeInterval(200 + 540)
+        let snz = BackupPlan.snoozed(l, now: ringAt.addingTimeInterval(200), name: ring.name, until: until, delay: 0, makeID: mk)
+        expect(snz.add.first?.fireAt == until.addingTimeInterval(BackupPlan.againLeads[i]), "a Snooze moves slot \(i) to the snooze's end + its lead")
+    }
+    // the Mac is told each one (again rows, never counted as the ring's own alarm)
+    let ids = lanes.flatMap { $0 }.map(\.id)
+    let rep = BackupPlan.report(primary: [mainE], early: [], again: lanes.flatMap { $0 }, live: ids + [mainE.id], auth: "authorized", failures: [], now: before)
+    let rows = rep["armed"] as? [[String: Any]] ?? []
+    expect(rows.count == 6 && rows.filter { $0["again"] as? Bool == true }.count == 5 && !rows.contains { $0["show"] != nil }, "six rows, five of them again")
+    expect((rep["summary"] as? String) == "backup armed for " + ringAt.addingTimeInterval(300).formatted(date: .omitted, time: .shortened), "the summary still names the first backup")
+    // and the extension's Stop (stable ids from the ring's minute) reaches every lane's alarm
+    var used = Set<UUID>(), all: [UUID] = []
+    for l in [[mainE]] + lanes {
+        let r = BackupPlan.rekeyed(BackupPlan.Result(entries: l, cancel: [], add: l), inUse: used)
+        used.formUnion(r.add.map(\.id)); all += r.add.map(\.id)
+    }
+    expect(Set(all).count == 6 && Set(all).isSubset(of: Set(BackupPlan.stopCandidates(at: ringAt))), "all six have ids the notification extension cancels")
+}
+
 // 12-13: the week's calendar wake-ups on his real list (three of his own), the Sat 12-19 10 AM overtime among them.
 section("a week of calendar wake-ups on the Chumby (12-13)")
 do {
@@ -1235,6 +1288,73 @@ do {
     st.alarms = [alarm("Nap", "once", String(now + 21)), alarm("Nap", "once", String(now - 30)), alarm("dentist", "once", String(now + 600))]
     AlarmChange.cancelNap.apply(&st)
     expect(st.alarms.filter { !$0.isPlaceholder }.map(\.name) == ["Nap", "dentist"] && st.alarms.contains { $0.time == String(now - 30) }, "cancelling takes only the nap to come")
+}
+
+section("the Mac told what the week leaves alone (12-16)")
+do {
+    // Sat 12-19: overtime 10 AM to 6 PM, then the 6 PM shift. One wake that day, for the overtime; the 6 PM shift is left
+    // alone on purpose, and the Mac must hear so (it woke the phone every 3 h for it from 12-15).
+    let t0 = at(2026, 12, 16, 20, 30)
+    var r = WakeRules(); r.enabled = true
+    let evs = [event("a", "CR Shift: Screener / Overnight Expediter", at(2026, 12, 17, 18)), event("b", "CR Shift: Screener", at(2026, 12, 18, 18)),
+               event("c", "CR Shift: Screener (OT)", at(2026, 12, 19, 10)), event("d", "CR Shift: Screener", at(2026, 12, 19, 18)),
+               event("e", "Dentist", at(2026, 12, 21, 9), hours: 1), event("f", "CR Shift: Screener", at(2026, 12, 21, 18)),
+               event("g", "Lunch", at(2026, 12, 20, 12), hours: 1, cal: "Birthdays", allDay: true)]
+    let plan = WakePlanner.plan(evs, rules: r, now: t0, calendar: ny)
+    expect(plan.count == 4 && plan.filter { $0.start == at(2026, 12, 19, 10) || $0.start == at(2026, 12, 21, 9) }.count == 2, "a wake for each day's first: Thu, Fri, Sat's overtime, Mon's dentist")
+    var woken = Set(plan.map(\.key))
+    var off = WakePlanner.leftAlone(evs, rules: r, woken: woken, now: t0)
+    let s = { (d: Date) in Int(d.timeIntervalSince1970) }
+    expect(off == [s(at(2026, 12, 19, 18)), s(at(2026, 12, 21, 18))], "left alone: Sat's 6 PM after the overtime, Mon's 6 PM after the dentist (all-day events never count)")
+    // He switches Friday off in the app: Friday is left alone too.
+    woken.remove(plan[1].key)
+    off = WakePlanner.leftAlone(evs, rules: r, woken: woken, now: t0)
+    expect(off.contains(s(at(2026, 12, 18, 18))) && off.count == 3, "a day switched off is left alone on purpose")
+    // Nothing past the week, nothing already begun.
+    expect(WakePlanner.leftAlone(evs + [event("z", "CR Shift: Screener", at(2026, 12, 25, 18))], rules: r, woken: woken, now: t0).count == 3, "past the week: not told")
+}
+
+section("Woke up to: a song's cover is that song's, from Pandora's album (12-17)")
+do {
+    func hit(_ t: String?, _ a: String, _ c: String, art: String = "https://x/100x100bb.jpg") -> CoverMatch.Hit {
+        CoverMatch.Hit(trackName: t, artistName: a, collectionName: c, artworkUrl100: art, trackViewUrl: t.map { "https://music/" + $0 }, collectionViewUrl: "https://music/album/" + c, trackTimeMillis: 200_000)
+    }
+    func song(_ t: String, _ a: String, _ al: String) -> Song { Song(t: 0, title: t, artist: a, album: al) }
+    // What iTunes answered first for each of the 12-17 ring's songs (the old rule took it whatever it was).
+    var s = song("I Feel (Album Version)", "The Sundays", "Blind")
+    expect(CoverMatch.best(s, [hit("Sundays", "Aminé", "Good For You")]) == nil, "Aminé's \"Sundays\" is not The Sundays' \"I Feel\"")
+    expect(CoverMatch.best(s, [hit("Sundays", "Aminé", "Good For You"), hit("I Feel", "The Sundays", "Blind")])?.fit == .song, "the song on Pandora's album, past a wrong first answer")
+    s = song("ARE WE STILL FRIENDS?", "Tyler, The Creator", "IGOR")
+    let tyler = [hit("Sugar On My Tongue", "Tyler, The Creator", "DON'T TAP THE GLASS"), hit("IGOR'S THEME", "Tyler, The Creator", "IGOR"),
+                 hit("ARE WE STILL FRIENDS?", "Twinkle Twinkle Little Rock Star", "Lullaby Versions of Tyler, The Creator")]
+    let t = CoverMatch.best(s, tyler)
+    expect(t?.fit == .album && t?.hit.collectionName == "IGOR", "IGOR's cover from another of its songs; never the lullaby cover, never another album")
+    expect(t?.length == nil && t?.link?.absoluteString == "https://music/album/IGOR", "an album's cover: the album's link, no length")
+    s = song("From The Start", "Laufey", "Bewitched: The Goddess Edition")
+    let laufey = [hit("From The Start", "Laufey", "From The Start - Single"), hit("From The Start (Sped Up)", "Laufey", "From The Start (Sped Up) - Single"),
+                  hit("From The Start (Instrumental)", "Laufey", "Bewitched: The Goddess Edition (Instrumentals)"), hit("From The Start", "Laufey", "Bewitched: The Goddess Edition")]
+    let l = CoverMatch.best(s, laufey)
+    expect(l?.fit == .song && l?.hit.collectionName == "Bewitched: The Goddess Edition", "Bewitched, not the single, the sped-up single or the instrumentals")
+    expect(CoverMatch.best(s, Array(laufey.prefix(3)))?.hit.collectionName == "From The Start - Single", "with Pandora's album not answered: the same song on another release")
+    s = song("Step On Me (Sped Up Version)", "The Cardigans, Speed Radio & Kuya Magik", "Step On Me (Sped Up Version)")
+    expect(CoverMatch.best(s, [hit("Step on Me", "The Cardigans", "First Band on the Moon (2019 Remaster)")]) == nil, "the sped-up version is never the original's cover")
+    s = song("Hatachi No Koi", "L.A.M.P", "Lamp Genso")
+    expect(CoverMatch.best(s, [hit("Hatachi No Koi", "Lamp", "Lamp Genso")])?.fit == .song, "L.A.M.P is Lamp")
+    s = song("Location", "Khalid", "American Teen")
+    expect(CoverMatch.best(s, [hit("Location", "Khalid", "American Teen")])?.art?.absoluteString == "https://x/600x600bb.jpg", "fetched at 600 px")
+    expect(CoverMatch.best(s, [hit("Location", "Khalid", "American Teen", art: "")].map { var h = $0; h.artworkUrl100 = nil; return h }) == nil, "no artwork, no choice")
+    s = song("Friday I'm In Love (2022 Remaster)", "The Cure", "Wish (30th Anniversary Remaster)")
+    expect(CoverMatch.best(s, [hit("Friday I'm In Love (2022 Remaster)", "The Cure", "Wish (30th Anniversary Deluxe Edition)")])?.fit == .song, "release notes in brackets don't stop a match")
+    s = song("More (Album Version)", "The Sundays", "Blind")
+    expect(CoverMatch.best(s, [hit("More Than Words", "Extreme", "Pornograffitti"), hit("More", "Usher", "Raymond v Raymond")]) == nil, "a title alone is not enough")
+    expect(CoverMatch.searches(song("I Feel (Album Version)", "The Sundays", "Blind")).map(\.term) == ["The Sundays I Feel", "The Sundays Blind", "I Feel Blind"], "the searches, release notes left off")
+    // Titles as shown.
+    expect(CoverMatch.shown("I Feel (Album Version)") == "I Feel", "(Album Version) is not shown")
+    expect(CoverMatch.shown("Friday I'm In Love (2022 Remaster)") == "Friday I'm In Love", "(2022 Remaster) is not shown")
+    expect(CoverMatch.shown("Everybody Wants To Rule The World (Single Version)") == "Everybody Wants To Rule The World", "(Single Version) is not shown")
+    expect(CoverMatch.shown("Pictures of You - Remastered 2010") == "Pictures of You", "a dash's remaster note is not shown")
+    expect(CoverMatch.shown("Step On Me (Sped Up Version)") == "Step On Me (Sped Up Version)", "the sped-up version says so")
+    expect(CoverMatch.shown("Duvet (Acoustic)") == "Duvet (Acoustic)" && CoverMatch.shown("Got You (Where I Want You)") == "Got You (Where I Want You)", "a version or a real bracket stays")
 }
 
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")

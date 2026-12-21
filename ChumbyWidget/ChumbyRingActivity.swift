@@ -35,10 +35,29 @@ enum RingCardLook {
 }
 
 // The octopus: awake and orange-eyed while it rings, eyes shut through a snooze.
+// 12-16 (Richard: "i want the notif that it used to have the shaking chumby octopus"): he shook on the app's ringing page
+// (OctoRattle, a frame-by-frame swing). A card can't run anything frame by frame: iOS draws it only when its state changes,
+// and animates the change on its own timing (ActivityKit ignores animation modifiers in a Live Activity; the spring here
+// is for the app's own drawings of the card). So while it rings the Mac sends a beat every 3 s (push.js ringBeat) and at
+// each he rocks across from his foot, one side to the other, ±10°. Asleep (snoozed), on a card with no beats, or with
+// Reduce Motion, he stands straight. The Always On Lock Screen doesn't animate: there he just leans one way, then the other.
+// On the Lock Screen card he is also the way to the ringing page, where he shakes in full (RingOctoLink).
 struct RingOctopus: View {
     let snoozed: Bool
     var color: Color = .white
-    var body: some View { OctopusMark(color: color, eyes: RingCardLook.navy, blink: snoozed ? 0.08 : 1) }
+    var beat: Int? = nil
+    @Environment(\.accessibilityReduceMotion) private var still
+    static let lean: Double = 10
+    static func angle(_ beat: Int?, snoozed: Bool, still: Bool) -> Double {
+        guard let b = beat, !snoozed, !still else { return 0 }
+        return b.isMultiple(of: 2) ? -lean : lean
+    }
+    var body: some View {
+        OctopusMark(color: color, eyes: RingCardLook.navy, blink: snoozed ? 0.08 : 1)
+            .rotationEffect(.degrees(Self.angle(beat, snoozed: snoozed, still: still)), anchor: .bottom)
+            // the system's own timing on the Lock Screen; in the app's drawings (and the CI films) the same smooth swing
+            .animation(.easeInOut(duration: 0.45), value: beat)
+    }
 }
 
 // How long until a snooze rings again, counting down by itself, in minutes and seconds (never hours: "0:08:51" was cut to
@@ -195,7 +214,7 @@ struct RingLockCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                RingOctopus(snoozed: state.snoozed || stale).frame(width: 44)
+                RingOctoLink { RingOctopus(snoozed: state.snoozed || stale, beat: stale ? nil : state.beat).frame(width: 52) }
                 VStack(alignment: .leading, spacing: 1) {
                     // Through a snooze, the time left on this line, live to the second (12-03).
                     RingHeadline(state: state, stale: stale, size: 14)
@@ -238,6 +257,22 @@ extension RingLockCard {
         }
     }
 }
+// The octopus on the Lock Screen card opens the app's ringing page, where he shakes in full (12-16). Only the octopus: a
+// touch elsewhere off the keys still opens nothing (12-02: near misses asked for Face ID). Opening the app from the Lock
+// Screen asks for Face ID, as it must.
+struct RingOctoLink<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    #if GALLERY || !os(iOS)
+    var body: some View { content() }
+    #else
+    var body: some View {
+        if let u = ChumbyRingActivityWidget.opens {
+            Link(destination: u) { content().padding(6).contentShape(Rectangle()).padding(-6) }
+                .accessibilityLabel("Open the ringing alarm")
+        } else { content() }
+    }
+    #endif
+}
 struct RingCardCatch: View {
     #if GALLERY
     var body: some View { Color.clear }
@@ -277,7 +312,8 @@ struct RingIslandBottom: View {
 }
 struct RingCompactLeading: View {
     let quiet: Bool
-    var body: some View { RingOctopus(snoozed: quiet, color: quiet ? .white : ChumbyPalette.ring).frame(width: 24, height: 22) }
+    var beat: Int? = nil
+    var body: some View { RingOctopus(snoozed: quiet, color: quiet ? .white : ChumbyPalette.ring, beat: beat).frame(width: 24, height: 22) }
 }
 // Through a snooze, the time left in minutes and seconds, in a box made for "0:00" (12 pt fits the island on its side, as
 // the Duo shows it open upright, where 14 pt in a loose frame was cut to "8:…"); ringing, the alarm's waves.
@@ -296,7 +332,8 @@ struct RingCompactTrailing: View {
 }
 struct RingMinimal: View {
     let quiet: Bool
-    var body: some View { RingOctopus(snoozed: quiet, color: quiet ? .white : ChumbyPalette.ring).frame(width: 22, height: 20) }
+    var beat: Int? = nil
+    var body: some View { RingOctopus(snoozed: quiet, color: quiet ? .white : ChumbyPalette.ring, beat: beat).frame(width: 22, height: 20) }
 }
 
 #if os(iOS)
@@ -312,17 +349,17 @@ struct ChumbyRingActivityWidget: Widget {
             let s = context.state, stale = context.isStale, quiet = s.snoozed || stale
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    RingOctopus(snoozed: quiet).frame(width: 40).padding(.leading, 4)
+                    RingOctopus(snoozed: quiet, beat: stale ? nil : s.beat).frame(width: 40).padding(.leading, 4)
                 }
                 // The time left sits in the line over the name, on its baseline (12-03): nothing off to the trailing side.
                 DynamicIslandExpandedRegion(.center) { RingIslandCenter(state: s, stale: stale) }
                 DynamicIslandExpandedRegion(.bottom) { RingIslandBottom(state: s, stale: stale) }
             } compactLeading: {
-                RingCompactLeading(quiet: quiet)
+                RingCompactLeading(quiet: quiet, beat: stale ? nil : s.beat)
             } compactTrailing: {
                 RingCompactTrailing(state: s, stale: stale)
             } minimal: {
-                RingMinimal(quiet: quiet)
+                RingMinimal(quiet: quiet, beat: stale ? nil : s.beat)
             }
             .keylineTint(ChumbyPalette.ring)
             .widgetURL(Self.opens)

@@ -312,21 +312,37 @@ final class CalendarWake: ObservableObject {
             UserDefaults.standard.set(lastSync, forKey: "wakeSynced")
             UserDefaults.standard.set(signature, forKey: "wakeRulesSynced")
             note = nil
-            return !r.saved ? "Already up to date." : wanted.isEmpty ? "No calendar alarms needed." : "Updated \(wanted.count) calendar alarm\(wanted.count == 1 ? "" : "s")."
+            let said = !r.saved ? "Already up to date." : wanted.isEmpty ? "No calendar alarms needed." : "Updated \(wanted.count) calendar alarm\(wanted.count == 1 ? "" : "s")."
+            report(said, saved: r.saved, ok: true, events: evs, wanted: wanted, aside: decide(r.state))
+            return said
         } catch ChumbyError.waiting(let why) {
             note = "Holding the update: \(why). Trying again in 30 seconds."
             tryAgain(after: 30)
+            report("Waiting: \(why).", saved: false, ok: false, events: evs, wanted: wanted, aside: [:])
             return "Waiting: \(why)."
         } catch ChumbyError.refused(let why) {
             // The safety net kept an alarm that's about to ring. Nothing was sent; the next calendar change or visit tries again.
             note = why
+            report(why, saved: false, ok: false, events: evs, wanted: wanted, aside: [:])
             return why
         } catch {
             let why = AlarmWriter.explain(error)
             note = "\(why) Trying again in a minute."
             tryAgain(after: 60)
+            report(why, saved: false, ok: false, events: evs, wanted: wanted, aside: [:])
             return why
         }
+    }
+    // 12-16 (Richard: "the calendar sync via chumby doesnt really work rn"): the Mac is told how each update went, so its
+    // check of the coming week (push.js calendarWake) agrees with this plan rather than waking the phone every three hours
+    // for a shift this plan covers on purpose. `wakes`: the wake-ups wanted on the Chumby; `off`: the start of every event
+    // of the coming week that has no wake of its own here, on purpose (a later event of a day already woken for, a day
+    // switched off, a day an earlier alarm of his takes). The words are the same ones Shortcuts gets.
+    private func report(_ result: String, saved: Bool, ok: Bool, events evs: [CalEvent], wanted: [PlannedWake], aside: [String: StandAside]) {
+        let woken = Set(wanted.filter { aside[$0.key] == nil }.map(\.key))
+        let off = WakePlanner.leftAlone(evs, rules: rules, woken: woken)
+        let wakes = wanted.filter { aside[$0.key] == nil }.map { Int($0.wake.timeIntervalSince1970) }
+        Task { await ChumbyNotify.shared.tellMac(["kind": "cal-report", "result": result, "saved": saved, "ok": ok, "wakes": wakes, "off": off]) }
     }
     private func tryAgain(after seconds: Double) {
         retry = Task { [weak self] in
@@ -458,6 +474,9 @@ struct CalendarSettingsSections: View {
                     .padding(.trailing, 2)
                     .soloCard()
             }
+            // 12-16 (Richard: "the calendar sync via chumby doesnt really work rn"): what the Chumby holds from the calendar,
+            // when it was last checked, and a way to send it now. The day rows on Alarms say which wake is missing.
+            if wake.rules.enabled && wake.allowed { Section { CalendarSyncRow() } }
             // His job's weekly spreadsheet, put on his Calendar by the Mac (12-11).
             ShiftImportSection()
             Section {
@@ -506,6 +525,52 @@ struct CalendarSettingsSections: View {
                 } footer: { if showCalendars { SectionFoot("Tap Work on a calendar to count everything in it as work.") } }
             }
         }
+    }
+}
+// The calendar's sync, said plainly: "4 wake-ups on the Chumby · checked 3 min ago", "Updating…", or what went wrong,
+// with Sync now. The count is what the Chumby really holds of this week's plan, read from its list, not what was sent.
+struct CalendarSyncRow: View {
+    @EnvironmentObject var model: ChumbyModel
+    @ObservedObject private var wake = CalendarWake.shared
+    @State private var pressed = false
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { ctx in
+            let wanted = wake.plan.filter { !$0.skipped && $0.standsAside == nil }
+            // the build's sample plan has no Chumby behind it: shown as held
+            let held = CalendarWake.sample ? wanted.count : model.stateConfirmed ? wanted.filter { wake.onDevice($0, in: model.deviceState) == .set }.count : nil
+            let busy = wake.running || wake.queued || pressed
+            let line: String = {
+                if busy { return "Updating the Chumby…" }
+                if let n = wake.note { return n }
+                // never what the plan wants as if the Chumby held it (gate 12-16): unread, it says so
+                guard let held else { return "Checking the Chumby…" }
+                let count = held == wanted.count ? (held == 1 ? "1 wake-up" : "\(held) wake-ups") + " this week" : "\(held) of \(wanted.count) wake-ups this week"
+                guard let t = wake.lastSync else { return count + " · not sent yet" }
+                return count + " · checked " + PinnedSection.ago(t, now: ctx.date).lowercased()
+            }()
+            // Too long for one line, it breaks before "checked" with no dot left hanging (gate B, 12-17).
+            let parts = line.components(separatedBy: " · ")
+            HStack(spacing: 12) {
+                ViewThatFits(in: .horizontal) {
+                    TwoLine("On the Chumby", line).fixedSize(horizontal: true, vertical: false)
+                    TwoLine("On the Chumby", parts.joined(separator: "\n"))
+                }
+                    .contentTransition(.opacity)
+                    .animation(.easeOut(duration: 0.2), value: line)
+                Spacer(minLength: 8)
+                Button(busy ? "Syncing…" : "Sync now") {
+                    model.tick()
+                    pressed = true
+                    Task { _ = await wake.sync(); pressed = false }
+                }
+                .buttonStyle(.borderless).font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+                .disabled(busy)
+            }
+            .padding(.trailing, 2)
+        }
+        // On the TimelineView, not inside it, so the list row's own glass is cleared and this is one card on the page's
+        // edges, not a card inside a card (gate B, 12-17).
+        .soloCard()
     }
 }
 // A small tag that says a calendar's events are all work, and switches it.

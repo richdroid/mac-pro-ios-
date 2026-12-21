@@ -333,6 +333,9 @@ struct ChumbyRingAttributes: Codable, Hashable {
         var problem: String?
         // "Stopping…" or "Snoozing…": a key was pressed and the Chumby hasn't answered yet.
         var working: String?
+        // 12-16: the Mac's beat while it rings (push.js ringBeat), counted up every 3 s: the octopus swings across with a
+        // rattle at each (RingOctopus). Nil in every real change, so a snooze or a press leaves him still.
+        var beat: Int?
         var rang: Date { Date(timeIntervalSince1970: at) }
         var again: Date? { until.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
         // "Work", or the time it's for when it has no name of its own.
@@ -371,18 +374,27 @@ enum ChumbyRingCard {
     // Stop or Snooze pressed on this phone and taken: the Mac is told, so it doesn't put a "Snoozed" or "over" notice in
     // place of the one this phone has already put away (push.js, ringRestate). Only a signed build knows the Mac.
     static func handled() async { await post(["kind": "ring-handled"]) }
-    static func pressing() async { await post(["kind": "ring-press"]) }
+    // 12-16 (gate): the Mac holds its beats while a press is answered only once it hears of the press, so this is tried
+    // three times over about 4 s until the Mac answers; the beats also stop on the first reading of the Chumby that isn't
+    // ringing (push.js ringBeat), so a press the Mac never hears of costs at most one beat.
+    static func pressing() async {
+        for i in 0..<3 {
+            if await post(["kind": "ring-press"], within: 3) { return }
+            if i < 2 { try? await Task.sleep(nanoseconds: 700_000_000) }
+        }
+    }
     static func diag(_ fields: [String: Any]) async { await post(fields.merging(["kind": "ring-diag"]) { a, _ in a }) }
-    private static func post(_ fields: [String: Any]) async {
+    @discardableResult private static func post(_ fields: [String: Any], within: Double = 10) async -> Bool {
         guard let bundle = Bundle.main.bundleIdentifier, let mac = Bundle.main.object(forInfoDictionaryKey: "MacAddress") as? String,
               let base = URL(string: mac), let host = base.host,
-              let url = URL(string: mac.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/push/token") else { return }
-        var r = URLRequest(url: url); r.httpMethod = "POST"; r.timeoutInterval = 10
+              let url = URL(string: mac.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/push/token") else { return false }
+        var r = URLRequest(url: url); r.httpMethod = "POST"; r.timeoutInterval = within
         r.setValue("\(base.scheme ?? "https")://\(host)\(base.port.map { ":\($0)" } ?? "")", forHTTPHeaderField: "Origin")
         r.setValue("1", forHTTPHeaderField: "x-dash")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.httpBody = try? JSONSerialization.data(withJSONObject: fields.merging(["app": "chumby", "bundle": bundle]) { a, _ in a })
-        _ = try? await URLSession.shared.data(for: r)
+        guard let (_, resp) = try? await URLSession.shared.data(for: r) else { return false }
+        return (resp as? HTTPURLResponse)?.statusCode == 200
     }
     // 12-13 (CI, -pose ringkeys): Notification Center's list of delivered notifications never answered, and a Snooze the
     // Chumby had confirmed in under a second sat in clearNotice for minutes: its intent never returned, and on the phone
@@ -617,7 +629,7 @@ enum ChumbyRingActions {
     // and the Mac's word follow.
     @discardableResult static func stop(from: String = "card") async -> String? {
         let began = Date(), name = ChumbyRingCard.name
-        async let shown: Void = ChumbyRingCard.change { $0.working = "Stopping…"; $0.problem = nil }
+        async let shown: Void = ChumbyRingCard.change { $0.working = "Stopping…"; $0.problem = nil; $0.beat = nil }
         let out = await RingDesk.shared.press(.stop)
         await shown
         lastOut = out
@@ -650,7 +662,7 @@ enum ChumbyRingActions {
             Task.detached { await ChumbyRingCard.diag(["from": from, "press": "snooze", "outcome": "already snoozed, not sent again", "ms": 0]) }
             return nil
         }
-        async let shown: Void = ChumbyRingCard.change { $0.working = "Snoozing…"; $0.problem = nil }
+        async let shown: Void = ChumbyRingCard.change { $0.working = "Snoozing…"; $0.problem = nil; $0.beat = nil }
         let out = await RingDesk.shared.press(.snooze)
         await shown
         lastOut = out

@@ -693,7 +693,7 @@ function chumbyScene(q, s) {
     return false;
   }
   if (a === 'shot' && !/^\/slow\//.test(q.url)) return shot();
-  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused)\//);
+  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke)\//);
   if (!m) return false;
   const scene = m[1];
   // failonce…: a live copy of the sample whose first save is turned down after 3 s ("can't write") and whose next is
@@ -916,6 +916,19 @@ function chumbyScene(q, s) {
     return json({ ...stateNow(data.state), missed: [{ at: now - 9 * 3600, rang: false, name: 'Weekend' }, { at: now - 5 * 3600, rang: true, name: 'Work' }, { at: now - 40 * 60, rang: true, silent: true, name: 'Nap' }] });
   }
   // Pandora playing a song it started a minute and a half ago, for Sounds' Now.
+  // woke (12-17, "the woke up to section is broken like wrong album art and weird formatting"): his real history from
+  // 12-12 to 12-17 (ci/woke-1217.json), moved by whole days so the 12-17 3:25 PM CR Shift ring is the latest past one,
+  // with Khalid's "Location" playing now, as on his Home at 9:25 PM. Covers come from the real iTunes lookup.
+  if (scene === 'woke' && (a === 'state' || a === 'hist')) {
+    const w = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'woke-1217.json'), 'utf8'));
+    const ring = 1797539100, now = Date.now() / 1000;
+    let shift = 0; while (ring + shift + 4 * 3600 > now) shift -= 86400; while (ring + shift + 86400 + 4 * 3600 <= now) shift += 86400;
+    const songs = w.songs.map(x => ({ ...x, t: x.t + shift })).filter(x => x.t < now - 600 && x.title !== 'Location');
+    const loc = { t: Math.floor(now - 90), title: 'Location', artist: 'Khalid', album: 'American Teen' };
+    const rings = w.rings.map(r => ({ ...r, t: r.t + shift })), ends = w.ends.map(e => ({ ...e, t: e.t + shift }));
+    if (a === 'hist') return json({ ok: true, songs: [loc, ...songs].sort((x, y) => y.t - x.t), rings, ends });
+    return json({ ...stateNow(data.state), song: loc, rang: rings[0], music: { source: 'pandora', label: 'Step On Me Radio', state: 'playing', playing: true } });
+  }
   if (scene === 'playing' && a === 'state') return json({ ...stateNow(data.state), music: { source: 'pandora', label: 'Pandora Radio', state: 'playing', playing: true } });
   // Night mode on, for Home's day/night pill lit as Night.
   if (scene === 'night' && a === 'sys') return json({ ...data.sys, night: 1 });
@@ -1595,12 +1608,15 @@ function macShifts(q, s) {
   }, 4000));
   return true;
 }
+const macPinsGone = {};
 function macMusic(q, s) {
   if (macShifts(q, s)) return true;
   const pins = q.url.match(/^\/(mac[\w-]*)\/api\/chumby\/pins/);
   // "macpinslate" (12-14): a Mac still waking over Tailscale, its first four asks dropped, then the five pins.
   if (pins && pins[1] === 'macpinslate' && (macPinsLate.n = (macPinsLate.n || 0) + 1) <= 4) { q.socket.destroy(); return true; }
-  if (pins) { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ ok: true, pins: pins[1] === 'macnopins' ? [] : macPins() })), true; }
+  // A pin taken off (DELETE /pins/<id>, Edit's disc on Tinker) stays off, as on the real Mac (12-15).
+  if (pins && q.method === 'DELETE') { const id = q.url.split('?')[0].split('/').pop(); (macPinsGone[pins[1]] = macPinsGone[pins[1]] || new Set()).add(id); s.setHeader('content-type', 'application/json'); return s.end('{"ok":true}'), true; }
+  if (pins) { s.setHeader('content-type', 'application/json'); const gone = macPinsGone[pins[1]] || new Set(); return s.end(JSON.stringify({ ok: true, pins: pins[1] === 'macnopins' ? [] : macPins().filter(p => !gone.has(p.id)) })), true; }
   const m = q.url.match(/^\/(mac[\w-]*)\/api\/music\/(\w+)/);
   if (!m) return false;
   const [, mac, op] = m, qs = new URL(q.url, 'http://x').searchParams;

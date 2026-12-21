@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreImage
+import ImageIO
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -258,6 +259,46 @@ func clockParts(_ d: Date) -> (String, String) {
     let c = Calendar.current.dateComponents([.hour, .minute], from: d)
     let h = c.hour ?? 0, m = c.minute ?? 0
     return (String(format: "%d:%02d", h % 12 == 0 ? 12 : h % 12, m), h < 12 ? "AM" : "PM")
+}
+// How long until it rings, in the app's own units ("In 4 h 50 min", "In 1 day 14 h", as the nap editor and the calendar's
+// lead times say it). In the last hour it counts the seconds too, always with its seconds ("In 19 min 0 sec", so the line
+// never changes width on the minute), as the hero always has for a nap. iOS's relative style said "4 hr, 50 min" and
+// "19 min, 55 sec", in no other screen's words (polish 12-15). `spoken`: the same in full words for VoiceOver.
+func untilWords(_ d: Date, from now: Date, spoken: Bool = false) -> String {
+    let s = max(Int(d.timeIntervalSince(now).rounded(.up)), 0)
+    // Number and unit held together with no-break spaces, as leadText does ("2 h 40 min" never breaks inside).
+    func u(_ v: Int, _ short: String, _ one: String) -> String {
+        spoken ? "\(v) \(one)\(v == 1 ? "" : "s")" : "\(v)\u{00A0}\(short)"
+    }
+    let gap = spoken ? " " : "\u{00A0}"
+    if s >= 86400 {
+        // A day or more away (a skipped tomorrow, a weekend): days and hours, the minutes left out.
+        let h = (s + 3599) / 3600
+        let days = u(h / 24, h / 24 == 1 ? "day" : "days", "day")
+        return "In " + days + (h % 24 > 0 ? gap + u(h % 24, "h", "hour") : "")
+    }
+    if s >= 3600 {
+        let m = (s + 59) / 60
+        return "In " + u(m / 60, "h", "hour") + (m % 60 > 0 ? gap + u(m % 60, "min", "minute") : "")
+    }
+    // Due and not yet read back as ringing (the page redraws on the next reading): the nap row's own words.
+    if s == 0 { return "Rings any moment" }
+    if s < 60 { return "In " + u(s, "sec", "second") }
+    return "In " + u(s / 60, "min", "minute") + gap + u(s % 60, "sec", "second")
+}
+// The countdown, read each second (its words change by the minute until the last hour).
+struct UntilText: View {
+    let at: Date
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            Text(untilWords(at, from: ctx.date)).accessibilityLabel(untilWords(at, from: ctx.date, spoken: true))
+                .monospacedDigit()
+                // A new alarm in the hero: the count turns with the time and day above it, in the same spring, never
+                // ahead of them (gate A, 12-15).
+                .contentTransition(.numericText())
+                .animation(.snappy, value: at)
+        }
+    }
 }
 func dayWord(_ d: Date) -> String {
     let cal = Calendar.current
@@ -597,38 +638,41 @@ final class SongArt: ObservableObject {
     @Published var found: [String: Found] = [:]
     private var asked = Set<String>()
     // Named by a hash that's the same every launch (Swift's own hashValue changes each time, so nothing kept was ever found).
+    // "cover2-": the covers kept before 12-17 were often another song's (CoverMatch), so none of them is read again.
     private static func file(_ k: String) -> URL {
         var h: UInt64 = 0xcbf29ce484222325
         for b in k.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
-        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("chumby-art-" + String(h, radix: 16))
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("chumby-cover2-" + String(h, radix: 16))
     }
-    private var links: [String: String] { get { UserDefaults.standard.dictionary(forKey: "songLinks") as? [String: String] ?? [:] } set { UserDefaults.standard.set(newValue, forKey: "songLinks") } }
+    private var links: [String: String] { get { UserDefaults.standard.dictionary(forKey: "songLinks2") as? [String: String] ?? [:] } set { UserDefaults.standard.set(newValue, forKey: "songLinks2") } }
     static func key(_ s: Song) -> String { s.artist + " – " + s.title }
-    // The title as it's searched for. A title the trim changes is kept under a new name, so the wrong cover found before
-    // the trim (an "'Round Midnight" with another album's art) is never shown again.
-    static func searched(_ s: Song) -> String { s.title.trimmingCharacters(in: CharacterSet(charactersIn: "'‘’\"“” ")) }
-    static func stored(_ s: Song) -> String { searched(s) == s.title ? key(s) : key(s) + " #trimmed" }
+    // Kept under the album too: the same song on another album has another cover.
+    static func stored(_ s: Song) -> String { key(s) + " – " + s.album }
     // At launch and on opening Alarms, so the covers are in hand before the row ever scrolls into view.
     // Every song that may belong to a ring is looked up, as which ones do can turn on a song's length.
     func prefetch(_ songs: [Song], _ alarms: [Alarm], _ rings: [Ring] = []) {
         for s in WokeUpTo.candidates(songs, alarms, rings) { look(s) }
     }
     // How long a song runs, from the same lookup as its cover: tells the alarm playing on from a song he put on himself.
-    @Published private(set) var lengths: [String: Double] = UserDefaults.standard.dictionary(forKey: "songLengths") as? [String: Double] ?? [:]
+    // 0 is kept for a song looked up with no length found, so it isn't asked again.
+    @Published private(set) var lengths: [String: Double] = UserDefaults.standard.dictionary(forKey: "songLengths2") as? [String: Double] ?? [:]
     func length(_ s: Song) -> Double? { lengths[Self.stored(s)].flatMap { $0 > 0 ? $0 : nil } }
-    private func keepLength(_ k: String, _ ms: Double?) {
-        guard let ms, ms > 0 else { return }
-        lengths[k] = ms / 1000
-        UserDefaults.standard.set(lengths, forKey: "songLengths")
+    private func keepLength(_ k: String, _ secs: Double?) {
+        lengths[k] = max(secs ?? 0, 0)
+        UserDefaults.standard.set(lengths, forKey: "songLengths2")
     }
-    private struct Search: Decodable { struct T: Decodable { let artworkUrl100: String?; let trackViewUrl: String?; let trackTimeMillis: Double? }; let results: [T] }
-    private static func search(_ s: Song) async -> Search? {
-        var c = URLComponents(string: "https://itunes.apple.com/search")!
-        // Quotes trimmed: "'Round Midnight" as written found another album's cover entirely.
-        let title = searched(s)
-        c.queryItems = [.init(name: "term", value: s.artist + " " + title), .init(name: "entity", value: "song"), .init(name: "limit", value: "1")]
-        guard let u = c.url, let d = try? await URLSession.shared.data(from: u).0 else { return nil }
-        return try? JSONDecoder().decode(Search.self, from: d)
+    // The song's cover by CoverMatch's rules: each search in turn until one finds Pandora's album. nil: not reached
+    // (asked again later); a nil choice: reached, and nothing is this song.
+    private static func choose(_ s: Song) async -> CoverMatch.Choice?? {
+        var best: CoverMatch.Choice?, reached = false
+        for q in CoverMatch.searches(s) {
+            guard let u = CoverMatch.url(q.term, q.entity), let d = try? await URLSession.shared.data(from: u).0,
+                  let r = try? JSONDecoder().decode(CoverMatch.Results.self, from: d) else { continue }
+            reached = true
+            if let c = CoverMatch.best(s, r.results), c.fit > (best?.fit ?? .otherRelease) || best == nil { best = c }
+            if (best?.fit ?? .otherRelease) >= .album { break }
+        }
+        return reached ? .some(best) : nil
     }
     func look(_ s: Song) {
         let k = Self.key(s)
@@ -638,24 +682,24 @@ final class SongArt: ObservableObject {
         let sk = Self.stored(s)
         if let d = try? Data(contentsOf: Self.file(sk)), let i = PlatformImage(data: d) {
             found[k] = Found(image: i, link: links[sk].flatMap(URL.init(string:)), tint: Self.tint(d))
-            // Kept from before lengths were: asked once more, for the length alone.
-            if lengths[sk] == nil { Task { let r = await Self.search(s); if let r { lengths[sk] = 0; keepLength(sk, r.results.first?.trackTimeMillis) } } }
             return
         }
         Task {
             // Not reached: asked again next time rather than settling on no cover, but shown meanwhile with the octopus tile,
             // so a song never waits off the strip for a lookup that can't happen.
-            guard let r = await Self.search(s) else {
+            guard let got = await Self.choose(s) else {
                 asked.remove(k)
                 if found[k] == nil { withAnimation(.easeOut(duration: 0.2)) { found[k] = Found(image: nil, link: nil, tint: nil) } }
                 return
             }
             var f = Found(image: nil, link: nil, tint: nil)
-            if let t = r.results.first {
-                keepLength(sk, t.trackTimeMillis)
-                if let link = t.trackViewUrl { links[sk] = link }
-                f.link = t.trackViewUrl.flatMap(URL.init(string:))
-                if let a = t.artworkUrl100.map({ $0.replacingOccurrences(of: "100x100", with: "300x300") }), let au = URL(string: a), let img = try? await URLSession.shared.data(from: au).0 {
+            keepLength(sk, got?.length)
+            if let c = got {
+                if let link = c.link { links[sk] = link.absoluteString }
+                f.link = c.link
+                if let au = c.art, let raw = try? await URLSession.shared.data(from: au).0 {
+                    // A white frame some covers carry inside the picture (American Teen's) is trimmed, so a cover fills its tile.
+                    let img = Self.unframed(raw)
                     try? img.write(to: Self.file(sk), options: .atomic)
                     f.image = PlatformImage(data: img); f.tint = Self.tint(img)
                 }
@@ -663,6 +707,37 @@ final class SongArt: ObservableObject {
             // Arriving late, the cover crossfades in rather than cutting.
             withAnimation(.easeOut(duration: 0.2)) { found[k] = f }
         }
+    }
+    // A cover drawn with an even light frame inside its own square (American Teen's white border, 12-17: on the phone it
+    // read as a frame inside the tile's rounded corners) comes back cropped to the picture inside. Only an even frame on
+    // all four sides, of one light colour and no more than 6% of the side, is taken off; any other cover is left whole.
+    static func unframed(_ d: Data) -> Data {
+        guard let src = CGImageSourceCreateWithData(d as CFData, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return d }
+        let w = img.width, h = img.height
+        guard w >= 60, h >= 60, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return d }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let p = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return d }
+        func px(_ x: Int, _ y: Int) -> (Int, Int, Int) { let o = (y * w + x) * 4; return (Int(p[o]), Int(p[o + 1]), Int(p[o + 2])) }
+        let edge = px(0, 0)
+        guard edge.0 > 200, edge.1 > 200, edge.2 > 200 else { return d }
+        func near(_ c: (Int, Int, Int)) -> Bool { abs(c.0 - edge.0) < 18 && abs(c.1 - edge.1) < 18 && abs(c.2 - edge.2) < 18 }
+        // How deep the frame runs from one side: lines whose every pixel is the frame's colour.
+        func depth(_ line: (Int) -> [(Int, Int, Int)], _ count: Int) -> Int {
+            var n = 0
+            while n < count / 16, line(n).allSatisfy(near) { n += 1 }
+            return n
+        }
+        let top = depth({ y in (0..<w).map { px($0, y) } }, h), bottom = depth({ y in (0..<w).map { px($0, h - 1 - y) } }, h)
+        let left = depth({ x in (0..<h).map { px(x, $0) } }, w), right = depth({ x in (0..<h).map { px(w - 1 - x, $0) } }, w)
+        let all = [top, bottom, left, right]
+        guard let lo = all.min(), let hi = all.max(), lo >= 2, hi - lo <= 2, hi < w / 16 else { return d }
+        let cut = hi + 1
+        guard let inner = img.cropping(to: CGRect(x: cut, y: cut, width: w - 2 * cut, height: h - 2 * cut)) else { return d }
+        let out = NSMutableData()
+        guard let dst = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil) else { return d }
+        CGImageDestinationAddImage(dst, inner, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+        return CGImageDestinationFinalize(dst) ? out as Data : d
     }
     // The cover's average colour, for the tile behind it.
     static func tint(_ d: Data) -> Color? {
@@ -896,13 +971,13 @@ struct WokeUpTo: View {
             .frame(width: wide, alignment: .leading)
             .accessibilityLabel(w.alarm.isEmpty ? when : "\(w.alarm), \(when)")
             HStack(alignment: .top, spacing: Self.gap) {
-                ForEach(Array(w.songs.enumerated()), id: \.element.id) { i, s in
-                    tile(s, side: side, time: i > 0).transition(.opacity.combined(with: .scale(scale: 0.92)))
+                ForEach(w.songs) { s in
+                    tile(s, side: side).transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
             }
         }
     }
-    func tile(_ s: Song, side: CGFloat, time: Bool) -> some View {
+    func tile(_ s: Song, side: CGFloat) -> some View {
         let f = art.found[SongArt.key(s)]
         return Button {
             var c = URLComponents(string: "https://music.apple.com/search")!
@@ -928,17 +1003,20 @@ struct WokeUpTo: View {
                 .padding(.bottom, 6)
                 // Every caption starts 8 pt under its cover, on the covers' one top line, the artist straight under its
                 // title (a grid reserving the tallest title's room left a blank line under every one-line title: CI
-                // 9fb78de). Never cut: a long name takes more lines.
-                Text(s.title).font(.body.weight(.semibold)).lineLimit(3).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                Text(s.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                // The song's own time, after the first: the group's line already says when the ring began.
-                if time { Text(Date(timeIntervalSince1970: s.t).formatted(.dateTime.hour().minute())).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+                // 9fb78de).
+                // The title without Pandora's release notes ("(Album Version)", "(2022 Remaster)"). No time under each song
+                // after the first (12-17, "weird formatting": every caption but the first ran a line longer, so no two
+                // tiles ended alike); the ring's line over the group says when it rang.
+                // At most two lines of title and one of artist (12-17 CI on his real ring: "Step On Me (Sped Up Version)"
+                // by "The Cardigans, Speed Radio & Kuya Magik" ran six lines and left a blank band under every other tile).
+                Text(CoverMatch.shown(s.title)).font(.body.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Text(s.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(width: side, alignment: .leading)
         }
         .buttonStyle(.plain)
         .onAppear { art.look(s) }
-        .accessibilityLabel("\(s.title) by \(s.artist). Opens in Apple Music.")
+        .accessibilityLabel("\(CoverMatch.shown(s.title)) by \(s.artist). Opens in Apple Music.")
     }
 }
 
@@ -1023,6 +1101,7 @@ struct AlarmsTab: View {
             // Add alarm is never a loose circle: it's the last row of My alarms (below).
             PageTitle("Alarms")
             ReachRow()
+            PhoneAlertsRow()
             if model.sys.ringing != nil { Section { RingingCard() } }
             Section { glance }
             if !missed.isEmpty {
@@ -1065,6 +1144,7 @@ struct AlarmsTab: View {
             // Coming back from Calendar settings or a day, the plan is already fresh, so Alarms doesn't read the calendar
             // again in the first frame of the slide back.
             if AlarmsNav.shared.returning { AlarmsNav.shared.returning = false } else { wake.refreshPlan() }
+            AlertGaps.shared.refresh()
             prewarmSettings()
             openAsked(model.openAlarm)
             guard !posed else { return }
@@ -1261,7 +1341,7 @@ struct AlarmsTab: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(dayWord(n.at)) · \((fromCalendar ? CalendarWake.shared.eventLine(name: shownAlarm.name, at: moved?.usual ?? n.at) : nil) ?? alarmLabel(shownAlarm).capitalizedFirst)" + (moved?.usual != nil ? " · just this once" : ""))
                             .foregroundStyle(.secondary).lineLimit(2).contentTransition(.numericText())
-                        Text(n.at, style: .relative).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).monospacedDigit().contentTransition(.numericText())
+                        UntilText(at: n.at).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     if let moved, let u = moved.usual {
