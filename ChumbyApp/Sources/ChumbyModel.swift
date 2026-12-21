@@ -190,6 +190,11 @@ final class ChumbyModel: ObservableObject {
             var still = Transaction(); still.disablesAnimations = true
             withTransaction(still) { self?.releaseHeld() }
         }
+        Self.stillEnded = { [weak self] in
+            guard !ScrollHold.holding, !NavTransit.shared.active else { return }
+            var still = Transaction(); still.disablesAnimations = true
+            withTransaction(still) { self?.releaseHeld() }
+        }
         // A page opening over Alarms gets anything parked, once it has slid in: landed in the turn the push began, the
         // readings worked out every tab again on top of building the page, and the slide started late.
         AlarmsNav.shared.opened = { [weak self] in
@@ -216,8 +221,22 @@ final class ChumbyModel: ObservableObject {
     // readings landing through the push). It lands as the move ends (NavTransit.onEnd), as the Mac Pro app's do.
     private var parks: Bool {
         guard stateConfirmed, !editingAlarm else { return false }
-        if NavTransit.shared.active { return true }
+        if NavTransit.shared.active || Date() < Self.stillUntil { return true }
         return ScrollHold.holding && !alarmsPage
+    }
+    // A list's own motion that a reading landing would make late (See all's Edit and Done, a pin taken off, Tinker's right
+    // pane changing pages): polled readings wait until it is over, then land as one, as they do after a slide (the 12-21
+    // open-flat swipe log: Edit 147 ms and Done 170 ms late, each in the turn right after "state landed").
+    private(set) static var stillUntil = Date.distantPast
+    private static var stillEnded: (() -> Void)?
+    static func holdStill(_ seconds: Double) {
+        let until = Date().addingTimeInterval(seconds)
+        guard until > stillUntil else { return }
+        stillUntil = until
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000) + 20_000_000)
+            if Date() >= stillUntil { stillEnded?() }
+        }
     }
     private func releaseHeld() {
         if heldSys != nil || heldState != nil { SwipeLog.note("held readings landed") }

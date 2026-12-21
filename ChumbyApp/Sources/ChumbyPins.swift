@@ -53,6 +53,7 @@ struct Pin: Decodable, Identifiable, Equatable {
             else if let s = try? c.decode(String.self) { on = s == "1" || s == "true" }
             else { on = false }
         }
+        init(_ on: Bool) { self.on = on }
     }
 }
 
@@ -73,6 +74,17 @@ struct Pin: Decodable, Identifiable, Equatable {
     nonisolated private static var keptFile: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("chumby-pins.json") }
     private init() {
         // For the build's shots and films (-pose pins, pinsedit): a few pins of several ages, no pictures (the placeholders).
+        // -pose pinsone, pinsoneedit: his real list as it stood on 12-21, one pin with its photo (the Politico article
+        // of 12-15; CI puts its picture in Caches before launch), so the one-pin cover and "Edit pins" are seen on real data.
+        if ChumbyModel.pose.hasPrefix("pinsone") {
+            pins = [Pin(id: "44f676a46b", source: "Politico", title: "Josh Hawley is praying about America. And maybe his political future.",
+                        url: "https://www.politico.com/news/2026/12/15/josh-hawley-fast-prayer-2028-future-01210892", t: 1797364582440,
+                        image: Pin.Flag(true), desc: "The Missouri senator will host a fasting and prayer service in Washington as he weighs a White House bid.",
+                        author: "Samuel Benson", published: 1797328800000, headline: "Josh Hawley is praying about America. And maybe his political future.",
+                        enriched: Pin.Flag(true))]
+            loaded = true
+            return
+        }
         if ChumbyModel.pose.hasPrefix("pins") {
             let now = Date().timeIntervalSince1970 * 1000, h = 3_600_000.0
             func pin(_ i: Int, _ src: String, _ title: String, _ ago: Double, desc: String? = nil, author: String? = nil) -> Pin {
@@ -428,15 +440,14 @@ struct PinRow: View {
     }
 }
 
-// The Pinned section on Tinker: the newest pin as a cover, the next three as rows, and "See all" pushing every pin.
-// Pins are taken off on that page, the way every list in the app is (11-18): Edit, the red disc at the row's start,
-// never a swipe.
+// The Pinned section on Tinker: the newest pin as a cover, the next three as rows, and "See all" opening every pin:
+// pushed folded and open upright, Tinker's right pane open flat (PinsNav). Pins are taken off on that page, the way
+// every list in the app is (11-18): Edit, the red disc at the row's start, never a swipe.
 struct PinnedSection: View {
     @ObservedObject private var store = PinStore.shared
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.paneLayout) private var wide
     @Binding var reading: ReaderItem?
-    // See all, pushed by Tinker's one destination for it (a NavigationLink here as well gave the page two ways in).
-    @Binding var allShown: Bool
     var dark: Bool { scheme == .dark }
     static func ago(_ d: Date, now: Date = Date()) -> String { pinAgo(d, now: now) }
     var body: some View {
@@ -449,10 +460,10 @@ struct PinnedSection: View {
                     PinRow(pin: p) { reading = p.reader }
                 }
                 // From one pin on, so the only pin can be taken off too (gate 12-20): removal lives on that page. With one
-                // pin there is nothing more to see, so the row says what it's for.
+                // pin there is nothing more to see, so the row says what it's for, and the page opens in Edit (gate A
+                // 12-21: three taps to take off his only pin).
                 Button {
-                    SwipeLog.mark("pins: push asked")
-                    allShown = true
+                    PinsNav.shared.open(wide: wide, edit: store.pins.count == 1)
                 } label: {
                     HStack {
                         Text(store.pins.count == 1 ? "Edit pins" : "See all \(store.pins.count)").font(.body.weight(.semibold)).foregroundStyle(.tint)
@@ -476,33 +487,86 @@ struct PinnedSection: View {
     }
 }
 
-// Every pin, newest first, by when it was pinned: Today, This week, Earlier. Pushed from Tinker (the system's Back and
-// edge swipe). Edit / Done at the title row's end; in Edit each row's red disc takes it off, and the List's own row
-// removal closes the gap (12-20: "the animation when i remove a pinned article is low fps": the row faded by hand and
-// then the whole Tinker list was re-laid in a spring).
-// The List's removal fades the leaving row while the row under it slides up over it, so two headlines printed on top of
-// each other for about 100 ms (gate 12-20; the 12-15 gate had closed exactly that). So the leaving row's words and disc go
-// first, in 80 ms, and only then is it removed: what the next row covers is empty glass.
-struct PinsPage: View {
-    @ObservedObject private var store = PinStore.shared
-    @Environment(\.dismiss) private var dismiss
-    @State private var editing = false
-    @State private var reading: ReaderItem?
-    @State private var leaving: Set<String> = []
-    struct PinGroup: Identifiable { let id: String; let icon: String; let pins: [Pin] }
-    var groups: [PinGroup] {
-        let cal = Calendar.current, now = Date()
-        let today = cal.startOfDay(for: now)
-        let week = cal.date(byAdding: .day, value: -6, to: today) ?? today
-        var t: [Pin] = [], w: [Pin] = [], e: [Pin] = []
-        for p in store.pins { if p.when >= today { t.append(p) } else if p.when >= week { w.append(p) } else { e.append(p) } }
-        return [PinGroup(id: "Today", icon: "sun.max.fill", pins: t), PinGroup(id: "This week", icon: "calendar", pins: w), PinGroup(id: "Earlier", icon: "clock", pins: e)].filter { !$0.pins.isEmpty }
+// Where every pin is open: pushed over Tinker (folded, open upright), or in Tinker's right pane (open flat), as the
+// app's other pages are there, with Tinker's cover and rows left beside it (gate A 12-21: one full-width list across
+// the hinge). Its own object, watched by Observation property by property: the push is watched only by PinsPagePush,
+// the pane's fade only by the pane itself, so opening See all never works out all of Tinker in the turn the slide
+// should start (the 12-21 swipe logs: a later push still 85-140 ms late; the AlarmsNav lesson of 11-27).
+@MainActor @Observable final class PinsNav {
+    static let shared = PinsNav()
+    // Folded and open upright: See all pushed.
+    var pushed = false { didSet { if pushed != oldValue { SwipeLog.note("pins pushed \(pushed)") } } }
+    // Open flat: Tinker's right pane shows every pin.
+    var pane = false
+    // The right pane mid-change: faded out, the pages swapped unseen, faded in (the app's pane rule, 11-10: one
+    // animated change traded two pages' rows through each other).
+    var faded = false
+    // The page's Edit, kept here so the pose's film and a fold or turn carry it with the page.
+    @ObservationIgnored private(set) var edit = PinsEdit()
+    @ObservationIgnored private var swapping = false
+    // The page on screen and still (pushed and slid in, or the pane faded in): the film's steps are timed from it.
+    @ObservationIgnored var landed = false
+    func open(wide: Bool, edit startEditing: Bool) {
+        SwipeLog.mark("pins: push asked")
+        landed = false
+        if wide {
+            guard !pane, !swapping else { return }
+            edit = PinsEdit(editing: startEditing)
+            swap(to: true)
+        } else {
+            guard !pushed else { return }
+            edit = PinsEdit(editing: startEditing)
+            pushed = true
+        }
+    }
+    func closePane() { if pane, !swapping { swap(to: false) } }
+    // Turned or folded with the page open: it goes with him, from the pane to a push or back, at once.
+    func carry(wide: Bool) {
+        var still = Transaction(); still.disablesAnimations = true
+        withTransaction(still) {
+            if wide, pushed { pushed = false; pane = true; faded = false }
+            else if !wide, pane { pane = false; faded = false; pushed = true }
+        }
+    }
+    private func swap(to open: Bool) {
+        swapping = true
+        ChumbyModel.holdStill(0.6)
+        withAnimation(.easeOut(duration: 0.12)) { faded = true }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 130_000_000)
+            var still = Transaction(); still.disablesAnimations = true
+            withTransaction(still) { pane = open }
+            // The new page laid out unseen, then shown.
+            await PoseClock.frames(1)
+            if open { SwipeLog.mark("pins: page drawn") }
+            withAnimation(.easeIn(duration: 0.2)) { faded = false }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            swapping = false
+            if open { SwipeLog.mark("pins: push landed"); landed = true }
+        }
+    }
+}
+
+// The page's Edit and the rows on their way out. A removal: the leaving row's words and disc go first, in 80 ms, and
+// only then is it removed, so what the next row covers is empty glass (gate 12-20: the List's removal printed two
+// headlines over each other for about 100 ms). Polled readings wait while Edit, Done or a removal moves the rows
+// (ChumbyModel.holdStill): a reading landing in that turn worked out Tinker on top of the animation's first frame (the
+// 12-21 open-flat log: Edit 147 ms and Done 170 ms late, each right after "state landed").
+@MainActor @Observable final class PinsEdit {
+    var editing: Bool
+    var leaving: Set<String> = []
+    init(editing: Bool = false) { self.editing = editing }
+    func toggle() {
+        ChumbyModel.holdStill(0.6)
+        withAnimation(.snappy) { editing.toggle() }
     }
     func takeOff(_ p: Pin) {
         guard !leaving.contains(p.id) else { return }
+        ChumbyModel.holdStill(1.0)
         withAnimation(.linear(duration: 0.08)) { _ = leaving.insert(p.id) }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 90_000_000)
+            let store = PinStore.shared
             withAnimation(.snappy) {
                 store.remove(p)
                 if store.pins.isEmpty { editing = false }
@@ -513,56 +577,142 @@ struct PinsPage: View {
             leaving.remove(p.id)
         }
     }
+}
+
+// Every pin, newest first, by when it was pinned: Today, This week, Earlier, under the page's title row with Edit / Done
+// (and Close, in the pane). The same rows pushed and in the pane.
+struct PinsList: View {
+    let edit: PinsEdit
+    @Binding var reading: ReaderItem?
+    var pane = false
+    @ObservedObject private var store = PinStore.shared
+    struct PinGroup: Identifiable { let id: String; let icon: String; let pins: [Pin] }
+    static func groups(_ pins: [Pin], now: Date = Date()) -> [PinGroup] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: now)
+        let week = cal.date(byAdding: .day, value: -6, to: today) ?? today
+        var t: [Pin] = [], w: [Pin] = [], e: [Pin] = []
+        for p in pins { if p.when >= today { t.append(p) } else if p.when >= week { w.append(p) } else { e.append(p) } }
+        return [PinGroup(id: "Today", icon: "sun.max.fill", pins: t), PinGroup(id: "This week", icon: "calendar", pins: w), PinGroup(id: "Earlier", icon: "clock", pins: e)].filter { !$0.pins.isEmpty }
+    }
     var body: some View {
-        let _ = SwipeLog.mark("pins: page body")
-        List {
-            PageTitle("Pinned to read") {
+        let _ = SwipeLog.mark(pane ? "pins: pane body" : "pins: list body")
+        let editing = edit.editing
+        PageTitle("Pinned to read") {
+            HStack(spacing: 18) {
                 if !store.pins.isEmpty || editing {
-                    Button(editing ? "Done" : "Edit") { withAnimation(.snappy) { editing.toggle() } }
+                    Button(editing ? "Done" : "Edit") { edit.toggle() }
                         .font(.body.weight(editing ? .semibold : .regular)).foregroundStyle(.tint)
                 }
+                // The pane's way back to Tinker's own right pane (the song picker's Close, 11-12); kept in its place in
+                // Edit, only faded, so Edit / Done never moves.
+                if pane {
+                    Button("Close") { PinsNav.shared.closePane() }
+                        .font(.body.weight(.semibold)).foregroundStyle(.tint)
+                        .opacity(editing ? 0 : 1).disabled(editing)
+                        .animation(.easeOut(duration: 0.15), value: editing)
+                }
             }
-            if let r = store.refused {
-                FailNote(text: r, dismiss: { store.refused = nil }).listRowBackground(GlassRow())
-            }
-            if store.pins.isEmpty {
-                Text("Nothing pinned now.").foregroundStyle(.secondary).listRowBackground(GlassRow())
-            }
-            ForEach(groups) { g in
-                Section {
-                    ForEach(g.pins) { p in
-                        PinRow(pin: p, editing: editing, remove: { takeOff(p) }) { reading = p.reader }
-                            .opacity(leaving.contains(p.id) ? 0 : 1)
-                    }
-                    .listRowBackground(GlassRow())
-                } header: { SectionHead(icon: g.icon, text: g.id) }
-            }
+            .buttonStyle(.borderless)
         }
-        .pushedPage("pins", title: "Pinned to read")
-        .refreshable { await store.refresh() }
-        .task { await store.refresh() }
-        #if canImport(SafariServices) && canImport(UIKit)
-        .fullScreenCover(item: $reading) { ReaderSheet(url: $0.url).ignoresSafeArea() }
-        #endif
-        // For the build's film (-pose pinsedit), timed from the push having landed (its first drawn frames, then the
-        // slide over), so no step overlaps the push: Edit, the second pin taken off, the last pin of a group taken off
-        // (its heading goes too), Done, then Back.
-        .task {
-            await PoseClock.frames()
-            SwipeLog.mark("pins: page drawn")
-            guard ChumbyModel.pose == "pinsedit" else { return }
-            var waited = 0
-            while NavTransit.shared.inFlight, waited < 100 { waited += 1; try? await Task.sleep(nanoseconds: 50_000_000) }
-            SwipeLog.mark("pins: push landed")
-            try? await Task.sleep(nanoseconds: 1_500_000_000); withAnimation(.snappy) { editing = true }
-            try? await Task.sleep(nanoseconds: 1_500_000_000); if store.pins.count > 1 { Haptic.fire(.tick); takeOff(store.pins[1]) }
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if let alone = groups.last(where: { $0.pins.count == 1 })?.pins.first { Haptic.fire(.tick); takeOff(alone) }
-            try? await Task.sleep(nanoseconds: 2_000_000_000); withAnimation(.snappy) { editing = false }
-            try? await Task.sleep(nanoseconds: 2_000_000_000); dismiss()
+        if let r = store.refused {
+            FailNote(text: r, dismiss: { store.refused = nil }).listRowBackground(GlassRow())
+        }
+        if store.pins.isEmpty {
+            Text("Nothing pinned now.").foregroundStyle(.secondary).listRowBackground(GlassRow())
+        }
+        ForEach(Self.groups(store.pins)) { g in
+            Section {
+                ForEach(g.pins) { p in
+                    PinRow(pin: p, editing: editing, remove: { edit.takeOff(p) }) { reading = p.reader }
+                        .opacity(edit.leaving.contains(p.id) ? 0 : 1)
+                }
+                .listRowBackground(GlassRow())
+            } header: { SectionHead(icon: g.icon, text: g.id) }
         }
     }
 }
+
+// Every pin as its own page, pushed from Tinker (the system's Back and edge swipe), folded and open upright.
+// No @Environment(\.dismiss): read in a pushed page it re-ran the page's body every few milliseconds through the whole
+// first push open flat (226 times in 1.3 s, the 12-21 swipe log); the pose's Back closes it through PinsNav.
+struct PinsPage: View {
+    // Made once off screen ahead of his tap (PageWarm, see PinsWarm): no film, no asking the Mac.
+    var warm = false
+    let edit: PinsEdit
+    @State private var reading: ReaderItem?
+    var body: some View {
+        let _ = SwipeLog.mark(warm ? "pins: warm body" : "pins: page body")
+        List { PinsList(edit: edit, reading: $reading) }
+            .pushedPage("pins", title: "Pinned to read")
+            .refreshable { await PinStore.shared.refresh() }
+            #if canImport(SafariServices) && canImport(UIKit)
+            .fullScreenCover(item: $reading) { ReaderSheet(url: $0.url).ignoresSafeArea() }
+            #endif
+            .task {
+                guard !warm else { return }
+                await PoseClock.frames()
+                SwipeLog.mark("pins: page drawn")
+                var waited = 0
+                while NavTransit.shared.inFlight, waited < 100 { waited += 1; try? await Task.sleep(nanoseconds: 50_000_000) }
+                SwipeLog.mark("pins: push landed")
+                PinsNav.shared.landed = true
+                // Asked once it has landed: a list that changes reorders rows, and mid-slide that was work on the slide's turn.
+                if !ChumbyModel.pose.hasPrefix("pins") { await PinStore.shared.refresh() }
+            }
+    }
+}
+
+// For the build's films (-pose pinsedit, pinsone): from the page having landed (its first drawn frames, then the slide
+// or the pane's fade over), Edit, the second pin taken off, the last pin of a group taken off (its heading goes too),
+// Done, then Back (Close in the pane). Run from Tinker, so the pushed page and the pane get the same steps.
+@MainActor enum PinsFilm {
+    static func run() async {
+        let nav = PinsNav.shared, store = PinStore.shared
+        var waited = 0
+        while waited < 200, !nav.landed { waited += 1; try? await Task.sleep(nanoseconds: 50_000_000) }
+        let edit = nav.edit
+        try? await Task.sleep(nanoseconds: 1_500_000_000); if !edit.editing { edit.toggle() }
+        try? await Task.sleep(nanoseconds: 1_500_000_000); if store.pins.count > 1 { Haptic.fire(.tick); edit.takeOff(store.pins[1]) }
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        if let alone = PinsList.groups(store.pins).last(where: { $0.pins.count == 1 })?.pins.first, store.pins.count > 1 { Haptic.fire(.tick); edit.takeOff(alone) }
+        try? await Task.sleep(nanoseconds: 2_000_000_000); if edit.editing { edit.toggle() }
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        if nav.pane { nav.closePane() } else { nav.pushed = false }
+    }
+}
+
+// See all pushed over Tinker: watched here, not by Tinker (see PinsNav).
+struct PinsPagePush: ViewModifier {
+    func body(content: Content) -> some View {
+        let nav = PinsNav.shared
+        let shown = nav.pushed
+        content.navigationDestination(isPresented: Binding(get: { shown }, set: { if nav.pushed != $0 { nav.pushed = $0 } })) {
+            PinsPage(edit: nav.edit).holdsWhileMoving("pins")
+        }
+    }
+}
+
+#if canImport(UIKit)
+// See all's views made once, off screen, ahead of his tap (PageWarm, as Calendar settings' are), pushed in a stack of
+// their own so the system's bar and its Back are made too: the first push of a launch was 0.33 s late folded, 0.91 s
+// open upright and 1.35 s open flat against about 0.1 s for every later one (the 12-21 swipe logs), the time going on
+// the page's types and layers being made for the first time. The same rows serve the open-flat pane.
+enum PinsWarm {
+    @MainActor static func run(_ model: ChumbyModel) {
+        guard !PageWarm.asked("pins") else { return }
+        PageWarm.run("pins", [AnyView(Host().environmentObject(model))])
+    }
+    private struct Host: View {
+        @State private var path = [1]
+        var body: some View {
+            NavigationStack(path: $path) {
+                Color.clear.navigationDestination(for: Int.self) { _ in PinsPage(warm: true, edit: PinsEdit()) }
+            }
+        }
+    }
+}
+#endif
 
 // For the build's films: waits for frames the display has really drawn (two display ticks after the call), so a pose's
 // clock starts from what's on screen, never from a view's appearing while the launch or a push still holds the frame.

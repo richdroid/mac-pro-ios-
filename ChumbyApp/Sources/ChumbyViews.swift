@@ -408,16 +408,23 @@ struct TwoPane<L: View, R: View>: View {
     @Environment(\.horizontalSizeClass) private var size
     @EnvironmentObject private var model: ChumbyModel
     let left: L, right: R
-    init(@ViewBuilder _ left: () -> L, @ViewBuilder right: () -> R) { self.left = left(); self.right = right() }
+    // Open flat, a page shown in the right pane (Tinker's See all) brings its own title row in place of the blank one,
+    // and the pane fades out and in around the change (`rightFaded`, read only by the pane's own small view, so a fade
+    // never works out the whole tab).
+    var rightTitled = false
+    var rightFaded: (() -> Bool)?
+    init(rightTitled: Bool = false, rightFaded: (() -> Bool)? = nil, @ViewBuilder _ left: () -> L, @ViewBuilder right: () -> R) {
+        self.rightTitled = rightTitled; self.rightFaded = rightFaded; self.left = left(); self.right = right()
+    }
     var body: some View {
         if panes {
             // Content only, side by side: navigation stays outside (HIG, "Arrangement views"). Pages and editors go over
-            // the tab as the system's push or sheet, in every posture.
+            // the tab as the system's push or sheet, in every posture (Tinker's See all is the right pane, gate A 12-21).
             FoldSplit {
                 List { Group { left }.listRowBackground(GlassRow()) }
             } right: {
                 // A blank title row, so both panes start level.
-                List { PageTitle(" "); Group { right }.listRowBackground(GlassRow()) }
+                PaneFader(faded: rightFaded) { List { if !rightTitled { PageTitle(" ") }; Group { right }.listRowBackground(GlassRow()) } }
             }
             .seaList()
             .animation(.snappy, value: model.unreachable)
@@ -429,6 +436,16 @@ struct TwoPane<L: View, R: View>: View {
                 // readings that decide it are left alone.
                 .animation(.snappy, value: model.unreachable)
         }
+    }
+}
+
+// The right pane's opacity while its page changes (TwoPane.rightFaded): watched here alone.
+private struct PaneFader<C: View>: View {
+    let faded: (() -> Bool)?
+    @ViewBuilder let content: () -> C
+    var body: some View {
+        let out = faded?() ?? false
+        content().opacity(out ? 0 : 1).allowsHitTesting(!out)
     }
 }
 
@@ -3041,9 +3058,6 @@ struct TinkerTab: View {
     @State private var address = ""
     @State private var connection = false
     @State private var reading: ReaderItem?
-    // See all (PinsPage), pushed from the Pinned section's last row; for the build's film (-pose pinsedit) opened on its
-    // own, then its Edit, removals and Done.
-    @State private var pinsShown = false
     var dark: Bool { scheme == .dark }
     func connect() {
         model.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3131,18 +3145,24 @@ struct TinkerTab: View {
         footer: { if model.sys.xorder != "latest" { SectionFoot(Self.orders.first { $0.id == model.sys.xorder }?.says ?? "Oldest first.") } }
     }
     var body: some View {
+        // Open flat, See all takes the right pane (PinsNav.pane), Tinker's cover and rows staying on the left.
+        let pinsPane = wide && PinsNav.shared.pane
+        let _ = SwipeLog.mark("tinker body")
         ScrollViewReader { scroll in
-            TwoPane {
+            TwoPane(rightTitled: pinsPane, rightFaded: { PinsNav.shared.faded }) {
                 PageTitle("Enjoy tinkering?")
                 // CI's still of the Backup words (-pose backup): it comes first, in view without a scroll
                 if ChumbyModel.pose == "backup" { BackupAlarmSettings() }
                 ReachRow()
-                PinnedSection(reading: $reading, allShown: $pinsShown)
+                PinnedSection(reading: $reading)
                 NightSettings()
                 NotifySettings()
                 if ChumbyModel.pose != "backup" { BackupAlarmSettings() }
                 if !wide { xWidget }
                 } right: {
+                if pinsPane {
+                    PinsList(edit: PinsNav.shared.edit, reading: $reading, pane: true)
+                } else {
                 Section {
                     Button { confirm = "restart" } label: {
                         SettingRow(icon: "arrow.clockwise", tile: ChumbyPalette.hex(0x2c5bae), title: "Restart widgets", detail: "The screen’s back in about 2 minutes")
@@ -3181,6 +3201,7 @@ struct TinkerTab: View {
                 } header: { SectionHead(icon: "wrench.and.screwdriver.fill", text: "The Chumby") }
                 if wide { xWidget }
                 Text("Black Chumby photo: Edward Yanquen, Wikimedia Commons, CC BY 2.0, cut out and retouched. Octopus and wordmark: Chumby’s own artwork, from this device.").font(.caption2).foregroundStyle(.secondary).listRowBackground(Color.clear)
+                }
             }
             // For the build's shots (-pose pinsscrolled): Tinker scrolled to the last pin rows and See all, from its first
             // drawn frames (a simulator drag timed out or did nothing in three postures on ffa7d68).
@@ -3195,19 +3216,42 @@ struct TinkerTab: View {
         .onAppear { address = model.address; if model.unreachable { connection = true } }
         // Pins asked for as Tinker appears and again each time the app comes to the front (PinStore.load is patient).
         .task(id: phase) { if phase == .active { await PinStore.shared.load() } }
-        .navigationDestination(isPresented: $pinsShown) { PinsPage().holdsWhileMoving("pins") }
+        .modifier(PinsPagePush())
+        // Turned or folded with See all open, it goes with him: the pane becomes the push, and back.
+        .onChange(of: wide) { _, w in PinsNav.shared.carry(wide: w) }
         // Each pin's thumbnail (and the newest one's cover) decoded off the main thread as the list arrives, so See all's
         // rows have their pictures from the push's first frame.
         .onReceive(PinStore.shared.$pins.receive(on: DispatchQueue.main)) { PinArt.shared.prepare($0) }
-        // For the film: timed from Tinker's first drawn frames, not from its appearing (the launch can still hold the
-        // screen then), so the push never lands on the launch's own work.
+        // See all's views made once off screen half a second after Tinker first draws, so his first See all costs what
+        // every later one does (PinsWarm); not while Tinker is scrolling or a page is moving.
         .task {
-            guard ChumbyModel.pose == "pinsedit" else { return }
+            #if canImport(UIKit)
+            guard !PageWarm.asked("pins") else { return }
+            await PoseClock.frames()
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            for _ in 0..<20 where ScrollHold.holding || NavTransit.shared.active { try? await Task.sleep(nanoseconds: 250_000_000) }
+            guard !PinsNav.shared.pushed, !PinsNav.shared.pane, UIApplication.shared.applicationState == .active else { return }
+            PinsWarm.run(model)
+            #endif
+        }
+        // For the film (-pose pinsedit): timed from Tinker's first drawn frames, not from its appearing (the launch can
+        // still hold the screen then), so the push never lands on the launch's own work. -pose pinsoneedit: "Edit pins"
+        // opened on his one pin, straight into Edit, for its shot.
+        .task {
+            guard ChumbyModel.pose == "pinsedit" || ChumbyModel.pose == "pinsoneedit" else { return }
             await PoseClock.frames()
             SwipeLog.mark("pins: tinker drawn")
-            try? await Task.sleep(nanoseconds: 2_500_000_000)
-            SwipeLog.mark("pins: push asked")
-            pinsShown = true
+            // Again and again, so the first open and the later ones are each in the log. Pushed, Tinker going under the
+            // page ends this task and its appearing again starts the next round; the film runs on in a task of its own.
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                let nav = PinsNav.shared
+                guard !Task.isCancelled, !nav.pushed, !nav.pane else { return }
+                nav.open(wide: wide, edit: PinStore.shared.pins.count == 1)
+                guard ChumbyModel.pose == "pinsedit" else { return }
+                await Task { @MainActor in await PinsFilm.run() }.value
+                try? await Task.sleep(nanoseconds: 400_000_000)
+            }
         }
         // A pin's notification tapped: its article, once the list has it (asked for again if it doesn't yet). Only the
         // one value is watched: the page isn't redrawn for every change to the pins (the section under it is).
