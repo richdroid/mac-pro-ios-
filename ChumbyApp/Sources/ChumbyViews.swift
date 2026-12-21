@@ -3039,6 +3039,8 @@ struct TinkerTab: View {
     @State private var address = ""
     @State private var connection = false
     @State private var reading: ReaderItem?
+    // For the build's film (-pose pinsedit): See all opened on its own, then its Edit, a removal and Done.
+    @State private var pinsShown = false
     var dark: Bool { scheme == .dark }
     func connect() {
         model.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3180,6 +3182,11 @@ struct TinkerTab: View {
         .onAppear { address = model.address; if model.unreachable { connection = true } }
         // Pins asked for as Tinker appears and again each time the app comes to the front (PinStore.load is patient).
         .task(id: phase) { if phase == .active { await PinStore.shared.load() } }
+        .navigationDestination(isPresented: $pinsShown) { PinsPage().holdsWhileMoving("pins") }
+        .task {
+            guard ChumbyModel.pose == "pinsedit" else { return }
+            try? await Task.sleep(nanoseconds: 2_500_000_000); pinsShown = true
+        }
         // A pin's notification tapped: its article, once the list has it (asked for again if it doesn't yet). Only the
         // one value is watched: the page isn't redrawn for every change to the pins (the section under it is).
         .onReceive(PinStore.shared.$opening.receive(on: DispatchQueue.main)) { id in

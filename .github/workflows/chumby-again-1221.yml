@@ -83,65 +83,29 @@ jobs:
             for A in light dark; do
               say "$P $A"
               xcrun simctl ui "$DEVICE" appearance $A
-              T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 2 -pose calsettings || true
-              sleep 35
-              T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/calsettings-$A-$P.png || true
-              T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
-              # 12-19 gate: the Alarms line naming a phone setting that blocks the ring, with its longest words.
-              T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 2 -pose none -alertGap timeSensitiveOff || true
-              sleep 20
-              T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/alertgap-$A-$P.png || true
-              T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
-              T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 2 -pose shifts -mac $M/macshifts || true
-              sleep 25
-              T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/shifts-$A-$P.png || true
-              T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
-              # 12-17: his real 12-12..12-17 history (ci/woke-1217.json) with Khalid's "Location" playing. Sounds: Now with
-              # the cover, then Woke up to (folded, scrolled to it); Home with music playing, which must look as it always did.
-              T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/woke -tab 3 -pose none || true
-              sleep 22
-              T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/woke-sounds-$A-$P.png || true
+              # 12-20: Pinned to read, the newest pin as a cover with three rows and See all (Tinker, sample pins).
+              T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -pose pins || true
+              sleep 18
+              T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/pins-$A-$P.png || true
               T 30 $D "$DEVICE" drag 0.5 0.75 0.5 0.4 0.6 || echo "drag failed"
               sleep 3
-              T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/woke-strip-$A-$P.png || true
+              T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/pins-scrolled-$A-$P.png || true
               T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
-              T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/woke -tab 0 -pose none || true
-              sleep 16
-              T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/woke-home-$A-$P.png || true
+              # 12-20: Just this once, open on the next ring; its wheel reaches earlier than the usual time now.
+              T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 0 -pose justonce || true
+              sleep 20
+              T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/justonce-$A-$P.png || true
               T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
             done
-            # The strip carried to its end and back (wokescroll: at 5 s and 8 s), dark, on the real history.
-            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/woke-film-$P.mp4 > /dev/null 2>&1 & REC=$!
+            # See all pushed on its own (2.5 s), then Edit, the second pin taken off, Done: the removal at 60 fps capture.
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/pins-edit-film-$P.mp4 > /dev/null 2>&1 & REC=$!
             sleep 3
-            T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/woke -tab 3 -pose wokescroll || true
-            if [ $P = closed ]; then sleep 2; $D "$DEVICE" drag 0.5 0.75 0.5 0.4 0.6 || echo "drag failed"; sleep 12; else sleep 14; fi
-            stoprec; echo "woke film $P exit $?"
+            T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -pose pinsedit || true
+            sleep 16
+            stoprec; echo "pins film $P exit $?"
             T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
           done
           T 60 xcrun simctl shutdown "$DEVICE" || true
-          say ring film
-          # 1. The ring on the card and the island, on an iPhone Pro (the card's true width), dark, at 60 fps capture.
-          PHONE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone.*Pro"))][0].udid')
-          xcrun simctl list devices available | grep -m1 "$PHONE"
-          xcrun simctl boot "$PHONE"; xcrun simctl bootstatus "$PHONE" -b
-          T 400 xcrun simctl install "$PHONE" build-sim/Build/Products/Debug-iphonesimulator/GalleryChumby.app || true
-          T 400 xcrun simctl install "$PHONE" build-sim/Build/Products/Debug-iphonesimulator/Chumby.app || true
-          xcrun simctl ui "$PHONE" appearance dark
-          sleep 5
-          xcrun simctl io "$PHONE" recordVideo --codec=h264 --force dist/chumby-octo-ring.mp4 > /dev/null 2>&1 & REC=$!
-          sleep 3
-          T 60 xcrun simctl launch "$PHONE" local.macpro.GalleryChumby -page 10 || true
-          sleep 44
-          stoprec; echo "octo ring film exit $?"
-          T 60 xcrun simctl terminate "$PHONE" local.macpro.GalleryChumby || true
-          # 2. The app's ringing page, where the octopus shook (Snooze, snoozed, Stop slid).
-          xcrun simctl io "$PHONE" recordVideo --codec=h264 --force dist/chumby-ringpagedemo.mp4 > /dev/null 2>&1 & REC=$!
-          sleep 3
-          T 60 xcrun simctl launch "$PHONE" local.macpro.Chumby -address $M/liveringing -tab 0 -pose ringpagedemo || true
-          sleep 24
-          stoprec; echo "ring page film exit $?"
-          T 60 xcrun simctl terminate "$PHONE" local.macpro.Chumby || true
-          T 60 xcrun simctl shutdown "$PHONE" || true
           ls dist
       - name: Publish
         if: always()
