@@ -94,10 +94,12 @@ macMock.disk = { total: macDisk.total, used: macDisk.total - macDisk.free, free:
 // and one that has quit with no figures (an older Mac still listed those), which the phone must leave out.
 macMock.apps = [
   { name: 'Calendar', pid: 9, front: false },
-  { name: 'Claude', pid: 10, cpu: 0.7, mem: 1790000000 }, { name: 'Code', pid: 11, cpu: 0, mem: 1450000000 },
-  { name: 'Finder', pid: 13, cpu: 0, mem: 132000000 }, { name: 'Google Chrome', pid: 12, cpu: 14.2, mem: 2160000000 },
-  { name: 'Music', pid: 14, cpu: 0, mem: 399000000 }, { name: 'System Settings', pid: 15, cpu: 0, mem: 137000000 },
-  { name: 'Tailscale', pid: 16, cpu: 0, mem: 105000000 }, { name: 'Terminal', pid: 17, cpu: 2.4, mem: 363000000 },
+  { name: 'Claude', pid: 10, cpu: 0.7, mem: 1790000000, hidden: false, bundle: 'com.anthropic.claudefordesktop' }, { name: 'Code', pid: 11, cpu: 0, mem: 1450000000, hidden: false, bundle: 'com.microsoft.VSCode' },
+  { name: 'Finder', pid: 13, cpu: 0, mem: 132000000, hidden: false, bundle: 'com.apple.finder' }, { name: 'Google Chrome', pid: 12, cpu: 14.2, mem: 2160000000, hidden: true, bundle: 'com.google.Chrome' },
+  { name: 'Music', pid: 14, cpu: 0, mem: 399000000, hidden: false, bundle: 'com.apple.Music' }, { name: 'System Settings', pid: 15, cpu: 0, mem: 137000000, hidden: false, bundle: 'com.apple.systempreferences' },
+  { name: 'Tailscale', pid: 16, cpu: 0, mem: 105000000, hidden: false, bundle: 'io.tailscale.ipn.macsys' }, { name: 'Terminal', pid: 17, cpu: 2.4, mem: 363000000, hidden: false, bundle: 'com.apple.Terminal' },
+  // 12-21: the bridge's hidden and bundle, so the rows offer Hide or Show; the Mac's own Console keeps a plain row.
+  { name: 'MacPro Console', pid: 19, cpu: 1.1, mem: 150000000, hidden: false, bundle: 'local.macpro.console' },
 ];
 macMock.installed = ['Calendar', 'Claude', 'Code', 'Finder', 'Google Chrome', 'Music', 'Safari', 'System Settings', 'Tailscale', 'Terminal', 'TextEdit', 'VLC'];
 macMock.displayOn = false;
@@ -198,7 +200,7 @@ const liveMac = () => {
   const step = n % 8;
   if (step < 4) m.cpu.total = [100, 99, 9, 10][step];
   if (step === 0) m.temps[0].c = 37.8; else if (step === 1) m.temps[0].c = 37.2;
-  if (n % 2) m.apps.push({ name: 'TextEdit', pid: 18, cpu: 0, mem: 88000000 });
+  if (n % 2) m.apps.push({ name: 'TextEdit', pid: 18, cpu: 0, mem: 88000000, hidden: false, bundle: 'com.apple.TextEdit' });
   if (n % 3 === 0) m.apps.splice(m.apps.findIndex(a => a.name === 'Music'), 1);
   return m;
 };

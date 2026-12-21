@@ -42,6 +42,9 @@ jobs:
           xcrun simctl bootstatus "$DEVICE" -b
           P=build-sim/Build/Products/Debug-iphonesimulator
           xcrun simctl install "$DEVICE" $P/MacPro.app
+          # 12-21 fix round: Apple Music granted before the first launch. The 12-21 run reset it for the takeover-press film; iOS's
+          # "Allow Mac Pro to access Apple Music?" question then covered every later shot and film (30-35 touches failed).
+          xcrun simctl privacy "$DEVICE" grant media-library local.macpro.MacPro || echo "media-library grant failed" | tee -a dist/PROBLEMS.txt
           node ci/mock-chumby.js > dist/mock.log 2>&1 &
           sleep 2
           git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
@@ -77,7 +80,7 @@ jobs:
             sleep 3
             xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -frameLog YES "$@" > /dev/null
             sleep ${PRE:-8}
-            ( IFS=';'; for t in $touches; do eval "$D \"$DEVICE\" $t" || echo "touch failed: $t"; sleep ${GAP:-2.5}; done )
+            ( IFS=';'; for t in $touches; do eval "$D \"$DEVICE\" $t" || { echo "touch failed: $t"; echo "touch failed in $n: $t" >> dist/PROBLEMS.txt; }; sleep ${GAP:-2.5}; done )
             sleep $tail
             xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-end.png > /dev/null 2>&1
             kill -INT $REC; wait $REC
@@ -105,6 +108,8 @@ jobs:
             PORT=9001
             # Control's Files card and its pages: whole-point rows (no 1 px gap), folders, Quick Look sliding in.
             shot control$x $d 10 -tab 5
+            # Control arriving cold (owed since 12-15: Sent recently must not jump in under the cards).
+            PRE=6 film control-arrive$x $d 4 "" -tab 5
             shot files$x $d 10 -tab 5 -pose files
             shot files-desktop$x $d 10 -tab 5 -pose filesdesktop
             PRE=9 GAP=3 film files-folder$x $d 3 "tap 'files.folder.From iPhone';drag 0.02 0.5 0.75 0.5 0.4" -tab 5 -pose files
@@ -124,14 +129,14 @@ jobs:
             # Keep Playing on Mac (macpro-takeover-1211, merged 12-21): both states still, then pressed and handed back.
             PORT=9071 shot takeover-paused$x $d 11 -tab 6 -pose consoleboard -openLink macproapp://music
             PORT=9072 shot takeover-onmac$x $d 11 -tab 6 -pose consoleboard -openLink macproapp://music
-            xcrun simctl privacy "$DEVICE" reset media-library $MAC || true
-            PRE=12 GAP=6 PORT=9071 film takeover-press$x $d 4 "tap music.takeover;tap music.handback" -tab 6 -pose consoleboard -openLink macproapp://music
-            xcrun simctl privacy "$DEVICE" grant media-library $MAC || true
             PRE=10 PORT=9072 film takeover-back$x $d 5 "tap music.handback" -tab 6 -pose consoleboard -openLink macproapp://music
             PRE=10 PORT=9071 film takeover-menu$x $d 3 "tap music.more" -tab 6 -pose consoleboard -openLink macproapp://music
             PORT=9001
             # The AirPlay card's cover, which the Mac fails twice before it has it: it must arrive by itself.
             PORT=9091 PRE=4 film cover-retry$x $d 10 "" -tab 6 -pose consoleboard -openLink macproapp://music
+            # Last in the posture (12-21): the press and the handback, Apple Music already granted, so no question can stay up
+            # over the next posture's shots.
+            PRE=12 GAP=6 PORT=9071 film takeover-press$x $d 4 "tap music.takeover;tap music.handback" -tab 6 -pose consoleboard -openLink macproapp://music
             PORT=9001
           }
           dh_ready closed || true; sleep 5
@@ -152,7 +157,9 @@ jobs:
           (cd dist && zip -qr ../shots.zip . -i '*.png' || zip -q ../shots.zip /dev/null)
           (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
           (cd dist && zip -qr ../logs.zip . -i '*.log' || zip -q ../logs.zip /dev/null)
-          echo "$GITHUB_SHA ${{ job.status }} $(cat dist/PROBLEMS.txt 2>/dev/null | tr '\n' ' ')" > status.txt
+          # Any touch that failed, or the grant, fails the run (12-21: a run with 35 failed touches read as a success).
+          state=${{ job.status }}; [ -s dist/PROBLEMS.txt ] && state=failure
+          echo "$GITHUB_SHA $state $(cat dist/PROBLEMS.txt 2>/dev/null | tr '\n' ' ')" > status.txt
           gh release view macpro-remote-1214 >/dev/null 2>&1 || gh release create macpro-remote-1214 --prerelease --title "Mac Pro Downloads on the Mac (macpro-remote-1214)" --notes "Temporary shots for the macpro-remote-1214 branch."
           for f in shots.zip films.zip logs.zip status.txt; do
             for i in 1 2 3; do gh release upload macpro-remote-1214 "$f" --clobber && break; sleep 15; done
