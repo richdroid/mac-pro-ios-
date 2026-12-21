@@ -271,7 +271,7 @@ http.createServer((q, s) => { if (q.url.startsWith('/ios/icon/')) return appIcon
 // The Screen as video (mp-screen): the bridge's H.264 path, replayed from a stream its own helper made.
 // A Mac with Apple Music's lyrics up (ci/mock-macpower.js reads the port): the Dashboard's Music section with its card aside.
 // 9061 also has nothing left on the Mac's screen, for Status without its notifications row.
-for (const p of [9061, 9062, 9063, 9064, 9065, 9066, 9067, 9068, 9069, 9070]) http.createServer((q, s) => macRoutes(q, s, () => p === 9061 ? macStatus.replace(/"macNotifications":\s*\d+/, '"macNotifications":0') : macStatus)).listen(p, '127.0.0.1');
+for (const p of [9061, 9062, 9063, 9064, 9065, 9066, 9067, 9068, 9069, 9070, 9071, 9072]) http.createServer((q, s) => macRoutes(q, s, () => p === 9061 ? macStatus.replace(/"macNotifications":\s*\d+/, '"macNotifications":0') : macStatus)).listen(p, '127.0.0.1');
 // 12-12, Claude's sign-in (claude-auth.js on the bridge): 9081 signed in, 9082 ending in two days, 9083 needing sign-in
 // (with its Status banner row), 9084 the sheet's sign-in going through (signed in after the code), 9085 a code that didn't work.
 const authSignedAt = {};

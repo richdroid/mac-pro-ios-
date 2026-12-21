@@ -57,6 +57,9 @@ let filmAt = 0, filmAsked = 0, cycleAt = 0, cycleAsked = 0;
 const clocks = {};
 let pressed9061 = { n: 0, playing: true, vol: 50, lyricsOff: false, pos: 74, posAt: 0 }, last9061 = 0;   // back to the first song after 8 s without a read (a new film)
 const coverAsked = { n: 0, at: 0 }, soundNow = { level: 62, muted: false, out: '' };
+// 12-11, Keep Playing on Mac: 9071 AirPlay paused in the session (a FaceTime call), the Mac takes it on a press and hands it
+// back on the next; 9072 the Mac already playing it. Back to the start after 8 s without a read (a new film).
+let tk9071 = { mode: 'paused', at: 0, pos: 83.4 }, last9071 = 0;   // back to the first song after 8 s without a read (a new film)
 module.exports = (q, s) => {
   const u = new URL(q.url, 'http://x');
   // Music on the Mac (the Dashboard's Music section), one state per port (ci/mock-chumby.js listens on each):
@@ -108,6 +111,25 @@ module.exports = (q, s) => {
     if (++coverAsked.n <= 2) { s.statusCode = 503; s.end(); return true; }
     require('http').get('http://127.0.0.1:9002/art.png', r => { s.setHeader('content-type', 'image/png'); r.pipe(s); }).on('error', () => { s.statusCode = 502; s.end(); });
     return true;
+  }
+  if (mp === 9071 || mp === 9072) {
+    if (mp === 9071 && u.pathname === '/api/mac/music/session' && Date.now() - last9071 > 8000) tk9071 = { mode: 'paused', at: Date.now(), pos: 83.4 };
+    if (mp === 9071 && u.pathname === '/api/mac/music/session') last9071 = Date.now();
+    const st9071 = mp === 9072 ? { mode: 'mac', at: (clocks[mp] || { t0: Date.now() }).t0, pos: 83.4 } : tk9071;
+    const pos = st9071.pos + (st9071.mode === 'paused' ? 0 : (Date.now() - st9071.at) / 1000);
+    const tsong = { title: 'Sk8er Boi', artist: 'Avril Lavigne', duration: 204, cover: 'http://127.0.0.1:9002/art.png', position: +pos.toFixed(1) };
+    if (u.pathname === '/api/mac/music/session' && q.method === 'GET') {
+      const v = st9071.mode === 'mac'
+        ? on({ phase: 'playing', music: 'playing', lyrics: false, airplay: false, remote: false, sender: 'An iPhone', song: { ...tsong, playing: true, from: 'mac' }, volume: { level: 62, of: 'mac' }, takeover: { title: 'Sk8er Boi', artist: 'Avril Lavigne', storeId: '1440840000', since: st9071.at }, canTakeover: false })
+        : on({ phase: 'airplay', music: 'airplay', lyrics: false, airplay: true, remote: true, sender: 'An iPhone', song: { ...tsong, playing: st9071.mode === 'phone', from: 'airplay' }, volume: { level: 62, of: 'mac' }, takeover: null, canTakeover: st9071.mode === 'paused' });
+      s.end(JSON.stringify(v)); return true;
+    }
+    if (q.method === 'POST' && mp === 9071 && u.pathname === '/api/mac/music/takeover') {
+      console.log('mac music takeover'); setTimeout(() => { tk9071 = { mode: 'mac', at: Date.now(), pos }; s.end(JSON.stringify({ ok: true, say: '“Sk8er Boi” plays on the Mac from 1:23.' })); }, 2200); return true;
+    }
+    if (q.method === 'POST' && u.pathname === '/api/mac/music/handback') {
+      console.log('mac music handback'); setTimeout(() => { if (mp === 9071) tk9071 = { mode: 'phone', at: Date.now(), pos }; s.end(JSON.stringify({ ok: true, say: 'The Mac paused.', title: 'Sk8er Boi', artist: 'Avril Lavigne', position: +pos.toFixed(2), storeId: '1440840000' })); }, 600); return true;
+    }
   }
   if (u.pathname === '/api/mac/music/session' && q.method === 'GET' && mp === 9070) {
     if (!cycleAt || Date.now() - cycleAsked > 60000) cycleAt = Date.now(); cycleAsked = Date.now();
