@@ -7,6 +7,10 @@ name: Chumby alarm card check (chumby-again-1221)
 #  - Calendar settings with "On the Chumby" (the sync line and Sync now), and Add work schedule's answer, folded, open,
 #    open upright, light and dark;
 #  - 12-17: Woke up to and Now on his real 12-17 history (woke-*), and Home with music playing, unchanged.
+#  - 12-21: Pinned to read (pins-*, pins-scrolled-* by pose), Just this once at the usual time and moved 4 h earlier
+#    (justonce-*, justonceearlier-*, justonceearlierfoot-*), and the pins film in every posture: See all's push, Edit, two
+#    removals (one the last of its group), Done and Back, with each step's time in pins-swipe-log-*.txt. The app is the
+#    Release build for the simulator.
 # Published to the chumby-again-1221-shots release. Removed before the branch merges.
 on:
   push:
@@ -44,10 +48,12 @@ jobs:
       - name: Build for the simulator
         run: |
           set -o pipefail
-          for APP in Chumby GalleryChumby; do
-            xcodebuild -project MacPro.xcodeproj -scheme $APP -configuration Debug -sdk iphonesimulator \
-              -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
-          done
+          # 12-21: the app in Release for the simulator, so the films judge the push and the removal at the speed he gets
+          # (gate 12-20: See all's push froze 3 s and more on the Debug build); the gallery stays Debug.
+          xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Release -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
+          xcodebuild -project MacPro.xcodeproj -scheme GalleryChumby -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
           grep -E "error:" dist/build.log | sort -u | head -40 > dist/build-notes.txt || true
       - name: Films and shots
         continue-on-error: true
@@ -69,7 +75,7 @@ jobs:
           DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
           xcrun simctl list devices available | grep -m1 "$DEVICE"
           xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
-          T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/Chumby.app || true
+          T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/Chumby.app || true
           git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
           D=/tmp/dh/.build/release/devicehubctl
           open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
@@ -87,8 +93,11 @@ jobs:
               T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -pose pins || true
               sleep 18
               T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/pins-$A-$P.png || true
-              T 30 $D "$DEVICE" drag 0.5 0.75 0.5 0.4 0.6 || echo "drag failed"
-              sleep 3
+              T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+              # Scrolled to the last rows and See all by the app itself (-pose pinsscrolled): devicehubctl's drag timed out
+              # or did nothing in three of six on ffa7d68.
+              T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -pose pinsscrolled || true
+              sleep 18
               T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/pins-scrolled-$A-$P.png || true
               T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
               # 12-20: Just this once, open on the next ring; its wheel reaches earlier than the usual time now.
@@ -96,14 +105,27 @@ jobs:
               sleep 20
               T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/justonce-$A-$P.png || true
               T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+              # 12-21: the same sheet moved EARLIER (his noon case): a ring about 6 h off opened 4 h earlier, the hours
+              # before now greyed on the wheel, "4 h earlier than usual"; then scrolled to its footer.
+              for J in justonceearlier justonceearlierfoot; do
+                T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 0 -pose $J || true
+                sleep 22
+                T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$J-$A-$P.png || true
+                T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+              done
             done
-            # See all pushed on its own (2.5 s), then Edit, the second pin taken off, Done: the removal at 60 fps capture.
+            # See all pushed on its own (2.5 s after Tinker's first drawn frames), then, timed from the push having landed:
+            # Edit, the second pin taken off, the last pin of a group taken off (its heading goes too), Done, Back. The
+            # swipe log has each step's time (push asked, page body, page drawn, push landed) and how long the sea's ghost
+            # took to draw, so a freeze is read in numbers too.
+            C=$(xcrun simctl get_app_container "$DEVICE" local.macpro.Chumby data 2>/dev/null); rm -f "$C/Library/Caches/swipe-log.txt"
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/pins-edit-film-$P.mp4 > /dev/null 2>&1 & REC=$!
             sleep 3
-            T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -pose pinsedit || true
-            sleep 16
+            T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -pose pinsedit -swipeLog YES || true
+            sleep 34
             stoprec; echo "pins film $P exit $?"
             T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+            cp "$C/Library/Caches/swipe-log.txt" dist/pins-swipe-log-$P.txt 2>/dev/null || echo "no swipe log for $P"
           done
           T 60 xcrun simctl shutdown "$DEVICE" || true
           ls dist
