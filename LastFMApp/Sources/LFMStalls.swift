@@ -11,6 +11,22 @@ import QuartzCore
 // allocated (the samples go into a buffer made up front): a lock the main thread holds would never be released.
 // Caches/stalls.txt gets each stall over 40 ms: its start (seconds on the hitch log's clock), length, and every sample's
 // frames, app frames as image+offset for atos (ci/lfm-stall-stacks.py), the rest as library`symbol.
+// The calling thread's own CPU time so far (user + system, ms), for the hitch log's "moves at" and fold lines: run 178's
+// tap-to-motion grew 471 -> 755 -> 649 ms over runs 175/176/178 while the same 176 build measured 374 ms on probe 177, so
+// a wall time alone can't tell more work from a busier runner. Beside each wall time the main thread's CPU over the same
+// span: equal CPU and a longer wall is the runner (or a wait on the render server); more CPU is more work.
+enum ThreadCPU {
+    static func ms() -> Double {
+        var info = thread_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) { p in
+            p.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { thread_info(pthread_mach_thread_np(pthread_self()), thread_flavor_t(THREAD_BASIC_INFO), $0, &count) }
+        }
+        guard kr == KERN_SUCCESS else { return 0 }
+        return Double(info.user_time.seconds + info.system_time.seconds) * 1000 + Double(info.user_time.microseconds + info.system_time.microseconds) / 1000
+    }
+}
+
 final class StallSampler: @unchecked Sendable {
     static let shared = StallSampler()
     // Written by the display link on the main thread every frame; read by the watchdog. A plain double: a torn read

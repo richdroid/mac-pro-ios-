@@ -390,6 +390,10 @@ extension EnvironmentValues {
     private var link: CADisplayLink?
     private weak var before: UIViewController?
     private var started: CFTimeInterval = 0
+    // When the tap reached run() and the main thread's CPU time then (ThreadCPU): the log's "moves at" gains the main
+    // thread's CPU from the tap to the turn and the time the tap's pictures took before `started`.
+    private var entered: CFTimeInterval = 0
+    private var enteredCPU: Double = 0
     private var inFrom: CGFloat = -80
     private var waits = false
     private var readyAt: CFTimeInterval?
@@ -434,6 +438,7 @@ extension EnvironmentValues {
     func pageReady() { if busy, readyAt == nil { readyAt = CACurrentMediaTime() } }
 
     private func run(_ what: String, out: CGFloat, in angle: CGFloat, waits: Bool, _ move: @escaping () -> Void) {
+        let enteredAt = CACurrentMediaTime(), enteredAtCPU = ThreadCPU.ms()
         guard Self.on, !busy,
               let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
               let nav = TopBar.navigation() else { move(); return }
@@ -483,6 +488,7 @@ extension EnvironmentValues {
         CATransaction.flush()
         before = nav.topViewController
         started = CACurrentMediaTime()
+        entered = enteredAt; enteredCPU = enteredAtCPU
         // No page waits for its figures any more (run 173 review, #33: the tap stood 0.6-0.8 s while the artist page's story
         // was read): it turns in as soon as it is built, and its figures enter after it lands (Enters), one staggered motion.
         outAngle = out; inFrom = angle; self.waits = false; readyAt = nil; found = nil
@@ -628,6 +634,11 @@ extension EnvironmentValues {
         turn(top, now)
     }
 
+    // The main thread's CPU from the tap to now and the tap's pictures' time (before `started`), for the "moves at" line.
+    private func costs() -> String {
+        String(format: "cpu %.0f ms, pictures %.0f ms", ThreadCPU.ms() - enteredCPU, (started - entered) * 1000)
+    }
+
     // The still turns out and the page turns in after it, both committed at once to the render server: whatever the main
     // thread does next, the black between them is WP7's 0.1 s.
     private func turn(_ vc: UIViewController?, _ now: CFTimeInterval) {
@@ -695,7 +706,7 @@ extension EnvironmentValues {
             // tail finishes; run 116: the open-flat right pane stayed empty 0.7 s).
             TurnState.shared.quiet(after: max(0, begin - CACurrentMediaTime()) + W8.enterPageFade + 0.05)
             let ms = (now - started) * 1000
-            HitchLog.shared.note(String(format: "turn %@ w8 moves at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
+            HitchLog.shared.note(String(format: "turn %@ w8 moves at %.0f ms (ready %@) %@", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-", costs()))
             MotionProbe.shared.note(String(format: "turn %@ w8 moves %.0f", label, ms))
             busy = false
             return
@@ -841,7 +852,7 @@ extension EnvironmentValues {
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0.2, max(itemAt + 0.32, flewEnds + 0.1) - CACurrentMediaTime())) { item?.removeFromSuperview() }
             TurnState.shared.quiet(after: 0.02 + 0.152 + 0.35 + 0.6)
             let ms = (now - started) * 1000
-            HitchLog.shared.note(String(format: "turn %@ continuum moves at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
+            HitchLog.shared.note(String(format: "turn %@ continuum moves at %.0f ms (ready %@) %@", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-", costs()))
             MotionProbe.shared.note(String(format: "turn %@ continuum moves %.0f", label, ms))
             continuum = nil
             busy = false
@@ -884,7 +895,7 @@ extension EnvironmentValues {
         // Quiet once landed (the landing above sets it; this is only the fallback if no picture was made).
         TurnState.shared.quiet(after: 0.02 + Self.outTime + Self.dark + Self.inTime + 0.6)
         let ms = (now - started) * 1000
-        HitchLog.shared.note(String(format: "turn %@ moves at %.0f ms (ready %@)", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-"))
+        HitchLog.shared.note(String(format: "turn %@ moves at %.0f ms (ready %@) %@", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-", costs()))
         MotionProbe.shared.note(String(format: "turn %@ moves %.0f", label, ms))
         busy = false
     }
@@ -1532,6 +1543,7 @@ struct PostureFreeze: ViewModifier {
     private var lastTick: CFTimeInterval = 0
     private var onTime = 0
     private var began: CFTimeInterval = 0
+    private var beganCPU: Double = 0
     private var gen = 0
     // The still fades into the new layout over 0.2 s, linear (run 176 review, #40: on the ease-out most of the fade fell
     // inside its first 0.1 s and the film showed one mixed frame, a cut; the review's ask, a true 0.2 s cross-fade).
@@ -1540,6 +1552,7 @@ struct PostureFreeze: ViewModifier {
     // #40: the still stepped through three or four sizes in half a second, posture-home 21.3-21.8, posture-inner 106.2-107.3:
     // each later notice and each tick that found the cover off the window's size fitted it again at another scale).
     private var scale: CGFloat?
+    private var lastFit = ""
 
     // Up now, and when it last went (the panorama's sections out of sight are made only after it has faded).
     var isUp: Bool { cover != nil }
@@ -1586,11 +1599,11 @@ struct PostureFreeze: ViewModifier {
             snap.bounds = CGRect(origin: .zero, size: old)
             snap.center = CGPoint(x: old.width / 2, y: old.height / 2)
             snap.isUserInteractionEnabled = false
-            scale = nil
+            scale = nil; lastFit = ""
             c.addSubview(snap)
             win.addSubview(c)
             cover = c
-            began = CACurrentMediaTime()
+            began = CACurrentMediaTime(); beganCPU = ThreadCPU.ms()
             HitchLog.shared.note(String(format: "posture still up %.0fx%.0f to %.0fx%.0f", old.width, old.height, size.width, size.height))
         } else {
             cover?.layer.removeAllAnimations(); cover?.alpha = 1
@@ -1615,6 +1628,13 @@ struct PostureFreeze: ViewModifier {
         let turned = abs(size.width - o.width) > 1 || abs(size.height - o.height) > 1
         if turned, scale == nil { scale = max(size.width / max(1, o.width), size.height / max(1, o.height)) }
         let k = scale ?? 1
+        // Each change of the still's scale or window logged (run 178 review, #40: the film shows the still at two to four
+        // sizes per fold while the log shows one still, so what resizes it is named next run: this fit, or the window).
+        let said = String(format: "%.3f %.0fx%.0f", k, size.width, size.height)
+        if said != lastFit {
+            lastFit = said
+            HitchLog.shared.note(String(format: "posture still fit k %@ at %.0f ms", said, (CACurrentMediaTime() - began) * 1000))
+        }
         UIView.performWithoutAnimation {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             c.layer.removeAllAnimations(); snap.layer.removeAllAnimations()
@@ -1657,7 +1677,7 @@ struct PostureFreeze: ViewModifier {
         guard let c = cover else { return }
         cover = nil
         downAt = now + Self.fade
-        HitchLog.shared.note(String(format: "posture fade after %.0f ms (%.0f ms from the turn)", (now - releasedAt) * 1000, (now - began) * 1000))
+        HitchLog.shared.note(String(format: "posture fade after %.0f ms (%.0f ms from the turn) cpu %.0f ms", (now - releasedAt) * 1000, (now - began) * 1000, ThreadCPU.ms() - beganCPU))
         UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { c.alpha = 0 } completion: { _ in c.removeFromSuperview() }
     }
 }
