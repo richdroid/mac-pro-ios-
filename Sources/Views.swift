@@ -908,7 +908,7 @@ struct Screen<Content: View>: View {
                 // apps (his 2026-11-07 screenshot), Claude to the usage.
                 // And of a state that sits down the page: Force Quit's question hangs off Apps' open apps, the secret being
                 // typed is in Control's Passwords, Claude's service card is at the foot of its pane.
-                if let (t, to) = ["forcequit": (1, "open"), "appsfail": (1, "open"), "controlbusy": (5, "typebox"), "claudecard": (2, "cc-restart"), "macpower": (5, "macctl"), "oldbridge": (5, "power"), "music": (6, "mac-music"), "macosrow": (0, "mac-macos"), "sound": (5, "sound")][model.pose], t == tab {
+                if let (t, to) = ["forcequit": (1, "open"), "apps": (1, "open"), "appsfail": (1, "open"), "controlbusy": (5, "typebox"), "claudecard": (2, "cc-restart"), "macpower": (5, "macctl"), "oldbridge": (5, "power"), "music": (6, "mac-music"), "macosrow": (0, "mac-macos"), "sound": (5, "sound")][model.pose], t == tab {
                     for _ in 0..<60 where model.status == nil { try? await Task.sleep(nanoseconds: 250_000_000) }
                     // The This Mac card is drawn only once its first reads land: waited for, or the scroll found nothing
                     // and the open portrait and folded shots never showed it (CI d9c229c).
@@ -1948,9 +1948,9 @@ struct AppsTab: View {
                         if a.hideable {
                             Menu {
                                 if a.hidden == true {
-                                    Button { Task { await setHidden(a, false) } } label: { Label("Show on the Mac", systemImage: "macwindow") }
+                                    Button { Task { await setHidden(a, false) } } label: { Label("Show on the Mac", systemImage: "macwindow") }.accessibilityIdentifier("apps.show")
                                 } else {
-                                    Button { Task { await setHidden(a, true) } } label: { Label("Hide on the Mac", systemImage: "eye.slash") }
+                                    Button { Task { await setHidden(a, true) } } label: { Label("Hide on the Mac", systemImage: "eye.slash") }.accessibilityIdentifier("apps.hide")
                                 }
                                 Divider()
                                 Button(role: .destructive) { pending = a } label: { Label("Quit…", systemImage: "xmark.circle") }
