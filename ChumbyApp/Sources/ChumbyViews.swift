@@ -133,6 +133,8 @@ extension ChumbyApp {
     static func ghost(_ dark: Bool, _ size: CGSize, _ scale: CGFloat) -> Image {
         let key = "\(dark)-\(Int(size.width))x\(Int(size.height))@\(scale)"
         if let g = ghosts[key] { return g }
+        let began = Date()
+        defer { SwipeLog.mark(String(format: "sea: ghost drawn %@ in %.0f ms", key, Date().timeIntervalSince(began) * 1000)) }
         let r = ImageRenderer(content: ArtShape(art: ChumbyArt.octBody, box: ChumbyArt.octBox)
             .fill(dark ? ChumbyPalette.hex(0x79bbff).opacity(0.08) : Color.white.opacity(0.34), style: FillStyle(eoFill: true))
             .frame(width: max(size.width, 1), height: max(size.height, 1)))
@@ -3039,7 +3041,8 @@ struct TinkerTab: View {
     @State private var address = ""
     @State private var connection = false
     @State private var reading: ReaderItem?
-    // For the build's film (-pose pinsedit): See all opened on its own, then its Edit, a removal and Done.
+    // See all (PinsPage), pushed from the Pinned section's last row; for the build's film (-pose pinsedit) opened on its
+    // own, then its Edit, removals and Done.
     @State private var pinsShown = false
     var dark: Bool { scheme == .dark }
     func connect() {
@@ -3128,64 +3131,83 @@ struct TinkerTab: View {
         footer: { if model.sys.xorder != "latest" { SectionFoot(Self.orders.first { $0.id == model.sys.xorder }?.says ?? "Oldest first.") } }
     }
     var body: some View {
-        TwoPane {
-            PageTitle("Enjoy tinkering?")
-            // CI's still of the Backup words (-pose backup): it comes first, in view without a scroll
-            if ChumbyModel.pose == "backup" { BackupAlarmSettings() }
-            ReachRow()
-            PinnedSection(reading: $reading)
-            NightSettings()
-            NotifySettings()
-            if ChumbyModel.pose != "backup" { BackupAlarmSettings() }
-            if !wide { xWidget }
-            } right: {
-            Section {
-                Button { confirm = "restart" } label: {
-                    SettingRow(icon: "arrow.clockwise", tile: ChumbyPalette.hex(0x2c5bae), title: "Restart widgets", detail: "The screen’s back in about 2 minutes")
-                }
-                .buttonStyle(.plain)
-                .confirmationDialog("Restart the widgets? The screen goes away for about two minutes.", isPresented: .init(get: { confirm == "restart" }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
-                    Button("Restart", role: .destructive) { model.restart(false) }
-                }
-                if let f = model.failed("restart") { FailNote(text: f) }
-                Button { confirm = "reboot" } label: {
-                    SettingRow(icon: "power", tile: ChumbyPalette.hex(0xd9483b), title: "Reboot the Chumby", detail: "Back in a few minutes")
-                }
-                .buttonStyle(.plain)
-                .confirmationDialog("Reboot the Chumby? It takes a few minutes to come back.", isPresented: .init(get: { confirm == "reboot" }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
-                    Button("Reboot", role: .destructive) { model.restart(true) }
-                }
-                if let f = model.failed("reboot") { FailNote(text: f) }
-                // The connection, folded away while it works: one line saying so, in the Chumby's own card (alone it was a
-                // one-row capsule). Open by itself when it doesn't. No address on the line: that's plumbing while it
-                // works; it's in the field inside (designer, 11-11).
-                DisclosureGroup(isExpanded: $connection) {
-                    TextField("http://chumby.local", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .submitLabel(.done)
-                        .onSubmit { connect() }
-                    Button("Connect") { connect() }.disabled(address.isEmpty || address == model.address)
-                    if let f = model.failed("connect") { FailNote(text: f) }
-                } label: {
-                    // A tile like Restart's and Reboot's above it, so its words start in their column; the reach words and colours are the app's one set (amber "Can't reach the Mac", red only when the Chumby itself is down).
-                    HStack(spacing: 14) {
-                        Image(systemName: model.unreachable ? "wifi.exclamationmark" : "wifi").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
-                            .frame(width: 32, height: 32).background(model.dead ? ChumbyPalette.remove(dark) : model.offline ? ChumbyPalette.away : ChumbyPalette.on, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        Text(model.unreachable ? (model.dead ? "The Chumby isn’t answering" : model.reachWords) : "Connected").font(.body.weight(.semibold))
+        ScrollViewReader { scroll in
+            TwoPane {
+                PageTitle("Enjoy tinkering?")
+                // CI's still of the Backup words (-pose backup): it comes first, in view without a scroll
+                if ChumbyModel.pose == "backup" { BackupAlarmSettings() }
+                ReachRow()
+                PinnedSection(reading: $reading, allShown: $pinsShown)
+                NightSettings()
+                NotifySettings()
+                if ChumbyModel.pose != "backup" { BackupAlarmSettings() }
+                if !wide { xWidget }
+                } right: {
+                Section {
+                    Button { confirm = "restart" } label: {
+                        SettingRow(icon: "arrow.clockwise", tile: ChumbyPalette.hex(0x2c5bae), title: "Restart widgets", detail: "The screen’s back in about 2 minutes")
                     }
-                    .padding(.vertical, 2)
-                }
-            } header: { SectionHead(icon: "wrench.and.screwdriver.fill", text: "The Chumby") }
-            if wide { xWidget }
-            Text("Black Chumby photo: Edward Yanquen, Wikimedia Commons, CC BY 2.0, cut out and retouched. Octopus and wordmark: Chumby’s own artwork, from this device.").font(.caption2).foregroundStyle(.secondary).listRowBackground(Color.clear)
+                    .buttonStyle(.plain)
+                    .confirmationDialog("Restart the widgets? The screen goes away for about two minutes.", isPresented: .init(get: { confirm == "restart" }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
+                        Button("Restart", role: .destructive) { model.restart(false) }
+                    }
+                    if let f = model.failed("restart") { FailNote(text: f) }
+                    Button { confirm = "reboot" } label: {
+                        SettingRow(icon: "power", tile: ChumbyPalette.hex(0xd9483b), title: "Reboot the Chumby", detail: "Back in a few minutes")
+                    }
+                    .buttonStyle(.plain)
+                    .confirmationDialog("Reboot the Chumby? It takes a few minutes to come back.", isPresented: .init(get: { confirm == "reboot" }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
+                        Button("Reboot", role: .destructive) { model.restart(true) }
+                    }
+                    if let f = model.failed("reboot") { FailNote(text: f) }
+                    // The connection, folded away while it works: one line saying so, in the Chumby's own card (alone it was a
+                    // one-row capsule). Open by itself when it doesn't. No address on the line: that's plumbing while it
+                    // works; it's in the field inside (designer, 11-11).
+                    DisclosureGroup(isExpanded: $connection) {
+                        TextField("http://chumby.local", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .submitLabel(.done)
+                            .onSubmit { connect() }
+                        Button("Connect") { connect() }.disabled(address.isEmpty || address == model.address)
+                        if let f = model.failed("connect") { FailNote(text: f) }
+                    } label: {
+                        // A tile like Restart's and Reboot's above it, so its words start in their column; the reach words and colours are the app's one set (amber "Can't reach the Mac", red only when the Chumby itself is down).
+                        HStack(spacing: 14) {
+                            Image(systemName: model.unreachable ? "wifi.exclamationmark" : "wifi").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                                .frame(width: 32, height: 32).background(model.dead ? ChumbyPalette.remove(dark) : model.offline ? ChumbyPalette.away : ChumbyPalette.on, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            Text(model.unreachable ? (model.dead ? "The Chumby isn’t answering" : model.reachWords) : "Connected").font(.body.weight(.semibold))
+                        }
+                        .padding(.vertical, 2)
+                    }
+                } header: { SectionHead(icon: "wrench.and.screwdriver.fill", text: "The Chumby") }
+                if wide { xWidget }
+                Text("Black Chumby photo: Edward Yanquen, Wikimedia Commons, CC BY 2.0, cut out and retouched. Octopus and wordmark: Chumby’s own artwork, from this device.").font(.caption2).foregroundStyle(.secondary).listRowBackground(Color.clear)
+            }
+            // For the build's shots (-pose pinsscrolled): Tinker scrolled to the last pin rows and See all, from its first
+            // drawn frames (a simulator drag timed out or did nothing in three postures on ffa7d68).
+            .task {
+                guard ChumbyModel.pose == "pinsscrolled" else { return }
+                await PoseClock.frames()
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                withAnimation(.snappy) { scroll.scrollTo("pinsall", anchor: .bottom) }
+            }
         }
         .seaList()
         .onAppear { address = model.address; if model.unreachable { connection = true } }
         // Pins asked for as Tinker appears and again each time the app comes to the front (PinStore.load is patient).
         .task(id: phase) { if phase == .active { await PinStore.shared.load() } }
         .navigationDestination(isPresented: $pinsShown) { PinsPage().holdsWhileMoving("pins") }
+        // Each pin's thumbnail (and the newest one's cover) decoded off the main thread as the list arrives, so See all's
+        // rows have their pictures from the push's first frame.
+        .onReceive(PinStore.shared.$pins.receive(on: DispatchQueue.main)) { PinArt.shared.prepare($0) }
+        // For the film: timed from Tinker's first drawn frames, not from its appearing (the launch can still hold the
+        // screen then), so the push never lands on the launch's own work.
         .task {
             guard ChumbyModel.pose == "pinsedit" else { return }
-            try? await Task.sleep(nanoseconds: 2_500_000_000); pinsShown = true
+            await PoseClock.frames()
+            SwipeLog.mark("pins: tinker drawn")
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            SwipeLog.mark("pins: push asked")
+            pinsShown = true
         }
         // A pin's notification tapped: its article, once the list has it (asked for again if it doesn't yet). Only the
         // one value is watched: the page isn't redrawn for every change to the pins (the section under it is).

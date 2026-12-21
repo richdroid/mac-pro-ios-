@@ -1,5 +1,8 @@
 import SwiftUI
 import ImageIO
+#if canImport(UIKit)
+import UIKit
+#endif
 #if canImport(SafariServices) && canImport(UIKit)
 import SafariServices
 #endif
@@ -60,6 +63,9 @@ struct Pin: Decodable, Identifiable, Equatable {
     @Published private(set) var failed = false
     // A pin's notification tapped: Tinker opens that article once the list has it.
     @Published var opening: String?
+    // A removal the Mac didn't take: said once, in plain words, where the pin comes back (gate B 12-20: it came back with
+    // no word).
+    @Published var refused: String?
     // Taken off here and not yet gone from the Mac's answer: kept off the list, so a reading that crosses the delete
     // never brings the row back for a moment.
     private var removed: Set<String> = []
@@ -172,10 +178,21 @@ struct Pin: Decodable, Identifiable, Equatable {
         pins.removeAll { $0.id == p.id }
         keep(pins)
         PinArt.shared.forget(p.id)
-        guard let r = Self.request("/" + p.id, method: "DELETE") else { return }
+        if refused != nil { refused = nil }
+        // The build's sample pins (-pose pins…) live only here.
+        guard !ChumbyModel.pose.hasPrefix("pins"), let r = Self.request("/" + p.id, method: "DELETE") else { return }
         Task {
             let ok = ((try? await URLSession.shared.data(for: r))?.1 as? HTTPURLResponse).map { $0.statusCode == 200 || $0.statusCode == 404 } ?? false
-            if !ok { removed.remove(p.id) }
+            guard !ok else { return }
+            // Back in its place at once, said once, then the Mac's own list.
+            removed.remove(p.id)
+            let t = p.shownTitle, short = t.count > 48 ? String(t.prefix(46)).trimmingCharacters(in: .whitespaces) + "…" : t
+            withAnimation(.snappy) {
+                if !pins.contains(where: { $0.id == p.id }) { pins.append(p); pins.sort { $0.t > $1.t } }
+                refused = "The Mac didn’t take “\(short)” off, so it’s still pinned."
+            }
+            keep(pins)
+            await refresh()
         }
     }
 }
@@ -203,6 +220,14 @@ struct Pin: Decodable, Identifiable, Equatable {
             if await !Self.onDisk(p.id) { await fetch(p) }
             guard let img = await Self.decode(Self.file(p.id), max: s.pixels) else { asked.remove(Self.key(p.id, s)); return }
             withAnimation(.easeOut(duration: 0.2)) { images[Self.key(p.id, s)] = img }
+        }
+    }
+    // Every pin's thumbnail and the newest one's cover, decoded off the main thread while Tinker shows, so See all's rows
+    // arrive with their pictures in the push's first frame instead of a frame or more later (gate 12-20).
+    func prepare(_ pins: [Pin]) {
+        for (i, p) in pins.enumerated() where p.hasImage {
+            if i == 0 { want(p, .cover) }
+            want(p, .thumb)
         }
     }
     // The picture onto the disk (from a push too, so the cover is ready before the app is opened).
@@ -315,10 +340,14 @@ struct PinCover: View {
     var body: some View {
         let dark = scheme == .dark
         Button(action: open) {
+            // Every part at its ideal height and the whole set from the row's top: folded, the list gave the row a few
+            // points less than the words wanted, the summary lost its third line and what was left sat centred, a 10 pt
+            // band of glass over the photo and as much again under the byline (gate 12-20, pins-*-closed).
             VStack(alignment: .leading, spacing: 0) {
                 Color.clear.aspectRatio(16 / 9, contentMode: .fit)
                     .overlay { PinPicture(pin: pin, size: .cover) }
-                    .clipped()
+                    // The card's own top corners (the list's section corner), so the photo fills its rounded square.
+                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: SoloCard.radius, topTrailingRadius: SoloCard.radius, style: .continuous))
                 VStack(alignment: .leading, spacing: 6) {
                     Text("\(pin.source) · \(pinnedWhen)")
                         .font(.footnote.weight(.semibold)).foregroundStyle(ChumbyPalette.acc(dark)).lineLimit(1)
@@ -326,12 +355,15 @@ struct PinCover: View {
                         .multilineTextAlignment(.leading).lineLimit(4).fixedSize(horizontal: false, vertical: true)
                     if let b = pin.blurb {
                         Text(b).font(.subheadline).foregroundStyle(ChumbyPalette.sub(dark)).multilineTextAlignment(.leading).lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    if let by = byline { Text(by).font(.footnote).foregroundStyle(ChumbyPalette.sub(dark)).lineLimit(1) }
+                    if let by = byline { Text(by).font(.footnote).foregroundStyle(ChumbyPalette.sub(dark)).lineLimit(1).fixedSize(horizontal: false, vertical: true) }
                 }
                 .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -403,6 +435,8 @@ struct PinnedSection: View {
     @ObservedObject private var store = PinStore.shared
     @Environment(\.colorScheme) private var scheme
     @Binding var reading: ReaderItem?
+    // See all, pushed by Tinker's one destination for it (a NavigationLink here as well gave the page two ways in).
+    @Binding var allShown: Bool
     var dark: Bool { scheme == .dark }
     static func ago(_ d: Date, now: Date = Date()) -> String { pinAgo(d, now: now) }
     var body: some View {
@@ -414,13 +448,22 @@ struct PinnedSection: View {
                 ForEach(store.pins.dropFirst().prefix(3)) { p in
                     PinRow(pin: p) { reading = p.reader }
                 }
-                if store.pins.count > 1 {
-                    NavigationLink {
-                        PinsPage().holdsWhileMoving("pins")
-                    } label: {
-                        Text("See all \(store.pins.count)").font(.body.weight(.semibold)).foregroundStyle(.tint)
+                // From one pin on, so the only pin can be taken off too (gate 12-20): removal lives on that page. With one
+                // pin there is nothing more to see, so the row says what it's for.
+                Button {
+                    SwipeLog.mark("pins: push asked")
+                    allShown = true
+                } label: {
+                    HStack {
+                        Text(store.pins.count == 1 ? "Edit pins" : "See all \(store.pins.count)").font(.body.weight(.semibold)).foregroundStyle(.tint)
+                        Spacer(minLength: 8)
+                        NavChevron()
                     }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .id("pinsall")
+                if let r = store.refused { FailNote(text: r, dismiss: { store.refused = nil }) }
             } else {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(store.loaded ? (store.failed ? "Can’t reach the Mac" : "Nothing pinned yet") : "Looking for your pins…").font(.body.weight(.semibold))
@@ -434,13 +477,18 @@ struct PinnedSection: View {
 }
 
 // Every pin, newest first, by when it was pinned: Today, This week, Earlier. Pushed from Tinker (the system's Back and
-// edge swipe). Edit / Done at the title row's end; in Edit each row's red disc takes it off at once, and the List's own
-// row removal closes the gap (12-20: "the animation when i remove a pinned article is low fps": the row faded by hand
-// and then the whole Tinker list was re-laid in a spring).
+// edge swipe). Edit / Done at the title row's end; in Edit each row's red disc takes it off, and the List's own row
+// removal closes the gap (12-20: "the animation when i remove a pinned article is low fps": the row faded by hand and
+// then the whole Tinker list was re-laid in a spring).
+// The List's removal fades the leaving row while the row under it slides up over it, so two headlines printed on top of
+// each other for about 100 ms (gate 12-20; the 12-15 gate had closed exactly that). So the leaving row's words and disc go
+// first, in 80 ms, and only then is it removed: what the next row covers is empty glass.
 struct PinsPage: View {
     @ObservedObject private var store = PinStore.shared
+    @Environment(\.dismiss) private var dismiss
     @State private var editing = false
     @State private var reading: ReaderItem?
+    @State private var leaving: Set<String> = []
     struct PinGroup: Identifiable { let id: String; let icon: String; let pins: [Pin] }
     var groups: [PinGroup] {
         let cal = Calendar.current, now = Date()
@@ -450,7 +498,23 @@ struct PinsPage: View {
         for p in store.pins { if p.when >= today { t.append(p) } else if p.when >= week { w.append(p) } else { e.append(p) } }
         return [PinGroup(id: "Today", icon: "sun.max.fill", pins: t), PinGroup(id: "This week", icon: "calendar", pins: w), PinGroup(id: "Earlier", icon: "clock", pins: e)].filter { !$0.pins.isEmpty }
     }
+    func takeOff(_ p: Pin) {
+        guard !leaving.contains(p.id) else { return }
+        withAnimation(.linear(duration: 0.08)) { _ = leaving.insert(p.id) }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 90_000_000)
+            withAnimation(.snappy) {
+                store.remove(p)
+                if store.pins.isEmpty { editing = false }
+            }
+            // Kept hidden until the row has closed (its cell is drawn as it was for the whole removal), then let go, so a
+            // pin the Mac refused comes back seen.
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            leaving.remove(p.id)
+        }
+    }
     var body: some View {
+        let _ = SwipeLog.mark("pins: page body")
         List {
             PageTitle("Pinned to read") {
                 if !store.pins.isEmpty || editing {
@@ -458,18 +522,17 @@ struct PinsPage: View {
                         .font(.body.weight(editing ? .semibold : .regular)).foregroundStyle(.tint)
                 }
             }
+            if let r = store.refused {
+                FailNote(text: r, dismiss: { store.refused = nil }).listRowBackground(GlassRow())
+            }
             if store.pins.isEmpty {
                 Text("Nothing pinned now.").foregroundStyle(.secondary).listRowBackground(GlassRow())
             }
             ForEach(groups) { g in
                 Section {
                     ForEach(g.pins) { p in
-                        PinRow(pin: p, editing: editing, remove: {
-                            withAnimation(.snappy) {
-                                store.remove(p)
-                                if store.pins.isEmpty { editing = false }
-                            }
-                        }) { reading = p.reader }
+                        PinRow(pin: p, editing: editing, remove: { takeOff(p) }) { reading = p.reader }
+                            .opacity(leaving.contains(p.id) ? 0 : 1)
                     }
                     .listRowBackground(GlassRow())
                 } header: { SectionHead(icon: g.icon, text: g.id) }
@@ -481,12 +544,48 @@ struct PinsPage: View {
         #if canImport(SafariServices) && canImport(UIKit)
         .fullScreenCover(item: $reading) { ReaderSheet(url: $0.url).ignoresSafeArea() }
         #endif
-        // For the build's film: Edit, the second pin taken off, Done.
+        // For the build's film (-pose pinsedit), timed from the push having landed (its first drawn frames, then the
+        // slide over), so no step overlaps the push: Edit, the second pin taken off, the last pin of a group taken off
+        // (its heading goes too), Done, then Back.
         .task {
+            await PoseClock.frames()
+            SwipeLog.mark("pins: page drawn")
             guard ChumbyModel.pose == "pinsedit" else { return }
-            try? await Task.sleep(nanoseconds: 2_000_000_000); withAnimation(.snappy) { editing = true }
-            try? await Task.sleep(nanoseconds: 1_500_000_000); if store.pins.count > 1 { let p = store.pins[1]; Haptic.fire(.tick); withAnimation(.snappy) { store.remove(p) } }
+            var waited = 0
+            while NavTransit.shared.inFlight, waited < 100 { waited += 1; try? await Task.sleep(nanoseconds: 50_000_000) }
+            SwipeLog.mark("pins: push landed")
+            try? await Task.sleep(nanoseconds: 1_500_000_000); withAnimation(.snappy) { editing = true }
+            try? await Task.sleep(nanoseconds: 1_500_000_000); if store.pins.count > 1 { Haptic.fire(.tick); takeOff(store.pins[1]) }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if let alone = groups.last(where: { $0.pins.count == 1 })?.pins.first { Haptic.fire(.tick); takeOff(alone) }
             try? await Task.sleep(nanoseconds: 2_000_000_000); withAnimation(.snappy) { editing = false }
+            try? await Task.sleep(nanoseconds: 2_000_000_000); dismiss()
         }
     }
 }
+
+// For the build's films: waits for frames the display has really drawn (two display ticks after the call), so a pose's
+// clock starts from what's on screen, never from a view's appearing while the launch or a push still holds the frame.
+@MainActor enum PoseClock {
+    static func frames(_ n: Int = 2) async {
+        #if canImport(UIKit)
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in FrameTicker(n) { c.resume() }.start() }
+        #endif
+    }
+}
+#if canImport(UIKit)
+@MainActor private final class FrameTicker: NSObject {
+    private var left: Int
+    private let done: () -> Void
+    private var link: CADisplayLink?
+    init(_ n: Int, _ done: @escaping () -> Void) { left = max(n, 1); self.done = done }
+    // The link holds the ticker until the last tick lets it go.
+    func start() { let l = CADisplayLink(target: self, selector: #selector(tick)); link = l; l.add(to: .main, forMode: .common) }
+    @objc private func tick() {
+        left -= 1
+        guard left <= 0 else { return }
+        link?.invalidate(); link = nil
+        done()
+    }
+}
+#endif
