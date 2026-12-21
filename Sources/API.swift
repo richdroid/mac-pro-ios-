@@ -439,7 +439,7 @@ struct API {
         let (data, response) = try await session.data(for: r)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 { throw APIError.signInNeeded }
-        if code == 404 { throw APIError.message("The Mac’s bridge can’t sign Claude in yet.") }
+        if code == 404 { throw APIError.message("The Mac dashboard can’t sign Claude in yet. Restart it under Connections.") }
         if let a = try? JSONDecoder().decode(ClaudeLogin.self, from: data) { return a }
         throw APIError.status(code)
     }

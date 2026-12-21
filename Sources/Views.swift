@@ -1850,6 +1850,8 @@ struct AppsTab: View {
     // was asked and stayed. The two were offered side by side in one alert here (audit, 2026-11-10).
     @State private var forcing: Status.App?
     @State private var working: Int?
+    // A hide or show out to the Mac (its own state: the Quit capsule's spinner is for quitting only).
+    @State private var hiding: Int?
     func quit(_ a: Status.App, force: Bool) async {
         working = a.pid; defer { working = nil }
         if let e = await model.run(force ? "app-kill" : "app-quit", ["pid": a.pid]) { say("\(a.pid)", "Didn’t quit: " + e); return }
@@ -1914,8 +1916,10 @@ struct AppsTab: View {
         .contentShape(Rectangle())
     }
     // Hide or Show one app on the Mac; the next reading carries its new state into the menu.
+    // Never dims the rows while it waits (the label stays as it is; a second press while one is out does nothing).
     func setHidden(_ a: Status.App, _ hide: Bool) async {
-        working = a.pid; defer { working = nil }
+        guard hiding == nil else { return }
+        hiding = a.pid; defer { hiding = nil }
         if let e = await model.run(hide ? "app-hide" : "app-show", ["pid": a.pid]) { say("\(a.pid)", (hide ? "Didn’t hide: " : "Didn’t show: ") + e); return }
         say("\(a.pid)", hide ? "Hidden on the Mac" : "Showing on the Mac", ok: true)
     }
@@ -1956,7 +1960,6 @@ struct AppsTab: View {
                                 Button(role: .destructive) { pending = a } label: { Label("Quit…", systemImage: "xmark.circle") }
                             } label: { appLabel(a) }
                                 .buttonStyle(.plain)
-                                .disabled(working != nil)
                                 .accessibilityIdentifier("apps.row.\(a.name)")
                         } else {
                             appLabel(a)

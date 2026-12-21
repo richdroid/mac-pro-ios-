@@ -552,7 +552,7 @@ struct UpgradeView: View {
                 standing(f)
                 if f.phase != "idle" && f.phase != "done" && !(away && f.underWay) { room(f, s) }
             } else if feed.unsupported {
-                Section { Text("The Mac’s bridge doesn’t report upgrades yet. It does after its next restart.").foregroundStyle(.secondary) }
+                Section { Text("The Mac dashboard doesn’t report upgrades yet. It will once it restarts.").foregroundStyle(.secondary) }
             } else {
                 Section { HStack { ProgressView(); Text("Asking the Mac where the upgrade stands…").foregroundStyle(.secondary) } }
             }
