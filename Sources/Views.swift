@@ -1925,6 +1925,8 @@ struct AppsTab: View {
     @ViewBuilder func appLabel(_ a: Status.App) -> some View {
         HStack(spacing: 12) {
             Image(systemName: Self.symbol(a.name)).font(.body).foregroundStyle(macBlue).frame(width: 26, height: 22)
+                // Where its menu's item opens over it, for the build's touches when DeviceHub's tree misses the item.
+                .findSpot("apps.icon." + a.name.replacingOccurrences(of: " ", with: "_"))
             VStack(alignment: .leading) {
                 // One line each, so the CPU figure coming and going with each reading never changes the row's height.
                 Text(a.name).lineLimit(1).foregroundStyle(.primary)

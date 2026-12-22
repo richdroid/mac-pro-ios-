@@ -80,6 +80,9 @@ jobs:
             return 1
           }
           MAC=local.macpro.MacPro
+          # Where the app laid out a control (-findBack YES: Caches/back-at.txt "spot NAME x y"), as touch fractions.
+          caches() { local c; c=$(xcrun simctl get_app_container "$DEVICE" $MAC data 2>/dev/null) && echo "$c/Library/Caches"; }
+          spot() { local c; c=$(caches) && awk -v n="$1" '$1 == "spot" && $2 == n {print $3" "$4}' "$c/back-at.txt" 2>/dev/null | head -1; }
           PORT=9001
           film() {
             local n=$1 d=$2 tail=$3 touches=$4; shift 4
@@ -150,14 +153,14 @@ jobs:
             # item can't be found.
             # A menu item reaches DeviceHub's tree up to ~8 s after the menu opens (CI 6d7ccad): tried again 3 s later; on a
             # miss the tree is logged and the menu closed, so the next row can be tapped. The mock's apps are put back first.
-            Tr() { echo "tap '$1' || ( sleep 3 && $D \"$DEVICE\" tap '$1' ) || ( ( $D \"$DEVICE\" tree | head -60 || true ) && ( $D \"$DEVICE\" tap 'Dismiss context menu' || true ) && false )"; }
-            SHOW=$(Tr 'Show on the Mac'); HIDE=$(Tr 'Hide on the Mac')
+            # Round 3b: then by place, the row's icon, which the menu's one item opens over (BackFinder's spot).
+            Tr() { echo "tap '$1' || ( sleep 3 && $D \"$DEVICE\" tap '$1' ) || ( at=\$(spot apps.icon.$2) && [ -n \"\$at\" ] && echo \"menu item by place \$at\" && $D \"$DEVICE\" touch \$at 0.08 ) || ( ( $D \"$DEVICE\" tree | head -60 || true ) && ( $D \"$DEVICE\" tap 'Dismiss context menu' || true ) && false )"; }
             curl -s -X POST http://127.0.0.1:9001/mock/reset-apps > /dev/null
-            PRE=9 GAP=3.5 film apps-menu$x $d 4 "tap 'apps.row.Google Chrome';$SHOW;tap apps.row.Terminal;$HIDE;tap apps.row.Terminal;$SHOW;tap 'apps.row.Google Chrome';$HIDE" -tab 1 -pose apps
+            PRE=9 GAP=3.5 film apps-menu$x $d 4 "tap 'apps.row.Google Chrome';$(Tr 'Show on the Mac' Google_Chrome);tap apps.row.Terminal;$(Tr 'Hide on the Mac' Terminal);tap apps.row.Terminal;$(Tr 'Show on the Mac' Terminal);tap 'apps.row.Google Chrome';$(Tr 'Hide on the Mac' Google_Chrome)" -tab 1 -pose apps -findBack YES
             # The mock's 9001 has the Mac's display asleep, as his is: Show says "Shown; the Mac's screen is off". 9025 has it
             # awake: Show brings Chrome in front ("On screen on the Mac", the row "On screen ·"), then Hide puts it back.
             curl -s -X POST http://127.0.0.1:9001/mock/reset-apps > /dev/null
-            PORT=9025 PRE=9 GAP=3.5 film apps-awake$x $d 4 "tap 'apps.row.Google Chrome';$SHOW;tap 'apps.row.Google Chrome';$HIDE" -tab 1 -pose apps
+            PORT=9025 PRE=9 GAP=3.5 film apps-awake$x $d 4 "tap 'apps.row.Google Chrome';$(Tr 'Show on the Mac' Google_Chrome);tap 'apps.row.Google Chrome';$(Tr 'Hide on the Mac' Google_Chrome)" -tab 1 -pose apps -findBack YES
             PORT=9001
             # Keep Playing on Mac (macpro-takeover-1211, merged 12-21): both states still, then pressed and handed back.
             PORT=9071 shot takeover-paused$x $d 11 -tab 6 -pose consoleboard -openLink macproapp://music

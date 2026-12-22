@@ -860,8 +860,11 @@ struct MacHealthView: View {
     // shows the steps on its own screen, this says how it went.
     // Restart the Mac… rides on its line (an action, not a row), unless a part above already offers it.
     func cycleButton(withRestart: Bool) -> some View {
+        // 12 pt down inside the row: the cell clips its content to its own rounded shape, so a capsule at its top-left
+        // corner lost its left end to that 26 pt corner (CI e1f7a76 cycle-ok-portrait, the edge traced the corner's arc).
         Section { MacCycleButton(model: model, extra: withRestart ? AnyView(restartAction) : nil) }
-            .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
+            .listRowSeparator(.hidden)
     }
     var body: some View {
         Group {
