@@ -431,6 +431,13 @@ struct AppIcon: View {
     // never a blank square (gate 3, Delta).
     @State private var none = false
     private var key: String { IconCache.key(app) }
+    init(app: Status.SeedApp, size: CGFloat = 58) {
+        self.app = app
+        self.size = size
+        // Kept on the phone, so the Apps tab's first frame already has every icon (gate A 12-21 round 2: three dark squares,
+        // then each faded in on its own). An icon only changes with a build, which is in its key.
+        _image = State(initialValue: IconCache.known(app))
+    }
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
         ZStack {
@@ -447,7 +454,8 @@ struct AppIcon: View {
         .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
         .accessibilityHidden(true)
         .task(id: key) {
-            if let known = IconCache.images[key] { image = known; return }
+            if image != nil { return }
+            if let known = IconCache.known(app) { image = known; return }
             guard let api = IconCache.api, let i = await IconCache.fetch(app, api: api) else { none = true; return }
             withAnimation(.easeOut(duration: 0.25)) { image = i }
         }
@@ -463,11 +471,25 @@ enum IconCache {
     static func fetch(_ a: Status.SeedApp, api: API) async -> Image? {
         guard let path = a.icon, !path.isEmpty, let d = try? await api.data(path), let i = make(d) else { return nil }
         images[key(a)] = i
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? d.write(to: file(key(a)), options: .atomic)
+        return i
+    }
+    // On disk in Caches, by key: read in the icon's first frame (memory first).
+    private static var folder: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("app-icons", isDirectory: true) }
+    private static func file(_ key: String) -> URL {
+        folder.appendingPathComponent(String(key.map { $0.isLetter || $0.isNumber || $0 == "." ? $0 : "_" }) + ".img")
+    }
+    static func known(_ a: Status.SeedApp) -> Image? {
+        let k = key(a)
+        if let i = images[k] { return i }
+        guard a.icon?.isEmpty == false, let d = try? Data(contentsOf: file(k)), let i = make(d) else { return nil }
+        images[k] = i
         return i
     }
     // As soon as a status names his apps, so the Apps tab opens with their icons already there over a slow link.
     static func prefetch(_ s: Status?, api: API) {
-        for a in s?.iosApps?.apps ?? [] where a.own && images[key(a)] == nil { Task { _ = await fetch(a, api: api) } }
+        for a in s?.iosApps?.apps ?? [] where a.own && known(a) == nil { Task { _ = await fetch(a, api: api) } }
     }
     static func make(_ d: Data) -> Image? {
         #if canImport(UIKit)

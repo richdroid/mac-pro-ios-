@@ -373,9 +373,11 @@ struct MacFilesView: View {
         // One whole-point height for every row; its List insets go on the row's outermost view (folderRow; the files card is one cell):
         // inside the Button's label they were never read and the cell kept the system's (94 pt rows in CI b6a7d55).
         .frame(height: 72)
-        // Each row draws its own separator on its top edge, under the name, to the card's edge (the files card is one
-        // VStack in one cell, 12-21; open flat the left pane's folder rows are cells with the List's own line hidden).
-        .overlay(alignment: .top) { if !first { Divider().padding(.leading, 46).padding(.trailing, -16) } }
+        // Each row draws its own separator on its top edge, under the name (the files card is one VStack in one cell,
+        // 12-21; open flat the left pane's folder rows are cells with the List's own line hidden). It stops 16 pt short of
+        // the card's edge, where the system's own separators stop on every other card (gate A 12-21 round 2: these ran to
+        // the edge, three trailing insets on one screen open flat).
+        .overlay(alignment: .top) { if !first { Divider().padding(.leading, 46) } }
         .contentShape(Rectangle())
     }
     // The first row of the files card (one column: folders, then files; open flat the right pane's files alone).

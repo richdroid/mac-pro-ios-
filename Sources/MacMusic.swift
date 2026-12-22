@@ -474,22 +474,22 @@ final class MacMusicStore: ObservableObject {
         guard !pending.contains("continue") else { return }
         pending.insert("continue"); if sayFor == "continue" { say = nil }
         defer { pending.remove("continue") }
-        guard await PhoneMusic.authorize() else { tell("continue", "Allow Mac Pro to use Apple Music (Settings › Apps › Mac Pro) to continue here.", ok: false); return }
+        guard await PhoneMusic.authorize() else { tell("continue", "Allow Apple Music for Mac Pro in Settings first.", ok: false); return }
         let prepAt = Date()
         guard let prep: MacContinue = try? await model.api.macPost("/api/mac/music/continue", ["step": "prepare"], timeout: 30), prep.ok == true else {
             tell("continue", "The Mac couldn’t say what’s playing.", ok: false); return
         }
         if prep.mode == "sender" || phoneHasSong {
             pickRoute += 1
-            tell("continue", "Choose iPhone. The Mac lets the speaker go once AirPlay stops.", ok: true); return
+            tell("continue", "Choose iPhone; the Mac then lets the speaker go.", ok: true); return
         }
         guard let id = prep.storeId else { tell("continue", prep.say ?? "That song isn’t in Apple Music.", ok: false); return }
         do { try await PhoneMusic.load(id) }
-        catch { tell("continue", "Music on this iPhone couldn’t load “\(prep.title ?? "the song")”. The Mac plays on.", ok: false); return }
+        catch { tell("continue", "Couldn’t play it here. The Mac plays on.", ok: false); return }
         let stop: MacActionResult? = try? await model.api.macDo("/api/mac/music/continue", ["step": "stop"], timeout: 15)
         let at = (prep.position ?? 0) + (prep.playing == true ? Date().timeIntervalSince(prepAt) : 0)
         PhoneMusic.play(from: at)
-        tell("continue", stop?.done == true ? "Playing on your iPhone." : "Playing on your iPhone. The Mac didn’t say it stopped.", ok: true)
+        tell("continue", stop?.done == true ? "Playing on your iPhone." : "On your iPhone; the Mac didn’t say it stopped.", ok: true)
         try? await Task.sleep(for: .seconds(1.5)); await read(model)
     }
 
@@ -530,22 +530,22 @@ final class MacMusicStore: ObservableObject {
     func backToPhone(_ model: AppModel, begun: Bool = false) async {
         if !begun { guard begin("handback") else { return } }
         defer { pending.remove("handback") }
-        guard await PhoneMusic.authorize() else { tell("handback", "Allow Mac Pro to use Apple Music (Settings › Apps › Mac Pro) to carry on here.", ok: false); return }
+        guard await PhoneMusic.authorize() else { tell("handback", "Allow Apple Music for Mac Pro in Settings first.", ok: false); return }
         let title = s?.takeover?.title ?? s?.song?.title ?? ""
         // The phone's Music still has the song (the call only paused it): it carries on there, its queue kept. Otherwise the
         // song is loaded from Apple Music before the Mac stops, so a song the phone can't play leaves the Mac playing.
         let onPhone = !title.isEmpty && PhoneMusic.title.map { Self.same($0, title) } == true
         if !onPhone {
-            guard let id = s?.takeover?.storeId else { tell("handback", "Couldn’t find “\(title)” in Apple Music on this iPhone. The Mac plays on.", ok: false); return }
-            do { try await PhoneMusic.load(id) } catch { tell("handback", "Music on this iPhone couldn’t load “\(title)”. The Mac plays on.", ok: false); return }
+            guard let id = s?.takeover?.storeId else { tell("handback", "Not in Apple Music here. The Mac plays on.", ok: false); return }
+            do { try await PhoneMusic.load(id) } catch { tell("handback", "Couldn’t play it here. The Mac plays on.", ok: false); return }
         }
         let asked = Date()
         guard let a: MacTakeoverAnswer = try? await model.api.macPost("/api/mac/music/handback", [:], timeout: 30), a.ok == true else {
-            tell("handback", "The Mac didn’t stop, so your iPhone waits. Try again in a moment.", ok: false); await read(model); return
+            tell("handback", "The Mac didn’t stop. Try again in a moment.", ok: false); await read(model); return
         }
         // The Mac had moved on to another song since: that one, if Apple Music has it.
         if let t = a.title, !Self.same(t, title) {
-            guard let id = a.storeId, (try? await PhoneMusic.load(id)) != nil else { tell("handback", "The Mac paused “\(t)”, but this iPhone couldn’t find it in Apple Music.", ok: false); await read(model); return }
+            guard let id = a.storeId, (try? await PhoneMusic.load(id)) != nil else { tell("handback", "The Mac paused it; it’s not in Apple Music here.", ok: false); await read(model); return }
         }
         PhoneMusic.play(from: a.position ?? 0)
         MusicLog.note(String(format: "handed back in %.1f s", Date().timeIntervalSince(asked)))
@@ -557,7 +557,7 @@ final class MacMusicStore: ObservableObject {
         let rest = 1.2 - Date().timeIntervalSince(handed)
         if rest > 0 { try? await Task.sleep(for: .seconds(rest)) }
         if PhoneRoute.toMac { tell("handback", "Back on your iPhone, AirPlaying to the Mac.", ok: true) }
-        else { pickRoute += 1; tell("handback", "Back on your iPhone. Choose Mac Pro to hear it on \(MacMusicSection.plain(s?.speaker ?? speaker?.name)).", ok: true) }
+        else { pickRoute += 1; tell("handback", "Back on iPhone. Choose Mac Pro for \(MacMusicSection.plain(s?.speaker ?? speaker?.name)).", ok: true) }
         await read(model); kick(model)
     }
 }
@@ -864,7 +864,9 @@ struct MacMusicSection: View {
                 let l = line
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if l.warn { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange) }
-                    Text(l.text).foregroundStyle(.white.opacity(l.warn ? 0.9 : 0.6)).lineLimit(2).contentTransition(.opacity)
+                    // One line, always: a two-line answer pushed the bar, the keys, the capsule and the speaker row down 10 pt
+                    // and back (gate A 12-21 round 2, the handback's failure). Its words are kept short to fit.
+                    Text(l.text).foregroundStyle(.white.opacity(l.warn ? 0.9 : 0.6)).lineLimit(1).minimumScaleFactor(0.75).contentTransition(.opacity)
                 }
                 .font(.footnote)
                 .frame(minHeight: 18, alignment: .top)
