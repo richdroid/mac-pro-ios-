@@ -70,6 +70,13 @@ final class NavStore: ObservableObject {
     @Published var macPage: MacPage?  // Everything on the Mac, or Restart the Mac, on the Control tab's stack
     @Published var settingsOpen = false  // Settings, behind the gear in every tab's bar
     @Published var settingsTab = 0  // the tab whose stack Settings is pushed on (the one the gear was tapped on)
+    // Settings asked for at launch (an old link, widget or saved tab 9): set by the model before the first draw, and held
+    // here as navigation state, not by any one view. Every Status stack the layouts build reads it and shows Settings; a
+    // stack being taken down as the posture settles never clears it. Only his own act does: Back from Settings (a touch
+    // on the screen just before the stack let it go, TouchClock), Status tapped again, or a link to another page
+    // (12-21 gates A and B round 2: lifecycle-held, folded and open flat both landed on Status).
+    @Published var settingsAtLaunch = false
+    func settingsShown(on tab: Int) -> Bool { (settingsOpen && settingsTab == tab) || (tab == 0 && settingsAtLaunch) }
     // The Dashboard's own stack: the same pages, kept apart from Status's and Control's, so a page opened on one tab never
     // turns up on the other's stack too (two pages pushed at once), and re-tapping either tab only closes its own.
     @Published var dashHistory: HistoryMetric?
@@ -177,8 +184,6 @@ final class AppModel: ObservableObject {
     // says: that setting is for a new visit, and a relaunch behind his back read as the app jumping to another tab
     // (Richard, 2026-11-21: "everytime i go back to the app it inexplicably goes to another tab").
     static let leftAtKey = "leftAt"
-    // A launch that asked for Settings (an old link, widget or saved tab 9), until he goes Back from it (StackPages).
-    static var settingsAtLaunch = false
     private static let firstTab: Int = {
         let d = UserDefaults.standard, start = d.object(forKey: "startTab") == nil ? -1 : d.integer(forKey: "startTab")
         // The build's shots name their tab (-tab N).
@@ -198,6 +203,7 @@ final class AppModel: ObservableObject {
     // The macOS page, on Status's stack (its row there), from a link, Handoff or another page.
     func showMacOS() {
         if nav.settingsTab == 0 { nav.settingsOpen = false }
+        nav.settingsAtLaunch = false
         nav.history = nil; nav.processes = nil
         tab = 0; nav.dashPage = .macos
     }
@@ -223,7 +229,7 @@ final class AppModel: ObservableObject {
         // window drew, it came up a black page without its bar (CI 42052bf tab9). No timer (12-21: the 4 s one ran out
         // before open flat's stack settled, CI 529b347 tab9-open on Status): it stays asked for until he leaves Settings
         // himself, so every Status stack the open layouts build again pushes it.
-        Self.settingsAtLaunch = Self.firstTab == 9
+        nav.settingsAtLaunch = Self.firstTab == 9
         let h = UserDefaults.standard.string(forKey: "openHistory").flatMap(HistoryMetric.named)
         let p = UserDefaults.standard.string(forKey: "openProcesses").flatMap(ProcessSort.init(rawValue:))
         // The build's shots of the Control tab's pushed pages (health, a fix under way, back from a restart, the checks).

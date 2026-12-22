@@ -444,6 +444,13 @@ struct API {
         throw APIError.status(code)
     }
     func action(_ name: String, _ body: [String: Any] = [:]) async throws { try await post("/api/action/\(name)", body: body) }
+    // Hide or show one app on the Mac: the bridge's own reading after it (12-21, Richard's ruling on Show: it brings the
+    // app in front of the Console, which then leaves it there). An older bridge answers only {ok}: both nil then.
+    struct AppVisibility: Decodable { var ok: Bool?; var hidden: Bool?; var frontmost: Bool?; var error: String? }
+    func appVisibility(_ show: Bool, pid: Int) async throws -> AppVisibility {
+        let d = try await post("/api/action/" + (show ? "app-show" : "app-hide"), body: ["pid": pid])
+        return (try? JSONDecoder().decode(AppVisibility.self, from: d)) ?? AppVisibility(ok: true)
+    }
     // Where the Mac sends this iPhone's notifications, or `off` to have it forget.
     func pushToken(_ token: String, bundle: String, celsius: Bool, off: Bool) async throws {
         try await post("/api/push/token", body: ["app": "macpro", "bundle": bundle, "token": token, "celsius": celsius, "off": off])

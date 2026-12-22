@@ -85,7 +85,7 @@ final class ScreenHandoff {
     // Where the phone was as Screen opened, in the links' words.
     static func context(_ model: AppModel) -> [String: String] {
         let names = [0: "status", 1: "apps", 2: "claude", 5: "control", 6: "console"]
-        var c: [String: String] = ["tab": model.nav.settingsOpen && model.nav.settingsTab == model.tab ? "settings" : names[model.tab] ?? "status"]
+        var c: [String: String] = ["tab": model.nav.settingsShown(on: model.tab) ? "settings" : names[model.tab] ?? "status"]
         // The macOS page is still "macos" to the Console, as when it was a tab.
         if model.tab == 0, model.nav.dashPage == .macos { c["tab"] = "macos" }
         else if let p = model.macPage { c["item"] = p.rawValue }

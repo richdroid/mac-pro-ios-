@@ -328,7 +328,7 @@ enum MacFollow {
     // The Console page for where he is, or nil where there's none to follow to (the Dashboard itself, Settings, Control's
     // own list, a restart).
     @MainActor static func page(tab: Int, nav n: NavStore) -> String? {
-        if n.settingsOpen && n.settingsTab == tab { return nil }
+        if n.settingsShown(on: tab) { return nil }
         func of(_ p: MacPage?) -> String? {
             switch p {
             case .health: "everything"

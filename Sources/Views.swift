@@ -3,6 +3,7 @@ import SwiftUI
 import WidgetKit
 #if canImport(UIKit)
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 #endif
 
 @main
@@ -572,10 +573,12 @@ struct RootView: View {
             // here too, which swapped the page for the tab's top with no motion at all (Richard, 2026-11-10: "press the
             // button again it jankily goes back no animation"). Only a tab already at its start is rebuilt at the top.
             let n = model.nav
-            let open = (n.settingsOpen && n.settingsTab == t) || (t == 0 && (n.history != nil || n.processes != nil || n.dashPage != nil)) || (t == 1 && n.appHistory != nil) || (t == 2 && n.sessionScreen != nil) || (t == 5 && n.macPage != nil)
+            let open = n.settingsShown(on: t) || (t == 0 && (n.history != nil || n.processes != nil || n.dashPage != nil)) || (t == 1 && n.appHistory != nil) || (t == 2 && n.sessionScreen != nil) || (t == 5 && n.macPage != nil)
                 || (t == 6 && (n.dashHistory != nil || n.dashProcesses != nil || n.dashPage != nil))
             if open {
                 if n.settingsOpen && n.settingsTab == t { n.settingsOpen = false }
+                // Status tapped again on the Settings asked for at launch: his own act, so it's asked for no more.
+                if t == 0 { n.settingsAtLaunch = false }
                 if t == 0 { n.history = nil; n.processes = nil; n.dashPage = nil }
                 if t == 1 { n.appHistory = nil }
                 if t == 2 { n.sessionScreen = nil }
@@ -633,7 +636,7 @@ struct RootView: View {
         // The Mac's Console follows the page he's on (MacFollow).
         .background { MacFollower(nav: model.nav) }
         // NavTransit watches every push and pop from the first (it holds a page's layout under the edge swipe).
-        .onAppear { _ = NavTransit.shared; BackFinder.start(); MacPrefs.shareWithWidgets(); AppBadge.set(updateCount); ShotWindow.apply(); warmMacOS() }
+        .onAppear { _ = NavTransit.shared; TouchClock.install(); BackFinder.start(); MacPrefs.shareWithWidgets(); AppBadge.set(updateCount); ShotWindow.apply(); warmMacOS() }
         // And on the app's icon on the home screen, like the App Store's.
         .onChange(of: updateCount) { _, n in AppBadge.set(n) }
         .onChange(of: accent) { _, _ in MacPrefs.shareWithWidgets() }
@@ -1064,38 +1067,49 @@ struct StackPages: ViewModifier {
     let tab: Int
     let model: AppModel
     @ObservedObject var nav: NavStore
-    // This stack has pushed Settings at launch (a stack built again starts without it, so it pushes again).
-    @State private var pushedAtLaunch = false
+    // This stack shows the Settings asked for at launch (NavStore.settingsAtLaunch). Its own, so a stack built again
+    // starts without it and shows it again, and a stack taken down only ever lets go of its own.
+    @State private var launchShown = false
+    // Pushes of it on this stack: a stack that keeps letting it go by itself isn't pushed forever.
+    @State private var launchPushes = 0
     // Which of a tab's stacks is in the window: the last to come to the front. A stack the open layouts took down never
     // closes Settings on the one that replaced it (12-21, tab9-open).
     @State private var token = UUID()
     @MainActor static var live: [Int: UUID] = [:]
+    private var settingsPresented: Binding<Bool> {
+        Binding(get: { (nav.settingsOpen && nav.settingsTab == tab) || (tab == 0 && nav.settingsAtLaunch && launchShown) }, set: { shown in
+            guard !shown else { return }
+            if tab == 0, nav.settingsAtLaunch {
+                launchShown = false
+                // Let go just after a touch: his Back or edge swipe, and asked for no more. With no touch it was the
+                // layouts taking this stack down or building it again, and the launch's Settings stays asked for: the
+                // stack that replaces it (or this one's root, back in front) shows it again.
+                guard TouchClock.recent else { return }
+                nav.settingsAtLaunch = false
+            }
+            if nav.settingsTab == tab, Self.live[tab].map({ $0 == token }) ?? true { nav.settingsOpen = false }
+        })
+    }
     func body(content: Content) -> some View {
         content
             // Status's histories and processes, or the Dashboard's own (NavStore keeps the two stacks apart).
             .navigationDestination(item: tab == 0 ? $nav.history : tab == 6 ? $nav.dashHistory : Binding<HistoryMetric?>.constant(nil)) { HistoryView(metric: $0).environment(\.onDashboard, tab == 6) }
             // Settings, behind the gear in the bar, on the stack of the tab it was opened from.
-            .navigationDestination(isPresented: Binding(get: { nav.settingsOpen && nav.settingsTab == tab }, set: { if !$0, nav.settingsTab == tab, Self.live[tab].map({ $0 == token }) ?? true { nav.settingsOpen = false } })) {
-                // Shown on this stack (maybe pushed as the stack was built, its root never in front): this one is live,
-                // and at launch it counts as pushed, so Back from it is final.
-                MacSettings(pushed: true).onAppear { Self.live[tab] = token; if AppModel.settingsAtLaunch { pushedAtLaunch = true } }
+            .navigationDestination(isPresented: settingsPresented) {
+                MacSettings(pushed: true).onAppear { Self.live[tab] = token }
             }
-            .task {
+            .task(id: nav.settingsAtLaunch && !launchShown) {
                 Self.live[tab] = token
-                // Settings at launch: each Status stack that comes up pushes it once (the open layouts build theirs again
-                // as the posture settles, and a stack taken down may say Settings closed), so the one he ends up with has
-                // it. No timer (12-21). This stack's root back in front after it pushed, with Settings closed, means he
-                // went Back (or tapped Status again): asked for no more.
-                guard tab == 0, AppModel.settingsAtLaunch else { return }
-                if pushedAtLaunch {
-                    if !(nav.settingsOpen && nav.settingsTab == 0) { AppModel.settingsAtLaunch = false }
-                    return
-                }
+                TouchClock.install()
+                // Settings at launch: pushed on this stack once its root is in the window (pushed before the window drew,
+                // it came up a black page without its bar, CI 42052bf). Asked for by the navigation state, so whichever
+                // stacks the layouts build as the posture settles, the one he ends up with shows it. No timer.
+                guard tab == 0, nav.settingsAtLaunch, !launchShown, launchPushes < 4 else { return }
                 // One turn of the main queue, so the stack this root sits in has taken its destinations.
                 await Task.yield()
-                guard !Task.isCancelled else { return }
-                pushedAtLaunch = true
-                nav.settingsTab = 0; nav.settingsOpen = true
+                guard !Task.isCancelled, nav.settingsAtLaunch else { return }
+                launchPushes += 1
+                launchShown = true
             }
             // All processes, from the tab itself; from a history, that page opens them over itself.
             .navigationDestination(item: tab == 0 && nav.history == nil ? $nav.processes : tab == 6 && nav.dashHistory == nil ? $nav.dashProcesses : Binding<ProcessSort?>.constant(nil)) { ProcessesView(first: $0, model: model) }
@@ -1937,17 +1951,41 @@ struct AppsTab: View {
     }
     // Hide or Show one app on the Mac; the next reading carries its new state into the menu.
     // Never dims the rows while it waits (the label stays as it is; a second press while one is out does nothing).
+    // Show brings the app in front of the Console, which leaves it there until he hides or quits it (Richard, 12-21). Done
+    // is said only when the Mac's answer confirms it (gate B 12-21 round 2: the Mac said ok whatever happened): its own
+    // {hidden, frontmost}, or from an older bridge, its next readings for up to about 4 s.
     func setHidden(_ a: Status.App, _ hide: Bool) async {
         guard hiding == nil else { return }
         hiding = a.pid; defer { hiding = nil }
-        if let e = await model.run(hide ? "app-hide" : "app-show", ["pid": a.pid]) { say("\(a.pid)", (hide ? "Didn’t hide: " : "Didn’t show: ") + e); return }
-        say("\(a.pid)", hide ? "Hidden on the Mac" : "Showing on the Mac", ok: true)
+        let answer: API.AppVisibility
+        do { answer = try await model.api.appVisibility(!hide, pid: a.pid) }
+        catch { say("\(a.pid)", (hide ? "Didn’t hide: " : "Didn’t show: ") + AppModel.say(error)); return }
+        let done = hide ? "Hidden on the Mac" : "On screen on the Mac"
+        let notDone = hide ? "Didn’t hide: it’s still on screen on the Mac" : "Didn’t show: it’s still hidden on the Mac"
+        if answer.ok == false { say("\(a.pid)", (hide ? "Didn’t hide: " : "Didn’t show: ") + (answer.error ?? "the Mac said no")); await model.refresh(); return }
+        if let h = answer.hidden {
+            let confirmed = hide ? h : (!h && answer.frontmost != false)
+            await model.refresh()
+            say("\(a.pid)", confirmed ? done : notDone, ok: confirmed)
+            return
+        }
+        for i in 0..<6 {
+            await model.refresh()
+            if let now = model.status?.apps.first(where: { $0.pid == a.pid }) {
+                if now.hidden == hide { say("\(a.pid)", done, ok: true); return }
+            } else if i > 0 {
+                return  // quit meanwhile: its row is gone
+            }
+            try? await Task.sleep(nanoseconds: 700_000_000)
+        }
+        say("\(a.pid)", notDone)
     }
-    // A hidden app says so first, so after the 3 s note the row still tells him (gate B 12-21).
+    // Hidden is the rule on his Mac (the Console hides what isn't in use), so a hidden app's row reads as any other; the one
+    // he has shown says "On screen" (Richard, 12-21). The Console and an older Mac's rows say neither.
     static func figures(_ a: Status.App) -> String {
         let mem = Format.memory(a.mem ?? 0), cpu = a.cpu ?? 0
         let f = cpu >= 1 ? "\(mem) · \(Int(cpu.rounded()))% CPU" : mem
-        return a.hidden == true ? "Hidden · " + f : f
+        return a.hideable && a.hidden == false ? "On screen · " + f : f
     }
     var body: some View {
         if side != .right {
@@ -1969,17 +2007,18 @@ struct AppsTab: View {
                     // seemingly actionable r confusing and fucked"). Never a swipe (no swipe-to-delete on glass cards).
                     HStack(spacing: 12) {
                         // The app's name and figures open its menu, the Finder's way: Hide or Show it on the Mac (12-21, the
-                        // feature table's "hide one app"), Quit as the capsule beside it does. The Mac's own Console and Hub,
+                        // feature table's "hide one app"). The Mac's own Console and Hub,
                         // and an older Mac that doesn't say what's hidden, keep a plain row.
                         if a.hideable {
                             Menu {
+                                // Hide or Show only: the Quit capsule beside the row is the one way to quit (gate A 12-21 round 2:
+                                // a "Quit…" here was a second door, drawn blue and red). No identifiers on the items: the
+                                // build's touches find them by their words (an item with one never reached its tree).
                                 if a.hidden == true {
-                                    Button { Task { await setHidden(a, false) } } label: { Label("Show on the Mac", systemImage: "macwindow") }.accessibilityIdentifier("apps.show")
+                                    Button { Task { await setHidden(a, false) } } label: { Label("Show on the Mac", systemImage: "macwindow") }
                                 } else {
-                                    Button { Task { await setHidden(a, true) } } label: { Label("Hide on the Mac", systemImage: "eye.slash") }.accessibilityIdentifier("apps.hide")
+                                    Button { Task { await setHidden(a, true) } } label: { Label("Hide on the Mac", systemImage: "eye.slash") }
                                 }
-                                Divider()
-                                Button(role: .destructive) { pending = a } label: { Label("Quit…", systemImage: "xmark.circle") }
                             } label: {
                                 // A small grey "…" at the label's end says the row opens a menu (gate B 12-21: nothing
                                 // showed it was tappable beside the Quit capsule). One accessibility element with the row's
@@ -1991,7 +2030,7 @@ struct AppsTab: View {
                                 .contentShape(Rectangle())
                                 .accessibilityElement(children: .combine)
                                 .accessibilityAddTraits(.isButton)
-                                .accessibilityHint("Hide, show or quit it on the Mac")
+                                .accessibilityHint("Hide or show it on the Mac")
                                 .accessibilityIdentifier("apps.row.\(a.name)")
                             }
                                 .buttonStyle(.plain)
@@ -3552,3 +3591,45 @@ struct TabBarFade: ViewModifier {
             }
     }
 }
+
+// When a finger was last on the screen, for telling his own Back from a stack the layouts let go of (StackPages, the
+// Settings asked for at launch). A watcher on the window that never recognises anything, holds no touch back and
+// cancels none.
+@MainActor enum TouchClock {
+    private(set) static var last: Date = .distantPast
+    private(set) static var down = 0
+    private(set) static var watching = false
+    // A finger down now, or lifted under 2 s ago: Back's pop or an edge swipe's settle ends well inside that. With no
+    // watcher on the window (none yet), every let-go counts as his, as before: Back must never bring Settings back.
+    static var recent: Bool { !watching || down > 0 || Date().timeIntervalSince(last) < 2 }
+    static func note(down d: Int) { down = max(0, d); last = Date() }
+    static func install() {
+        #if canImport(UIKit)
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for w in scene.windows where !(w.gestureRecognizers ?? []).contains(where: { $0 is TouchWatch }) {
+                let g = TouchWatch(target: nil, action: nil)
+                g.cancelsTouchesInView = false; g.delaysTouchesBegan = false; g.delaysTouchesEnded = false
+                g.delegate = g
+                w.addGestureRecognizer(g)
+            }
+            if scene.windows.contains(where: { ($0.gestureRecognizers ?? []).contains { $0 is TouchWatch } }) { watching = true }
+        }
+        #endif
+    }
+}
+#if canImport(UIKit)
+final class TouchWatch: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private var held = 0
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { held += touches.count; TouchClock.note(down: held) }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) { TouchClock.note(down: held) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+    private func lift(_ touches: Set<UITouch>) {
+        held = max(0, held - touches.count)
+        TouchClock.note(down: held)
+        if held == 0 { state = .failed }
+    }
+    override func reset() { super.reset(); held = 0 }
+}
+#endif
