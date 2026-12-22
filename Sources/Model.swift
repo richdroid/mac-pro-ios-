@@ -81,11 +81,10 @@ final class NavStore: ObservableObject {
     // The same, for a Status stack being built (its first path is read in its init, before it draws).
     static var atLaunch = false
     func settingsShown(on tab: Int) -> Bool { (settingsOpen && settingsTab == tab) || (tab == 0 && settingsAtLaunch) }
-    // The Dashboard's own stack: the same pages, kept apart from Status's and Control's, so a page opened on one tab never
-    // turns up on the other's stack too (two pages pushed at once), and re-tapping either tab only closes its own.
-    @Published var dashHistory: HistoryMetric?
-    @Published var dashProcesses: ProcessSort?
-    @Published var dashPage: MacPage?
+    // Status's own page (Everything, macOS & updates…), kept apart from Control's, so a page opened on one tab never turns
+    // up on the other's stack too, and re-tapping either tab only closes its own. (The Dashboard's stacks went with
+    // flatten 12-22: no door on the Dashboard pushed them.)
+    @Published var statusPage: MacPage?
 }
 
 @MainActor
@@ -136,12 +135,12 @@ final class AppModel: ObservableObject {
     // The open pages, by their old names: read and set through the model, published only by `nav`.
     // History, processes and the Mac's pages open on the stack of the tab in front: the Dashboard's own, or else Status's
     // and Control's.
-    var history: HistoryMetric? { get { tab == 6 ? nav.dashHistory : nav.history } set { if tab == 6 { nav.dashHistory = newValue } else { nav.history = newValue } } }
-    var processes: ProcessSort? { get { tab == 6 ? nav.dashProcesses : nav.processes } set { if tab == 6 { nav.dashProcesses = newValue } else { nav.processes = newValue } } }
+    var history: HistoryMetric? { get { nav.history } set { nav.history = newValue } }
+    var processes: ProcessSort? { get { nav.processes } set { nav.processes = newValue } }
     var sessionScreen: Status.Session? { get { nav.sessionScreen } set { nav.sessionScreen = newValue } }
     var appHistory: String? { get { nav.appHistory } set { nav.appHistory = newValue } }
     // The Mac's pages open on Status's own stack from Status (its chip, Fans & heat, Storage), else on Control's.
-    var macPage: MacPage? { get { tab == 0 ? nav.dashPage : nav.macPage } set { if tab == 0 { nav.dashPage = newValue } else { nav.macPage = newValue } } }
+    var macPage: MacPage? { get { tab == 0 ? nav.statusPage : nav.macPage } set { if tab == 0 { nav.statusPage = newValue } else { nav.macPage = newValue } } }
     // A page asked for before its tab has been on screen (a launch straight onto a page: a notification tapped, the
     // build's -openHistory) is pushed once the tab has drawn. Pushed at once, the tab underneath was never drawn until
     // Back first showed it, and it arrived late and in pieces, open flat a pane at a time (designer, CI 1b744be).
@@ -167,7 +166,7 @@ final class AppModel: ObservableObject {
     @Published var tab = AppModel.firstTab == 3 ? 2 : AppModel.firstTab == 9 || AppModel.firstTab == 4 ? 0 : AppModel.firstTab {
         didSet {
             if tab == 9 { tab = 0; nav.settingsTab = 0; nav.settingsOpen = true }
-            if tab == 4 { tab = 0; nav.dashPage = .macos }
+            if tab == 4 { tab = 0; nav.statusPage = .macos }
             if tab != oldValue {
                 tabSince = Date(); Self.arrivedAt = Date()
                 UserDefaults.standard.set(tab, forKey: "lastTab"); UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.leftAtKey)
@@ -209,7 +208,7 @@ final class AppModel: ObservableObject {
         if nav.settingsTab == 0 { nav.settingsOpen = false }
         nav.settingsAtLaunch = false
         nav.history = nil; nav.processes = nil
-        tab = 0; nav.dashPage = .macos
+        tab = 0; nav.statusPage = .macos
     }
     // Kept in the Keychain too, so a reinstall finds it (SavedAddress).
     @Published var address: String { didSet { SavedAddress.save(address); liveStore.live = nil; lastData = nil; IconCache.api = api } }
@@ -422,7 +421,7 @@ final class AppModel: ObservableObject {
         // Also while the Mac counts as away: its live figures are the quickest sign it's back (a 6 s ask, every second),
         // where the full status could sit 25 s on a request sent while the link was down.
         // Status, or a history opened from the Dashboard (its own stack), whose figure is the live one too.
-        guard tab == 0 || (tab == 6 && nav.dashHistory != nil), !address.isEmpty else { return }
+        guard tab == 0, !address.isEmpty else { return }
         // A reading that failed to come back drops the last one, so the tiles fall back to the full status
         // rather than holding an old number over newer ones.
         // Missed once, the last reading stays: it's dropped only when the Mac counts as unreachable (missed).

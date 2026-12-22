@@ -341,7 +341,7 @@ enum MacFollow {
         }
         func of(_ h: HistoryMetric?) -> String { h?.kind == .temperature ? "temps" : "overview" }
         switch tab {
-        case 0: return n.processes != nil ? "processes" : n.dashPage == .macos ? "updates" : n.dashPage != nil ? of(n.dashPage) : of(n.history)
+        case 0: return n.processes != nil ? "processes" : n.statusPage == .macos ? "updates" : n.statusPage != nil ? of(n.statusPage) : of(n.history)
         case 1, 2: return "activity"
         case 5: return of(n.macPage)
         default: return nil

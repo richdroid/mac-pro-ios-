@@ -90,7 +90,8 @@ struct AlertBanner: View {
         else if a.kind == "usage" { model.show(tab: 3) }
         // Claude needs signing in: the sign-in sheet, over Status.
         else if a.kind == "claude" { model.claudeSignIn = true }
-        else if let m = a.metric.flatMap(HistoryMetric.named) { model.history = m } else { model.tab = 5 }
+        // Anything else (a service down…): Everything, on Status's own stack (flatten 12-22: it changed the tab to Control).
+        else if let m = a.metric.flatMap(HistoryMetric.named) { model.history = m } else { model.macPage = .health }
     }
     func what(_ a: Status.Alert) -> some View {
         HStack(spacing: 12) {

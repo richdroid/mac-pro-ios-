@@ -87,7 +87,7 @@ final class ScreenHandoff {
         let names = [0: "status", 1: "apps", 2: "claude", 5: "control", 6: "console"]
         var c: [String: String] = ["tab": model.nav.settingsShown(on: model.tab) ? "settings" : names[model.tab] ?? "status"]
         // The macOS page is still "macos" to the Console, as when it was a tab.
-        if model.tab == 0, model.nav.dashPage == .macos { c["tab"] = "macos" }
+        if model.tab == 0, model.nav.statusPage == .macos { c["tab"] = "macos" }
         else if let p = model.macPage { c["item"] = p.rawValue }
         else if let h = model.history { c["item"] = h.key }
         else if let s = model.sessionScreen { c["item"] = s.name }

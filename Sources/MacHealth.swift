@@ -437,10 +437,21 @@ struct MacHealthView: View {
     @State private var misses = MissClock()
     // Opens on the health the app last had (Status's chip and the Dashboard's tile already said it), not "Checking the
     // Mac…": the chip said "1 needs a look" and the page it opened said it was checking (designer gate, 2026-11-18).
-    init(model: AppModel) {
+    // Opened for a restart (Control's Restart the Mac…, a deep link): scrolled to the Restart section at its foot.
+    var toRestart = false
+    init(model: AppModel, toRestart: Bool = false) {
         self.model = model
+        self.toRestart = toRestart
         _report = State(initialValue: Self.posed(model.pose)?.report ?? HealthSummary.shared.last)
     }
+    // A link's actions run here, in the part's own detail (flatten 12-22: they were on Connections, a page swapped over
+    // this one): what's under way, what each said, and the question a restart asks.
+    @State private var linkBusy: Set<String> = []
+    @State private var linkOutcomes: [String: MacActionResult] = [:]
+    @State private var linkAsking: (link: MacLink, action: String)?
+    @State private var restartJump = 0
+    @State private var confirmCheck = false
+    @State private var checkFail: String?
     @State private var away = false
     @State private var fixing: Date?
     @State private var fixNote: String?
@@ -713,7 +724,8 @@ struct MacHealthView: View {
 
     // The one way to a restart, in one look wherever it is: red, bordered.
     var restartAction: some View {
-        Button(role: .destructive) { model.macPage = .restart } label: { Text("Restart the Mac…") }
+        // To the Restart section at the page's foot (flatten 12-22: it swapped this page for another).
+        Button(role: .destructive) { restartJump += 1 } label: { Text("Restart the Mac…") }
             .buttonStyle(TintCapsule(tint: .red))
     }
     // One line a part: its sign, its name, a small dot. Tapped, what it is and how it stands (folded and upright under it;
@@ -783,33 +795,58 @@ struct MacHealthView: View {
                     if let n = note(g) { Text(n).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                     actions(g).padding(.top, 4)
                 }
-                // While the Mac is away what the links last said is last known, never current.
-                let lastKnown = down || links.away
-                // A part that is down says so once above; its links' rows beside it could disagree (and did, on a part named
-                // for one link), so it keeps its reason and the way to Connections.
-                if !ls.isEmpty, isBad(g) {
-                    Button("Open Connections") { model.macPage = .links }.font(.subheadline).foregroundStyle(macBlue).padding(.top, 4)
-                } else if !ls.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(ls) { l in
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text(l.name).font(.subheadline)
-                                    Spacer(minLength: 8)
-                                    Text(lastKnown ? (l.up ? "Was up" : l.down ? "Was down" : l.state == "off" ? "Was off" : "Was starting") : (l.up ? "Up" : l.down ? "Down" : l.state == "off" ? "Off" : "Starting")).font(.footnote).foregroundStyle(.secondary)
-                                }
-                                let more = [lastKnown ? nil : l.plainDetail, lastKnown ? nil : l.uptime.map { "running \(Format.span($0))" }].compactMap { $0 }
-                                if !more.isEmpty { Text(more.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-                            }
-                        }
-                    }
-                    .padding(.top, 6)
-                    Button("Open Connections") { model.macPage = .links }.font(.subheadline).foregroundStyle(macBlue).padding(.top, 4)
-                } else if g.id == "oclp" {
-                    Button("Open macOS") { model.showMacOS() }.font(.subheadline).foregroundStyle(macBlue).padding(.top, 4)
-                }
+                // Its links with their own Restart, Reconnect and Fix, and for macOS its facts and Check for updates:
+                // here, not on another page (flatten 12-22).
+                partExtras(g).padding(.top, 6)
             }
             .padding(.vertical, 6)
+        }
+    }
+
+    // What a part holds beyond its line: its links' rows (state, Restart / Reconnect / Fix) and, for macOS, the version,
+    // the patches and Check for updates. In the part's detail folded and upright, and in the card beside it open flat.
+    func partLinks(_ g: MacGroup) -> [MacLink] { (links.value?.links ?? []).filter { g.links.contains($0.id) } }
+    func hasExtras(_ g: MacGroup) -> Bool { !partLinks(g).isEmpty || g.id == "oclp" }
+    @ViewBuilder func partExtras(_ g: MacGroup) -> some View {
+        let ls = partLinks(g)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(ls) { l in
+                LinkRow(link: l, busy: linkBusy.contains(l.id), outcome: linkOutcomes[l.id], first: l.id == ls.first?.id, act: { a in
+                    if a == "bringup" { runLink(l, a) } else { linkAsking = (l, a) }
+                }, asked: linkAsking?.link.id == l.id ? linkAsking?.action : nil,
+                   confirm: { a in linkAsking = nil; runLink(l, a) },
+                   dismiss: { linkAsking = nil },
+                   question: { LinksView.question(l, $0) })
+            }
+            if g.id == "oclp", let st = model.status {
+                LabeledContent("Running", value: "\(st.macos) (\(st.build))").padding(.vertical, 6)
+                Divider()
+                LabeledContent("OpenCore Legacy Patcher", value: st.upgrade.state["oclp_tag"] ?? st.oclp.version).padding(.vertical, 6)
+                if st.upgrade.installed {
+                    Divider()
+                    Button { confirmCheck = true } label: { Text("Check for updates").foregroundStyle(macBlue).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8).contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .confirmationDialog("Check for updates now?", isPresented: $confirmCheck, titleVisibility: .visible) {
+                            Button("Check now") { checkFail = nil; Task { checkFail = await model.run("upgrade-run") } }
+                        } message: { Text("This may restart the Mac.") }
+                        .accessibilityIdentifier("health.macos.check")
+                    if let checkFail { FailText(checkFail) }
+                }
+            }
+        }
+        .font(.subheadline)
+    }
+    func runLink(_ l: MacLink, _ a: String) {
+        guard !linkBusy.contains(l.id) else { return }
+        linkBusy.insert(l.id); linkOutcomes[l.id] = nil
+        Task {
+            let r: MacActionResult
+            do { r = try await model.api.macDo("/api/mac/links/action", ["id": l.id, "action": a, "confirm": true], timeout: a == "bringup" ? 180 : 60) }
+            catch { r = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer, so it’s not known whether that happened. This page checks again by itself." : AppModel.say(error)) }
+            linkBusy.remove(l.id)
+            withAnimation(Motion.quick) { linkOutcomes[l.id] = r }
+            await links.read(model.api, query: "?fresh")
+            await read()
         }
     }
 
@@ -834,18 +871,27 @@ struct MacHealthView: View {
                             row(g, first: g.id == gs.first?.id, flat: flat).place(g.id).ownSeparatorRow()
                                 // Open flat, the part shown on the right is lit on the left.
                                 .listRowBackground(flat && picked?.id == g.id ? Color(white: 0.2) : nil)
+                            // Folded and upright, an open part's links and actions under its line, in its own row.
+                            if !flat, expanded.contains(g.id), hasExtras(g) {
+                                partExtras(g).padding(.leading, 38).padding(.bottom, 8).ownSeparatorRow()
+                            }
                         }
                     }
                     if side == .all, roomy { Section { detailCard } }
                     // Check & restart with Restart the Mac… on its line (12-21); Restart alone if the check can't run.
                     if side == .all, !awaited, !down { cycleButton(withRestart: !badGroups.contains(where: needsRestart)) }
+                    // Restart the Mac at the foot (flatten 12-22: it was a page of its own swapped over this one).
+                    if side == .all, !watch.active { RestartSection(model: model) }
                 }
                 if side == .right {
                     // No heading over it, so its card starts level with the hero beside it.
                     Section { detailCard }
                     if !awaited, !down { cycleButton(withRestart: !badGroups.contains(where: needsRestart)) }
+                    if !watch.active { RestartSection(model: model) }
                 }
             }
+            .onChange(of: restartJump) { _, _ in withAnimation(Motion.quick) { proxy.scrollTo("restart", anchor: .top) } }
+            .task { if toRestart, side != .left { try? await Task.sleep(nanoseconds: 500_000_000); withAnimation(Motion.quick) { proxy.scrollTo("restart", anchor: .top) } } }
             .environment(\.defaultMinListRowHeight, 40)
             .onGeometryChange(for: Bool.self) { $0.size.height > 820 } action: { if side == .all { roomy = $0 } }
             .listSectionSpacing(16)
@@ -987,12 +1033,11 @@ struct MacHealthView: View {
     }
 }
 
-// Restart the Mac: what it checked first, each green or red with what it means; refused while any is red, saying what to
-// fix; one plain question; then the same page becomes "Getting everything up".
-struct MacRestartView: View {
-    @Environment(\.statusBarTop) private var statusBarTop
+// Restart the Mac, the foot of Everything (flatten 12-22: a page of its own before). What it checked first, red checks
+// named and all of them a tap away; refused while any is red, saying what to fix; one plain question. Once asked,
+// Everything above becomes "Getting everything up" (RestartWatch) and this goes.
+struct RestartSection: View {
     let model: AppModel
-    @Environment(\.paneLayout) private var panes
     @ObservedObject private var watch = RestartWatch.shared
     @State private var checks: MacReport?
     @State private var checking = false
@@ -1000,77 +1045,66 @@ struct MacRestartView: View {
     @State private var sending = false
     @State private var failure: String?
     @State private var refused: String?
-    // Once asked from this page, it stays the bring-up page until he leaves it.
-    @State private var restarted = false
+    @State private var allShown = false
 
     @ObservedObject private var health = HealthSummary.shared
     // The programs the Mac says aren't responding that are open apps it can close.
     var stuckApps: [Status.App] { health.stuck.compactMap { n in model.status?.apps.first { $0.name.caseInsensitiveCompare(n) == .orderedSame } } }
     var red: [MacPart] { checks?.parts.filter { $0.bad && $0.part != "restart" } ?? [] }
     var ready: Bool { checks != nil && red.isEmpty && !checking }
-
-    func list(_ side: Side) -> some View {
-        ScrollViewReader { proxy in
-            List {
-                Section { PaneHeading(title: "Restart the Mac", shown: side != .right, roomAbove: false) }
-                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)).listRowSeparator(.hidden)
-                if side != .right {
-                    Section {
-                        ForEach(MacParts.checks, id: \.self) { id in
-                            MacPartRow(id: id, part: checks?.parts.first { $0.part == id }, check: true, pending: checking || (checks == nil && failure == nil) ? "Checking…" : checks == nil ? "Not checked yet" : nil, first: id == MacParts.checks.first).place(id).ownSeparatorRow()
-                        }
-                    } header: { Text("Before it restarts") } footer: {
-                        Text("It has to come back by itself, with no one at the Mac.")
-                    }
-                }
-                if side != .left {
-                    Section {
-                        if !red.isEmpty || (checks == nil && failure != nil && !checking) {
-                            if !red.isEmpty { Label(red.count == 1 ? "Restart waits until \(MacParts.name(red[0].part, check: true)) is green." : "Restart waits until the \(red.count) red checks are green.", systemImage: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red) }
-                            Button { Task { await check() } } label: { Label("Check again", systemImage: "arrow.clockwise") }.disabled(checking)
-                        }
-                        Button(role: .destructive) { asking = true } label: {
-                            HStack { Text("Restart the Mac"); Spacer(); if sending { ProgressView() } }
-                        }
-                        .disabled(!ready || sending)
-                        // Hung off the button, not centred across the fold. The program that isn't responding is offered a
-                        // clean close first, so nothing in it is lost.
-                        .confirmationDialog("Restart the Mac?", isPresented: $asking, titleVisibility: .visible) {
-                            ForEach(stuckApps) { a in
-                                Button("Quit \(a.name) first") { Task { _ = await model.run("app-quit", ["pid": a.pid]); await model.refresh() } }
-                            }
-                            Button("Restart", role: .destructive) { Task { await restart() } }
-                            Button("Cancel", role: .cancel) {}
-                        } message: {
-                            Text(stuckApps.isEmpty ? "The Mac restarts in a minute. The app reconnects by itself." : "\(stuckApps.map(\.name).joined(separator: " and ")) isn’t responding; anything unsaved in it is lost in a restart. The Mac restarts in a minute.")
-                        }
-                        if let refused { FailText(refused) }
-                        if let failure { FailText(failure) }
-                    } footer: {
-                        if checks == nil || checking { Text("Restart waits for the checks.") }
-                        else if red.isEmpty { Text("Everything above is green. Open apps on the Mac close without saving.") }
-                    }
-                }
-            }
-            .contentMargins(.top, 4 + PaneHeading.roomAbove(statusBarTop), for: .scrollContent)
-            .scrollsUnder(side == .right ? 1 : 0)
-            .keepsPlace("macrestart", proxy)
-        }
+    var pending: String? { checking || (checks == nil && failure == nil) ? "Checking…" : checks == nil ? "Not checked yet" : nil }
+    var summary: String {
+        if let pending { return pending }
+        return red.isEmpty ? "All \(MacParts.checks.count) checks are green" : red.count == 1 ? "1 check is red" : "\(red.count) checks are red"
     }
+
     var body: some View {
-        Group {
-            if restarted || watch.active { MacHealthView(model: model) }
-            else if panes { FoldSplit { list(.left) } right: { list(.right) } }
-            else { list(.all) }
+        Section {
+            // Its checks in a line, the red ones named under it, and every check a tap away.
+            Button { withAnimation(Motion.quick) { allShown.toggle() } } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: red.isEmpty ? (checks == nil ? "clock" : "checkmark.circle.fill") : "exclamationmark.triangle.fill")
+                        .foregroundStyle(red.isEmpty ? (checks == nil ? Color.secondary : Color.green) : Color.red).frame(width: 26)
+                    Text(summary).foregroundStyle(Color.primary)
+                    Spacer(minLength: 8)
+                    if checking { ProgressView().controlSize(.small) }
+                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).rotationEffect(.degrees(allShown ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .id("restart")
+            .accessibilityIdentifier("restart.checks")
+            .task { if !watch.active, checks == nil { await check() } }
+            let shown = allShown ? MacParts.checks : red.map(\.part)
+            ForEach(shown, id: \.self) { id in
+                MacPartRow(id: id, part: checks?.parts.first { $0.part == id }, check: true, pending: pending, first: false).place(id).ownSeparatorRow()
+            }
+            if !red.isEmpty || (checks == nil && failure != nil && !checking) || allShown {
+                Button { Task { await check() } } label: { Label("Check again", systemImage: "arrow.clockwise") }.disabled(checking)
+            }
+            Button(role: .destructive) { asking = true } label: {
+                HStack { Label("Restart the Mac", systemImage: "restart"); Spacer(); if sending { ProgressView() } }
+            }
+            .disabled(!ready || sending)
+            .accessibilityIdentifier("restart.go")
+            // The program that isn't responding is offered a clean close first, so nothing in it is lost.
+            .confirmationDialog("Restart the Mac?", isPresented: $asking, titleVisibility: .visible) {
+                ForEach(stuckApps) { a in
+                    Button("Quit \(a.name) first") { Task { _ = await model.run("app-quit", ["pid": a.pid]); await model.refresh() } }
+                }
+                Button("Restart", role: .destructive) { Task { await restart() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(stuckApps.isEmpty ? "The Mac restarts in a minute. The app reconnects by itself." : "\(stuckApps.map(\.name).joined(separator: " and ")) isn’t responding; anything unsaved in it is lost in a restart. The Mac restarts in a minute.")
+            }
+            if let refused { FailText(refused) }
+            if let failure { FailText(failure) }
+        } header: { Text("Restart the Mac") } footer: {
+            if checks == nil || checking { Text("Restart waits for the checks. It has to come back by itself, with no one at the Mac.") }
+            else if !red.isEmpty { Text(red.count == 1 ? "Restart waits until \(MacParts.name(red[0].part, check: true)) is green." : "Restart waits until the \(red.count) red checks are green.") }
+            else { Text("It comes back by itself, with no one at the Mac. Open apps on the Mac close without saving.") }
         }
-        .holdsWhileMoving("macrestart")
-        .modifier(TabBarFade())
-        .background(groupedBackground.ignoresSafeArea())
-        .topEdge()
-        .pushedTitle("Restart the Mac")
-        .animation(Motion.quick, value: checks)
-        .task { if !watch.active { await check() } }
     }
 
     func check() async {
@@ -1094,8 +1128,7 @@ struct MacRestartView: View {
         do {
             let (going, rep) = try await model.api.macRestart()
             if going {
-                watch.asked()
-                withAnimation(Motion.quick) { restarted = true }
+                withAnimation(Motion.quick) { watch.asked() }
             } else {
                 checks = rep
                 refused = rep.parts.first { $0.part == "restart" }?.say ?? "The Mac refused: something above turned red."
@@ -1105,8 +1138,7 @@ struct MacRestartView: View {
             // dropping mid-request) doesn't mean nothing happened: it may be restarting, and the page watches for it.
             // Only a request that never left says "nothing was restarted".
             if let u = error as? URLError, [.timedOut, .networkConnectionLost].contains(u.code) {
-                watch.asked(confirmed: false)
-                withAnimation(Motion.quick) { restarted = true }
+                withAnimation(Motion.quick) { watch.asked(confirmed: false) }
             } else {
                 failure = MacFiles.unreachable(error) ? "Can’t reach the Mac. Nothing was restarted." : AppModel.say(error)
             }

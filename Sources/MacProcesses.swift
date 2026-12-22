@@ -180,22 +180,103 @@ struct ProcessesView: View {
 }
 
 // On the CPU and Memory history screens.
-struct ProcessesLink: View {
-    @EnvironmentObject var model: AppModel
+struct ProcessesCard: View {
+    // On the CPU and Memory histories, the processes by that figure on the page itself (flatten 12-22: they were a page
+    // pushed over the history): the heaviest eight, the rest under Show all. A row asks before quitting, Force after.
+    let model: AppModel
     let sort: ProcessSort
-    var body: some View {
-        Button { model.processes = sort } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "list.bullet.rectangle").foregroundStyle(macBlue)
-                Text("Processes")
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+    struct Pending: Identifiable { let process: MacProcess; let force: Bool; var id: String { "\(process.pid)\(force)" } }
+    @State private var report: ProcessReport?
+    @State private var failed = false
+    @State private var misses = MissClock()
+    @State private var all = false
+    @State private var pending: Pending?
+    @State private var working: Int?
+    @State private var note: String?
+    static let shown = 8
+    var rows: [MacProcess] { sort == .cpu ? report?.cpu ?? [] : report?.mem ?? [] }
+
+    func face(_ p: MacProcess) -> some View {
+        let cpu = String(format: "%.0f%%", p.cpu), mem = Format.memory(p.mem)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(p.plain).font(.body.weight(.semibold)).lineLimit(2)
+                if let purpose = p.purpose { Text(purpose).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+                Text(p.detailLine(sort == .cpu ? mem : "\(cpu) CPU")).font(.caption).foregroundStyle(.tertiary).lineLimit(2)
             }
-            .padding(14)
-            .background(cardFill, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+            Spacer(minLength: 8)
+            if working == p.pid { ProgressView() }
+            else if p.locked != nil { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Can’t be quit from here") }
+            Text(sort == .cpu ? cpu : mem).font(.body.weight(.medium)).monospacedDigit()
         }
-        .buttonStyle(PressStyle())
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
+    }
+    @ViewBuilder func row(_ p: MacProcess) -> some View {
+        if p.locked != nil { face(p) }
+        else {
+            Button { pending = Pending(process: p, force: false) } label: { face(p) }
+                .buttonStyle(.plain)
+                .disabled(working != nil)
+                .accessibilityHint("Asks before quitting")
+                .confirmationDialog(pending.map { $0.force ? "\($0.process.plain) didn’t quit. Force it?" : "Quit \($0.process.plain)?" } ?? "",
+                                    isPresented: .init(get: { pending?.process.pid == p.pid }, set: { if !$0 { pending = nil } }), titleVisibility: .visible, presenting: pending) { q in
+                    Button(q.force ? "Force Quit" : "Quit", role: .destructive) { Task { await quit(q) } }
+                } message: { q in Text(q.force ? "Unsaved work is lost." : "It’s asked to close. Unsaved work may be lost.") }
+        }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(sort == .cpu ? "Using the processors" : "Using memory").font(.headline).padding(.bottom, 6)
+            if let note { FailText(note).padding(.bottom, 4) }
+            if report == nil {
+                if failed { Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary).padding(.vertical, 8) }
+                else { HStack { ProgressView(); Text("Connecting…").foregroundStyle(.secondary) }.padding(.vertical, 8) }
+            }
+            let list = all ? rows : Array(rows.prefix(Self.shown))
+            ForEach(Array(list.enumerated()), id: \.element.id) { n, p in
+                if n > 0 { Divider() }
+                row(p)
+            }
+            if rows.count > Self.shown {
+                Divider()
+                Button { withAnimation(Motion.quick) { all.toggle() } } label: {
+                    HStack {
+                        Text(all ? "Show fewer" : "Show all \(rows.count)").foregroundStyle(macBlue)
+                        Spacer()
+                        Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).rotationEffect(.degrees(all ? 180 : 0))
+                    }
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("procs.all")
+            }
+        }
+        .padding(14)
+        .background(cardFill, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+        .task {
+            while !Task.isCancelled {
+                if pending == nil && working == nil && !model.screenOpen { await load() }
+                try? await Task.sleep(nanoseconds: report != nil && !failed ? 5_000_000_000 : 3_000_000_000)
+            }
+        }
+    }
+    func load() async {
+        do { let r = try await model.api.processes(); misses.hit(); failed = false; if r.cpu != report?.cpu || r.mem != report?.mem { withAnimation(Motion.quick) { report = r } } }
+        catch is CancellationError {}
+        catch { if misses.miss() { failed = report == nil } }
+    }
+    func quit(_ p: Pending) async {
+        working = p.process.pid; defer { working = nil }
+        note = nil
+        do {
+            let gone = try await model.api.quitProcess(p.process, force: p.force)
+            if gone { note = nil }
+            else if p.force { note = "\(p.process.plain) is still running." }
+            else { pending = Pending(process: p.process, force: true) }
+        } catch { note = AppModel.say(error) }
+        await load()
     }
 }
 

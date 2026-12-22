@@ -986,6 +986,8 @@ struct CommandRow: View {
 
 struct UpdatesView: View {
     let model: AppModel
+    // On the macOS & updates page (flatten 12-22): its sections only, the install being that page's own Upgrade steps.
+    var embedded = false
     @StateObject private var feed = FeedReader<UpdatesFeed>("/api/mac/updates")
     @State private var checking = false
     @State private var askBrew = false
@@ -1018,8 +1020,8 @@ struct UpdatesView: View {
                 } label: { HStack { Text(m.checking == true || checking ? "Checking…" : "Check now"); Spacer(); if m.checking == true || checking { ProgressView().controlSize(.small) } } }
                 .disabled(m.checking == true || checking)
                 // Only with something to install: with nothing waiting it led nowhere (designer, CI d9c229c).
-                if m.pending?.isEmpty == false {
-                    Button { model.macPage = nil; model.showMacOS() } label: { HStack { Text("Install from the macOS page"); Spacer(); RowChevron() } }
+                if m.pending?.isEmpty == false, !embedded {
+                    Button { model.macPage = .macos } label: { HStack { Text("Install from the macOS page"); Spacer(); RowChevron() } }
                 }
             } header: { Text("macOS") } footer: {
                 // The one footnote on the page, and only when an update is waiting: the risk is about installing it.
@@ -1027,7 +1029,14 @@ struct UpdatesView: View {
             }
         } else if !feed.away {
             Section { HStack { ProgressView(); Text("Reading what’s installed…").foregroundStyle(.secondary) } }
+        } else if embedded {
+            // Something always there on the merged page, to carry its reads (see body).
+            Section { Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary) } header: { Text("macOS updates") }
         }
+    }
+    func loop() async {
+        if MacConsole.pose == "updateswaiting" { feed.set(Self.posed); return }
+        await feed.loop(model, every: 15)
     }
     @ViewBuilder var oclpSection: some View {
         if let o = feed.value?.oclp {
@@ -1086,16 +1095,22 @@ struct UpdatesView: View {
         }
     }
     var body: some View {
-        ConsolePage(title: "Updates", place: "macupdates", away: feed.away, lastRead: feed.lastRead) {
-            macosSection
-        } right: {
-            oclpSection
-            brewSection
+        Group {
+            if embedded {
+                // The reads ride on the first section alone: on a group of sections a modifier lands on each one.
+                macosSection.taskInFront { await loop() }
+                oclpSection
+                brewSection
+            } else {
+                ConsolePage(title: "Updates", place: "macupdates", away: feed.away, lastRead: feed.lastRead) {
+                    macosSection
+                } right: {
+                    oclpSection
+                    brewSection
+                }
+            }
         }
-        .taskInFront {
-            if MacConsole.pose == "updateswaiting" { feed.set(Self.posed); return }
-            await feed.loop(model, every: 15)
-        }
+        .modifier(OptionalTask(on: !embedded, run: loop))
     }
     static let posed = UpdatesFeed(t: 0, macos: .init(current: "26.7.2 (25G332)", checkedAt: Date().timeIntervalSince1970 * 1000 - 2 * 3_600_000, checking: false, pending: [.init(label: "macOS Tahoe 26.7.3", version: "26.7.3", size: "1.9 GB", restart: true)], error: nil, autoInstall: false, command: "softwareupdate --install --all --restart", risk: "A macOS update removes the OpenCore root patches. Updates go through the macOS page, which patches again after."),
                                    oclp: .init(installed: "3.0.0", latest: "3.0.0-rc.5", latestPre: true, newer: false, patchedFor: "26.7.2", patchedAt: nil, patches: "HEALTHY: macOS 26.7.2 (25G332), OCLP 3.0.0", healthy: true, command: "open -a OpenCore-Patcher"),
@@ -1416,4 +1431,13 @@ struct StartupView: View {
             StartupItem(label: "com.dortania.opencore-legacy-patcher.auto-patch", kind: "agent", domain: "system", path: "/Library/LaunchAgents/com.dortania.opencore-legacy-patcher.auto-patch.plist", program: "/Library/Application Support/Dortania/OpenCore-Patcher.app/Contents/MacOS/OpenCore-Patcher --patch_sys_vol", loaded: true, pid: nil, lastExit: 0, runAtLoad: true, keepAlive: false, interval: nil, disabled: false, protected: nil, editable: false, command: "sudo launchctl bootout gui/501/com.dortania.opencore-legacy-patcher.auto-patch"),
         ])
     }()
+}
+
+// A page's reads, unless it's embedded in another page that runs them on one of its sections.
+struct OptionalTask: ViewModifier {
+    let on: Bool
+    let run: () async -> Void
+    func body(content: Content) -> some View {
+        if on { content.taskInFront { await run() } } else { content }
+    }
 }

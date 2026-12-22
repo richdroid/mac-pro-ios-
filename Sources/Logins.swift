@@ -104,3 +104,81 @@ struct LoginSheet: View {
         #endif
     }
 }
+
+// The saved logins on Control's Passwords card itself (flatten 12-22: they were a sheet behind "Fill a saved login"). A
+// tap asks Face ID and fills it into the Mac's focused field; a swipe deletes it; New sign-in opens its boxes under its
+// row. The Screen keeps LoginSheet: a sheet over a full-screen cover is where it belongs there.
+struct LoginRows: View {
+    let ready: Bool
+    let fill: (_ username: String, _ password: String) async -> String?
+    @State private var saved: [SavedLogin] = []
+    @State private var open = false
+    @State private var username = ""
+    @State private var password = ""
+    @State private var name = ""
+    @State private var keep = false
+    @State private var note: String?
+    @State private var busy: String?
+    @State private var done: String?
+
+    func send(_ key: String, _ u: String, _ p: String) async {
+        busy = key; defer { busy = nil }
+        if let e = await fill(u, p) { withAnimation(Motion.quick) { note = e }; return }
+        withAnimation(Motion.quick) { note = nil; done = key }
+        if key == "new" { username = ""; password = ""; name = ""; keep = false; withAnimation(Motion.quick) { open = false } }
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        withAnimation(Motion.quick) { if done == key { done = nil } }
+    }
+    @ViewBuilder func end(_ key: String) -> some View {
+        if busy == key { ProgressView() }
+        else if done == key { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.green).transition(.opacity).accessibilityLabel("Filled") }
+    }
+    var body: some View {
+        ForEach(saved) { s in
+            Button {
+                Task {
+                    guard busy == nil else { return }
+                    guard let v = await LoginVault.read(s.name) else { withAnimation(Motion.quick) { note = "Face ID didn’t unlock that login." }; return }
+                    await send(s.name, v.0, v.1)
+                }
+            } label: {
+                HStack { Label(s.name, systemImage: "key.fill"); Spacer(minLength: 8); end(s.name) }.contentShape(Rectangle())
+            }
+            .disabled(!ready || (busy != nil && busy != s.name))
+            .accessibilityHint("Fills it into the field you clicked on the Mac")
+        }
+        .onDelete { i in i.forEach { LoginVault.delete(saved[$0].name) }; saved = LoginVault.all() }
+        Button { withAnimation(Motion.quick) { open.toggle() } } label: {
+            HStack {
+                Label("New sign-in", systemImage: "person.badge.key")
+                Spacer(minLength: 8)
+                if busy == "new" || done == "new" { end("new") } else { RowChevron().rotationEffect(.degrees(open ? 90 : 0)) }
+            }
+            .contentShape(Rectangle())
+        }
+        .disabled(!ready)
+        .accessibilityIdentifier("logins.new")
+        .onAppear { saved = LoginVault.all() }
+        if open, ready {
+            #if os(iOS)
+            TextField("Username or email (optional)", text: $username).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.emailAddress)
+            SecureField("Password", text: $password).textContentType(.password)
+            #else
+            TextField("Username or email (optional)", text: $username)
+            SecureField("Password", text: $password)
+            #endif
+            Toggle("Save on this iPhone", isOn: $keep)
+            if keep { TextField("Name, such as Apple or Google", text: $name) }
+            Button(busy == "new" ? "Filling…" : "Fill on Mac") {
+                if keep, !name.isEmpty {
+                    if LoginVault.save(name: name.trimmingCharacters(in: .whitespaces), username: username, password: password) { saved = LoginVault.all() }
+                    else { note = "Couldn’t save that login." }
+                }
+                let u = username, p = password
+                Task { await send("new", u, p) }
+            }
+            .disabled(password.isEmpty || busy != nil || (keep && name.isEmpty))
+        }
+        if let note { FailText(note) }
+    }
+}

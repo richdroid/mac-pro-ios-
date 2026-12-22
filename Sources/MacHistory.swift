@@ -264,7 +264,7 @@ struct HistoryView: View {
         }
     }
     @ViewBuilder var processes: some View {
-        if let sort = ProcessSort(metric: metric) { ProcessesLink(sort: sort) }
+        if let sort = ProcessSort(metric: metric) { ProcessesCard(model: model, sort: sort) }
         // The graphics cards live on the processor's page, there when he looks and out of the way on Status (Richard,
         // 2026-12-09: "have the gpu stuff in a different place thats more like hidden … so i can look whenever its applicable").
         if metric == .cpu { GraphicsCard() }
@@ -312,7 +312,6 @@ struct HistoryView: View {
         .animation(.easeOut(duration: 0.2), value: hours)
         .animation(Motion.quick, value: stale)
         .onChange(of: marksKey, initial: true) { _, k in marksCache = (k, computeMarks()) }
-        .modifier(ProcessesOverHistory(model: model, nav: model.nav))
         .task {
             // A new reading arrives once a minute. Until the first one gets through, it keeps trying every few seconds.
             while !Task.isCancelled {

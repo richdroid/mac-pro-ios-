@@ -101,7 +101,7 @@ enum TransitionTour {
         }
         guard model.pose == "transitions" else { return }
         let steps: [(Double, () -> Void)] = [
-            (3.0, { model.history = .cpu }), (5.0, { model.processes = .cpu }), (7.0, { model.processes = nil }), (8.5, { model.history = nil }),
+            (3.0, { model.history = .cpu }), (5.0, { model.history = nil }), (6.5, { model.processes = .cpu }), (8.5, { model.processes = nil }),
             (10.0, { model.tab = 2 }), (11.0, { model.openSession(key: "chumby") }), (13.0, { model.sessionScreen = nil }),
             (14.5, { model.tab = 0 }), (15.5, { model.openScreen() }), (18.5, { model.screenOpen = false }),
         ]
@@ -573,19 +573,15 @@ struct RootView: View {
             // here too, which swapped the page for the tab's top with no motion at all (Richard, 2026-11-10: "press the
             // button again it jankily goes back no animation"). Only a tab already at its start is rebuilt at the top.
             let n = model.nav
-            let open = n.settingsShown(on: t) || (t == 0 && (n.history != nil || n.processes != nil || n.dashPage != nil)) || (t == 1 && n.appHistory != nil) || (t == 2 && n.sessionScreen != nil) || (t == 5 && n.macPage != nil)
-                || (t == 6 && (n.dashHistory != nil || n.dashProcesses != nil || n.dashPage != nil))
+            let open = n.settingsShown(on: t) || (t == 0 && (n.history != nil || n.processes != nil || n.statusPage != nil)) || (t == 1 && n.appHistory != nil) || (t == 2 && n.sessionScreen != nil) || (t == 5 && n.macPage != nil)
             if open {
                 if n.settingsOpen && n.settingsTab == t { n.settingsOpen = false }
                 // Status tapped again on the Settings asked for at launch: his own act, so it's asked for no more.
                 if t == 0 { n.settingsAtLaunch = false }
-                if t == 0 { n.history = nil; n.processes = nil; n.dashPage = nil }
+                if t == 0 { n.history = nil; n.processes = nil; n.statusPage = nil }
                 if t == 1 { n.appHistory = nil }
                 if t == 2 { n.sessionScreen = nil }
                 if t == 5 { n.macPage = nil }
-                // The Dashboard's page goes back the way Back takes it; rebuilt instead, its stack lost the page with
-                // no motion and pushed it again at once, as the page was still asked for.
-                if t == 6 { n.dashHistory = nil; n.dashProcesses = nil; n.dashPage = nil }
             } else {
                 resets[t, default: 0] += 1
             }
@@ -646,13 +642,6 @@ struct RootView: View {
         .screenCover(isPresented: $model.signInSheet) { SignInView().environmentObject(model) }
         // Claude's sign-in, up here for the same reason: a fold mid-sign-in keeps the code and the step.
         .sheet(isPresented: $model.claudeSignIn) { ClaudeSignInSheet().environmentObject(model) }
-        // Up here, so unfolding doesn't close it and lose what's typed.
-        .sheet(isPresented: $model.signingIn) {
-            LoginSheet { u, p in
-                let filled = u.isEmpty ? p : u + "\t" + p
-                return await model.runSealed("type-text", secret: filled, extra: ["enter": true])
-            }
-        }
     }
 }
 
@@ -1093,7 +1082,7 @@ struct StackPages: ViewModifier {
     func body(content: Content) -> some View {
         content
             // Status's histories and processes, or the Dashboard's own (NavStore keeps the two stacks apart).
-            .navigationDestination(item: tab == 0 ? $nav.history : tab == 6 ? $nav.dashHistory : Binding<HistoryMetric?>.constant(nil)) { HistoryView(metric: $0).environment(\.onDashboard, tab == 6) }
+            .navigationDestination(item: tab == 0 ? $nav.history : Binding<HistoryMetric?>.constant(nil)) { HistoryView(metric: $0) }
             // Settings, behind the gear in the bar, on the stack of the tab it was opened from.
             .navigationDestination(isPresented: settingsPresented) {
                 MacSettings(pushed: true).onAppear { Self.live[tab] = token }
@@ -1102,24 +1091,24 @@ struct StackPages: ViewModifier {
                 Self.live[tab] = token
                 TouchClock.install()
             }
-            // All processes, from the tab itself; from a history, that page opens them over itself.
-            .navigationDestination(item: tab == 0 && nav.history == nil ? $nav.processes : tab == 6 && nav.dashHistory == nil ? $nav.dashProcesses : Binding<ProcessSort?>.constant(nil)) { ProcessesView(first: $0, model: model) }
+            // All processes, from Status itself (a history lists its own processes on its page: flatten 12-22).
+            .navigationDestination(item: tab == 0 && nav.history == nil ? $nav.processes : Binding<ProcessSort?>.constant(nil)) { ProcessesView(first: $0, model: model) }
             .navigationDestination(item: tab == 2 ? $nav.sessionScreen : Binding<Status.Session?>.constant(nil)) { SessionTerminal(session: $0, model: model) }
             .navigationDestination(item: tab == 1 ? $nav.appHistory : Binding<String?>.constant(nil)) { AppPage(file: $0, model: model) }
             // Everything on the Mac, or Restart the Mac, from the Control tab.
             // Everything on the Mac and its other pages: Control's, or the Dashboard's own.
-            .navigationDestination(item: tab == 5 ? $nav.macPage : tab == 0 ? $nav.dashPage : Binding<MacPage?>.constant(nil)) { p in
+            .navigationDestination(item: tab == 5 ? $nav.macPage : tab == 0 ? $nav.statusPage : Binding<MacPage?>.constant(nil)) { p in
                 Group { switch p {
                 case .health: MacHealthView(model: model)
-                case .restart: MacRestartView(model: model)
+                case .restart: MacHealthView(model: model, toRestart: true)
                 // The Mac as a control surface (MacConsole.swift).
                 case .links: LinksView(model: model)
                 case .fans: FansView(model: model)
-                case .updates: UpdatesView(model: model)
+                case .updates: MacOSPage(model: model)
                 case .storage: StorageView(model: model)
                 case .startup: StartupView(model: model)
                 case .actions: MacActionsView(model: model)
-                case .upgrade: UpgradeView(model: model)
+                case .upgrade: MacOSPage(model: model)
                 // The macOS page, from its row on Status (it was a tab until 2026-11-28).
                 case .macos: MacOSPage(model: model)
                 case .notifications: MacNotifsView(model: model)
@@ -1131,18 +1120,6 @@ struct StackPages: ViewModifier {
             }
     }
 }
-// Processes over a history, the same way, on the stack the history is on.
-struct ProcessesOverHistory: ViewModifier {
-    let model: AppModel
-    @ObservedObject var nav: NavStore
-    @Environment(\.onDashboard) private var dash
-    func body(content: Content) -> some View {
-        content.navigationDestination(item: dash ? $nav.dashProcesses : $nav.processes) { ProcessesView(first: $0, model: model) }
-    }
-}
-// A page pushed on the Dashboard's stack (NavStore's dash pages), not Status's or Control's.
-private struct OnDashboardKey: EnvironmentKey { static let defaultValue = false }
-extension EnvironmentValues { var onDashboard: Bool { get { self[OnDashboardKey.self] } set { self[OnDashboardKey.self] = newValue } } }
 
 // The Mac's jobs and its restart, on Control with the other things done by hand.
 struct RunOnMacSection: View {
@@ -1925,8 +1902,6 @@ struct AppsTab: View {
     @ViewBuilder func appLabel(_ a: Status.App) -> some View {
         HStack(spacing: 12) {
             Image(systemName: Self.symbol(a.name)).font(.body).foregroundStyle(macBlue).frame(width: 26, height: 22)
-                // Where its menu's item opens over it, for the build's touches when DeviceHub's tree misses the item.
-                .findSpot("apps.icon." + a.name.replacingOccurrences(of: " ", with: "_"))
             VStack(alignment: .leading) {
                 // One line each, so the CPU figure coming and going with each reading never changes the row's height.
                 Text(a.name).lineLimit(1).foregroundStyle(.primary)
@@ -2003,40 +1978,23 @@ struct AppsTab: View {
                     // dim grey ✕ read as unavailable though it worked (Richard, 2026-11-07: "the greyed out xs when they r
                     // seemingly actionable r confusing and fucked"). Never a swipe (no swipe-to-delete on glass cards).
                     HStack(spacing: 12) {
-                        // The app's name and figures open its menu, the Finder's way: Hide or Show it on the Mac (12-21, the
-                        // feature table's "hide one app"). The Mac's own Console and Hub,
-                        // and an older Mac that doesn't say what's hidden, keep a plain row.
-                        if a.hideable {
-                            Menu {
-                                // Hide or Show only: the Quit capsule beside the row is the one way to quit (gate A 12-21 round 2:
-                                // a "Quit…" here was a second door, drawn blue and red). No identifiers on the items: the
-                                // build's touches find them by their words (an item with one never reached its tree).
-                                if a.hidden == true {
-                                    Button { Task { await setHidden(a, false) } } label: { Label("Show on the Mac", systemImage: "macwindow") }
-                                } else {
-                                    Button { Task { await setHidden(a, true) } } label: { Label("Hide on the Mac", systemImage: "eye.slash") }
-                                }
-                            } label: {
-                                // A small grey "…" at the label's end says the row opens a menu (gate B 12-21: nothing
-                                // showed it was tappable beside the Quit capsule). One accessibility element with the row's
-                                // identifier, so the build's touches find it (the Menu alone dropped it, 12-21 CI).
-                                HStack(spacing: 8) {
-                                    appLabel(a)
-                                    Image(systemName: "ellipsis.circle").font(.body).foregroundStyle(.secondary).accessibilityHidden(true)
-                                }
-                                .contentShape(Rectangle())
-                                .accessibilityElement(children: .combine)
-                                .accessibilityAddTraits(.isButton)
-                                .accessibilityHint("Hide or show it on the Mac")
-                                .accessibilityIdentifier("apps.row.\(a.name)")
-                            }
-                                .buttonStyle(.plain)
-                                // And on the Menu, for an iOS that makes the Menu itself the element (its label then hidden).
-                                .accessibilityIdentifier("apps.row.\(a.name)")
-                        } else {
-                            appLabel(a)
-                        }
+                        appLabel(a)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("apps.row.\(a.name)")
                         Spacer(minLength: 8)
+                        // Show or Hide on the Mac as a capsule beside Quit (flatten 12-22: it was the only item of a menu
+                        // behind the row). The Mac's own Console and Hub, and an older Mac that doesn't say what's
+                        // hidden, have none.
+                        if a.hideable {
+                            let hidden = a.hidden == true
+                            Button(hidden ? "Show" : "Hide") { Task { await setHidden(a, !hidden) } }
+                                .rowCapsule(prominent: false)
+                                .opacity(hiding == a.pid ? 0 : 1)
+                                .overlay { if hiding == a.pid { ProgressView() } }
+                                .disabled(hiding != nil && hiding != a.pid)
+                                .accessibilityLabel(hidden ? "Show \(a.name) on the Mac" : "Hide \(a.name) on the Mac")
+                                .accessibilityIdentifier("apps.\(hidden ? "show" : "hide").\(a.name)")
+                        }
                         // The button stays mounted while the quit is in flight, so the questions hung off it can present.
                         Group {
                             Button("Quit") { pending = a }
@@ -2450,38 +2408,26 @@ struct MacOSPage: View {
     @Environment(\.paneLayout) private var panes
     @State private var shown: Status?
     static let title = "macOS"
-    func heading(_ side: Side) -> some View {
-        HStack(alignment: .center) {
-            Text(Self.title).font(.largeTitle.weight(.bold)).lineLimit(1)
-            Spacer(minLength: 8)
-        }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .opacity(side == .right ? 0 : 1)
-            .accessibilityHidden(side == .right)
-            .accessibilityAddTraits(.isHeader)
-            .padding(.top, (statusBarTop < 20 ? 14 : 0) + 2).padding(.bottom, 2)
-    }
-    func page(_ side: Side) -> some View {
-        VStack(spacing: 12) {
-            if side != .all { heading(side) }
-            if side != .right, Notice.shows(model) {
-                Notice().frame(maxWidth: .infinity, alignment: .leading).padding(16).background(cardFill, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
-            }
-            if let s = shown ?? model.status { UpgradeTab(s, side: side) }
-            else if side != .right, !Notice.shows(model) { HStack { ProgressView(); Text("Connecting…").foregroundStyle(.secondary) }.frame(maxHeight: .infinity) }
-        }
-        .modifier(PageLead(on: side != .right))
-        .environment(\.handTitle, side == .all ? AnyView(heading(side)) : nil)
-    }
+    @ObservedObject private var upgrade = ConsoleSummary.shared.upgrade
+    // "Start again" on a given-up install: the Upgrade steps shown at the top, and the page taken there.
+    @State private var startAgain = false
+    var upgradeShown: Bool { upgrade.value?.pending == true || upgrade.value?.underWay == true || startAgain || UpgradeFeed.posed(model.pose) != nil }
+    // macOS & updates, one page (flatten 12-22): it was three that handed him back and forth, macOS on Status's stack, Updates
+    // and Upgrade on Control's, two of their links changing the tab under him. Whichever door opened it, it's pushed on that
+    // tab's own stack. While an upgrade waits or runs it leads with Upgrade (its steps, Make room, the password and Hold
+    // to install), then This Mac, the updates (macOS, the patcher, Homebrew, the apps that update themselves) and the log.
     var body: some View {
-        Group {
-            if panes { FoldSplit { page(.left) } right: { page(.right) } } else { page(.all) }
+        ConsolePage(title: Self.title, place: "macos", away: model.stale, lastRead: model.pulse.lastFresh, startAt: startAgain ? "upgrade" : nil) {
+            if upgradeShown { UpgradeView(model: model, embedded: true) }
+            if let s = shown ?? model.status {
+                UpgradeTab(s, side: .all, inList: true) { withAnimation(Motion.quick) { startAgain = true } }
+            } else if !model.stale {
+                Section { HStack { ProgressView(); Text("Connecting…").foregroundStyle(.secondary) } }
+            }
+        } right: {
+            UpdatesView(model: model, embedded: true)
+            UpgradeLog(model: model, inPlace: true)
         }
-        .holdsWhileMoving("macos")
-        .modifier(TabBarFade())
-        .background(groupedBackground.ignoresSafeArea())
-        .topEdge()
-        .pushedTitle(Self.title)
         .onReceive(model.statusStore.$status) { s in
             guard let s else { return }
             if model.statusStore.moves { withAnimation(Motion.quick) { shown = s } } else { shown = s }
@@ -2500,7 +2446,19 @@ struct UpgradeTab: View {
     @Environment(\.handTitle) private var handTitle
     let s: Status
     var side: Side = .all
-    init(_ s: Status, side: Side = .all) { self.s = s; self.side = side }
+    // The merged macOS & updates page (flatten 12-22): its cards as rows of that page's list, and Start again shows the
+    // Upgrade steps at the top of it.
+    var inList = false
+    var startAgain: () -> Void = {}
+    init(_ s: Status, side: Side = .all, inList: Bool = false, startAgain: @escaping () -> Void = {}) { self.s = s; self.side = side; self.inList = inList; self.startAgain = startAgain }
+    @ViewBuilder var listBody: some View {
+        Section { summary } header: { Text("This Mac") }
+            .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+        if s.agentStale { Section { agent }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden) }
+        Section { facts } header: { Text("Details") }
+            .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+            .accessibilityIdentifier("macos.details")
+    }
     var onTahoe: Bool { (Int(s.macos.split(separator: ".").first ?? "") ?? 0) >= 26 }
     // The update service's status line comes as a log line: "2026-11-04 03:30:15 healthy: macos 26.7.2 (25g332), oclp …".
     // The card says only its word ("Healthy"), with when it was checked under it; the versions are already on the line below.
@@ -2674,7 +2632,8 @@ struct UpgradeTab: View {
             // above says "until you start it", so the way to start it is here (gate on macpro-polish-1202).
             if s.upgrade.installed, let b = blocked {
                 Divider().padding(.horizontal, 20)
-                Button { model.tab = 5; model.macPage = .upgrade } label: {
+                // To the Upgrade section on this same page (flatten 12-22: it changed the tab to Control's Upgrade page).
+                Button { startAgain() } label: {
                     HStack { Text("Start \(b.version) again").foregroundStyle(macBlue); Spacer(minLength: 8); RowChevron() }
                         .padding(.horizontal, 20).padding(.vertical, 12).contentShape(Rectangle())
                 }
@@ -2735,6 +2694,9 @@ struct UpgradeTab: View {
     // The same edges as the system's list cards on every other tab: 20 pt in from the leading side, out to the trailing
     // edge of the space, and in the right pane open, from its leading edge.
     var body: some View {
+        if inList { listBody } else { pageBody }
+    }
+    @ViewBuilder var pageBody: some View {
         switch side {
         case .all:
             // Sections 26 pt apart, the other pages' heading rhythm (designer gate, 2026-11-13: 19 pt here against 34 pt on
@@ -3041,8 +3003,17 @@ struct ControlTab: View {
     var displayOn: Bool { s.displayOn ?? (s.screen != "display off") }
     var typingReady: Bool { s.macLogin || s.typing == "trusted" }
 
+    // One column (open portrait, folded): the Mac's upkeep first, then what's run by hand, then the login, files, passwords,
+    // sound, services and reach (flatten 12-22: Upkeep was four to six screens down in open portrait). Open flat: upkeep,
+    // the runs, the login and passwords on the left; files, sound, services and reach on the right.
     var body: some View {
-        if side != .right {
+        switch side {
+        case .all: UpkeepSection(s: s); RunOnMacSection(); login; SendSection(route: model.route); passwords; MacSoundSection(); services; reach
+        case .left: UpkeepSection(s: s); RunOnMacSection(); login; passwords
+        case .right: SendSection(route: model.route); MacSoundSection(); services; reach
+        }
+    }
+    @ViewBuilder var login: some View {
             Section {
                 if s.macLogin {
                     // The dot in the icon box the rows under it use, so the card's three names share one edge (designer
@@ -3078,12 +3049,13 @@ struct ControlTab: View {
                 // As in build 276 (Richard, 2026-11-12: "there should be plenty of info and such everywhere and functions").
                 Text(s.macLogin ? "It stays logged in after restarts." : "Used once to log in, then saved in the Mac’s keychain. Forget password removes it.")
             }
-            SendSection(route: model.route)
+    }
+    @ViewBuilder var passwords: some View {
             Section {
-                Button { model.signingIn = true } label: { Label("Fill a saved login", systemImage: "key.fill") }
-                    .disabled(!typingReady)
-                    .id("typebox")
-                    .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
+                LoginRows(ready: typingReady) { u, p in
+                    let filled = u.isEmpty ? p : u + "\t" + p
+                    return await model.runSealed("type-text", secret: filled, extra: ["enter": true])
+                }
                 if typingReady {
                     HStack(spacing: 10) {
                         Group {
@@ -3109,18 +3081,18 @@ struct ControlTab: View {
                         .buttonStyle(.plain).foregroundStyle(ticked.contains("type") ? Color.green : drafts.typed.isEmpty ? Color.secondary : macBlue)
                         .disabled(drafts.typed.isEmpty || busy.contains("type")).accessibilityLabel(busy.contains("type") ? "Typing on the Mac" : "Type on Mac")
                     }
+                    .id("typebox")
                     Toggle("Press Return afterward", isOn: $pressReturn)
                     failLine("type")
                 } else {
                     Text("Log in to this Mac above to use this.").foregroundStyle(.secondary)
                 }
             } header: { Text("Passwords") } footer: {
-                Text("Click the field on the Mac first. Saved logins stay on this iPhone behind Face ID.")
+                Text("Click the field on the Mac first. Saved logins stay on this iPhone behind Face ID; swipe one to delete it.")
             }
-        }
-        if side != .left {
-            // The Mac's output, volume and mute, whether or not music plays (macpro-remote-1214).
-            MacSoundSection()
+    }
+    // The Mac's output, volume and mute are MacSoundSection, whether or not music plays (macpro-remote-1214).
+    @ViewBuilder var services: some View {
             if let list = s.services {
                 Section("Services") {
                     ForEach(list) { v in
@@ -3144,6 +3116,8 @@ struct ControlTab: View {
                     }
                 }
             }
+    }
+    @ViewBuilder var reach: some View {
             // The devices on his Tailscale and the public link, one card: each was a section of one row, which the system
             // draws as a capsule beside the rounded cards (designer, 2026-11-11: merge lone rows where they belong).
             Section {
@@ -3156,10 +3130,6 @@ struct ControlTab: View {
             } header: { Text("Reaching the Mac") } footer: {
                 if !s.publicUrl.isEmpty { Text("The public link changes whenever the Mac restarts.") }
             }
-            // The Mac's pages, each with how it stands, then what's run by hand: its jobs and its restart.
-            UpkeepSection(s: s)
-            RunOnMacSection()
-        }
     }
 }
 
@@ -3354,6 +3324,15 @@ struct SeedSection: View {
         a.expires > 0 ? Int(ceil((a.expires / 1000 - Date().timeIntervalSince1970) / 86400)) : nil
     }
     func daysLeft(_ a: Status.SeedApp) -> Int? { Self.daysLeft(a) }
+    func getLink() {
+        let u = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !u.isEmpty else { return }
+        addFail = nil
+        Task {
+            addFail = await model.run("ios-fetch", ["url": u])
+            if addFail == nil { link = ""; withAnimation(Motion.quick) { linking = false } }
+        }
+    }
     // How long the signature has left, in words, from the real end of its profile (a year, signed with his paid team), and
     // only once it's within a month: "340 days left" on every row was noise. Coloured only once it needs him.
     static func left(_ days: Int) -> (String, Color)? {
@@ -3478,20 +3457,43 @@ struct SeedSection: View {
                 }
                 .place("testflight")
             }
-            Menu {
-                Button { picking = true } label: { Label("From Files", systemImage: "folder") }
-                Button { linking = true } label: { Label("From a link", systemImage: "link") }
-            } label: {
-                // On the apps' grid: the plus in the icons' column, the words where the names start (they began 35 pt
-                // short of them).
+            // Two rows, both seen (flatten 12-22: a menu held them, and the link was an alert over it): Files opens the
+            // system picker; the link is typed in a field that opens under its row.
+            let busy = uploading || seed.fetch?.state == "working"
+            Button { picking = true } label: {
+                // On the apps' grid: the plus in the icons' column, the words where the names start.
                 HStack(spacing: 14) {
-                    Image(systemName: "plus").font(.title3.weight(.semibold)).frame(width: 58)
-                    Text(uploading ? "Sending to the Mac…" : "Add an app")
-                    if uploading || seed.fetch?.state == "working" { Spacer(); ProgressView() }
+                    Image(systemName: "folder.badge.plus").font(.title3.weight(.semibold)).frame(width: 58)
+                    Text(uploading ? "Sending to the Mac…" : "Add from Files")
+                    if uploading { Spacer(); ProgressView() }
                 }
             }
             .place("add")
-            .disabled(uploading || seed.fetch?.state == "working")
+            .disabled(busy)
+            Button { withAnimation(Motion.quick) { linking.toggle() } } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: "link.badge.plus").font(.title3.weight(.semibold)).frame(width: 58)
+                    Text(seed.fetch?.state == "working" ? "Getting it on the Mac…" : "Add from a link")
+                    Spacer()
+                    if seed.fetch?.state == "working" { ProgressView() } else { RowChevron().rotationEffect(.degrees(linking ? 90 : 0)) }
+                }
+            }
+            .disabled(busy)
+            .accessibilityIdentifier("add.link")
+            if linking {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        TextField("https://…/app.ipa", text: $link)
+                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .submitLabel(.go).onSubmit(getLink)
+                            .accessibilityIdentifier("add.link.field")
+                        Button("Get", action: getLink).rowCapsule().disabled(link.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    Text("A link to an app’s .ipa file. The Mac downloads it and installs it here.").font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding(.leading, 72)
+                .transition(.opacity)
+            }
             if let f = seed.fetch, f.state == "failed" { Text(f.message).font(.footnote).foregroundStyle(.red) }
             if let addFail { FailText(addFail) }
         } header: { Text("On this iPhone") } footer: {
@@ -3505,15 +3507,6 @@ struct SeedSection: View {
                 Text("An app you add runs as one of your own, so add only apps from places you trust.")
             }
         }
-        .alert("Add from a link", isPresented: $linking) {
-            TextField("https://…/app.ipa", text: $link).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Get") {
-                addFail = nil
-                let u = link
-                Task { addFail = await model.run("ios-fetch", ["url": u]); if addFail == nil { link = "" } }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("A link to an app’s .ipa file. The Mac downloads it and installs it here.") }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
             guard case .success(let url) = result else { return }
             Task {

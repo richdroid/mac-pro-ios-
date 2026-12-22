@@ -27,6 +27,7 @@ struct MacSettings: View {
     @State private var logSent: String?
     @State private var customBudget = false
     @State private var budgetDraft = 200.0
+    @FocusState private var budgetFocused: Bool
     static let budgets: [Double] = [50, 100, 200, 500]
     var version: String {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -76,20 +77,35 @@ struct MacSettings: View {
             Picker("Temperature unit", selection: $celsius) { Text("Fahrenheit").tag(false); Text("Celsius").tag(true) }
             Picker("Live figures", selection: $liveEvery) { Text("Every second").tag(1.0); Text("Every 2 seconds").tag(2.0); Text("Every 5 seconds").tag(5.0) }
             Picker("Everything else", selection: $fullEvery) { Text("Every 10 seconds").tag(10.0); Text("Every 30 seconds").tag(30.0); Text("Every minute").tag(60.0) }
-            // The API dial on the Claude tab fills against this. Picked, not typed, so there's no keyboard to get stuck with.
-            Picker("Monthly API budget", selection: Binding(get: { apiBudget }, set: { v in
-                if v < 0 { budgetDraft = apiBudget; customBudget = true } else { apiBudget = v }
+            // The API dial on the Claude tab fills against this. Picked; Custom opens a dollars field under the picker
+            // (flatten 12-22: it was an alert over the picker's menu).
+            Picker("Monthly API budget", selection: Binding(get: { customBudget ? -1 : apiBudget }, set: { v in
+                withAnimation(Motion.quick) {
+                    if v < 0 { budgetDraft = apiBudget; customBudget = true } else { apiBudget = v; customBudget = false }
+                }
             })) {
                 ForEach(Self.budgets, id: \.self) { Text(LimitsSection.money($0)).tag($0) }
                 if !Self.budgets.contains(apiBudget) { Text(LimitsSection.money(apiBudget)).tag(apiBudget) }
                 Text("Custom…").tag(-1.0)
             }
-            .alert("Monthly API budget", isPresented: $customBudget) {
-                TextField("Dollars", value: $budgetDraft, format: .number).keyboardType(.decimalPad)
-                Button("Save") { if budgetDraft > 0 { apiBudget = budgetDraft } }
-                Button("Cancel", role: .cancel) {}
-            } message: { Text("In dollars, for the API dial on the Claude tab.") }
             .id("claude")
+            if customBudget {
+                HStack(spacing: 10) {
+                    Text("Dollars a month")
+                    TextField("Dollars", value: $budgetDraft, format: .number)
+                        .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                        .focused($budgetFocused)
+                        .accessibilityIdentifier("budget.field")
+                    Button("Save") {
+                        if budgetDraft > 0 { apiBudget = budgetDraft }
+                        budgetFocused = false
+                        withAnimation(Motion.quick) { customBudget = false }
+                    }
+                    .rowCapsule()
+                    .disabled(budgetDraft <= 0)
+                }
+                .transition(.opacity)
+            }
         }
     }
     // How it behaves and where it connects: on the right open flat.
@@ -173,7 +189,7 @@ struct MacSettings: View {
                 else { list(.all) }
             }
             .task {
-                // The build's shots of the lower half, with the budget picker, and of its Custom alert.
+                // The build's shots of the lower half, with the budget picker, and of its Custom field.
                 let pose = UserDefaults.standard.string(forKey: "pose") ?? ""
                 guard pose == "settings-lower" || pose == "budget-custom" else { return }
                 try? await Task.sleep(nanoseconds: 1_500_000_000)

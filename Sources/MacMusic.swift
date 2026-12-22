@@ -664,6 +664,7 @@ struct MacMusicSection: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject private var store = MacMusicStore.shared
     @State private var confirmEnd = false
+    @State private var confirmLetGo = false
     @State private var width: CGFloat = 360
 
     private var s: MacSession? { store.s }
@@ -714,7 +715,7 @@ struct MacMusicSection: View {
         case "ended":
             if s?.ended?.continued == true { return ("Continued on iPhone · \(speakerName) is free", false) }
             return (s?.ended?.speakerFree == true ? "Disconnected · \(speakerName) is free" : "Ended · \(speakerName) still connected", false)
-        case "idle": return ("Nothing playing. Tap to choose Mac Pro.", false)
+        case "idle": return ("Nothing playing. Choose Mac Pro with AirPlay.", false)
         default:
             if let e = s?.endsIn { return ("AirPlay stopped · ends in \(e >= 60 ? "\((e + 59) / 60) min" : "\(e) s") unless it comes back", false) }
             if s?.canTakeover == true, s?.airplay == true { return ("Paused on your iPhone", false) }
@@ -795,13 +796,13 @@ struct MacMusicSection: View {
             if wide {
                 HStack(alignment: .center, spacing: 26) {
                     art(min(250, (width - 56) * 0.4))
-                    VStack(spacing: 14) { titles; progress; transport; handover; volume; foot }
+                    VStack(spacing: 14) { titles; progress; transport; handover; volume; foot; actions }
                 }
                 .padding(.horizontal, 28).padding(.vertical, 26)
             } else {
                 VStack(spacing: 14) {
                     art(max(140, min(width - 140, 230))).padding(.bottom, 4)
-                    titles; progress; transport; handover; volume; foot
+                    titles; progress; transport; handover; volume; foot; actions
                 }
                 .padding(.horizontal, 22).padding(.top, 24).padding(.bottom, 16)
             }
@@ -873,39 +874,42 @@ struct MacMusicSection: View {
                 .padding(.top, 2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            more
         }
     }
 
-    private var more: some View {
-        Menu {
-            if store.onMac {
-                Button { Task { await store.backToPhone(model) } } label: { Label("Back to iPhone", systemImage: "iphone") }
-                    .accessibilityIdentifier("music.menu.handback")
-            } else {
-                if keepOffered {
-                    Button { Task { await store.keepOnMac(model) } } label: { Label("Keep Playing on Mac", systemImage: "macpro.gen3") }
-                        .accessibilityIdentifier("music.menu.takeover")
-                }
-                Button { Task { await store.carryOn(model) } } label: { Label("Continue on iPhone", systemImage: "iphone") }
-                    .accessibilityIdentifier("music.continue")
+    // What the ••• menu held, on the card (flatten 12-22, "fewer layers of screens"): Continue on iPhone and End Session
+    // as capsules under the big handover key, and Keep Playing on Mac while the phone plays (the big key offers it only
+    // while paused). Back to iPhone is the big key whenever the Mac plays.
+    private var keepSmall: Bool { keepOffered && !handoverShown }
+    private var actions: some View {
+        let pieces = HStack(spacing: 8) {
+            if !store.onMac {
+                if keepSmall { small("Keep Playing on Mac", "macpro.gen3", busy: store.busy("takeover"), id: "music.menu.takeover") { Task { await store.keepOnMac(model) } } }
+                small("Continue on iPhone", "iphone", busy: store.busy("continue"), id: "music.continue") { Task { await store.carryOn(model) } }
             }
-            Button(role: .destructive) { confirmEnd = true } label: { Label("End Session", systemImage: "stop.circle") }
-                .accessibilityIdentifier("music.end")
-        } label: {
-            Group {
-                if store.busy("continue") || store.busy("end") || store.busy("takeover") || store.busy("handback") { ProgressView().controlSize(.small).tint(.white) }
-                else { Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold)) }
-            }
-            .frame(width: 32, height: 32)
-            .background(Circle().fill(.white.opacity(0.16)))
-            .contentShape(Circle())
+            small("End Session", "stop.circle", busy: store.busy("end"), id: "music.end", red: true) { confirmEnd = true }
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .accessibilityLabel("More")
-        .accessibilityIdentifier("music.more")
-        .padding(.top, 2)
+        return ViewThatFits(in: .horizontal) {
+            pieces
+            VStack(spacing: 8) { pieces }
+        }
+        .frame(maxWidth: .infinity)
+    }
+    private func small(_ title: String, _ symbol: String, busy: Bool, id: String, red: Bool = false, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            HStack(spacing: 6) {
+                if busy { ProgressView().controlSize(.mini).tint(.white) } else { Image(systemName: symbol).font(.footnote.weight(.semibold)) }
+                Text(title).lineLimit(1).fixedSize()
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(red ? Color(red: 1, green: 0.55, blue: 0.52) : Color.white.opacity(0.9))
+            .padding(.horizontal, 14).frame(height: 34)
+            .background(Capsule().fill(.white.opacity(0.14)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+        .allowsHitTesting(!busy)
+        .accessibilityIdentifier(id)
     }
 
     // Moved by the phone's own clock between the Mac's reads, ten times a second while playing.
@@ -1034,21 +1038,16 @@ struct MacMusicSection: View {
     private var speakerKey: some View {
         let connected = s?.speakerConnected == true
         let moving = store.busy("speaker") || ["connecting", "retrying"].contains(s?.speakerState ?? "")
-        return Menu {
-            Section("\(speakerName) · \(speakerWords)") {
-                if connected {
-                    Button { Task { await store.speaker(model, false) } } label: { Label("Let \(speakerName) Go", systemImage: "hifispeaker.slash") }
-                } else {
-                    Button { Task { await store.speaker(model, true) } } label: { Label("Connect \(speakerName)", systemImage: "hifispeaker") }
-                }
-            }
-        } label: {
+        // A plain button saying what it does (flatten 12-22: it was a menu holding that one item). Letting go asks
+        // first, as music is playing through it.
+        return Button { if connected { confirmLetGo = true } else { Task { await store.speaker(model, true) } } } label: {
             HStack(spacing: 8) {
                 Image(systemName: connected ? "hifispeaker.fill" : "hifispeaker")
                     .font(.system(size: 16, weight: .semibold))
                     .symbolEffect(.pulse, isActive: moving)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(speakerName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(moving ? speakerName : connected ? "Let \(speakerName) Go" : "Connect \(speakerName)")
+                        .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8).contentTransition(.opacity)
                     Text(speakerWords).font(.caption).foregroundStyle(.white.opacity(0.62)).lineLimit(1).contentTransition(.opacity)
                 }
             }
@@ -1057,23 +1056,22 @@ struct MacMusicSection: View {
             .background(Capsule().fill(.white.opacity(0.12)))
             .contentShape(Capsule())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         // Full strength while it connects (the state is what he reads then); only the tap waits.
         .allowsHitTesting(!moving)
         .accessibilityIdentifier("switch.speaker")
+        .confirmationDialog("Let \(speakerName) go?", isPresented: $confirmLetGo, titleVisibility: .visible) {
+            Button("Let \(speakerName) Go", role: .destructive) { Task { await store.speaker(model, false) } }
+        } message: { Text("The Mac stops playing through it, so your other devices can use it.") }
     }
 
     // MARK: No session
 
-    // The line, under "AirPlay to Mac Pro". With nothing playing, the whole row opens the system's AirPlay picker.
+    // The line, under "AirPlay to Mac Pro", and the system's AirPlay button on the row's end, seen (flatten 12-22: the
+    // whole row was a picker no one could tell was there).
     private var header: some View {
-        Button { if !ended { store.pickRoute += 1 } } label: {
-            HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
                 ZStack {
-                    // The system's route picker, under the tile's fill: its glyph drew faintly mid-row when it hung off the
-                    // row's background (gate on f4a4099).
-                    AirPlayPicker(open: store.pickRoute).frame(width: 1, height: 1).allowsHitTesting(false)
                     Color(white: 0.11)   // the card's own fill under the tint, so the tile keeps its colour (gate on 031c831)
                     RoundedRectangle(cornerRadius: 12, style: .continuous).fill(macBlue.opacity(0.16))
                     Image(systemName: ended ? (s?.ended?.speakerFree == true ? "checkmark" : "hifispeaker") : "airplay.audio")
@@ -1092,12 +1090,13 @@ struct MacMusicSection: View {
                     .font(.footnote)
                 }
                 Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
-            .padding(.vertical, 4)
+                if !ended {
+                    AirPlayPicker(open: store.pickRoute).frame(width: 44, height: 44)
+                        .accessibilityLabel("AirPlay")
+                        .accessibilityIdentifier("music.airplay")
+                }
         }
-        .buttonStyle(.plain)
-        .accessibilityHint(ended ? "" : "Opens the AirPlay picker")
+        .padding(.vertical, 4)
         .id("mac-music")
         .animation(.easeInOut(duration: 0.25), value: store.phase)
     }

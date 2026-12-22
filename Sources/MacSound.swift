@@ -51,10 +51,10 @@ struct MacSoundSection: View {
                 // Before the first answer: the card at its full two-row height, so nothing under it moves when it lands
                 // (gate 12-14). The Mac out of reach says so in the first row.
                 if feed.away { Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary) }
-                else { outputRow.redacted(reason: .placeholder).disabled(true) }
+                else { outputRow(nil).redacted(reason: .placeholder).disabled(true) }
                 volumePlaceholder
             } else {
-                outputRow
+                outputRows
                 if feed.value?.volume != nil { volumeRow }
                 if let fail { FailText(fail).task(id: fail) { try? await Task.sleep(nanoseconds: 4_000_000_000); withAnimation(Motion.quick) { self.fail = nil } } }
             }
@@ -64,31 +64,31 @@ struct MacSoundSection: View {
         .taskInFront { await feed.loop(model, every: 10) }
     }
 
-    private var outputRow: some View {
-        Menu {
-            // Connected first, as the Mac's own Sound menu lists them; a paired speaker that's off connects when picked.
-            ForEach(outputs) { o in
-                Button { choose(o) } label: {
-                    if o.id == current?.id { Label(MacMusicSection.plain(o.name), systemImage: "checkmark") }
-                    else if o.connected == true { Text(MacMusicSection.plain(o.name)) }
-                    else { Text(MacMusicSection.plain(o.name)); Text("Not connected") }
-                }
-            }
-        } label: {
+    // Every output as its own row, the one in use ticked (flatten 12-22: they were a menu behind an Output row). Connected
+    // first, as the Mac's own Sound menu lists them; a paired speaker that's off connects when picked.
+    private var outputRows: some View {
+        ForEach(outputs) { o in outputRow(o) }
+    }
+    private func outputRow(_ o: MacAudio.Output?) -> some View {
+        let on = o != nil && o?.id == current?.id
+        return Button { if let o { choose(o) } } label: {
             HStack(spacing: 12) {
-                Image(systemName: current.map(Self.symbol) ?? "speaker.wave.2.fill").foregroundStyle(macBlue).frame(width: 26)
+                Image(systemName: o.map(Self.symbol) ?? "speaker.wave.2.fill").foregroundStyle(macBlue).frame(width: 26)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Output").foregroundStyle(Color.primary)
-                    // Grey as every row's second line: .secondary inside a Menu's label took the tint (blue, CI b6a7d55).
-                    Text(busy == "output" ? "Switching…" : MacMusicSection.plain(current?.name ?? "None")).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
+                    Text(MacMusicSection.plain(o?.name ?? "Speakers")).foregroundStyle(Color.primary).lineLimit(1)
+                    if busy == "output", on { Text("Switching…").font(.footnote).foregroundStyle(Color.secondary) }
+                    else if o?.connected == false { Text("Not connected").font(.footnote).foregroundStyle(Color.secondary) }
                 }
                 Spacer(minLength: 8)
-                if busy == "output" { ProgressView().controlSize(.small) }
-                else { Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3)) }
+                if busy == "output", on { ProgressView().controlSize(.small) }
+                else if on { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(macBlue) }
             }
             .contentShape(Rectangle())
         }
-        .accessibilityIdentifier("sound.output")
+        .buttonStyle(.plain)
+        .disabled(busy != nil && !on)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityIdentifier("sound.output." + (o?.id ?? "none"))
     }
 
     // The volume row's shape with no thumb and no figure: a thumb at 0 read as muted.
