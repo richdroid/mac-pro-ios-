@@ -328,7 +328,11 @@ final class ConsoleSummary: ObservableObject {
     let tv = FeedReader<TVGlance>("/api/tv/status")
     // The macOS upgrade as steps, for the Dashboard's card and the Updates tile (MacUpgrade.swift).
     let upgrade = FeedReader<UpgradeFeed>("/api/mac/upgrade")
-    @Published var mp = false
+    // Kept from the last answer, so Control's Actions row is there when the page arrives instead of landing a second
+    // later above Restart and pushing the page down (gate 12-22).
+    @Published var mp = UserDefaults.standard.bool(forKey: "consoleHasActions") {
+        didSet { if mp != oldValue { UserDefaults.standard.set(mp, forKey: "consoleHasActions") } }
+    }
     func readAll(_ api: API) async {
         // Asked again until it answers: a Mac away at the first look mustn't hide Actions for good.
         if !mp { let m = await api.mpAvailable(); if m != mp { mp = m } }
@@ -434,6 +438,9 @@ struct LinkRow: View {
     var confirm: (String) -> Void = { _ in }
     var dismiss: () -> Void = {}
     var question: (String) -> String = { _ in "" }
+    // Under a part that is down, a link that reads "up" shows no state of its own: the part says it's down once, above
+    // (gate 12-22: the TV card read "Not answering" in red over a green "TV · Up").
+    var showsState = true
     var color: Color { link.up ? .green : link.down ? .red : ["starting", "look"].contains(link.state) ? .orange : .secondary }
     var stateWord: String {
         switch link.state { case "up": return "Up"; case "down": return "Down"; case "off": return "Off"; case "starting": return "Starting"; case "look": return "Needs a look"; default: return "Not known" }
@@ -469,12 +476,12 @@ struct LinkRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     // The separator starts under the name, on every row (CI d9c229c: Chumby proxy's ran full width).
-                    Text(link.name)
+                    Text(link.name).accessibilityIdentifier("link.\(link.id)")
                     Spacer(minLength: 8)
-                    HStack(spacing: 6) { Circle().fill(color).frame(width: 8, height: 8); Text(stateWord) }.font(.footnote).foregroundStyle(.secondary)
+                    if showsState { HStack(spacing: 6) { Circle().fill(color).frame(width: 8, height: 8); Text(stateWord) }.font(.footnote).foregroundStyle(.secondary) }
                     if more { Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3)).rotationEffect(.degrees(open ? 180 : 0)) }
                 }
-                if let d = link.plainDetail, d != stateWord { Text(d).font(.footnote).foregroundStyle(link.down ? Color.red : Color.secondary).fixedSize(horizontal: false, vertical: true) }
+                if showsState, let d = link.plainDetail, d != stateWord { Text(d).font(.footnote).foregroundStyle(link.down ? Color.red : Color.secondary).fixedSize(horizontal: false, vertical: true) }
                 if open {
                     if !facts.isEmpty { Text(facts.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true) }
                     if let r = link.reason { Text(r).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
@@ -492,6 +499,7 @@ struct LinkRow: View {
                     HStack(spacing: 8) {
                         ForEach(can, id: \.self) { a in
                             Button(Self.actionName(a, link)) { act(a) }.buttonStyle(.bordered).controlSize(.small).disabled(busy)
+                                .accessibilityIdentifier("link.\(link.id).\(a)")
                                 .modifier(FilmTarget(on: MacConsole.pose == "linkrestartfilm" && link.id == "public" && a == "restart"))
                                 .confirmationDialog("\(Self.actionName(a, link)) \(link.name)?", isPresented: Binding(get: { asked == a }, set: { if !$0, asked == a { dismiss() } }), titleVisibility: .visible) {
                                     Button(Self.actionName(a, link), role: .destructive) { confirm(a) }
@@ -988,6 +996,8 @@ struct UpdatesView: View {
     let model: AppModel
     // On the macOS & updates page (flatten 12-22): its sections only, the install being that page's own Upgrade steps.
     var embedded = false
+    // On that page, the version already named as waiting above (the Upgrade card's, or Details'): not listed again.
+    var said: String? = nil
     @StateObject private var feed = FeedReader<UpdatesFeed>("/api/mac/updates")
     @State private var checking = false
     @State private var askBrew = false
@@ -998,12 +1008,17 @@ struct UpdatesView: View {
     @ViewBuilder var macosSection: some View {
         if let u = feed.value {
             let m = u.macos
+            // Merged (gate 12-22): what's running is said once, in Details, and "Update waiting · None" beside the Upgrade
+            // card's "Waiting 26.7.3" contradicted it; the page's one check is Details' (this one asked Software Update
+            // only), and the footer sent him to the page it was on.
+            let pending = (m.pending ?? []).filter { x in !embedded || said.map { w in !(x.version.map { w.hasPrefix($0) || $0.hasPrefix(w) } ?? false) } ?? true }
+            let ownCheck = !embedded || model.status?.upgrade.installed != true
             Section {
-                LabeledContent("Installed", value: "macOS \(m.current)")
-                if let p = m.pending {
+                if !embedded { LabeledContent("Installed", value: "macOS \(m.current)") }
+                if m.pending != nil {
                     // A plain state word, not a green sentence.
-                    if p.isEmpty { LabeledContent("Update waiting", value: "None") }
-                    ForEach(p) { x in
+                    if pending.isEmpty, !embedded { LabeledContent("Update waiting", value: "None") }
+                    ForEach(pending) { x in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(x.label)
                             Text([x.version.map { "Version \($0)" }, x.size, x.restart == true ? "restarts the Mac" : nil].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
@@ -1014,18 +1029,20 @@ struct UpdatesView: View {
                 }
                 if let e = m.error { FailText("The last check didn’t finish: \(e)") }
                 LabeledContent("Installs by itself", value: m.autoInstall == true ? "Yes" : "No")
+                if ownCheck {
                 Button {
                     checking = true
                     Task { await feed.read(model.api, query: "?check=1"); try? await Task.sleep(nanoseconds: 1_000_000_000); checking = false }
                 } label: { HStack { Text(m.checking == true || checking ? "Checking…" : "Check now"); Spacer(); if m.checking == true || checking { ProgressView().controlSize(.small) } } }
                 .disabled(m.checking == true || checking)
+                }
                 // Only with something to install: with nothing waiting it led nowhere (designer, CI d9c229c).
                 if m.pending?.isEmpty == false, !embedded {
                     Button { model.macPage = .macos } label: { HStack { Text("Install from the macOS page"); Spacer(); RowChevron() } }
                 }
-            } header: { Text("macOS") } footer: {
+            } header: { Text(embedded ? "macOS updates" : "macOS") } footer: {
                 // The one footnote on the page, and only when an update is waiting: the risk is about installing it.
-                if m.pending?.isEmpty == false { Text(Self.plain(m.risk ?? "")) }
+                if m.pending?.isEmpty == false, !embedded { Text(Self.plain(m.risk ?? "")) }
             }
         } else if !feed.away {
             Section { HStack { ProgressView(); Text("Reading what’s installed…").foregroundStyle(.secondary) } }
@@ -1039,13 +1056,15 @@ struct UpdatesView: View {
         await feed.loop(model, every: 15)
     }
     @ViewBuilder var oclpSection: some View {
-        if let o = feed.value?.oclp {
+        // Merged, the version and the patches are Details' and the Upgrade card's to say; this section only when there is
+        // news (a newer patcher, patches needing a look, or no answer about the newest).
+        if let o = feed.value?.oclp, !embedded || o.newer == true || o.healthy == false || o.latest == nil {
             Section {
-                if let v = o.installed { LabeledContent("Installed", value: v) }
+                if let v = o.installed, !embedded { LabeledContent("Installed", value: v) }
                 // The newest only when it is newer: "Newest 3.0.0-rc.5" under "Installed 3.0.0" read as a downgrade on offer.
                 if let l = o.latest, o.newer == true { LabeledContent(o.latestPre == true ? "Newer (pre-release)" : "Newer", value: l) }
                 // A row, "Patches · Healthy": the versions were said again in a sentence beside the ones above.
-                if o.patches != nil { LabeledContent("Patches", value: o.healthy == true ? "Healthy" : "Needs a look") }
+                if o.patches != nil, !embedded || o.healthy != true { LabeledContent("Patches", value: o.healthy == true ? "Healthy" : "Needs a look") }
                 if let c = o.command, o.newer == true || o.healthy == false {
                     Text("Needs you at the Mac:").font(.footnote).foregroundStyle(.secondary)
                     CommandRow(command: c)

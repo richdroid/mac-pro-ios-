@@ -168,6 +168,7 @@ struct HistoryView: View {
     var chart: some View {
         // The line ends where the header's "Now" is: the live reading, not the last bucket's average (designer, 2026-11-11).
         let list = marks + nowMark, domain = Date().addingTimeInterval(-Double(hours) * 3600)...Date()
+        let axis = HistoryAxis.ticks(domain: domain, hours: hours, width: plotWidth, measure: HistoryChartAxis.width)
         return Chart {
             ForEach(list) { m in
                 AreaMark(x: .value("Time", m.date), y: .value(metric.title, m.value), series: .value("Run", "\(m.run)"), stacking: .unstacked)
@@ -217,15 +218,29 @@ struct HistoryView: View {
         // automatic ticks counted odd minutes from the period's start ("11:19 PM, 11:34 PM, 11:49 PM") and left the line
         // nearest now unlabelled (Richard, 12-22: "the times r seemingly random"). The last-tenth rule went with the value
         // axis's figures (12-12).
+        // Each label is drawn here, centred on its line (gate 12-22: the system's AxisValueLabel starts at the line, so
+        // "12 PM" read 1.3 hours late on 24 hours folded), and the fit test measures it in the same font.
         .chartXAxis {
-            let axis = HistoryAxis.ticks(domain: domain, hours: hours, width: plotWidth)
-            AxisMarks(values: axis.map(\.date)) { v in
-                AxisGridLine().foregroundStyle(.white.opacity(0.06))
-                if let d = v.as(Date.self), let label = axis.first(where: { $0.date == d })?.label {
-                    AxisValueLabel(anchor: .top, collisionResolution: .disabled) { Text(label) }
-                }
+            AxisMarks(values: axis.map(\.date)) { _ in
+                AxisGridLine().foregroundStyle(.white.opacity(0.16))
+                AxisTick(centered: true, length: 5, stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(.white.opacity(0.4))
             }
         }
+        .chartOverlay(alignment: .topLeading) { proxy in
+            GeometryReader { g in
+                if let plot = proxy.plotFrame {
+                    let f = g[plot]
+                    ForEach(axis.filter { $0.label != nil }, id: \.date) { t in
+                        if let x = proxy.position(forX: t.date) {
+                            Text(t.label ?? "").font(HistoryChartAxis.font).foregroundStyle(.secondary).fixedSize()
+                                .position(x: f.minX + x, y: f.maxY + 7 + HistoryChartAxis.lineHeight / 2)
+                        }
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+        }
+        .padding(.bottom, 9 + HistoryChartAxis.lineHeight)
         .onGeometryChange(for: Double.self) { $0.size.width } action: { plotWidth = $0 }
         .overlay {
             if points.isEmpty {
@@ -579,5 +594,20 @@ private struct YScale: ViewModifier {
     let zero: Bool
     func body(content: Content) -> some View {
         if let top { content.chartYScale(domain: 0...top) } else { content.chartYScale(domain: .automatic(includesZero: zero)) }
+    }
+}
+
+// The time labels' font, and a label's width in it, so the axis keeps only labels that fit as drawn.
+enum HistoryChartAxis {
+    static let font = Font.caption2
+    #if canImport(UIKit)
+    static var uiFont: UIFont { UIFont.preferredFont(forTextStyle: .caption2) }
+    static var lineHeight: Double { uiFont.lineHeight }
+    #else
+    static var uiFont: NSFont { NSFont.preferredFont(forTextStyle: .caption2) }
+    static var lineHeight: Double { uiFont.ascender - uiFont.descender + uiFont.leading }
+    #endif
+    static func width(_ s: String) -> Double {
+        (s as NSString).size(withAttributes: [.font: uiFont]).width.rounded(.up)
     }
 }

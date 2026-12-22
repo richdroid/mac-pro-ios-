@@ -74,7 +74,9 @@ final class MacFilesStore: ObservableObject {
         }
     }
 
-    func read(_ api: API, _ f: MacFolder, ask: Bool = false) async {
+    // ahead: the folders directly under it are read too (the first time only), so opening one lands on its contents
+    // with no "Reading…" row first (gate B 12-22 #8). One level only: those reads never read ahead themselves.
+    func read(_ api: API, _ f: MacFolder, ask: Bool = false, ahead: Bool = true) async {
         let k = f.id
         do {
             let l: MacFolderList? = try await api.macFeed(Self.feedPath(f.place, f.path) + (ask ? (f.path.isEmpty && f.place == "downloads" ? "?ask" : "&ask") : ""), timeout: 15)
@@ -86,14 +88,22 @@ final class MacFilesStore: ObservableObject {
             if lists[k] == nil { lists[k] = l } else if lists[k] != l { withAnimation(Motion.quick) { lists[k] = l } }
             readAt[k] = Date()
             if f.path.isEmpty, let d = try? JSONEncoder().encode(l) { FeedCache.save(Self.diskKey(f.place), d) }
-            // Nothing read ahead (flatten 12-22): a folder's contents are read when he opens it, so a big Downloads never
-            // sets off reads of every folder under it.
+            if ahead { readAhead(api, f) }
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {
         } catch APIError.status(400) {
             failed[k] = "That folder isn’t there any more."
         } catch {
             if misses[k, default: MissClock()].miss() { away.insert(k) }
+        }
+    }
+
+    // The first eight folders under one already read, each read once, none deeper.
+    func readAhead(_ api: API, _ f: MacFolder) {
+        guard let l = lists[f.id] else { return }
+        for e in l.files.filter(\.dir).sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }).prefix(8) {
+            let sub = MacFolder(place: f.place, path: Self.join(f.path, e.name), name: e.name)
+            if lists[sub.id] == nil, !reading.contains(sub.id) { reading.insert(sub.id); Task { await read(api, sub, ahead: false); reading.remove(sub.id) } }
         }
     }
 
@@ -277,6 +287,9 @@ struct MacFilesView: View {
     @State private var asking = false
     // A file's answer from the Mac in its row's line, by the file's key.
     @State private var said: (name: String, text: String, ok: Bool)?
+    // The file the row's Mac key asks about: opening something on the Mac shows it there, so it is asked first (gate B
+    // 12-22 #9: one tap 40 pt from the row's own opened it on the Mac with no question).
+    @State private var askOpen: (MacFolder, MacFolderList.Entry)?
 
     private var key: String { folder.id }
     private var list: MacFolderList? { store.lists[key] }
@@ -453,11 +466,17 @@ struct MacFilesView: View {
                     expanded = expanded.filter { !($0.key == next.id || $0.key.hasPrefix(next.id + "/")) }
                 } else { expanded[next.id] = next }
             }
-            if !isOpen, store.lists[next.id] == nil { let api = model.api; Task { await MacFilesStore.shared.read(api, next) } }
+            // Opening reads it if it wasn't read ahead, and reads ahead the folders under it in turn.
+            if !isOpen {
+                let api = model.api
+                if store.lists[next.id] == nil { Task { await MacFilesStore.shared.read(api, next) } } else { store.readAhead(api, next) }
+            }
         } label: {
             rowBody(e, in: f, depth: depth, first: first, detail: MacFilesStore.when(e.at), trailing: AnyView(
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(isOpen ? 90 : 0))))
+                // A down chevron that turns up when open: the one expand mark in the app (gate A 12-22 #9; a right
+                // chevron means a push).
+                Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(isOpen ? 180 : 0))))
         }
         .buttonStyle(.plain)
         .accessibilityValue(isOpen ? "Open" : "Closed")
@@ -475,8 +494,10 @@ struct MacFilesView: View {
                     .accessibilityLabel("Fetching; tap to stop")
             } else if e.pkg != true {
                 // Open on the Mac, seen on every file (flatten 12-22: only a long press had it). An app opens there anyway.
-                Button { openOnMac(e, in: f) } label: {
-                    Image(systemName: "macwindow").font(.body).foregroundStyle(macBlue).frame(width: 40, height: 44).contentShape(Rectangle())
+                // The Mac's own glyph, as in the long-press menu; Screen's window glyph read as "see the Mac's screen"
+                // (gate A 12-22 #8).
+                Button { askOpen = (f, e) } label: {
+                    Image(systemName: "desktopcomputer").font(.body).foregroundStyle(macBlue).frame(width: 40, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Open \(e.name) on the Mac")
@@ -484,7 +505,7 @@ struct MacFilesView: View {
             }
         })
         return Button {
-            if e.pkg == true { openOnMac(e, in: f); return }
+            if e.pkg == true { askOpen = (f, e); return }
             let api = model.api
             lookThumb = store.cachedThumb(f, e)
             lookEntry = (f, e)
@@ -517,6 +538,10 @@ struct MacFilesView: View {
         ConsolePage(title: folder.name, place: "macfiles:" + key, away: store.away.contains(key), lastRead: store.readAt[key]) { if panes { leftPane } } right: { filesPane }
             // Quick Look over the page, as Files does: its own Done, and Share to save to the iPhone.
             .modifier(LookCover(look: $look, thumb: lookThumb, onMac: lookEntry.map { le in { openOnMac(le.1, in: le.0) } }))
+            .confirmationDialog(askOpen.map { "Open “\($0.1.name)” on the Mac?" } ?? "", isPresented: .init(get: { askOpen != nil }, set: { if !$0 { askOpen = nil } }), titleVisibility: .visible) {
+                if let a = askOpen { Button("Open on the Mac") { openOnMac(a.1, in: a.0) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("It opens in its app on the Mac’s screen.") }
             .taskInFront(id: key) {
                 while !Task.isCancelled {
                     if !model.screenOpen, model.route != "public link" {
@@ -582,8 +607,9 @@ struct FilePreview: View {
                         ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
                         if let onMac {
                             ToolbarItem(placement: .topBarTrailing) {
-                                Button { dismiss(); onMac() } label: { Image(systemName: "macwindow") }
-                                    .accessibilityLabel("Open on the Mac")
+                                // Said in words, so it reads as what it does (gate A 12-22 #8).
+                                Button { dismiss(); onMac() } label: { Label("Open on Mac", systemImage: "desktopcomputer").labelStyle(.titleOnly) }
+                                    .accessibilityIdentifier("look.onmac")
                             }
                         }
                         ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
@@ -694,8 +720,9 @@ struct QuickLookView: UIViewControllerRepresentable {
         // Done, and Open on the Mac beside it (flatten 12-22); Quick Look keeps the right side for its own Share.
         var left = [UIBarButtonItem(barButtonSystemItem: .done, target: context.coordinator, action: #selector(Coordinator.close))]
         if onMac != nil {
-            let b = UIBarButtonItem(image: UIImage(systemName: "macwindow"), style: .plain, target: context.coordinator, action: #selector(Coordinator.mac))
-            b.accessibilityLabel = "Open on the Mac"
+            // Said in words, as in the app's own preview.
+            let b = UIBarButtonItem(title: "Open on Mac", style: .plain, target: context.coordinator, action: #selector(Coordinator.mac))
+            b.accessibilityIdentifier = "look.onmac"
             left.append(b)
         }
         ql.navigationItem.leftBarButtonItems = left

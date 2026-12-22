@@ -722,6 +722,15 @@ struct RowChevron: View {
         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3))
     }
 }
+// The mark at the end of a row that opens in place under itself: a down chevron that turns up when open, the one expand
+// convention in the app (gate A 12-22 #9: a right chevron means a push in iOS).
+struct ExpandChevron: View {
+    let open: Bool
+    var body: some View {
+        Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3))
+            .rotationEffect(.degrees(open ? 180 : 0))
+    }
+}
 
 // A device's name as a word: its first letter capitalised, except names Apple spells its own way ("iphone" → "iPhone",
 // "ipad-2" → "iPad-2"), which keep that spelling (designer, 2026-11-11, amending the capitals ruling).
@@ -1903,14 +1912,20 @@ struct AppsTab: View {
         HStack(spacing: 12) {
             Image(systemName: Self.symbol(a.name)).font(.body).foregroundStyle(macBlue).frame(width: 26, height: 22)
             VStack(alignment: .leading) {
-                // One line each, so the CPU figure coming and going with each reading never changes the row's height.
-                Text(a.name).lineLimit(1).foregroundStyle(.primary)
+                // Never cut (gate B 12-22 #3: "the cut off text is awful"): the name and the figures wrap. The figures' line
+                // keeps the height of its widest form, so the CPU figure coming and going never changes the row's height.
+                Text(a.name).lineLimit(2).fixedSize(horizontal: false, vertical: true).foregroundStyle(.primary)
                 // A quit that didn't happen is said in red in the figures' own place for a few seconds, so the rows never
                 // move (designer gate, 2026-11-18); a hide or show that worked says so there, grey, likewise.
                 if let f = failed, f.key == "\(a.pid)" {
                     Text(f.text).font(.footnote).foregroundStyle(f.ok ? Color.secondary : Color.red).lineLimit(1).minimumScaleFactor(0.85).transition(.opacity)
                 } else {
-                    Text(Self.figures(a, screenOn: s.displayOn != false)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                    ZStack(alignment: .topLeading) {
+                        Text(Self.figures(a, screenOn: s.displayOn != false, widest: true)).hidden()
+                        Text(Self.figures(a, screenOn: s.displayOn != false))
+                    }
+                    .font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -1954,9 +1969,11 @@ struct AppsTab: View {
     // Hidden is the rule on his Mac (the Console hides what isn't in use), so a hidden app's row reads as any other; the one
     // he has shown says "On screen" (Richard, 12-21), or "Shown" while the Mac's display is off (nothing is on screen
     // then; it comes up in front on the wake). The Console and an older Mac's rows say neither.
-    static func figures(_ a: Status.App, screenOn: Bool = true) -> String {
+    static func figures(_ a: Status.App, screenOn: Bool = true, widest: Bool = false) -> String {
         let mem = Format.memory(a.mem ?? 0), cpu = a.cpu ?? 0
-        let f = cpu >= 1 ? "\(mem) · \(Int(cpu.rounded()))% CPU" : mem
+        // widest: the line as it reads with a two-digit CPU figure, laid out unseen under the real one so the row keeps
+        // one height as the figure comes and goes, while a long line wraps rather than being cut (gate B 12-22 #3).
+        let f = widest ? "\(mem) · 88% CPU" : cpu >= 1 ? "\(mem) · \(Int(cpu.rounded()))% CPU" : mem
         return a.hideable && a.hidden == false ? (screenOn ? "On screen · " : "Shown · ") + f : f
     }
     var body: some View {
@@ -1987,7 +2004,10 @@ struct AppsTab: View {
                         // hidden, have none.
                         if a.hideable {
                             let hidden = a.hidden == true
-                            Button(hidden ? "Show" : "Hide") { Task { await setHidden(a, !hidden) } }
+                            // One width for both words, so the capsule never moves on a toggle (gate A 12-22 #6).
+                            Button { Task { await setHidden(a, !hidden) } } label: {
+                                ZStack { Text("Show").hidden(); Text("Hide").hidden(); Text(hidden ? "Show" : "Hide") }
+                            }
                                 .rowCapsule(prominent: false)
                                 .opacity(hiding == a.pid ? 0 : 1)
                                 .overlay { if hiding == a.pid { ProgressView() } }
@@ -2420,12 +2440,13 @@ struct MacOSPage: View {
         ConsolePage(title: Self.title, place: "macos", away: model.stale, lastRead: model.pulse.lastFresh, startAt: startAgain ? "upgrade" : nil) {
             if upgradeShown { UpgradeView(model: model, embedded: true) }
             if let s = shown ?? model.status {
-                UpgradeTab(s, side: .all, inList: true) { withAnimation(Motion.quick) { startAgain = true } }
+                UpgradeTab(s, side: .all, inList: true, upgradeBeside: upgradeShown) { withAnimation(Motion.quick) { startAgain = true } }
             } else if !model.stale {
                 Section { HStack { ProgressView(); Text("Connecting…").foregroundStyle(.secondary) } }
             }
         } right: {
-            UpdatesView(model: model, embedded: true)
+            // A version the Upgrade card or Details already names as waiting isn't listed again among the updates.
+            UpdatesView(model: model, embedded: true, said: upgradeShown ? upgrade.value?.target?.version : (shown ?? model.status).flatMap { UpgradeTab($0).held })
             UpgradeLog(model: model, inPlace: true)
         }
         .onReceive(model.statusStore.$status) { s in
@@ -2449,8 +2470,13 @@ struct UpgradeTab: View {
     // The merged macOS & updates page (flatten 12-22): its cards as rows of that page's list, and Start again shows the
     // Upgrade steps at the top of it.
     var inList = false
+    // The Upgrade card is on the same page, saying the patcher's version and what waits: Details doesn't say them again
+    // (gate 12-22: the merged page said each two or three times).
+    var upgradeBeside = false
     var startAgain: () -> Void = {}
-    init(_ s: Status, side: Side = .all, inList: Bool = false, startAgain: @escaping () -> Void = {}) { self.s = s; self.side = side; self.inList = inList; self.startAgain = startAgain }
+    init(_ s: Status, side: Side = .all, inList: Bool = false, upgradeBeside: Bool = false, startAgain: @escaping () -> Void = {}) {
+        self.s = s; self.side = side; self.inList = inList; self.upgradeBeside = upgradeBeside; self.startAgain = startAgain
+    }
     @ViewBuilder var listBody: some View {
         Section { summary } header: { Text("This Mac") }
             .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
@@ -2615,10 +2641,12 @@ struct UpgradeTab: View {
     // round arrow on the summary, which read as a refresh against staleness (designer, 2026-11-11).
     var factRows: [(String, String)] {
         let patchedAt: String = s.oclp.patchedAt.isEmpty ? "Not yet" : (Format.stamp(s.oclp.patchedAt).map(Format.when) ?? s.oclp.patchedAt)
-        var rows: [(String, String)] = [("Running", "\(s.macos) (\(s.build))"), ("OpenCore Legacy Patcher", oclp), ("Root patches for", patchedFor), ("Patched", patchedAt)]
+        var rows: [(String, String)] = [("Running", "\(s.macos) (\(s.build))")]
+        if !upgradeBeside { rows.append(("OpenCore Legacy Patcher", oclp)) }
+        rows += [("Root patches for", patchedFor), ("Patched", patchedAt)]
         // "Newest macOS: 26.7.3 (25G342), waiting for patches" was cut with an ellipsis folded (CI f3a3118): the label says
         // the waiting, the value only the version.
-        if let held { rows.append(("Waiting for patches", held)) }
+        if let held, !upgradeBeside { rows.append(("Waiting for patches", held)) }
         return rows
     }
     var facts: some View {
@@ -2642,10 +2670,17 @@ struct UpgradeTab: View {
             }
             if s.upgrade.installed {
                 Divider().padding(.horizontal, 20)
+                // The page's one update check, saying plainly that it can restart the Mac (gate 12-22: a second, "Check
+                // now", six rows away asked Software Update only).
                 Button { confirmRun = true } label: {
-                    Text("Check for updates").foregroundStyle(macBlue).frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20).padding(.vertical, 12).contentShape(Rectangle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Check for updates").foregroundStyle(macBlue)
+                        Text("This may restart the Mac").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.vertical, 12).contentShape(Rectangle())
                 }
+                .accessibilityIdentifier("macos.check")
                 .buttonStyle(.plain)
                 .confirmationDialog("Check for updates now?", isPresented: $confirmRun, titleVisibility: .visible) {
                     Button("Check now") { fail = nil; Task { fail = await model.run("upgrade-run") } }
@@ -3003,13 +3038,14 @@ struct ControlTab: View {
     var displayOn: Bool { s.displayOn ?? (s.screen != "display off") }
     var typingReady: Bool { s.macLogin || s.typing == "trusted" }
 
-    // One column (open portrait, folded): the Mac's upkeep first, then what's run by hand, then the login, files, passwords,
-    // sound, services and reach (flatten 12-22: Upkeep was four to six screens down in open portrait). Open flat: upkeep,
-    // the runs, the login and passwords on the left; files, sound, services and reach on the right.
+    // One column (open portrait, folded): the login with Open Screen first, as before the flatten (gate 12-22: folded it
+    // fell under the fold), then the Mac's upkeep and what's run by hand, then files, passwords, sound, services and reach
+    // (flatten 12-22: Upkeep was four to six screens down in open portrait). Open flat: the login, upkeep, the runs and
+    // passwords on the left; files, sound, services and reach on the right.
     var body: some View {
         switch side {
-        case .all: UpkeepSection(s: s); RunOnMacSection(); login; SendSection(route: model.route); passwords; MacSoundSection(); services; reach
-        case .left: UpkeepSection(s: s); RunOnMacSection(); login; passwords
+        case .all: login; UpkeepSection(s: s); RunOnMacSection(); SendSection(route: model.route); passwords; MacSoundSection(); services; reach
+        case .left: login; UpkeepSection(s: s); RunOnMacSection(); passwords
         case .right: SendSection(route: model.route); MacSoundSection(); services; reach
         }
     }
@@ -3088,7 +3124,7 @@ struct ControlTab: View {
                     Text("Log in to this Mac above to use this.").foregroundStyle(.secondary)
                 }
             } header: { Text("Passwords") } footer: {
-                Text("Click the field on the Mac first. Saved logins stay on this iPhone behind Face ID; swipe one to delete it.")
+                Text("Click the field on the Mac first. Saved logins stay on this iPhone behind Face ID.")
             }
     }
     // The Mac's output, volume and mute are MacSoundSection, whether or not music plays (macpro-remote-1214).
@@ -3475,7 +3511,7 @@ struct SeedSection: View {
                     Image(systemName: "link.badge.plus").font(.title3.weight(.semibold)).frame(width: 58)
                     Text(seed.fetch?.state == "working" ? "Getting it on the Mac…" : "Add from a link")
                     Spacer()
-                    if seed.fetch?.state == "working" { ProgressView() } else { RowChevron().rotationEffect(.degrees(linking ? 90 : 0)) }
+                    if seed.fetch?.state == "working" { ProgressView() } else { ExpandChevron(open: linking) }
                 }
             }
             .disabled(busy)
@@ -3488,6 +3524,7 @@ struct SeedSection: View {
                             .submitLabel(.go).onSubmit(getLink)
                             .accessibilityIdentifier("add.link.field")
                         Button("Get", action: getLink).rowCapsule().disabled(link.trimmingCharacters(in: .whitespaces).isEmpty)
+                            .accessibilityIdentifier("add.link.get")
                     }
                     Text("A link to an app’s .ipa file. The Mac downloads it and installs it here.").font(.footnote).foregroundStyle(.secondary)
                 }

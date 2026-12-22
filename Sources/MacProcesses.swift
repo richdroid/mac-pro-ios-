@@ -219,6 +219,7 @@ struct ProcessesCard: View {
                 .buttonStyle(.plain)
                 .disabled(working != nil)
                 .accessibilityHint("Asks before quitting")
+                .accessibilityIdentifier("procs.row.\(p.pid)")
                 .confirmationDialog(pending.map { $0.force ? "\($0.process.plain) didn’t quit. Force it?" : "Quit \($0.process.plain)?" } ?? "",
                                     isPresented: .init(get: { pending?.process.pid == p.pid }, set: { if !$0 { pending = nil } }), titleVisibility: .visible, presenting: pending) { q in
                     Button(q.force ? "Force Quit" : "Quit", role: .destructive) { Task { await quit(q) } }
@@ -233,12 +234,14 @@ struct ProcessesCard: View {
                 if failed { Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary).padding(.vertical, 8) }
                 else { HStack { ProgressView(); Text("Connecting…").foregroundStyle(.secondary) }.padding(.vertical, 8) }
             }
-            let list = all ? rows : Array(rows.prefix(Self.shown))
+            // A ninth row is simply shown: "Show all 9" under eight revealed one (gate B 12-22).
+            let folds = rows.count > Self.shown + 1
+            let list = all || !folds ? rows : Array(rows.prefix(Self.shown))
             ForEach(Array(list.enumerated()), id: \.element.id) { n, p in
                 if n > 0 { Divider() }
                 row(p)
             }
-            if rows.count > Self.shown {
+            if folds {
                 Divider()
                 Button { withAnimation(Motion.quick) { all.toggle() } } label: {
                     HStack {
@@ -258,7 +261,8 @@ struct ProcessesCard: View {
         .task {
             while !Task.isCancelled {
                 if pending == nil && working == nil && !model.screenOpen { await load() }
-                try? await Task.sleep(nanoseconds: report != nil && !failed ? 5_000_000_000 : 3_000_000_000)
+                // Once a minute on the history, as before the flatten (gate B 12-22: 5 s here was 12 times the reads).
+                try? await Task.sleep(nanoseconds: report != nil && !failed ? 60_000_000_000 : 3_000_000_000)
             }
         }
     }

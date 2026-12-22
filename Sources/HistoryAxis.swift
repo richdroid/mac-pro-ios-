@@ -6,7 +6,7 @@ import Foundation
 // width), 24 hours every 6 hours (12 AM, 6 AM, 12 PM, 6 PM). Every tick is a gridline; each gets its label unless the
 // label would be cut by the plot's edge, when only that label goes. Short labels in the phone's own clock: "11:15" and
 // "12 AM" on the hour; "7 PM" for 6 and 24 hours; 24-hour clocks "23:15", "19:00".
-// Foundation only, so the build's test runs it on its own (ci/history-axis-test.swift).
+// Foundation only, so the build's test runs it on its own (ci/history-axis/main.swift).
 enum HistoryAxis {
     struct Tick: Equatable { let date: Date; let label: String? }
 
@@ -41,8 +41,9 @@ enum HistoryAxis {
 
     // Every round time inside the domain, oldest first, each with its label or nil where it would be cut.
     // `width` is the plot's width in points; `charWidth` the label font's average character width.
+    // `measure` gives a label's drawn width in points (the chart passes its own font's); without it, `charWidth` a character.
     static func ticks(domain: ClosedRange<Date>, hours: Int, width: Double, calendar: Calendar = .autoupdatingCurrent,
-                      locale: Locale = .autoupdatingCurrent, charWidth: Double = 6.2) -> [Tick] {
+                      locale: Locale = .autoupdatingCurrent, charWidth: Double = 6.2, measure: ((String) -> Double)? = nil) -> [Tick] {
         let step = stepMinutes(hours: hours, width: width)
         let span = domain.upperBound.timeIntervalSince(domain.lowerBound)
         guard span > 0 else { return [] }
@@ -61,8 +62,9 @@ enum HistoryAxis {
                 if round {
                     let text = label(t, hours: hours, calendar: calendar, locale: locale)
                     let x = t.timeIntervalSince(domain.lowerBound) / span * width
-                    let half = Double(text.count) * charWidth / 2 + 1
-                    // Centred under its line: kept only if it fits inside the plot at both ends.
+                    let half = (measure?(text) ?? Double(text.count) * charWidth) / 2 + 1
+                    // Centred on its line (the chart draws it so, HistoryChart's overlay): kept only if it fits inside the
+                    // plot at both ends.
                     out.append(Tick(date: t, label: x - half >= 0 && x + half <= width ? text : nil))
                 }
             }

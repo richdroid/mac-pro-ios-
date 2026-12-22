@@ -51,10 +51,12 @@ struct DashboardTab: View {
             switch side {
             // Music first (flatten 12-22): the card he uses most (the speaker and the keys, December's counts) was at the
             // foot, a few screens down in open portrait.
-            case .all: MacMusicSection(); now; boards; pages; switches
+            // The switches before the fourteen page keys (gate 12-22: they had gone under them, a scroll further).
+            case .all: MacMusicSection(); now; boards; switches; pages
             // Open flat: what's on, the boards and the pages on the left; Music heading the right, the switches under it.
+            // Music's card with no heading over it there, so it starts level with what's on beside it (gate 12-22).
             case .left: now; boards; pages
-            case .right: MacMusicSection(); switches
+            case .right: MacMusicSection(headed: false); switches
             }
         }
         .task(id: side) { if side != .right { await remote.loop(model) } }
@@ -244,18 +246,20 @@ struct DashboardTab: View {
     // MARK: Put on the Mac
 
     // A board's key: its sign and name, filled while it is the one on the Mac's screen.
-    func cell(_ name: String, _ symbol: String, on: Bool, busy: Bool, menu: Bool = false, height: CGFloat = Space.key) -> some View {
+    func cell(_ name: String, _ symbol: String, on: Bool, busy: Bool, menu: Bool = false, lines: Int = 1) -> some View {
         HStack(spacing: 10) {
             Image(systemName: symbol).font(.body.weight(.medium)).frame(width: 24).opacity(busy ? 0 : 1)
                 .overlay { if busy { ProgressView().controlSize(.small).tint(on ? .white : macBlue) } }
                 .foregroundStyle(on ? Color.white : macBlue)
-            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(on ? Color.white : Color.primary).lineLimit(1).minimumScaleFactor(0.8)
+            // Whole, never shrunk or cut (gate 12-22: "What's happeni…" folded): a page's long name takes a second line.
+            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(on ? Color.white : Color.primary).lineLimit(lines)
+                .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
             Spacer(minLength: 0)
             // A menu, not a board: marked as the system marks one.
             if menu { Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold)).foregroundStyle(on ? Color.white.opacity(0.8) : Color.secondary) }
         }
         .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity).frame(height: height)
+        .frame(maxWidth: .infinity).frame(height: Space.key)
         .background(on ? macBlue : cardFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
     }
@@ -275,13 +279,14 @@ struct DashboardTab: View {
             .accessibilityAddTraits(on ? .isSelected : [])
     }
     // The Console's fourteen pages as keys of their own (flatten 12-22: they were a menu behind a sixth key), two across,
-    // the one on the Mac's screen filled as a board's is. Dimmed with the boards, for the same reasons.
+    // the boards' own key (gate 12-22: one key size), the one on the Mac's screen filled as a board's is. Dimmed with the
+    // boards, for the same reasons.
     var pages: some View {
         Section {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: Space.gap), GridItem(.flexible(), spacing: Space.gap)], spacing: Space.gap) {
                 ForEach(ConsolePlace.pages, id: \.id) { p in
                     let on = page?.id == p.id
-                    Button { remote.send(model, "page:" + p.id, "page", p.id) } label: { cell(p.name, p.symbol, on: on, busy: remote.busy == "page:" + p.id, height: Space.pageKey) }
+                    Button { remote.send(model, "page:" + p.id, "page", p.id) } label: { cell(p.name, p.symbol, on: on, busy: remote.busy == "page:" + p.id, lines: 2) }
                         .buttonStyle(PressStyle())
                         .disabled(waiting("page:" + p.id))
                         .opacity(boardsOn && waiting("page:" + p.id) ? 0.4 : 1)
@@ -300,15 +305,12 @@ struct DashboardTab: View {
     var boardsOn: Bool { ready && running && seen != .lyrics }
     var boards: some View {
         Section {
-            // Two across everywhere, the fifth across the whole row, so no row ends in a hole (the Pages menu that made the
-            // sixth key is its own grid below now).
-            Grid(horizontalSpacing: Space.gap, verticalSpacing: Space.gap) {
+            // Two keys over three, so no row ends in a hole and no board stands alone across the width (gate 12-22: Tonight
+            // did); the long names (The machine, Playing) on the wider pair, the short ones three across.
+            VStack(spacing: Space.gap) {
                 let b = ConsolePlace.boards
-                ForEach(Array(stride(from: 0, to: b.count, by: 2)), id: \.self) { i in
-                    GridRow {
-                        if i + 1 < b.count { boardKey(b[i]); boardKey(b[i + 1]) } else { boardKey(b[i]).gridCellColumns(2) }
-                    }
-                }
+                HStack(spacing: Space.gap) { ForEach(b.prefix(2), id: \.id) { boardKey($0) } }
+                HStack(spacing: Space.gap) { ForEach(b.dropFirst(2), id: \.id) { boardKey($0) } }
             }
             // Apple Music's lyrics cover the Mac's screen: a board put up now would sit behind them, so the six wait,
             // dimmed, until Lyrics is off (designer gate on mac-appliance-1125).
@@ -388,7 +390,6 @@ enum Space {
     static let card: CGFloat = 16
     static let gap: CGFloat = 10
     static let key: CGFloat = 56
-    static let pageKey: CGFloat = 46
 }
 
 // MARK: - The Mac's pages, on Control (they were tiles and a "Drive the Mac" list on the Dashboard until 2026-11-21:

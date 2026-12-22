@@ -368,7 +368,6 @@ struct UpgradeView: View {
     // On the macOS & updates page (flatten 12-22): its sections only, all together at the top of that page's list, with
     // what takes the space and every part checked opening in place (they swapped this page for Storage and Everything).
     var embedded = false
-    @State private var foldersOpen = false
     @State private var partsOpen = false
     @ObservedObject private var feed = ConsoleSummary.shared.upgrade
     @State private var checks: MacReport?
@@ -412,7 +411,8 @@ struct UpgradeView: View {
                 }
             }
             .padding(.vertical, 4)
-            LabeledContent("Running", value: "macOS \(f.current)")
+            // Merged, the version running is Details' to say (gate 12-22: three times on one page).
+            if !embedded { LabeledContent("Running", value: "macOS \(f.current)") }
             if let t = f.target { LabeledContent("Waiting", value: t.label ?? "macOS \(t.version)") }
         }
     }
@@ -438,16 +438,9 @@ struct UpgradeView: View {
         if s[0] != .done, let folders = f.folders, !folders.isEmpty {
             Section {
                 ForEach(folders) { d in LabeledContent(d.name, value: d.bytes.map { UpgradeFeed.gb($0) } ?? "–").monospacedDigit() }
-                if embedded {
-                    // The biggest folders on the Mac, in place, as Storage lists them (each opens its own).
-                    Button { withAnimation(Motion.quick) { foldersOpen.toggle() } } label: {
-                        HStack { Text(foldersOpen ? "Fewer folders" : "Biggest folders on the Mac").foregroundStyle(macBlue); Spacer(minLength: 8)
-                            Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).rotationEffect(.degrees(foldersOpen ? 180 : 0)) }.contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("upgrade.folders")
-                    if foldersOpen { BiggestFolders(model: model) }
-                } else {
+                // On the merged macOS page this list is the only one (gate 12-22: a second, Storage's, opened under it with
+                // other sizes for the same folders); Storage keeps its own on Control.
+                if !embedded {
                     Button { model.macPage = .storage } label: {
                         HStack { Text("Open Storage").foregroundStyle(macBlue); Spacer(minLength: 8); RowChevron() }.contentShape(Rectangle())
                     }
@@ -509,7 +502,7 @@ struct UpgradeView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("upgrade.parts")
-                    if partsOpen { EverythingParts() }
+                    if partsOpen { EverythingParts(model: model) }
                 } else {
                     Button { model.macPage = .health } label: {
                         HStack { Text("Everything on the Mac").foregroundStyle(macBlue); Spacer(minLength: 8); RowChevron() }.contentShape(Rectangle())
@@ -636,7 +629,8 @@ struct UpgradeLoop: ViewModifier {
 // the Mac's status as it lands; while the Mac is restarting it is the last one it gave.
 struct UpgradeLog: View {
     let model: AppModel
-    // On the macOS & updates page: Show all opens the whole log in place, scrolling in its own box (flatten 12-22: a
+    // On the macOS & updates page: Show all lengthens the log in place to every line, as rows of the page itself (gate
+    // 12-22: a second box, scrolling on its own under the preview, showed the newest lines twice; before the flatten a
     // full-screen cover over the page).
     var inPlace = false
     @State private var log = ""
@@ -644,20 +638,36 @@ struct UpgradeLog: View {
     // The newest lines, drawn plainly: the Updates page's LogPreview parks the lines that don't fit 5000 pt above
     // itself, which inside a List row left the row, and at the page's foot the whole page, blank (CI 017ec21).
     static let shown = 12
-    var lines: [String] { Array(log.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.map(LogPreview.short).suffix(Self.shown)) }
+    var allLines: [String] { log.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.map(LogPreview.short) }
+    // The lines on show in blocks of 40, one row each, so a long log is laid out as it scrolls into view.
+    var blocks: [[String]] {
+        let l = inPlace && full ? allLines : Array(allLines.suffix(Self.shown))
+        return stride(from: 0, to: l.count, by: 40).map { Array(l[$0..<min($0 + 40, l.count)]) }
+    }
+    func block(_ b: [String]) -> some View {
+        VStack(alignment: .leading, spacing: LogPreview.gap) {
+            ForEach(b.indices, id: \.self) { i in
+                Text(b[i]).font(.system(.footnote, design: .monospaced)).foregroundStyle(UpdateLog.tone(b[i]))
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
     var body: some View {
         Section {
             if log.isEmpty {
                 Text("The Mac hasn’t sent its update log yet.").foregroundStyle(.secondary)
-            } else {
-                let all = lines
-                VStack(alignment: .leading, spacing: LogPreview.gap) {
-                    ForEach(all.indices, id: \.self) { i in
-                        Text(all[i]).font(.system(.footnote, design: .monospaced)).foregroundStyle(UpdateLog.tone(all[i]))
-                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+            } else if inPlace {
+                let bs = blocks
+                ForEach(bs.indices, id: \.self) { i in
+                    block(bs[i])
+                        .padding(.top, i == 0 ? 6 : 0).padding(.bottom, i == bs.count - 1 ? 6 : 0)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: LogPreview.gap, trailing: 20))
                 }
+                .accessibilityIdentifier("upgrade.log")
+            } else {
+                block(Array(allLines.suffix(Self.shown)))
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
                 .onTapGesture { full = true }
@@ -665,64 +675,68 @@ struct UpgradeLog: View {
                 .accessibilityLabel("Update log, newest lines").accessibilityHint("Opens the whole log").accessibilityAddTraits(.isButton)
                 .accessibilityAction { full = true }
                 .accessibilityIdentifier("upgrade.log")
-                .screenCover(isPresented: Binding(get: { full && !inPlace }, set: { full = $0 })) { FullLog(log: log).environmentObject(model) }
-                if inPlace, full {
-                    UpdateLog(log: log).frame(height: 460).transition(.opacity).accessibilityIdentifier("upgrade.log.all")
-                }
+                .screenCover(isPresented: $full) { FullLog(log: log).environmentObject(model) }
             }
         } header: {
             HStack(alignment: .firstTextBaseline) {
                 Text("Log")
                 Spacer()
-                if !log.isEmpty { Button(inPlace && full ? "Show less" : "Show all") { withAnimation(Motion.quick) { full = inPlace ? !full : true } }.textCase(nil).foregroundStyle(macBlue).accessibilityIdentifier("upgrade.log.toggle") }
+                if !log.isEmpty, !inPlace || allLines.count > Self.shown {
+                    Button(inPlace && full ? "Show less" : "Show all") { withAnimation(Motion.quick) { full = inPlace ? !full : true } }
+                        .textCase(nil).foregroundStyle(macBlue).accessibilityIdentifier("upgrade.log.toggle")
+                }
             }
             .onReceive(model.statusStore.$status) { st in
                 let l = st?.upgrade.log.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if l != log { log = l }
             }
-        } footer: { if !log.isEmpty { Text("The update service’s own lines, newest at the foot; tap for all of them. Red is a failure, green a step done.") } }
-    }
-}
-
-// The biggest folders at home, as rows in place on the macOS & updates page's "What takes the space" (flatten 12-22: a
-// link swapped the page for Storage). Read once it's opened; each folder opens its own, as on Storage.
-struct BiggestFolders: View {
-    let model: AppModel
-    @StateObject private var feed = FeedReader<StorageFeed>("/api/mac/storage")
-    var body: some View {
-        Group {
-            if let s = feed.value, let h = s.home {
-                let total = s.volumes.first?.total ?? 1
-                ForEach(h) { f in
-                    if f.dir == false { LabeledContent(f.name, value: f.bytes.map { MacSendSize.bytes($0) } ?? "–").monospacedDigit() }
-                    else { FolderRow(model: model, path: f.path, name: f.name, bytes: f.bytes, total: total) }
-                }
-            } else if feed.away {
-                Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary)
-            } else {
-                HStack { ProgressView().controlSize(.small); Text("Measuring the home folder…").font(.footnote).foregroundStyle(.secondary) }
-            }
+        } footer: {
+            if !log.isEmpty { Text(inPlace ? "The update service’s own lines, newest at the foot. Red is a failure, green a step done." : "The update service’s own lines, newest at the foot; tap for all of them. Red is a failure, green a step done.") }
         }
-        .task { await feed.read(model.api) }
     }
 }
 
 // Every part of the Mac by name with its dot and line, in place under the Install steps (flatten 12-22: a link swapped
-// the page for Everything). As the Mac last said; Everything itself is where to fix one.
+// the page for Everything). As the Mac last said, with the same Fix a part the Mac can bring up has on Everything.
 struct EverythingParts: View {
+    let model: AppModel
     @ObservedObject private var health = HealthSummary.shared
+    // The Mac's answer to a fix pressed here, until the next report.
+    @State private var fresh: MacReport?
+    @State private var fixing: String?
+    @State private var fail: String?
     var body: some View {
-        let r = health.last
+        let r = fresh ?? health.last
         ForEach(MacGroup.groups(for: r?.parts.map(\.part) ?? MacParts.health)) { g in
             let ps = g.parts.compactMap { id in r?.parts.first { $0.part == id } }
             let bad = ps.first(where: \.bad)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Circle().fill(r == nil ? Color(white: 0.4) : bad != nil ? Color.red : Color.green).frame(width: 8, height: 8)
-                Text(g.name).font(.subheadline)
-                Spacer(minLength: 8)
-                Text(r == nil ? "Not known" : (bad ?? ps.first).map { MacGroup.human(g, $0) } ?? "Running")
-                    .font(.footnote).foregroundStyle(bad != nil ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary)).multilineTextAlignment(.trailing)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Circle().fill(r == nil ? Color(white: 0.4) : bad != nil ? Color.red : Color.green).frame(width: 8, height: 8)
+                    Text(g.name).font(.subheadline)
+                    Spacer(minLength: 8)
+                    Text(r == nil ? "Not known" : (bad ?? ps.first).map { MacGroup.human(g, $0) } ?? "Running")
+                        .font(.footnote).foregroundStyle(bad != nil ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary)).multilineTextAlignment(.trailing)
+                }
+                // A part the Mac can fix keeps its Fix here, as on Everything (gate 12-22: the list in place had lost it).
+                if let p = ps.first(where: { $0.bad && MacParts.fixable.contains($0.part) }) {
+                    Button { fix(g.id) } label: {
+                        HStack(spacing: 6) { Text(MacGroup.fixLabel(p.part)); if fixing == g.id { ProgressView().controlSize(.small) } }
+                    }
+                    .buttonStyle(TintCapsule(tint: macBlue)).disabled(fixing != nil)
+                    .padding(.leading, 16)
+                    .accessibilityIdentifier("upgrade.fix.\(g.id)")
+                }
             }
+        }
+        if let fail { FailText(fail) }
+    }
+    func fix(_ id: String) {
+        fixing = id; fail = nil
+        Task {
+            do { let rep = try await model.api.macBringUp(); withAnimation(Motion.quick) { fresh = rep } }
+            catch { fail = MacFiles.unreachable(error) ? "The Mac stopped answering while fixing. It may still be working." : AppModel.say(error) }
+            fixing = nil
         }
     }
 }

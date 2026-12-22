@@ -74,5 +74,28 @@ check(g.compactMap(\.text) == ["23:15", "23:30", "23:45", "00:00"], "24-hour clo
 let i = run("1 h, Asia/Kolkata", end: at(cal("Asia/Kolkata"), 2026, 12, 22, 0, 4), hours: 1, c: cal("Asia/Kolkata"))
 check(round(i, every: 15, c: cal("Asia/Kolkata")), "half-hour zone: local quarter hours")
 
+// Placement (gate 12-22): the chart draws each label centred on its line, so with the drawn width every kept label must
+// sit wholly inside the plot, and a label that would not fit is dropped, in every period and the three rig widths.
+func placed(_ end: Date, hours: Int, width: Double, measure: @escaping (String) -> Double) -> Bool {
+    let domain = end.addingTimeInterval(-Double(hours) * 3600)...end
+    let t = HistoryAxis.ticks(domain: domain, hours: hours, width: width, calendar: ny, locale: us, measure: measure)
+    let span = domain.upperBound.timeIntervalSince(domain.lowerBound)
+    return t.allSatisfy { k in
+        let x = k.date.timeIntervalSince(domain.lowerBound) / span * width
+        let w = measure(k.label ?? (HistoryAxis.label(k.date, hours: hours, calendar: ny, locale: us)))
+        let fits = x - w / 2 >= 0 && x + w / 2 <= width
+        return k.label == nil ? !fits || x - w / 2 - 1 < 0 || x + w / 2 + 1 > width : fits
+    }
+}
+let wide: (String) -> Double = { Double($0.count) * 7.5 }
+for (h, w) in [(1, 340.0), (6, 340.0), (24, 340.0), (1, 560.0), (6, 560.0), (24, 560.0), (24, 280.0)] {
+    for end in [at(ny, 2026, 12, 22, 14, 0), at(ny, 2026, 12, 22, 13, 58), at(ny, 2026, 12, 22, 0, 4), at(ny, 2026, 12, 21, 23, 31)] {
+        check(placed(end, hours: h, width: w, measure: wide), "\(h) h at \(Int(w)) pt to \(end): every label centred on its line fits the plot")
+    }
+}
+// The 12-22 defect: "12 PM" on 24 hours folded ending 2 PM is 2 h from the edge, 0.083 of the width; kept only if it fits.
+let folded = HistoryAxis.ticks(domain: at(ny, 2026, 12, 22, 14, 0).addingTimeInterval(-86400)...at(ny, 2026, 12, 22, 14, 0), hours: 24, width: 340, calendar: ny, locale: us, measure: wide)
+let noonX: Double = 22.0 / 24.0 * 340.0, noonHalf: Double = 7.5 * 5.0 / 2.0
+check(folded.last?.text == "12 PM" && noonX + noonHalf <= 340, "24 h folded to 2 PM: 12 PM kept, centred on its line, inside the plot")
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

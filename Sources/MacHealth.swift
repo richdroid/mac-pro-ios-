@@ -758,6 +758,7 @@ struct MacHealthView: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityValue(down || report == nil ? "Waiting" : isBad(g) ? "Needs a look" : "Running")
+        .accessibilityIdentifier("part.\(g.id)")
         .modifier(OwnSeparator(first: first, ends: 9))
     }
     func stateLine(_ g: MacGroup) -> String {
@@ -816,7 +817,7 @@ struct MacHealthView: View {
                 }, asked: linkAsking?.link.id == l.id ? linkAsking?.action : nil,
                    confirm: { a in linkAsking = nil; runLink(l, a) },
                    dismiss: { linkAsking = nil },
-                   question: { LinksView.question(l, $0) })
+                   question: { LinksView.question(l, $0) }, showsState: !(isBad(g) && l.up))
             }
             if g.id == "oclp", let st = model.status {
                 LabeledContent("Running", value: "\(st.macos) (\(st.build))").padding(.vertical, 6)
@@ -860,6 +861,9 @@ struct MacHealthView: View {
                     // The page's usual room under its name (the list's 16 pt put the hero 20 pt under it against 43 elsewhere).
                     .listSectionSpacing(.custom(33))
                 if side != .right {
+                    // Sent here from Control's "Restart the Mac…": the Restart section leads, so the page arrives on it with
+                    // nothing scrolling after (gate 12-22: a 0.5 s timer then a scroll was motion after arrival).
+                    if side == .all, toRestart, !watch.active { RestartSection(model: model) }
                     if !heroEmpty(side) {
                         Section { hero(side) }
                             .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
@@ -878,20 +882,21 @@ struct MacHealthView: View {
                         }
                     }
                     if side == .all, roomy { Section { detailCard } }
-                    // Check & restart with Restart the Mac… on its line (12-21); Restart alone if the check can't run.
-                    if side == .all, !awaited, !down { cycleButton(withRestart: !badGroups.contains(where: needsRestart)) }
+                    // Check & restart alone on its line: the Restart section under it is the one door to a restart (gate
+                    // 12-22: a capsule beside it that scrolled to the section, often already on screen, made a second).
+                    if side == .all, !awaited, !down { cycleButton() }
                     // Restart the Mac at the foot (flatten 12-22: it was a page of its own swapped over this one).
-                    if side == .all, !watch.active { RestartSection(model: model) }
+                    if side == .all, !watch.active, !toRestart { RestartSection(model: model) }
                 }
                 if side == .right {
+                    if toRestart, !watch.active { RestartSection(model: model) }
                     // No heading over it, so its card starts level with the hero beside it.
                     Section { detailCard }
-                    if !awaited, !down { cycleButton(withRestart: !badGroups.contains(where: needsRestart)) }
-                    if !watch.active { RestartSection(model: model) }
+                    if !awaited, !down { cycleButton() }
+                    if !watch.active, !toRestart { RestartSection(model: model) }
                 }
             }
             .onChange(of: restartJump) { _, _ in withAnimation(Motion.quick) { proxy.scrollTo("restart", anchor: .top) } }
-            .task { if toRestart, side != .left { try? await Task.sleep(nanoseconds: 500_000_000); withAnimation(Motion.quick) { proxy.scrollTo("restart", anchor: .top) } } }
             .environment(\.defaultMinListRowHeight, 40)
             .onGeometryChange(for: Bool.self) { $0.size.height > 820 } action: { if side == .all { roomy = $0 } }
             .listSectionSpacing(16)
@@ -904,11 +909,10 @@ struct MacHealthView: View {
     }
     // Check & restart (MacCycle.swift, 12-15): the one button that runs every check and restarts what's down; the Mac
     // shows the steps on its own screen, this says how it went.
-    // Restart the Mac… rides on its line (an action, not a row), unless a part above already offers it.
-    func cycleButton(withRestart: Bool) -> some View {
+    func cycleButton() -> some View {
         // 12 pt down inside the row: the cell clips its content to its own rounded shape, so a capsule at its top-left
         // corner lost its left end to that 26 pt corner (CI e1f7a76 cycle-ok-portrait, the edge traced the corner's arc).
-        Section { MacCycleButton(model: model, extra: withRestart ? AnyView(restartAction) : nil) }
+        Section { MacCycleButton(model: model, extra: nil) }
             .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
             .listRowSeparator(.hidden)
     }
@@ -1039,7 +1043,10 @@ struct MacHealthView: View {
 struct RestartSection: View {
     let model: AppModel
     @ObservedObject private var watch = RestartWatch.shared
-    @State private var checks: MacReport?
+    // The last checks, kept for two minutes, so opening Everything again shows them at once and doesn't run all seven on
+    // the Mac each time (gate B 12-22). Check again, and a restart, always read anew.
+    @MainActor static var kept: (report: MacReport, at: Date)?
+    @State private var checks: MacReport? = RestartSection.kept.flatMap { Date().timeIntervalSince($0.at) < 120 ? $0.report : nil }
     @State private var checking = false
     @State private var asking = false
     @State private var sending = false
@@ -1084,7 +1091,13 @@ struct RestartSection: View {
                 Button { Task { await check() } } label: { Label("Check again", systemImage: "arrow.clockwise") }.disabled(checking)
             }
             Button(role: .destructive) { asking = true } label: {
-                HStack { Label("Restart the Mac", systemImage: "restart"); Spacer(); if sending { ProgressView() } }
+                // Control's own glyph and red (gate 12-22: "restart" drew as a hollow blue ◁ beside red text).
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.clockwise").frame(width: 26)
+                    Text("Restart the Mac")
+                    Spacer(); if sending { ProgressView() }
+                }
+                .foregroundStyle(.red)
             }
             .disabled(!ready || sending)
             .accessibilityIdentifier("restart.go")
@@ -1114,7 +1127,7 @@ struct RestartSection: View {
         // A miss is asked again for a few seconds before it's said (no false "Can't reach").
         let started = Date()
         while !Task.isCancelled {
-            do { checks = try await model.api.macChecks(); return }
+            do { let r = try await model.api.macChecks(); checks = r; Self.kept = (r, Date()); return }
             catch {
                 if MacFiles.unreachable(error), Date().timeIntervalSince(started) < 10 { try? await Task.sleep(nanoseconds: 2_000_000_000); continue }
                 failure = MacFiles.unreachable(error) ? Phrase.macAway : AppModel.say(error)

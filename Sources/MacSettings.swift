@@ -103,6 +103,7 @@ struct MacSettings: View {
                     }
                     .rowCapsule()
                     .disabled(budgetDraft <= 0)
+                    .accessibilityIdentifier("budget.save")
                 }
                 .transition(.opacity)
             }

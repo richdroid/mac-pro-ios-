@@ -13,7 +13,7 @@ concurrency:
 jobs:
   shots:
     runs-on: xcode-27
-    timeout-minutes: 100
+    timeout-minutes: 190
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,7 +40,7 @@ jobs:
           cat dist/history-axis-test.log
       - name: Shots and films
         continue-on-error: true
-        timeout-minutes: 80
+        timeout-minutes: 160
         run: |
           set +e
           exec > >(tee dist/sim.log) 2>&1
@@ -89,6 +89,8 @@ jobs:
           seek() { local IFS=$' \t\n' k c x=$1; shift; for k in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do for c in "$@"; do $D "$DEVICE" tap "$c" > /dev/null 2>&1 && { echo "seek $c after $((k - 1)) drags"; return 0; }; done; [ $k = 15 ] && break; $D "$DEVICE" drag $x 0.8 $x 0.3 0.5; sleep 1; done; echo "seek: none of $* after 14 drags"; return 1; }
           # tapspot NAME: a touch where the app laid NAME out (-findBack YES).
           tapspot() { local IFS=$' \t\n' p c; p=$(spot "$1"); [ -n "$p" ] || { echo "no spot $1"; c=$(caches) && head -5 "$c/back-at.txt"; return 1; }; $D "$DEVICE" touch $p 0.08; }
+          # tapback: a real touch on the system's Back, where iOS put it in this posture (-findBack YES).
+          tapback() { local IFS=$' \t\n' p c; c=$(caches) && p=$(head -1 "$c/back-at.txt" 2>/dev/null); if [ -z "$p" ] || [ "$p" = none ]; then echo "no back: $p"; return 1; fi; $D "$DEVICE" touch $p 0.08; }
           PORT=9001
           film() {
             local n=$1 d=$2 tail=$3 touches=$4; shift 4
@@ -124,7 +126,8 @@ jobs:
             shot history-mem-1h$x $d 9 -tab 0 -openHistory mem -historyHours 1
             shot history-rx-6h$x $d 9 -tab 0 -openHistory rx -historyHours 6
             shot history-temp-24h$x $d 9 -tab 0 -openHistory "temp:CPU" -historyHours 24
-            PRE=9 GAP=3 film history-axis$x $d 3 "!tapspot range.1;!tapspot range.6;!tapspot range.24;!tapspot range.1;drag $hx $hy $(python3 -c "print(round($hx+$hw,3))") $hy 9" -tab 0 -openHistory cpu -findBack YES
+            # Round 5: a slow scrub at 6 h and at 24 h too (the readout's exact times), then 1 h.
+            PRE=9 GAP=3 film history-axis$x $d 3 "!tapspot range.6;drag $hx $hy $(python3 -c "print(round($hx+$hw,3))") $hy 5;!tapspot range.24;drag $hx $hy $(python3 -c "print(round($hx+$hw,3))") $hy 5;!tapspot range.1;drag $hx $hy $(python3 -c "print(round($hx+$hw,3))") $hy 5" -tab 0 -openHistory cpu -findBack YES
             shot screen$x $d 10 -tab 0 -pose screen -openScreen YES
             PORT=9083 shot claude-signin-card$x $d 10 -tab 2
             PORT=9083 shot claude-signin-sheet$x $d 10 -tab 2 -openLink macproapp://claude/signin
@@ -136,8 +139,12 @@ jobs:
             PRE=6 film control-arrive$x $d 4 "" -tab 5
             shot files$x $d 10 -tab 5 -pose files
             shot files-desktop$x $d 10 -tab 5 -pose filesdesktop
-            # Round 4 (flatten): folders open in place, any depth, on the one page; a second tap closes one.
-            PRE=9 GAP=3 film files-folder$x $d 3 "tap 'files.folder.From iPhone';tap files.folder.Receipts;tap 'files.folder.From iPhone'" -tab 5 -pose files
+            # Round 4 (flatten): folders open in place, any depth, on the one page; a second tap closes one. Round 5: three
+            # levels (Receipts › 2026 › December), each read in 1.5 s by the mock and read ahead, so each opens on its contents.
+            PRE=9 GAP=3 film files-folder$x $d 3 "tap files.folder.Receipts;tap files.folder.2026;tap files.folder.December;tap files.folder.Receipts;tap 'files.folder.From iPhone'" -tab 5 -pose files
+            # Round 5: Open on the Mac from a file's row (asked first) and from its preview (said in words).
+            PRE=9 GAP=3 film files-onmac$x $d 4 "tap 'files.onmac.$look';tap 'Open on the Mac'" -tab 5 -pose files
+            PRE=9 GAP=4 film files-look-onmac$x $d 4 "tap 'files.file.$look';tap look.onmac" -tab 5 -pose files
             PRE=9 GAP=4 film files-fetch$x $d 9 "tap 'files.file.$look'" -tab 5 -pose files
             PRE=9 GAP=4 film files-image$x $d 9 "tap 'files.file.Screenshot 2026-12-13 at 22.14.06.png'" -tab 5 -pose files
             # Round 3: a film and a Pages document in Quick Look (the mock serves a film this run recorded, and a Pages zip
@@ -150,11 +157,36 @@ jobs:
             PORT=9091 shot cycle-ok$x $d 11 -tab 5 -openLink macproapp://health
             PORT=9093 shot cycle-needs$x $d 11 -tab 5 -openLink macproapp://health
             PRE=10 GAP=1 PORT=9092 film cycle-press$x $d 24 "tap cycle-start" -tab 5 -openLink macproapp://health
-            # Round 4 (flatten): Restart the Mac is Everything's foot; its capsule scrolls there, the checks open in place.
-            PRE=10 GAP=3 PORT=9091 film restart-section$x $d 4 "tap 'Restart the Mac…';tap restart.checks" -tab 5 -openLink macproapp://health
-            PORT=9001 shot restart-open$x $d 11 -tab 5 -pose restart
+            # Round 5: Control › Restart the Mac…: Everything arrives with the Restart section leading, nothing scrolling
+            # after; its checks opened in place. Then the section's red state.
+            PRE=10 GAP=3 PORT=9091 film restart-section$x $d 4 "!seek 0.3 'Restart the Mac…';tap restart.checks" -tab 5
+            PORT=9001
+            shot restart-open$x $d 11 -tab 5 -pose restart
+            shot restart-red$x $d 11 -tab 5 -pose restartred
+            # Everything's parts opened in place (folded, upright; open flat in the card beside): macOS patches with Check for
+            # updates asked and run; then the dashboard's Bridge row opened and its Restart asked (the question left up).
+            PRE=10 GAP=3 film everything-parts$x $d 4 "!seek 0.3 part.oclp;!seek 0.3 health.macos.check;tap 'Check now'" -tab 5 -openLink macproapp://health
+            PRE=10 GAP=3 film everything-links$x $d 4 "!seek 0.3 part.bridge;tap link.bridge;tap link.bridge.restart" -tab 5 -openLink macproapp://health
             # The merged macOS & updates page: from Status's row, and with an upgrade waiting (it leads with Upgrade), scrolled.
-            PRE=9 GAP=3 film macos-merged$x $d 4 "!seek 0.3 upgrade.folders 'Biggest folders on the Mac';!seek 0.3 upgrade.log.toggle 'Show all';drag 0.7 0.8 0.7 0.4 0.8" -tab 5 -pose upgrade-room
+            # Round 5: the log's Show all opens in place, once, and the page scrolls to its last line (no box inside it).
+            PRE=9 GAP=3 film macos-merged$x $d 4 "!seek 0.3 upgrade.log.toggle 'Show all';drag 0.3 0.85 0.3 0.15 0.6;drag 0.7 0.85 0.7 0.15 0.6;drag 0.3 0.85 0.3 0.15 0.6;drag 0.7 0.85 0.7 0.15 0.6;drag 0.3 0.85 0.3 0.15 0.6;drag 0.7 0.85 0.7 0.15 0.6" -tab 5 -pose upgrade-room
+            # The macOS page's one update check, asked (the question left up), and a given-up install started again (9026).
+            PRE=10 GAP=3 film macos-check$x $d 4 "!seek 0.3 macos.check" -tab 0 -pose macosrow -openLink macproapp://macos
+            PORT=9026 PRE=10 GAP=3 film start-again$x $d 4 "!seek 0.3 macos.startagain" -tab 0 -pose macosrow -openLink macproapp://macos
+            PORT=9001
+            # Back, a real touch where iOS put it: Everything, the macOS page, and History with its processes all shown.
+            PRE=10 GAP=3 film back-everything$x $d 4 "!tapback" -tab 5 -openLink macproapp://health -findBack YES
+            PRE=10 GAP=3 film back-macos$x $d 4 "!tapback" -tab 0 -pose macosrow -openLink macproapp://macos -findBack YES
+            PRE=9 GAP=3 film back-history$x $d 4 "drag 0.5 0.85 0.5 0.2 0.8;tap procs.all;!tapback" -tab 0 -openHistory cpu -findBack YES
+            # History's row → Quit? → Music holds on (the mock) → Force Quit.
+            PRE=9 GAP=4 film history-quit$x $d 4 "drag 0.5 0.85 0.5 0.2 0.8;tap procs.row.43;tap Quit;tap 'Force Quit'" -tab 0 -openHistory cpu
+            # Passwords on Control with two made-up saved logins (-ciLogins, memory only): one filled, one deleted from its
+            # red key (asked first), New sign-in opened in place, a password typed, Fill on Mac.
+            PRE=9 GAP=3 film logins$x $d 4 "!seek 0.3 logins.fill.Apple;tap logins.delete.Google;tap Delete;tap logins.new;tap logins.password;type example;tap logins.fillnew" -tab 5 -ciLogins Apple,Google
+            # Add from a link on Apps: opened in place, a link typed, Get, then the field (and the keyboard) gone.
+            PRE=9 GAP=3 film add-link$x $d 4 "!seek 0.3 add.link;tap add.link.field;type https://example.com/app.ipa;tap add.link.get" -tab 1
+            # Settings: the Custom budget field typed into and saved.
+            PRE=9 GAP=3 film budget$x $d 4 "tap budget.field;type 5;tap budget.save" -tab 9 -pose budget-custom
             shot macos-page$x $d 10 -tab 0 -pose macosrow -openLink macproapp://macos
             # The Dashboard: Music first, then the pages as keys of their own (a few pressed).
             PRE=10 GAP=2.5 film dash-pages$x $d 3 "drag 0.5 0.85 0.5 0.2 0.8;tap page.overview;tap page.storage;tap page.home" -tab 6 -pose consoleboard
@@ -185,6 +217,14 @@ jobs:
             # Round 4: what the ••• menu held is on the card (Continue on iPhone, End Session), seen without a tap.
             PRE=10 PORT=9071 film music-actions$x $d 3 "" -tab 6 -pose consoleboard -openLink macproapp://music
             PORT=9001
+            # Round 5, Music idle (9001): a tap on the card itself opens AirPlay, and so does its one AirPlay key.
+            PRE=10 GAP=3 film music-card-tap$x $d 4 "!tapspot music.art" -tab 6 -pose consoleboard -findBack YES
+            PRE=10 GAP=3 film music-choose$x $d 4 "tap music.choose" -tab 6 -pose consoleboard
+            # A session (9061): the speaker capsule asked and let go, Continue on iPhone, End Session asked and ended.
+            PORT=9061 PRE=10 GAP=3 film music-press$x $d 3 "tap switch.speaker;tap 'Let HK Invoke Go';tap music.continue;tap music.end;tap 'End Session'" -tab 6 -pose consoleboard -openLink macproapp://music
+            # Idle 15 s, a session 15-40 s, idle again (9070): nothing under the card moves on the Dashboard.
+            PORT=9070 PRE=6 film music-flow$x $d 44 "" -tab 6 -pose consoleboard
+            PORT=9001
             # The AirPlay card's cover, which the Mac fails twice before it has it: it must arrive by itself.
             PORT=9091 PRE=4 film cover-retry$x $d 10 "" -tab 6 -pose consoleboard -openLink macproapp://music
             # Last in the posture (12-21): the press and the handback, Apple Music already granted, so no question can stay up
@@ -211,6 +251,25 @@ jobs:
           posture 3 -portrait 0.40 0.567 setlist.txt 0.30 0.42 0.23
           $D "$DEVICE" rotate 3 || true; sleep 5; warm
           posture 3 -open 0.688 0.359 "Lease renewal.pdf" 0.15 0.60 0.16
+          # Round 5: a posture change with a row open, both displays filmed: open flat with Receipts open in Files (then
+          # Everything with Remote access chosen), folded, open again.
+          foldfilm() {
+            local n=$1 t=$2; shift 2
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=3 --force dist/macpro-$n-open.mp4 > /dev/null 2>&1 & R3=$!
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/macpro-$n-folded.mp4 > /dev/null 2>&1 & R1=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 "$@" > /dev/null
+            sleep 10
+            eval "$D \"$DEVICE\" $t" || { echo "touch failed: $t"; echo "touch failed in $n: $t" >> dist/PROBLEMS.txt; }
+            sleep 3; $D "$DEVICE" pose closed; sleep 7
+            xcrun simctl io "$DEVICE" screenshot --display=1 dist/macpro-$n-folded.png > /dev/null 2>&1
+            $D "$DEVICE" pose open; sleep 7
+            xcrun simctl io "$DEVICE" screenshot --display=3 dist/macpro-$n-end.png > /dev/null 2>&1
+            kill -INT $R3 $R1; wait $R3 $R1
+            xcrun simctl terminate "$DEVICE" $MAC || true
+          }
+          foldfilm fold-files "tap files.folder.Receipts" -tab 5 -pose files
+          foldfilm fold-everything "tap part.remote" -tab 5 -openLink macproapp://health
           date; ls dist | wc -l; du -sh dist
           # Any crash of the app, for the logs.
           for f in ~/Library/Logs/DiagnosticReports/MacPro*; do [ -f "$f" ] && cp "$f" "dist/crash-$(basename "$f").log"; done; true
