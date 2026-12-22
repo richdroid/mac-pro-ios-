@@ -158,6 +158,7 @@ jobs:
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
             { echo "rec $rec"; echo "launch $launched"; cat "${c:-/nonexistent}/Library/Caches/swipe-log.txt" 2>/dev/null || true; } > dist/tv-$name-swipe.log
             rm -f "${c:-/nonexistent}/Library/Caches/swipe-log.txt" 2>/dev/null || true
+            mv "${c:-/nonexistent}/Library/Caches/stalls.txt" dist/tv-$name-stalls.txt 2>/dev/null || true
             echo "dist/tv-$name.mp4 dist/tv-$name-end.png -1" >> dist/orient.txt
             cp /tmp/tv-home-applied.log dist/tv-$name-applied.log 2>/dev/null || true
             [ "$(stat -f %z dist/tv-$name.mp4 2>/dev/null || echo 0)" -lt 20000 ] && echo "film $name empty" | tee -a dist/PROBLEMS.txt
@@ -167,19 +168,45 @@ jobs:
             cp /tmp/tv-flick-sends.log dist/tv-$1-sends.log 2>/dev/null || echo "nothing sent" > dist/tv-$1-sends.log
           }
           # The title page's card flicked up by a real finger (where the app says the card is: what=card).
+          # Round 30: flickfilm name scene display [dx dy seconds ease]... ; with no segments, the old carry into the lip
+          # (up to y 0.12 over 0.5 s, held there 0.2 s, let go still); with segments, each moves the finger by dx, dy
+          # (fractions of the screen) from where it is, and the finger lifts at the end of the last one, still moving.
+          # The card's position is waited for (up to 30 s) instead of a fixed 10 s: a slow launch left r29b's flick-upright
+          # with no card and no flick. The app's swipe log and its stall stacks are kept beside each film.
           flickfilm() {
-            local name=$1 scene=$2 display=$3 at x y
+            local name=$1 scene=$2 display=$3 at x y i c
+            shift 3
             curl -s $M/$scene/reset > /dev/null
             rm -f /tmp/tv-home-applied.log /tmp/tv-flick-sends.log
+            c=$(xcrun simctl get_app_container "$DEVICE" local.macpro.TV data 2>/dev/null) && rm -f "$c/Library/Caches/swipe-log.txt" "$c/Library/Caches/stalls.txt"
             echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) FILM $name" >> /tmp/tv-hitches.log
+            local rec; rec=$(python3 -c 'import time; print("%.3f" % time.time())')
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
             sleep 4
-            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/$scene -tab 3 -pose flick-starting
-            sleep 10
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/$scene -tab 3 -pose flick-starting -swipeLog YES $FLICK_EXTRA
+            at=""
+            for i in $(seq 1 60); do
+              at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
+              [ -n "$at" ] && [ $i -ge 16 ] && break
+              sleep 0.5
+            done
+            # Two seconds more once it's known, for the page to settle under the finger.
+            sleep 2
             at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
             if [ -n "$at" ]; then
               x=${at#*x=}; x=${x%%&*}; y=${at##*y=}
-              $D "$DEVICE" path $x $y 0.7 $x 0.12 0.5 0 $x 0.12 0.2 0 || echo "path failed"
+              echo "$name card at $x $y after $((i / 2)) s"
+              if [ $# -eq 0 ]; then
+                $D "$DEVICE" path $x $y 0.7 $x 0.12 0.5 0 $x 0.12 0.2 0 || echo "path failed"
+              else
+                local pts="" px=$x py=$y
+                while [ $# -ge 4 ]; do
+                  px=$(echo "$px + $1" | bc -l); py=$(echo "$py + $2" | bc -l)
+                  pts="$pts $px $py $3 $4"; shift 4
+                done
+                echo "$name path $x $y 0.3$pts"
+                $D "$DEVICE" path $x $y 0.3 $pts || echo "path failed"
+              fi
             else echo "no card position for $name" | tee -a dist/PROBLEMS.txt; fi
             sleep 14
             cp /tmp/tv-home-applied.log dist/tv-$name-applied.log 2>/dev/null || true
@@ -187,7 +214,20 @@ jobs:
             kill -INT $REC; wait $REC
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
             echo "dist/tv-$name.mp4 dist/tv-$name-end.png -1" >> dist/orient.txt
+            { echo "rec $rec"; cat "${c:-/nonexistent}/Library/Caches/swipe-log.txt" 2>/dev/null || true; } > dist/tv-$name-swipe.log
+            cp "${c:-/nonexistent}/Library/Caches/stalls.txt" dist/tv-$name-stalls.txt 2>/dev/null || true
             handlog $name
+          }
+          # Round 30's throws: the same card thrown slow (the carry above), medium and fast, at an angle, and a short slow
+          # drag that springs back (fractions of the screen per segment).
+          throws() {
+            local d=$1 p=$2 all=$3
+            flickfilm throw-medium-$p fnormal $d 0 -0.22 0.12 0
+            flickfilm throw-fast-$p fnormal $d 0 -0.30 0.06 0
+            if [ "$all" = all ]; then
+              flickfilm throw-angle-$p fnormal $d 0.18 -0.26 0.09 0
+              flickfilm springback-$p fnormal $d 0 -0.05 0.35 1
+            fi
           }
           # Watch's first shelf card held and thrown up.
           shelffilm() {
@@ -256,6 +296,9 @@ jobs:
               flickfilm flick-$p fnormal $d
               flickfilm flick-slow-$p fslow $d
               flickfilm flick-fail-$p ffail $d
+              throws $d $p all
+              # A start called off 3 s after the throw (the slow TV's start runs 9 s): the card's chip back to dark.
+              FLICK_EXTRA="-callOffAfter 3" flickfilm calloff-$p fslow $d
               shelffilm shelf-throw-$p $d
             fi
             if has flows; then
@@ -298,7 +341,7 @@ jobs:
               dh_rot 3 || true; sleep 5
               turn_to 3 landscape
               has sweep && sweep 3 flat
-              if has flick; then flickfilm flick-flat fnormal 3; fi
+              if has flick; then flickfilm flick-flat fnormal 3; throws 3 flat; fi
               if has flows; then film open-show-flat 3 14 $M -tab 3 -pose details; film music-flat 3 16 $M/rmint -tab 2; fi
               # r19 (gate B on r18, evidence gap): the Remote's states cycling and Up next filmed flat too.
               if has flows; then film remote-cycle-flat 3 48 $M/rcycle -tab 0; film queue-flat 3 20 $M/rmint -tab 2 -pose queue; fi
@@ -308,6 +351,7 @@ jobs:
               dh_rot 3 || true; sleep 4
               turn_to 1 landscape
               has sweep && sweep 1 sideways
+              if has flick; then flickfilm flick-sideways fnormal 1; throws 1 sideways; fi
               # r19 (gate B on r18: no film at all sideways): the Remote's states cycling and Up next.
               if has flows; then film remote-cycle-sideways 1 48 $M/rcycle -tab 0; film queue-sideways 1 20 $M/rmint -tab 2 -pose queue; fi
               dh_rot 1 || true; sleep 4
