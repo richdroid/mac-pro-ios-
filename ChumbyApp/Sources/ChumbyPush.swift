@@ -44,7 +44,10 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         center.delegate = self
         let snooze = UNNotificationAction(identifier: Self.ringSnooze, title: "Snooze", options: [], icon: UNNotificationActionIcon(systemImageName: "water.waves"))
         let stop = UNNotificationAction(identifier: Self.ringStop, title: "Stop", options: [], icon: UNNotificationActionIcon(systemImageName: "stop.fill"))
-        center.setNotificationCategories([UNNotificationCategory(identifier: Self.ringCategory, actions: [snooze, stop], intentIdentifiers: [], options: [])])
+        // A pin's notice (12-22): its one action opens the article, as a tap on it does (the app comes forward for it).
+        let read = UNNotificationAction(identifier: PinLink.readAction, title: "Read Article", options: [.foreground], icon: UNNotificationActionIcon(systemImageName: "doc.text"))
+        center.setNotificationCategories([UNNotificationCategory(identifier: Self.ringCategory, actions: [snooze, stop], intentIdentifiers: [], options: []),
+                                          UNNotificationCategory(identifier: PinLink.category, actions: [read], intentIdentifiers: [], options: [])])
         guard !staged else { return }
         if enabled, !UserDefaults.standard.bool(forKey: Self.askedKey) { Task { await ask() } }
         Task { await reportSettings() }
@@ -186,11 +189,13 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
             }
             return
         }
-        // A pin's notification opens its article, over Tinker.
-        if Self.isPin(info, id: response.notification.request.identifier) {
-            let pin = info["pin"] as? String ?? String(id.dropFirst(Self.pinPrefix.count))
+        // A pin's notification (a tap, or its Read Article) opens that article in the in-app Safari over Tinker, where
+        // Pinned to read is, and closing it leaves him there (12-22). Kept until the app's views are up to take it, as a
+        // ring's tap is: a tap that launched the app arrives before any view listens. Dismissed, it does nothing.
+        if let target = PinLink.target(info, id: response.notification.request.identifier) {
+            guard response.actionIdentifier != UNNotificationDismissActionIdentifier else { done(); return }
             UserDefaults.standard.set(4, forKey: "tab")
-            DispatchQueue.main.async { PinStore.shared.opening = pin; NotificationCenter.default.post(name: Self.openedPin, object: pin) }
+            DispatchQueue.main.async { self.pinTap = target; NotificationCenter.default.post(name: Self.openedPin, object: nil) }
             done(); return
         }
         UserDefaults.standard.set(2, forKey: "tab")
@@ -210,11 +215,11 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     #endif
     static let opened = Notification.Name("chumbyOpenedNotification")
     static let openedPin = Notification.Name("chumbyOpenedPin")
-    // The Mac's pin notice (chumby-pins.js): alert id "chumby-pin-<id>", with `pin: <id>`.
-    static let pinPrefix = "chumby-pin-"
-    nonisolated static func isPin(_ info: [AnyHashable: Any], id: String) -> Bool {
-        info["pin"] is String || (info["alert"] as? String)?.hasPrefix(pinPrefix) == true || id.hasPrefix(pinPrefix)
-    }
+    // The Mac's pin notice (chumby-pins.js): alert id "chumby-pin-<id>", with `pin: <id>` (and from 12-22 its url).
+    static let pinPrefix = PinLink.prefix
+    nonisolated static func isPin(_ info: [AnyHashable: Any], id: String) -> Bool { PinLink.isPin(info, id: id) }
+    private var pinTap: PinLink.Target?
+    func takePinTap() -> PinLink.Target? { defer { pinTap = nil }; return pinTap }
     static let openedRing = Notification.Name("chumbyOpenedRing")
     struct RingTap { var hint: ChumbyRingAttributes.ContentState? }
     private var ringTap: RingTap?

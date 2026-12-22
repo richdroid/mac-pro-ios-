@@ -62,8 +62,9 @@ struct Pin: Decodable, Identifiable, Equatable {
     @Published private(set) var pins: [Pin] = []
     @Published private(set) var loaded = false
     @Published private(set) var failed = false
-    // A pin's notification tapped: Tinker opens that article once the list has it.
-    @Published var opening: String?
+    // A pin's notification tapped: Tinker opens that article (PinLink.page).
+    @Published var opening: PinLink.Target?
+    var pinLinks: [(id: String, url: String)] { pins.map { ($0.id, $0.url) } }
     // A removal the Mac didn't take: said once, in plain words, where the pin comes back (gate B 12-20: it came back with
     // no word).
     @Published var refused: String?

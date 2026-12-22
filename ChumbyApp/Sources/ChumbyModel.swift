@@ -89,6 +89,13 @@ final class ChumbyModel: ObservableObject {
     // One sentence everywhere for a press the Chumby took and hasn't confirmed (card, notification, app).
     static let unconfirmed = "Sent. The Chumby hasn’t confirmed yet."
     private var readingAt = Date()
+    // A pin's notification, tapped (12-22): Tinker, where Pinned to read is, and its article over it (TinkerTab takes
+    // PinStore.opening). Called from every place a ring's tap is taken, so a tap that launched the app isn't lost.
+    func openPinTap() {
+        guard let t = ChumbyNotify.shared.takePinTap() else { return }
+        tab = 4
+        PinStore.shared.opening = t
+    }
     // Opens the ringing page for a tap on the ring's notification or card. With a reading seconds old in hand that says
     // nothing is ringing, there is no page to show: what was tapped is cleared away instead.
     func openRing(hint: ChumbyRingAttributes.ContentState?) {

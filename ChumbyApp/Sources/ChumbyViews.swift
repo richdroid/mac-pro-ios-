@@ -31,7 +31,7 @@ struct ChumbyApp: App {
                 .font(.custom("Trebuchet MS", size: 16))
                 .toggleStyle(SwitchToggleStyle(tint: ChumbyPalette.on))
                 .onChange(of: phase) { _, p in
-                    if p == .active { ChumbyBackupAlarm.shared.rearm(); model.start(); RingPresenter.sync(model); if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }; CalendarWake.shared.syncIfDue(); ChumbyNotify.shared.share(); if model.tab == 2 { ChumbyNotify.shared.clearDelivered() }; Task { await model.loadSongs(force: true); await model.loadMacPlaying() }; Task { await PinStore.shared.refresh() } } else { model.stop() }
+                    if p == .active { ChumbyBackupAlarm.shared.rearm(); model.start(); RingPresenter.sync(model); if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }; model.openPinTap(); CalendarWake.shared.syncIfDue(); ChumbyNotify.shared.share(); if model.tab == 2 { ChumbyNotify.shared.clearDelivered() }; Task { await model.loadSongs(force: true); await model.loadMacPlaying() }; Task { await PinStore.shared.refresh() } } else { model.stop() }
                     #if os(iOS)
                     if p == .background { CalendarWake.shared.scheduleRefresh() }
                     if p != .active { model.widgetsOnLeaving() }
@@ -65,8 +65,9 @@ struct ChumbyApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: ChumbyNotify.openedRing)) { _ in
                     if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }
                 }
-                // A pin's notification, tapped: Tinker, which opens the article (TinkerTab, PinStore.opening).
-                .onReceive(NotificationCenter.default.publisher(for: ChumbyNotify.openedPin)) { _ in model.tab = 4 }
+                // A pin's notification, tapped: Tinker, which opens the article (TinkerTab, PinStore.opening). A tap that
+                // launched the app is kept until this, the scene coming forward, or RootView's first appearance takes it.
+                .onReceive(NotificationCenter.default.publisher(for: ChumbyNotify.openedPin)) { _ in model.openPinTap() }
                 // While music plays on the Chumby, "Woke up to" and its widget follow it song by song, on any tab.
                 .task(id: model.state.musicPlaying) {
                     while model.state.musicPlaying && !Task.isCancelled {
@@ -674,6 +675,7 @@ struct RootView: View {
             BackFinder.start()
             if ["ringscreen", "ringfail", "ringpagedemo"].contains(ChumbyModel.pose) { model.ringScreen = true }
             if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }
+            model.openPinTap()
         }
         .onReceive(NotificationCenter.default.publisher(for: RingDesk.confirmedNote).receive(on: DispatchQueue.main)) { n in
             model.ringConfirmedElsewhere(stop: n.userInfo?["stop"] as? Bool ?? true, until: (n.userInfo?["until"] as? Double).flatMap { $0 > 0 ? $0 : nil })
@@ -3266,15 +3268,18 @@ struct TinkerTab: View {
                 try? await Task.sleep(nanoseconds: 400_000_000)
             }
         }
-        // A pin's notification tapped: its article, once the list has it (asked for again if it doesn't yet). Only the
-        // one value is watched: the page isn't redrawn for every change to the pins (the section under it is).
-        .onReceive(PinStore.shared.$opening.receive(on: DispatchQueue.main)) { id in
-            guard let id else { return }
+        // A pin's notification tapped (12-22): its article in the in-app Safari, at once when the notice names its page or
+        // the list as kept has the pin; else the list is asked for first. A pin no longer on the list (taken off since)
+        // opens nothing, and Pinned to read is what shows. A published value is handed to a new listener at once, so a
+        // tap that launched the app is taken as Tinker first appears. Only the one value is watched: the page isn't
+        // redrawn for every change to the pins (the section under it is).
+        .onReceive(PinStore.shared.$opening.receive(on: DispatchQueue.main)) { target in
+            guard let target else { return }
             let store = PinStore.shared
-            Task {
-                if !store.pins.contains(where: { $0.id == id }) { await store.refresh() }
-                if let p = store.pins.first(where: { $0.id == id }) { reading = p.reader }
-                store.opening = nil
+            store.opening = nil
+            Task { @MainActor in
+                if PinLink.needsList(target, pins: store.pinLinks) { await store.refresh() }
+                if let u = PinLink.page(for: target, pins: store.pinLinks) { reading = ReaderItem(url: u) }
             }
         }
         #if canImport(SafariServices) && canImport(UIKit)

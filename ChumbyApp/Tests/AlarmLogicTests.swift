@@ -1418,5 +1418,39 @@ do {
     expect(CoverMatch.shown("Duvet (Acoustic)") == "Duvet (Acoustic)" && CoverMatch.shown("Got You (Where I Want You)") == "Got You (Where I Want You)", "a version or a real bracket stays")
 }
 
+// MARK: A pin's notification, tapped (12-22)
+section("pin notification opens its article")
+do {
+    let page = "https://en.wikipedia.org/wiki/Chumby"
+    let pins: [(id: String, url: String)] = [("44f676a46b", page), ("0000000002", "https://example.com/2")]
+    // The new shape: the Mac names the page, title and source beside the id.
+    let fresh: [AnyHashable: Any] = ["aps": ["alert": ["title": "Pinned from Wikipedia", "body": "Chumby"]], "alert": "chumby-pin-44f676a46b",
+                                     "pin": "44f676a46b", "url": page, "title": "Chumby", "source": "Wikipedia"]
+    let t = PinLink.target(fresh, id: "chumby-pin-44f676a46b")
+    expect(t?.id == "44f676a46b" && t?.url?.absoluteString == page && t?.title == "Chumby" && t?.source == "Wikipedia", "the new payload is read whole")
+    expect(t.flatMap { PinLink.page(for: $0, pins: []) }?.absoluteString == page, "the new payload opens its page before the list is read")
+    expect(t.map { PinLink.needsList($0, pins: []) } == false, "and never waits for the list")
+    expect(t.flatMap { PinLink.page(for: $0, pins: pins) }?.absoluteString == page, "and the list's copy agrees")
+    // The old shape: only the id (pushes sent before 12-22).
+    let old: [AnyHashable: Any] = ["alert": "chumby-pin-44f676a46b", "pin": "44f676a46b"]
+    let o = PinLink.target(old, id: "chumby-pin-44f676a46b")
+    expect(o?.id == "44f676a46b" && o?.url == nil, "the old payload has only the id")
+    expect(o.flatMap { PinLink.page(for: $0, pins: pins) }?.absoluteString == page, "the old payload finds its page on the list")
+    expect(o.map { PinLink.needsList($0, pins: []) } == true, "the old payload with the list not yet read asks for it")
+    // Only the notification's id (no `pin`, no `alert`): taken from the id.
+    let bare = PinLink.target([:], id: "chumby-pin-0000000002")
+    expect(bare?.id == "0000000002" && bare.flatMap { PinLink.page(for: $0, pins: pins) }?.absoluteString == "https://example.com/2", "the id alone is enough")
+    // Taken off since (not on the list as read again): nothing opens, Pinned to read shows instead.
+    expect(o.flatMap { PinLink.page(for: $0, pins: [("0000000002", "https://example.com/2")]) } == nil, "a removed pin with only its id opens nothing (Pinned to read shows)")
+    expect(PinLink.target(["pin": "ffffffffff"], id: "x").flatMap { PinLink.page(for: $0, pins: pins) } == nil, "a pin never on the list opens nothing")
+    // Only web pages open; a bad url in the push falls back to the list's.
+    let bad = PinLink.target(["pin": "44f676a46b", "url": "javascript:alert(1)"], id: "chumby-pin-44f676a46b")
+    expect(bad?.url == nil && bad.flatMap { PinLink.page(for: $0, pins: pins) }?.absoluteString == page, "a non-web url is ignored, the list's page opens")
+    expect(PinLink.target(["pin": "ffffffffff", "url": "file:///etc/passwd"], id: "x").flatMap { PinLink.page(for: $0, pins: []) } == nil, "a file url never opens")
+    // Not a pin: alarms, rings and the rest keep opening Alarms.
+    expect(PinLink.target(["alert": "chumby-offline"], id: "chumby-offline") == nil, "an alarm notice isn't a pin")
+    expect(PinLink.target(["alert": "chumby-ring", "ring": ["at": 1]], id: "chumby-ring-123") == nil, "a ring notice isn't a pin")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)
