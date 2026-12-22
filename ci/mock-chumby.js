@@ -657,7 +657,7 @@ function chumbyScene(q, s) {
     return false;
   }
   if (a === 'shot' && !/^\/slow\//.test(q.url)) return shot();
-  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke)\//);
+  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|onceonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke)\//);
   if (!m) return false;
   const scene = m[1];
   // failonce…: a live copy of the sample whose first save is turned down after 3 s ("can't write") and whose next is
@@ -845,6 +845,12 @@ function chumbyScene(q, s) {
     const m = String(Math.floor(Date.now() / 60000) - 30);
     return json({ ...stateNow(data.state), skipped: null, rang: { t: +m * 60 + 2, name: 'Up early' }, alarms: [alarm({ name: 'Work', time: '405', enabled: '0' }), alarm({ name: 'omg', when: 'daily', time: '660' }),
       alarm({ name: 'Calendar: Shift', when: 'once', time: m, enabled: '0' })] });
+  }
+  // onceonly (12-22, chumby-hotfix-1222): his own one-time alarm is the next ring (Work off), so Just this once opens
+  // on it and its header reads "set for", never "usually" (88cb948).
+  if (scene === 'onceonly' && a === 'state') {
+    const m = String(Math.floor(Date.now() / 60000) + 180);
+    return json({ ...stateNow(data.state), skipped: null, alarms: [alarm({ name: 'Work', time: '405', enabled: '0' }), alarm({ name: 'Up early', when: 'once', time: m })] });
   }
   if (scene === 'orphan' && a === 'state') {
     const w = nextWork();
