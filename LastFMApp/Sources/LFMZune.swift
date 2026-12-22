@@ -119,13 +119,24 @@ private struct DriftName: UIViewRepresentable {
 struct RotationMosaic: View {
     // Seeded from the list kept last time, so the mosaic is in its place in the first frame and never slides in above
     // cards already on screen (run 39: "heavy rotation" faded in and pushed the page down 0.6 s after opening).
-    @State private var albums: [Entry] = RotationMosaic.first
+    @State private var albums: [Entry] = RotationMosaic.seed()
     // Read from the disk once a launch (as a state's first value it was read again every time his page was made).
     private static let first: [Entry] = kept()
+    // Nothing kept (a first launch, or -fresh): his last plays by album, then his week's artists, so the mosaic is in its
+    // place in the first frame rather than arriving under the streak a moment later.
+    private static func seed() -> [Entry] {
+        if first.count >= 3 { return first }
+        let r = fromRecent(Store.shared.recent, since: 0)
+        return r.count >= 3 ? r : fromWeek(Store.shared.insights.week)
+    }
     private var store: Store { Store.shared }
     private var sync: HistorySync { HistorySync.shared }
     var body: some View {
-        Group {
+        // A stack, not a Group: a Group's modifiers go to its children, and with no albums yet there were none, so the
+        // task below never ran and the mosaic never came (run 180: every profile, folded, upright and open, went from
+        // the streak's figures to empty glass; review 179 #4).
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear.frame(height: 0)
             if let top = albums.first, albums.count >= 3 {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "heavy rotation", trailing: "7 days")

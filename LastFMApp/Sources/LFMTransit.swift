@@ -821,14 +821,17 @@ extension EnvironmentValues {
             }
             sh?.removeFromSuperview()
             let begin = guessed != nil ? itemAt : itemAt + 0.152
-            // The name at the title's place until the page is at rest, then gone over 0.1 s, and only then the page's own
-            // title, upright, fades in where it lay (run 179 review #35, 18.85-18.90: the title flipping in on a slant was drawn
+            // The name at the title's place until the page is at rest, then handed over to the page's own title,
+            // upright, fading in where it lay (run 179 review #35, 18.85-18.90: the title flipping in on a slant was drawn
             // through the flown row; "never draw the title until it is upright and alone").
             let reachesTitle = itemShot != nil && (guessed != nil || titleWin != nil)
+            // The copy out and the title in over the same 0.12 s from the landing, so the name is never absent (run 180
+            // warden: the copy was gone at landing + 0.06 s just as the title began from nothing, a blink of no title).
             let landAt = begin + 0.35
-            let titleAt = reachesTitle ? landAt + 0.06 : begin
+            let handAt = max(landAt, flewEnds)
+            let titleAt = reachesTitle ? handAt : begin
             if let item = itemShot, reachesTitle {
-                item.layer.add(anim("opacity", 1, 0, max(landAt - 0.04, flewEnds), 0.1, CAMediaTimingFunction(name: .linear)), forKey: "cItemFade")
+                item.layer.add(anim("opacity", 1, 0, handAt, 0.12, CAMediaTimingFunction(name: .linear)), forKey: "cItemFade")
             }
             // The live page grows in from half size (its first frame is already drawn), its figures rising inside it.
             func grow(_ key: String, _ from: Any, _ to: Any) -> CABasicAnimation {
@@ -885,7 +888,7 @@ extension EnvironmentValues {
             // Its turn-out played whole (0.25 s from the tap) before it goes.
             let outGone = max(0.2, startedOut + Self.outTime + 0.03 - CACurrentMediaTime())
             DispatchQueue.main.asyncAfter(deadline: .now() + outGone) { box.removeFromSuperview() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + max(0.2, max(itemAt + 0.32, flewEnds + 0.1, reachesTitle ? landAt + 0.1 : 0) - CACurrentMediaTime())) { item?.removeFromSuperview() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0.2, max(itemAt + 0.32, flewEnds + 0.1, reachesTitle ? handAt + 0.14 : 0) - CACurrentMediaTime())) { item?.removeFromSuperview() }
             TurnState.shared.quiet(after: 0.02 + 0.152 + 0.35 + 0.6)
             let ms = (now - started) * 1000
             HitchLog.shared.note(String(format: "turn %@ continuum moves at %.0f ms (ready %@) %@", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-", costs()))

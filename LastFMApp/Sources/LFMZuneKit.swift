@@ -95,7 +95,10 @@ struct Later<C: View>: View {
     @ViewBuilder let content: () -> C
     @State private var on = false
     var body: some View {
-        Group { if on { content() } }
+        // A stack with a zero-height child, not a Group: a Group's modifiers go to its children, and while `on` was false
+        // there were none, so the task never ran and what waited never came (run 180: the profile's pace, milestone,
+        // time, portrait and question cards never drew; review 179 #4, the lower half empty).
+        VStack(alignment: .leading, spacing: 0) { Color.clear.frame(height: 0); if on { content() } }
             .task { if !on { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)); await TurnState.settled(); on = true } }
     }
 }
