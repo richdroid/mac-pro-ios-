@@ -652,7 +652,13 @@ private struct PushedPage: ViewModifier {
     let name: String
     let title: String
     @Environment(\.horizontalSizeClass) private var size
-    func body(content: Content) -> some View {
+    // The bisect's variants (PinsBisect) leave one part of the dress off.
+    @ViewBuilder func dressed(_ content: Content) -> some View {
+        let listed = content.seaList().contentMargins(.top, size == .regular ? 0 : nil, for: .scrollContent)
+        if PinsBisect.has("nofade") { listed.overSea().pageLog(name) }
+        else if PinsBisect.has("nosea") { listed.modifier(TabBarFade(top: size == .regular)).pageLog(name) }
+        else if PinsBisect.has("nodress") { listed }
+        else {
         content
             .seaList()
             // Open in portrait the status bar and Back have the top to themselves, so the list's own top margin is left
@@ -663,6 +669,10 @@ private struct PushedPage: ViewModifier {
             .modifier(TabBarFade(top: size == .regular))
             .overSea()
             .pageLog(name)
+        }
+    }
+    func body(content: Content) -> some View {
+        dressed(content)
             .navigationTitle(title)
             .toolbar(removing: .title)
             .toolbar(.visible, for: .navigationBar)

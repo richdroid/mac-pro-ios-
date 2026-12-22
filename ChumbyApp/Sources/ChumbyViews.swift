@@ -3231,12 +3231,22 @@ struct TinkerTab: View {
             try? await Task.sleep(nanoseconds: 500_000_000)
             for _ in 0..<20 where ScrollHold.holding || NavTransit.shared.active { try? await Task.sleep(nanoseconds: 250_000_000) }
             guard !PinsNav.shared.pushed, !PinsNav.shared.pane, UIApplication.shared.applicationState == .active else { return }
+            // Round 5: no warm-up (the baseline); the bisect can still ask for it.
+            guard PinsBisect.has("warm") else { return }
             PinsWarm.run(model)
             #endif
         }
         // For the film (-pose pinsedit): timed from Tinker's first drawn frames, not from its appearing (the launch can
         // still hold the screen then), so the push never lands on the launch's own work. -pose pinsoneedit: "Edit pins"
         // opened on his one pin, straight into Edit, for its shot.
+        .task {
+            guard ChumbyModel.pose == "pinsbisect", !PinsBisect.started else { return }
+            PinsBisect.started = true
+            await PoseClock.frames()
+            SwipeLog.mark("pins: tinker drawn")
+            let w = wide
+            Task { @MainActor in await PinsBisect.run(wide: w) }
+        }
         .task {
             guard ChumbyModel.pose == "pinsedit" || ChumbyModel.pose == "pinsoneedit" else { return }
             await PoseClock.frames()

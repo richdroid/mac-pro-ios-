@@ -495,7 +495,7 @@ struct PinnedSection: View {
 @MainActor @Observable final class PinsNav {
     static let shared = PinsNav()
     // Folded and open upright: See all pushed.
-    var pushed = false { didSet { if pushed != oldValue { SwipeLog.note("pins pushed \(pushed)") } } }
+    var pushed = false { didSet { if pushed != oldValue { SwipeLog.note("pins pushed \(pushed)"); if PinsBisect.has("oo"), PinsPushOO.shared.pushed != pushed { PinsPushOO.shared.pushed = pushed } } } }
     // Open flat: Tinker's right pane shows every pin.
     var pane = false
     // The right pane mid-change: faded out, the pages swapped unseen, faded in (the app's pane rule, 11-10: one
@@ -621,7 +621,7 @@ struct PinsList: View {
         if store.pins.isEmpty {
             Text("Nothing pinned now.").foregroundStyle(.secondary).listRowBackground(GlassRow())
         }
-        ForEach(Self.groups(store.pins)) { g in
+        ForEach(PinsBisect.has("norows") ? [] : Self.groups(store.pins)) { g in
             Section {
                 ForEach(g.pins) { p in
                     PinRow(pin: p, editing: editing, remove: { edit.takeOff(p) }) { reading = p.reader }
@@ -643,6 +643,16 @@ struct PinsPage: View {
     @State private var reading: ReaderItem?
     var body: some View {
         let _ = SwipeLog.mark(warm ? "pins: warm body" : "pins: page body")
+        if PinsBisect.has("bare") {
+            // The rows with none of the page's dress or tasks.
+            List { PinsList(edit: edit, reading: $reading) }
+        } else if PinsBisect.has("noextras") {
+            List { PinsList(edit: edit, reading: $reading) }
+                .pushedPage("pins", title: "Pinned to read")
+        } else if PinsBisect.has("lazy") {
+            ScrollView { LazyVStack(alignment: .leading) { PinsList(edit: edit, reading: $reading) }.padding(.horizontal, 20) }
+                .pushedPage("pins", title: "Pinned to read")
+        } else {
         List { PinsList(edit: edit, reading: $reading) }
             .pushedPage("pins", title: "Pinned to read")
             .refreshable { await PinStore.shared.refresh() }
@@ -660,6 +670,7 @@ struct PinsPage: View {
                 // Asked once it has landed: a list that changes reorders rows, and mid-slide that was work on the slide's turn.
                 if !ChumbyModel.pose.hasPrefix("pins") { await PinStore.shared.refresh() }
             }
+        }
     }
 }
 
@@ -682,13 +693,71 @@ struct PinsPage: View {
     }
 }
 
+// For the build's bisect of See all's first push only (-pinsBisect a,b,c with -pose pinsbisect; never on the phone): which
+// part of the page or its wiring the first push's freeze goes with (12-22, fix round 5). Removed once it is found.
+enum PinsBisect {
+    static let flags = Set((UserDefaults.standard.string(forKey: "pinsBisect") ?? "").split(separator: ",").map(String.init))
+    static func has(_ f: String) -> Bool { flags.contains(f) }
+    nonisolated(unsafe) static var dest = 0, gets = 0, sets = 0, bodies = 0
+    @MainActor static var started = false
+    @MainActor static func counts() -> String { "dest \(dest) get \(gets) set \(sets) push body \(bodies)" }
+    // The pose: Tinker drawn, the first push, landed, back, the second push, landed. Each step is in the swipe log.
+    @MainActor static func run(wide: Bool) async {
+        let nav = PinsNav.shared
+        let wait = has("delay") ? 8.0 : 2.5
+        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+        for round in 1...2 {
+            SwipeLog.mark("bisect: push \(round) asked [\(flags.sorted().joined(separator: ","))]")
+            nav.open(wide: wide, edit: false)
+            await PoseClock.frames()
+            SwipeLog.mark("bisect: push \(round) drawn")
+            var waited = 0
+            while NavTransit.shared.inFlight, waited < 200 { waited += 1; try? await Task.sleep(nanoseconds: 20_000_000) }
+            SwipeLog.mark("bisect: push \(round) landed \(counts())")
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if nav.pane { nav.closePane() } else { nav.pushed = false }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
+        SwipeLog.mark("bisect: done \(counts())")
+    }
+}
+// The bisect's stand-in for the Observation wiring: the push kept on an ObservableObject, as Alarms' is (AlarmsNav).
+@MainActor final class PinsPushOO: ObservableObject {
+    static let shared = PinsPushOO()
+    @Published var pushed = false { didSet { if PinsNav.shared.pushed != pushed { PinsNav.shared.pushed = pushed } } }
+}
+struct PinsPagePushOO: ViewModifier {
+    @ObservedObject private var oo = PinsPushOO.shared
+    func body(content: Content) -> some View {
+        content.navigationDestination(isPresented: $oo.pushed) { PinsDestination() }
+    }
+}
+struct PinsDestination: View {
+    var body: some View {
+        let _ = (PinsBisect.dest += 1)
+        if PinsBisect.has("trivial") { Text("Pinned to read") }
+        else if PinsBisect.has("plainlist") { List { ForEach(0..<12, id: \.self) { Text("Row \($0)") } } }
+        else if PinsBisect.has("pushedlist") { List { PageTitle("Pinned to read"); ForEach(0..<12, id: \.self) { Text("Row \($0)").listRowBackground(GlassRow()) } }.pushedPage("pins", title: "Pinned to read") }
+        else if PinsBisect.has("nohold") { PinsPage(edit: PinsNav.shared.edit) }
+        else { PinsPage(edit: PinsNav.shared.edit).holdsWhileMoving("pins") }
+    }
+}
+
 // See all pushed over Tinker: watched here, not by Tinker (see PinsNav).
 struct PinsPagePush: ViewModifier {
     func body(content: Content) -> some View {
         let nav = PinsNav.shared
         let shown = nav.pushed
-        content.navigationDestination(isPresented: Binding(get: { shown }, set: { if nav.pushed != $0 { nav.pushed = $0 } })) {
-            PinsPage(edit: nav.edit).holdsWhileMoving("pins")
+        let _ = (PinsBisect.bodies += 1)
+        if PinsBisect.has("oo") {
+            content.modifier(PinsPagePushOO())
+        } else if PinsBisect.has("livebind") {
+            // The binding reads the object itself, not the value this body saw.
+            content.navigationDestination(isPresented: Binding(get: { nav.pushed }, set: { if nav.pushed != $0 { nav.pushed = $0 } })) { PinsDestination() }
+        } else {
+            content.navigationDestination(isPresented: Binding(get: { PinsBisect.gets += 1; return shown }, set: { PinsBisect.sets += 1; if nav.pushed != $0 { nav.pushed = $0 } })) {
+                PinsDestination()
+            }
         }
     }
 }
