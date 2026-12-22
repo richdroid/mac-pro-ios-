@@ -115,6 +115,10 @@ jobs:
             PRE=9 GAP=3 film files-folder$x $d 3 "tap 'files.folder.From iPhone';drag 0.02 0.5 0.75 0.5 0.4" -tab 5 -pose files
             PRE=9 GAP=4 film files-fetch$x $d 9 "tap 'files.file.$look'" -tab 5 -pose files
             PRE=9 GAP=4 film files-image$x $d 9 "tap 'files.file.Screenshot 2026-12-13 at 22.14.06.png'" -tab 5 -pose files
+            # Round 3: a film and a Pages document in Quick Look (the mock serves a film this run recorded, and a Pages zip
+            # with its preview). Folded the film's row is below the fold: the list is dragged up first.
+            PRE=9 GAP=4 film files-movie$x $d 9 "drag 0.3 0.8 0.3 0.45 0.6;tap 'files.file.IMG_3988.MOV'" -tab 5 -pose files
+            PRE=9 GAP=4 film files-pages$x $d 9 "tap 'files.file.Shift swap.pages'" -tab 5 -pose filesdesktop
             # Control's Sound card: cold arrival, mute twice, the volume dragged from its thumb (this posture's place), the output menu.
             PORT=9001 PRE=12 GAP=2.5 film sound$x $d 3 "tap sound.mute;tap sound.mute;drag $sx $sy $(python3 -c "print(round($sx-0.15,3))") $sy 1.2;tap sound.output" -tab 5 -pose sound
             # Check & restart (macpro-cycle-1215, merged): last run in order, two needing him, and the button pressed.
@@ -122,10 +126,15 @@ jobs:
             PORT=9093 shot cycle-needs$x $d 11 -tab 5 -openLink macproapp://health
             PRE=10 GAP=1 PORT=9092 film cycle-press$x $d 24 "tap cycle-start" -tab 5 -openLink macproapp://health
             PORT=9001
-            # 12-21: Apps' open apps, Google Chrome hidden: its row's menu says Show on the Mac, Terminal's Hide on the Mac
+            # 12-21: Apps' open apps, all hidden by the Console but Terminal (round 3, real proportions): Google Chrome's row's menu says Show on the Mac, Terminal's Hide on the Mac
             # (pressed: "Hidden on the Mac" grey in the figures' place for 3 s, the rows never moving).
             shot apps$x $d 9 -tab 1 -pose apps
-            PRE=9 GAP=3 film apps-menu$x $d 4 "tap 'apps.row.Google Chrome';touch 0.5 0.06;tap apps.row.Terminal;tap apps.hide" -tab 1 -pose apps
+            # Round 3: every press made, in every posture, by the items' words (an item with an identifier never reached the
+            # tree), and no status-bar touch to close a menu (it scrolled Apps to the top, Terminal off screen upright).
+            # Chrome shown, Terminal hidden, then both put back, so the next posture starts the same; the tree is logged if an
+            # item can't be found.
+            T="$D \"$DEVICE\" tree | head -60 && false"
+            PRE=9 GAP=3.5 film apps-menu$x $d 4 "tap 'apps.row.Google Chrome';tap 'Show on the Mac' || ( $T );tap apps.row.Terminal;tap 'Hide on the Mac' || ( $T );tap apps.row.Terminal;tap 'Show on the Mac' || ( $T );tap 'apps.row.Google Chrome';tap 'Hide on the Mac' || ( $T )" -tab 1 -pose apps
             # Keep Playing on Mac (macpro-takeover-1211, merged 12-21): both states still, then pressed and handed back.
             PORT=9071 shot takeover-paused$x $d 11 -tab 6 -pose consoleboard -openLink macproapp://music
             PORT=9072 shot takeover-onmac$x $d 11 -tab 6 -pose consoleboard -openLink macproapp://music
@@ -138,17 +147,24 @@ jobs:
             # over the next posture's shots.
             PRE=12 GAP=6 PORT=9071 film takeover-press$x $d 4 "tap music.takeover;tap music.handback" -tab 6 -pose consoleboard -openLink macproapp://music
             PORT=9001
+            # Status once more at the end of the posture (round 3: tab0-open was the Home Screen in round 2).
+            shot status-end$x $d 10 -tab 0
           }
+          # After a rotation: one launch, unfilmed, before the posture's first shot (round 2's first open flat launch was not
+          # running when its shot was taken: tab0-open showed the Home Screen).
+          warm() { xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 0 > /dev/null; sleep 15; xcrun simctl terminate "$DEVICE" $MAC || echo "warm launch was not running" | tee -a dist/sim-notes.log; sleep 2; }
           dh_ready closed || true; sleep 5
           # The run's first launch is slow to its first read: once, unfilmed, so every film is an ordinary cold start.
           xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 5 > /dev/null; sleep 25; xcrun simctl terminate "$DEVICE" $MAC || true
           posture 1 "" 0.479 0.59 "Lease renewal.pdf"
           dh_ready open || true; sleep 5
-          $D "$DEVICE" rotate 1 || true; sleep 5
+          $D "$DEVICE" rotate 1 || true; sleep 5; warm
           posture 3 -portrait 0.40 0.567 setlist.txt
-          $D "$DEVICE" rotate 3 || true; sleep 5
+          $D "$DEVICE" rotate 3 || true; sleep 5; warm
           posture 3 -open 0.688 0.359 "Lease renewal.pdf"
           date; ls dist | wc -l; du -sh dist
+          # Any crash of the app, for the logs.
+          for f in ~/Library/Logs/DiagnosticReports/MacPro*; do [ -f "$f" ] && cp "$f" "dist/crash-$(basename "$f").log"; done; true
       - name: Publish
         if: always()
         env:
