@@ -75,9 +75,11 @@ dh_ready() {
 # the other way round), so the shape is checked rather than assumed.
 orient() {
   local want=$1 display=$2 r w h out
-  # Portrait asked for by its number first: an upside-down phone has a portrait shape too (run 179: posture-inner ended
-  # upside down from 96 s), and the Home Screen never turns, so its shape says nothing about how the phone stands.
-  if [ $want = portrait ]; then
+  # Portrait asked for by its number first on the inner display: an upside-down phone has a portrait shape too (run 179:
+  # posture-inner ended upside down from 96 s). Never on the outer one: there "rotate 1" right after closing leaves it on
+  # its side (run 2; run 180's shots: sent on the fresh simulator's first fold, every folded still came out in W8 and no
+  # turn brought it back); pose_verify checks the outer display with the app in front instead.
+  if [ $want = portrait ] && [ "$display" = 3 ]; then
     out=$($D "$DEVICE" rotate 1 2>&1); if dh_detached "$out"; then dh_ready; $D "$DEVICE" rotate 1 > /dev/null 2>&1; fi; sleep 3
   fi
   for r in 1 3 2 4 1 3; do
@@ -118,7 +120,9 @@ pose_verify() {
   [ "${DH_DEAD:-0}" = 1 ] && return 0
   hitches clear
   xcrun simctl launch "$DEVICE" $APP -hitchLog YES -hub home > /dev/null 2>&1
-  case $want in wp) tries="- 1 3 1 4 1";; *) tries="- 3 4 3 1 3";; esac
+  # 2 too for Windows Phone: the app never takes upside down (not in its orientations), so it can only answer wp to it if
+  # DeviceHub's numbers are a quarter out on the outer display (run 180's first fold: 1, 3 and 4 all left it in W8).
+  case $want in wp) tries="- 1 3 1 4 1 2 1";; *) tries="- 3 4 3 1 3";; esac
   for r in $tries; do
     lim=12; if [ $r = - ]; then lim=36; else $D "$DEVICE" rotate $r > /dev/null 2>&1; fi
     n=0; got=""
