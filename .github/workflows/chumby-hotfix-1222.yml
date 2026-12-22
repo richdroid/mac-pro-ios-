@@ -3,9 +3,10 @@ name: Chumby alarm hotfix check (chumby-hotfix-1222)
 # simulator, then, on the Duo folded, open and open upright, light and dark:
 #  - Home (home-*) and the alarm list (alarms-*, alarmsmine-*: scrolled to My alarms and the nap), unchanged;
 #  - Tinker's "On iPhone" backup settings first in view (backup-*): the Rings again note now names the 15, 25, 35, 45 and
-#    60 minute rings (on by default). The simulator has no alarms, so it reads "Allow alarms in Settings" there;
-#  - Just this once on a repeating alarm (justonce-*: "usually", unchanged) and on his own one-time alarm (justonceonce-*:
-#    the mock's onceonly scene, "set for").
+#    60 min rings (on by default). The simulator has no alarms, so it reads "Allow alarms in Settings" there;
+#  - Just this once on a repeating alarm (justonce-*: "usually", unchanged), on his own one-time alarm (justonceonce-*:
+#    the mock's onceonly scene, "set for", the "Set time" chip; justonceoncefoot-*: scrolled to its footer), and on a
+#    calendar day's alarm (justoncecal-*: the calonly scene, its own words, unchanged).
 # Published to the chumby-hotfix-1222-shots release. Removed before the branch merges.
 on:
   push:
@@ -89,6 +90,8 @@ jobs:
               shot backup $M -tab 4 -pose backup
               shot justonce $M -tab 0 -pose justonce
               shot justonceonce $M/onceonly -tab 0 -pose justonce
+              shot justonceoncefoot $M/onceonly -tab 0 -pose justoncefoot
+              shot justoncecal $M/calonly -tab 0 -pose justonce
             done
           done
           T 60 xcrun simctl shutdown "$DEVICE" || true

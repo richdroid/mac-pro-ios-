@@ -657,7 +657,7 @@ function chumbyScene(q, s) {
     return false;
   }
   if (a === 'shot' && !/^\/slow\//.test(q.url)) return shot();
-  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|onceonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke)\//);
+  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke)\//);
   if (!m) return false;
   const scene = m[1];
   // failonce…: a live copy of the sample whose first save is turned down after 3 s ("can't write") and whose next is
@@ -851,6 +851,12 @@ function chumbyScene(q, s) {
   if (scene === 'onceonly' && a === 'state') {
     const m = String(Math.floor(Date.now() / 60000) + 180);
     return json({ ...stateNow(data.state), skipped: null, alarms: [alarm({ name: 'Work', time: '405', enabled: '0' }), alarm({ name: 'Up early', when: 'once', time: m })] });
+  }
+  // calonly (12-22): a calendar day's alarm is the next ring (Work off), for Just this once on a calendar alarm: it keeps
+  // "usually" and the calendar's words (a calendar alarm is once on the Chumby, but its usual time is the calendar's).
+  if (scene === 'calonly' && a === 'state') {
+    const m = String(Math.floor(Date.now() / 60000) + 200);
+    return json({ ...stateNow(data.state), skipped: null, alarms: [alarm({ name: 'Work', time: '405', enabled: '0' }), alarm({ name: 'Calendar: CR Shift: Screener', when: 'once', time: m })] });
   }
   if (scene === 'orphan' && a === 'state') {
     const w = nextWork();
