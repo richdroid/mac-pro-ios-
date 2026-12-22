@@ -585,7 +585,12 @@ struct BackupAlarmSettings: View {
     var denied: Bool { (enabled || showing) && backup.status == .denied }
     // Plainly, in the order it happens (gate 12-13: his Chumby gets louder at 90 seconds, its beep is only a last resort
     // when the music is silent; the iPhone rings at 90 seconds, then again at the time chosen here).
-    let order = "If it isn’t stopped, the Chumby gets louder and the iPhone rings at 90\u{00A0}seconds, then again at the time set here."
+    // 12-22: with the ring-again alarms on (as they are unless set off), the note names them too.
+    var order: String {
+        ChumbyBackupAlarm.againOn
+            ? "If it isn’t stopped, the Chumby gets louder and the iPhone rings at 90\u{00A0}seconds, then at the time set here, and again 15, 25, 35, 45 and 60\u{00A0}minutes in."
+            : "If it isn’t stopped, the Chumby gets louder and the iPhone rings at 90\u{00A0}seconds, then again at the time set here."
+    }
     // The second ring, said as minutes from the ring's start (the Chumby's escalation lead plus the delay, as BackupPlan
     // times it for a music alarm): "5 min in".
     func secondRing(_ d: Int) -> String { "\(backup.escalation.first / 60 + d)\u{00A0}min in" }
