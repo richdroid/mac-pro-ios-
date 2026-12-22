@@ -673,6 +673,7 @@ enum Diag {
     private var total = (frames: 0, late: 0, missed: 0, longest: 0.0)
     private var second = (frames: 0, late: 0, missed: 0, longest: 0.0)
     private var lines: [String] = []
+    private var layout = ""
     // The app's memory at its peak in the film (phys_footprint, what iOS judges it by; warden #92: iOS closed it six times
     // in a day on 12-02).
     private var peakMB = 0.0
@@ -716,6 +717,12 @@ enum Diag {
         total.longest = max(total.longest, gap); second.longest = max(second.longest, gap)
         guard now - mark >= 1 else { return }
         DyldWatch.drain()
+        // The app's own word on its layout, whenever the window changes shape (run 179: 27 folded films ran with the phone on
+        // its side in the W8 layout while the runner's screenshots passed as portrait; ci/lfm-sim.sh pose_verify and the
+        // films' pose check read these lines).
+        let wb = Win.bounds
+        let lay = String(format: "%.0fx%.0f %@", wb.width, wb.height, wb.width > wb.height ? "w8" : "wp")
+        if wb.width > 0, lay != layout { layout = lay; lines.append(String(format: "t %5.1f layout ", now - began) + lay) }
         // (pager: how many times a pivot told its names where it is in this second; in a drag it should match the frames.)
         lines.append(String(format: "t %5.1f frames %3d late %2d missed %3d longest_ms %4.0f pager %3d", now - began, second.frames, second.late, second.missed, second.longest * 1000, PagerMotion.moves))
         PagerMotion.moves = 0

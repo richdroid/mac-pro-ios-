@@ -75,6 +75,11 @@ dh_ready() {
 # the other way round), so the shape is checked rather than assumed.
 orient() {
   local want=$1 display=$2 r w h out
+  # Portrait asked for by its number first: an upside-down phone has a portrait shape too (run 179: posture-inner ended
+  # upside down from 96 s), and the Home Screen never turns, so its shape says nothing about how the phone stands.
+  if [ $want = portrait ]; then
+    out=$($D "$DEVICE" rotate 1 2>&1); if dh_detached "$out"; then dh_ready; $D "$DEVICE" rotate 1 > /dev/null 2>&1; fi; sleep 3
+  fi
   for r in 1 3 2 4 1 3; do
     xcrun simctl io "$DEVICE" screenshot --display=$display /tmp/o.png > /dev/null 2>&1
     w=$(sips -g pixelWidth /tmp/o.png 2>/dev/null | awk '/pixelWidth/{print $2}'); h=$(sips -g pixelHeight /tmp/o.png 2>/dev/null | awk '/pixelHeight/{print $2}')
@@ -95,9 +100,55 @@ dh_pose() {
   case $1 in closed) $H "$DEVICE" hinge 0 1;; open) $H "$DEVICE" hinge 180 1;; partial) $H "$DEVICE" hinge 90 1;; esac || echo "hinge $1 failed"
   return 0
 }
-folded() { dh_pose closed; sleep 4; orient portrait 1; }
-upright() { dh_pose open; sleep 8; orient portrait 3; sleep 4; }
-flat() { dh_pose open; sleep 6; orient landscape 3; sleep 4; }
+folded() { dh_pose closed; sleep 4; orient portrait 1; pose_verify wp; }
+upright() { dh_pose open; sleep 8; orient portrait 3; sleep 4; pose_verify wp; }
+flat() { dh_pose open; sleep 6; orient landscape 3; sleep 4; pose_verify w8; }
+
+# The pose checked by the app itself, not by a screenshot's shape (run 179: straight after prof-tapU the folded phone's
+# screenshots were portrait while the app stood on its side in the W8 layout, and 27 folded films were filmed sideways).
+# The app logs "layout WxH wp|w8" whenever its window changes shape (HitchLog); it is launched, read, and the phone turned
+# until it says the layout wanted. POSE_WANT is what every film after it must start in (film's pose check).
+app_layout() {
+  local c; c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null)
+  grep -o 'layout [0-9]*x[0-9]* w[p8]' "$c/Library/Caches/hitches.txt" 2>/dev/null | tail -1 | cut -d' ' -f2-
+}
+pose_verify() {
+  local want=$1 r got n lim tries
+  POSE_WANT=$want
+  [ "${DH_DEAD:-0}" = 1 ] && return 0
+  hitches clear
+  xcrun simctl launch "$DEVICE" $APP -hitchLog YES -hub home > /dev/null 2>&1
+  case $want in wp) tries="- 1 3 1 4 1";; *) tries="- 3 4 3 1 3";; esac
+  for r in $tries; do
+    lim=12; if [ $r = - ]; then lim=36; else $D "$DEVICE" rotate $r > /dev/null 2>&1; fi
+    n=0; got=""
+    while [ $n -lt $lim ]; do sleep 0.5; got=$(app_layout); [ "${got##* }" = "$want" ] && break; n=$((n + 1)); done
+    if [ "${got##* }" = "$want" ]; then
+      echo "pose verified $want (rotate $r): app ${got}"
+      xcrun simctl terminate "$DEVICE" $APP > /dev/null 2>&1; return 0
+    fi
+    echo "pose not $want after rotate $r: app ${got:-silent}"
+  done
+  xcrun simctl terminate "$DEVICE" $APP > /dev/null 2>&1
+  echo "::error::POSE NOT VERIFIED: wanted $want, the app says ${got:-nothing}"
+  mkdir -p dist; echo "POSE NOT VERIFIED $want (app ${got:-silent})" >> dist/lands.txt
+  return 1
+}
+
+# A film checked against the pose it was meant to be in, by the app's own layout lines: its first must be POSE_WANT, and a
+# film that never turns the phone (no landscape/portrait/pose step) must never say w8 when it should be Windows Phone.
+# A film in the wrong pose is refused (moved to dist/wrongpose/, never published as evidence) and filmed once more after the
+# pose is set again. Prints "ok" or the reason.
+pose_check() {
+  local name=$1 f=dist/hitches-$1.txt first
+  [ -n "${POSE_WANT:-}" ] && [ -f "$f" ] || { echo ok; return; }
+  first=$(grep -o 'layout [0-9]*x[0-9]* w[p8]' "$f" | head -1 | cut -d' ' -f2-)
+  [ -z "$first" ] && { echo ok; return; }
+  if [ "${first##* }" != "$POSE_WANT" ]; then echo "began ${first}, wanted $POSE_WANT"; return; fi
+  case " $STEPS " in *landscape*|*portrait*|*" open"*|*" closed"*|*" partial"*) echo ok; return;; esac
+  if [ "$POSE_WANT" = wp ] && grep -q ' w8 \| w8$' "$f"; then echo "said w8 in a Windows Phone film"; return; fi
+  echo ok
+}
 
 # Touches checked, not assumed (gate on build 70: closed after the open-flat films, the outer display came up portrait but
 # upside down, so its shape passed orient and every swipe arrived turned 180 degrees). One test swipe toward the next page
@@ -258,6 +309,18 @@ film() {
   xcrun simctl io "$DEVICE" screenshot --display=$display dist/lfm-$name-end.png
   stop_rec $name
   hitches $name
+  local pc; pc=$(pose_check $name)
+  if [ "$pc" != ok ]; then
+    echo "::error::FILM IN THE WRONG POSE $name: $pc"
+    echo "POSE WRONG $name: $pc" >> dist/lands.txt
+    mkdir -p dist/wrongpose; mv -f dist/lfm-$name.mp4 dist/wrongpose/ 2>/dev/null; mv -f dist/hitches-$name.txt dist/wrongpose/ 2>/dev/null
+    xcrun simctl terminate "$DEVICE" $APP 2>/dev/null
+    if [ -z "${FILM_AGAIN:-}" ]; then
+      case $POSE_WANT in wp) [ $display = 1 ] && { orient portrait 1; pose_verify wp; } || { orient portrait 3; pose_verify wp; };; w8) orient landscape 3; pose_verify w8;; esac
+      FILM_AGAIN=1 film $name $display $secs "$@"
+    fi
+    return
+  fi
   lands $name
   # Gone before the film ended (build 89 open flat: the Home Screen from 8 s on): the device's own log of its last
   # minutes kept beside the film, and the crash report collected (crash_reports).
