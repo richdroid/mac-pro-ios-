@@ -425,22 +425,21 @@ struct TitlePage: View {
     @ViewBuilder func chips(onTV: Bool, starting: Bool) -> some View {
         // "Loading…" out, then "Playing on the TV" in, on the turn's two halves: a plain crossfade printed the two through
         // each other on the chip for three frames (gate B on r18, note: flick folded 24.713-24.757 s).
-        // The start's chip and "Playing on the TV" are one pair, both always laid in place while either is up, and the change
-        // between them is their two opacities moved frame by frame on the chip's curve (ChipShare), never one view taken out
-        // and another put in: taken out, "Loading…" went in one frame while "Playing on the TV" faded in, and the poster
-        // stood bare for 0.1 s between them, with the chip's own log changing once, "starting -> on the TV" (gate A on r27:
-        // flick folded 28.458-28.563 s, upright 33.940-34.062 s). The pair comes and goes as a whole as before (chipTurn).
         if onTV || starting {
             // 12-15: the start's own step in place of a bare "Starting…" for its ten seconds (the Remote's words, StartingWords).
             let s = model.starting.flatMap { $0.token == st.sentToken && $0.phase == "player" && !$0.played ? $0 : nil }
-            ZStack {
-                HeldWord(word: startWord, key: "card \(st.sentToken ?? "") \(st.cardItem.title)", later: s.map { ($0.phaseAt, 8, "Still loading…") }) { chipText($0, icon: "tv", lit: true) }
-                    .modifier(ChipShare(p: onTV ? 0 : 1))
-                    .accessibilityHidden(onTV)
-                chipText("Playing on the TV", icon: "play.tv.fill", lit: true)
-                    .modifier(ChipShare(p: onTV ? 1 : 0))
-                    .accessibilityHidden(!onTV)
+            // One lit capsule for the whole start and its landing, never two: each with its own fill, the pair crossfaded as
+            // two pills dimmed the pill to about 30 % at the middle and printed "Loading…" across "Playing on the TV" (gate B
+            // on r28: flick folded 29.142-29.392 s), and a main thread stuck at the landing (late frames of 76-101 ms) showed
+            // the change as one step, the width jumping 325 to 480 px (upright 31.210-31.245 s). Now the capsule stays whole
+            // and lit, only its icon and words change inside it (the old out before the new comes in), and its width eases
+            // between the two on the turn's curve, all run by the render server (StartChip), so a stall doesn't skip it.
+            // "Playing on the TV" is the truth and never held (hold 0); once it's up the step clock stops (live).
+            HeldWord(word: onTV ? "Playing on the TV" : startWord, key: "card \(st.sentToken ?? "") \(st.cardItem.title)", hold: onTV ? 0 : 1.5,
+                     later: onTV ? nil : s.map { ($0.phaseAt, 8, "Still loading…") }, live: !onTV) { w in
+                startChip(w, icon: onTV ? "play.tv.fill" : "tv")
             }
+            .allowsHitTesting(false)
             .transition(.chipTurn)
         }
         else if st.ref != nil {
@@ -513,6 +512,14 @@ struct TitlePage: View {
         .padding(.horizontal, 10).frame(height: 30)
         .foregroundStyle(lit ? .black : .white)
         .background(lit ? AnyShapeStyle(TVLook.accent) : AnyShapeStyle(.black.opacity(0.62)), in: Capsule())
+    }
+    // The start's capsule: on the phone the render server's own (StartChip); elsewhere (the Mac's typecheck) the plain chip.
+    @ViewBuilder func startChip(_ w: String, icon: String) -> some View {
+        #if os(iOS)
+        StartChip(word: w, icon: icon).accessibilityElement(children: .ignore).accessibilityLabel(w)
+        #else
+        chipText(w, icon: icon, lit: true)
+        #endif
     }
     func resumeClock(_ p: Double) -> String? {
         var total = Double(st.isSeries ? (st.episode?.runtime ?? 0) : 0) * 60
@@ -1002,11 +1009,161 @@ struct TitleGround: View {
     }
 }
 
-// One of the title page chip's pair, seen from 0.3 of its share and whole at 1 (as the words on the Remote's picture come
-// in): moved together on one curve, the going chip and the coming one cross at about a third each, laid over each other in
-// place, never both at nothing.
-private struct ChipShare: ViewModifier, Animatable {
-    var p: Double
-    var animatableData: Double { get { p } set { p = newValue } }
-    func body(content: Content) -> some View { content.opacity(min(1, max(0, (p - 0.3) / 0.7))) }
+
+#if os(iOS)
+// The title page's start capsule: one lit pill from the throw to "Playing on the TV". Its fill never fades; a change of
+// words fades the old icon and words out over the first 40 % of the turn's curve and the new in over its last 58 %, so
+// one line is readable in every frame, and the pill's width eases from the old words' to the new on the same curve (the
+// card's own easeInOut, 0.35 s). All of it is handed to the render server as explicit animations, so a main thread stuck
+// at the landing (the film starting, the Remote turning) can't turn it into a one-frame swap (gate B on r28: upright
+// 31.210-31.245 s, late frames of 76-101 ms from the landing on). Never touched: it sits on the card, and the card's own
+// drag takes every touch through it.
+struct StartChip: UIViewRepresentable {
+    let word: String
+    let icon: String
+    func makeUIView(context: Context) -> StartChipView {
+        let v = StartChipView()
+        v.show(word, icon: icon, animated: false)
+        return v
+    }
+    func updateUIView(_ v: StartChipView, context: Context) { v.show(word, icon: icon, animated: true) }
+    // As wide as it's offered (the card's foot), the pill centred in it: the room never changes with the words, so nothing
+    // SwiftUI lays out or eases moves the pill; only the pill's own width turns. Wider words than the card overflow it as
+    // the plain chip's did.
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: StartChipView, context: Context) -> CGSize? {
+        CGSize(width: max(uiView.target.width, proposal.width ?? 0), height: 30)
+    }
 }
+final class StartChipView: UIView {
+    // The pill, and over it a plain (square-cornered) clip the same size that holds the words: a wider old line never shows
+    // past the pill's ends while the pill narrows, with no rounded mask to draw offscreen.
+    private let pill = UIView()
+    private let clip = UIView()
+    private var face: StartChipFace?
+    private var going: [StartChipFace] = []
+    private var shown = ""
+    private(set) var target = CGSize(width: 60, height: 30)
+    static let turn: Double = 0.35
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        pill.backgroundColor = UIColor(TVLook.accent)
+        pill.layer.cornerRadius = 15
+        pill.layer.cornerCurve = .circular
+        clip.clipsToBounds = true
+        addSubview(pill)
+        addSubview(clip)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // Centred where SwiftUI lays the chip; only the position, never the size, which the turn moves by itself.
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        let mid = CGPoint(x: bounds.midX, y: bounds.midY)
+        pill.layer.position = mid
+        clip.layer.position = mid
+        CATransaction.commit()
+    }
+    // The pill's rect about its own centre, so a change of width grows or shrinks it evenly both ways and the words, set at
+    // the centre, never move.
+    private static func rect(_ w: CGFloat) -> CGRect { CGRect(x: -w / 2, y: -15, width: w, height: 30) }
+    func show(_ word: String, icon: String, animated: Bool) {
+        let k = icon + "|" + word
+        guard k != shown else { return }
+        shown = k
+        let new = StartChipFace(word: word, icon: icon)
+        let w = new.bounds.width + 20
+        target = CGSize(width: w, height: 30)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        new.center = .zero
+        clip.addSubview(new)
+        let to = Self.rect(w)
+        let from = pill.layer.presentation()?.bounds ?? pill.layer.bounds
+        pill.layer.bounds = to
+        clip.layer.bounds = to
+        let old = face
+        face = new
+        if animated, let old, from.width > 0 {
+            for l in [pill.layer, clip.layer] {
+                let a = CABasicAnimation(keyPath: "bounds")
+                a.fromValue = NSValue(cgRect: from)
+                a.toValue = NSValue(cgRect: to)
+                a.duration = Self.turn
+                a.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
+                l.add(a, forKey: "startChip.width")
+            }
+            // The going words, and any still going from a change before, out from wherever they are now.
+            going.append(old)
+            for g in going {
+                let at = Double(g.layer.presentation()?.opacity ?? g.layer.opacity)
+                g.layer.opacity = 0
+                g.layer.add(Self.fade { p in at * max(0, 1 - p / 0.4) }, forKey: "startChip.fade")
+            }
+            new.layer.opacity = 1
+            new.layer.add(Self.fade { p in min(1, max(0, (p - 0.42) / 0.58)) }, forKey: "startChip.fade")
+            let gone = going
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.turn + 0.05) { [weak self] in
+                guard let self else { return }
+                for g in gone where g !== self.face { g.removeFromSuperview() }
+                self.going.removeAll { g in gone.contains { $0 === g } }
+            }
+        } else {
+            old?.removeFromSuperview()
+            for g in going { g.removeFromSuperview() }
+            going = []
+            new.layer.opacity = 1
+        }
+        CATransaction.commit()
+    }
+    // An opacity moved by the turn's own curve (easeInOut, 0.42 0 0.58 1), sampled into keyframes at linear time, so each
+    // fade's threshold (0.4, 0.42) is a point on the same eased progress as the width.
+    private static func fade(_ f: (Double) -> Double) -> CAKeyframeAnimation {
+        let n = 24
+        let a = CAKeyframeAnimation(keyPath: "opacity")
+        a.values = (0...n).map { NSNumber(value: Float(f(eased(Double($0) / Double(n))))) }
+        a.keyTimes = (0...n).map { NSNumber(value: Double($0) / Double(n)) }
+        a.calculationMode = .linear
+        a.duration = turn
+        return a
+    }
+    // The cubic bezier (0.42, 0, 0.58, 1) at time t: its x solved by Newton's method, then its y.
+    static func eased(_ t: Double) -> Double {
+        let x1 = 0.42, x2 = 0.58, y1 = 0.0, y2 = 1.0
+        func bez(_ s: Double, _ a: Double, _ b: Double) -> Double { 3 * a * s * (1 - s) * (1 - s) + 3 * b * s * s * (1 - s) + s * s * s }
+        func dbez(_ s: Double, _ a: Double, _ b: Double) -> Double { 3 * a * (1 - s) * (1 - s) + 6 * (b - a) * s * (1 - s) + 3 * (1 - b) * s * s }
+        var s = t
+        for _ in 0..<8 {
+            let d = dbez(s, x1, x2)
+            if abs(d) < 1e-6 { break }
+            s -= (bez(s, x1, x2) - t) / d
+            s = min(1, max(0, s))
+        }
+        return bez(s, y1, y2)
+    }
+}
+// One line on the capsule: its icon and words, black on the pill, as the plain chip draws them (12 pt bold symbol, 14 pt
+// semibold words, 5 pt between).
+final class StartChipFace: UIView {
+    init(word: String, icon: String) {
+        let image = UIImageView(image: UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)))
+        image.tintColor = .black
+        image.sizeToFit()
+        let label = UILabel()
+        label.text = word
+        label.font = UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .semibold)
+        label.textColor = .black
+        label.sizeToFit()
+        // An even width, so centred on the pill its words sit on whole points.
+        var w = ceil(image.bounds.width + 5 + label.bounds.width)
+        if Int(w) % 2 == 1 { w += 1 }
+        super.init(frame: CGRect(x: 0, y: 0, width: w, height: 30))
+        isUserInteractionEnabled = false
+        image.frame.origin = CGPoint(x: 0, y: ((30 - image.bounds.height) / 2).rounded())
+        label.frame.origin = CGPoint(x: ceil(image.bounds.width + 5), y: ((30 - label.bounds.height) / 2).rounded())
+        addSubview(image)
+        addSubview(label)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+}
+#endif
