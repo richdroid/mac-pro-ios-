@@ -1242,10 +1242,10 @@ do {
     expect(Set(all).count == 6 && Set(all).isSubset(of: Set(BackupPlan.stopCandidates(at: ringAt))), "all six have ids the notification extension cancels")
 }
 
-// 12-22 gates A and B on chumby-hotfix-1222: the ring-again alarms ring only while the Chumby is still ringing (Richard
-// 12-21 03:27Z: "Turn repeats on"), any Stop pressed on the phone ends them, a Snooze always leaves an alarm 90 s after
+// 12-22 gates A and B on chumby-hotfix-1222: the ring-again alarms (Richard 12-21 03:27Z: "Turn repeats on") ring until
+// the ring is stopped, never after (the lead's reading of "only while the Chumby is still ringing"); any Stop ends them, a Snooze always leaves an alarm 90 s after
 // its end, a phone-only Snooze moves the whole ring, and a ring dropped from the Chumby's list takes its alarms with it.
-section("ring-again only while the Chumby rings; Stops, Snoozes and drops (12-22)")
+section("ring-again until a Stop; Snoozes and drops (12-22)")
 do {
     let ringAt = at(2026, 12, 22, 15, 25), before = ringAt.addingTimeInterval(-3600)
     let ring = BackupPlan.Ring(at: ringAt, name: "Calendar: CR Shift: Screener", lead: 240, leadAgain: 60)
@@ -1265,15 +1265,17 @@ do {
         let gone = lanes().map { BackupPlan.handled($0, now: t, name: ring.name) }
         expect(gone.allSatisfy { $0.cancel.count == 1 && $0.entries.isEmpty }, "a Stop at +\(Int(mins)) min takes every lane, the ones that rang and the ones to come")
     }
-    // the Chumby's ring over on its own (the Mac's "over", no Stop): ring-again goes, sounding or to come
+    // lead's ruling 12-22: a ring over with no Stop or Snooze (played out, timed out, the Mac's "over") is one he slept
+    // through, so the ring-again alarms keep going to +60; only a Stop ends them, and "replaced" (alarm changed or deleted)
     let l = lanes(), at20 = ringAt.addingTimeInterval(20 * 60)
-    let over = l.map { BackupPlan.againOver($0, now: at20, at: ringAt.addingTimeInterval(2)) }
-    expect(over.allSatisfy { $0.cancel.count == 1 && $0.entries.isEmpty }, "the Mac's over at +20 min ends all five (the +15 one sounding too)")
-    expect(l.map { BackupPlan.againOver($0, now: at20, at: ringAt.addingTimeInterval(-3600)) }.allSatisfy { $0.cancel.isEmpty }, "an over for another ring leaves them")
-    // ...and as the Chumby's own record of ends says it (a=state ends): played out, a Stop, a snooze
     func end(_ kind: String, _ d: Date, until: Date? = nil) -> RingEnd { RingEnd(t: d.timeIntervalSince1970, kind: kind, name: ring.name, until: until?.timeIntervalSince1970) }
     let played = l.map { BackupPlan.againFromEnds($0, ends: [end("played", ringAt.addingTimeInterval(1800))], now: ringAt.addingTimeInterval(1810)) }
-    expect(played.allSatisfy { $0.entries.isEmpty } && played[2].cancel.count == 1 && played[4].cancel.count == 1, "played out at +30 min: the +35, +45 and +60 alarms go (the ring is over)")
+    expect(played.allSatisfy { $0.cancel.isEmpty && $0.entries.count == 1 }, "played out at +30 min: every ring-again alarm stays")
+    expect((2..<5).allSatisfy { played[$0].entries.first?.fireAt == ringAt.addingTimeInterval(BackupPlan.againLeads[$0]) && played[$0].entries[0].fireAt > ringAt.addingTimeInterval(1810) }, "the +35, +45 and +60 ones still to ring")
+    let timedOut = l.map { BackupPlan.againFromEnds($0, ends: [end("stop", ringAt.addingTimeInterval(1800))], now: ringAt.addingTimeInterval(1810)) }
+    expect(timedOut.allSatisfy { $0.cancel.isEmpty }, "dismissed by itself at its length (a stop row at +30): they stay")
+    let replaced = l.map { BackupPlan.againFromEnds($0, ends: [end("replaced", ringAt.addingTimeInterval(600))], now: ringAt.addingTimeInterval(610)) }
+    expect(replaced.allSatisfy { $0.entries.isEmpty && $0.cancel.count == 1 }, "replaced (the alarm changed or deleted): they go")
     let stop = l.map { BackupPlan.againFromEnds($0, ends: [end("stop", ringAt.addingTimeInterval(600))], now: ringAt.addingTimeInterval(610)) }
     expect(stop.allSatisfy { $0.entries.isEmpty }, "a Stop on the Chumby at +10 min takes all five")
     let until = ringAt.addingTimeInterval(600 + 540)

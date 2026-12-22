@@ -155,7 +155,8 @@ final class ChumbyBackupAlarm: ObservableObject {
     // 12-18 evening: the ring-again alarms are full-screen, against his 12-12 ruling (the card and notification, not full
     // screen), so they waited behind this switch, OFF. 12-21 03:27Z, Richard, asked "Want new full-screen alarms on your
     // phone at +15, 25, 35, 45 and 60 min, only while the Chumby is still ringing? … A Stop on the Chumby cancels them":
-    // "Turn repeats on". ON unless the key is set false (BackupPlan.againOn); off, the lanes plan nothing and any held go.
+    // "Turn repeats on". "Only while still ringing" means not after a Stop (lead, 12-22): a ring that plays out unheard
+    // keeps them. ON unless the key is set false (BackupPlan.againOn); off, the lanes plan nothing and any held go.
     static let againOnKey = "backupAgainOn"
     static var againOn: Bool { BackupPlan.againOn(stored: UserDefaults.standard.object(forKey: againOnKey)) }
     private static var againSlots: Range<Int> { BackupPlan.againLeads.indices }
@@ -205,7 +206,7 @@ final class ChumbyBackupAlarm: ObservableObject {
             let e = BackupPlan.fromEnds(early, ends: ends, now: Date(), delay: 0, length: length)
             if !e.cancel.isEmpty || !e.add.isEmpty { await commit(e, keepOldOnFail: true, lane: .early, ends: true) }
             for i in Self.againSlots {
-                // over (played out, replaced) takes them too: only while the Chumby is still ringing (12-21)
+                // his Stop takes them and a snooze moves them; played out keeps them; "replaced" takes them
                 let a = BackupPlan.againFromEnds(again(i), ends: ends, now: Date(), length: length)
                 if !a.cancel.isEmpty || !a.add.isEmpty { await commit(a, keepOldOnFail: true, lane: .again(i), ends: true) }
             }
@@ -348,12 +349,8 @@ final class ChumbyBackupAlarm: ObservableObject {
         // The ring's own alarm, which shows the ring, ends with it either way (12-11).
         case .over(let at)?:
             if let n = takeStopSent() { handled(name: n.isEmpty ? nil : n) }
-            queue { [self] in
-                await commit(BackupPlan.ringOver(shownList, now: Date(), at: at), lane: .shown, ends: true)
-                // only while the Chumby is still ringing (12-21): its ring-again alarms end with the ring
-                for i in Self.againSlots { await commit(BackupPlan.againOver(again(i), now: Date(), at: at), lane: .again(i), ends: true) }
-                await report()
-            }
+            // the ring-again alarms keep going (lead's ruling 12-22): a ring over with no Stop is one he slept through
+            queue { [self] in await commit(BackupPlan.ringOver(shownList, now: Date(), at: at), lane: .shown, ends: true); await report() }
         // stopped on the Chumby itself: the Mac read the hook's "stop" row for this ring (Richard, 11-19: yes, cancel it)
         case .stopped(_, let at)?:
             queue { [self] in

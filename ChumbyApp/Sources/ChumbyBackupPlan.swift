@@ -101,21 +101,15 @@ enum BackupPlan {
     // Chumby is still ringing? … A Stop on the Chumby cancels them": "Turn repeats on"). ON unless set off (nil reads on).
     static func againOn(stored v: Any?) -> Bool { v as? Bool ?? true }
 
-    // Only while the Chumby is still ringing (12-21): the ring that began at `at` (within 2 minutes; nil: any begun) is
-    // over without a Stop, as the Mac reports it, so its ring-again alarms go, still to come or sounding. Never the +90 s
-    // and +5 min backups (those outlive a ring that died: that is what they are for).
-    static func againOver(_ entries: [Entry], now: Date, at: Date?) -> Result {
-        let gone = entries.filter { e in alive(e, now) && (at.map { abs(e.ringAt.timeIntervalSince($0)) <= 120 } ?? (e.ringAt <= now)) }
-        return Result(entries: entries.filter { e in !gone.contains { $0.id == e.id } }, cancel: gone, add: [])
-    }
-    // The Chumby's own record of ring ends, for the ring-again lanes: as fromEnds (a Stop takes it, a snooze moves it), and
-    // any other newest end since the ring began (it played out, was replaced, or dismissed itself at its length) takes it
-    // too, the ring being over.
+    // The Chumby's own record of ring ends, for the ring-again lanes (lead's ruling 12-22: "not after you've stopped it").
+    // As fromEnds: his Stop takes them, a snooze moves them, and a ring that played out or dismissed itself at its length
+    // keeps them (he slept through it: exactly the 12-17, 12-18 and 12-20 rings they are for). "replaced" (he changed or
+    // deleted the alarm) takes them too.
     static func againFromEnds(_ entries: [Entry], ends: [RingEnd], now: Date, length: (String) -> Int = { _ in 30 }, makeID: () -> UUID = UUID.init) -> Result {
         var r = fromEnds(entries, ends: ends, now: now, delay: 0, length: length, makeID: makeID)
         for e in r.entries where e.ringAt <= now && alive(e, now) && !r.add.contains(where: { $0.id == e.id }) {
             let began = e.ringAt.timeIntervalSince1970
-            guard let top = ends.filter({ same($0.name, e.name) && $0.t >= began - 5 }).max(by: { $0.t < $1.t }), top.kind != "snooze" else { continue }
+            guard let top = ends.filter({ same($0.name, e.name) && $0.t >= began - 5 }).max(by: { $0.t < $1.t }), top.kind == "replaced" else { continue }
             r.entries.removeAll { $0.id == e.id }; r.cancel.append(e)
         }
         return r
