@@ -98,8 +98,11 @@ struct HistoryView: View {
         _points = State(initialValue: kept)
         _loaded = State(initialValue: !kept.isEmpty)
     }
-    @State private var hours = 24
+    // 24 hours to start; the build's shots name another with -historyHours (never set on the phone).
+    @State private var hours = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["historyHours"] == nil ? 24 : UserDefaults.standard.integer(forKey: "historyHours")
     @State private var picked: Date?
+    // The chart's width (the plot's: no figures down the side), for which time labels fit (HistoryAxis).
+    @State private var plotWidth: Double = 330
 
     struct Mark: Identifiable { let date: Date; let value: Double; let run: Int; var peak: Double?; var id: Date { date } }
 
@@ -206,15 +209,20 @@ struct HistoryView: View {
                 AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine().foregroundStyle(.white.opacity(0.1)) }
             }
         }
+        // Round clock times, every one with its line and, where it fits, its label centred under it (HistoryAxis): the
+        // automatic ticks counted odd minutes from the period's start ("11:19 PM, 11:34 PM, 11:49 PM") and left the line
+        // nearest now unlabelled (Richard, 12-22: "the times r seemingly random"). The last-tenth rule went with the value
+        // axis's figures (12-12).
         .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 4)) { v in
+            let axis = HistoryAxis.ticks(domain: domain, hours: hours, width: plotWidth)
+            AxisMarks(values: axis.map(\.date)) { v in
                 AxisGridLine().foregroundStyle(.white.opacity(0.06))
-                // None in the last tenth of the period, where a time sat on the value axis's bottom figure.
-                if let d = v.as(Date.self), d < domain.upperBound.addingTimeInterval(-Double(hours) * 360) {
-                    AxisValueLabel(format: hours == 1 ? Date.FormatStyle.dateTime.hour().minute() : Date.FormatStyle.dateTime.hour())
+                if let d = v.as(Date.self), let label = axis.first(where: { $0.date == d })?.label {
+                    AxisValueLabel(anchor: .top, collisionResolution: .disabled) { Text(label) }
                 }
             }
         }
+        .onGeometryChange(for: Double.self) { $0.size.width } action: { plotWidth = $0 }
         .overlay {
             if points.isEmpty {
                 if failed {
