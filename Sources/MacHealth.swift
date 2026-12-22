@@ -714,7 +714,7 @@ struct MacHealthView: View {
     // The one way to a restart, in one look wherever it is: red, bordered.
     var restartAction: some View {
         Button(role: .destructive) { model.macPage = .restart } label: { Text("Restart the Mac…") }
-            .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.red).controlSize(.regular)
+            .buttonStyle(TintCapsule(tint: .red))
     }
     // One line a part: its sign, its name, a small dot. Tapped, what it is and how it stands (folded and upright under it;
     // open flat in the right pane).

@@ -804,7 +804,12 @@ struct Screen<Content: View>: View {
     let content: (Status, Side) -> Content
     init(tab: Int, title: String, listed: Bool = true, @ViewBuilder content: @escaping (Status, Side) -> Content) {
         self.tab = tab; self.title = title; self.listed = listed; self.content = content
+        _launchPath = State(initialValue: tab == 0 && NavStore.atLaunch ? [.settings] : [])
     }
+    // Settings asked for at launch, as this stack's first path (NavStore.settingsAtLaunch): the stack is built with it
+    // open, Status under it for the system Back. A stack the layouts build again starts the same way.
+    @State private var launchPath: [LaunchPage]
+    @State private var launchRepairs = 0
     // The status this tab shows. Taken from the store (never watched through the model, whose every landing redrew the whole
     // app), and only while this is the tab in front: a tab behind takes the latest as it comes forward.
     @State private var shown: Status?
@@ -994,7 +999,7 @@ struct Screen<Content: View>: View {
     }
     var body: some View {
         let _ = SwipeLog.mark("screen \(tab) body")
-        NavigationStack {
+        NavigationStack(path: $launchPath) {
             Group {
                 if listed {
                     if panes { FoldSplit { list(.left) } right: { list(.right) } }
@@ -1024,7 +1029,18 @@ struct Screen<Content: View>: View {
             .toolbarVisibility(.visible, for: .navigationBar)
             .settingsItem { model.nav.settingsTab = tab; model.nav.settingsOpen = true }
             .modifier(StackPages(tab: tab, model: model, nav: model.nav))
+            .navigationDestination(for: LaunchPage.self) { _ in MacSettings(pushed: true) }
         }
+        // Back from it: his own act when a finger was just on the screen (TouchClock), and asked for no more. Let go of
+        // with no touch (a layout settling), it's put back, a few times at most.
+        .onChange(of: launchPath) { old, new in
+            guard tab == 0, new.isEmpty, !old.isEmpty, model.nav.settingsAtLaunch else { return }
+            if TouchClock.recent || launchRepairs >= 3 { model.nav.settingsAtLaunch = false; return }
+            launchRepairs += 1
+            Task { @MainActor in await Task.yield(); if model.nav.settingsAtLaunch, launchPath.isEmpty { launchPath = [.settings] } }
+        }
+        // Status tapped again, or a link elsewhere: the request ends, and its Settings goes back the way Back takes it.
+        .onReceive(model.nav.$settingsAtLaunch) { on in if !on, !launchPath.isEmpty { launchPath = [] } }
         .onReceive(model.statusStore.$status) { take($0) }
         // Come back to with something added or gone while away (an alert, a sensor, a process): it moves in, not in one frame.
         .onChange(of: model.tab) { _, t in
@@ -1067,28 +1083,12 @@ struct StackPages: ViewModifier {
     let tab: Int
     let model: AppModel
     @ObservedObject var nav: NavStore
-    // This stack shows the Settings asked for at launch (NavStore.settingsAtLaunch). Its own, so a stack built again
-    // starts without it and shows it again, and a stack taken down only ever lets go of its own.
-    @State private var launchShown = false
-    // Pushes of it on this stack: a stack that keeps letting it go by itself isn't pushed forever.
-    @State private var launchPushes = 0
     // Which of a tab's stacks is in the window: the last to come to the front. A stack the open layouts took down never
     // closes Settings on the one that replaced it (12-21, tab9-open).
     @State private var token = UUID()
     @MainActor static var live: [Int: UUID] = [:]
     private var settingsPresented: Binding<Bool> {
-        Binding(get: { (nav.settingsOpen && nav.settingsTab == tab) || (tab == 0 && nav.settingsAtLaunch && launchShown) }, set: { shown in
-            guard !shown else { return }
-            if tab == 0, nav.settingsAtLaunch {
-                launchShown = false
-                // Let go just after a touch: his Back or edge swipe, and asked for no more. With no touch it was the
-                // layouts taking this stack down or building it again, and the launch's Settings stays asked for: the
-                // stack that replaces it (or this one's root, back in front) shows it again.
-                guard TouchClock.recent else { return }
-                nav.settingsAtLaunch = false
-            }
-            if nav.settingsTab == tab, Self.live[tab].map({ $0 == token }) ?? true { nav.settingsOpen = false }
-        })
+        Binding(get: { nav.settingsOpen && nav.settingsTab == tab }, set: { if !$0, nav.settingsTab == tab, Self.live[tab].map({ $0 == token }) ?? true { nav.settingsOpen = false } })
     }
     func body(content: Content) -> some View {
         content
@@ -1098,18 +1098,9 @@ struct StackPages: ViewModifier {
             .navigationDestination(isPresented: settingsPresented) {
                 MacSettings(pushed: true).onAppear { Self.live[tab] = token }
             }
-            .task(id: nav.settingsAtLaunch && !launchShown) {
+            .task {
                 Self.live[tab] = token
                 TouchClock.install()
-                // Settings at launch: pushed on this stack once its root is in the window (pushed before the window drew,
-                // it came up a black page without its bar, CI 42052bf). Asked for by the navigation state, so whichever
-                // stacks the layouts build as the posture settles, the one he ends up with shows it. No timer.
-                guard tab == 0, nav.settingsAtLaunch, !launchShown, launchPushes < 4 else { return }
-                // One turn of the main queue, so the stack this root sits in has taken its destinations.
-                await Task.yield()
-                guard !Task.isCancelled, nav.settingsAtLaunch else { return }
-                launchPushes += 1
-                launchShown = true
             }
             // All processes, from the tab itself; from a history, that page opens them over itself.
             .navigationDestination(item: tab == 0 && nav.history == nil ? $nav.processes : tab == 6 && nav.dashHistory == nil ? $nav.dashProcesses : Binding<ProcessSort?>.constant(nil)) { ProcessesView(first: $0, model: model) }
@@ -3595,6 +3586,9 @@ struct TabBarFade: ViewModifier {
             }
     }
 }
+
+// The pages a stack can start with: Settings, asked for at launch.
+enum LaunchPage: Hashable { case settings }
 
 // When a finger was last on the screen, for telling his own Back from a stack the layouts let go of (StackPages, the
 // Settings asked for at launch). A watcher on the window that never recognises anything, holds no touch back and

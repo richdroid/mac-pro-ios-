@@ -74,8 +74,12 @@ final class NavStore: ObservableObject {
     // here as navigation state, not by any one view. Every Status stack the layouts build reads it and shows Settings; a
     // stack being taken down as the posture settles never clears it. Only his own act does: Back from Settings (a touch
     // on the screen just before the stack let it go, TouchClock), Status tapped again, or a link to another page
-    // (12-21 gates A and B round 2: lifecycle-held, folded and open flat both landed on Status).
-    @Published var settingsAtLaunch = false
+    // (12-21 gates A and B round 2: lifecycle-held, folded and open flat both landed on Status). Round 3: each Status stack
+    // starts with Settings already on its path (NavigationStack(path:)), never pushed after it drew: pushed from the root's
+    // task it never showed in any posture (CI 6d7ccad tab9, tab9-portrait, tab9-open on Status).
+    @Published var settingsAtLaunch = false { didSet { Self.atLaunch = settingsAtLaunch } }
+    // The same, for a Status stack being built (its first path is read in its init, before it draws).
+    static var atLaunch = false
     func settingsShown(on tab: Int) -> Bool { (settingsOpen && settingsTab == tab) || (tab == 0 && settingsAtLaunch) }
     // The Dashboard's own stack: the same pages, kept apart from Status's and Control's, so a page opened on one tab never
     // turns up on the other's stack too (two pages pushed at once), and re-tapping either tab only closes its own.

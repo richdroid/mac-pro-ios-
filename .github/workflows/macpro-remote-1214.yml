@@ -133,11 +133,16 @@ jobs:
             # tree), and no status-bar touch to close a menu (it scrolled Apps to the top, Terminal off screen upright).
             # Chrome shown, Terminal hidden, then both put back, so the next posture starts the same; the tree is logged if an
             # item can't be found.
-            T="$D \"$DEVICE\" tree | head -60 && false"
-            PRE=9 GAP=3.5 film apps-menu$x $d 4 "tap 'apps.row.Google Chrome';tap 'Show on the Mac' || ( $T );tap apps.row.Terminal;tap 'Hide on the Mac' || ( $T );tap apps.row.Terminal;tap 'Show on the Mac' || ( $T );tap 'apps.row.Google Chrome';tap 'Hide on the Mac' || ( $T )" -tab 1 -pose apps
+            # A menu item reaches DeviceHub's tree up to ~8 s after the menu opens (CI 6d7ccad): tried again 3 s later; on a
+            # miss the tree is logged and the menu closed, so the next row can be tapped. The mock's apps are put back first.
+            Tr() { echo "tap '$1' || ( sleep 3 && $D \"$DEVICE\" tap '$1' ) || ( ( $D \"$DEVICE\" tree | head -60 || true ) && ( $D \"$DEVICE\" tap 'Dismiss context menu' || true ) && false )"; }
+            SHOW=$(Tr 'Show on the Mac'); HIDE=$(Tr 'Hide on the Mac')
+            curl -s -X POST http://127.0.0.1:9001/mock/reset-apps > /dev/null
+            PRE=9 GAP=3.5 film apps-menu$x $d 4 "tap 'apps.row.Google Chrome';$SHOW;tap apps.row.Terminal;$HIDE;tap apps.row.Terminal;$SHOW;tap 'apps.row.Google Chrome';$HIDE" -tab 1 -pose apps
             # The mock's 9001 has the Mac's display asleep, as his is: Show says "Shown; the Mac's screen is off". 9025 has it
             # awake: Show brings Chrome in front ("On screen on the Mac", the row "On screen ·"), then Hide puts it back.
-            PORT=9025 PRE=9 GAP=3.5 film apps-awake$x $d 4 "tap 'apps.row.Google Chrome';tap 'Show on the Mac' || ( $T );tap 'apps.row.Google Chrome';tap 'Hide on the Mac' || ( $T )" -tab 1 -pose apps
+            curl -s -X POST http://127.0.0.1:9001/mock/reset-apps > /dev/null
+            PORT=9025 PRE=9 GAP=3.5 film apps-awake$x $d 4 "tap 'apps.row.Google Chrome';$SHOW;tap 'apps.row.Google Chrome';$HIDE" -tab 1 -pose apps
             PORT=9001
             # Keep Playing on Mac (macpro-takeover-1211, merged 12-21): both states still, then pressed and handed back.
             PORT=9071 shot takeover-paused$x $d 11 -tab 6 -pose consoleboard -openLink macproapp://music
@@ -158,6 +163,11 @@ jobs:
           # running when its shot was taken: tab0-open showed the Home Screen).
           warm() { xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 0 > /dev/null; sleep 15; xcrun simctl terminate "$DEVICE" $MAC || echo "warm launch was not running" | tee -a dist/sim-notes.log; sleep 2; }
           dh_ready closed || true; sleep 5
+          # A film for Quick Look (served by the mock as IMG_3988.MOV) that opens on the app, not the Home Screen: recorded
+          # once the app is up.
+          xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 0 > /dev/null; sleep 20
+          xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/qlsample.mov > /dev/null 2>&1 & QREC=$!
+          sleep 5; kill -INT $QREC; wait $QREC; xcrun simctl terminate "$DEVICE" $MAC || true
           # The run's first launch is slow to its first read: once, unfilmed, so every film is an ordinary cold start.
           xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 5 > /dev/null; sleep 25; xcrun simctl terminate "$DEVICE" $MAC || true
           posture 1 "" 0.479 0.59 "Lease renewal.pdf"

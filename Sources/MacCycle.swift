@@ -133,9 +133,7 @@ struct MacCycleButton: View {
                 if running { ProgressView().controlSize(.small).transition(.opacity) }
             }
         }
-        // A capsule, said outright: left to the system, its leading end took the corner of the card's cell it starts at
-        // (iOS 26's concentric shape) and drew flattened and pointed beside a round trailing end (gates 12-21 round 2).
-        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.regular)
+        .buttonStyle(TintCapsule(tint: .accentColor))
         .disabled(running)
         .accessibilityIdentifier("cycle-start")
         .haptic(.tap, trigger: starting, when: { !$0 && $1 })
@@ -176,5 +174,23 @@ struct MacCycleButton: View {
             fail = "Didn’t start: " + AppModel.say(error)
             answerWarn = true; answered += 1
         }
+    }
+}
+
+/// The bordered capsule drawn here rather than by the system: at the cell's leading edge the system's bordered button took
+/// that corner's radius on its leading end (iOS 26's concentric corners), flattened and pointed beside a round trailing
+/// end, with .buttonBorderShape(.capsule) too (gates 12-21 round 2; CI 6d7ccad cycle-ok, cycle-needs-portrait). The same
+/// tint, size and press as the bordered regular button.
+struct TintCapsule: ButtonStyle {
+    var tint: Color
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body)
+            .foregroundStyle(tint)
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .background(tint.opacity(configuration.isPressed ? 0.32 : 0.22), in: Capsule())
+            .opacity(enabled ? 1 : 0.45)
+            .contentShape(Capsule())
     }
 }
