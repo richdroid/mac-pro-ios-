@@ -239,6 +239,9 @@ enum ThrowRules {
     var tilt: Double = 0
     var opacity: Double = 1
     var phase = Phase.rest
+    // The page's own card coming back in its place while the thrown one, drawn by the window's layer, is still flying
+    // (comeHome): how far in it is, 0 to 1. Nil the rest of the time.
+    var homeIn: Double?
     // The card's rest, in the window's space, measured where it is drawn.
     @ObservationIgnored var rest: CGRect = .zero
     @ObservationIgnored let lifted: Bool
@@ -263,7 +266,7 @@ enum ThrowRules {
         var t = Transaction(); t.disablesAnimations = true
         // From the size it has where it rests (swollen, or 1): never from the size the last flight left it at, which
         // drew the new card small for a frame and grew it under the finger.
-        withTransaction(t) { phase = .held; offset = .zero; tilt = 0; opacity = 1; scale = start }
+        withTransaction(t) { phase = .held; offset = .zero; tilt = 0; opacity = 1; scale = start; homeIn = nil }
         withAnimation(.spring(response: 0.18, dampingFraction: 0.8)) { scale = liftScale }
         over = false; downAt = Date(); firstMoveLogged = false
         Hand.shared.carrying = true
@@ -425,7 +428,30 @@ enum ThrowRules {
     // Back at its place, unseen, then faded in: the page's card is still the page's after a throw.
     // 0.12 s after it lands (r1 at 0.35 s: still ~0.5 s of empty place; 12-16: at 1.2 s the poster's place stood empty ~1.5-2 s after every throw, the 12-15 HOLD 3);
     // the send's redraw is long past by then (it is made at the release), so the fade in is still seen whole.
+    // Past the middle of its flight, the page's own card starts fading back in its place while the window's layer still
+    // draws the thrown one going off the top (gate A on r29, nit: ~300 ms of empty page after every throw, r30 CI flick
+    // folded 30.198-30.558 s). The flight's own values go on driving the window's copy; the page's draws at rest.
+    func comeHome() {
+        guard phase == .flying, homeIn == nil else { return }
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) { homeIn = 0 }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 16_000_000)
+            guard homeIn != nil else { return }
+            withAnimation(.easeOut(duration: 0.3)) { homeIn = 1 }
+        }
+    }
     func reappear(after s: Double = 0.12) {
+        // Already coming back (comeHome): it simply stays, now as the page's card at rest.
+        if homeIn != nil {
+            var t = Transaction(); t.disablesAnimations = true
+            // The window's copy let go in the same update, or the page's card stood unseen under it for a frame.
+            withTransaction(t) {
+                offset = .zero; scale = 1; tilt = 0; opacity = 1; phase = .rest; homeIn = nil
+                if Hand.shared.lifted?.carry === self { Hand.shared.lifted = nil }
+            }
+            return
+        }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000))
             guard phase == .gone else { return }
@@ -442,7 +468,7 @@ enum ThrowRules {
     func drop() {
         guard phase == .held || phase == .returning else { return }
         var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { offset = .zero; scale = 1; tilt = 0; opacity = 1; phase = .rest }
+        withTransaction(t) { offset = .zero; scale = 1; tilt = 0; opacity = 1; phase = .rest; homeIn = nil }
         releaseHold()
         Hand.shared.carrying = false
         Hand.shared.glow = 0
@@ -452,7 +478,7 @@ enum ThrowRules {
     // A throw the TV refused: the card drops back out of the lip to its place.
     func dropBack() {
         var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { offset = CGSize(width: 0, height: -(restCenter.y - lipY)); scale = ThrowRules.lipScale; opacity = 1; phase = .returning }
+        withTransaction(t) { offset = CGSize(width: 0, height: -(restCenter.y - lipY)); scale = ThrowRules.lipScale; opacity = 1; phase = .returning; homeIn = nil }
         withAnimation(.spring(response: 0.45, dampingFraction: 0.78)) { offset = .zero; scale = 1 } completion: { [weak self] in self?.phase = .rest }
         HandLog.note("drop-back")
     }

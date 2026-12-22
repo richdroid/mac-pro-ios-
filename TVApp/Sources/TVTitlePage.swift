@@ -453,7 +453,9 @@ struct TitlePage: View {
         // Failed, the dark pill says so for 1.5 s before it goes back to the way to play it (gate A on r29, nit): straight
         // back to "Flick up to play" read as if nothing had been tried. From the failure itself (the start still held as
         // failed), then from when the page took it (failedAt).
-        let failWord = "Didn’t start · flick another"
+        // Two words: "Didn't start · flick another" was wider than the folded card (r30 CI flick-fail folded 39.80 s), and the
+        // line over the streams already says what the next flick sends.
+        let failWord = "Didn’t start"
         let failing = !onTV && !starting && (model.starting.map { $0.failed && $0.title == st.cardItem.title } ?? false)
         let failedNow = failing || (!onTV && !starting && Date().timeIntervalSince(st.failedAt) < 1.5)
         let failedSince = Date().timeIntervalSince(st.failedAt) < 1.5 ? st.failedAt : Date()
@@ -665,7 +667,7 @@ struct TitlePage: View {
             return
         }
         let held = carry
-        carry.fly(v) {
+        carry.fly(v, leaving: { held.comeHome() }) {
             Hand.shared.land(title: title, art: st.item.art, tint: tint)
             // Back to the page once its fade into the lip is done.
             Task { @MainActor in
@@ -900,11 +902,13 @@ struct Carried: ViewModifier {
                 RoundedRectangle(cornerRadius: TitlePage.cardRadius, style: .continuous).fill(Color.black)
                     .shadow(color: .black.opacity(held ? 0.55 : 0.35), radius: held ? 26 : 16, y: held ? 16 : 8)
             }
-            .scaleEffect(carry.scale)
-            .rotationEffect(.degrees(carry.tilt))
-            .offset(carry.offset)
+            // Coming back in its place while the thrown one still flies in the window's layer (Carry.comeHome): drawn at
+            // rest, settling from 0.97 as it fades in, whatever the flight's values are doing.
+            .scaleEffect(carry.homeIn.map { 0.97 + 0.03 * $0 } ?? carry.scale)
+            .rotationEffect(.degrees(carry.homeIn == nil ? carry.tilt : 0))
+            .offset(carry.homeIn == nil ? carry.offset : .zero)
             // Drawn by the window's layer while it's there (TitlePage.touchDown): here it waits unseen.
-            .opacity(Hand.shared.lifted?.carry === carry ? 0 : carry.opacity)
+            .opacity(carry.homeIn ?? (Hand.shared.lifted?.carry === carry ? 0 : carry.opacity))
     }
 }
 
@@ -1107,7 +1111,10 @@ final class StartChipView: UIView {
         let fromOpacity = pill.layer.presentation()?.opacity ?? pill.layer.opacity
         let from = pill.layer.presentation()?.bounds ?? pill.layer.bounds
         let old = face
-        let new = word.map { StartChipFace(word: $0, icon: icon, lit: lit, traits: traitCollection) }
+        // Never wider than the card's foot it sits on (r30 CI flick-fail folded 39.80 s: longer words ran under the card's
+        // edge, cut mid-word): longer words end in "…" inside the pill.
+        let room = bounds.width > 40 ? bounds.width - 20 : .greatestFiniteMagnitude
+        let new = word.map { StartChipFace(word: $0, icon: icon, lit: lit, traits: traitCollection, maxWidth: room) }
         empty = new == nil
         if let new { target = CGSize(width: new.bounds.width + 20 * new.scale, height: new.bounds.height) }
         let to = Self.rect(target.width, target.height)
@@ -1208,7 +1215,7 @@ private extension UIColor {
 // between, 30 pt tall at the default size), black on the lit pill and white on the dark one, all scaled with Dynamic Type.
 final class StartChipFace: UIView {
     let scale: CGFloat
-    init(word: String, icon: String?, lit: Bool, traits: UITraitCollection) {
+    init(word: String, icon: String?, lit: Bool, traits: UITraitCollection, maxWidth: CGFloat = .greatestFiniteMagnitude) {
         let metrics = UIFontMetrics(forTextStyle: .subheadline)
         let k = metrics.scaledValue(for: 1, compatibleWith: traits)
         scale = k
@@ -1217,6 +1224,7 @@ final class StartChipFace: UIView {
         label.text = word
         label.font = metrics.scaledFont(for: UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .semibold), compatibleWith: traits)
         label.textColor = ink
+        label.lineBreakMode = .byTruncatingTail
         label.sizeToFit()
         var image: UIImageView?
         if let icon {
@@ -1226,6 +1234,8 @@ final class StartChipFace: UIView {
             image = i
         }
         let lead = image.map { ceil($0.bounds.width + 5 * k) } ?? 0
+        let pad = 20 * k
+        if lead + label.bounds.width + pad > maxWidth { label.frame.size.width = max(20, floor(maxWidth - pad - lead)) }
         // An even width, so centred on the pill its words sit on whole points.
         var w = ceil(lead + label.bounds.width)
         if Int(w) % 2 == 1 { w += 1 }
