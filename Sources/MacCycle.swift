@@ -96,9 +96,12 @@ struct MacCycleButton: View {
         // "Last check": the run's own result at its time, which Everything's parts above may have moved on from.
         // All in order says so without the run's count of steps (12 under a list of 9 parts read as 12 of what?), and in
         // grey with or without a fix: orange on an all-clear read as a warning (gate 12-15).
-        let result = c.needs.isEmpty && c.fixed.isEmpty ? "All in order" : (c.line ?? "done")
-        let words = "Last check" + (c.endedAt.map { " " + Self.clock($0) } ?? "") + ": " + result
-        return (words, !c.needs.isEmpty ? .red : .secondary)
+        // With parts that need him, only its time, in grey: the red cards above already name them (gate A 12-21 round 2:
+        // "2 need you: Chumby, TV" in red restated both cards).
+        let when = "Last check" + (c.endedAt.map { " " + Self.clock($0) } ?? "")
+        if !c.needs.isEmpty { return (when, .secondary) }
+        let result = c.fixed.isEmpty ? "All in order" : (c.line ?? "done")
+        return (when + ": " + result, .secondary)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -130,7 +133,9 @@ struct MacCycleButton: View {
                 if running { ProgressView().controlSize(.small).transition(.opacity) }
             }
         }
-        .buttonStyle(.bordered).controlSize(.regular)
+        // A capsule, said outright: left to the system, its leading end took the corner of the card's cell it starts at
+        // (iOS 26's concentric shape) and drew flattened and pointed beside a round trailing end (gates 12-21 round 2).
+        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.regular)
         .disabled(running)
         .accessibilityIdentifier("cycle-start")
         .haptic(.tap, trigger: starting, when: { !$0 && $1 })

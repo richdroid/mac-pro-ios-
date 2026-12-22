@@ -130,17 +130,26 @@ enum MacParts {
     // The TV's red line, in his words. The Mac (mac-bringup.sh) says "The TV isn't answering on its adb port (asleep, off,
     // or adb turned off at the TV)" or "TV link needs a reconnect from the Mac … (from a Claude session: adb connect …)":
     // plumbing words on Everything's lead card (gates 12-21, F-MP-13). Whatever else it sends loses its brackets and "adb".
+    // Said as Chumby's card says it (gate A 12-21 round 2): the state short, in red, and what to do under it in plain
+    // colour (tvHint), never a red sentence.
     static func tvSay(_ t: String) -> String {
         let l = t.lowercased()
-        if l.contains("isn't answering") || l.contains("isn’t answering") || l.contains("not answering") {
-            return "The TV isn’t answering. If it’s on, turn debugging back on in its Developer options, then Reconnect the TV."
-        }
-        if l.contains("reconnect") { return "The TV is on, but the Mac lost its link to it." }
+        if l.contains("isn't answering") || l.contains("isn’t answering") || l.contains("not answering") { return "Not answering" }
+        if l.contains("reconnect") { return "Link lost" }
         var s = t
         if let open = s.range(of: " (") { s = String(s[..<open.lowerBound]) }
         if let colon = s.range(of: ": ") { s = String(s[..<colon.lowerBound]) }
         s = s.replacingOccurrences(of: "adb ", with: "", options: .caseInsensitive).replacingOccurrences(of: " adb", with: "", options: .caseInsensitive)
         return s
+    }
+    // What to do about the TV, under its short state.
+    static func tvHint(_ t: String) -> String? {
+        let l = t.lowercased()
+        if l.contains("isn't answering") || l.contains("isn’t answering") || l.contains("not answering") {
+            return "If it’s on, turn debugging back on in its Developer options, then Reconnect the TV."
+        }
+        if l.contains("reconnect") { return "The TV is on, but the Mac lost its link to it." }
+        return nil
     }
     // What his hands would do, for a red part the Mac can't fix by itself.
     static func hand(_ p: String, check: Bool = false) -> String? {
@@ -392,7 +401,7 @@ struct MacPartRow: View {
                 } else if let p = part {
                     Text(p.state == "fixed" ? "Fixed: " + MacParts.say(p, check: check) : MacParts.say(p, check: check)).font(.footnote).foregroundStyle(p.bad ? Color.red : Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    if p.bad, let h = MacParts.hand(id, check: check) {
+                    if p.bad, let h = MacParts.hand(id, check: check) ?? (id == "tv" && !check ? MacParts.tvHint(p.say) : nil) {
                         Text(h).font(.footnote).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -558,6 +567,8 @@ struct MacHealthView: View {
         let p = parts(g).first(where: \.bad)
         let fixPart = parts(g).first { $0.bad && MacParts.fixable.contains($0.part) }
         let hand = p.flatMap { MacParts.hand($0.part) }
+        // The TV's hint, under its short red state, as Chumby's is (gate A 12-21 round 2), with its Reconnect button below.
+        if !startingWindow, let p, p.part == "tv", let h = MacParts.tvHint(p.say) { return h }
         // The Restart button says what it does; a hand line that only says "restarting clears this" isn't said again.
         if p?.part == "stuck", !stuckChoices(g).isEmpty {
             // The same words waited on or not, so Wait changes no height (gate 2: the list jumped folded); the orange says it.
@@ -703,7 +714,7 @@ struct MacHealthView: View {
     // The one way to a restart, in one look wherever it is: red, bordered.
     var restartAction: some View {
         Button(role: .destructive) { model.macPage = .restart } label: { Text("Restart the Mac…") }
-            .buttonStyle(.bordered).tint(.red).controlSize(.regular)
+            .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.red).controlSize(.regular)
     }
     // One line a part: its sign, its name, a small dot. Tapped, what it is and how it stands (folded and upright under it;
     // open flat in the right pane).
