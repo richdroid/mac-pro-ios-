@@ -368,7 +368,9 @@ struct Profile: Sendable, Equatable {
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
             let s = await Insights.work(coveredFrom: sync.coveredFrom, complete: sync.complete)
             insights = s
-            if s.coveredFrom != .max { s.keep(); shareWithWidgets(s) }
+            // Written off the main thread (run 179 stalls: Insights.keep's JSON encode, 149 samples on the main thread, inside
+            // the stalls under his finger).
+            if s.coveredFrom != .max { Task.detached(priority: .utility) { s.keep() }; shareWithWidgets(s) }
             if !s.hours.isEmpty { UserDefaults.standard.set(s.dayStart, forKey: "dayStart") }
             lastInsight = Date()
             insightTask = nil
@@ -413,7 +415,7 @@ struct Profile: Sendable, Equatable {
             let (_, names) = await HistoryDB.shared.canon()
             let d = await Deep.work(canon: names)
             withAnimation(.smooth(duration: 0.4)) { deep = d }
-            d.keep()
+            Task.detached(priority: .utility) { d.keep() }
             deepTask = nil
             // Track lengths after: the database answers the screens first.
             try? await Task.sleep(nanoseconds: 3_000_000_000)
