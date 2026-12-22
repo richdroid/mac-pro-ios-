@@ -12,6 +12,10 @@ for f in sys.argv[1:]:
     for n in (1, 2):
         t0 = next((t for t, s in rows if s.startswith("bisect: push %d asked" % n)), None)
         t1 = next((t for t, s in rows if s.startswith("bisect: push %d landed" % n)), None)
+        if t0 is None and n == 1:
+            # The film's pose (pinsedit): the page's own marks.
+            t0 = next((t for t, s in rows if s == "pins: push asked"), None)
+            t1 = next((t for t, s in rows if s == "pins: push landed"), None)
         if t0 is None or t1 is None: out += ["-", "-"]; continue
         busy = [int(re.search(r"(\d+) ms", s).group(1)) for t, s in rows if t0 <= t <= t1 + 0.05 and s.startswith("main busy")]
         out += ["%.0f" % ((t1 - t0) * 1000), str(max(busy) if busy else 0)]

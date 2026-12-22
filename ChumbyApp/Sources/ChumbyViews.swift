@@ -3232,7 +3232,7 @@ struct TinkerTab: View {
             for _ in 0..<20 where ScrollHold.holding || NavTransit.shared.active { try? await Task.sleep(nanoseconds: 250_000_000) }
             guard !PinsNav.shared.pushed, !PinsNav.shared.pane, UIApplication.shared.applicationState == .active else { return }
             // Round 5: no warm-up (the baseline); the bisect can still ask for it.
-            guard PinsBisect.has("warm") else { return }
+            guard PinsBisect.has("warm") || PinsBisect.has("warmpush") else { return }
             PinsWarm.run(model)
             #endif
         }

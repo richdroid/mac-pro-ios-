@@ -199,9 +199,13 @@ jobs:
               N=$V; F=$V; [ "$V" = "-" ] && { N=base; F=none; }
               say "$P $N"
               rm -f "$C/Library/Caches/swipe-log.txt" "$C/Library/Caches/stalls.txt"
-              T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -pose pinsbisect -swipeLog YES -pinsBisect "$F" < /dev/null || true
+              # "film" in the line: the film's own pose (pinsedit); "rec": the screen recorded meanwhile, as the films are.
+              POSE=pinsbisect; case "$V" in *film*) POSE=pinsedit ;; esac
+              REC=; case "$V" in *rec*) xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force /tmp/bisect-rec.mp4 > /dev/null 2>&1 < /dev/null & REC=$!; sleep 3 ;; esac
+              T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -pose $POSE -swipeLog YES -pinsBisect "$F" < /dev/null || true
               W=17; case "$V" in *delay*) W=23 ;; esac
               sleep $W
+              [ -n "$REC" ] && { kill -INT $REC; sleep 4; kill -9 $REC 2>/dev/null; }
               [ "$N" = base ] && T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/bisect-$P-base.png < /dev/null
               T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby < /dev/null || true
               cp "$C/Library/Caches/swipe-log.txt" "dist/bisect-$P-$N.txt" 2>/dev/null || echo "no swipe log for $P $N"

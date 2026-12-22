@@ -751,6 +751,11 @@ struct PinsPagePush: ViewModifier {
         let _ = (PinsBisect.bodies += 1)
         if PinsBisect.has("oo") {
             content.modifier(PinsPagePushOO())
+        } else if PinsBisect.has("direct") {
+            // As rounds 3 and 4 had it: the page made in the destination's own closure.
+            content.navigationDestination(isPresented: Binding(get: { shown }, set: { if nav.pushed != $0 { nav.pushed = $0 } })) {
+                PinsPage(edit: nav.edit).holdsWhileMoving("pins")
+            }
         } else if PinsBisect.has("livebind") {
             // The binding reads the object itself, not the value this body saw.
             content.navigationDestination(isPresented: Binding(get: { nav.pushed }, set: { if nav.pushed != $0 { nav.pushed = $0 } })) { PinsDestination() }
@@ -772,7 +777,17 @@ struct PinsPagePush: ViewModifier {
 enum PinsWarm {
     @MainActor static func run(_ model: ChumbyModel) {
         guard !PageWarm.asked("pins") else { return }
+        if PinsBisect.has("warmpush") { PageWarm.run("pins", [AnyView(Host().environmentObject(model))]); return }
         PageWarm.run("pins", [AnyView(PinsPage(warm: true, edit: PinsEdit()).environmentObject(model))])
+    }
+    // Round 3's warm-up, for the bisect: the page pushed in a stack of its own.
+    private struct Host: View {
+        @State private var path = [1]
+        var body: some View {
+            NavigationStack(path: $path) {
+                Color.clear.navigationDestination(for: Int.self) { _ in PinsPage(warm: true, edit: PinsEdit()) }
+            }
+        }
     }
 }
 #endif
