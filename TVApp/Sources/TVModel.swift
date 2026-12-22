@@ -325,45 +325,92 @@ final class TVModel {
         holdPlay(true)
         // The light finishes its lap and the picture becomes the TV's own (the Remote reads `played`).
         withAnimation(.easeOut(duration: 0.3)) { starting?.played = true }
-        Haptic.fire(.done)
-        HandLog.note(String(format: "haptic tv-confirmed, %.2f s after the send", Date().timeIntervalSince(st.since)))
+        // The landing is felt when the TV shows it, with the chip's and the lip's change to it (feelLanding), not at the
+        // player's first word: that came up to seconds before anything he could see said so.
+        landingDue = st.since
+        HandLog.note(String(format: "tv played, %.2f s after the send (landing due)", Date().timeIntervalSince(st.since)))
+        // Already named by the reading in hand (the session's own match can be what said it plays): it lands now, chip, lip
+        // and haptic together, not a lap later.
+        if let s = status, names(s, st) { landStart("the reading in hand names it"); return }
+        let wait = UUID()
+        landWait = wait
         Task {
             try? await Task.sleep(nanoseconds: 350_000_000)
             // Held until the TV's own reading names what plays (6 s at most), so the lip goes from "Loading…" straight to the
-            // title, never through the app in front (pre-gate on r1: "Stremio" flashed between them).
-            for _ in 0..<24 {
-                if videoIsCurrent, let p = status?.session, !p.showName.isEmpty { break }
-                if musicIsCurrent { break }
+            // title, never through the app in front (pre-gate on r1: "Stremio" flashed between them). The reading that names
+            // this start ends it where it lands (landIfNamed, in publish); this is the way out for a TV that names it
+            // otherwise (another title for it, or none), on any film's name after 1.5 s, and on nothing after 6 s.
+            for i in 0..<24 {
+                guard landWait == wait, starting?.played == true else { return }
+                if let s = status, let st = starting, names(s, st) { break }
+                if i >= 5, videoIsCurrent, let p = status?.session, !p.showName.isEmpty { break }
                 try? await Task.sleep(nanoseconds: 250_000_000)
-                if starting?.played != true { return }
             }
-            startEndedAt = Date()
-            if starting?.played == true { startOpen = false }
-            withAnimation(.easeOut(duration: 0.3)) { starting = nil }
-            // The live mirror only now the film plays: before, it showed the launcher behind the starting poster (r24).
-            if !mirrorLive { setMirror(true) }
-            await load()
+            guard landWait == wait, starting?.played == true else { return }
+            landStart("the TV names it (late)")
         }
+    }
+    // The start the TV has said plays, waiting for a reading that names it.
+    @ObservationIgnored private var landWait: UUID?
+    // Whether a reading names this start: the same title (or show and episode) as the start's, read after it began. The
+    // title page's chip turns on the same reading (isOnTV), so the two and the haptic are one beat.
+    private func names(_ s: TVStatus, _ st: Starting) -> Bool {
+        guard s == status, videoIsCurrent, let sess = s.session, sess.pkg == "com.stremio.one",
+              sess.sampledAt.map({ $0 / 1000 > st.since.timeIntervalSince1970 }) ?? true else { return false }
+        let sameTitle = TVStatus.Session.sameName(sess.showName, st.title) || sess.description.first.map { TVStatus.Session.sameName($0, st.title) } == true
+        guard sameTitle else { return false }
+        guard let line = st.line, line.hasPrefix("S") else { return true }
+        guard let se = sess.seasonEpisode else { return false }
+        return line.hasPrefix("S\(se.season) E\(se.episode)")
+    }
+    // Called at the end of each reading put in place, after everything else it set: the reading that names a played start
+    // ends it there, so the chip's turn (isOnTV on this reading), the lip's change to the title and the landing haptic are
+    // the same update (gate A on r29, item 3: the haptic came 0.76 s before the chip and lip said so).
+    private func landIfNamed() {
+        guard landWait != nil, let st = starting, st.played, !st.failed, let s = status, !staleStatus, names(s, st) else { return }
+        landStart("the reading names it")
+    }
+    private func landStart(_ why: String) {
+        landWait = nil
+        feelLanding(why)
+        startEndedAt = Date()
+        if starting?.played == true { startOpen = false }
+        withAnimation(.easeOut(duration: 0.3)) { starting = nil }
+        // The live mirror only now the film plays: before, it showed the launcher behind the starting poster (r24).
+        if !mirrorLive { setMirror(true) }
+        Task { await load() }
+    }
+    // The start the TV has said plays and that hasn't yet been felt landing: felt once, by whichever comes first, the title
+    // page's chip turning to "Playing on the TV" or the TV's reading naming it (startPlayedNow). Never for a start that
+    // failed (cleared there), and never for something that was already on (no start, nothing due).
+    @ObservationIgnored private var landingDue: Date?
+    func feelLanding(_ why: String) {
+        guard let due = landingDue else { return }
+        landingDue = nil
+        if starting?.failed == true { return }
+        HandFeel.landing(String(format: "%@, %.2f s after the send", why, Date().timeIntervalSince(due)))
     }
     // Nothing would start, the fallbacks included: the poster stays, dimmed, with one way on.
     func startFailed(tokens: [String]) { whenLanded { [self] in startFailedNow(tokens: tokens) } }
     private func startFailedNow(tokens: [String]) {
         guard let st = starting, !st.failed, !st.played else { return }
         startingAvoid.formUnion(tokens)
-        Haptic.fire(.fail)
+        landingDue = nil; landWait = nil
+        HandFeel.failed("nothing would start")
         withAnimation(.easeOut(duration: 0.25)) { starting?.failed = true }
     }
     // A throw that never reached the TV (no stream, no episode): said on the lip, where the card went, not in a toast.
     func failStart(_ reason: String) {
         whenLanded { [self] in
             guard starting != nil else { return }
-            Haptic.fire(.fail)
+            landingDue = nil; landWait = nil
+            HandFeel.failed(reason)
             withAnimation(.easeOut(duration: 0.25)) { starting?.note = reason; starting?.failed = true }
         }
     }
     // Called off from the Remote (holding ⏯), or done with after a failure.
     func clearStart() {
-        shelfStart?.cancel(); shelfStart = nil; startOpen = false
+        shelfStart?.cancel(); shelfStart = nil; startOpen = false; landingDue = nil; landWait = nil
         whenLanded { [self] in startEndedAt = Date(); withAnimation(.easeOut(duration: 0.25)) { starting = nil } }
     }
     // When a start last ended: the Remote keeps the bar's and episode line's places for a while after, until the TV's own
@@ -1106,6 +1153,7 @@ final class TVModel {
             #endif
         }
         NextUp.shared.follow(s)
+        landIfNamed()
     }
     // His choice, kept from one visit and one launch to the next.
     func setMirror(_ on: Bool) {
