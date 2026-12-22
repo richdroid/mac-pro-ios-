@@ -778,7 +778,20 @@ enum PinsWarm {
     @MainActor static func run(_ model: ChumbyModel) {
         guard !PageWarm.asked("pins") else { return }
         if PinsBisect.has("warmpush") { PageWarm.run("pins", [AnyView(Host().environmentObject(model))]); return }
+        if PinsBisect.has("warmreal") { PageWarm.run("pins", [AnyView(RealHost().environmentObject(model))]); return }
         PageWarm.run("pins", [AnyView(PinsPage(warm: true, edit: PinsEdit()).environmentObject(model))])
+    }
+    // The page pushed in a stack of its own the way Tinker pushes it: a bar-less root, the destination a view of its own.
+    private struct RealHost: View {
+        var body: some View {
+            NavigationStack {
+                Color.clear.toolbar(.hidden, for: .navigationBar)
+                    .navigationDestination(isPresented: .constant(true)) { WarmDestination() }
+            }
+        }
+    }
+    private struct WarmDestination: View {
+        var body: some View { PinsPage(warm: true, edit: PinsEdit()).holdsWhileMoving("pins warm") }
     }
     // Round 3's warm-up, for the bisect: the page pushed in a stack of its own.
     private struct Host: View {
