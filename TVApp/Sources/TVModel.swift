@@ -370,8 +370,12 @@ final class TVModel {
         guard landWait != nil, let st = starting, st.played, !st.failed, let s = status, !staleStatus, names(s, st) else { return }
         landStart("the reading names it")
     }
+    // The token of the last start that ended by landing (not called off): a start can play and land in one update, and
+    // the title page then sees it go from running to nothing, which must not read as called off.
+    @ObservationIgnored var landedToken: String?
     private func landStart(_ why: String) {
         landWait = nil
+        landedToken = starting?.token
         feelLanding(why)
         startEndedAt = Date()
         if starting?.played == true { startOpen = false }

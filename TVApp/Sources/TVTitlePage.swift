@@ -273,7 +273,8 @@ struct TitlePage: View {
         .onReceive(NextUp.shared.$series.removeDuplicates()) { _ in st.followTV(model) }
         // Called off while it was still starting (the lip pulled down, or Stop held): the card comes back out of the lip.
         .onChange(of: model.starting) { was, now in
-            guard now == nil, let w = was, !w.played, !w.failed, let tok = st.sentToken, w.token == tok, w.title == st.cardItem.title else { return }
+            guard now == nil, let w = was, !w.played, !w.failed, let tok = st.sentToken, w.token == tok, w.title == st.cardItem.title,
+                  model.landedToken != tok else { return }
             st.sentToken = nil
             carry.dropBack()
         }
