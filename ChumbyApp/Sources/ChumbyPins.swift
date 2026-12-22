@@ -694,22 +694,16 @@ struct PinsPagePush: ViewModifier {
 }
 
 #if canImport(UIKit)
-// See all's views made once, off screen, ahead of his tap (PageWarm, as Calendar settings' are), pushed in a stack of
-// their own so the system's bar and its Back are made too: the first push of a launch was 0.33 s late folded, 0.91 s
-// open upright and 1.35 s open flat against about 0.1 s for every later one (the 12-21 swipe logs), the time going on
-// the page's types and layers being made for the first time. The same rows serve the open-flat pane.
+// See all's views made once, off screen, ahead of his tap (PageWarm), the page alone, exactly as Calendar settings' are
+// (that warm took Calendar settings' first push from 1.6-2.4 s to about 0.2 s). The first push of a launch was 0.33 s
+// late folded, 0.91 s open upright and 1.35 s open flat against about 0.1 s for every later one (the 12-21 swipe logs).
+// Round 3 warmed it inside a NavigationStack of its own, so the bar would be made too: a navigation stack hosted outside
+// the app's controllers and let go, and the first push then froze 2.1 s folded and 1.7 s open upright (CI 46d7d1f), all
+// of it in SwiftUI's navigation and layout under one layer commit after the page had laid out. No stack here.
 enum PinsWarm {
     @MainActor static func run(_ model: ChumbyModel) {
         guard !PageWarm.asked("pins") else { return }
-        PageWarm.run("pins", [AnyView(Host().environmentObject(model))])
-    }
-    private struct Host: View {
-        @State private var path = [1]
-        var body: some View {
-            NavigationStack(path: $path) {
-                Color.clear.navigationDestination(for: Int.self) { _ in PinsPage(warm: true, edit: PinsEdit()) }
-            }
-        }
+        PageWarm.run("pins", [AnyView(PinsPage(warm: true, edit: PinsEdit()).environmentObject(model))])
     }
 }
 #endif
