@@ -3222,31 +3222,9 @@ struct TinkerTab: View {
         // Each pin's thumbnail (and the newest one's cover) decoded off the main thread as the list arrives, so See all's
         // rows have their pictures from the push's first frame.
         .onReceive(PinStore.shared.$pins.receive(on: DispatchQueue.main)) { PinArt.shared.prepare($0) }
-        // See all's views made once off screen half a second after Tinker first draws, so his first See all costs what
-        // every later one does (PinsWarm); not while Tinker is scrolling or a page is moving.
-        .task {
-            #if canImport(UIKit)
-            guard !PageWarm.asked("pins") else { return }
-            await PoseClock.frames()
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            for _ in 0..<20 where ScrollHold.holding || NavTransit.shared.active { try? await Task.sleep(nanoseconds: 250_000_000) }
-            guard !PinsNav.shared.pushed, !PinsNav.shared.pane, UIApplication.shared.applicationState == .active else { return }
-            // Round 5: no warm-up (the baseline); the bisect can still ask for it.
-            guard PinsBisect.has("warm") || PinsBisect.has("warmpush") || PinsBisect.has("warmreal") else { return }
-            PinsWarm.run(model)
-            #endif
-        }
         // For the film (-pose pinsedit): timed from Tinker's first drawn frames, not from its appearing (the launch can
         // still hold the screen then), so the push never lands on the launch's own work. -pose pinsoneedit: "Edit pins"
         // opened on his one pin, straight into Edit, for its shot.
-        .task {
-            guard ChumbyModel.pose == "pinsbisect", !PinsBisect.started else { return }
-            PinsBisect.started = true
-            await PoseClock.frames()
-            SwipeLog.mark("pins: tinker drawn")
-            let w = wide
-            Task { @MainActor in await PinsBisect.run(wide: w) }
-        }
         .task {
             guard ChumbyModel.pose == "pinsedit" || ChumbyModel.pose == "pinsoneedit" else { return }
             await PoseClock.frames()

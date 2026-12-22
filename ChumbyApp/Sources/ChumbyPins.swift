@@ -495,7 +495,7 @@ struct PinnedSection: View {
 @MainActor @Observable final class PinsNav {
     static let shared = PinsNav()
     // Folded and open upright: See all pushed.
-    var pushed = false { didSet { if pushed != oldValue { SwipeLog.note("pins pushed \(pushed)"); if PinsBisect.has("oo"), PinsPushOO.shared.pushed != pushed { PinsPushOO.shared.pushed = pushed } } } }
+    var pushed = false { didSet { if pushed != oldValue { SwipeLog.note("pins pushed \(pushed)") } } }
     // Open flat: Tinker's right pane shows every pin.
     var pane = false
     // The right pane mid-change: faded out, the pages swapped unseen, faded in (the app's pane rule, 11-10: one
@@ -621,7 +621,7 @@ struct PinsList: View {
         if store.pins.isEmpty {
             Text("Nothing pinned now.").foregroundStyle(.secondary).listRowBackground(GlassRow())
         }
-        ForEach(PinsBisect.has("norows") ? [] : Self.groups(store.pins)) { g in
+        ForEach(Self.groups(store.pins)) { g in
             Section {
                 ForEach(g.pins) { p in
                     PinRow(pin: p, editing: editing, remove: { edit.takeOff(p) }) { reading = p.reader }
@@ -637,22 +637,10 @@ struct PinsList: View {
 // No @Environment(\.dismiss): read in a pushed page it re-ran the page's body every few milliseconds through the whole
 // first push open flat (226 times in 1.3 s, the 12-21 swipe log); the pose's Back closes it through PinsNav.
 struct PinsPage: View {
-    // Made once off screen ahead of his tap (PageWarm, see PinsWarm): no film, no asking the Mac.
-    var warm = false
     let edit: PinsEdit
     @State private var reading: ReaderItem?
     var body: some View {
-        let _ = SwipeLog.mark(warm ? "pins: warm body" : "pins: page body")
-        if PinsBisect.has("bare") {
-            // The rows with none of the page's dress or tasks.
-            List { PinsList(edit: edit, reading: $reading) }
-        } else if PinsBisect.has("noextras") {
-            List { PinsList(edit: edit, reading: $reading) }
-                .pushedPage("pins", title: "Pinned to read")
-        } else if PinsBisect.has("lazy") {
-            ScrollView { LazyVStack(alignment: .leading) { PinsList(edit: edit, reading: $reading) }.padding(.horizontal, 20) }
-                .pushedPage("pins", title: "Pinned to read")
-        } else {
+        let _ = SwipeLog.mark("pins: page body")
         List { PinsList(edit: edit, reading: $reading) }
             .pushedPage("pins", title: "Pinned to read")
             .refreshable { await PinStore.shared.refresh() }
@@ -660,7 +648,6 @@ struct PinsPage: View {
             .fullScreenCover(item: $reading) { ReaderSheet(url: $0.url).ignoresSafeArea() }
             #endif
             .task {
-                guard !warm else { return }
                 await PoseClock.frames()
                 SwipeLog.mark("pins: page drawn")
                 var waited = 0
@@ -670,7 +657,6 @@ struct PinsPage: View {
                 // Asked once it has landed: a list that changes reorders rows, and mid-slide that was work on the slide's turn.
                 if !ChumbyModel.pose.hasPrefix("pins") { await PinStore.shared.refresh() }
             }
-        }
     }
 }
 
@@ -693,117 +679,27 @@ struct PinsPage: View {
     }
 }
 
-// For the build's bisect of See all's first push only (-pinsBisect a,b,c with -pose pinsbisect; never on the phone): which
-// part of the page or its wiring the first push's freeze goes with (12-22, fix round 5). Removed once it is found.
-enum PinsBisect {
-    static let flags = Set((UserDefaults.standard.string(forKey: "pinsBisect") ?? "").split(separator: ",").map(String.init))
-    static func has(_ f: String) -> Bool { flags.contains(f) }
-    nonisolated(unsafe) static var dest = 0, gets = 0, sets = 0, bodies = 0
-    @MainActor static var started = false
-    @MainActor static func counts() -> String { "dest \(dest) get \(gets) set \(sets) push body \(bodies)" }
-    // The pose: Tinker drawn, the first push, landed, back, the second push, landed. Each step is in the swipe log.
-    @MainActor static func run(wide: Bool) async {
-        let nav = PinsNav.shared
-        let wait = has("delay") ? 8.0 : 2.5
-        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-        for round in 1...2 {
-            SwipeLog.mark("bisect: push \(round) asked [\(flags.sorted().joined(separator: ","))]")
-            nav.open(wide: wide, edit: false)
-            await PoseClock.frames()
-            SwipeLog.mark("bisect: push \(round) drawn")
-            var waited = 0
-            while NavTransit.shared.inFlight, waited < 200 { waited += 1; try? await Task.sleep(nanoseconds: 20_000_000) }
-            SwipeLog.mark("bisect: push \(round) landed \(counts())")
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            if nav.pane { nav.closePane() } else { nav.pushed = false }
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-        }
-        SwipeLog.mark("bisect: done \(counts())")
-    }
-}
-// The bisect's stand-in for the Observation wiring: the push kept on an ObservableObject, as Alarms' is (AlarmsNav).
-@MainActor final class PinsPushOO: ObservableObject {
-    static let shared = PinsPushOO()
-    @Published var pushed = false { didSet { if PinsNav.shared.pushed != pushed { PinsNav.shared.pushed = pushed } } }
-}
-struct PinsPagePushOO: ViewModifier {
-    @ObservedObject private var oo = PinsPushOO.shared
-    func body(content: Content) -> some View {
-        content.navigationDestination(isPresented: $oo.pushed) { PinsDestination() }
-    }
-}
-struct PinsDestination: View {
-    var body: some View {
-        let _ = (PinsBisect.dest += 1)
-        if PinsBisect.has("trivial") { Text("Pinned to read") }
-        else if PinsBisect.has("plainlist") { List { ForEach(0..<12, id: \.self) { Text("Row \($0)") } } }
-        else if PinsBisect.has("pushedlist") { List { PageTitle("Pinned to read"); ForEach(0..<12, id: \.self) { Text("Row \($0)").listRowBackground(GlassRow()) } }.pushedPage("pins", title: "Pinned to read") }
-        else if PinsBisect.has("nohold") { PinsPage(edit: PinsNav.shared.edit) }
-        else { PinsPage(edit: PinsNav.shared.edit).holdsWhileMoving("pins") }
-    }
-}
-
 // See all pushed over Tinker: watched here, not by Tinker (see PinsNav).
 struct PinsPagePush: ViewModifier {
     func body(content: Content) -> some View {
         let nav = PinsNav.shared
         let shown = nav.pushed
-        let _ = (PinsBisect.bodies += 1)
-        if PinsBisect.has("oo") {
-            content.modifier(PinsPagePushOO())
-        } else if PinsBisect.has("direct") {
-            // As rounds 3 and 4 had it: the page made in the destination's own closure.
-            content.navigationDestination(isPresented: Binding(get: { shown }, set: { if nav.pushed != $0 { nav.pushed = $0 } })) {
-                PinsPage(edit: nav.edit).holdsWhileMoving("pins")
-            }
-        } else if PinsBisect.has("livebind") {
-            // The binding reads the object itself, not the value this body saw.
-            content.navigationDestination(isPresented: Binding(get: { nav.pushed }, set: { if nav.pushed != $0 { nav.pushed = $0 } })) { PinsDestination() }
-        } else {
-            content.navigationDestination(isPresented: Binding(get: { PinsBisect.gets += 1; return shown }, set: { PinsBisect.sets += 1; if nav.pushed != $0 { nav.pushed = $0 } })) {
-                PinsDestination()
-            }
-        }
+        content.navigationDestination(isPresented: Binding(get: { shown }, set: { if nav.pushed != $0 { nav.pushed = $0 } })) { PinsPushed() }
     }
 }
-
-#if canImport(UIKit)
-// See all's views made once, off screen, ahead of his tap (PageWarm), the page alone, exactly as Calendar settings' are
-// (that warm took Calendar settings' first push from 1.6-2.4 s to about 0.2 s). The first push of a launch was 0.33 s
-// late folded, 0.91 s open upright and 1.35 s open flat against about 0.1 s for every later one (the 12-21 swipe logs).
-// Round 3 warmed it inside a NavigationStack of its own, so the bar would be made too: a navigation stack hosted outside
-// the app's controllers and let go, and the first push then froze 2.1 s folded and 1.7 s open upright (CI 46d7d1f), all
-// of it in SwiftUI's navigation and layout under one layer commit after the page had laid out. No stack here.
-enum PinsWarm {
-    @MainActor static func run(_ model: ChumbyModel) {
-        guard !PageWarm.asked("pins") else { return }
-        if PinsBisect.has("warmpush") { PageWarm.run("pins", [AnyView(Host().environmentObject(model))]); return }
-        if PinsBisect.has("warmreal") { PageWarm.run("pins", [AnyView(RealHost().environmentObject(model))]); return }
-        PageWarm.run("pins", [AnyView(PinsPage(warm: true, edit: PinsEdit()).environmentObject(model))])
-    }
-    // The page pushed in a stack of its own the way Tinker pushes it: a bar-less root, the destination a view of its own.
-    private struct RealHost: View {
-        var body: some View {
-            NavigationStack {
-                Color.clear.toolbar(.hidden, for: .navigationBar)
-                    .navigationDestination(isPresented: .constant(true)) { WarmDestination() }
-            }
-        }
-    }
-    private struct WarmDestination: View {
-        var body: some View { PinsPage(warm: true, edit: PinsEdit()).holdsWhileMoving("pins warm") }
-    }
-    // Round 3's warm-up, for the bisect: the page pushed in a stack of its own.
-    private struct Host: View {
-        @State private var path = [1]
-        var body: some View {
-            NavigationStack(path: $path) {
-                Color.clear.navigationDestination(for: Int.self) { _ in PinsPage(warm: true, edit: PinsEdit()) }
-            }
-        }
-    }
+// The pushed page as the destination hands it over: a view with nothing stored in it, which makes the page in its own
+// body. Made in the destination's closure instead (PinsPage(edit:) with its @State, rounds 3 and 4), the page was a new
+// value each time the stack handed the destination over again, so the pushed page was set afresh, which had the stack
+// hand it over again, round and round inside one layer commit on the first push: 1.1 to 21.6 s frozen in nine launches
+// of twelve (CI 73b2f92, "direct"), against 0.3 to 0.7 s with this view on the same build, warm-up or none. All of it
+// SwiftUI's navigation (the destination's request, the stack's update of its pages, each page's root set again), no
+// app code on the stacks (fix round 5, 12-22).
+// No warm-up: made off screen ahead of his tap (rounds 3 and 4), alone or pushed in a stack of its own, the page's
+// first push was within the launches' spread of no warm-up at all (CI 4be9357, three launches each), and the warm-up
+// itself held the main thread 0.13 to 0.33 s just after Tinker first drew.
+struct PinsPushed: View {
+    var body: some View { PinsPage(edit: PinsNav.shared.edit).holdsWhileMoving("pins") }
 }
-#endif
 
 // For the build's films: waits for frames the display has really drawn (two display ticks after the call), so a pose's
 // clock starts from what's on screen, never from a view's appearing while the launch or a push still holds the frame.

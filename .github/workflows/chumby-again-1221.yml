@@ -34,7 +34,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Alarm rules
-        if: hashFiles('ci/pins-bisect.txt') == ''
         run: |
           mkdir -p dist
           bash ci/chumby-tests.sh 2>&1 | tee dist/chumby-tests.txt
@@ -45,7 +44,6 @@ jobs:
           brew install xcodegen
           xcodegen generate
       - name: Build for the device (Release)
-        if: hashFiles('ci/pins-bisect.txt') == ''
         run: |
           set -o pipefail
           xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Release -sdk iphoneos \
@@ -56,14 +54,12 @@ jobs:
           set -o pipefail
           # 12-21: the app in Release for the simulator, so the films judge the push and the removal at the speed he gets
           # (gate 12-20: See all's push froze 3 s and more on the Debug build); the gallery stays Debug.
-          mkdir -p dist
           xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Release -sdk iphonesimulator \
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
-          [ -f ci/pins-bisect.txt ] || xcodebuild -project MacPro.xcodeproj -scheme GalleryChumby -configuration Debug -sdk iphonesimulator \
+          xcodebuild -project MacPro.xcodeproj -scheme GalleryChumby -configuration Debug -sdk iphonesimulator \
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
           grep -E "error:" dist/build.log | sort -u | head -40 > dist/build-notes.txt || true
       - name: Films and shots
-        if: hashFiles('ci/pins-bisect.txt') == ''
         continue-on-error: true
         timeout-minutes: 80
         run: |
@@ -159,60 +155,6 @@ jobs:
             cp "$C/Library/Caches/stalls.txt" dist/pins-stalls-$P.txt 2>/dev/null || echo "no stalls file for $P"
           done
           ls dist/pins-stalls-*.txt >/dev/null 2>&1 && T 600 python3 ci/stall-names.py build-sim/Build/Products/Release-iphonesimulator/Chumby.app dist/pins-stalls-*.txt > dist/pins-stalls-named.txt 2>&1 || true
-          T 60 xcrun simctl shutdown "$DEVICE" || true
-          ls dist
-      - name: See all's first push, bisected (fix round 5)
-        # Only while ci/pins-bisect.txt exists: one launch per variant (a line of -pinsBisect flags, "-" for none) folded
-        # and open upright, the push asked twice by the app itself (-pose pinsbisect); each launch's swipe log and stall
-        # stacks, and bisect-summary.txt with every push's time. Nothing else runs then.
-        if: hashFiles('ci/pins-bisect.txt') != ''
-        continue-on-error: true
-        timeout-minutes: 45
-        run: |
-          set +e
-          exec > >(tee dist/sim.log) 2>&1
-          M=http://127.0.0.1:9000
-          node ci/mock-chumby.js &
-          sleep 2
-          T() { local lim=$1; shift; "$@" & local p=$!; ( sleep $lim; kill -9 $p 2>/dev/null && echo "TIMED OUT ($lim s): $*" ) & local w=$!; wait $p; local r=$?; kill $w 2>/dev/null; return $r; }
-          say() { echo "== $(date -u +%H:%M:%S) $*"; }
-          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
-          xcrun simctl list devices available | grep -m1 "$DEVICE"
-          xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
-          T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/Chumby.app || true
-          C=$(xcrun simctl get_app_container "$DEVICE" local.macpro.Chumby data 2>/dev/null)
-          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
-          D=/tmp/dh/.build/release/devicehubctl
-          open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
-          # One launch thrown away first, so no variant pays for the simulator's first launch of the app.
-          T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -pose pins || true
-          sleep 15
-          T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
-          for P in closed openup; do
-            case $P in
-              closed) $D "$DEVICE" rotate 0 || true; $D "$DEVICE" pose closed || true; d=1 ;;
-              openup) $D "$DEVICE" pose open || true; $D "$DEVICE" rotate 1 || true; d=3 ;;
-            esac
-            sleep 5
-            while read -r V; do
-              [ -z "$V" ] && continue
-              N=$V; F=$V; [ "$V" = "-" ] && { N=base; F=none; }
-              say "$P $N"
-              rm -f "$C/Library/Caches/swipe-log.txt" "$C/Library/Caches/stalls.txt"
-              # "film" in the line: the film's own pose (pinsedit); "rec": the screen recorded meanwhile, as the films are.
-              POSE=pinsbisect; case "$V" in *film*) POSE=pinsedit ;; esac
-              REC=; case "$V" in *rec*) xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force /tmp/bisect-rec.mp4 > /dev/null 2>&1 < /dev/null & REC=$!; sleep 3 ;; esac
-              T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -pose $POSE -swipeLog YES -pinsBisect "$F" < /dev/null || true
-              W=17; case "$V" in *delay*) W=23 ;; esac
-              sleep $W
-              [ -n "$REC" ] && { kill -INT $REC; sleep 4; kill -9 $REC 2>/dev/null; }
-              [ "$N" = base ] && T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/bisect-$P-base.png < /dev/null
-              T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby < /dev/null || true
-              cp "$C/Library/Caches/swipe-log.txt" "dist/bisect-$P-$N.txt" 2>/dev/null || echo "no swipe log for $P $N"
-              cp "$C/Library/Caches/stalls.txt" "dist/bisect-stalls-$P-$N.txt" 2>/dev/null || echo "no stalls file for $P $N"
-            done < ci/pins-bisect.txt
-          done
-          python3 ci/pins-bisect.py dist/bisect-closed-*.txt dist/bisect-openup-*.txt | tee dist/bisect-summary.txt
           T 60 xcrun simctl shutdown "$DEVICE" || true
           ls dist
       - name: Publish
