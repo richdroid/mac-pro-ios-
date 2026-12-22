@@ -2689,6 +2689,19 @@ struct VolumeSlider<Lead: View>: View {
     }
 }
 
+// The value's list page pushed over Sounds, as the destination hands it over: a view with nothing stored in it, which
+// has the tab make the page in this view's own body, never the page made in the destination's closure (see PinsPushed:
+// See all froze 1.1 to 21.6 s on its first push that way, 12-22). The tab leaves the way to make it on the desk each
+// time it is worked out; the model is watched here, so the page follows a reading as it did.
+@MainActor enum SoundChooserDesk { static var page: (() -> AnyView?)?; static var last: SoundChooser? }
+struct SoundChooserPushed: View {
+    @EnvironmentObject var model: ChumbyModel
+    var body: some View {
+        Group { if let page = SoundChooserDesk.page?() { page.environmentObject(model) } }
+            .holdsWhileMoving("chooser")
+    }
+}
+
 struct SoundsTab: View {
     @EnvironmentObject var model: ChumbyModel
     @ObservedObject private var wake = CalendarWake.shared
@@ -2829,6 +2842,10 @@ struct SoundsTab: View {
     // A play's note (refused, didn't start) comes under the station he tapped; one near the screen's foot is brought into
     // view, by the least scroll (no anchor), so it is never below the fold (gate 11-26).
     var body: some View {
+        // The value's page as the pushed view makes it (SoundChooserPushed), from what this tab holds now.
+        // The page last opened stays made while it slides away (its value is already nil then).
+        let _ = (SoundChooserDesk.last = choosing ?? SoundChooserDesk.last)
+        let _ = (SoundChooserDesk.page = { (choosing ?? SoundChooserDesk.last).map { AnyView(chooserPage($0)) } })
         ScrollViewReader { scroll in
             content.onChange(of: model.failed("pplay")) { _, f in
                 guard f != nil else { return }
@@ -2852,6 +2869,16 @@ struct SoundsTab: View {
                     // For the build's film: Fade in's list page pushed, and back (here, on a card always drawn: the row itself
                     // is off screen folded until scrolled to).
                     .task {
+                        // For the build's timings of the push: Fade in's page opened, taken back and opened again
+                        // twice, so the first open and the later ones are each timed in the swipe log.
+                        if ChumbyModel.pose == "fadepushes" {
+                            try? await Task.sleep(nanoseconds: 7_000_000_000)
+                            for i in 0..<3 {
+                                SwipeLog.note("push \(i + 1) asked"); choosing = SoundChooser(id: "fade", title: "Fade in")
+                                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                                if i < 2 { SwipeLog.note("pop \(i + 1) asked"); choosing = nil; try? await Task.sleep(nanoseconds: 2_500_000_000) }
+                            }
+                        }
                         guard ChumbyModel.pose == "fadepage" else { return }
                         try? await Task.sleep(nanoseconds: 6_000_000_000); choosing = SoundChooser(id: "fade", title: "Fade in")
                         try? await Task.sleep(nanoseconds: 4_000_000_000); choosing = nil
@@ -3020,9 +3047,7 @@ struct SoundsTab: View {
         .seaList()
         .refreshable { await model.loadSys(); await model.loadState(); await model.loadSongs(force: true) }
         // A value's list is pushed (the system's Back and edge swipe) in every posture.
-        .navigationDestination(isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } })) {
-            if let c = choosing { chooserPage(c).environmentObject(model).holdsWhileMoving("chooser") }
-        }
+        .navigationDestination(isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } })) { SoundChooserPushed() }
         .fillCover(isPresented: $pickSong) { MacSongPicker(draft: draft).environmentObject(model) }
         .alert("Add a Pandora station", isPresented: $addStation) {
             TextField("Pandora link", text: $stationLink).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)

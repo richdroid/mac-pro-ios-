@@ -153,6 +153,17 @@ jobs:
             cp "$C/Library/Caches/swipe-log.txt" dist/pins-swipe-log-$P.txt 2>/dev/null || echo "no swipe log for $P"
             # The main thread's stacks for every stall over 40 ms in that film (FrameStalls), for the gates to read.
             cp "$C/Library/Caches/stalls.txt" dist/pins-stalls-$P.txt 2>/dev/null || echo "no stalls file for $P"
+            # Fix round 6: Calendar settings (Alarms) and Fade in (Sounds) each pushed three times by the app itself, for
+            # the first and later pushes' times in the swipe log (pushes-alarms-*, pushes-sounds-*), with their stalls.
+            for J in alarms:2:calpushes sounds:3:fadepushes; do
+              N=${J%%:*}; R=${J#*:}; TAB=${R%%:*}; POSE=${R#*:}
+              rm -f "$C/Library/Caches/swipe-log.txt" "$C/Library/Caches/stalls.txt"
+              T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab $TAB -pose $POSE -swipeLog YES || true
+              sleep 26
+              T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+              cp "$C/Library/Caches/swipe-log.txt" dist/pushes-$N-$P.txt 2>/dev/null || echo "no swipe log for $N $P"
+              cp "$C/Library/Caches/stalls.txt" dist/pushes-stalls-$N-$P.txt 2>/dev/null || echo "no stalls file for $N $P"
+            done
           done
           ls dist/pins-stalls-*.txt >/dev/null 2>&1 && T 600 python3 ci/stall-names.py build-sim/Build/Products/Release-iphonesimulator/Chumby.app dist/pins-stalls-*.txt > dist/pins-stalls-named.txt 2>&1 || true
           T 60 xcrun simctl shutdown "$DEVICE" || true
