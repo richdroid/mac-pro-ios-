@@ -472,6 +472,9 @@ jobs:
           STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" extra film scroll-charts-portrait 3 26 -tab 1
           Y=0.6 STEPS="side2:6 shot:2 sideback2:2 shot:2" extra film pivot-quick-portrait 3 16 -tab 1
           STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-portrait 3 20 -tab 1 -kind 0
+          # First and second visit in one launch (run 179 review #33c): row 1's artist, Back by the bar's button, then row 2's
+          # artist; the two "moves at" lines (visit 1, visit 2) separate first-time cost from the page's own.
+          STEPS="aim=row1,0.4,0.75:7 shot:2 tap=0.06,0.04:2 shot:1 aim=row2,0.4,0.8:3 shot:2" film tap-twice-portrait 3 24 -tab 1 -kind 0
           # Open upright, Start walked: now playing, profile, today, each opened and Back by the bar's button.
           STEPS="shot:6 tap=0.45,0.58:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.25,0.86:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.7,0.86:2 shot:3 tap=0.06,0.04:2 shot:3" film walk-start-portrait 3 44 -hub home
           # The collage's size upright: WP7's ListPicker, grown in place, the last size the stretch fills chosen.

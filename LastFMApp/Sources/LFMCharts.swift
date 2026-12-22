@@ -607,8 +607,9 @@ struct ChartsTab: View {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { i, e in
                         EntryRow(e: e, context: "chart", peak: entries.first?.plays)
                             .modifier(ArrivesLate(until: current ? m.entering(m.period) : .distantPast, index: 1 + i, rise: 0))
-                            // The films tap the first row of the chart in front by name (run 172: a fraction missed it).
-                            .modifier(FilmAim(name: current && e.id == shown.first?.id ? "row1" : ""))
+                            // The films tap the first row of the chart in front by name (run 172: a fraction missed it); the second for a second
+                            // visit in one launch (run 179 review #33c: first-time cost as its own number).
+                            .modifier(FilmAim(name: current && i < 2 ? "row\(i + 1)" : ""))
                     }
                 }
                 if entries.count > 10 {
