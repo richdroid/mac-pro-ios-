@@ -133,6 +133,22 @@ pose_verify() {
     fi
     echo "pose not $want after rotate $r: app ${got:-silent}"
   done
+  # Turned with the app closed, then launched again (run 180: on the outer display no turn reached the running app, which
+  # stayed 678x466 w8 through 1, 3 and 4; "rotate 1" sent from the Home Screen and a fresh launch came up wp every time).
+  case $want in wp) tries="1 2 1";; *) tries="3 4 3";; esac
+  for r in $tries; do
+    xcrun simctl terminate "$DEVICE" $APP > /dev/null 2>&1; sleep 1
+    $D "$DEVICE" rotate $r > /dev/null 2>&1; sleep 3
+    hitches clear
+    xcrun simctl launch "$DEVICE" $APP -hitchLog YES -hub home > /dev/null 2>&1
+    n=0; got=""
+    while [ $n -lt 36 ]; do sleep 0.5; got=$(app_layout); [ "${got##* }" = "$want" ] && break; n=$((n + 1)); done
+    if [ "${got##* }" = "$want" ]; then
+      echo "pose verified $want (closed app, rotate $r): app ${got}"
+      xcrun simctl terminate "$DEVICE" $APP > /dev/null 2>&1; return 0
+    fi
+    echo "pose not $want after closed-app rotate $r: app ${got:-silent}"
+  done
   xcrun simctl terminate "$DEVICE" $APP > /dev/null 2>&1
   echo "::error::POSE NOT VERIFIED: wanted $want, the app says ${got:-nothing}"
   mkdir -p dist; echo "POSE NOT VERIFIED $want (app ${got:-silent})" >> dist/lands.txt
@@ -150,7 +166,9 @@ pose_check() {
   [ -z "$first" ] && { echo ok; return; }
   if [ "${first##* }" != "$POSE_WANT" ]; then echo "began ${first}, wanted $POSE_WANT"; return; fi
   case " $STEPS " in *landscape*|*portrait*|*" open"*|*" closed"*|*" partial"*) echo ok; return;; esac
-  if [ "$POSE_WANT" = wp ] && grep -q ' w8 \| w8$' "$f"; then echo "said w8 in a Windows Phone film"; return; fi
+  # Only the app's layout lines (run 180: "warm home w8", "warm page artist w8" from the off-screen warm-ups matched, every
+  # folded film was refused twice and moved out, and the films ran out of time at 170 minutes).
+  if [ "$POSE_WANT" = wp ] && grep -q 'layout [0-9]*x[0-9]* w8' "$f"; then echo "said w8 in a Windows Phone film"; return; fi
   echo ok
 }
 
@@ -316,9 +334,11 @@ film() {
   local pc; pc=$(pose_check $name)
   if [ "$pc" != ok ]; then
     echo "::error::FILM IN THE WRONG POSE $name: $pc"
+    xcrun simctl terminate "$DEVICE" $APP 2>/dev/null
+    # The retake wrong too: kept and named, never lost (run 180 lost every upright tap film to dist/wrongpose/).
+    if [ -n "${FILM_AGAIN:-}" ]; then echo "POSE WRONG $name (retake, kept): $pc" >> dist/lands.txt; return; fi
     echo "POSE WRONG $name: $pc" >> dist/lands.txt
     mkdir -p dist/wrongpose; mv -f dist/lfm-$name.mp4 dist/wrongpose/ 2>/dev/null; mv -f dist/hitches-$name.txt dist/wrongpose/ 2>/dev/null
-    xcrun simctl terminate "$DEVICE" $APP 2>/dev/null
     if [ -z "${FILM_AGAIN:-}" ]; then
       case $POSE_WANT in wp) [ $display = 1 ] && { orient portrait 1; pose_verify wp; } || { orient portrait 3; pose_verify wp; };; w8) orient landscape 3; pose_verify w8;; esac
       FILM_AGAIN=1 film $name $display $secs "$@"

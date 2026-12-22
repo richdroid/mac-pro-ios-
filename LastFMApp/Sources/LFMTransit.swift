@@ -513,7 +513,10 @@ extension EnvironmentValues {
             // Lifted OUT of the list (run 179 review #35, tap-artist-portrait 18.35-18.45: the row drawn twice, the copy flying
             // while the original turned away with the page): the leaving picture has a hole where the row was from the frame
             // the copy appears, so the row exists once.
-            Self.cutOut(still, f, from: win)
+            // Run 180 (tap-artist 21.88-21.98): a hole showed black through the turning picture once the copy rose. The row's
+            // place is covered with the page's own ground instead, a column from just beside the row stretched across it, so the
+            // picture turns away with an empty slot in it, never a black box.
+            Self.groundOver(still, f, snapshot: snapshot, in: win)
         } else { continuum = nil }
         if w8 {
             // WinJS runs exitPage at pointer-up, not once the next page is built (run 116 gate: open flat the hub tap sat
@@ -975,6 +978,18 @@ extension EnvironmentValues {
     // the simulator (run 178 stalls-tap-artist-portrait t 13.79: 14 of the tap stall's 50 samples in swift_dynamicCast >
     // swift_conformsToProtocol under the tap).
     // A hole in a picture where a part of it has been lifted out as its own view (window rect f), so it is never drawn twice.
+    // The ground beside a row (a 2 pt column just left of it, else just right), stretched over the row's place in a still.
+    static func groundOver(_ still: UIView, _ f: CGRect, snapshot: UIView, in win: UIView) {
+        let W = win.bounds.width
+        let col: CGRect? = f.minX >= 4 ? CGRect(x: f.minX - 3, y: f.minY, width: 2, height: f.height)
+            : f.maxX <= W - 4 ? CGRect(x: f.maxX + 1, y: f.minY, width: 2, height: f.height) : nil
+        let r = still.convert(f, from: win).insetBy(dx: -1, dy: -1)
+        guard r.width > 2, r.height > 2 else { return }
+        guard let col, let patch = piece(of: snapshot, col, in: win) else { cutOut(still, f, from: win); return }
+        patch.frame = r
+        patch.isUserInteractionEnabled = false
+        still.addSubview(patch)
+    }
     static func cutOut(_ v: UIView, _ f: CGRect, from win: UIView) {
         let r = v.convert(f, from: win).insetBy(dx: -1, dy: -1)
         guard r.width > 2, r.height > 2 else { return }
@@ -1600,6 +1615,7 @@ struct PostureFreeze: ViewModifier {
     // #40: the still stepped through three or four sizes in half a second, posture-home 21.3-21.8, posture-inner 106.2-107.3:
     // each later notice and each tick that found the cover off the window's size fitted it again at another scale).
     private var scale: CGFloat?
+    private var fillK: CGFloat = 1
     private var lastFit = ""
     // The size the still is actually drawn at on screen (its presentation, the system's own turn of the window included),
     // logged at each change (run 179 review: the "fit" lines logged two sizes, the films showed three or four).
@@ -1653,7 +1669,10 @@ struct PostureFreeze: ViewModifier {
             // One size for the whole fold, from its first frame (run 179 review #40: life size until the window turned, then
             // the fill scale, and the films showed two to four sizes): the scale that fills the window it is going to, set
             // now and kept to the fade.
-            scale = max(size.width / max(1, old.width), size.height / max(1, old.height)); lastFit = ""; lastDrawn = ""
+            // Run 180 (posture-home 18.95-19.10): set at once it showed as a jump, the old screen cropped and zoomed before the
+            // window had begun to turn. Now life size until the turn, then grown to the fill scale inside the system's own
+            // turn animation: one continuous size change, never a step.
+            fillK = max(size.width / max(1, old.width), size.height / max(1, old.height)); scale = nil; lastFit = ""; lastDrawn = ""
             c.addSubview(snap)
             win.addSubview(c)
             cover = c
@@ -1666,6 +1685,7 @@ struct PostureFreeze: ViewModifier {
             // fills the window now coming, and then raised once.
             if let o = cover?.subviews.first?.bounds.size, o.width > 0, o.height > 0 {
                 let need = max(size.width / o.width, size.height / o.height)
+                if need > fillK + 0.01 { fillK = need }
                 if let k = scale, k < need - 0.01 { scale = need }
             }
         }
@@ -1676,22 +1696,29 @@ struct PostureFreeze: ViewModifier {
         coordinator.animate(alongsideTransition: { [weak self] _ in
             // The turn's own pass: the window has its new bounds now.
             guard let self, let w = self.cover?.window else { return }
-            self.fit(w.bounds.size)
+            if self.scale == nil { self.scale = self.fillK }
+            self.fit(w.bounds.size, animated: true)
         }, completion: { [weak self] _ in self?.turned() })
         release()
     }
     // The still filling the window at its present shape: scaled to fill (cropped, one scale for both sides), centred.
-    private func fit(_ size: CGSize) {
+    private func fit(_ size: CGSize, animated: Bool = false) {
         guard let c = cover, let snap = c.subviews.first else { return }
-        let o = snap.bounds.size
         // Life size until the window turns; then one scale, kept for the rest of the fold.
-        let k = scale ?? max(size.width / max(1, o.width), size.height / max(1, o.height))
+        let k = scale ?? 1
         // Each change of the still's scale or window logged (run 178 review, #40: the film shows the still at two to four
         // sizes per fold while the log shows one still, so what resizes it is named next run: this fit, or the window).
         let said = String(format: "%.3f %.0fx%.0f", k, size.width, size.height)
         if said != lastFit {
             lastFit = said
             HitchLog.shared.note(String(format: "posture still fit k %@ at %.0f ms", said, (CACurrentMediaTime() - began) * 1000))
+        }
+        if animated {
+            // Inside the turn's animation block: the size change rides the system's own turn.
+            c.frame = CGRect(origin: .zero, size: size)
+            snap.transform = CGAffineTransform(scaleX: k, y: k)
+            snap.center = CGPoint(x: size.width / 2, y: size.height / 2)
+            return
         }
         UIView.performWithoutAnimation {
             CATransaction.begin(); CATransaction.setDisableActions(true)
