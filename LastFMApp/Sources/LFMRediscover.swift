@@ -102,7 +102,7 @@ extension HistoryDB {
 struct DiscoverHub: View {
     let start: Int
     @State private var page: Int
-    init(start: Int) { self.start = start; _page = State(initialValue: min(max(start, 0), 2)) }
+    init(start: Int) { self.start = start; _page = State(initialValue: min(max(start, 0), 3)) }
     private var m: DiscoverModel { DiscoverModel.shared }
     private var re: RediscoverModel { RediscoverModel.shared }
     var body: some View {
@@ -110,6 +110,8 @@ struct DiscoverHub: View {
             Panel(0, "for you") { DiscoverParts.ForYou() },
             Panel(1, "songs") { DiscoverParts.Songs() },
             Panel(2, "rediscover") { RediscoverPage() },
+            // What his friends play that he doesn't (Richard, 12-22).
+            Panel(3, "friends") { DiscoverParts.FromFriends() },
         ])
         .onAppear { m.appear(); re.appear() }
         .onChange(of: HistorySync.shared.complete) { _, _ in m.appear(); re.appear() }

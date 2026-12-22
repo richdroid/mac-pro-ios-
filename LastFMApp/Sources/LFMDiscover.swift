@@ -13,6 +13,8 @@ struct Rec: Codable, Hashable, Identifiable, Sendable {
     var image: String?
     var track: String?
     var trackListeners: Int?
+    // Why it's here when it isn't "because you play": who of his friends plays it.
+    var via: String? = nil
 }
 
 @MainActor @Observable final class DiscoverModel {
@@ -23,6 +25,61 @@ struct Rec: Codable, Hashable, Identifiable, Sendable {
     // The last try found nothing (Last.fm didn't answer): said so, with a way to try again, not a record turning for ever.
     private(set) var failed = false
     private var file: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(LastFM.shared.mock ? "discover-mock.json" : "discover.json") }
+    // What his friends play that he doesn't (Richard, 12-22: "recommendations and stuff, like things our friends are
+    // listening to"): each friend's month (user.getTopArtists, 1month) and what they're on now, weighted by rank and by how
+    // many of them play it, kept to artists he has played twice at most; the reason line names who.
+    private(set) var friendRecs: [Rec] = []
+    @ObservationIgnored private var friendDay = 0
+    @ObservationIgnored private var friendWorking = false
+    func friendsAppear() {
+        guard !friendWorking, friendDay != LocalDay.today || friendRecs.isEmpty else { return }
+        friendWorking = true
+        Task { await friendWork(); friendWorking = false }
+    }
+    static func friendsLine(_ f: [String]) -> String {
+        switch f.count {
+        case 0: return ""
+        case 1: return "\(f[0]) plays them"
+        case 2: return "\(f[0]) and \(f[1]) play them"
+        default: return "\(f[0]), \(f[1]) and \(f.count - 2) more play them"
+        }
+    }
+    private func friendWork() async {
+        await Friends.shared.load()
+        let heard = Friends.shared.heard
+        guard !heard.isEmpty else { return }
+        var who: [String: (name: String, friends: [String], score: Double)] = [:]
+        func add(_ name: String, _ friend: String, _ w: Double) {
+            guard !name.isEmpty else { return }
+            var cur = who[name.lowercased()] ?? (name, [], 0)
+            if !cur.friends.contains(friend) { cur.friends.append(friend) }
+            cur.score += w
+            who[name.lowercased()] = cur
+        }
+        // The most recently active first: the ones listening now lead.
+        for f in heard.prefix(12) {
+            add(f.artist, f.name, f.now ? 1.5 : 0.75)
+            guard let j = try? await LastFM.shared.call("user.gettopartists", ["user": f.name, "period": "1month", "limit": "15"], fresh: 86400, lane: .background) else { continue }
+            for (k, a) in j["topartists"]["artist"].array.enumerated() { add(a["name"].text, f.name, 0.5 + 1.0 / Double(k + 1)) }
+        }
+        // Shared between friends counts more than one friend's heavy rotation.
+        let ranked = who.values.map { ($0.name, $0.friends, $0.score * (1 + 0.5 * Double($0.friends.count - 1))) }.sorted { $0.2 > $1.2 }.prefix(40)
+        let counts = await HistoryDB.reader.playsOf(artists: ranked.map(\.0))
+        var list: [Rec] = ranked.compactMap { c in
+            let n = counts[c.0.lowercased()] ?? 0
+            guard n <= 2 else { return nil }
+            return Rec(name: c.0, because: [], score: c.2, plays: n, via: Self.friendsLine(c.1))
+        }
+        list = Array(list.prefix(10))
+        guard !list.isEmpty else { return }
+        withAnimation(.smooth) { friendRecs = list }
+        for i in list.indices {
+            let r = await ArtistArt.ref(list[i].name)
+            list[i].album = r.album; list[i].image = r.url
+            friendRecs = list
+        }
+        friendDay = LocalDay.today
+    }
     private init() {
         if !UserDefaults.standard.bool(forKey: "fresh"), !UserDefaults.standard.bool(forKey: "mockDown"), let d = try? Data(contentsOf: file), let o = try? JSONDecoder().decode([Rec].self, from: d) {
             recs = o
@@ -137,6 +194,25 @@ enum DiscoverParts {
         }
     }
 
+    // Discover's fourth page (WP's pivot holds four): artists his friends play that he hardly does, each with who plays them.
+    struct FromFriends: View {
+        private var m: DiscoverModel { DiscoverModel.shared }
+        private var friends: Friends { Friends.shared }
+        var body: some View {
+            VStack(alignment: .leading, spacing: S.head) {
+                if m.friendRecs.isEmpty {
+                    Text(friends.heard.isEmpty ? "What the friends you follow on Last.fm play shows here." : "Reading what your friends play")
+                        .font(.zune(.title3, .light)).foregroundStyle(Z.subtle)
+                } else {
+                    SectionHead(text: "your friends play")
+                    VStack(spacing: S.figures) { ForEach(m.friendRecs) { r in ArtistRec(r: r, say: false) } }
+                }
+            }
+            .padding(.horizontal, S.margin)
+            .task { m.friendsAppear() }
+        }
+    }
+
     struct Songs: View {
         private var m: DiscoverModel { DiscoverModel.shared }
         private var re: RediscoverModel { RediscoverModel.shared }
@@ -196,7 +272,7 @@ struct ArtistRec: View {
                     // no bold, never four lines; Claude's few words when there are some, else why it's here.
                     VStack(alignment: .leading, spacing: 2) {
                         Text(r.name).font(.zune(size: 30, .light)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
-                        Text(why.flatMap { $0.isEmpty ? nil : $0 } ?? "because you play \(r.because.joined(separator: " and "))")
+                        Text(why.flatMap { $0.isEmpty ? nil : $0 } ?? r.via.flatMap { $0.isEmpty ? nil : $0 } ?? "because you play \(r.because.joined(separator: " and "))")
                             .font(.zune(size: 19)).foregroundStyle(Z.subtle).lineLimit(2)
                     }
                     Spacer(minLength: 0)

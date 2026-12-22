@@ -301,6 +301,19 @@ final class MockLastFM: @unchecked Sendable {
             if pg == 1, playing, !gap, params["to"] == nil, let c = current { list.insert(trackJSON(c, now: true, extended: ext), at: 0) }
             let total = range.count
             return ["recenttracks": ["track": list, "@attr": ["user": profileName, "page": "\(pg)", "perPage": "\(limit)", "total": "\(total)", "totalPages": "\(max(1, (total + limit - 1) / limit))"]]]
+        case "user.gettopartists" where params["user"] != nil && params["user"] != profileName:
+            // A friend's month: mostly artists from the catalog he has barely heard, a few of his own, by the name.
+            let n = params["user"] ?? ""
+            let h = Self.hash(n)
+            let limit = min(Int(params["limit"] ?? "") ?? 15, 30)
+            var out: [[String: Any]] = []
+            var used = Set<Int>()
+            for k in 0..<limit {
+                let idx = k % 4 == 0 ? (h / 7 + k * 5) % max(core, 1) : core + (h / 3 + k * 37) % max(artists.count - core, 1)
+                guard idx < artists.count, used.insert(idx).inserted else { continue }
+                out.append(["name": artists[idx].name, "playcount": "\(60 - k * 3)", "@attr": ["rank": "\(out.count + 1)"], "image": image(artists[idx].albums[0].art), "url": ""])
+            }
+            return ["topartists": ["artist": out, "@attr": ["user": n, "total": "\(out.count)", "page": "1"]]]
         case "user.gettopartists", "user.gettopalbums":
             let days = ["7day": 7, "1month": 30, "3month": 90, "6month": 180, "12month": 365][params["period"] ?? "overall"]
             let c = counts(span(from: days.map { nowUts - $0 * 86400 } ?? 0, to: nowUts))

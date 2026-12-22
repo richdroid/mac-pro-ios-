@@ -1117,9 +1117,14 @@ struct LibraryLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let covers = Quickplay.albums(store.recent).prefix(4).map(\.art)
+        // WP's Music + Videos tile: his covers as a mosaic, one cell turning to another cover every few seconds (FlipMosaic);
+        // the pool is his recent albums and the week's, more than the cells so every turn brings a new one.
+        let pool = Self.pool(store)
         LiveTile(id: "library", name: "library", fill: tileColor(covers.first),
                  w8Face: W8Face(icon: "square.stack", header: store.profile.map { number($0.artists) }, body: "artists in your library", picture: covers.count == 4)) {
-            if covers.count == 4 {
+            if pool.count > 9 {
+                FlipMosaic(refs: pool, px: 140)
+            } else if covers.count == 4 {
                 // Four covers, two by two, as WP7's music tile showed his collection.
                 Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                     GridRow { TileCover(ref: covers[0], px: 160); TileCover(ref: covers[1], px: 160) }
@@ -1129,6 +1134,12 @@ struct LibraryLiveTile: View {
         } back: {
             TileWords(big: store.profile.map { number($0.artists) } ?? "–", line: "artists in your library")
         }
+    }
+    static func pool(_ store: Store) -> [ArtRef] {
+        var seen = Set<String>(), out: [ArtRef] = []
+        let more = store.insights.week.filter { !$0.album.isEmpty }.map { ArtRef(artist: $0.name, album: $0.album, url: $0.image) }
+        for r in Quickplay.albums(store.recent).map(\.art) + more where seen.insert(r.key).inserted { out.append(r) }
+        return Array(out.prefix(24))
     }
 }
 

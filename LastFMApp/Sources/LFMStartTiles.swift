@@ -34,7 +34,8 @@ enum TileKind: String, Codable, Sendable {
         case .rediscover: return (.discover, 2)
         case .history: return (.history, 1)
         case .scrobbling: return (.scrobbling, nil)
-        case .week, .month, .trend, .friends: return (.profile, 1)
+        case .week, .month, .trend: return (.profile, 1)
+        case .friends: return (.profile, 3)
         case .pin: return nil
         }
     }
@@ -647,17 +648,29 @@ struct LovedLiveTile: View {
 // F2: 6 of his 55, in Last.fm's order): who's listening now first, then the most recent.
 @MainActor @Observable final class Friends {
     static let shared = Friends()
-    struct Heard: Identifiable, Sendable { var id: String { name }; let name: String; let track: String; let artist: String; let image: String?; let now: Bool; var when: Int = 0 }
+    struct Heard: Identifiable, Sendable {
+        var id: String { name }; let name: String; let track: String; let artist: String; let image: String?; let now: Bool; var when: Int = 0
+        // Their own picture on Last.fm (user.getFriends), when they have one.
+        var avatar: String? = nil
+        // The cover of what they played last.
+        var cover: ArtRef { ArtRef(artist: artist, album: track, url: image) }
+    }
     private(set) var heard: [Heard] = []
     @ObservationIgnored private var asked: Date = .distantPast
     func load() async {
         guard Date().timeIntervalSince(asked) > 900 else { return }
         asked = Date()
         var names: [String] = []
+        var faces: [String: String] = [:]
         var page = 1
         while page <= 10 {
             guard let j = try? await LastFM.shared.call("user.getfriends", ["user": LastFM.shared.user, "limit": "200", "page": "\(page)"], fresh: 3600, lane: .background) else { break }
-            names += j["friends"]["user"].array.compactMap { $0["name"].string }
+            for u in j["friends"]["user"].array {
+                guard let n = u["name"].string else { continue }
+                names.append(n)
+                // Last.fm's stand-in face (its grey star) is no face.
+                if let a = u["image"].array.last?["#text"].string, !a.isEmpty, !a.contains("2a96cbd8b46e442fc41c2b86b821562f") { faces[n] = a }
+            }
             if page >= (j["friends"]["@attr"]["totalPages"].int ?? 1) { break }
             page += 1
         }
@@ -668,7 +681,7 @@ struct LovedLiveTile: View {
             let img = t["image"].array.last?["#text"].string
             let now = t["@attr"]["nowplaying"].string == "true"
             out.append(Heard(name: n, track: t["name"].string ?? "", artist: t["artist"]["#text"].string ?? t["artist"]["name"].string ?? "",
-                             image: (img?.isEmpty ?? true) ? nil : img, now: now, when: now ? Int.max : (t["date"]["uts"].int ?? 0)))
+                             image: (img?.isEmpty ?? true) ? nil : img, now: now, when: now ? Int.max : (t["date"]["uts"].int ?? 0), avatar: faces[n]))
             // Shown as they come, a few at a time, not after 55 calls.
             if i % 8 == 7 || i == names.count - 1 { heard = out.sorted { $0.when > $1.when } }
         }
@@ -677,11 +690,23 @@ struct LovedLiveTile: View {
 }
 struct FriendsLiveTile: View {
     private var friends: Friends { Friends.shared }
+    // WP8's People tile: his friends' faces in a grid, one cell turning to another face every few seconds (FlipMosaic);
+    // a friend with no face of their own shows the cover of what they played last. Faces only when they differ (Last.fm
+    // hands everyone without one the same picture).
+    static func faces(_ heard: [Friends.Heard]) -> [ArtRef] {
+        let own = heard.compactMap(\.avatar)
+        if Set(own).count >= max(2, heard.count / 2) {
+            return heard.map { f in f.avatar.map { ArtRef(artist: "friend " + f.name, album: "", url: $0) } ?? f.cover }
+        }
+        return heard.filter { $0.image != nil }.map(\.cover)
+    }
     var body: some View {
         let f = friends.heard.first
-        LiveTile(id: "friends", name: "friends", motion: f?.image != nil ? .peek : .flip, fill: tileColor(f.map { ArtRef(artist: $0.artist, album: $0.track, url: $0.image) }),
-                 w8Face: W8Face(icon: "person.2", header: f?.name, body: f.map { ($0.now ? "now: " : "") + $0.track + "\n" + $0.artist }, picture: f?.image != nil)) {
-            if let f, f.image != nil { TileCover(ref: ArtRef(artist: f.artist, album: f.track, url: f.image), px: 300) }
+        let faces = Self.faces(friends.heard)
+        LiveTile(id: "friends", name: "friends", motion: .flip, fill: tileColor(f?.cover),
+                 w8Face: W8Face(icon: "person.2", header: f?.name, body: f.map { ($0.now ? "now: " : "") + $0.track + "\n" + $0.artist }, picture: !faces.isEmpty)) {
+            if faces.count >= 2 { FlipMosaic(refs: faces, px: 120) }
+            else if let f, f.image != nil { TileCover(ref: f.cover, px: 300) }
             else { TileIcon(name: "person.2") }
         } back: {
             if let f {
@@ -845,5 +870,99 @@ private struct EditBadges: View {
         }
         .buttonStyle(Tilt())
         .accessibilityLabel(label)
+    }
+}
+
+
+// WP8's live mosaic tiles (the People tile's faces, the Photos and Music + Videos tiles' pictures): square cells on the tile,
+// one cell at a time turning about its horizontal axis to a new picture, a random cell every few seconds (2.5-4.5 s), never
+// two at once and never the same cell twice running. A turn is WP7's HubTile flip, 0 -> 180 degrees over 0.85 s on its
+// CubicEase out, the new picture (drawn pre-turned, so it reads upright at 180) taking over at mid-turn, 0.175 s in, where
+// that curve passes 90 degrees. Still with Reduce Motion and in the build's stills; it stops off screen (its task ends with
+// the view) and waits while he scrolls, while Start is being edited and while a page turns, so it never costs a frame of his.
+struct FlipMosaic: View {
+    let refs: [ArtRef]
+    var px = 140
+    struct Cell: Equatable { var front: Int; var back: Int; var angle: Double = 0; var turned = false }
+    @State private var cells: [Cell] = []
+    @State private var last = -1
+    @Environment(\.offscreen) private var offscreen
+    var body: some View {
+        GeometryReader { g in
+            // Three rows on a medium or wide tile (WP8's People tile), two on a small one; fewer when there aren't more
+            // pictures than cells, so a turn always has a new one to bring.
+            let rows = Self.rows(g.size, refs.count)
+            let side = max(1, g.size.height / CGFloat(rows))
+            let cols = max(1, Int((g.size.width / side).rounded()))
+            let cw = g.size.width / CGFloat(cols)
+            let n = rows * cols
+            VStack(spacing: 0) {
+                ForEach(0..<rows, id: \.self) { r in
+                    HStack(spacing: 0) {
+                        ForEach(0..<cols, id: \.self) { c in
+                            cell(r * cols + c).frame(width: cw, height: side).clipped()
+                        }
+                    }
+                }
+            }
+            .onAppear { setUp(n) }
+            .onChange(of: n) { _, v in setUp(v) }
+            .task(id: "\(n)|\(refs.count)") { await run(n) }
+        }
+        .accessibilityHidden(true)
+    }
+    static func rows(_ size: CGSize, _ count: Int) -> Int {
+        var r = size.height < 100 ? 2 : 3
+        while r > 1 {
+            let cols = max(1, Int((size.width / max(1, size.height / CGFloat(r))).rounded()))
+            if r * cols < count { break }
+            r -= 1
+        }
+        return r
+    }
+    @ViewBuilder private func cell(_ i: Int) -> some View {
+        if refs.isEmpty { Color.clear } else {
+            let c = i < cells.count ? cells[i] : Cell(front: i, back: i)
+            ZStack {
+                TileCover(ref: refs[c.front % refs.count], px: px).opacity(c.turned ? 0 : 1)
+                if c.angle != 0 {
+                    TileCover(ref: refs[c.back % refs.count], px: px)
+                        .rotation3DEffect(.degrees(180), axis: (x: 1, y: 0, z: 0))
+                        .opacity(c.turned ? 1 : 0)
+                }
+            }
+            .rotation3DEffect(.degrees(c.angle), axis: (x: 1, y: 0, z: 0), perspective: 0.6)
+        }
+    }
+    private func setUp(_ n: Int) {
+        guard cells.count != n else { return }
+        cells = (0..<n).map { Cell(front: $0, back: $0) }
+    }
+    private func run(_ n: Int) async {
+        guard !offscreen, !UIAccessibilityReduceMotion.on, !UserDefaults.standard.bool(forKey: "tilesStill"), refs.count > n else { return }
+        try? await Task.sleep(nanoseconds: UInt64.random(in: 2_000_000_000...4_000_000_000))
+        while !Task.isCancelled {
+            if !Store.shared.scrolling, !PanBar.shared.shown, !StartLayout.shared.editing, !NavTransit.shared.inFlight, cells.count == n, n > 0 {
+                await flip(n)
+            }
+            try? await Task.sleep(nanoseconds: UInt64.random(in: 2_500_000_000...4_500_000_000))
+        }
+    }
+    private func flip(_ n: Int) async {
+        var i = Int.random(in: 0..<n)
+        if i == last, n > 1 { i = (i + Int.random(in: 1..<n)) % n }
+        last = i
+        let shown = Set(cells.map { $0.front % refs.count })
+        guard let next = refs.indices.filter({ !shown.contains($0) }).randomElement() else { return }
+        cells[i].back = next
+        withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.85)) { cells[i].angle = 180 }
+        try? await Task.sleep(nanoseconds: 175_000_000)
+        guard i < cells.count else { return }
+        cells[i].turned = true
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        guard i < cells.count else { return }
+        // At rest the turned cell is the new picture at 0 degrees: the same pixels, swapped without motion.
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) { cells[i] = Cell(front: next, back: next) }
     }
 }

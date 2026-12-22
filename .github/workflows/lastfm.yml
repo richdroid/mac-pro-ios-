@@ -179,6 +179,10 @@ jobs:
             shot history-recent$x $d 9 -hub history -panel 1
             shot discover-songs$x $d 16 -hub discover -panel 1
             shot rediscover$x $d 16 -hub discover -panel 2
+            # 12-22 (Richard: "things our friends are listening to"): what his friends play that he doesn't, and the friends'
+            # "what's new" on his profile.
+            shot discover-friends$x $d 22 -hub discover -panel 3
+            shot profile-friends$x $d 16 -hub profile -panel 3
             shot scrobble-wait$x $d 8 -hub scrobbling
             shot scrobble$x $d 9 -hub scrobbling -scrobbleState connected
             shot scrobble-settings$x $d 8 -hub scrobbling -panel 1 -scrobbleState connected

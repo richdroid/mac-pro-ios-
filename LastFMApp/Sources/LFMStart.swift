@@ -220,10 +220,15 @@ struct FriendsList: View {
             ForEach(friends.heard) { f in
                 let song = Scrobble(id: "friend|\(f.name)|\(f.track)", title: f.track, artist: f.artist, album: "", image: f.image, date: nil,
                                     nowPlaying: f.now, loved: false, url: nil)
-                // The friend's own page (warden #71); their song is the first thing on it.
+                // WP's People hub "what's new": the friend's name, what they're playing (listening now first), its cover. The
+                // cover opens the artist; the rest opens the friend's own page (warden #71), their song first on it.
+                HStack(spacing: S.gap) {
+                    Opens(route: .artist(f.artist), zoom: "friend|\(f.name)") {
+                        ArtView(song.art, px: 156, corner: 0).frame(width: S.art, height: S.art).zoomSource("friend|\(f.name)")
+                    }
+                    .accessibilityLabel(f.artist)
                 Button { if PinMenu.shared.swallowsTap() { return }; open.friend(f.name) } label: {
                     HStack(spacing: S.gap) {
-                        ArtView(song.art, px: 156, corner: 0).frame(width: S.art, height: S.art)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(f.name.lowercased()).font(.zuneLower(size: 26)).foregroundStyle(.white).lineLimit(1)
                             Text((f.now ? "now: " : "") + f.track + " · " + f.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1)
@@ -233,6 +238,7 @@ struct FriendsList: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(Tilt())
+                }
             }
         }
         .padding(.horizontal, S.margin)
