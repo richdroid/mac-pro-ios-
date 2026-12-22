@@ -346,6 +346,12 @@ do {
     var declined = event("g", "Shift", at(2026, 11, 13, 18)); declined.declined = true
     var canceled = event("h", "Shift", at(2026, 11, 14, 18)); canceled.canceled = true
     expect(WakePlanner.plan([free, declined, canceled, event("b", "Mum's birthday", at(2026, 11, 12, 12))], rules: r, now: now, calendar: ny).isEmpty, "free, declined, canceled and ignored words never wake")
+    // 12-22: deliveries never wake, whoever sends them; the rest still gets its 90 minutes; work is never a notice.
+    expect(WakePlanner.plan([event("wm", "Walmart Delivery 2000159174587", at(2026, 11, 12, 7), hours: 2), event("az", "Amazon package out for delivery", at(2026, 11, 13, 9)),
+                             event("fx", "FedEx", at(2026, 11, 14, 10)), event("ups", "Your parcel is on its way", at(2026, 11, 15, 10))], rules: r, now: now, calendar: ny).isEmpty, "deliveries and parcels never set a wake")
+    p = WakePlanner.plan([event("wm2", "Walmart Delivery", at(2026, 11, 12, 7), hours: 2), event("dn", "Dentist", at(2026, 11, 12, 11), hours: 1)], rules: r, now: now, calendar: ny)
+    expect(p.count == 1 && p[0].title == "Dentist" && p[0].lead == 90, "a delivery leaves the day's first real thing its own 90-minute wake")
+    expect(WakePlanner.plan([event("ws", "CR Shift: Delivery desk", at(2026, 11, 12, 18))], rules: r, now: now, calendar: ny).count == 1, "a shift that says delivery is still work")
     var ex = r; ex.excludedCalendars = ["Home"]
     expect(WakePlanner.plan([shift], rules: ex, now: now, calendar: ny).isEmpty, "nor a calendar switched off")
     var wc = r; wc.workCalendars = ["Rota"]
