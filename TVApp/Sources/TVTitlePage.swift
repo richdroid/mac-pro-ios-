@@ -1012,11 +1012,11 @@ struct TitleGround: View {
 
 #if os(iOS)
 // The title page's start capsule: one lit pill from the throw to "Playing on the TV". Its fill never fades; a change of
-// words fades the old icon and words out over the first 40 % of the turn's curve and the new in over its last 58 %, so
+// words fades the old icon and words out over the first 40 % of the turn's curve and the new in over its last half, so
 // one line is readable in every frame, and the pill's width eases from the old words' to the new on the same curve (the
-// card's own easeInOut, 0.35 s). All of it is handed to the render server as explicit animations, so a main thread stuck
-// at the landing (the film starting, the Remote turning) can't turn it into a one-frame swap (gate B on r28: upright
-// 31.210-31.245 s, late frames of 76-101 ms from the landing on). Never touched: it sits on the card, and the card's own
+// card's own easeInOut, 0.35 s), whole before the new words are much in. All of it is handed to the render server as
+// explicit animations, so a main thread stuck at the landing (the film starting, the Remote turning) can't turn it into a
+// one-frame swap (gate B on r28: upright 31.210-31.245 s, late frames of 76-101 ms from the landing on). Never touched: it sits on the card, and the card's own
 // drag takes every touch through it.
 struct StartChip: UIViewRepresentable {
     let word: String
@@ -1085,13 +1085,15 @@ final class StartChipView: UIView {
         let old = face
         face = new
         if animated, let old, from.width > 0 {
+            // Widening, the pill is whole by 0.6 of the curve, before the new words are much in, so they never come in
+            // wider than the pill (r29 film, flick upright 27.747 s: "Playing on the TV" at about 25 % reached both ends of
+            // a pill still 20 px short). Narrowing, it waits for the old words to be gone (0.4) and closes after them.
+            let grows = to.width >= from.width
             for l in [pill.layer, clip.layer] {
-                let a = CABasicAnimation(keyPath: "bounds")
-                a.fromValue = NSValue(cgRect: from)
-                a.toValue = NSValue(cgRect: to)
-                a.duration = Self.turn
-                a.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
-                l.add(a, forKey: "startChip.width")
+                l.add(Self.keyed("bounds", { p in
+                    let q = grows ? min(1, p / 0.6) : max(0, (p - 0.4) / 0.6)
+                    return NSValue(cgRect: Self.rect(from.width + (to.width - from.width) * CGFloat(q)))
+                }), forKey: "startChip.width")
             }
             // The going words, and any still going from a change before, out from wherever they are now.
             going.append(old)
@@ -1101,7 +1103,7 @@ final class StartChipView: UIView {
                 g.layer.add(Self.fade { p in at * max(0, 1 - p / 0.4) }, forKey: "startChip.fade")
             }
             new.layer.opacity = 1
-            new.layer.add(Self.fade { p in min(1, max(0, (p - 0.42) / 0.58)) }, forKey: "startChip.fade")
+            new.layer.add(Self.fade { p in min(1, max(0, (p - 0.5) / 0.5)) }, forKey: "startChip.fade")
             let gone = going
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.turn + 0.05) { [weak self] in
                 guard let self else { return }
@@ -1117,11 +1119,15 @@ final class StartChipView: UIView {
         CATransaction.commit()
     }
     // An opacity moved by the turn's own curve (easeInOut, 0.42 0 0.58 1), sampled into keyframes at linear time, so each
-    // fade's threshold (0.4, 0.42) is a point on the same eased progress as the width.
+    // threshold (0.4, 0.5, 0.6) is a point on the same eased progress.
     private static func fade(_ f: (Double) -> Double) -> CAKeyframeAnimation {
+        keyed("opacity") { p in NSNumber(value: Float(f(p))) }
+    }
+    // Any value moved by the turn's eased progress, sampled at linear time.
+    private static func keyed(_ path: String, _ f: (Double) -> Any) -> CAKeyframeAnimation {
         let n = 24
-        let a = CAKeyframeAnimation(keyPath: "opacity")
-        a.values = (0...n).map { NSNumber(value: Float(f(eased(Double($0) / Double(n))))) }
+        let a = CAKeyframeAnimation(keyPath: path)
+        a.values = (0...n).map { f(eased(Double($0) / Double(n))) }
         a.keyTimes = (0...n).map { NSNumber(value: Double($0) / Double(n)) }
         a.calculationMode = .linear
         a.duration = turn
