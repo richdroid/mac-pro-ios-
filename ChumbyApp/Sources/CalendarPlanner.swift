@@ -121,8 +121,9 @@ enum WakePlanner {
     // wake on 12-21 that he had to skip by hand at 3:29 AM): a delivery or parcel notice is never something to be woken for.
     // Built in rather than one of the ignore words, since settings saved by an older build keep their own word list and
     // would never get a new default. Work never counts as a notice.
-    static let noticeWords = ["delivery", "deliveries", "delivered", "out for delivery", "package", "packages", "parcel",
-                              "shipment", "shipped", "shipping", "tracking", "fedex", "usps", "dhl"]
+    // Narrow on purpose (gates 12-22): a word that names a delivery itself. Never a carrier, "package", "shipping" or
+    // "tracking", which name errands he goes to ("Return package at UPS") as often as things that come to him.
+    static let noticeWords = ["delivery", "deliveries", "delivered", "out for delivery", "parcel", "shipment"]
     static func isNotice(_ e: CalEvent, _ r: WakeRules) -> Bool { !isWork(e, r) && mentions(e.title, noticeWords) }
     static func key(_ e: CalEvent) -> String { "\(e.id)@\(Int(e.start.timeIntervalSince1970))" }
     // The day an event belongs to. Something in the small hours (before dayStartHour) only counts as the night before

@@ -293,10 +293,12 @@ do {
     expect(WakePlanner.plan([free, declined, canceled, event("b", "Mum's birthday", at(2026, 11, 12, 12))], rules: r, now: now, calendar: ny).isEmpty, "free, declined, canceled and ignored words never wake")
     // 12-22: deliveries never wake, whoever sends them; the rest still gets its 90 minutes; work is never a notice.
     expect(WakePlanner.plan([event("wm", "Walmart Delivery 2000159174587", at(2026, 11, 12, 7), hours: 2), event("az", "Amazon package out for delivery", at(2026, 11, 13, 9)),
-                             event("fx", "FedEx", at(2026, 11, 14, 10)), event("ups", "Your parcel is on its way", at(2026, 11, 15, 10))], rules: r, now: now, calendar: ny).isEmpty, "deliveries and parcels never set a wake")
+                             event("fx", "FedEx delivery window", at(2026, 11, 14, 10)), event("ups", "Your parcel is on its way", at(2026, 11, 15, 10))], rules: r, now: now, calendar: ny).isEmpty, "deliveries and parcels never set a wake")
     p = WakePlanner.plan([event("wm2", "Walmart Delivery", at(2026, 11, 12, 7), hours: 2), event("dn", "Dentist", at(2026, 11, 12, 11), hours: 1)], rules: r, now: now, calendar: ny)
     expect(p.count == 1 && p[0].title == "Dentist" && p[0].lead == 90, "a delivery leaves the day's first real thing its own 90-minute wake")
     expect(WakePlanner.plan([event("ws", "CR Shift: Delivery desk", at(2026, 11, 12, 18))], rules: r, now: now, calendar: ny).count == 1, "a shift that says delivery is still work")
+    expect(WakePlanner.plan([event("ret", "Return package at UPS", at(2026, 11, 12, 11))], rules: r, now: now, calendar: ny).count == 1, "an errand that says package still wakes")
+    expect(WakePlanner.plan([event("trk", "Tracking down Mum's present", at(2026, 11, 12, 11))], rules: r, now: now, calendar: ny).count == 1, "nor do tracking or carrier words alone count as a notice")
     var ex = r; ex.excludedCalendars = ["Home"]
     expect(WakePlanner.plan([shift], rules: ex, now: now, calendar: ny).isEmpty, "nor a calendar switched off")
     var wc = r; wc.workCalendars = ["Rota"]
@@ -1238,6 +1240,79 @@ do {
         used.formUnion(r.add.map(\.id)); all += r.add.map(\.id)
     }
     expect(Set(all).count == 6 && Set(all).isSubset(of: Set(BackupPlan.stopCandidates(at: ringAt))), "all six have ids the notification extension cancels")
+}
+
+// 12-22 gates A and B on chumby-hotfix-1222: the ring-again alarms ring only while the Chumby is still ringing (Richard
+// 12-21 03:27Z: "Turn repeats on"), any Stop pressed on the phone ends them, a Snooze always leaves an alarm 90 s after
+// its end, a phone-only Snooze moves the whole ring, and a ring dropped from the Chumby's list takes its alarms with it.
+section("ring-again only while the Chumby rings; Stops, Snoozes and drops (12-22)")
+do {
+    let ringAt = at(2026, 12, 22, 15, 25), before = ringAt.addingTimeInterval(-3600)
+    let ring = BackupPlan.Ring(at: ringAt, name: "Calendar: CR Shift: Screener", lead: 240, leadAgain: 60)
+    var n = 0
+    let mk = { () -> UUID in n += 1; return UUID(uuidString: String(format: "00000000-0000-0000-0001-%012d", n))! }
+    func lanes() -> [[BackupPlan.Entry]] {
+        BackupPlan.againLeads.indices.map { BackupPlan.reconcile(kept: [], wanted: BackupPlan.againRings([ring], slot: $0, now: before), delay: 0, now: before, makeID: mk).entries }
+    }
+    // on by default: nothing stored reads on; only a stored false is off
+    expect(BackupPlan.againOn(stored: nil) && BackupPlan.againOn(stored: true) && !BackupPlan.againOn(stored: false), "ring-again is on unless set off")
+    // M1: whatever the Chumby answers, a Stop pressed here ends the ring-again alarms; the +90 s/+5 min stay on a doubtful one
+    expect(RingOutcome.failed("No answer").stopEnds == (backups: false, ringAgain: true), "a failed Stop keeps the +90 s/+5 min backups and ends ring-again")
+    expect(RingOutcome.unconfirmed.stopEnds == (backups: false, ringAgain: true), "so does an unconfirmed one")
+    expect(RingOutcome.confirmed(until: nil).stopEnds == (backups: true, ringAgain: true) && RingOutcome.nothingRinging.stopEnds == (backups: true, ringAgain: true), "a confirmed Stop, or nothing ringing, ends them all")
+    for mins in [20.0, 40.0] {
+        let t = ringAt.addingTimeInterval(mins * 60)
+        let gone = lanes().map { BackupPlan.handled($0, now: t, name: ring.name) }
+        expect(gone.allSatisfy { $0.cancel.count == 1 && $0.entries.isEmpty }, "a Stop at +\(Int(mins)) min takes every lane, the ones that rang and the ones to come")
+    }
+    // the Chumby's ring over on its own (the Mac's "over", no Stop): ring-again goes, sounding or to come
+    let l = lanes(), at20 = ringAt.addingTimeInterval(20 * 60)
+    let over = l.map { BackupPlan.againOver($0, now: at20, at: ringAt.addingTimeInterval(2)) }
+    expect(over.allSatisfy { $0.cancel.count == 1 && $0.entries.isEmpty }, "the Mac's over at +20 min ends all five (the +15 one sounding too)")
+    expect(l.map { BackupPlan.againOver($0, now: at20, at: ringAt.addingTimeInterval(-3600)) }.allSatisfy { $0.cancel.isEmpty }, "an over for another ring leaves them")
+    // ...and as the Chumby's own record of ends says it (a=state ends): played out, a Stop, a snooze
+    func end(_ kind: String, _ d: Date, until: Date? = nil) -> RingEnd { RingEnd(t: d.timeIntervalSince1970, kind: kind, name: ring.name, until: until?.timeIntervalSince1970) }
+    let played = l.map { BackupPlan.againFromEnds($0, ends: [end("played", ringAt.addingTimeInterval(1800))], now: ringAt.addingTimeInterval(1810)) }
+    expect(played.allSatisfy { $0.entries.isEmpty } && played[2].cancel.count == 1 && played[4].cancel.count == 1, "played out at +30 min: the +35, +45 and +60 alarms go (the ring is over)")
+    let stop = l.map { BackupPlan.againFromEnds($0, ends: [end("stop", ringAt.addingTimeInterval(600))], now: ringAt.addingTimeInterval(610)) }
+    expect(stop.allSatisfy { $0.entries.isEmpty }, "a Stop on the Chumby at +10 min takes all five")
+    let until = ringAt.addingTimeInterval(600 + 540)
+    let snz = l.map { BackupPlan.againFromEnds($0, ends: [end("snooze", ringAt.addingTimeInterval(600), until: until)], now: ringAt.addingTimeInterval(610), makeID: mk) }
+    expect(zip(snz, BackupPlan.againLeads).allSatisfy { $0.0.add.first?.fireAt == until.addingTimeInterval($0.1) && $0.0.entries.count == 1 }, "a snooze on the Chumby moves each to its end + its lead")
+    expect(l.map { BackupPlan.againFromEnds($0, ends: [], now: at20) }.allSatisfy { $0.cancel.isEmpty && $0.add.isEmpty }, "no end yet (still ringing): kept")
+    expect(BackupPlan.snoozeUntil(l[0][0], ends: [end("snooze", ringAt.addingTimeInterval(600), until: until)]) == until && BackupPlan.snoozeUntil(l[0][0], ends: [end("played", ringAt.addingTimeInterval(1800))]) == nil, "the snooze's end is read from the newest row only when it is a snooze")
+    // gate B #1: a Snooze at +16, after the +90 s and +5 min alarms gave way to the +15 one, leaves an alarm at its end + 90 s
+    let at16 = ringAt.addingTimeInterval(16 * 60), u16 = at16.addingTimeInterval(540)
+    let moved = l.map { BackupPlan.snoozed($0, now: at16, name: ring.name, until: u16, delay: 0, makeID: mk) }
+    let ref = moved[0].entries[0]
+    let back = BackupPlan.earlyBack([], ring: ref, until: u16, now: at16, makeID: mk)
+    expect(back.add.count == 1 && back.add[0].fireAt == u16.addingTimeInterval(90) && back.add[0].ringAt == ringAt && back.add[0].again == 90, "a Snooze at +16 leaves an alarm at its end + 90 s")
+    expect(BackupPlan.stopCandidates(at: ringAt).count > 0 && BackupPlan.earlyBack(back.entries, ring: ref, until: u16, now: at16, makeID: mk).add.isEmpty, "only once: the +90 s lane holding one for the ring is left as the Snooze moved it")
+    expect(BackupPlan.earlyBack([], ring: ref, until: at16.addingTimeInterval(-120), now: at16, makeID: mk).add.isEmpty, "never one already in the past")
+    // gate B #2: a phone-only Snooze on the sounding +15 one moves every other alarm of that ring still to come, by its lead
+    let sounding = Set([l[0][0].id]), rings = BackupPlan.soundingRings(l.flatMap { $0 }, sounding: sounding, now: at16)
+    expect(rings == [ringAt], "the ring sounding is found from its alarm")
+    let here = l.enumerated().map { i, x in BackupPlan.snoozedHereLane(x, sounding: sounding, rings: rings, now: at16, until: u16, delay: 0, makeID: mk) }
+    expect(here[0].add.first?.fireAt == u16, "the sounding +15 one rings again at the snooze's end")
+    expect((1..<5).allSatisfy { here[$0].add.first?.fireAt == u16.addingTimeInterval(BackupPlan.againLeads[$0]) && here[$0].cancel.count == 1 }, "the +25 to +60 ones move to the snooze's end + their lead")
+    let mainE = BackupPlan.Entry(id: mk(), ringAt: ringAt, name: ring.name, fireAt: ringAt.addingTimeInterval(20 * 60), again: 60)
+    let hm = BackupPlan.snoozedHereLane([mainE], sounding: sounding, rings: rings, now: at16, until: u16, delay: 3)
+    expect(hm.add.first?.fireAt == u16.addingTimeInterval(60 + 180), "a main backup still to come moves by its beep and delay")
+    let other = BackupPlan.Entry(id: mk(), ringAt: ringAt.addingTimeInterval(86400), name: ring.name, fireAt: ringAt.addingTimeInterval(86400 + 900))
+    expect(BackupPlan.snoozedHereLane([other], sounding: sounding, rings: rings, now: at16, until: u16, delay: 0).add.isEmpty, "another ring's alarms stay")
+    // gate B #5: a ring skipped or switched off on the Chumby (the Mac's ringPlan drop) leaves the rings, and its alarms go
+    let tomorrow = BackupPlan.Ring(at: ringAt.addingTimeInterval(86400), name: ring.name, lead: 240, leadAgain: 60)
+    let wanted = BackupPlan.dropping([ring, tomorrow], drop: [ringAt.timeIntervalSince1970])
+    expect(wanted == [tomorrow], "the dropped ring leaves the rings to back up, the next one stays")
+    let cleared = l.enumerated().map { i, x in BackupPlan.reconcile(kept: x, wanted: BackupPlan.againRings(wanted, slot: i, now: before), delay: 0, now: before, makeID: mk) }
+    expect(cleared.allSatisfy { r in r.cancel.count == 1 && r.cancel[0].ringAt == ringAt && !r.entries.contains { $0.ringAt == ringAt } }, "and every ring-again alarm for it is cancelled")
+    // a ring deleted from the list (no longer read) clears its ring-again alarms the same way
+    expect(l.enumerated().allSatisfy { i, x in BackupPlan.reconcile(kept: x, wanted: [], delay: 0, now: before, makeID: mk).cancel.count == 1 }, "a deleted ring's ring-again alarms go at the next reading")
+    // S3: each again row carries again and the ring's own epoch seconds, as the main row does
+    let main5 = BackupPlan.Entry(id: mk(), ringAt: ringAt, name: ring.name, fireAt: ringAt.addingTimeInterval(300), again: 60)
+    let rows = BackupPlan.report(primary: [main5], early: [], again: l.flatMap { $0 }, live: nil, auth: "authorized", failures: [], now: before)["armed"] as? [[String: Any]] ?? []
+    let mainRing = rows.first { $0["again"] == nil }?["ring"] as? Int
+    expect(rows.filter { $0["again"] as? Bool == true }.count == 5 && rows.allSatisfy { $0["ring"] as? Int == mainRing } && mainRing == Int(ringAt.timeIntervalSince1970), "again rows say again and the main row's ring seconds")
 }
 
 // 12-13: the week's calendar wake-ups on his real list (three of his own), the Sat 12-19 10 AM overtime among them.
