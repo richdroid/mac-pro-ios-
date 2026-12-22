@@ -135,6 +135,10 @@ jobs:
             # item can't be found.
             T="$D \"$DEVICE\" tree | head -60 && false"
             PRE=9 GAP=3.5 film apps-menu$x $d 4 "tap 'apps.row.Google Chrome';tap 'Show on the Mac' || ( $T );tap apps.row.Terminal;tap 'Hide on the Mac' || ( $T );tap apps.row.Terminal;tap 'Show on the Mac' || ( $T );tap 'apps.row.Google Chrome';tap 'Hide on the Mac' || ( $T )" -tab 1 -pose apps
+            # The mock's 9001 has the Mac's display asleep, as his is: Show says "Shown; the Mac's screen is off". 9025 has it
+            # awake: Show brings Chrome in front ("On screen on the Mac", the row "On screen ·"), then Hide puts it back.
+            PORT=9025 PRE=9 GAP=3.5 film apps-awake$x $d 4 "tap 'apps.row.Google Chrome';tap 'Show on the Mac' || ( $T );tap 'apps.row.Google Chrome';tap 'Hide on the Mac' || ( $T )" -tab 1 -pose apps
+            PORT=9001
             # Keep Playing on Mac (macpro-takeover-1211, merged 12-21): both states still, then pressed and handed back.
             PORT=9071 shot takeover-paused$x $d 11 -tab 6 -pose consoleboard -openLink macproapp://music
             PORT=9072 shot takeover-onmac$x $d 11 -tab 6 -pose consoleboard -openLink macproapp://music

@@ -1942,7 +1942,7 @@ struct AppsTab: View {
                 if let f = failed, f.key == "\(a.pid)" {
                     Text(f.text).font(.footnote).foregroundStyle(f.ok ? Color.secondary : Color.red).lineLimit(1).minimumScaleFactor(0.85).transition(.opacity)
                 } else {
-                    Text(Self.figures(a)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                    Text(Self.figures(a, screenOn: s.displayOn != false)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 }
             }
         }
@@ -1962,8 +1962,11 @@ struct AppsTab: View {
         catch { say("\(a.pid)", (hide ? "Didn’t hide: " : "Didn’t show: ") + AppModel.say(error)); return }
         let done = hide ? "Hidden on the Mac" : "On screen on the Mac"
         let notDone = hide ? "Didn’t hide: it’s still on screen on the Mac" : "Didn’t show: it’s still hidden on the Mac"
-        if answer.ok == false { say("\(a.pid)", (hide ? "Didn’t hide: " : "Didn’t show: ") + (answer.error ?? "the Mac said no")); await model.refresh(); return }
+        // The Mac's display asleep (his usual): shown, and in front once it wakes. Said plainly, in grey; never "On screen".
+        if !hide, answer.asleep == true, answer.hidden == false { await model.refresh(); say("\(a.pid)", "Shown; the Mac’s screen is off", ok: true); return }
+        if answer.ok == false { await model.refresh(); say("\(a.pid)", (hide ? "Didn’t hide: " : "Didn’t show: ") + (answer.error ?? "the Mac said no")); return }
         if let h = answer.hidden {
+            // "On screen" only on ok and in front (an older answer without frontmost: not hidden is enough).
             let confirmed = hide ? h : (!h && answer.frontmost != false)
             await model.refresh()
             say("\(a.pid)", confirmed ? done : notDone, ok: confirmed)
@@ -1981,11 +1984,12 @@ struct AppsTab: View {
         say("\(a.pid)", notDone)
     }
     // Hidden is the rule on his Mac (the Console hides what isn't in use), so a hidden app's row reads as any other; the one
-    // he has shown says "On screen" (Richard, 12-21). The Console and an older Mac's rows say neither.
-    static func figures(_ a: Status.App) -> String {
+    // he has shown says "On screen" (Richard, 12-21), or "Shown" while the Mac's display is off (nothing is on screen
+    // then; it comes up in front on the wake). The Console and an older Mac's rows say neither.
+    static func figures(_ a: Status.App, screenOn: Bool = true) -> String {
         let mem = Format.memory(a.mem ?? 0), cpu = a.cpu ?? 0
         let f = cpu >= 1 ? "\(mem) · \(Int(cpu.rounded()))% CPU" : mem
-        return a.hideable && a.hidden == false ? "On screen · " + f : f
+        return a.hideable && a.hidden == false ? (screenOn ? "On screen · " : "Shown · ") + f : f
     }
     var body: some View {
         if side != .right {

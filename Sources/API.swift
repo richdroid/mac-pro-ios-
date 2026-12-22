@@ -445,11 +445,25 @@ struct API {
     }
     func action(_ name: String, _ body: [String: Any] = [:]) async throws { try await post("/api/action/\(name)", body: body) }
     // Hide or show one app on the Mac: the bridge's own reading after it (12-21, Richard's ruling on Show: it brings the
-    // app in front of the Console, which then leaves it there). An older bridge answers only {ok}: both nil then.
-    struct AppVisibility: Decodable { var ok: Bool?; var hidden: Bool?; var frontmost: Bool?; var error: String? }
+    // app in front of the Console, which then leaves it there). Read whatever the status: a show that isn't in front is
+    // HTTP 500 with its reason, and with the Mac's display asleep (his usual) {asleep: true}: shown, in front once it
+    // wakes. An older bridge answers only {ok}: hidden and frontmost nil then.
+    struct AppVisibility: Decodable { var ok: Bool?; var hidden: Bool?; var frontmost: Bool?; var asleep: Bool?; var error: String? }
     func appVisibility(_ show: Bool, pid: Int) async throws -> AppVisibility {
-        let d = try await post("/api/action/" + (show ? "app-show" : "app-hide"), body: ["pid": pid])
-        return (try? JSONDecoder().decode(AppVisibility.self, from: d)) ?? AppVisibility(ok: true)
+        var r = request("/api/action/" + (show ? "app-show" : "app-hide"), method: "POST")
+        r.setValue("\(base.scheme ?? "https")://\(base.host ?? "")\(base.port.map { ":\($0)" } ?? "")", forHTTPHeaderField: "Origin")
+        r.setValue("1", forHTTPHeaderField: "x-dash")
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try JSONSerialization.data(withJSONObject: ["pid": pid])
+        let (data, response) = try await session.data(for: r)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 { throw APIError.signInNeeded }
+        if var a = try? JSONDecoder().decode(AppVisibility.self, from: data), a.ok != nil || a.error != nil {
+            if code != 200 { a.ok = false }
+            return a
+        }
+        if code == 200 { return AppVisibility(ok: true) }
+        throw APIError.status(code)
     }
     // Where the Mac sends this iPhone's notifications, or `off` to have it forget.
     func pushToken(_ token: String, bundle: String, celsius: Bool, off: Bool) async throws {
