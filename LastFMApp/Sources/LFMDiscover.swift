@@ -160,6 +160,15 @@ enum DiscoverParts {
                             ArtistRec(r: Rec(name: p.artist, because: [p.like], score: 0, plays: 0, album: r?.album ?? "", image: r?.image), say: false, why: p.why)
                         }
                     }
+                    // Five picks were the whole page, its lower half empty upright (run 179 review, #4): Last.fm's own
+                    // neighbours of his artists follow, each with its reason, then what his friends play.
+                    let named = Set(picks.map { $0.artist.lowercased() })
+                    let more = m.recs.filter { !named.contains($0.id) }.prefix(6)
+                    if !more.isEmpty {
+                        SectionHead(text: "more like yours").padding(.top, S.inner)
+                        VStack(spacing: S.figures) { ForEach(Array(more)) { r in ArtistRec(r: r, say: false) } }
+                    }
+                    FriendsPart()
                 }
                 .padding(.horizontal, S.margin)
             } else if m.recs.isEmpty && m.failed {
@@ -188,9 +197,25 @@ enum DiscoverParts {
                     SectionHead(text: "artists for you", restatesHub: true)
                     let mixed = m.recs.contains { $0.plays > 0 }
                     VStack(spacing: S.figures) { ForEach(m.recs) { r in ArtistRec(r: r, say: mixed) } }
+                    FriendsPart()
                 }
                 .padding(.horizontal, S.margin)
             }
+        }
+    }
+
+    // The first few of what his friends play that he hardly does, under his own recommendations (the friends page has all).
+    struct FriendsPart: View {
+        private var m: DiscoverModel { DiscoverModel.shared }
+        var body: some View {
+            VStack(alignment: .leading, spacing: S.head) {
+                Color.clear.frame(height: 0)
+                if !m.friendRecs.isEmpty {
+                    SectionHead(text: "your friends play").padding(.top, S.inner)
+                    VStack(spacing: S.figures) { ForEach(Array(m.friendRecs.prefix(4))) { r in ArtistRec(r: r, say: false) } }
+                }
+            }
+            .task { m.friendsAppear() }
         }
     }
 
