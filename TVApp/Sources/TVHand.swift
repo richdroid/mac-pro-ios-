@@ -2,6 +2,9 @@ import SwiftUI
 #if canImport(UIKit)
 import UIKit
 #endif
+#if os(iOS)
+import CoreHaptics
+#endif
 
 // The pebble (Richard, 2026-11-20: "i want to be in control of my flick i am flicking the content with my finger thats how it
 // should be", "like im flicking a pebble to the tv"). Whatever he picks up is a card under his finger, point for point, from
@@ -28,9 +31,14 @@ enum ThrowRules {
     // b9269a7).
     static let commitShare: CGFloat = 0.24
     static let commitReach: CGFloat = 0.55
-    // The flight never dawdles, and is gone within this long.
-    static let floorSpeed: CGFloat = 1600
-    static let flightMax: Double = 0.22
+    // The flight: at least this fast (a card let go still, over the line, still leaves briskly), and between these long,
+    // the distance to the top edge over his speed between (round 30: was a fixed 0.22 s at most into the lip).
+    static let floorSpeed: CGFloat = 1100
+    static let flightMin: Double = 0.16
+    static let flightMax: Double = 0.45
+    // How far off straight up it may lean (tan 35 degrees), and how far it may turn on the way.
+    static let maxLean: CGFloat = 0.7
+    static let maxSpin: Double = 14
     // The size at the lip, against 1 at rest.
     static let lipScale: CGFloat = 0.7
     // What a thrown card shrinks to as it lands: the lip's own picture.
@@ -55,51 +63,130 @@ enum ThrowRules {
         pending = true
         Task { @MainActor in try? await Task.sleep(nanoseconds: 500_000_000); pending = false; flush() }
     }
+    // A haptic, with the wall clock it fired at, so the build's films can be lined up with it frame by frame (the chip's
+    // and the picture's lines carry the same clock).
+    static func haptic(_ s: String) {
+        note(String(format: "haptic %@ at %.3f", s, Date().timeIntervalSince1970))
+    }
     static func flush() {
         guard let file else { return }
         try? (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
     }
 }
 
-// The hand's own haptics, in the brief's words: a soft pick-up, a rigid tick over the commit line and a lighter one back,
-// a heavy thud at the lip, a light tap when the TV says it has it.
+// The hand's own haptics (Richard, 12-22: "I want to press it and flick it to the TV with haptic feedback, and it really
+// feels like I flicked that film to the TV in front of me, like I threw it onto it"):
+// - pick-up: a soft tick when a held poster comes into his hand (a page's card is under his finger from the touch and has
+//   none, so a touch or a short drag that springs back is felt as nothing);
+// - over the commit line and back: a rigid tick, a lighter one;
+// - the release: a sharp tap scaled by his speed, then a short rumble that fades out with the flight (Core Haptics);
+// - the landing: two taps when the TV shows what he threw (TVModel.feelLanding), never for a throw that failed;
+// - a failure: the system's error, with its plain words on the lip.
+// Each is in the hand log with the wall clock it fired at (HandLog.haptic).
 @MainActor enum HandFeel {
     #if canImport(UIKit)
     private static let soft = UIImpactFeedbackGenerator(style: .soft)
     private static let rigid = UIImpactFeedbackGenerator(style: .rigid)
     private static let light = UIImpactFeedbackGenerator(style: .light)
-    private static let heavy = UIImpactFeedbackGenerator(style: .heavy)
+    private static let medium = UIImpactFeedbackGenerator(style: .medium)
+    private static let note = UINotificationFeedbackGenerator()
+    #endif
+    #if os(iOS)
+    private static var engine: CHHapticEngine?
+    private static var running = false
+    // Started when a page that throws opens and again at each touch, so the release's pattern plays in its own frame; it
+    // stops by itself when idle (auto shutdown), costing nothing while nothing is thrown.
+    private static func readyEngine() {
+        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
+        if engine == nil {
+            guard let e = try? CHHapticEngine() else { return }
+            e.playsHapticsOnly = true
+            e.isAutoShutdownEnabled = true
+            e.stoppedHandler = { _ in Task { @MainActor in HandFeel.running = false } }
+            e.resetHandler = { Task { @MainActor in HandFeel.running = false; HandFeel.readyEngine() } }
+            engine = e
+        }
+        guard !running, let e = engine else { return }
+        e.start { err in Task { @MainActor in HandFeel.running = err == nil } }
+    }
+    private static func play(_ events: [CHHapticEvent], _ curves: [CHHapticParameterCurve] = []) -> Bool {
+        guard running, let e = engine, let p = try? CHHapticPattern(events: events, parameterCurves: curves), let player = try? e.makePlayer(with: p) else { return false }
+        return (try? player.start(atTime: CHHapticTimeImmediate)) != nil
+    }
+    private static func tap(_ t: TimeInterval, _ i: Float, _ s: Float) -> CHHapticEvent {
+        CHHapticEvent(eventType: .hapticTransient, parameters: [.init(parameterID: .hapticIntensity, value: i), .init(parameterID: .hapticSharpness, value: s)], relativeTime: t)
+    }
     #endif
     // Made and readied before the first touch: created at the first lift, they held the main thread at the pick-up
     // (gate B on r2: the launch's first page flick, 114 ms with nothing drawn right after the lift).
     static func warm() {
         #if canImport(UIKit)
-        soft.prepare(); rigid.prepare(); light.prepare(); heavy.prepare()
+        soft.prepare(); rigid.prepare(); light.prepare(); medium.prepare(); note.prepare()
+        #endif
+        #if os(iOS)
+        readyEngine()
+        #endif
+    }
+    // A finger on a card: the engine is woken now, well before any release.
+    static func touched() {
+        #if os(iOS)
+        readyEngine()
+        #endif
+        #if canImport(UIKit)
+        rigid.prepare(); soft.prepare()
         #endif
     }
     static func pickUp() {
         #if canImport(UIKit)
-        soft.impactOccurred(intensity: 0.5); soft.prepare(); rigid.prepare(); heavy.prepare()
+        soft.impactOccurred(intensity: 0.5); soft.prepare(); rigid.prepare()
         #endif
-        HandLog.note("haptic pickup soft 0.5")
+        HandLog.haptic("pickup soft 0.5")
     }
     static func over(_ up: Bool) {
         #if canImport(UIKit)
         if up { rigid.impactOccurred(intensity: 0.8); rigid.prepare() } else { light.impactOccurred(intensity: 0.5); light.prepare() }
         #endif
-        HandLog.note("haptic commit-\(up ? "up rigid 0.8" : "down light 0.5")")
+        HandLog.haptic("commit-\(up ? "up rigid 0.8" : "down light 0.5")")
     }
-    static func thud() {
-        #if canImport(UIKit)
-        heavy.impactOccurred(); heavy.prepare()
+    // Let go and thrown: a sharp tap as it leaves his finger, as hard as he threw it, then a rumble that fades out over the
+    // flight, so the card is felt going (the flight is `flight` seconds).
+    static func release(speed: CGFloat, flight: Double) {
+        let k = Float(min(1, max(0, (speed - 300) / 2700)))
+        let ti = 0.55 + 0.45 * k, ts = 0.75 + 0.2 * k, ri = 0.3 + 0.35 * k
+        let rumble = max(0.12, flight)
+        var how = "rigid fallback"
+        #if os(iOS)
+        let r = CHHapticEvent(eventType: .hapticContinuous, parameters: [.init(parameterID: .hapticIntensity, value: ri), .init(parameterID: .hapticSharpness, value: 0.3)],
+                              relativeTime: 0.015, duration: rumble)
+        let fade = CHHapticParameterCurve(parameterID: .hapticIntensityControl, controlPoints: [.init(relativeTime: 0, value: 1), .init(relativeTime: rumble * 0.4, value: 0.55), .init(relativeTime: rumble, value: 0)],
+                                          relativeTime: 0.015)
+        if play([tap(0, ti, ts), r], [fade]) { how = "pattern" }
         #endif
-        HandLog.note("haptic throw heavy")
+        #if canImport(UIKit)
+        if how != "pattern" { rigid.impactOccurred(intensity: CGFloat(ti)); rigid.prepare() }
+        #endif
+        HandLog.haptic(String(format: "release %@ tap %.2f/%.2f rumble %.2f over %.3fs (speed %.0f)", how, ti, ts, ri, rumble, speed))
     }
-    static func confirmed() {
-        #if canImport(UIKit)
-        light.impactOccurred(); light.prepare()
+    // The TV shows what he threw: two taps, the second the firmer, like a card caught and set down.
+    static func landing(_ why: String) {
+        var how = "impact fallback"
+        #if os(iOS)
+        if play([tap(0, 0.7, 0.4), tap(0.11, 1.0, 0.65)]) { how = "pattern" }
         #endif
-        HandLog.note("haptic tv-confirmed light")
+        #if canImport(UIKit)
+        if how != "pattern" {
+            medium.impactOccurred(intensity: 0.7); medium.prepare()
+            Task { @MainActor in try? await Task.sleep(nanoseconds: 110_000_000); rigid.impactOccurred(intensity: 1); rigid.prepare() }
+        }
+        #endif
+        HandLog.haptic("landing two-tap \(how) (\(why))")
+    }
+    // It didn't go, or didn't start: the system's error, never the landing.
+    static func failed(_ why: String) {
+        #if canImport(UIKit)
+        note.notificationOccurred(.error); note.prepare()
+        #endif
+        HandLog.haptic("fail error (\(why))")
     }
 }
 
@@ -183,7 +270,11 @@ enum ThrowRules {
         // The TV's polled status waits while a card is in the hand or in the air, as it does under a moving page: a
         // reading landing mid-flight redrew the app and held the flight 50 ms a frame open flat (gate on 339958b).
         ScrollHold.set(Self.holdID, moving: true)
-        HandFeel.pickUp()
+        HandFeel.touched()
+        // A lifted poster came into the hand by a held finger: that is the pick-up, felt now. A page's card is under his
+        // finger from the touch and has no pick-up to feel: a touch, or a short slow drag that springs back, is felt as
+        // nothing (round 30 brief); what it feels is the commit line and the release.
+        if lifted { HandFeel.pickUp() }
         HandLog.note("down rest=\(Int(rest.midX)),\(Int(rest.midY)) commitY=\(Int(commitY)) lipY=\(Int(lipY))")
     }
     // The finger moved: the card's middle moves exactly as far, both ways. Returns whether the commit line was crossed.
@@ -261,52 +352,57 @@ enum ThrowRules {
             then?()
         }
     }
-    // Thrown: on with his own speed (never slower, gone within 220 ms) into the lip, shrinking to the lip's picture, where it
-    // lands with the thud. It flew off the top of the screen before, past the lip it was meant to land in. `landed` runs as
-    // it lands.
-    func fly(_ v: CGSize, landed: @escaping () -> Void) {
+    // Thrown: on along his own line and at his own speed, past the top edge of the screen, toward the TV in front of him
+    // (Richard, 12-22: "it really feels like I flicked that film to the TV in front of me, like I threw it onto it"). The
+    // flight opens at about his release speed and eases a little as it goes; how long it takes is the distance over that
+    // speed (a hard flick is gone in under 0.2 s, a gentle one takes up to 0.45 s), never a fixed time. It keeps his lean
+    // (up to 35 degrees off straight up), turns a little the way he threw it, and the lip takes its picture as it passes
+    // (`landed`, at the flight's end). It went into the lip's picture slot before (gate on b9269a7), every throw the same
+    // 0.22 s.
+    func fly(_ v: CGSize, leaving: (() -> Void)? = nil, landed: @escaping () -> Void) {
         phase = .flying
         // The lip is not told the hand is empty until the card has landed (below): changed in the release's turn, the
         // lip's redraw went into the flight's first frame and the card stood 33-52 ms where he let go, a 34-66 ms frame
         // in every throw (flick CI round 5, the release's own work under 6 ms).
         let wasOver = over
         over = false
-        // And told anyway if the landing never comes (the card's view gone mid-flight).
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 450_000_000)
-            if Hand.shared.carrying, Hand.shared.lifted == nil || self.phase != .held { Hand.shared.carrying = false; if wasOver { Hand.shared.committed = false } }
-        }
         let sp = sqrt(v.width * v.width + v.height * v.height)
         let center = CGPoint(x: restCenter.x + offset.width, y: restCenter.y + offset.height)
-        let lip = Hand.shared.lipFrame
-        // Where it lands: the lip's middle line, along his direction (straight up when let go nearly still or downward),
-        // kept inside the lip's ends.
-        var dx = v.width, dy = v.height
-        if sp < 120 || dy > -60 { dx = 0; dy = -1 }
-        let rise = max(0, center.y - lipY)
-        _ = rise
-        // Into the lip's own picture slot (8 pt in, 64 x 40), whichever way it was thrown: landing at the finger's x put it
-        // over the lip's title (gate on b9269a7). It shrinks into the slot and dissolves into the lip's picture there.
-        var x = center.x + (dy < 0 ? dx / -dy * rise : 0)
-        if lip.width > 0 { x = lip.minX + 8 + ThrowRules.lipPicture.width / 2 }
-        let to = CGSize(width: offset.width + x - center.x, height: offset.height + lipY - center.y)
-        let ddx = to.width - offset.width, ddy = to.height - offset.height
-        let dist = max(1, sqrt(ddx * ddx + ddy * ddy))
+        // His line: straight up when let go nearly still or not going up, else his own lean, at most 35 degrees.
+        var lean: CGFloat = 0
+        if sp >= 120, v.height < -60 { lean = max(-ThrowRules.maxLean, min(ThrowRules.maxLean, v.width / -v.height)) }
+        // Until the whole card (turned, at its size now) is past the screen's top edge.
+        let half = max(rest.width, rest.height) * scale * 0.6
+        let top = Hand.shared.screen.height > 0 ? Hand.shared.screen.minY : 0
+        let rise = max(40, center.y - top + half + 8)
+        let to = CGSize(width: offset.width + lean * rise, height: offset.height - rise)
+        let dist = rise * sqrt(1 + lean * lean)
         let speed = max(sp, ThrowRules.floorSpeed)
-        let dur = min(Double(dist / speed), ThrowRules.flightMax)
-        let small = rest.width > 0 && rest.height > 0 ? min(ThrowRules.lipPicture.width / rest.width, ThrowRules.lipPicture.height / rest.height) : ThrowRules.lipScale
-        HandLog.note(String(format: "release thrown v=%.0f,%.0f y=%.0f projectedY=%.0f commitY=%.0f speed=%.0f flight=%.0fpt %.3fs to lip %.0f,%.0f", v.width, v.height, center.y, projectedY, commitY, sp, dist, dur, x, lipY))
-        withAnimation(.easeOut(duration: dur)) {
-            offset = to; scale = small; tilt = 0
+        // The curve opens at 1.3 times its average speed: started at his speed, it takes 1.3 x distance / speed.
+        let dur = min(ThrowRules.flightMax, max(ThrowRules.flightMin, Double(1.3 * dist / speed)))
+        let spin = max(-ThrowRules.maxSpin, min(ThrowRules.maxSpin, tilt + Double(v.width) / 1500 * ThrowRules.maxSpin))
+        let end = scale * 0.9
+        // And told anyway if the landing never comes (the card's view gone mid-flight).
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64((dur + 0.25) * 1_000_000_000))
+            if Hand.shared.carrying, Hand.shared.lifted == nil || self.phase != .held { Hand.shared.carrying = false; if wasOver { Hand.shared.committed = false } }
+        }
+        HandFeel.release(speed: sp, flight: dur)
+        // Past the middle of its flight, high and going: the page's own card can start coming back in its place, so the
+        // place never stands empty between the throw leaving the top edge and the waiting card (gate A on r29, nit: ~300 ms
+        // of empty page after every throw).
+        if let leaving { Task { @MainActor in try? await Task.sleep(nanoseconds: UInt64(dur * 0.55 * 1_000_000_000)); leaving() } }
+        HandLog.note(String(format: "release thrown v=%.0f,%.0f y=%.0f projectedY=%.0f commitY=%.0f speed=%.0f lean=%.2f spin=%.1f flight=%.0fpt %.3fs off the top at %.3f",
+                            v.width, v.height, center.y, projectedY, commitY, sp, lean, spin, dist, dur, Date().timeIntervalSince1970))
+        withAnimation(.timingCurve(0.25, 0.325, 0.7, 0.88, duration: dur)) {
+            offset = to; scale = end; tilt = spin
         } completion: { [weak self] in
             guard let self else { return }
             Hand.shared.carrying = false
             if wasOver { Hand.shared.committed = false }
-            // Into the lip's picture with a short fade, not cut out in one frame (gate on 339958b).
             self.phase = .gone
-            withAnimation(.easeOut(duration: 0.12)) { self.opacity = 0 }
-            HandFeel.thud()
-            HandLog.note("gone")
+            self.opacity = 0
+            HandLog.note(String(format: "gone at %.3f", Date().timeIntervalSince1970))
             withAnimation(.easeOut(duration: 0.3)) { Hand.shared.glow = 0 }
             landed()
             // The poll may land again once the send's own redraw is past.
@@ -432,9 +528,10 @@ struct VelocityTrack {
                 clock.mark("request")
                 _ = try await TVBridge.post(order.0, order.1, timeout: 60)
                 target.sent?()
-                if video { model.startPlayed() } else { HandFeel.confirmed() }
+                if video { model.startPlayed() } else { HandFeel.landing("sent: \(order.0)") }
                 clock.mark("answer"); clock.finished()
             } catch {
+                HandFeel.failed("the TV didn't get \(order.0)")
                 if video { model.clearStart() }
                 model.whenLanded { model.say("The TV didn’t get that") }
                 clock.mark("failed"); clock.finished()

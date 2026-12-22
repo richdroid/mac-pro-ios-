@@ -40,17 +40,22 @@ struct SettingsPages: ViewModifier {
         // Only once the TV's first reading has landed and its turn is done, and the screen has then sat still for about a
         // second (no change of what's on, no panel or Up next moving, no page sliding, no scroll): two seconds after the tab
         // showed, it ran over the cold open's turn and the upright episodes panel's opening, which stepped at 80-117 ms
-        // (gate A on r14, A cold opens and E). At most 20 s of waiting, then it runs anyway.
-        func still() async {
-            for _ in 0..<200 {
-                if !model.staleStatus, !model.turning, Stillness.stillFor > 1.2, !NavTransit.shared.active, !ScrollHold.holding { return }
+        // (gate A on r14, A cold opens and E).
+        // Round 30: still for 3 s, no flick in the air or starting and none for 5 s, and never forced: run anyway after 20 s,
+        // its 345 ms freeze and its 306 ms let-go landed on the Remote's own turns (r29b remote-cycle folded 9.265 and
+        // 9.627 s, "tv settings prewarmed 345 ms", late frames 386 and 306 ms) and could land on a flick's landing. A launch
+        // that never sits still that long skips it, and the first push of Settings pays instead.
+        func still() async -> Bool {
+            for _ in 0..<600 {
+                if !model.staleStatus, !model.turning, Stillness.stillFor > 3, !NavTransit.shared.active, !ScrollHold.holding,
+                   model.starting == nil, !model.startOpen, !Hand.shared.carrying, Date().timeIntervalSince(model.startEndedAt) > 5 { return true }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
+            return false
         }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            await still()
-            guard UIApplication.shared.applicationState == .active, !NavTransit.shared.active else { return }
+            guard await still(), UIApplication.shared.applicationState == .active, !NavTransit.shared.active else { return }
             PageWarm.run("tv settings", [
                 AnyView(TVSettingsPage().environment(model).environment(\.paneLayout, panes)),
                 AnyView(ManageSettingsView(store: store).environment(model).environment(\.paneLayout, panes)),
@@ -58,8 +63,7 @@ struct SettingsPages: ViewModifier {
             // TV settings again once the TV's settings are in: made before they came, only its waiting rows were made, and
             // the push from Settings still stopped 317 ms open upright on the build's Release run (CI e49abf6).
             for _ in 0..<40 where store.state == nil { try? await Task.sleep(nanoseconds: 250_000_000) }
-            await still()
-            guard store.state != nil, !NavTransit.shared.active else { return }
+            guard await still(), store.state != nil, !NavTransit.shared.active else { return }
             PageWarm.run("tv manage", [AnyView(ManageSettingsView(store: store).environment(model).environment(\.paneLayout, panes))])
         }
         #endif

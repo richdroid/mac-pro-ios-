@@ -403,6 +403,8 @@ struct TitlePage: View {
         .transaction(value: face) { t in t.disablesAnimations = false; t.animation = PictureTurn.curve }
         // For the build's films: which chip, and why, with the wall clock, in the hand log.
         .onChange(of: face, initial: true) { was, now in
+            // The chip turning to "Playing on the TV" from this card's start is the landing he sees: felt with it.
+            if was == "starting", now == "on the TV" { model.feelLanding("chip") }
             HandLog.note(String(format: "chip %@ -> %@ at %.3f (onTV %@, start %@, token %@, held %@)", was == now ? "first" : was, now, Date().timeIntervalSince1970,
                                 onTV ? "yes" : "no", model.starting.map { $0.played ? "played" : $0.failed ? "failed" : "running" } ?? "none", st.sentToken ?? "none",
                                 !mine && landing ? "yes" : "no"))
@@ -422,36 +424,53 @@ struct TitlePage: View {
         }
         return Date().timeIntervalSince(st.sentAt) > 1 ? "Loading…" : "Sending…"
     }
+    // What the card itself says when nothing of it is starting or on: the way to play it, or why it can't yet.
+    var cardChip: (word: String, icon: String?)? {
+        guard st.ref != nil else { return nil }
+        // What the card does, said once on it: the ticked stream row under it already names the stream, and a pill with
+        // the stream on the card read as a button that did nothing (designer audit, 12-09).
+        if st.stream != nil || (!st.noStreams && !(st.isSeries && st.meta == nil)) { return ("Flick up to play", "arrow.up") }
+        if st.noStreams { return ("No streams", nil) }
+        // Episodes that didn't come are said once, by the Episodes row under the card with its Try Again: said on the
+        // card as well, "Couldn't load" sat over "Couldn't get the episodes" (designer gate on polish-1127).
+        if st.isSeries && st.meta == nil { return st.episodesFailed ? nil : ("Finding episodes…", nil) }
+        return ("Finding streams…", nil)
+    }
     @ViewBuilder func chips(onTV: Bool, starting: Bool) -> some View {
-        // "Loading…" out, then "Playing on the TV" in, on the turn's two halves: a plain crossfade printed the two through
-        // each other on the chip for three frames (gate B on r18, note: flick folded 24.713-24.757 s).
-        if onTV || starting {
-            // 12-15: the start's own step in place of a bare "Starting…" for its ten seconds (the Remote's words, StartingWords).
-            let s = model.starting.flatMap { $0.token == st.sentToken && $0.phase == "player" && !$0.played ? $0 : nil }
-            // One lit capsule for the whole start and its landing, never two: each with its own fill, the pair crossfaded as
-            // two pills dimmed the pill to about 30 % at the middle and printed "Loading…" across "Playing on the TV" (gate B
-            // on r28: flick folded 29.142-29.392 s), and a main thread stuck at the landing (late frames of 76-101 ms) showed
-            // the change as one step, the width jumping 325 to 480 px (upright 31.210-31.245 s). Now the capsule stays whole
-            // and lit, only its icon and words change inside it (the old out before the new comes in), and its width eases
-            // between the two on the turn's curve, all run by the render server (StartChip), so a stall doesn't skip it.
-            // "Playing on the TV" is the truth and never held (hold 0); once it's up the step clock stops (live).
+        // 12-15: the start's own step in place of a bare "Starting…" for its ten seconds (the Remote's words, StartingWords).
+        let s = model.starting.flatMap { $0.token == st.sentToken && $0.phase == "player" && !$0.played ? $0 : nil }
+        let card = cardChip
+        let lit = onTV || starting
+        #if os(iOS)
+        // One capsule for the card's whole life (gate B on r29b, HOLD): dark "Flick up to play", lit for the start's words,
+        // "Playing on the TV" when the TV shows it, and dark again if the start fails or is called off. Its fill turns and
+        // its words change inside the same pill (StartChip, on the render server's clock), so two chips never meet: on a
+        // failure the lit "Trying the next…" pill stood whole while the dark "Flick up to play" faded in over it, then went in
+        // one frame (r29b flick-fail folded 29.483-29.718 s, upright 44.413-44.670 s), the lit chip's removal fade never
+        // reaching the UIKit view under it. The start's words are held 1.5 s each to be read; the card's, and "Playing on
+        // the TV" (the truth), never are; once that is up the step clock stops (live).
+        // Failed, the dark pill says so for 1.5 s before it goes back to the way to play it (gate A on r29, nit): straight
+        // back to "Flick up to play" read as if nothing had been tried. From the failure itself (the start still held as
+        // failed), then from when the page took it (failedAt).
+        let failWord = "Didn’t start · flick another"
+        let failing = !onTV && !starting && (model.starting.map { $0.failed && $0.title == st.cardItem.title } ?? false)
+        let failedNow = failing || (!onTV && !starting && Date().timeIntervalSince(st.failedAt) < 1.5)
+        let failedSince = Date().timeIntervalSince(st.failedAt) < 1.5 ? st.failedAt : Date()
+        HeldWord(word: onTV ? "Playing on the TV" : starting ? startWord : failedNow ? failWord : card?.word ?? "", key: "card \(st.sentToken ?? "") \(st.cardItem.title)",
+                 hold: starting && !onTV ? 1.5 : 0,
+                 later: starting && !onTV ? s.map { ($0.phaseAt, 8, "Still loading…") } : failedNow && !failing ? (failedSince, 1.5, card?.word ?? "") : nil,
+                 live: (starting && !onTV) || failedNow) { w in
+            StartChip(word: w.isEmpty ? nil : w, icon: onTV ? "play.tv.fill" : starting ? "tv" : w == failWord ? "exclamationmark.circle" : card?.icon, lit: lit)
+                .accessibilityElement(children: .ignore).accessibilityLabel(w).accessibilityHidden(w.isEmpty)
+        }
+        .allowsHitTesting(false)
+        #else
+        if lit {
             HeldWord(word: onTV ? "Playing on the TV" : startWord, key: "card \(st.sentToken ?? "") \(st.cardItem.title)", hold: onTV ? 0 : 1.5,
-                     later: onTV ? nil : s.map { ($0.phaseAt, 8, "Still loading…") }, live: !onTV) { w in
-                startChip(w, icon: onTV ? "play.tv.fill" : "tv")
-            }
-            .allowsHitTesting(false)
-            .transition(.chipTurn)
-        }
-        else if st.ref != nil {
-            // What the card does, said once on it: the ticked stream row under it already names the stream, and a pill with
-            // the stream on the card read as a button that did nothing (designer audit, 12-09).
-            if st.stream != nil || (!st.noStreams && !(st.isSeries && st.meta == nil)) { chipText("Flick up to play", icon: "arrow.up", lit: false) }
-            else if st.noStreams { chipText("No streams", icon: nil, lit: false) }
-            // Episodes that didn't come are said once, by the Episodes row under the card with its Try Again: said on the
-            // card as well, "Couldn't load" sat over "Couldn't get the episodes" (designer gate on polish-1127).
-            else if st.isSeries && st.meta == nil { if !st.episodesFailed { chipText("Finding episodes…", icon: nil, lit: false) } }
-            else { chipText("Finding streams…", icon: nil, lit: false) }
-        }
+                     later: onTV ? nil : s.map { ($0.phaseAt, 8, "Still loading…") }, live: !onTV) { w in chipText(w, icon: onTV ? "play.tv.fill" : "tv", lit: true) }
+                .transition(.chipTurn)
+        } else if let card { chipText(card.word, icon: card.icon, lit: false) }
+        #endif
     }
     // Where the flick will start, said under the card with Start over as a real key (12-16 reviews, all three: a "▶ Resume"
     // pill on the card looked like Play and, tapped on the card's foot, silently switched to Start over).
@@ -492,12 +511,12 @@ struct TitlePage: View {
         .onChange(of: wanted) { was, now in
             guard was, !now else { if now { resumeLeaving = false }; return }
             resumeLeaving = true
-            // Its room closes in the same move as its fade and the chip's change of words, one frame later: faded, then
-            // resting 0.4 s, then closing, the page settled twice after one landing (gate B on r18, note: flick folded
-            // 24.7-25.78 s). Never all in one frame, as before r7 (blocker D): the fade leads by a frame and the close rides
-            // a spring.
+            // Its room closes once its fade is done, on a spring: closed in the same move as the fade (a frame after it),
+            // the "Streams" heading slid up across the fading "Resumes at …" (gate B on r29b, folded 30.517-30.633 s); faded,
+            // then resting 0.4 s, then closing, the page settled twice (gate B on r18, 24.7-25.78 s). Never all in one frame,
+            // as before r7 (blocker D).
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 16_000_000)
+                try? await Task.sleep(nanoseconds: 250_000_000)
                 guard !resumeWanted else { return }
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.92)) { resumeLeaving = false }
             }
@@ -512,14 +531,6 @@ struct TitlePage: View {
         .padding(.horizontal, 10).frame(height: 30)
         .foregroundStyle(lit ? .black : .white)
         .background(lit ? AnyShapeStyle(TVLook.accent) : AnyShapeStyle(.black.opacity(0.62)), in: Capsule())
-    }
-    // The start's capsule: on the phone the render server's own (StartChip); elsewhere (the Mac's typecheck) the plain chip.
-    @ViewBuilder func startChip(_ w: String, icon: String) -> some View {
-        #if os(iOS)
-        StartChip(word: w, icon: icon).accessibilityElement(children: .ignore).accessibilityLabel(w)
-        #else
-        chipText(w, icon: icon, lit: true)
-        #endif
     }
     func resumeClock(_ p: Double) -> String? {
         var total = Double(st.isSeries ? (st.episode?.runtime ?? 0) : 0) * 60
@@ -618,6 +629,17 @@ struct TitlePage: View {
         m.takeOff()
         send?()
         FlickClock.current.mark("sent-in-release")
+        // The build's called-off start ("-callOffAfter <s>", under a pose only): what pulling the lip down does, that long
+        // after the throw, so the card's chip going back to dark is filmed (gate B on r29b, evidence owed).
+        let off = UserDefaults.standard.double(forKey: "callOffAfter")
+        if off > 0, HandLog.on {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(off * 1_000_000_000))
+                guard m.starting != nil else { HandLog.note("call off (build): nothing starting"); return }
+                HandLog.note(String(format: "start called off (build, as the lip pulled down) at %.3f", Date().timeIntervalSince1970))
+                m.post("stop-playing", ["pkg": "com.stremio.one"]); m.clearStart()
+            }
+        }
         // The flight is drawn by the window's own layer (HandOverlay): inside the navigation stack the card was cut off at
         // the page's top edge, under the lip. The window's carry takes over exactly where his finger left it.
         if !art.isEmpty, Hand.shared.lifted == nil, carry.rest.width > 4 {
@@ -631,7 +653,7 @@ struct TitlePage: View {
             // On the next turn, once the window's layer has drawn the card where his finger left it: flown in the same turn
             // it had nothing on screen to move, and "landed" at once (CI 72b8e2e: gone 0 ms after the release).
             Task { @MainActor in
-                hand.fly(v) {
+                hand.fly(v, leaving: { carry.reappear(after: 0) }) {
                     Hand.shared.land(title: title, art: art, tint: tint)
                     withAnimation(.easeOut(duration: 0.3)) { Hand.shared.lifted = nil }
                     carry.reappear()
@@ -1011,27 +1033,30 @@ struct TitleGround: View {
 
 
 #if os(iOS)
-// The title page's start capsule: one lit pill from the throw to "Playing on the TV". Its fill never fades; a change of
-// words fades the old icon and words out over the first 40 % of the turn's curve and the new in over its last half, so
-// one line is readable in every frame, and the pill's width eases from the old words' to the new on the same curve (the
-// card's own easeInOut, 0.35 s), whole before the new words are much in. All of it is handed to the render server as
-// explicit animations, so a main thread stuck at the landing (the film starting, the Remote turning) can't turn it into a
-// one-frame swap (gate B on r28: upright 31.210-31.245 s, late frames of 76-101 ms from the landing on). Never touched: it sits on the card, and the card's own
-// drag takes every touch through it.
+// The title page card's one capsule (gate B on r29b): dark with "Flick up to play" (or why it can't play yet), lit for the
+// start's words, lit with "Playing on the TV", dark again on a failure or a call-off, and gone (faded) when the card has
+// nothing to say. Never two pills: a change of words fades the old icon and words out over the first 45 % of the turn's
+// curve and the new in from that same 0.45, one threshold, never both and never neither (gate A on r29), the pill whole at its new width by 0.5 (widening; narrowing waits for the old words to
+// go), and a change of lit turns the fill's colour in the same pill on the same curve (the card's easeInOut, 0.35 s). All
+// of it is handed to the render server as explicit animations, so a main thread stuck at the landing (the film starting,
+// the Remote turning) can't turn it into a one-frame swap (gate B on r28: upright 31.210-31.245 s, late frames of 76-101
+// ms from the landing on). Its words follow Dynamic Type. Never touched: the card's own drag takes every touch through it.
 struct StartChip: UIViewRepresentable {
-    let word: String
-    let icon: String
+    let word: String?
+    let icon: String?
+    let lit: Bool
     func makeUIView(context: Context) -> StartChipView {
         let v = StartChipView()
-        v.show(word, icon: icon, animated: false)
+        v.show(word, icon: icon, lit: lit, animated: false)
         return v
     }
-    func updateUIView(_ v: StartChipView, context: Context) { v.show(word, icon: icon, animated: true) }
+    func updateUIView(_ v: StartChipView, context: Context) { v.show(word, icon: icon, lit: lit, animated: true) }
     // As wide as it's offered (the card's foot), the pill centred in it: the room never changes with the words, so nothing
-    // SwiftUI lays out or eases moves the pill; only the pill's own width turns. Wider words than the card overflow it as
-    // the plain chip's did.
+    // SwiftUI lays out or eases moves the pill; only the pill's own width turns. Wider words than the card overflow it as the
+    // plain chip's did. An unbounded offer counts as none (gate B on r29b: never an infinite width).
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: StartChipView, context: Context) -> CGSize? {
-        CGSize(width: max(uiView.target.width, proposal.width ?? 0), height: 30)
+        let offered = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 0
+        return CGSize(width: max(uiView.target.width, offered), height: uiView.target.height)
     }
 }
 final class StartChipView: UIView {
@@ -1042,15 +1067,17 @@ final class StartChipView: UIView {
     private var face: StartChipFace?
     private var going: [StartChipFace] = []
     private var shown = ""
+    private var empty = true
     private(set) var target = CGSize(width: 60, height: 30)
     static let turn: Double = 0.35
+    static let litFill = UIColor(TVLook.accent)
+    static let darkFill = UIColor.black.withAlphaComponent(0.62)
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         backgroundColor = .clear
-        pill.backgroundColor = UIColor(TVLook.accent)
-        pill.layer.cornerRadius = 15
         pill.layer.cornerCurve = .circular
+        pill.layer.opacity = 0
         clip.clipsToBounds = true
         addSubview(pill)
         addSubview(clip)
@@ -1067,43 +1094,65 @@ final class StartChipView: UIView {
     }
     // The pill's rect about its own centre, so a change of width grows or shrinks it evenly both ways and the words, set at
     // the centre, never move.
-    private static func rect(_ w: CGFloat) -> CGRect { CGRect(x: -w / 2, y: -15, width: w, height: 30) }
-    func show(_ word: String, icon: String, animated: Bool) {
-        let k = icon + "|" + word
+    private static func rect(_ w: CGFloat, _ h: CGFloat) -> CGRect { CGRect(x: -w / 2, y: -h / 2, width: w, height: h) }
+    func show(_ word: String?, icon: String?, lit: Bool, animated: Bool) {
+        let size = traitCollection.preferredContentSizeCategory.rawValue
+        let k = "\(lit)|\(icon ?? "")|\(word ?? "")|\(size)"
         guard k != shown else { return }
         shown = k
-        let new = StartChipFace(word: word, icon: icon)
-        let w = new.bounds.width + 20
-        target = CGSize(width: w, height: 30)
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        new.center = .zero
-        clip.addSubview(new)
-        let to = Self.rect(w)
+        let wasHidden = empty
+        let fill = (lit ? Self.litFill : Self.darkFill).cgColor
+        let fromFill = pill.layer.presentation()?.backgroundColor ?? pill.layer.backgroundColor ?? fill
+        let fromOpacity = pill.layer.presentation()?.opacity ?? pill.layer.opacity
         let from = pill.layer.presentation()?.bounds ?? pill.layer.bounds
+        let old = face
+        let new = word.map { StartChipFace(word: $0, icon: icon, lit: lit, traits: traitCollection) }
+        empty = new == nil
+        if let new { target = CGSize(width: new.bounds.width + 20 * new.scale, height: new.bounds.height) }
+        let to = Self.rect(target.width, target.height)
+        let animate = animated && !(wasHidden && empty)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if let new { new.center = .zero; clip.addSubview(new) }
+        face = new
         pill.layer.bounds = to
         clip.layer.bounds = to
-        let old = face
-        face = new
-        if animated, let old, from.width > 0 {
-            // Widening, the pill is whole by 0.6 of the curve, before the new words are much in, so they never come in
-            // wider than the pill (r29 film, flick upright 27.747 s: "Playing on the TV" at about 25 % reached both ends of
-            // a pill still 20 px short). Narrowing, it waits for the old words to be gone (0.4) and closes after them.
-            let grows = to.width >= from.width
-            for l in [pill.layer, clip.layer] {
-                l.add(Self.keyed("bounds", { p in
-                    let q = grows ? min(1, p / 0.6) : max(0, (p - 0.4) / 0.6)
-                    return NSValue(cgRect: Self.rect(from.width + (to.width - from.width) * CGFloat(q)))
-                }), forKey: "startChip.width")
+        pill.layer.cornerRadius = target.height / 2
+        pill.layer.backgroundColor = fill
+        pill.layer.opacity = empty ? 0 : 1
+        if animate {
+            // The width: from where it is now, unless the pill is coming in from nothing (then it comes in at its size).
+            if !wasHidden, from.width > 0, !empty {
+                let grows = to.width >= from.width
+                for l in [pill.layer, clip.layer] {
+                    l.add(Self.keyed("bounds", { p in
+                        let q = CGFloat(grows ? min(1, p / 0.5) : max(0, (p - 0.45) / 0.55))
+                        return NSValue(cgRect: Self.rect(from.width + (to.width - from.width) * q, from.height + (to.height - from.height) * q))
+                    }), forKey: "startChip.width")
+                }
+            }
+            // The fill's colour, turned in place on the same curve (dark to lit, lit to dark).
+            if let a = UIColor(cgColor: fromFill).rgba, let b = UIColor(cgColor: fill).rgba, a != b {
+                pill.layer.add(Self.keyed("backgroundColor", { p in
+                    let q = CGFloat(p)
+                    return UIColor(red: a.0 + (b.0 - a.0) * q, green: a.1 + (b.1 - a.1) * q, blue: a.2 + (b.2 - a.2) * q, alpha: a.3 + (b.3 - a.3) * q).cgColor
+                }), forKey: "startChip.fill")
+            }
+            // The pill itself only fades when it comes or goes as a whole (nothing to say, or something again).
+            if wasHidden != empty {
+                let o0 = Double(fromOpacity), o1: Double = empty ? 0 : 1
+                pill.layer.add(Self.fade { p in o0 + (o1 - o0) * p }, forKey: "startChip.opacity")
             }
             // The going words, and any still going from a change before, out from wherever they are now.
-            going.append(old)
+            if let old { going.append(old) }
             for g in going {
                 let at = Double(g.layer.presentation()?.opacity ?? g.layer.opacity)
                 g.layer.opacity = 0
-                g.layer.add(Self.fade { p in at * max(0, 1 - p / 0.4) }, forKey: "startChip.fade")
+                g.layer.add(Self.fade { p in at * max(0, 1 - p / 0.45) }, forKey: "startChip.fade")
             }
-            new.layer.opacity = 1
-            new.layer.add(Self.fade { p in min(1, max(0, (p - 0.5) / 0.5)) }, forKey: "startChip.fade")
+            if let new {
+                new.layer.opacity = 1
+                new.layer.add(Self.fade { p in min(1, max(0, (p - 0.45) / 0.55)) }, forKey: "startChip.fade")
+            }
             let gone = going
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.turn + 0.05) { [weak self] in
                 guard let self else { return }
@@ -1114,12 +1163,12 @@ final class StartChipView: UIView {
             old?.removeFromSuperview()
             for g in going { g.removeFromSuperview() }
             going = []
-            new.layer.opacity = 1
+            new?.layer.opacity = 1
         }
         CATransaction.commit()
     }
     // An opacity moved by the turn's own curve (easeInOut, 0.42 0 0.58 1), sampled into keyframes at linear time, so each
-    // threshold (0.4, 0.5, 0.6) is a point on the same eased progress.
+    // threshold (0.45, 0.5) is a point on the same eased progress.
     private static func fade(_ f: (Double) -> Double) -> CAKeyframeAnimation {
         keyed("opacity") { p in NSNumber(value: Float(f(p))) }
     }
@@ -1148,26 +1197,46 @@ final class StartChipView: UIView {
         return bez(s, y1, y2)
     }
 }
-// One line on the capsule: its icon and words, black on the pill, as the plain chip draws them (12 pt bold symbol, 14 pt
-// semibold words, 5 pt between).
+private extension UIColor {
+    var rgba: (CGFloat, CGFloat, CGFloat, CGFloat)? {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        return getRed(&r, green: &g, blue: &b, alpha: &a) ? (r, g, b, a) : nil
+    }
+}
+// One line on the capsule: its icon and words, as the plain chip draws them (a 12 pt bold symbol, 14 pt semibold words, 5 pt
+// between, 30 pt tall at the default size), black on the lit pill and white on the dark one, all scaled with Dynamic Type.
 final class StartChipFace: UIView {
-    init(word: String, icon: String) {
-        let image = UIImageView(image: UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)))
-        image.tintColor = .black
-        image.sizeToFit()
+    let scale: CGFloat
+    init(word: String, icon: String?, lit: Bool, traits: UITraitCollection) {
+        let metrics = UIFontMetrics(forTextStyle: .subheadline)
+        let k = metrics.scaledValue(for: 1, compatibleWith: traits)
+        scale = k
+        let ink: UIColor = lit ? .black : .white
         let label = UILabel()
         label.text = word
-        label.font = UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .semibold)
-        label.textColor = .black
+        label.font = metrics.scaledFont(for: UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .semibold), compatibleWith: traits)
+        label.textColor = ink
         label.sizeToFit()
+        var image: UIImageView?
+        if let icon {
+            let i = UIImageView(image: UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12 * k, weight: .bold)))
+            i.tintColor = ink
+            i.sizeToFit()
+            image = i
+        }
+        let lead = image.map { ceil($0.bounds.width + 5 * k) } ?? 0
         // An even width, so centred on the pill its words sit on whole points.
-        var w = ceil(image.bounds.width + 5 + label.bounds.width)
+        var w = ceil(lead + label.bounds.width)
         if Int(w) % 2 == 1 { w += 1 }
-        super.init(frame: CGRect(x: 0, y: 0, width: w, height: 30))
+        var h = max(30, ceil(label.bounds.height + 12 * k))
+        if Int(h) % 2 == 1 { h += 1 }
+        super.init(frame: CGRect(x: 0, y: 0, width: w, height: h))
         isUserInteractionEnabled = false
-        image.frame.origin = CGPoint(x: 0, y: ((30 - image.bounds.height) / 2).rounded())
-        label.frame.origin = CGPoint(x: ceil(image.bounds.width + 5), y: ((30 - label.bounds.height) / 2).rounded())
-        addSubview(image)
+        if let image {
+            image.frame.origin = CGPoint(x: 0, y: ((h - image.bounds.height) / 2).rounded())
+            addSubview(image)
+        }
+        label.frame.origin = CGPoint(x: lead, y: ((h - label.bounds.height) / 2).rounded())
         addSubview(label)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
