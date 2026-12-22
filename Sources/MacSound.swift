@@ -77,7 +77,7 @@ struct MacSoundSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(MacMusicSection.plain(o?.name ?? "Speakers")).foregroundStyle(Color.primary).lineLimit(1)
                     if busy == "output", on { Text("Switching…").font(.footnote).foregroundStyle(Color.secondary) }
-                    else if o?.connected == false { Text("Not connected").font(.footnote).foregroundStyle(Color.secondary) }
+                    else if o?.connected == false, !on { Text("Not connected").font(.footnote).foregroundStyle(Color.secondary) }
                 }
                 Spacer(minLength: 8)
                 if busy == "output", on { ProgressView().controlSize(.small) }

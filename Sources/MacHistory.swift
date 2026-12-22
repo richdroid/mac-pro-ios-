@@ -160,6 +160,10 @@ struct HistoryView: View {
             Text("1 hour").tag(1); Text("6 hours").tag(6); Text("24 hours").tag(24)
         }
         .pickerStyle(.segmented).labelsHidden()
+        // Each segment's place for the build's film (-findBack YES only): the label tap can't reach a segment.
+        .overlay {
+            HStack(spacing: 0) { ForEach([1, 6, 24], id: \.self) { h in Color.clear.findSpot("range.\(h)") } }.allowsHitTesting(false)
+        }
     }
     var chart: some View {
         // The line ends where the header's "Now" is: the live reading, not the last bucket's average (designer, 2026-11-11).

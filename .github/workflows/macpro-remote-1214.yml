@@ -83,6 +83,8 @@ jobs:
           # Where the app laid out a control (-findBack YES: Caches/back-at.txt "spot NAME x y"), as touch fractions.
           caches() { local c; c=$(xcrun simctl get_app_container "$DEVICE" $MAC data 2>/dev/null) && echo "$c/Library/Caches"; }
           spot() { local c; c=$(caches) && awk -v n="$1" '$1 == "spot" && $2 == n {print $3" "$4}' "$c/back-at.txt" 2>/dev/null | head -1; }
+          # Scrolls (drags at x, a fraction) until the label tap finds a control far down a long page, up to 12 tries.
+          seek() { local k; for k in $(seq 1 12); do $D "$DEVICE" tap "$1" > /dev/null 2>&1 && { echo "seek $1 after $((k - 1)) drags"; return 0; }; $D "$DEVICE" drag $2 0.8 $2 0.35 0.7; sleep 1; done; return 1; }
           PORT=9001
           film() {
             local n=$1 d=$2 tail=$3 touches=$4; shift 4
@@ -118,7 +120,7 @@ jobs:
             shot history-mem-1h$x $d 9 -tab 0 -openHistory mem -historyHours 1
             shot history-rx-6h$x $d 9 -tab 0 -openHistory rx -historyHours 6
             shot history-temp-24h$x $d 9 -tab 0 -openHistory "temp:CPU" -historyHours 24
-            PRE=9 GAP=3 film history-axis$x $d 3 "tap '1 hour';tap '6 hours';tap '24 hours';tap '1 hour';drag $hx $hy $(python3 -c "print(round($hx+$hw,3))") $hy 9" -tab 0 -openHistory cpu
+            PRE=9 GAP=3 film history-axis$x $d 3 "touch \$(spot range.1) 0.08;touch \$(spot range.6) 0.08;touch \$(spot range.24) 0.08;touch \$(spot range.1) 0.08;drag $hx $hy $(python3 -c "print(round($hx+$hw,3))") $hy 9" -tab 0 -openHistory cpu -findBack YES
             shot screen$x $d 10 -tab 0 -pose screen -openScreen YES
             PORT=9083 shot claude-signin-card$x $d 10 -tab 2
             PORT=9083 shot claude-signin-sheet$x $d 10 -tab 2 -openLink macproapp://claude/signin
@@ -139,7 +141,7 @@ jobs:
             PRE=9 GAP=4 film files-movie$x $d 9 "drag 0.3 0.8 0.3 0.45 0.6;tap 'files.file.IMG_3988.MOV'" -tab 5 -pose files
             PRE=9 GAP=4 film files-pages$x $d 9 "tap 'files.file.Shift swap.pages'" -tab 5 -pose filesdesktop
             # Control's Sound card: cold arrival, mute twice, the volume dragged from its thumb (this posture's place), the output menu.
-            PORT=9001 PRE=12 GAP=2.5 film sound$x $d 3 "tap sound.mute;tap sound.mute;drag $sx $sy $(python3 -c "print(round($sx-0.15,3))") $sy 1.2;tap 'sound.output.bt:00-00-00-00-00-02'" -tab 5 -pose sound
+            PORT=9001 PRE=12 GAP=2.5 film sound$x $d 3 "tap sound.mute;tap sound.mute;drag $sx $sy $(python3 -c "print(round($sx-0.15,3))") $sy 1.2;tap sound.output.hk" -tab 5 -pose sound
             # Check & restart (macpro-cycle-1215, merged): last run in order, two needing him, and the button pressed.
             PORT=9091 shot cycle-ok$x $d 11 -tab 5 -openLink macproapp://health
             PORT=9093 shot cycle-needs$x $d 11 -tab 5 -openLink macproapp://health
@@ -148,7 +150,7 @@ jobs:
             PRE=10 GAP=3 PORT=9091 film restart-section$x $d 4 "tap 'Restart the Mac…';tap restart.checks" -tab 5 -openLink macproapp://health
             PORT=9001 shot restart-open$x $d 11 -tab 5 -pose restart
             # The merged macOS & updates page: from Status's row, and with an upgrade waiting (it leads with Upgrade), scrolled.
-            PRE=9 GAP=3 film macos-merged$x $d 4 "drag 0.5 0.8 0.5 0.25 0.8;drag 0.5 0.8 0.5 0.25 0.8;tap upgrade.log.toggle" -tab 5 -pose upgrade-room
+            PRE=9 GAP=3 film macos-merged$x $d 4 "tree > /dev/null && seek upgrade.folders 0.3;tree > /dev/null && seek upgrade.log.toggle 0.3;drag 0.7 0.8 0.7 0.4 0.8" -tab 5 -pose upgrade-room
             shot macos-page$x $d 10 -tab 0 -pose macosrow -openLink macproapp://macos
             # The Dashboard: Music first, then the pages as keys of their own (a few pressed).
             PRE=10 GAP=2.5 film dash-pages$x $d 3 "drag 0.5 0.85 0.5 0.2 0.8;tap page.overview;tap page.storage;tap page.home" -tab 6 -pose consoleboard
