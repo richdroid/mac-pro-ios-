@@ -27,6 +27,28 @@ enum ThreadCPU {
     }
 }
 
+// The host's CPU ticks (the runner's own, as the simulator runs on it), for the films' runner load beside each tap (run 179
+// review #33b): a starved runner shows little idle and a large wall-minus-cpu gap; real work in the app shows neither.
+enum HostLoad {
+    static func ticks() -> (idle: Double, total: Double) {
+        var info = host_cpu_load_info()
+        var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.size / MemoryLayout<integer_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) { p in
+            p.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count) }
+        }
+        guard kr == KERN_SUCCESS else { return (0, 0) }
+        let t = info.cpu_ticks
+        let idle = Double(t.2)
+        return (idle, Double(t.0) + Double(t.1) + idle + Double(t.3))
+    }
+    // Idle % of the host between two readings ("-" if unreadable).
+    static func idle(since a: (idle: Double, total: Double)) -> String {
+        let b = ticks()
+        let dt = b.total - a.total
+        return dt > 0 ? String(format: "%.0f%%", (b.idle - a.idle) / dt * 100) : "-"
+    }
+}
+
 final class StallSampler: @unchecked Sendable {
     static let shared = StallSampler()
     // Written by the display link on the main thread every frame; read by the watchdog. A plain double: a torn read
