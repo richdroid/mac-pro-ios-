@@ -167,6 +167,11 @@ final class ImageStore {
         let sixteen = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { _ in i.draw(in: CGRect(x: 0, y: 0, width: 16, height: 16)) }
         let six = UIGraphicsImageRenderer(size: CGSize(width: 6, height: 6)).image { _ in i.draw(in: CGRect(x: 0, y: 0, width: 6, height: 6)) }
         smalls[url] = [16: sixteen, 6: six]
+        // Its band measured now with its tiny copies, as load and prepare measure it (averageRGB, 8 by 8 of the picture
+        // itself): read from disk without it, the wall made from this picture (AmbienceStore.fromPicture, adoptKept) took the
+        // 6 px copy's average for its first turn, a stand-in a shade off the band every later turn uses (gate B on r28, code
+        // review 5). One 8 by 8 draw, beside the two above, for the one or two pictures a cold open shows first.
+        if bands[url] == nil, let t = Self.averageRGB(i) { bands[url] = Self.bandColor(t) }
         #else
         cache.setObject(i, forKey: url as NSURL)
         #endif

@@ -479,8 +479,14 @@ private struct KeyTone: ViewModifier, Animatable {
     var animatableData: Color.Resolved.Drawn { get { c.drawn } set { c.drawn = newValue } }
     func body(content: Content) -> some View {
         let tone = Color(c)
+        // The glass's tint with no animation of its own: each frame's colour (this modifier's, moved on the picture's curve)
+        // is set on the glass as it is. Inside the turn's transaction the glass still eased every frame's new tint over a
+        // clock of its own, chasing the picture: in step at the middle, then behind it, whole a frame after it (gate B on r28,
+        // episode to film folded 19.913-20.160 s: ⏮, ⏩ and ≡ 49/74/88/100 % against the picture's 53/87/100/100, while
+        // the dimmed ⏭, mostly the wall through it, kept step). Scoped to the glass alone, so the keys' own changes (a
+        // glyph's crossfade, a press) keep theirs.
         content.background(Circle().fill(tone))
-            .glassEffect(.regular.tint(tone.opacity(0.8)).interactive(), in: Circle())
+            .animation(nil) { $0.glassEffect(.regular.tint(tone.opacity(0.8)).interactive(), in: Circle()) }
     }
 }
 extension View { func keyGlass() -> some View { modifier(KeyGlass()) } }
@@ -1080,9 +1086,12 @@ struct HeldWord<Content: View>: View {
     // A word for a step that runs long ("Still loading…" 8 s into the player's step), so a slow start is never one word
     // for ten seconds (12-16 first-time user review).
     var later: (since: Date, after: TimeInterval, word: String)? = nil
+    // Off once its words are settled (the title page's "Playing on the TV"): its clock no longer wakes the chip four times a
+    // second for nothing (gate B on r28, code review 2).
+    var live = true
     @ViewBuilder let content: (String) -> Content
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
+        TimelineView(.periodic(from: .now, by: live ? 0.25 : 3600)) { ctx in
             let w = later.map { ctx.date.timeIntervalSince($0.since) >= $0.after ? $0.word : word } ?? word
             content(WordHolds.shared.word(w, key: key, hold: hold, now: ctx.date))
         }
