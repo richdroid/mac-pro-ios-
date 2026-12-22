@@ -84,7 +84,11 @@ jobs:
           caches() { local c; c=$(xcrun simctl get_app_container "$DEVICE" $MAC data 2>/dev/null) && echo "$c/Library/Caches"; }
           spot() { local c; c=$(caches) && awk -v n="$1" '$1 == "spot" && $2 == n {print $3" "$4}' "$c/back-at.txt" 2>/dev/null | head -1; }
           # Scrolls (drags at x, a fraction) until the label tap finds a control far down a long page, up to 12 tries.
-          seek() { local k; for k in $(seq 1 12); do $D "$DEVICE" tap "$1" > /dev/null 2>&1 && { echo "seek $1 after $((k - 1)) drags"; return 0; }; $D "$DEVICE" drag $2 0.8 $2 0.35 0.7; sleep 1; done; return 1; }
+          # Touches starting with "!" run as shell (not devicehubctl). Both helpers reset IFS: film() splits touches on ';'.
+          # seek X ID [LABEL...]: scrolls (drags at X, a fraction) until a tap on ID or a LABEL lands, up to 14 drags.
+          seek() { local IFS=$' \t\n' k c x=$1; shift; for k in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do for c in "$@"; do $D "$DEVICE" tap "$c" > /dev/null 2>&1 && { echo "seek $c after $((k - 1)) drags"; return 0; }; done; [ $k = 15 ] && break; $D "$DEVICE" drag $x 0.8 $x 0.3 0.5; sleep 1; done; echo "seek: none of $* after 14 drags"; return 1; }
+          # tapspot NAME: a touch where the app laid NAME out (-findBack YES).
+          tapspot() { local IFS=$' \t\n' p c; p=$(spot "$1"); [ -n "$p" ] || { echo "no spot $1"; c=$(caches) && head -5 "$c/back-at.txt"; return 1; }; $D "$DEVICE" touch $p 0.08; }
           PORT=9001
           film() {
             local n=$1 d=$2 tail=$3 touches=$4; shift 4
@@ -92,7 +96,7 @@ jobs:
             sleep 3
             xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -frameLog YES "$@" > /dev/null
             sleep ${PRE:-8}
-            ( IFS=';'; for t in $touches; do eval "$D \"$DEVICE\" $t" || { echo "touch failed: $t"; echo "touch failed in $n: $t" >> dist/PROBLEMS.txt; }; sleep ${GAP:-2.5}; done )
+            ( IFS=';'; for t in $touches; do if [ "${t#!}" != "$t" ]; then eval "${t#!}"; else eval "$D \"$DEVICE\" $t"; fi || { echo "touch failed: $t"; echo "touch failed in $n: $t" >> dist/PROBLEMS.txt; }; sleep ${GAP:-2.5}; done )
             sleep $tail
             xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-end.png > /dev/null 2>&1
             kill -INT $REC; wait $REC
@@ -120,7 +124,7 @@ jobs:
             shot history-mem-1h$x $d 9 -tab 0 -openHistory mem -historyHours 1
             shot history-rx-6h$x $d 9 -tab 0 -openHistory rx -historyHours 6
             shot history-temp-24h$x $d 9 -tab 0 -openHistory "temp:CPU" -historyHours 24
-            PRE=9 GAP=3 film history-axis$x $d 3 "touch \$(spot range.1) 0.08;touch \$(spot range.6) 0.08;touch \$(spot range.24) 0.08;touch \$(spot range.1) 0.08;drag $hx $hy $(python3 -c "print(round($hx+$hw,3))") $hy 9" -tab 0 -openHistory cpu -findBack YES
+            PRE=9 GAP=3 film history-axis$x $d 3 "!tapspot range.1;!tapspot range.6;!tapspot range.24;!tapspot range.1;drag $hx $hy $(python3 -c "print(round($hx+$hw,3))") $hy 9" -tab 0 -openHistory cpu -findBack YES
             shot screen$x $d 10 -tab 0 -pose screen -openScreen YES
             PORT=9083 shot claude-signin-card$x $d 10 -tab 2
             PORT=9083 shot claude-signin-sheet$x $d 10 -tab 2 -openLink macproapp://claude/signin
@@ -150,7 +154,7 @@ jobs:
             PRE=10 GAP=3 PORT=9091 film restart-section$x $d 4 "tap 'Restart the Mac…';tap restart.checks" -tab 5 -openLink macproapp://health
             PORT=9001 shot restart-open$x $d 11 -tab 5 -pose restart
             # The merged macOS & updates page: from Status's row, and with an upgrade waiting (it leads with Upgrade), scrolled.
-            PRE=9 GAP=3 film macos-merged$x $d 4 "tree > /dev/null && seek upgrade.folders 0.3;tree > /dev/null && seek upgrade.log.toggle 0.3;drag 0.7 0.8 0.7 0.4 0.8" -tab 5 -pose upgrade-room
+            PRE=9 GAP=3 film macos-merged$x $d 4 "!seek 0.3 upgrade.folders 'Biggest folders on the Mac';!seek 0.3 upgrade.log.toggle 'Show all';drag 0.7 0.8 0.7 0.4 0.8" -tab 5 -pose upgrade-room
             shot macos-page$x $d 10 -tab 0 -pose macosrow -openLink macproapp://macos
             # The Dashboard: Music first, then the pages as keys of their own (a few pressed).
             PRE=10 GAP=2.5 film dash-pages$x $d 3 "drag 0.5 0.85 0.5 0.2 0.8;tap page.overview;tap page.storage;tap page.home" -tab 6 -pose consoleboard
