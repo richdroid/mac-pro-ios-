@@ -167,7 +167,6 @@ struct EntryRow: View {
                 VStack(alignment: .leading, spacing: 0) {
                     // Two lines before a name is ever cut short (review 2026-11-14, item 6: run 144 cut "Glass Har…" at WP's 32 px).
                     Text(e.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.leading)
-                        .fliesName(e.title, size: w8 ? 22 : 30)
                     if e.kind != .artists { Text(e.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
                     else if let s = e.secs { Text(duration(s)).font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle).lineLimit(1) }
                     if let peak, peak > 0, e.plays > 0 {

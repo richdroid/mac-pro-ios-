@@ -489,7 +489,7 @@ struct StartEditBar: View {
                     .frame(width: 150, height: 40, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(W8Press())
+                .buttonStyle(.plain)
             }
         }
         .padding(.vertical, 6)

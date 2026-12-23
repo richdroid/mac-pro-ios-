@@ -60,18 +60,17 @@ films_upright() {
   STEPS="shot:7 tap=0.10,0.92:1 shot:3 shot:2 tap=0.06,0.04:2 shot:2 tap=0.27,0.92:2 shot:3 shot:3" film range-custom-portrait 3 30 -tab 1 -pose weeks
   # Start's edit state upright: a tile held, dragged, made another size, done (#62).
   STEPS="shot:5 hold=0.53,0.72:1 shot:2 move=0.53,0.72,0.2,0.72:1 shot:2 aim=badge-size,0.6,0.86:2 shot:3 tap=0.02,0.62:2 shot:3" film start-edit-portrait 3 30 -hub home
+  # Reduce Motion (#31), upright: a page opened and Back, and Start at rest: one fade each, every tile still.
+  xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+  STEPS="aimpress=row1,0.4,0.75:7 shot:1 shot:2 tap=0.06,0.04:1 shot:2" film reduce-tap-portrait 3 16 -tab 1 -kind 0
+  STEPS="shot:6 shot:6 shot:6" film reduce-tiles-portrait 3 22 -hub home
+  xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool false
   # Postures changed live, the inner display filmed (#40, #41).
   STEPS="slow:6 shot:2 landscape:6 shot:2 partial:6 shot:2 open:6 shot:2 portrait:6 shot:2" film posture-inner 3 44 -tab 1
   upright
   STEPS="shot:4 landscape:6 shot:2 partial:6 shot:2 open:6 shot:2 portrait:6 shot:2" film posture-home-inner 3 44 -hub home
   upright
   STEPS="shot:4 closed:6 shot:2 open:8 shot:2 portrait:6 shot:3" film posture-unfold-home 3 36 -hub home
-  # Reduce Motion (#31), upright: a page opened and Back, and Start at rest: one fade each, every tile still.
-  upright
-  xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
-  STEPS="aimpress=row1,0.4,0.75:7 shot:1 shot:2 tap=0.06,0.04:1 shot:2" film reduce-tap-portrait 3 16 -tab 1 -kind 0
-  STEPS="shot:6 shot:6 shot:6" film reduce-tiles-portrait 3 22 -hub home
-  xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool false
 }
 
 # Folded, Windows Phone 7 and 8.

@@ -32,7 +32,7 @@ struct FriendPage: View {
                     HStack(spacing: S.gap) {
                         ArtView(s.art, px: 156, corner: 0).frame(width: S.art, height: S.art)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(s.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(1).fliesName(s.title, size: 25.333)
+                            Text(s.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(1)
                             Text(s.nowPlaying ? "now · " + s.artist : s.artist).font(.zune(size: 18.667)).foregroundStyle(S.soft).lineLimit(1)
                         }
                         Spacer(minLength: 0)

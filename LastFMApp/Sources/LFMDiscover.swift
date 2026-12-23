@@ -296,7 +296,7 @@ struct ArtistRec: View {
                     // WP's two-line item (fidelity-audit-1214 F2/F26): the name light and large, one subtle line under it,
                     // no bold, never four lines; Claude's few words when there are some, else why it's here.
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(r.name).font(.zune(size: 30, .light)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8).fliesName(r.name)
+                        Text(r.name).font(.zune(size: 30, .light)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
                         Text(why.flatMap { $0.isEmpty ? nil : $0 } ?? r.via.flatMap { $0.isEmpty ? nil : $0 } ?? "because you play \(r.because.joined(separator: " and "))")
                             .font(.zune(size: 19)).foregroundStyle(Z.subtle).lineLimit(2)
                     }

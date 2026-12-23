@@ -221,7 +221,7 @@ struct RotationMosaic: View {
                     .clipShape(Rectangle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(number(e.plays)).font(.zune(size: 34, .thin)).monospacedDigit().foregroundStyle(.white)
-                    Text(e.album.isEmpty ? e.artist : e.album).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2).fliesName(e.album.isEmpty ? e.artist : e.album, size: 15, .regular)
+                    Text(e.album.isEmpty ? e.artist : e.album).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2)
                     if !e.album.isEmpty { Text(e.artist).font(.zune(.footnote)).foregroundStyle(.white.opacity(0.8)).lineLimit(2) }
                 }
                 .padding(10)
