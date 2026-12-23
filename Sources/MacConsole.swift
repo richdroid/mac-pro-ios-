@@ -159,7 +159,11 @@ struct MacActionResult: Decodable, Equatable {
     var unheard = false
     // The music session as it stands after the press, where the route sends it.
     var session: MacSession?
-    enum CodingKeys: String, CodingKey { case ok, say, error, pending, command, session }
+    // The volume as the Mac set it, with its own time for it (/api/mac/music/volume).
+    var volume: MacSession.Volume?
+    // The answer's code and the reason the Mac's dashboard gave with a refusal, for the few that act on them.
+    var code: Int?; var reason: String?
+    enum CodingKeys: String, CodingKey { case ok, say, error, pending, command, session, volume, reason }
     init(ok: Bool? = nil, say: String? = nil, error: String? = nil, pending: Bool? = nil, command: String? = nil, unheard: Bool = false) {
         self.ok = ok; self.say = say; self.error = error; self.pending = pending; self.command = command; self.unheard = unheard
     }
@@ -167,6 +171,7 @@ struct MacActionResult: Decodable, Equatable {
         let c = try d.container(keyedBy: CodingKeys.self)
         ok = try? c.decodeIfPresent(Bool.self, forKey: .ok); say = try? c.decodeIfPresent(String.self, forKey: .say); error = try? c.decodeIfPresent(String.self, forKey: .error)
         pending = try? c.decodeIfPresent(Bool.self, forKey: .pending); command = try? c.decodeIfPresent(String.self, forKey: .command); session = try? c.decodeIfPresent(MacSession.self, forKey: .session)
+        volume = try? c.decodeIfPresent(MacSession.Volume.self, forKey: .volume); reason = try? c.decodeIfPresent(String.self, forKey: .reason)
     }
     var done: Bool { ok == true }
 }
@@ -207,6 +212,7 @@ extension API {
             // The dashboard restarting, or a fault of its own, in words of ours; a refusal in the Mac's.
             a.error = a.error == nil && a.say != nil && !Wire.noDashboard(code, d) ? a.say : AppModel.say(APIError.reply(code, d))
         }
+        a.code = code
         a.error = a.error.map(APIError.plain); a.say = a.say.map(APIError.plain)
         return a
     }

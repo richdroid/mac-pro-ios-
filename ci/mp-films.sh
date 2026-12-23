@@ -294,6 +294,12 @@ linkfilms() {
   PORT=9109 PRE=2 film link-music-flow$x $d 46 "" -tab 6
   PORT=9109 PRE=2 film link-sound$x $d 28 "" -tab 5
   PORT=9110 PRE=2 film link-speaker-lost$x $d 26 "" -tab 6
+  # The bridge of 12-23 and the one before it: the key does what it shows; his volume holds, then the Mac's own turn to 35
+  # shows; dist/mock.log has every command sent (pause, play; on 9112 each is refused once, then playpause).
+  PORT=9111 PRE=10 GAP=4 film music-key$x $d 16 "tap music.playpause;tap music.playpause" -tab 6
+  PORT=9112 PRE=10 GAP=4 film music-key-older$x $d 6 "tap music.playpause;tap music.playpause" -tab 6
+  PORT=9111 PRE=2 film music-volume$x $d 32 "" -tab 6 -musicPress volume
+  PORT=9113 PRE=2 film music-no-speaker$x $d 14 "" -tab 6
   PORT=9199 PRE=2 film link-away$x $d 44 "" -tab 6
   PORT=9199 PRE=2 film link-away-status$x $d 44 "" -tab 0
   PORT=9001

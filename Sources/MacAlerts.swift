@@ -227,6 +227,8 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
         guard enabled else { return }
         let address = SavedAddress.value
         guard let base = URL(string: address), base.host != nil else { return }
+        // "Playing on …" is taken off the Lock Screen once the music is over, app open or not.
+        if let m: MacSession = try? await API(base: base).macFeed("/api/mac/music/session?lite=1", timeout: 8), !m.on, !["connecting", "starting"].contains(m.phase ?? "") { putAway(MusicRules.notice) }
         // Not reaching the Mac says nothing: the iPhone may just have Tailscale off.
         guard let alerts = try? await API(base: base).alerts() else { return }
         await update(alerts, notify: true)
