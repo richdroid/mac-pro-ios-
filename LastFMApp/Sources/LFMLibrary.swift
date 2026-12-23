@@ -58,7 +58,7 @@ enum LibShelf: Int, CaseIterable, Sendable {
             lovedAsked = true
             Task {
                 // Asked again on the next visit when Last.fm didn't answer (it was asked once a launch, however it went).
-                if let l = await Loved.load() { withAnimation(.smooth) { loved = l } } else { lovedAsked = false }
+                if let l = await Loved.load() { withAnimation(loved.isEmpty ? .linear(duration: W8.fadeIn) : nil) { loved = l } } else { lovedAsked = false }
                 lovedPlays = await HistoryDB.reader.lovedPlays(loved.map { ($0.artist, $0.title) })
             }
         }

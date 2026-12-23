@@ -177,7 +177,11 @@ extension HistoryDB {
         task = Task {
             await compute(p, k)
             guard !Task.isCancelled, period == p, kind == k, let hit = cache[ck] else { return }
-            withAnimation(.smooth(duration: 0.3)) { entries = hit.0; summary = hit.1 }
+            // A list that comes where there was none fades into its place (WinJS fadeIn, 250 ms linear: animation-sources A38,
+            // B17); one that takes another's place is a cut, as the phone's was. It was iOS's spring, 0.3 s, which showed the
+            // old names through the new (12-23 rule: words are never cross-faded over other words).
+            if entries.isEmpty { withAnimation(.linear(duration: W8.fadeIn)) { entries = hit.0; summary = hit.1 } }
+            else { var tr = Transaction(); tr.disablesAnimations = true; withTransaction(tr) { entries = hit.0; summary = hit.1 } }
             render()
         }
     }

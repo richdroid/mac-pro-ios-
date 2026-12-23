@@ -76,7 +76,9 @@ extension HistoryDB {
             let years = max(1, (now - first) / (365 * 86400))
             out.years = await db.thisWeek(years: min(years, 12), now: Clock.now)
             out.comebacks = await db.comebacks(quietSince: now - 182 * 86400)
-            withAnimation(.smooth) { r = out }
+            // What comes where there was nothing fades into its place (WinJS fadeIn, 250 ms linear: A38, B17), here and below;
+            // what takes another day's place is a cut (12-23 rule: words are never cross-faded over other words). It was iOS's spring.
+            withAnimation(day == 0 ? .linear(duration: W8.fadeIn) : nil) { r = out }
             // Then songs like his month's favourites that he hasn't played.
             let favs = await db.top(.tracks, from: now - 30 * 86400, to: now + 1, limit: 4, median: 215)
             var seen = Set<String>(), found: [Entry] = []
@@ -91,7 +93,7 @@ extension HistoryDB {
                     if found.count >= 12 { break }
                 }
             }
-            withAnimation(.smooth) { likeFavourites = found }
+            withAnimation(likeFavourites.isEmpty ? .linear(duration: W8.fadeIn) : nil) { likeFavourites = found }
             day = LocalDay.today
             working = false
         }

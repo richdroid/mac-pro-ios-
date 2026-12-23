@@ -1152,7 +1152,9 @@ struct TodayLiveTile: View {
                                 body: store.insights.streak.map { "\($0) \($0 == 1 ? "day" : "days") in a row" }, picture: !covers.isEmpty, backdrop: covers.first)) {
             if covers.isEmpty { TileIcon(name: "calendar") } else { FlipMosaic(tile: "today", refs: covers, shape: .four, px: 160) }
         } back: {
-            TileWords(big: number(n), line: (n == 1 ? "play today" : "plays today") + (store.insights.streak.map { " · \($0) in a row" } ?? ""))
+            // Two whole lines, never "47 in / a row" broken across them (run 185, walk-start-portrait; the 12-23 rule: nothing
+            // is cut short, a count stands whole on its own line).
+            TileWords(big: number(n), line: (n == 1 ? "play today" : "plays today") + (store.insights.streak.map { "\n\($0) \($0 == 1 ? "day" : "days") in a row" } ?? ""))
         }
     }
 }
@@ -1749,7 +1751,9 @@ private struct SemanticZoom: View {
     }
     var body: some View {
         GeometryReader { g in
-            let gap = 36 * u, rowGap = 22 * u, caption = 38 * u
+            // Twice the air under a name that there was: a group's name stood nearer the row below than its own group and read
+            // as that row's heading (run 185, semantic-zoom 26 s: 27 pt below it, 37 pt above). The finisher's own figure.
+            let gap = 36 * u, rowGap = 44 * u, caption = 38 * u
             let top = 128 * u
             let room = CGSize(width: max(100, g.size.width - left - 88 * u), height: max(100, g.size.height - top - 30 * u))
             let h = max(1, faces.map(\.size.height).max() ?? 1)
