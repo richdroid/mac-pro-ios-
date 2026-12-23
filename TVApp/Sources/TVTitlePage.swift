@@ -354,7 +354,9 @@ struct TitlePage: View {
         switch s?.againWhy {
         case nil, TVModel.coveredWord: return "Didn’t start"
         case TVModel.lostWord: return "Didn’t reach the TV"
-        default: return "Can’t reach the TV"
+        case TVModel.unreachedWord: return "Can’t reach the TV"
+        // The lip's own reason: "The TV isn’t answering" there and "Can’t reach the TV" here was two answers to one throw.
+        case let why?: return why
         }
     }
     // MARK: the card
@@ -572,17 +574,18 @@ struct TitlePage: View {
                 let words = wanted ? (st.startOver ? "Plays from the start" : "Resumes" + (st.progress.flatMap(resumeClock).map { " at " + $0 } ?? " where you left off")) : resumeWords
                 HStack(spacing: 8) {
                     // Two lines where one is too short for it (folded on its side, "Plays from the start" beside "Resume instead").
-                    Text(words).lineLimit(2).minimumScaleFactor(0.85)
+                    WordsInTurn(text: words) { Text($0).lineLimit(2).minimumScaleFactor(0.85) }
                     Spacer(minLength: 8)
                     Button { model.tick(); withAnimation(.easeOut(duration: 0.2)) { st.startOver.toggle() } } label: {
-                        Text(st.startOver ? "Resume instead" : "Start over").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
-                            .lineLimit(2).multilineTextAlignment(.trailing).minimumScaleFactor(0.85)
+                        WordsInTurn(text: st.startOver ? "Resume instead" : "Start over", alignment: .trailing) {
+                            Text($0).font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
+                                .lineLimit(2).multilineTextAlignment(.trailing).minimumScaleFactor(0.85)
+                        }
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
                 .font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.75))
-                .contentTransition(.opacity)
                 .padding(.bottom, 6)
                 .opacity(wanted ? 1 : 0)
                 .allowsHitTesting(wanted)
@@ -790,21 +793,27 @@ struct TitlePage: View {
                     Text(facts.isEmpty ? " " : facts).font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                 }
             }
-            .opacity(n == nil ? 1 : 0)
+            // The line is gone before the note comes, and the note before the line is back, all off one number: faded through each
+            // other they were printed over one another for a tenth of a second (gate A on r34, 6: flick-lost-folded 42.368 s).
+            .modifier(HalfFade(p: n == nil ? 1 : 0))
             // The header's whole width for the note (pre-gate on r1: overlaid on "85 min left" alone it was cut to "That one di…"),
             // and two lines' height, always: cut to one, the words lost were the ones that say what to do ("…then flick
             // aga…", gate A on r33). Kept under one line of words too, so nothing moves as a note comes or goes.
             .modifier(NoteRoom())
             .overlay(alignment: .topLeading) {
-                if let n {
-                    Text(n.text).font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.away)
-                        .lineLimit(3).minimumScaleFactor(0.7)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .transition(.opacity)
-                        .task(id: n.at) { try? await Task.sleep(nanoseconds: UInt64(Self.noteFor * 1_000_000_000)); withAnimation(.easeOut(duration: 0.25)) { st.note = nil } }
-                }
+                Text(n?.text ?? lastNote).font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.away)
+                    .lineLimit(3).minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .modifier(HalfFade(p: n == nil ? 0 : 1))
+                    .accessibilityHidden(n == nil)
             }
-            .animation(.easeOut(duration: 0.25), value: n?.at)
+            .animation(PictureTurn.curve, value: n == nil)
+            .onChange(of: n?.text) { _, t in if let t { lastNote = t } }
+            .task(id: st.note?.at) {
+                guard let at = st.note?.at else { return }
+                try? await Task.sleep(nanoseconds: UInt64(max(0, Self.noteFor - Date().timeIntervalSince(at)) * 1_000_000_000))
+                if !Task.isCancelled, st.note?.at == at { st.note = nil }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // The note follows his text size up to the largest of the ordinary ones; the page's own words are fixed sizes, and
@@ -812,6 +821,8 @@ struct TitlePage: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
     static let noteFor: TimeInterval = 10
+    // The note's words while it goes.
+    @State private var lastNote = ""
     // The place under the title: never less than two lines of the note at his text size.
     private struct NoteRoom: ViewModifier {
         @ScaledMetric(relativeTo: .subheadline) private var room: CGFloat = 40

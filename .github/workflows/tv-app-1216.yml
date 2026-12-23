@@ -287,12 +287,16 @@ jobs:
             cp "${c:-/nonexistent}/Library/Caches/stalls.txt" dist/tv-$name-stalls.txt 2>/dev/null || true
             python3 ci/title-asked.py $name "${EPISODES:-}" "${TVGOESTO:-}" | tee -a dist/PROBLEMS.txt
             handlog $name
+            # Round 35: a film of a throw in which nothing was thrown shows nothing (r34's throw-medium-sideways went unsaid).
+            case $name in throw-*|flick-*|stream-throw-*|pagerow-throw-*|remote-page-*) grep -q 'release thrown' dist/tv-$name-hand.log || echo "$name: the finger let go and nothing was thrown" | tee -a dist/PROBLEMS.txt;; esac
           }
           # Round 30's throws: the same card thrown slow (the carry above), medium and fast, at an angle, and a short slow
           # drag that springs back (fractions of the screen per segment).
           throws() {
             local d=$1 p=$2 all=$3
-            flickfilm throw-medium-$p fnormal $d 0 -0.22 0.12 0
+            # On its side the screen is 466 pt tall: 22 % of it let go 2 pt short of the line, and the card went home (r34).
+            local up=-0.22; case $p in sideways|flat) up=-0.32;; esac
+            flickfilm throw-medium-$p fnormal $d 0 $up 0.12 0
             # 12-23 (warden, gate A): the simulator's finger let go at 204 to 379 pt/s in three postures of four, so the fast
             # flight went unseen. The release's speed is set to 2,400 pt/s along its own line (-throwSpeed, under a pose
             # only; "forced" in the hand log); the arithmetic itself is checked by ci/throw-tests.
@@ -483,6 +487,9 @@ jobs:
               if [ "$p" = folded ]; then STARTS=1 flickfilm flick-other-$p fother $d 0 -0.25 0.10 0; fi
               # The Remote's next-episode key, then the system's Back from the page it opened.
               D_=$d SECS=24 pressfilm next-back-$p repisode -tab 0 -pressFrom reading -press nextep@5,back@11
+              # Round 35 (gate A on r34): a title's page opened from the Remote has the lip: the next episode's page, its card
+              # thrown at a Mac that answers nothing from then on. The lip takes the card, says why it failed and has "Try again".
+              FLICK_EXTRA="-pressFrom reading -press nextep@3" TAB=0 POSE=remotepage AFTER=20 flickfilm remote-page-$p rgodead $d 0 -0.25 0.10 0
               # Round 34, folded: the TV going on to another episode by itself with a page open. S1 E3 by the next key: the page
               # stays on it while the TV goes to S1 E4. The show's own card: its page goes with the TV, S1 E2 to S1 E3.
               if [ "$p" = folded ]; then

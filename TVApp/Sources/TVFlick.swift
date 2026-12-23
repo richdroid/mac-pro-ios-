@@ -349,9 +349,9 @@ struct LinkCard: View {
             .clipped()
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("flick")) } action: { tile($0) }
             VStack(alignment: .leading, spacing: 3) {
-                Text(title ?? site).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
-                    .lineLimit(2).multilineTextAlignment(.leading)
-                    .contentTransition(.opacity)
+                WordsInTurn(text: title ?? site) {
+                    Text($0).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
+                }
                 Text(title == nil ? link : site).font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -525,10 +525,10 @@ struct HiddenInHand<Content: View>: View {
     let id: String
     @ViewBuilder var content: Content
     var body: some View {
-        let l = Hand.shared.lifted?.id, w = Hand.shared.swelling
+        let w = Hand.shared.swelling
         content
             .scaleEffect(!id.isEmpty && (w == id || w == id + "#w") ? Hand.swellScale : 1)
-            .opacity(!id.isEmpty && (l == id || l == id + "#w") ? 0 : 1)
+            .opacity(!id.isEmpty && (Hand.shared.away(id) || Hand.shared.away(id + "#w")) ? 0 : 1)
     }
 }
 struct ShelfFlick: ViewModifier {

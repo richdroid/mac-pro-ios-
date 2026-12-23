@@ -223,8 +223,7 @@ struct DeviceTab: View {
                     .font(.body.weight(.medium)).foregroundStyle(TVLook.accent).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).disabled(tidying)
-                Text(tidyNote ?? "Closes idle apps. Never what’s playing.")
-                    .font(.footnote).foregroundStyle(.secondary).contentTransition(.opacity)
+                WordsInTurn(text: tidyNote ?? "Closes idle apps. Never what’s playing.") { Text($0).font(.footnote).foregroundStyle(.secondary) }
             }
             .padding(14)
         }

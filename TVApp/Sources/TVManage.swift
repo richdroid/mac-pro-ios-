@@ -127,14 +127,18 @@ struct GlassRow: View {
     var opens = false
     // A row that does something on the TV says so in the accent, as a list's action rows do.
     var acts = false
+    private func words(_ t: String) -> some View {
+        Text(t).foregroundStyle(acts ? TVLook.accent : .primary).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+    }
     var body: some View {
         HStack(spacing: 0) {
             if let icon {
                 Image(systemName: icon).symbolVariant(.none).font(.system(size: 19)).foregroundStyle(TVLook.accent)
                     .frame(width: 28).padding(.leading, GlassCard.inset).frame(width: Self.textInset, alignment: .leading)
             }
-            Text(title).foregroundStyle(acts ? TVLook.accent : .primary).multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true).padding(.leading, icon == nil ? GlassCard.inset : 0)
+            // A row that acts says what came of it in its own place ("Sending to the TV…", "Done"), one line after the other.
+            Group { if acts { WordsInTurn(text: title) { words($0) } } else { words(title) } }
+                .padding(.leading, icon == nil ? GlassCard.inset : 0)
             Spacer(minLength: 8)
             if opens { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).padding(.trailing, GlassCard.inset) }
         }
@@ -206,7 +210,7 @@ struct SettingsAction: View {
                 }
             }
         // In the row's own words' place, so the row keeps its one line and its height.
-        } label: { GlassRow(title: note ?? title, icon: icon, acts: true).contentTransition(.opacity) }
+        } label: { GlassRow(title: note ?? title, icon: icon, acts: true) }
             .buttonStyle(GlassRowPress())
     }
 }

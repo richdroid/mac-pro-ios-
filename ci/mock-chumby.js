@@ -1201,12 +1201,19 @@ function tvPose(q, s) {
 // first reading (GET /rgoeson/reset?after=14&to=3 first). A page of an episode he chose must stay on it through that; a show's
 // own page, opened from its card in Continue watching here, goes with the TV. Everything else is the sample's.
 function tvGoesOn(q, s) {
-  if (!q.url.startsWith('/rgoeson/')) return false;
-  q.url = q.url.slice('/rgoeson'.length);
+  // Round 35. /rgodead: the same episode staying on, and from the first throw on nothing at all is answered (the phone cut off).
+  const kind = (q.url.match(/^\/(rgoeson|rgodead)(?=\/)/) || [])[1];
+  if (!kind) return false;
+  q.url = q.url.slice(kind.length + 1);
   const u = new URL(q.url, 'http://x'), json = v => { s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(v)); return true; };
   if (u.pathname === '/reset' || !tvGoesOn.st) tvGoesOn.st = { first: 0, after: +(u.searchParams.get('after') || 14) * 1000, to: +(u.searchParams.get('to') || 3) };
   if (u.pathname === '/reset') return json({ ok: true });
   const st = tvGoesOn.st, now = Date.now();
+  if (kind === 'rgodead') {
+    st.after = Infinity;
+    if (q.method === 'POST' && u.pathname === '/api/tv/play-stream') st.dead = true;
+    if (st.dead) { q.resume(); return true; }
+  }
   if (u.pathname === '/api/tv/status') {
     st.first = st.first || now;
     const v = JSON.parse(tvStatus), on = now - st.first >= st.after, n = on ? st.to : 2;

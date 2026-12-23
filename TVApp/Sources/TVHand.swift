@@ -199,6 +199,26 @@ import CoreHaptics
             if let a = already, Date().timeIntervalSince(a) >= 1.7 { withAnimation(.easeOut(duration: 0.4)) { already = nil } }
         }
     }
+    // The card that has come home to its place, by its id: its own copy there comes up under the one in the window's layer,
+    // which goes only once that is whole. The two faded through each other, and the picture sank to half and came back
+    // (gate A on r34: shelf-already-folded 27.622-27.658 s).
+    private(set) var home: String?
+    func putDown(_ id: String) {
+        guard lifted?.id == id else { return }
+        withAnimation(.easeOut(duration: 0.2)) { home = id }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 230_000_000)
+            if home == id { settleHome() }
+        }
+    }
+    // Over at once, for a finger that is already on the next one.
+    func settleHome() {
+        guard let id = home else { return }
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) { if lifted?.id == id { lifted = nil }; home = nil }
+    }
+    // Whether its place is empty: in the hand or in the air, and not home yet.
+    func away(_ id: String) -> Bool { lifted?.id == id && home != id }
     // A lifted item (a poster on a shelf, a row): drawn over everything at the finger by HandOverlay.
     var lifted: Lifted? { didSet { if row != lifted?.row { row = lifted?.row } } }
     // The stream row in the hand or in the air, by its key: the tick is on it and nowhere else, and the title page's card
@@ -455,10 +475,10 @@ import CoreHaptics
     // as the row leaves his hand, and it comes back when that card is off the top, as after a throw of its own. One card.
     func lend(for flight: Double) {
         guard phase == .rest, flight > 0 else { return }
-        phase = .gone
-        // Gone as the row's words go and the picture comes through them: the picture is in one place or the other (faded over
-        // the whole turn it stood a tenth of a second behind the card going up, two cards of one film).
-        withAnimation(.linear(duration: ThrowRules.turnTime(flight: flight) * 0.35)) { opacity = 0 }
+        // Gone in the step the row begins to turn into it, never faded behind it: any fade, however short, stood behind the
+        // card going up for a frame, two pictures of one film (gate A on r34, 5: stream-throw-folded 30.387 s).
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) { phase = .gone; opacity = 0 }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(flight * 1_000_000_000))
             reappear(after: 0)
@@ -873,6 +893,7 @@ struct Liftable: ViewModifier {
     // A finger resting on it: from 0.08 s it swells, and at 0.2 s it is in the hand at that size (rework spec 1202, 5.2.1).
     func swell(_ on: Bool) {
         if on {
+            Hand.shared.settleHome()
             guard Hand.shared.lifted == nil else { return }
             place.atSwell = restRect()
             HandLog.note("swell \(item.title)")
@@ -883,6 +904,7 @@ struct Liftable: ViewModifier {
         }
     }
     func began(_ finger: CGPoint) {
+        Hand.shared.settleHome()
         let swollen = Hand.shared.swelling == liftID
         var r = (swollen ? place.atSwell : nil) ?? restRect()
         place.atSwell = nil
@@ -934,7 +956,7 @@ struct Liftable: ViewModifier {
             HandLog.note("thrown, already on the TV: put back, nothing sent")
             FlickMeter.shared.released("already", speed: Double(hypot(v.width, v.height)), hand: c.rest)
             FlickAttempt.released("already", v: v)
-            c.springHome(v) { down() }
+            c.springHome(v) { [liftID] in Hand.shared.putDown(liftID) }
             Haptic.fire(.tick)
             Hand.shared.sayAlready()
             return
@@ -993,7 +1015,7 @@ struct Liftable: ViewModifier {
                 }
                 HandLog.note("lift let go still: tap")
                 if let onTap { onTap() } else { FlickCardButton.tap(model, item, source, held: true) }
-            } else { c.springHome(v) { down() } }
+            } else { c.springHome(v) { [liftID] in Hand.shared.putDown(liftID) } }
         }
     }
 }
@@ -1004,7 +1026,7 @@ private struct HiddenWhileLifted: ViewModifier {
     func body(content: Content) -> some View {
         content
             .scaleEffect(!id.isEmpty && Hand.shared.swelling == id ? Hand.swellScale : 1)
-            .opacity(!id.isEmpty && Hand.shared.lifted?.id == id ? 0 : 1)
+            .opacity(!id.isEmpty && Hand.shared.away(id) ? 0 : 1)
     }
 }
 extension View {
@@ -1220,7 +1242,7 @@ struct HandOverlay: View {
                     .background { if FlickMeter.on { FlickMeter.Probe().frame(width: l.rect.width, height: l.rect.height) } }
                     #endif
                     // Kept through the flight (taken off at the release, the render of it went into the flight's first frame).
-                    .shadow(color: .black.opacity(c.phase == .gone ? 0 : 0.5), radius: 18, y: 10)
+                    .shadow(color: .black.opacity(c.phase == .gone || hand.home != nil ? 0 : 0.5), radius: 18, y: 10)
                     .scaleEffect(c.scale)
                     .rotationEffect(.degrees(c.tilt))
                     .opacity(c.opacity)

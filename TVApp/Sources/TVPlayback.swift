@@ -452,8 +452,8 @@ struct ProgressPlaceholder: View {
     var body: some View {
         VStack(spacing: 0) {
             ProgressTrack(fraction: nil).frame(height: 28)
-            Text(note ?? "0:00").font(.caption.monospacedDigit().weight(.medium)).foregroundStyle(TVLook.accent).opacity(note == nil ? 0 : 1)
-                .contentTransition(.opacity)
+            WordsInTurn(text: note ?? "0:00", alignment: .center) { Text($0).font(.caption.monospacedDigit().weight(.medium)).foregroundStyle(TVLook.accent) }
+                .opacity(note == nil ? 0 : 1)
                 .padding(.top, -5)
         }
         .accessibilityHidden(note == nil)
@@ -1559,13 +1559,12 @@ struct PlayingVideo: View {
                 // The show above, the episode as the title; a film is its own title. A video is its own title too, its
                 // channel under it (r35: the channel was the title and the video's name the small line over it).
                 if let over { Text(over).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1) }
-                Text(title).font(.title2.weight(.bold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                WordsInTurn(text: title) { Text($0).font(.title2.weight(.bold)).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
                 if let channel = session.channel { Text(channel).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
                 // A tap opens the rest of the words in place, and closes them again.
                 if let about { ExpandingText(text: about, lines: panes ? 4 : 3, font: .footnote).padding(.top, 4) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentTransition(.opacity)
             if session.position != nil || session.pkg == "com.stremio.one" { VideoProgress(session: session, live: !stale, alone: .leading) }
             Transport(ended: ended).padding(.top, 2)
         }

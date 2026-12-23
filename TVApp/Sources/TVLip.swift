@@ -94,6 +94,8 @@ struct Lip: View {
     let tab: Int
     // Out of sight above the page while Search is typed in (StepAside): where it rests stays where it was last seen.
     var aside = false
+    // The Remote's own: on a title's page opened from it. Everything a lip does on any page, and a tap on it goes back to the Remote.
+    var page = false
     static let height: CGFloat = 56
     static let failureFor: TimeInterval = 20
     @State private var pull: CGFloat = 0
@@ -106,7 +108,7 @@ struct Lip: View {
         let landed = heard ? nil : Hand.shared.landed
         HStack(spacing: 12) {
             // Music on goes to Music's player, anything else to the Remote (12-16: the Music tab is back).
-            Button { let to = now.kind == .music ? 2 : 0; if model.tab != to { model.tick(); model.tab = to } } label: {
+            Button { let to = now.kind == .music ? 2 : 0; if model.tab != to { model.tick(); model.tab = to } else if page { model.tick(); pagePush.pop() } } label: {
                 HStack(spacing: 12) {
                     picture(landed?.art ?? now.art, kind: now.kind)
                     // One set of words at a time, changed in place: crossfaded, "Heat" was drawn over "Home" and
@@ -138,11 +140,11 @@ struct Lip: View {
                         // over the page's title, never cut in (gate on 339958b).
                         if Hand.shared.already != nil, landed == nil, !starting {
                             Text("Already on the TV").font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.accent).lineLimit(1)
-                                .transition(.opacity)
+                                .transition(.barTurn)
                         }
                         else if !model.reachable, landed == nil, !starting {
                             Text("Can’t reach the TV").font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.away).lineLimit(1)
-                                .transition(.opacity)
+                                .transition(.barTurn)
                         }
                         // On the Remote the time is under its picture: the lip says only the episode, by name, as Mint's says
                         // the artist (the line under the picture that named it went to the key beside "Remote", tv-remote-1129).
@@ -238,7 +240,7 @@ struct Lip: View {
         // stood with nothing to press, the key being the Remote's alone (gate B on r33, N8). The Remote has its own, under
         // its picture.
         if let st = model.starting, st.failed {
-            if tab != 0 {
+            if tab != 0 || page {
                 Button { model.tick(); if st.againWhy != nil { model.tryAgain() } else { model.chooseAnother() } } label: {
                     Text(st.againWhy != nil ? "Try again" : "Choose another").font(.system(size: 15, weight: .semibold)).foregroundStyle(.black).lineLimit(1).fixedSize()
                         .padding(.horizontal, 12).frame(height: 34).background(TVLook.accent, in: Capsule())
@@ -249,7 +251,7 @@ struct Lip: View {
                 .shotSpot("again", pose: UserDefaults.standard.string(forKey: "pose") ?? "-")
             }
         } else if now.kind == .asleep {
-            if tab != 0, model.reachable { LipKey(icon: "power", label: "Wake the TV") { model.pressPower(.on, felt: true) } }
+            if tab != 0 || page, model.reachable { LipKey(icon: "power", label: "Wake the TV") { model.pressPower(.on, felt: true) } }
         // On Music with a song, the player under it has the one pause (gate B on r2: two pause keys 300 pt apart).
         } else if now.playing != nil, model.reachable, !(tab == 2 && now.kind == .music) {
             let shown = model.shownPlaying(now.playing)
