@@ -839,9 +839,9 @@ private struct PanoramaBackground: View {
             ZStack(alignment: .topLeading) {
                 Color.black
                 if let ref {
-                    // An artist's photo as it is; a cover (no photo of them found) only as its colours, soft: grown to the
-                    // screen's height its own lettering stood behind "last.fm" and read as a second title (run 182, lfm-home).
-                    Group { if ref.isPhoto { ArtView(ref, px: 1000, corner: 0) } else { SoftCover(ref: ref) } }
+                    // An artist's photo as it is; a cover (no photo of them found) as every hub's ground has it, its lettering
+                    // taken out (ArtStore's .muted): "Tender Horizons" stood behind "last.fm" as a second title (run 182).
+                    Group { if ref.isPhoto { ArtView(ref, px: 1000, corner: 0) } else { TreatedArt(ref, .muted) } }
                         .frame(width: side, height: side)
                         .offset(y: (g.size.height - side) / 2)
                         .id(ref.key)
@@ -850,10 +850,8 @@ private struct PanoramaBackground: View {
                 // WP7: "dark, soft, low-contrast… a semi-transparent black filter".
                 // Darker since 12-04 (Richard's home shot: a busy cover full bleed muddied every word and tile; his phone read the
                 // shirt at 88/255 behind the menu): Zune HD's panorama kept its picture well under the text.
-                // The soft cover is held dark already (ArtStore.backdropLuma).
-                let k = ref?.isPhoto == false ? 0.45 : 1.0
-                LinearGradient(stops: [.init(color: .black.opacity(0.55 * k), location: 0), .init(color: .black.opacity(0.72 * k), location: 0.35),
-                                       .init(color: .black.opacity(0.88 * k), location: 1)], startPoint: .top, endPoint: .bottom)
+                LinearGradient(stops: [.init(color: .black.opacity(0.55), location: 0), .init(color: .black.opacity(0.72), location: 0.35),
+                                       .init(color: .black.opacity(0.88), location: 1)], startPoint: .top, endPoint: .bottom)
                     .frame(width: side, height: g.size.height)
             }
             .frame(width: side, height: g.size.height, alignment: .topLeading)
@@ -862,24 +860,6 @@ private struct PanoramaBackground: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-}
-
-// A cover as its colours alone (ArtStore's small blurred copy, its brightness held), baked once: nothing is blurred while the
-// panorama moves.
-private struct SoftCover: View {
-    let ref: ArtRef
-    @State private var img: CGImage?
-    init(ref: ArtRef) { self.ref = ref; _img = State(initialValue: ArtStore.shared.cachedBackdrop(ref)) }
-    var body: some View {
-        ZStack {
-            Color.black
-            if let img { Image(decorative: img, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fill).transition(.opacity) }
-        }
-        .task(id: ref) {
-            guard img == nil, let i = await ArtStore.shared.backdrop(ref) else { return }
-            withAnimation(.easeOut(duration: 0.4)) { img = i }
-        }
     }
 }
 
@@ -977,7 +957,7 @@ private struct MetroHero: View {
                     // Xbox Music's hero: the artist's picture (the calm ground's, one per visit, faded slowly to a new
                     // artist's), drifting; the cover itself rides in the song's band.
                     let pic = Ground.hubs.pick?.ref ?? s.art
-                    Drifting(key: pic.key) { TileCover(ref: pic, px: 1000) }
+                    Drifting(key: pic.key) { if pic.isPhoto { TileCover(ref: pic, px: 1000) } else { TreatedArt(pic, .muted) } }
                         .frame(width: g.size.width, height: g.size.height)
                         .clipped()
                         .id(pic.key)

@@ -274,7 +274,7 @@ final class MockLastFM: @unchecked Sendable {
         case "user.getfriends":
             // Six friends for the build's friends tile (his real account has 55).
             let names = ["northwindow", "harbourlights", "tinmarlowe", "kestrelbloom", "lowtideclub", "papermoth"]
-            return ["friends": ["user": names.map { ["name": $0, "image": image("avatar")] }, "@attr": ["total": "\(names.count)"]]]
+            return ["friends": ["user": names.enumerated().map { ["name": $1, "image": image($0 == 0 ? "avatar" : "cover-\(40 + $0 * 5)")] }, "@attr": ["total": "\(names.count)"]]]
         case "user.getrecenttracks" where params["user"] != nil && params["user"] != profileName:
             // A friend's latest: a run of his own plays picked by the name (as many as asked, as Last.fm gives up to the limit;
             // one alone left the friend's "lately" a single row on an empty page, run 164 review), the first of them listening now.

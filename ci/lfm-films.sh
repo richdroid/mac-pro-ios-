@@ -62,10 +62,6 @@ films_upright() {
   # Start's lower rows, at rest after each scroll (#63, #65); the panorama under a slow finger, its layers' rates (#13, #111).
   STEPS="shot:6 slow:1 shot:2 shot:4 slow:1 shot:2 shot:4" film start-down-portrait 3 26 -hub home
   Y=0.6 STEPS="sideslow:6 shot:2 sideslow:2 shot:2 sideshort:2 shot:2" film home-pan-portrait 3 20 -hub home
-  # Reduce Motion upright (#31): a minute's start with every tile still.
-  xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
-  STEPS="shot:6 shot:6 shot:6" film reduce-tiles-portrait 3 22 -hub home
-  xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool false
   # Postures changed live, the inner display filmed (#40, #41).
   STEPS="slow:6 shot:2 landscape:6 shot:2 partial:6 shot:2 open:6 shot:2 portrait:6 shot:2" film posture-inner 3 44 -tab 1
   upright

@@ -792,10 +792,10 @@ struct LiveTile<Front: View, Back: View>: View {
             }
             // Over a picture, a low shade under the name instead of a shadow (WP7's tiles have none; a text shadow was drawn
             // off screen in every frame the start screen moved).
-            // Every front gets a foot gradient (black 0 → 0.55 over its lower 40 %), so the name reads on any picture
+            // Every front gets a foot gradient (black 0 → 0.7 over its lower 40 %), so the name reads on any picture
             // (fable-audit-1209 fix 8: "friends" on bright stripes with no ground).
             if isFront || twin {
-                LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
                     .frame(height: g.size.height * 0.4).frame(maxWidth: .infinity).allowsHitTesting(false)
             }
             // Only on the picture's side: the back's words say what the tile is (run 135 gate: "this week" under its words).

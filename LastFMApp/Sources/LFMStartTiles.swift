@@ -641,7 +641,7 @@ struct ReportLiveTile: View {
             // The bars over the week's artist, darkened, never a big number on flat colour (Richard 12-04 "knockoff
             // territory"; fidelity-audit-1214 F28, run 144 home-open: "769" on flat magenta).
             ZStack {
-                if let backdrop { TileCover(ref: backdrop, px: 300).overlay(Color.black.opacity(0.5)) }
+                if let backdrop { BackCover(ref: backdrop).overlay(Color.black.opacity(0.5)) }
                 TileBars(values: bars, figure: number(s.now))
             }
         } back: {
@@ -776,7 +776,7 @@ struct FriendsLiveTile: View {
         let own = heard.compactMap(\.avatar)
         let faces = Set(own).count >= max(2, own.count / 2)
         return heard.filter { !$0.track.isEmpty && $0.image != nil }.prefix(12).map { f in
-            TileCard(ref: f.cover, title: f.name.lowercased(), line: "\(f.track) · \(f.artist)",
+            TileCard(ref: f.cover, title: f.name.lowercased(), line: f.track, more: f.artist,
                      note: f.now ? "listening now" : ago(f.when),
                      face: faces ? f.avatar.map { ArtRef(artist: "friend " + f.name, album: "", url: $0) } : nil)
         }

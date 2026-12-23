@@ -108,7 +108,7 @@ struct FlipMosaic: View {
             .onAppear { setUp(slots.count) }
             .onChange(of: slots.count) { _, n in setUp(n); join(n) }
             .onChange(of: refs) { old, new in carry(old, new, slots.count); join(slots.count) }
-            .task(id: w8) { join(slots.count) }
+            .task(id: w8) { join(slots.count); await weed(slots.count) }
         }
         .background(FrameProbe(box: box).allowsHitTesting(false))
         .onDisappear { MosaicClock.shared.leave(me) }
@@ -193,6 +193,23 @@ struct FlipMosaic: View {
         guard !offscreen, n > 0, refs.count > n else { MosaicClock.shared.leave(me); return }
         MosaicClock.shared.join(me, tile: tile, cells: w8 ? 1 : n, box) { if w8 { await cycle(n) } else { await flip(n) } }
     }
+    // A cover that can't be had (no address, none found) gives its place to one that can: no stand-in disc is left on a tile
+    // while there is a real picture to show.
+    private func weed(_ n: Int) async {
+        guard !offscreen, n > 0, refs.count > n else { return }
+        var spare = Array(refs.indices.dropFirst(n))
+        for i in 0..<n {
+            guard i < cells.count, cells.count == n else { return }
+            let at = cells[i].front % refs.count
+            guard await ArtStore.shared.image(refs[at], px: px) == nil else { continue }
+            while let k = spare.first {
+                spare.removeFirst()
+                guard k < refs.count, await ArtStore.shared.image(refs[k], px: px) != nil else { continue }
+                if i < cells.count, cells[i].angle == 0, !cells.contains(where: { $0.front == k }) { cells[i] = Cell(front: k, back: k) }
+                break
+            }
+        }
+    }
     // One picture turns to one that isn't on the tile, decoded first: it never turns to a stand-in.
     private func flip(_ n: Int) async {
         guard cells.count == n else { return }
@@ -246,6 +263,8 @@ struct TileCard: Equatable {
     let ref: ArtRef
     let title: String
     let line: String
+    // What follows the line where there is room for it (a wide tile, the peek).
+    var more = ""
     // Small, at the top: when.
     var note = ""
     // The friend's own picture, when they have one.
@@ -267,14 +286,14 @@ struct CycleTile: View {
         } else {
             let front = cards[a % cards.count], back = cards[b % cards.count], words = w8 ? cards[said % cards.count] : front
             LiveTile(id: id, name: name, fill: tileColor(front.ref),
-                     w8Face: W8Face(icon: icon, header: words.title, body: words.line + (words.note.isEmpty ? "" : "\n" + words.note), picture: true, backdrop: words.ref),
+                     w8Face: W8Face(icon: icon, header: words.title, body: words.line + (words.more.isEmpty ? "" : "\n" + words.more) + (words.note.isEmpty ? "" : "\n" + words.note), picture: true, backdrop: words.ref),
                      twin: true, turned: { side in turned(side) }) {
                 CardFace(card: front, words: !w8)
             } back: {
                 CardFace(card: back, words: !w8)
             }
             .task(id: cards.first) { if let c = cards.dropFirst().first { _ = await ArtStore.shared.image(c.ref, px: 400) } }
-            .accessibilityLabel("\(name): \(front.title), \(front.line)")
+            .accessibilityLabel("\(name): \(front.title), \(front.line) \(front.more)")
         }
     }
     private func turned(_ side: Int) {
@@ -312,7 +331,7 @@ struct CardFace: View {
                     }
                     VStack(alignment: .leading, spacing: 0) {
                         Text(card.title).font(.zune(size: 21 * k)).foregroundStyle(.white).lineLimit(1)
-                        Text(card.line).font(.zune(size: 15 * k)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                        Text(card.line + (g.size.width > g.size.height * 1.5 && !card.more.isEmpty ? " · " + card.more : "")).font(.zune(size: 15 * k)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
                     }
                     .padding(.horizontal, 10).padding(.bottom, 30)
                 }
