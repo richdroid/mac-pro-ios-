@@ -1222,6 +1222,8 @@ struct WPScroll<Content: View>: View {
     // laid out again at the new width (clamped, often to its top) before it goes: that is written under the new width now,
     // never over the posture it came from.
     @State private var seen: CGFloat = 0
+    // The same, for the rows that are made while the page is scrolled (ClearOfBox).
+    @State private var down = ScrolledDown()
     // How far the page can scroll, and (run 185, #41: his place lost between folded and upright) a place owed as a share of
     // it: the two are one page in Windows Phone's layout at two widths, so a place kept in one is found in the other as the
     // same share of the way down, until he scrolls there himself.
@@ -1249,7 +1251,7 @@ struct WPScroll<Content: View>: View {
         // whole, never of each piece.
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
-                VStack { content() }.modifier(Compressed(ends: ends))
+                VStack { content() }.environment(\.scrolledDown, down).modifier(Compressed(ends: ends))
                     .overlay(alignment: .top) { Color.clear.frame(height: 1).id(WPScrollTop.id) }
             }
             .scrollPosition($place)
@@ -1262,7 +1264,7 @@ struct WPScroll<Content: View>: View {
             // scroll of his: that clamp landed in the store over the place he left. A clamp changes no scroll phase, so a
             // place read as a scroll settles is always one he scrolled to (or a panorama landing put it at).
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
-                seen = y
+                seen = y; down.y = y
             }
             .onScrollPhaseChange { old, new in
                 guard new == .idle, old != .idle, pending == nil, let k = keyed else { return }
