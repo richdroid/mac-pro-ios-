@@ -30,7 +30,7 @@ extension Route {
 // the first build). A touch that turns out to be a scroll has only read a story nobody opens: kept for the next few taps,
 // then let go.
 @MainActor enum Ahead {
-    final class Spot { let route: Route; init(_ r: Route) { route = r } }
+    final class Spot { let route: Route; let seed: ArtRef?; init(_ r: Route, _ s: ArtRef?) { route = r; seed = s } }
     #if canImport(UIKit)
     private static let spots = NSMapTable<FrameBox, Spot>(keyOptions: .weakMemory, valueOptions: .strongMemory)
     #endif
@@ -38,10 +38,24 @@ extension Route {
     private static var order: [String] = []
 
     // A row that opens a page, by the place it is drawn at (Opens).
-    static func add(_ box: FrameBox, _ route: Route) {
+    static func add(_ box: FrameBox, _ route: Route, seed: ArtRef? = nil) {
         #if canImport(UIKit)
-        if spots.object(forKey: box)?.route != route { spots.setObject(Spot(route), forKey: box) }
+        if spots.object(forKey: box)?.route != route { spots.setObject(Spot(route, seed), forKey: box) }
         #endif
+    }
+    // The ground the row's page will open on, as Route.ground will say it at the tap. The tap is what puts the row's cover in
+    // Seed.art (Opens), over whatever another row left there, so here the row's own cover comes first.
+    private static func ground(_ r: Route, _ seed: ArtRef?) -> ArtRef? {
+        switch r {
+        case .artist(let a):
+            return ArtistPhotos.shared.photo(a) ?? ArtistPage.kept[a]?.cover ?? seed ?? Seed.art[a]
+        case .album(let a, let l):
+            if let p = ArtistPhotos.shared.photo(a) { return p }
+            guard let url = seed?.url ?? Seed.art[a + "|" + l]?.url else { return nil }
+            return ArtRef(artist: a, album: l, url: url)
+        case .track(let s):
+            return ArtistPhotos.shared.photo(s.artist) ?? s.art
+        }
     }
     // His story with an artist, if it was read ahead of the tap: the page takes it in its first frame.
     static func story(artist: String) -> Story? { stories[artist] }
@@ -50,15 +64,17 @@ extension Route {
     static func touch(_ p: CGPoint) {
         #if canImport(UIKit)
         guard !PushTurn.shared.busy else { return }
-        var best: (route: Route, area: CGFloat)?
+        var best: (route: Route, seed: ArtRef?, area: CGFloat)?
         let boxes = spots.keyEnumerator()
         while let b = boxes.nextObject() as? FrameBox {
             guard let v = b.view, v.window != nil, let s = spots.object(forKey: b) else { continue }
             let f = b.frame
             guard f.width > 0, f.height > 0, f.contains(p) else { continue }
             let area = f.width * f.height
-            if best == nil || area < best!.area { best = (s.route, area) }
+            if best == nil || area < best!.area { best = (s.route, s.seed, area) }
         }
+        // The page's ground baked while the press lasts, off the main thread (Calm.ahead).
+        if let b = best { Calm.ahead(ground(b.route, b.seed)) }
         guard case .artist(let a)? = best?.route, stories[a] == nil, ArtistPage.kept[a]?.story == nil else { return }
         ArtistPage.prefetch(a)
         guard let read = ArtistPage.early[a] else { return }

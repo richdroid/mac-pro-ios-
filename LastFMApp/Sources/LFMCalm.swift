@@ -23,6 +23,23 @@ import SwiftUI
         keep(ref.key, b)
         return b
     }
+    // Baked ahead of the page, off the main thread: as the finger comes down on a row (Ahead, LFMTap.swift) the ground its
+    // page will open on is made from the cover the row already shows, so neither the tap (PushTurn's ground under the leaving
+    // page) nor the page's first build bakes it on the main thread. Measured on the Mac (12-23, pages built off screen with a
+    // sampler on the main thread): the bake was the largest single piece of our own work in the 1.5 s after an artist's or an
+    // album's page was first made. If the tap comes before it is done, `ready` bakes it there as it always did.
+    private static var baking: Set<String> = []
+    static func ahead(_ ref: ArtRef?) {
+        guard let ref, !ref.isPhoto, kept[ref.key] == nil, !baking.contains(ref.key),
+              let i = ArtStore.shared.cached(ref, px: 300) ?? ArtStore.shared.cachedNear(ref, px: 300) ?? ArtStore.shared.cached(ref, px: 1000) else { return }
+        let k = ref.key
+        baking.insert(k)
+        Task { @MainActor in
+            let b = await Task.detached(priority: .userInitiated, operation: { bake(i) }).value
+            baking.remove(k)
+            if let b, kept[k] == nil { keep(k, b) }
+        }
+    }
     private static func keep(_ k: String, _ b: Bake) {
         if kept[k] == nil { order.append(k) }
         kept[k] = b
