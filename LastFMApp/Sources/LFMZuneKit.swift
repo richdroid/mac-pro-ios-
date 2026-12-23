@@ -755,7 +755,7 @@ struct LiveTile<Front: View, Back: View>: View {
                     ZStack {
                         base
                         if let b = w8Face?.backdrop { BackCover(ref: b) } else { front().frame(width: g.size.width, height: h).clipped() }
-                        Color.black.opacity(0.8)
+                        Color.black.opacity(w8Face?.backdrop != nil ? 0.66 : 0.8)
                         back()
                     }
                         .frame(width: g.size.width, height: h)
@@ -784,7 +784,8 @@ struct LiveTile<Front: View, Back: View>: View {
                 // its mosaic: run 135 gate, the bars and a ghost "769" read through the words). No picture yet: the solid ground.
                 if let b = w8Face?.backdrop, !twin {
                     BackCover(ref: b)
-                    Color.black.opacity(0.76)
+                    // Light enough that it is still seen to be a picture.
+                    Color.black.opacity(0.62)
                 } else {
                     (ground == .clear ? Z.magenta : ground).mix(with: .black, by: 0.45)
                 }

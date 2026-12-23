@@ -1169,7 +1169,7 @@ struct DiscoverLiveTile: View {
                      w8Face: W8Face(icon: "sparkles", header: r.name, body: "for you" + (r.because.first.map { "\nbecause you play \($0)" } ?? ""), picture: true, backdrop: covers.first)) {
                 FlipMosaic(tile: "discover", refs: covers, shape: .strip, px: 300)
             } back: {
-                DropWords(title: "for you: \(r.name)", line: r.because.first.map { "because you play \($0)" } ?? "")
+                DropWords(title: r.name, line: r.because.first.map { "for you, because you play \($0)" } ?? "for you")
             }
         } else {
             LiveTile(id: "discover", name: "discover", w8Face: W8Face(icon: "sparkles")) { TileIcon(name: "sparkles") } back: { TileIcon(name: "sparkles") }
