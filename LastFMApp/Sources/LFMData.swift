@@ -739,6 +739,24 @@ extension HistoryDB {
     }
 }
 
+extension HistoryDB {
+    // A list of Last.fm's with his own plays of each thing on it, counted in one look for all of its albums and one for its songs.
+    func withHis(_ list: [Entry]) -> [Entry] {
+        var n: [String: Int] = [:]
+        func key(_ artist: String, _ name: String) -> String { artist.lowercased() + "\u{1}" + name.lowercased() }
+        for (kind, column) in [(Kind.albums, "album"), (Kind.tracks, "track")] where list.contains(where: { $0.kind == kind }) {
+            rows("SELECT artist, \(column), COUNT(*) FROM plays GROUP BY artist, \(column)", []) { n["\(kind.rawValue)" + key(text($0, 0), text($0, 1)), default: 0] += int($0, 2) }
+        }
+        let artists = playsOf(artists: list.filter { $0.kind == .artists }.map(\.artist))
+        return list.map { e in
+            var plays = e.kind == .artists ? artists[e.artist.lowercased()] ?? 0 : n["\(e.kind.rawValue)" + key(e.artist, e.title)] ?? 0
+            // (Plays kept under the artist's other name are his plays of it too, as in playsOf.)
+            if e.kind != .artists, let other = nowAnyCase(e.artist) { plays += n["\(e.kind.rawValue)" + key(other, e.title)] ?? 0 }
+            return Entry(kind: e.kind, artist: e.artist, album: e.album, track: e.track, plays: plays, image: e.image, rank: e.rank)
+        }
+    }
+}
+
 extension Entry {
     // The same key HistoryDB.ranks gives a name, to find it in the stretch before.
     var rankKey: String { kind == .artists ? artist + "\u{1}" : kind == .albums ? artist + "\u{1}" + album : artist + "\u{1}" + track }
