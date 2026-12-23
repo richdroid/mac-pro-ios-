@@ -15,17 +15,31 @@ import SwiftUI
 // say one thing (gate B on r31, B1). Its glass keeps the width of its longer words, so nothing but the words changes.
 struct TelevisionKey: View {
     @Environment(TVModel.self) var model
-    private func words(_ t: String) -> some View {
-        Label(t, systemImage: "rectangle.2.swap").font(.title3.weight(.semibold)).lineLimit(1)
+    private static let ask = "Switch to Google TV"
+    private func words(_ t: String, lines: Int) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "rectangle.2.swap")
+            Text(t).multilineTextAlignment(.leading).lineLimit(lines).minimumScaleFactor(lines == 1 ? 1 : 0.6)
+        }
+        .font(.title3.weight(.semibold))
+    }
+    private func face(_ asked: Bool, lines: Int) -> some View {
+        ZStack {
+            words(Self.ask, lines: lines).hidden()
+            words(asked ? "Switching…" : Self.ask, lines: lines).contentTransition(.opacity)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 8)
     }
     var body: some View {
         let asked = model.powerAsk?.want == .here
         Button { model.pressPower(.here) } label: {
-            ZStack {
-                words("Switch to Google TV").hidden()
-                words(asked ? "Switching…" : "Switch to Google TV").contentTransition(.opacity)
+            // On one line where the dial has room for it, on two where it hasn't (folded on its side, or larger text): never
+            // cut to "Switch to Goo…" (gate A on r33), the only key on the pad there.
+            ViewThatFits(in: .horizontal) {
+                face(asked, lines: 1).fixedSize()
+                face(asked, lines: 2)
             }
-            .padding(.horizontal, 20).frame(height: 60)
+            .frame(minHeight: 60)
         }
         .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())
         .disabled(asked)

@@ -3161,7 +3161,10 @@ struct StartingNote: View {
             if s.failed {
                 // Never reached the Mac: the stream isn't at fault, so the way on is the same send again.
                 Button { model.tick(); if s.againWhy != nil { model.tryAgain() } else { model.chooseAnother() } } label: {
-                    Text(s.againWhy.map { "\($0) · Try again" } ?? (s.tries > 1 ? "None of those started · Choose another" : "That stream didn’t start · Choose another")).font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(height: 44)
+                    Text(s.againWhy.map { "\($0) · Try again" } ?? (s.tries > 1 ? "None of those started · Choose another" : "That stream didn’t start · Choose another")).font(.subheadline.weight(.semibold))
+                        // Two lines beside the pad (folded on its side), where one is cut.
+                        .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.7)
+                        .padding(.horizontal, 18).frame(height: 44)
                 }
                 .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())
                 .transition(.opacity)
