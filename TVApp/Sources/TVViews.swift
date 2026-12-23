@@ -1315,7 +1315,7 @@ struct MirrorView: View {
         // What the picture is drawn from, for the build's logs (gate brief r12, A: the folded cold open's cut had no trace).
         let source: String = {
             func name(_ u: URL?) -> String { u.map { $0.lastPathComponent.isEmpty ? $0.absoluteString : $0.lastPathComponent } ?? "none" }
-            if bare { return "title card (turn ran out) for " + name(next) }
+            if bare { return "plain ground (turn ran out) for " + name(next) }
             if let film { return (model.staleStatus ? "kept " : film == next ? "fresh " : "held ") + name(film) + (film != next ? ", waiting for " + name(next) : "") }
             if let s = model.starting, !s.played { return "starting" }
             if model.mirrorLive && model.filmOnScreen && next == nil && !lookingUp { return "no poster" }
@@ -1324,8 +1324,10 @@ struct MirrorView: View {
         ZStack {
             Color.black.opacity(0.35).zIndex(-2)
             if bare && !goingBlack {
-                TitleCard(title: model.status?.session?.showName ?? model.nowMusic?.title ?? "")
-                    .transition(.pictureSwap)
+                // The plain ground, with nothing written on it: the name stands at its top left already, and written again in
+                // the middle it was a stand-in card that came and went before the cover (gate A on r33: song-end-folded
+                // 12.263-12.735 s).
+                Color.black.opacity(0.25).transition(.pictureSwap)
             } else if let film {
                 PosterOnBlur(url: film)
                 // The kept picture at full strength from the first frame, unless the kept reading is truly old (gate A on r8,
