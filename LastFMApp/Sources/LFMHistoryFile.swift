@@ -80,6 +80,14 @@ enum HistoryFile {
         return h
     }
 
+    // Whether a stretch read again from Last.fm may take the place of what is kept for it (HistorySync.recheck): only an
+    // answer that says how many plays the stretch holds and brought every one of them, and never nothing at all in place
+    // of plays that are kept. Anything less is added to what is kept, and takes nothing out.
+    static func whole(total: Int?, got: Int, kept: Int) -> Bool {
+        guard let total, total >= 0, got >= total else { return false }
+        return got > 0 || kept == 0
+    }
+
     // One question with one number for its answer; nil when it was refused. (The tests' and the standing's small asks.)
     static func number(_ db: OpaquePointer?, _ sql: String) -> Int? {
         var s: OpaquePointer?

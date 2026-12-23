@@ -452,15 +452,27 @@ actor HistoryDB {
         let to = Int(Date().timeIntervalSince1970)
         var all: [Row] = []
         var page = 1
+        var total: Int?
         while page < 60 {
             guard let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "\(page)", "from": "\(since)", "to": "\(to)"], keep: false, lane: .background) else { return }
             let rows = await Self.parse(j)
             all += rows
+            if page == 1 { total = j["recenttracks"]["@attr"]["total"].int }
             let pages = j["recenttracks"]["@attr"]["totalPages"].int ?? 1
             if page >= pages || rows.isEmpty { break }
             page += 1
         }
         guard page < 60 else { return }
+        // An answer with nothing in it, or a page short, is no error to the lines above (a 200 with an empty list passes them
+        // all), and this runs at every launch: what it did bring is kept, so a backdated play still arrives, and nothing is
+        // taken out. Before, such an answer would have emptied his last two weeks (the streak, the week, "your day", the widgets).
+        let kept = await HistoryDB.shared.known { $0.between(since, to + 1) }
+        guard let kept, HistoryFile.whole(total: total, got: all.count, kept: kept) else {
+            HistoryFile.say("history: the last days read again came short (\(all.count) of \(total.map { String($0) } ?? "no count")); nothing taken out")
+            let added = await HistoryDB.shared.insert(all)
+            if added != 0 { read += added; save(); onProgress?() }
+            return
+        }
         let change = await HistoryDB.shared.replace(from: since, to: to, with: all)
         if change != 0 { read = max(0, read + change); save(); onProgress?() }
     }

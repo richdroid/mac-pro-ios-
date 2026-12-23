@@ -485,5 +485,17 @@ do {
     HistoryFile.listen { _ in }
 }
 
+// The last two weeks read again at every launch (HistorySync.recheck): only a whole answer may take the place of what is
+// kept. An answer of 200 with nothing in it, or a page short, would have emptied the stretch.
+do {
+    check(HistoryFile.whole(total: 412, got: 412, kept: 409), "recheck: a whole answer replaces the stretch")
+    check(HistoryFile.whole(total: 412, got: 413, kept: 409), "recheck: a play that arrived between two pages is still whole")
+    check(!HistoryFile.whole(total: nil, got: 0, kept: 409), "recheck: an answer with no count takes nothing out")
+    check(!HistoryFile.whole(total: nil, got: 200, kept: 409), "recheck: plays with no count take nothing out")
+    check(!HistoryFile.whole(total: 412, got: 200, kept: 409), "recheck: a page short takes nothing out")
+    check(!HistoryFile.whole(total: 0, got: 0, kept: 409), "recheck: nothing at all never replaces plays that are kept")
+    check(HistoryFile.whole(total: 0, got: 0, kept: 0), "recheck: two weeks with nothing played, nothing kept, is whole")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
