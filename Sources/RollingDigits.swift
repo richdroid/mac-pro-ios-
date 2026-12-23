@@ -5,7 +5,7 @@ import SwiftUI
 enum LiveMotion {
     static var still: Bool {
         #if canImport(UIKit)
-        return UIAccessibility.isReduceMotionEnabled || ProcessInfo.processInfo.isLowPowerModeEnabled
+        return UIAccessibility.isReduceMotionEnabled
         #else
         return false
         #endif
