@@ -182,6 +182,9 @@ actor HistoryDB {
         return k
     }
     func count() -> Int { var n = 0; rows("SELECT COUNT(*) FROM plays") { n = int($0, 0) }; return n }
+    // The catch-up's mark (the newest play up to which every play is kept; nil before the first catch-up of a file) and
+    // the newest play in the file; nil if the file refused.
+    func caught() -> (mark: Int?, newest: Int?)? { known { (Int($0.meta("caught") ?? ""), $0.newest()) } }
     func newest() -> Int? { var n: Int?; rows("SELECT MAX(uts) FROM plays") { n = sqlite3_column_type($0, 0) == SQLITE_NULL ? nil : int($0, 0) }; return n }
     func dayCounts() -> [Int: Int] { var d: [Int: Int] = [:]; rows("SELECT day, COUNT(*) FROM plays GROUP BY day") { d[int($0, 0)] = int($0, 1) }; return d }
     func hourCounts(since: Int = 0) -> [Int] { var h = [Int](repeating: 0, count: 24); rows("SELECT hour, COUNT(*) FROM plays WHERE uts >= ? GROUP BY hour", [since]) { h[max(0, min(23, int($0, 0)))] = int($0, 1) }; return h }
@@ -427,19 +430,42 @@ actor HistoryDB {
         onProgress?()
     }
 
-    // After the first read, only what's new since the newest play kept.
+    // After the first read, only what's new since the mark: the newest play up to which every play is kept (CatchUpRun,
+    // LFMHistoryFile.swift). The mark is the file's own ("caught"), set from its newest play the first time, and moved
+    // only by a catch-up that was whole; whatever else puts plays in the file (a catch-up that failed half-way, the two
+    // weeks read again, the plays seen on screen) never moves it, so nothing behind them is ever skipped.
     func catchUp() async {
         let db = HistoryDB.shared
-        guard let newest = await db.newest() else { caughtUp = true; return }
-        var page = 1
-        while page < 50 {
-            guard let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "\(page)", "from": "\(newest + 1)"], keep: false, lane: .background) else { return }
+        guard let stand = await db.caught() else { return }
+        guard let mark = stand.mark ?? stand.newest else { caughtUp = true; return }
+        let refused = await db.misses
+        if stand.mark == nil { await db.setMeta("caught", "\(mark)") }
+        var run = CatchUpRun(mark: mark)
+        var page: Int? = 1
+        var away = false
+        while let p = page {
+            guard let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "\(p)", "from": "\(run.from)"], keep: false, lane: .background) else {
+                away = true; page = run.took(nil); break
+            }
             let rows = await Self.parse(j)
             read += await db.insert(rows)
-            let pages = j["recenttracks"]["@attr"]["totalPages"].int ?? 1
-            if page >= pages || rows.isEmpty { break }
-            page += 1
+            let attr = j["recenttracks"]["@attr"]
+            page = run.took((rows.map(\.uts), attr["total"].int, attr["totalPages"].int))
         }
+        // Not whole (a request failed, an answer came short or without its count), or the file refused a page: what came
+        // is kept and the mark stays, so the whole stretch is asked for again. After a request that failed, the next time
+        // the app looks at what's on (as before); after answers that all came but fell short of Last.fm's own count, at
+        // the next launch, not at every look (the mark is safe either way).
+        guard run.whole, await db.misses == refused else {
+            // (Last.fm simply not reached at the first page is ordinary and says nothing.)
+            if !away || run.page > 1 {
+                HistoryFile.say("history: catch-up not whole (page \(run.page), \(run.got) of \(run.total.map { String($0) } ?? "no count")); asked again \(away ? "soon" : "at the next launch")")
+            }
+            if !away { caughtUp = true }
+            if run.got > 0 { save(); onProgress?() }
+            return
+        }
+        if run.mark != mark { await db.setMeta("caught", "\(run.mark)") }
         caughtUp = true
         save()
         onProgress?()

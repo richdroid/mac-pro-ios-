@@ -497,5 +497,76 @@ do {
     check(HistoryFile.whole(total: 0, got: 0, kept: 0), "recheck: two weeks with nothing played, nothing kept, is whole")
 }
 
+// The catch-up (HistorySync.catchUp, CatchUpRun): three weeks away, 1,500 plays on eight pages, newest first, and the
+// request for page 3 fails once. The way it was (the mark is the newest play in the file) never asks for pages 3 to 8
+// again; with the mark kept apart, and moved only by a whole catch-up, the next one brings them all.
+do {
+    // Last.fm's side: plays one a minute, as their times; `from` is the oldest second wanted.
+    let last = 1_800_000_000
+    let played = (0..<1500).map { last - $0 * 60 }                       // newest first
+    func answer(_ from: Int, _ page: Int, bare: Bool = false, short: Int = 0) -> (uts: [Int], total: Int?, pages: Int?) {
+        let all = played.filter { $0 >= from }
+        let rows = Array(all.dropFirst((page - 1) * 200).prefix(200).dropLast(short))
+        return bare ? ([], nil, nil) : (rows, all.count, max(1, (all.count + 199) / 200))
+    }
+    let before = played.last! - 60                                        // the newest play kept before he went away
+    // Control, the way it was: from the file's newest play, stop at the first failure, the kept plays move "newest".
+    var kept: Set<Int> = [before]
+    func oldWay(failAt: Int?) {
+        let from = kept.max()! + 1
+        var page = 1
+        while page < 50 {
+            if page == failAt { return }
+            let a = answer(from, page)
+            kept.formUnion(a.uts)
+            if page >= (a.pages ?? 1) || a.uts.isEmpty { break }
+            page += 1
+        }
+    }
+    oldWay(failAt: 3); oldWay(failAt: nil); oldWay(failAt: nil)
+    check(kept.count < played.count + 1, "catch-up: control, the way it was leaves a hole after one failed page", "\(played.count + 1 - kept.count) plays never asked for")
+
+    // The app's way: CatchUpRun, its mark kept apart.
+    var file: Set<Int> = [before]
+    var mark = before
+    @discardableResult func run(failAt: Int? = nil, bareAt: Int? = nil, shortAt: Int? = nil) -> CatchUpRun {
+        var r = CatchUpRun(mark: mark)
+        var page: Int? = 1
+        while let p = page {
+            if p == failAt { page = r.took(nil); break }
+            let a = answer(r.from, p, bare: p == bareAt, short: p == shortAt ? 50 : 0)
+            file.formUnion(a.uts)
+            page = r.took(a)
+        }
+        mark = r.mark
+        return r
+    }
+    let first = run(failAt: 3)
+    check(!first.whole && mark == before, "catch-up: a failed page leaves the mark where it was", "mark moved \(mark - before) s")
+    check(file.count == 401, "catch-up: and what did come is kept", "\(file.count)")
+    // The two weeks read again, or the plays seen on screen, put newer plays in the file meanwhile: the mark is not theirs.
+    file.insert(last + 600)
+    let second = run()
+    check(second.whole && file.isSuperset(of: played), "catch-up: the next one brings every play since the mark", "\(played.filter { !file.contains($0) }.count) missing")
+    check(mark == last, "catch-up: and the mark moves to the newest play it brought", "\(mark - last)")
+    // Nothing new: whole, and the mark stays.
+    let third = run()
+    check(third.whole && third.got == 0 && mark == last, "catch-up: nothing new is whole and moves nothing")
+    // An answer with nothing in it and no count, and a page short, are not whole and move nothing.
+    mark = before; file = [before]
+    check(!run(bareAt: 1).whole && mark == before, "catch-up: an answer with no count is not whole")
+    check(!run(shortAt: 2).whole && mark == before, "catch-up: a page short is not whole")
+    check(run().whole && file.isSuperset(of: played) && mark == last, "catch-up: and the whole one after them loses nothing")
+    // More than 49 pages away (the old limit, about three months of his listening): every page is asked for.
+    let long = (0..<12_000).map { last - $0 * 60 }
+    var r = CatchUpRun(mark: long.last! - 60), page: Int? = 1, seen = 0
+    while let p = page {
+        let rows = Array(long.dropFirst((p - 1) * 200).prefix(200))
+        seen += rows.count
+        page = r.took((rows, long.count, 60))
+    }
+    check(r.whole && seen == long.count && r.mark == last, "catch-up: sixty pages are read to the last", "\(seen) of \(long.count)")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
