@@ -290,8 +290,31 @@ jobs:
             shot type-$p $d 10 $M/repisode -tab 0 -pose type
             shot scrub-$p $d 10 $M/rfilm -tab 0 -pose scrub
           }
+          # Round 31: a press and its answer (mock scenes rskip, rpressfail, rpower, rpowerstuck, rsongend), pressed by the app's
+          # own "-press what@seconds" (seconds after launch; each calls what its key calls and logs "press ..." in the swipe
+          # log). First of everything, so a run cut short still has them.
+          pressfilm() { local name=$1 scene=$2; shift 2; curl -s $M/$scene/reset > /dev/null; film $name $D_ $SECS $M/$scene "$@"; }
+          presses() {
+            local D_=$1 p=$2 SECS
+            # One next; then two 0.4 s apart, which must skip two; then previous. The Remote, and Music.
+            SECS=28 pressfilm skip-$p rskip -tab 0 -press next@9,next@15,next@15.4,previous@22
+            SECS=18 pressfilm skip-music-$p rskip -tab 2 -press next@9
+            # Off, then on again once it's asleep; then a TV that takes the key and stays on (the note at 10 s).
+            SECS=26 pressfilm power-$p rpower -tab 0 -press power@9,power@17
+            SECS=25 pressfilm power-stuck-$p rpowerstuck -tab 0 -press power@9
+            # Every key refused after 0.4 s: next, then pause, then Power, each put back with its note.
+            SECS=26 pressfilm press-fail-$p rpressfail -tab 0 -press next@9,play@14,power@19
+            # Mint's queue: shuffle and Remove refused; then Play next taken.
+            SECS=21 pressfilm queue-fail-$p rpressfail -tab 2 -pose queueopen -press shuffle@11,remove@16
+            SECS=15 pressfilm queue-add-$p rskip -tab 2 -press addnext@9
+            # TV settings: a switch the TV never got.
+            SECS=17 pressfilm setting-fail-$p rpressfail -tab 9 -pose tvsettings -press setting@11
+            # Mint behind the home screen, its song running out by the clock alone: picture, words and keys turn together.
+            SECS=28 pressfilm song-end-$p rsongend -tab 0
+          }
           flows() {
             local d=$1 p=$2
+            has presses && presses $d $p
             if has flick; then
               flickfilm flick-$p fnormal $d
               flickfilm flick-slow-$p fslow $d
