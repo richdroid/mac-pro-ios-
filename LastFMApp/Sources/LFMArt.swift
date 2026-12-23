@@ -503,7 +503,8 @@ struct ArtView: View {
             let wait = ArtWait.begin()
             let got = await ArtStore.shared.image(ref, px: px)
             // Not all of a page's covers in one turn of the main thread (ArtTurn).
-            if got != nil { await ArtTurn.mine() }
+            // (Not one whose row has gone by: after a fling those would stand in line before the covers he is looking at.)
+            if got != nil, !Task.isCancelled { await ArtTurn.mine() }
             ArtWait.end(wait)
             // (The wait outlived the view, or its picture is another by now: that one's own task sets it.)
             if Task.isCancelled { return }

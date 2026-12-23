@@ -1,5 +1,7 @@
 import Foundation
 import SQLite3
+import CoreGraphics
+import ImageIO
 
 // Scrobbling's rules (LastFMApp/Sources/LFMScrobbleRules.swift), tested on their own: ci/lfm-rules-test.sh.
 // One case per fault the 12-14 function audit found (~/.local/share/rotfix/function-audit-1214.md, S1-S4).
@@ -1117,6 +1119,118 @@ do {
     check(T.letGo(ended: false, sized: true, since: 0.06, ran: nil, lasts: 0) == "window at its size" && T.letGo(ended: false, sized: false, since: 2.1, ran: nil, lasts: 0) == "no turn came", "turn: a fold with no turn; one that never came")
     // The window still in its old shape, or the turn still playing: no page yet, however well it draws.
     check(!T.comesIn(freed: 0.5, frames: 0.2, onTime: 9, ended: true, sized: false, ran: 0.6, lasts: 0.4) && !T.comesIn(freed: 0.2, frames: 0.1, onTime: 5, ended: false, sized: true, ran: 0.5, lasts: 0.4), "turn: no page into a turn still going")
+}
+
+// His plays of what Last.fm names, whatever capitals it names it in (LFMPlaysOf.swift).
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rules-plays-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let w = HistoryFile.openWriter(dir.appendingPathComponent("h.sqlite").path)
+    check(PlaysOf.spellings(w)?.isEmpty == true, "his plays of: none in a file with none")
+    // (Two of them the same letters set two ways: one letter with its accent, and a letter and an accent after it.)
+    let artists = ["The xx", "the XX", "Björk", "BJÖRK", "Bjo\u{308}rk", "björk ", "Étoile", "étoile", "CHVRCHES", "Chvrches", "A", "a", "Zed", "Ⅷ"]
+    let songs = ["Intro", "INTRO", "Été", "ÉTÉ", "E\u{301}te\u{301}", "It's", "100%", "a_b"]
+    var kept: [Row] = []
+    for i in 0..<4000 { kept.append(Row(uts: 1_700_000_000 + i * 200, artist: artists[(i * 7 + i / 13) % artists.count], album: ["", "One", "ONE", "Two"][i % 4], track: songs[(i * 5 + i / 11) % songs.count], image: nil)) }
+    HistoryFile.exec(w, "BEGIN"); _ = HistoryFile.put(w, kept, names: [:]); HistoryFile.exec(w, "COMMIT")
+    let names = PlaysOf.spellings(w) ?? [:]
+    check(names.values.reduce(0) { $0 + $1.count } == artists.count && Set(names.keys) == Set(artists.map { $0.lowercased() }), "his plays of: every artist, each way it is written", "\(names)")
+    // Against the plays themselves, counted one by one.
+    var wrong: [String] = []
+    for a in artists + ["THE XX", "BJÖRK", "ÉTOILE", "zed", "nobody"] {
+        let mine = kept.filter { $0.artist.lowercased() == a.lowercased() }, ways = names[a.lowercased()] ?? []
+        if PlaysOf.plays(w, artist: ways) != mine.count { wrong.append(a) }
+        let bySong = PlaysOf.each(.track, w, artist: ways) ?? [:], byAlbum = PlaysOf.each(.album, w, artist: ways) ?? [:]
+        for t in songs + ["intro", "été", "none"] where (bySong[t.lowercased()] ?? 0) != mine.filter({ $0.track.lowercased() == t.lowercased() }).count { wrong.append(a + " / " + t) }
+        for l in ["One", "two", "three"] where (byAlbum[l.lowercased()] ?? 0) != mine.filter({ $0.album.lowercased() == l.lowercased() }).count { wrong.append(a + " // " + l) }
+    }
+    check(wrong.isEmpty, "his plays of: artists, songs and albums in any capitals, accented ones too, as counted one by one", "\(wrong)")
+    // Plain letters: what the question with the case aside answered, song by song.
+    let old = HistoryFile.number(w, "SELECT COUNT(*) FROM plays WHERE artist = 'THE XX' COLLATE NOCASE AND track = 'intro' COLLATE NOCASE") ?? -1
+    check(old > 0 && PlaysOf.each(.track, w, artist: names["the xx"] ?? [])?["intro"] == old, "his plays of: the same count as the slow question gave")
+    // Never a look through every play: each question goes by an index to the artist's own rows.
+    for q in ["SELECT COUNT(*) FROM plays WHERE artist = 'a'", "SELECT track, COUNT(*) FROM plays WHERE artist = 'a' GROUP BY track", "SELECT album, COUNT(*) FROM plays WHERE artist = 'a' GROUP BY album", "SELECT MIN(artist) FROM plays WHERE artist > 'a'"] {
+        var s: OpaquePointer?, plan = ""
+        sqlite3_prepare_v2(w, "EXPLAIN QUERY PLAN " + q, -1, &s, nil)
+        while sqlite3_step(s) == SQLITE_ROW { plan += String(cString: sqlite3_column_text(s, 3)) + "; " }
+        sqlite3_finalize(s)
+        check(plan.contains("SEARCH") && plan.contains("COVERING INDEX") && !plan.contains("SCAN") && !plan.contains("TEMP"), "his plays of: by an index, " + q.prefix(28), plan)
+    }
+    sqlite3_close(w)
+    check(PlaysOf.spellings(nil) == nil && PlaysOf.plays(nil, artist: ["a"]) == nil && PlaysOf.each(.track, nil, artist: ["a"]) == nil, "his plays of: a file that is not open gives no count, not 0")
+}
+
+// A widget's load on a bad network (LFMWidgetData.swift): over in its time with what there is, or the last good one.
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rules-widget-\(UUID().uuidString)")
+    WClient.dir = dir.appendingPathComponent("small"); WClient.lasting = dir.appendingPathComponent("last")
+    for d in [WClient.dir, WClient.lasting] { try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+    defer { try? FileManager.default.removeItem(at: dir) }
+    WClient.account = ("key", "listener")
+    WClient.limit = (asks: 3, cover: 2, whole: 4.5)
+    final class Net: @unchecked Sendable {
+        let lock = NSLock()
+        var answers = true, covers = true, at = 0, most = 0, asked: [String] = [], wait = 0.1
+        func begin(_ s: String) { lock.lock(); at += 1; most = max(most, at); asked.append(s); lock.unlock() }
+        func end() { lock.lock(); at -= 1; lock.unlock() }
+        func reset() { lock.lock(); most = 0; asked = []; lock.unlock() }
+    }
+    let net = Net()
+    let picture: Data = {
+        let c = CGContext(data: nil, width: 900, height: 900, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        c.setFillColor(CGColor(red: 0.8, green: 0.2, blue: 0.4, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 900, height: 900))
+        let out = NSMutableData(), d = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(d, c.makeImage()!, nil); CGImageDestinationFinalize(d)
+        return out as Data
+    }()
+    WClient.fetch = { req in
+        let url = req.url!.absoluteString, cover = url.hasPrefix("https://cover/")
+        net.begin(url); defer { net.end() }
+        // Nothing answers: silent until it is let go.
+        try await Task.sleep(nanoseconds: (cover ? net.covers : net.answers) ? UInt64(net.wait * 1e9) : 60_000_000_000)
+        let ok = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        if cover { return (picture, ok) }
+        let uts = Int(Date().timeIntervalSince1970) - 600
+        let body: String
+        if url.contains("user.getinfo") { body = #"{"user":{"playcount":"4321"}}"# }
+        else if url.contains("track.getinfo") { body = #"{"track":{"listeners":"10","playcount":"20","userplaycount":"3"}}"# }
+        else { body = ##"{"recenttracks":{"track":[{"name":"Marble","artist":{"#text":"Nadia Sorel"},"album":{"#text":"Tender Horizons"},"image":[{"#text":"https://cover/a.png"}],"date":{"uts":"\##(uts)"}}],"@attr":{"total":"214"}}}"## }
+        return (Data(body.utf8), ok)
+    }
+    func load(_ kind: String) -> (LFMEntry, Double) {
+        let done = DispatchSemaphore(value: 0)
+        final class Box: @unchecked Sendable { var e = LFMEntry(date: Date()) }
+        let box = Box(), t = Date()
+        Task.detached { box.e = await WClient.load(kind); done.signal() }
+        done.wait()
+        return (box.e, Date().timeIntervalSince(t))
+    }
+    func empty() { for f in (try? FileManager.default.contentsOfDirectory(at: WClient.dir, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: f) } }
+    // (A slow machine is given room: what is tested is that a load ends, not how fast this one is.)
+    let room = 12.0
+
+    net.answers = false; net.covers = false
+    let (none, t0) = load("now")
+    check(t0 < room && none.seen == nil && none.song == nil, "widget: nothing answers and nothing was ever seen: over in its time, empty", "\(t0) s")
+    net.answers = true
+    let (bare, t1) = load("now")
+    check(t1 < room && bare.song?.title == "Marble" && bare.yours == 3 && bare.image(bare.song) == nil, "widget: a cover that never comes does not hold the song up", "\(t1) s")
+    net.covers = true; empty()
+    let (good, _) = load("now")
+    check(good.image(good.song)?.cg.width == 600, "widget: the cover, decoded once at the size it is drawn", "\(good.image(good.song)?.cg.width ?? 0)")
+    net.answers = false; net.covers = false
+    let (again, t2) = load("now")
+    check(t2 < room && again.song?.title == "Marble" && again.image(again.song) != nil && again.seen != nil, "widget: nothing answers: the kept answer and its cover", "\(t2) s")
+    empty()
+    let (last, t3) = load("now")
+    check(t3 < room && last.song?.title == "Marble" && last.yours == 3 && last.seen.map { abs($0.timeIntervalSince(good.seen ?? .distantPast)) < 60 } == true && last.date > good.date, "widget: and with those gone too, the last good one, with when it was seen, never an empty tile", "\(t3) s, seen \(String(describing: last.seen)) against \(String(describing: good.seen)), yours \(String(describing: last.yours)) \(String(describing: last.song?.title))")
+    net.answers = true; net.covers = true; empty(); net.reset(); net.wait = 0.3
+    let (week, _) = load("week")
+    check(week.weekPlays == 214 && week.groundImage != nil && net.most == 2 && net.asked.filter { $0.contains("audioscrobbler") }.count == 2, "widget: the week's two questions are asked together", "most \(net.most), asked \(net.asked.count), \(String(describing: week.weekPlays)), picture \(week.groundImage != nil)")
+    empty(); net.reset()
+    let (streak, _) = load("streak")
+    check(streak.scrobbles == 4321 && streak.song?.title == "Marble" && net.most == 2, "widget: the streak's too")
 }
 
 print("\(passed) passed, \(failed) failed")

@@ -19,15 +19,15 @@ enum WS {
 // A cover, or its stand-in: the album's own colour (stable per name) with a faint record, never a blank.
 struct WArt: View {
     let cover: WCover?
-    let data: Data?
+    let data: WPic?
     var corner: CGFloat = 0
     // Its place among the covers, for the calm squares of a collage still waiting.
     var place = 0
     var body: some View {
         Group {
             #if canImport(UIKit)
-            if let data, let ui = UIImage(data: data) {
-                Image(uiImage: ui).resizable().widgetAccentedRenderingMode(.fullColor).scaledToFill()
+            if let data {
+                data.image.resizable().widgetAccentedRenderingMode(.fullColor).scaledToFill()
             } else { stand }
             #else
             stand
@@ -287,14 +287,14 @@ struct WFoot: View {
 // magenta: "the text only tiles look stupid", 12-08). With no picture yet, a dark magenta deepening to the foot. WidgetKit takes
 // it away on a clear or tinted Home Screen, where the words sit on the glass.
 struct WPicture: View {
-    let data: Data?
+    let data: WPic?
     var body: some View {
         ZStack {
             LinearGradient(colors: [Color(red: 0.46, green: 0.02, blue: 0.27), Color(red: 0.16, green: 0.01, blue: 0.13)], startPoint: .topLeading, endPoint: .bottomTrailing)
             #if canImport(UIKit)
-            if let data, let ui = UIImage(data: data) {
+            if let data {
                 // Soft and a little closer in: a cover's own lettering never stands behind the words.
-                Color.clear.overlay { Image(uiImage: ui).resizable().scaledToFill().scaleEffect(1.3).blur(radius: 9) }.clipped()
+                Color.clear.overlay { data.image.resizable().scaledToFill().scaleEffect(1.3).blur(radius: 9) }.clipped()
                 LinearGradient(colors: [.black.opacity(0.5), .black.opacity(0.74)], startPoint: .top, endPoint: .bottom)
             }
             #endif
@@ -303,13 +303,13 @@ struct WPicture: View {
 }
 
 struct WBlur: View {
-    let data: Data?
+    let data: WPic?
     var body: some View {
         ZStack {
             WS.ground
             #if canImport(UIKit)
-            if let data, let ui = UIImage(data: data) {
-                Image(uiImage: ui).resizable().scaledToFill().blur(radius: 26).scaleEffect(1.3).opacity(0.75)
+            if let data {
+                data.image.resizable().scaledToFill().blur(radius: 26).scaleEffect(1.3).opacity(0.75)
             }
             #endif
             LinearGradient(colors: [.black.opacity(0.15), .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)

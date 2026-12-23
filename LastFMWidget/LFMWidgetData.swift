@@ -28,7 +28,20 @@ struct WPace: Hashable, Codable {
     var delta: Double { usual == 0 ? 0 : Double(now - usual) / Double(usual) }
 }
 
-struct LFMEntry: TimelineEntry {
+// A cover, decoded once as it is loaded and shared by every entry of a timeline (up to eighteen) and by every view that draws
+// it: each view decoded the same 600 px picture again, in a process allowed about 30 MB.
+final class WPic: @unchecked Sendable {
+    let cg: CGImage
+    init?(_ data: Data, px: Int = 600) {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: px,
+                                                                    kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return nil }
+        self.cg = cg
+    }
+    var image: Image { Image(decorative: cg, scale: 1) }
+}
+
+struct LFMEntry: TimelineEntry, Codable {
     var date: Date
     var seen: Date?                   // when Last.fm last answered; nil: never yet
     var playing = false
@@ -43,7 +56,7 @@ struct LFMEntry: TimelineEntry {
     var best: Int?
     var pace: WPace?
     var days: [Int?] = []             // plays on each of the last 28 days, oldest first; nil where Last.fm's page doesn't reach
-    var images: [String: Data] = [:]  // covers, by address
+    var images: [String: WPic] = [:]  // covers, by address (not kept with the rest: each is a file of its own)
     var ground: String?               // the streak's and the week's picture: one of his covers, by address
     // Now playing, Marvis-style: the song Apple Music has on (handed over by the app), its numbers on Last.fm.
     var fromMusic = false
@@ -54,8 +67,11 @@ struct LFMEntry: TimelineEntry {
     var yours: Int?                   // his plays of it
     var ends: Date?                   // when the song on now should end (Apple Music's length)
     var stale: Bool { seen.map { date.timeIntervalSince($0) > 30 * 60 } ?? false }
-    func image(_ c: WCover?) -> Data? { c?.url.flatMap { images[$0] } }
-    var groundImage: Data? { ground.flatMap { images[$0] } ?? image(song) }
+    func image(_ c: WCover?) -> WPic? { c?.url.flatMap { images[$0] } }
+    var groundImage: WPic? { ground.flatMap { images[$0] } ?? image(song) }
+    enum CodingKeys: String, CodingKey {
+        case date, seen, playing, song, songAt, week, artists, scrobbles, today, weekPlays, streak, best, pace, days, ground, fromMusic, loved, loveArtist, listeners, everyone, yours, ends
+    }
 }
 
 // "Last seen 9:41 PM", with the day when it isn't today (the shared stale phrase).
@@ -97,9 +113,22 @@ struct WJ {
 
 enum WClient {
     private static func baked(_ k: String) -> String? { (Bundle.main.object(forInfoDictionaryKey: k) as? String).flatMap { $0.isEmpty ? nil : $0 } }
-    static var user: String { baked("LastFMUser") ?? "" }
-    static var ready: Bool { baked("LastFMKey") != nil && baked("LastFMUser") != nil }
-    static let dir: URL = {
+    static var user: String { account?.user ?? "" }
+    static var ready: Bool { account != nil }
+    // (These five are the tests' to change, LastFMApp/Tests; nothing else does.)
+    static var account: (key: String, user: String)? = baked("LastFMKey").flatMap { k in baked("LastFMUser").map { (k, $0) } }
+    static var fetch: (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+    // How long a load may take, in seconds from its start: Last.fm's answers have 10, a cover 8 of its own, all of it 15. iOS
+    // ends an extension that is late with its timeline, and then nothing new is shown at all (the calls came one after another
+    // at 12 s each and the cover could wait 60: 84 s on slow Wi-Fi).
+    static var limit = (asks: 10.0, cover: 8.0, whole: 15.0)
+    // The last good answer of each kind, for when nothing answers and the small files kept in `dir` are gone (iOS empties it).
+    static var lasting: URL = {
+        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("lastfm-widget", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+    static var dir: URL = {
         let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("lastfm-widget", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
@@ -107,10 +136,21 @@ enum WClient {
     private static func file(_ k: String) -> URL {
         dir.appendingPathComponent(SHA256.hash(data: Data(k.utf8)).map { String(format: "%02x", $0) }.joined().prefix(32).description)
     }
-    // A call, kept on disk: a fresh-enough answer is used as it is; a failed call falls back to the last answer, with
-    // its age, so the widget can say when it was seen.
-    static func call(_ method: String, _ params: [String: String] = [:], fresh: TimeInterval = 600) async -> (WJ, Date)? {
-        guard let key = baked("LastFMKey"), let user = baked("LastFMUser") else { return nil }
+    // What comes in time, else nothing: what is still on its way is let go.
+    static func within<T>(_ seconds: Double, _ work: @escaping () async -> T?) async -> T? {
+        guard seconds > 0 else { return nil }
+        return await withTaskGroup(of: T?.self) { g in
+            g.addTask { await work() }
+            g.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); return nil }
+            let first = await g.next() ?? nil
+            g.cancelAll()
+            return first
+        }
+    }
+    // A call, kept on disk: a fresh-enough answer is used as it is; a failed call, or one not answered `within` its seconds, falls
+    // back to the last answer, with its age, so the widget can say when it was seen.
+    static func call(_ method: String, _ params: [String: String] = [:], fresh: TimeInterval = 600, within left: Double) async -> (WJ, Date)? {
+        guard let (key, user) = account else { return nil }
         let k = method + "?" + params.keys.sorted().map { "\($0)=\(params[$0]!)" }.joined(separator: "&")
         let f = file(k)
         let kept: (WJ, Date)? = {
@@ -124,8 +164,9 @@ enum WClient {
                         URLQueryItem(name: "format", value: "json"), URLQueryItem(name: "user", value: user)]
             + params.map { URLQueryItem(name: $0.key, value: $0.value) }
         var req = URLRequest(url: c.url!)
-        req.timeoutInterval = 12
-        if let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
+        req.timeoutInterval = max(1, left)
+        let ask = req
+        if let (data, resp) = await within(left, { try? await fetch(ask) }), (resp as? HTTPURLResponse)?.statusCode == 200,
            let o = try? JSONSerialization.jsonObject(with: data), WJ(o)["error"].int == nil {
             try? data.write(to: f, options: .atomic)
             return (WJ(o), Date())
@@ -133,10 +174,10 @@ enum WClient {
         return kept
     }
     // A cover at about the size it's drawn, kept on disk.
-    static func image(_ url: String, px: Int) async -> Data? {
+    static func image(_ url: String, px: Int, within left: Double) async -> Data? {
         let f = file("img\(px)|" + url)
         if let d = try? Data(contentsOf: f) { return d }
-        guard let u = URL(string: url), let (data, _) = try? await URLSession.shared.data(from: u) else { return nil }
+        guard let u = URL(string: url), let (data, _) = await within(left, { try? await fetch(URLRequest(url: u, timeoutInterval: max(1, left))) }) else { return nil }
         let out = downsample(data, px: px) ?? data
         try? out.write(to: f, options: .atomic)
         return out
@@ -156,6 +197,9 @@ enum WClient {
     static func load(_ kind: String) async -> LFMEntry {
         var e = LFMEntry(date: Date())
         var seen: [Date] = []
+        let began = Date()
+        func left(_ end: Double) -> Double { end - Date().timeIntervalSince(began) }
+        let asks = left(limit.asks)
         let facts = WidgetFacts.read()
         let ws = Calendar.current.dateInterval(of: .weekOfYear, for: Date())?.start ?? Date()
         // What Apple Music has on now, as the app last saw it: newer and truer than Last.fm's word.
@@ -163,14 +207,19 @@ enum WClient {
             e.fromMusic = true
             e.playing = true
             e.song = WCover(artist: f.artist, album: f.album, title: f.title, url: f.cover == nil ? nil : "music:local")
-            if let c = f.cover { e.images["music:local"] = c }
+            if let c = f.cover.flatMap({ WPic($0) }) { e.images["music:local"] = c }
             e.listeners = f.listeners; e.everyone = f.scrobbles; e.yours = f.yours
             e.loved = f.loved
             e.loveArtist = f.loveArtist
             if f.duration > 0 { e.ends = Date(timeIntervalSince1970: f.started + f.duration) }
             seen.append(Date(timeIntervalSince1970: f.at) > Date().addingTimeInterval(-1800) ? Date() : Date(timeIntervalSince1970: f.at))
         } else if kind == "now" || kind == "streak" || kind == "week" {
-            if let (j, at) = await call("user.getrecenttracks", ["limit": "200"], fresh: kind == "now" ? 60 : 600) {
+            // A kind's two questions are asked together.
+            let from = String(Int(ws.timeIntervalSince1970))
+            async let plays = call("user.getrecenttracks", ["limit": "200"], fresh: kind == "now" ? 60 : 600, within: asks)
+            async let beside = kind == "streak" ? call("user.getinfo", [:], fresh: 1800, within: asks)
+                : kind == "week" ? call("user.getrecenttracks", ["limit": "1", "from": from], fresh: 600, within: asks) : nil
+            if let (j, at) = await plays {
                 seen.append(at)
                 let tracks = j["recenttracks"]["track"].array
                 if let t = tracks.first {
@@ -197,44 +246,51 @@ enum WClient {
                 e.streak = facts?.streakNow(played: Set(days), covered: covered)
                 e.best = facts.flatMap { f in f.best.map { max($0, e.streak ?? 0) } }
             }
+            if let (j, at) = await beside {
+                seen.append(at)
+                if kind == "streak" { e.scrobbles = j["user"]["playcount"].int } else { e.weekPlays = j["recenttracks"]["@attr"]["total"].int }
+            }
+            if kind == "week", let f = facts, let live = e.weekPlays { e.pace = pace(f, live: live, weekStart: ws) }
         }
         // The song's numbers on Last.fm, when the app didn't hand them over.
         if kind == "now", let s = e.song, !s.title.isEmpty, e.listeners == nil,
-           let (j, _) = await call("track.getinfo", ["artist": s.artist, "track": s.title, "username": user, "autocorrect": "1"], fresh: 3600) {
+           let (j, _) = await call("track.getinfo", ["artist": s.artist, "track": s.title, "username": user, "autocorrect": "1"], fresh: 3600, within: left(limit.asks)) {
             e.listeners = j["track"]["listeners"].int
             e.everyone = j["track"]["playcount"].int
             e.yours = j["track"]["userplaycount"].int
             if e.song?.url == nil { e.song?.url = j["track"]["album"]["image"].image }
         }
-        if kind == "streak", let (j, at) = await call("user.getinfo", [:], fresh: 1800) {
-            seen.append(at)
-            e.scrobbles = j["user"]["playcount"].int
-        }
-        if kind == "week" {
-            let from = String(Int(ws.timeIntervalSince1970))
-            if let (j, at) = await call("user.getrecenttracks", ["limit": "1", "from": from], fresh: 600) {
-                seen.append(at)
-                e.weekPlays = j["recenttracks"]["@attr"]["total"].int
-            }
-            if let f = facts, let live = e.weekPlays { e.pace = pace(f, live: live, weekStart: ws) }
-        }
         if kind == "collage" || kind == "artist" {
-            if let (j, at) = await call("user.gettopalbums", ["period": "7day", "limit": "60"], fresh: 1200) {
+            async let albums = call("user.gettopalbums", ["period": "7day", "limit": "60"], fresh: 1200, within: asks)
+            async let artists = kind == "artist" ? call("user.gettopartists", ["period": "7day", "limit": "3"], fresh: 1200, within: asks) : nil
+            if let (j, at) = await albums {
                 seen.append(at)
                 e.week = j["topalbums"]["album"].array.map { a in
                     WCover(artist: a["artist"]["name"].text, album: a["name"].text, plays: a["playcount"].int ?? 0, url: a["image"].image)
                 }
             }
-        }
-        if kind == "artist", let (j, at) = await call("user.gettopartists", ["period": "7day", "limit": "3"], fresh: 1200) {
-            seen.append(at)
-            e.artists = j["topartists"]["artist"].array.map { a in
-                let name = a["name"].text
-                let album = e.week.first { $0.artist == name }
-                return WCover(artist: name, album: album?.album ?? "", plays: a["playcount"].int ?? 0, url: album?.url)
+            if let (j, at) = await artists {
+                seen.append(at)
+                let week = e.week
+                e.artists = j["topartists"]["artist"].array.map { a in
+                    let name = a["name"].text
+                    let album = week.first { $0.artist == name }
+                    return WCover(artist: name, album: album?.album ?? "", plays: a["playcount"].int ?? 0, url: album?.url)
+                }
             }
         }
         e.seen = seen.min()
+        // Nothing answered and nothing was kept: the last good one stays up, with when it was seen, never an empty tile over it.
+        let last = lasting.appendingPathComponent(kind + ".json")
+        if e.seen != nil {
+            if let d = try? JSONEncoder().encode(e) { try? d.write(to: last, options: .atomic) }
+        } else if let d = try? Data(contentsOf: last), var old = try? JSONDecoder().decode(LFMEntry.self, from: d) {
+            old.date = e.date
+            old.playing = old.playing && !old.stale && (old.ends.map { $0 > e.date } ?? true)
+            // (The song's own cover came from the player with it and is not kept.)
+            if old.song?.url == "music:local" { old.song?.url = nil }
+            e = old
+        }
         // The covers this widget draws.
         var want: [(String, Int)] = []
         if let u = e.song?.url, u != "music:local" { want.append((u, 600)) }
@@ -242,8 +298,9 @@ enum WClient {
         if kind == "artist" { want += e.artists.prefix(1).compactMap { $0.url.map { ($0, 600) } } }
         // Their ground, darkened: a small one will do.
         if kind == "streak" || kind == "week" { want = (e.ground ?? e.song?.url).map { [($0, 400)] } ?? [] }
-        await withTaskGroup(of: (String, Data?).self) { g in
-            for (u, px) in want { g.addTask { (u, await image(u, px: px)) } }
+        let cover = min(limit.cover, left(limit.whole))
+        await withTaskGroup(of: (String, WPic?).self) { g in
+            for (u, px) in want { g.addTask { (u, await image(u, px: px, within: cover).flatMap { WPic($0, px: px) }) } }
             for await (u, d) in g { if let d { e.images[u] = d } }
         }
         return e
