@@ -552,20 +552,6 @@ extension View {
         self
         #endif
     }
-    @ViewBuilder func cover<C: View>(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> C) -> some View {
-        #if os(iOS)
-        fullScreenCover(isPresented: isPresented, content: content)
-        #else
-        sheet(isPresented: isPresented, content: content)
-        #endif
-    }
-    @ViewBuilder func cover<Item: Identifiable, C: View>(item: Binding<Item?>, @ViewBuilder content: @escaping (Item) -> C) -> some View {
-        #if os(iOS)
-        fullScreenCover(item: item, content: content)
-        #else
-        sheet(item: item, content: content)
-        #endif
-    }
 }
 
 // Zune's tilt: what's under the finger tips back in three dimensions and sinks a little, and springs back with a small

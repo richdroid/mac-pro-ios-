@@ -209,7 +209,7 @@ enum W8 {
     static let crossFade = 0.167, fadeIn = 0.25, fadeOut = 0.167
     static let press = 0.167
     static let pressScale: CGFloat = 0.975
-    static let panelOffset: CGFloat = 364, panel = 0.55
+    static let panelOffset = CGFloat(SidePanel.offset), panel = SidePanel.time
     static func stagger(_ i: Int) -> Double { min(0.333, Double(max(0, i)) * 0.083) }
     static func decelerate(_ d: Double) -> Animation { .timingCurve(0.1, 0.9, 0.2, 1, duration: d) }
     #if canImport(UIKit)
@@ -314,10 +314,15 @@ struct W8TiltBody<L: View>: View {
     // from when it begins (`arrivingAt`, a media time that may be a moment ahead), staggered as WP7's feathered list.
     private(set) var arriving = false
     @ObservationIgnored private(set) var arrivingAt: CFTimeInterval = 0
+    // The page being opened comes as one (continuum, folded and upright: WinJS continuumForwardIn grows the page from half
+    // its size, and nothing in it moves by itself). Its parts are drawn with it from its first frame and none turns in on its
+    // own (Enters). Set by PushTurn at the tap, before the page is built; over at the next turn.
+    @ObservationIgnored private(set) var whole = false
+    func comesWhole() { whole = true }
     // Quiet for a while (0.45 s): what a page holds back below its fold (AfterTurn) is built only now, after its figures'
     // entrance has played, so that build never lands on the entrance's frames.
     private(set) var calm = true
-    func busy() { serial += 1; quietNow = false; if quiet { quiet = false }; if arriving { arriving = false }; if calm { calm = false } }
+    func busy() { serial += 1; quietNow = false; whole = false; if quiet { quiet = false }; if arriving { arriving = false }; if calm { calm = false } }
     func arrive(at t: CFTimeInterval) { arrivingAt = t; if !arriving { arriving = true } }
     // Quiet again once this long has passed (the turn's own remaining time), unless another turn began meanwhile.
     func quiet(after s: Double) {
@@ -358,14 +363,16 @@ struct AfterTurn<C: View>: View {
 struct FeatherIn: ViewModifier {
     let on: Bool
     var delay: Double = 0
+    // With its page, which comes as one (TurnState.whole): there, with no turn and no fade of its own.
+    var plain = false
     @Environment(\.accessibilityReduceMotion) private var still
     static let step = Z.featherIn
     func body(content: Content) -> some View {
         content
-            .animation(on && !still ? Z.easeOut(0.35).delay(delay) : nil) {
+            .animation(on && !still && !plain ? Z.easeOut(0.35).delay(delay) : nil) {
                 $0.rotation3DEffect(.degrees(on || still ? 0 : -80), axis: (x: 0, y: 1, z: 0), anchor: UnitPoint(x: -0.2, y: 0.5), perspective: on || still ? 0 : 0.55)
             }
-            .animation(on ? .linear(duration: still ? W8.crossFade : 0.01).delay(still ? 0 : delay) : nil) { $0.opacity(on ? 1 : Enters.hiddenAlpha) }
+            .animation(on && !plain ? .linear(duration: still ? W8.crossFade : 0.01).delay(still ? 0 : delay) : nil) { $0.opacity(on ? 1 : Enters.hiddenAlpha) }
     }
 }
 
@@ -413,6 +420,8 @@ struct Enters: ViewModifier {
     let ready: Bool
     @State private var shown: Bool
     @State private var delay: Double = 0
+    // Part of a page that comes as one (continuum): there with it, never turned in by itself.
+    @State private var plain: Bool
     @State private var w8 = W8.on
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.offscreen) private var offscreen
@@ -421,7 +430,9 @@ struct Enters: ViewModifier {
     init(index: Int, ready: Bool) {
         self.index = index; self.ready = ready
         let t = TurnState.shared
-        _shown = State(initialValue: ready && t.quietNow && CACurrentMediaTime() - t.quietAt > Self.window)
+        let whole = t.whole && !t.quietNow
+        _shown = State(initialValue: ready && (whole || (t.quietNow && CACurrentMediaTime() - t.quietAt > Self.window)))
+        _plain = State(initialValue: whole)
     }
     // How long after a page lands its parts still enter (rather than simply being there).
     static let window = 1.5
@@ -443,14 +454,14 @@ struct Enters: ViewModifier {
     static let isolate: Int = UserDefaults.standard.integer(forKey: "entersIsolate")
     func body(content: Content) -> some View {
         let t = TurnState.shared
-        // In once the page is coming in (its turn-in has begun) or has landed.
-        let open = t.quiet || t.arriving
+        // In once the page is coming in (its turn-in has begun) or has landed; from the first when the page comes as one.
+        let open = t.quiet || t.arriving || (t.whole && !t.quietNow)
         let on = shown || offscreen || (still && ready && open)
         Group {
             if w8 {
                 content.entranceLayer().animation(on ? W8.decelerate(W8.enterPageFade).delay(delay) : nil) { $0.opacity(on ? 1 : Self.hiddenAlpha) }
             } else {
-                content.entranceLayer().modifier(FeatherIn(on: on, delay: delay))
+                content.entranceLayer().modifier(FeatherIn(on: on, delay: delay, plain: plain))
             }
         }
             .onAppear { decide(open) }
@@ -460,6 +471,9 @@ struct Enters: ViewModifier {
     private func decide(_ open: Bool) {
         guard !shown, ready, open else { return }
         let t = TurnState.shared
+        // A value that came while its page, which comes as one, is still on its way: there, as the rest of the page is.
+        if t.whole, !t.quietNow, !w8 { plain = true; delay = 0; shown = true; return }
+        if plain { plain = false }
         let now = CACurrentMediaTime()
         // 40 ms apart, whatever the part (figures, the tide, the songs), as the feathered list; open flat enterPage's 83 ms.
         let i = max(0, index)
@@ -604,7 +618,8 @@ extension EnvironmentValues {
         box.layer.sublayerTransform = persp
         // WP's feathered turnstile (fable-audit-1209 fix 9): the screen leaves in bands, top first, each 50 ms after the one
         // above it (Z.feather), every band hinged at the screen's left edge. W8 fades the whole still (one band).
-        let bands = W8.on ? [box.bounds] : Self.bands(box.bounds)
+        // (Continuum's page leaves as one too: WinJS grows the whole page to 1.1.)
+        let bands = W8.on || (what == "page" && name != nil) ? [box.bounds] : Self.bands(box.bounds)
         for r in bands {
             let still = bands.count == 1 ? snapshot : (win.resizableSnapshotView(from: r, afterScreenUpdates: false, withCapInsets: .zero) ?? UIView())
             still.layer.anchorPoint = CGPoint(x: 0, y: 0.5)
@@ -685,40 +700,47 @@ extension EnvironmentValues {
         }
         if !w8 {
             // The whole of it is with the render server before the page is built (run 185 review, finding 1: the page was built
-            // first on the main thread, 510-612 ms of our own work, and the new page came 826-921 ms after the tap). One timeline,
-            // T the finger's lift:
-            //   T          the leaving page (a picture of it) begins TurnstileForwardOut, 0 to 50 degrees in 250 ms on
-            //              ExponentialEase(6) in: all but still for its first 150 ms, gone at T+0.25;
-            //   T+0.05     the tapped name leaves its row for the title's place, 350 ms on WinJS's continuum curve: it is a
-            //              title's height short of that place at T+0.20 and there at T+0.40, so the old page's title has
-            //              swung away before the name lies where it lay (finding 3, #35: the name lay across "7 days" for
-            //              0.15 s while that page still stood);
-            //   T+0.25     what the turn-out uncovers is the new page's own ground (`ground`), with the name coming to rest
-            //              on it: no black, and nothing for the clock's plate to pick up but that ground;
-            //   as built   the page is shown in place of that ground (the same picture: nothing is seen to change), never
-            //              before T+0.28, and its parts turn in one after another round the name (Enters).
-            // The page is built during all of this, behind it. Until run 185 the page went 0.1 s after the name (the study's
-            // measure of WP7's music hub); now it goes first. Both leads are the app's own: no source.
-            // With no ground to lay under it (a hub, Back, a cover with no name: the page turns in whole, over WP7's black)
-            // the turn-out is timed to END as the page is expected, by how long this kind of page took the last times on this
-            // phone: at once when that fits inside the turn-out's own 0.25 s, later by the difference when it doesn't, 0.25 s
-            // at most; unknown, the 0.1 s it always was. Begun sooner than that it only ends on black and waits there (his 12-02
-            // ruling: 0.15 s of black at most; run 185 review, finding 2); a page ready early takes the turn at once (turn()
-            // drops the plan). No source: own.
-            let grounded = flight != nil && ground != nil
-            let lead = grounded ? 0 : min(0.25, max(0, Self.expects(what) - Self.outTime))
-            let at = CACurrentMediaTime() + 0.01 + lead
-            outAt = at
-            turnOut(box, at: at)
+            // first on the main thread, 510-612 ms of our own work, and the new page came 826-921 ms after the tap).
             if let f = flight {
-                // A name with no ground to land on (none known for its page) leaves at the tap, as before.
-                if let mark = Self.titleGuess[Self.sizeKey(win.bounds.size)] { f.fly(to: NameFlight.letters(mark), at: grounded ? at + Self.nameLead : CACurrentMediaTime() + 0.01) }
-                firstMotion = 0.01
+                // Continuum (animation-sources A12, A13; WinJS continuumForwardOut, continuumForwardIn; LFMMotionRule.swift).
+                // One timeline, T the finger's lift:
+                //   T          the page he tapped (a picture of it) grows to 1.1 in 120 ms and is gone; the tapped name, over
+                //              it, tips, grows and sinks for 152 ms and is gone;
+                //   T+0.12     what the page leaves behind is the new page's own ground (`ground`): no black;
+                //   T+0.152    in the frame the name goes, the title is there, 225 px below its place, and comes up to it in
+                //              350 ms. One name on the glass at every moment;
+                //   as built   the page grows from half its size in 350 ms: with the title if it is built by T+0.152, by
+                //              itself when it is later (Continuum.plan; WinJS's page is never late, ours is being built).
+                // Windows waits for nothing here and neither does this: the page is built during all of it, behind it.
+                if let mark = Self.titleGuess[Self.sizeKey(win.bounds.size)] {
+                    let at = CACurrentMediaTime() + 0.01
+                    outAt = at
+                    continuumOut(box, at: at)
+                    f.leave(at: at)
+                    f.rise(to: NameFlight.letters(mark), at: at + Continuum.nameOut)
+                    firstMotion = 0.01
+                } else {
+                    // Where this window's titles stand is not known yet (the first page ever opened at this size, before the
+                    // pages drawn off screen have told it): the name stays in its row until the page is built and says, then
+                    // the same motion plays whole. A name that left for a place unknown would leave the glass without one.
+                    outAt = nil
+                    firstMotion = nil
+                }
+                HitchLog.shared.note("turn \(what) out at tap" + (f.goal == nil ? ", name waits for its title" : ", name leaves, title rises") + (ground != nil ? ", ground under it" : ""))
             } else {
+                // With no name to carry over (a hub, Back, a cover with no name: the page turns in whole, over WP7's black)
+                // the turn-out is timed to END as the page is expected, by how long this kind of page took the last times on this
+                // phone: at once when that fits inside the turn-out's own 0.25 s, later by the difference when it doesn't, 0.25 s
+                // at most; unknown, the 0.1 s it always was. Begun sooner than that it only ends on black and waits there (his 12-02
+                // ruling: 0.15 s of black at most; run 185 review, finding 2); a page ready early takes the turn at once (turn()
+                // drops the plan). No source: own.
+                let lead = min(0.25, max(0, Self.expects(what) - Self.outTime))
+                let at = CACurrentMediaTime() + 0.01 + lead
+                outAt = at
+                turnOut(box, at: at)
                 firstMotion = at - CACurrentMediaTime()
+                HitchLog.shared.note("turn \(what) out at tap" + String(format: ", begins in %.0f ms (page expected at %.0f)", lead * 1000, Self.expects(what) * 1000))
             }
-            HitchLog.shared.note("turn \(what) out at tap" + (flight == nil ? "" : flight?.goal == nil ? ", name waits for its title" : ", name flies")
-                                 + (grounded ? ", ground under it" : String(format: ", begins in %.0f ms (page expected at %.0f)", lead * 1000, Self.expects(what) * 1000)))
         }
         // With the render server now, whatever the main thread does next.
         CATransaction.flush()
@@ -728,6 +750,8 @@ extension EnvironmentValues {
         // Told only now that a turn is on: the pages that listen (every figure's entrance) are drawn again for it, and that
         // is after the first motion has gone to the render server, not before it.
         TurnState.shared.busy()
+        // Continuum's page comes as one: its parts are drawn with it, from its first frame (Enters).
+        if flight != nil { TurnState.shared.comesWhole() }
         // The new page's ground under the picture of the old one: made after the motion has begun (it is not seen until the
         // turn-out is well on, 0.15 s from now), and with the render server before the page's build begins.
         groundHost = nil
@@ -912,52 +936,59 @@ extension EnvironmentValues {
         }
         if let f = flight, let box = still, let v = vc?.view, v.window != nil {
             flight = nil
-            // The page around the name turns out (TurnstileForwardOut, 0 to 50 degrees in 250 ms), begun at the tap or now; WP7's
-            // dark moment; then the new page is simply there, its ground still and whole, and its parts turn in one after another
-            // (Enters: the toolkit's feathered turnstile) round the name, already in the title's place. The page itself never
-            // turns, fades or grows here: under a feathered turnstile only the items move, and any fade showed the cover through
-            // its wash.
-            if outAt == nil { turnOut(box, at: t0) }
+            // Continuum (see run()'s timeline). The out has begun at the tap, or begins now (the title's place was not known).
+            if outAt == nil { continuumOut(box, at: t0); f.leave(at: t0) }
             let outStart = outAt ?? t0
             outAt = nil
-            let begin = max(t0, outStart + Self.outTime + Self.dark)
+            let plan = Continuum.plan(pageReady: t0 - outStart)
+            let begin = outStart + plan.pageAt
             // The title where the page really has it, found in the page's own views.
             if let mark = TitleMarkView.find(in: v) {
                 let r = mark.convert(mark.bounds, to: nil)
                 Self.titleGuess[Self.sizeKey(win(of: v).bounds.size)] = r
+                if f.goal == nil { f.rise(to: NameFlight.letters(r), at: outStart + plan.titleAt) }
                 f.aim(r, now: CACurrentMediaTime())
             }
-            // The ground laid at the tap stays until the page is shown at `begin`, and goes in that same frame: both are told
-            // to the render server here, by the clock, so the page's ground takes the place of its own picture and nothing
-            // black is ever between them (finding 2, and the black plate behind the clock for three frames as the page cut
-            // in from black: the system's plate there shows what lay under it a few frames before).
-            let o = CABasicAnimation(keyPath: "opacity")
-            o.fromValue = 0; o.toValue = 0
-            let from = CACurrentMediaTime()
-            o.beginTime = from; o.duration = max(0.001, begin - from); o.fillMode = .backwards
-            v.layer.add(o, forKey: "cIn")
-            if let sh {
-                sh.layer.opacity = 0
-                let hold = CABasicAnimation(keyPath: "opacity")
-                hold.fromValue = 1; hold.toValue = 1
-                hold.beginTime = from; hold.duration = max(0.001, begin - from); hold.fillMode = .backwards
-                sh.layer.add(hold, forKey: "hold")
+            // The ground laid at the tap goes under the page itself, in the page's own place among the views: the page is unseen
+            // until `begin` (the ground stands for it, the same picture) and then grows over it from half its size, so nothing
+            // black is ever beside it or between them (finding 2 of run 185, and the clock's plate, which shows what lay under
+            // it a few frames before).
+            if let sh, let sup = v.superview {
+                sh.removeFromSuperview()
+                sh.frame = v.frame
+                sup.insertSubview(sh, belowSubview: v)
                 let host = groundHost
                 groundHost = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, begin - from) + 0.1) { sh.removeFromSuperview(); _ = host }
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, begin - CACurrentMediaTime()) + Continuum.inTime + 0.1) { sh.removeFromSuperview(); _ = host }
+            } else { sh?.removeFromSuperview(); groundHost = nil }
+            let from = CACurrentMediaTime()
+            if begin > from {
+                let o = CABasicAnimation(keyPath: "opacity")
+                o.fromValue = 0; o.toValue = 0
+                o.beginTime = from; o.duration = begin - from; o.fillMode = .backwards
+                v.layer.add(o, forKey: "cIn")
             }
+            // continuumForwardIn's page: from 0.5 to its size, 350 ms on cubic-bezier(0.33, 0.18, 0.11, 1), whole from its first
+            // moment. The model stays at rest, so nothing UIKit lays out under it is disturbed.
+            let g = CABasicAnimation(keyPath: "transform.scale")
+            g.fromValue = Continuum.pageFrom; g.toValue = 1
+            g.beginTime = begin; g.duration = Continuum.inTime
+            g.timingFunction = CAMediaTimingFunction(controlPoints: Float(Continuum.pageCurve.x1), Float(Continuum.pageCurve.y1), Float(Continuum.pageCurve.x2), Float(Continuum.pageCurve.y2))
+            g.fillMode = .backwards
+            g.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            v.layer.add(g, forKey: "cGrow")
             TurnState.shared.arrive(at: begin)
             CATransaction.commit()
             CATransaction.flush()
-            // The title takes over once the page is there and the name has arrived.
-            f.land(at: max(begin + 0.02, f.goal == nil ? 0 : f.ends), page: v)
-            let land = (begin - CACurrentMediaTime()) + Self.inTime
+            // The page's own title takes over once the title that came and the page are both at rest.
+            if f.goal == nil { f.drop() } else { f.land(at: outStart + plan.landsAt + 0.02, page: v) }
+            let land = (begin - CACurrentMediaTime()) + Continuum.inTime
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) { TurnState.shared.quiet(after: 0); BarClock.shared.refresh() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, outStart + Self.outTime - CACurrentMediaTime()) + 0.05) { box.removeFromSuperview() }
-            TurnState.shared.quiet(after: 0.02 + Self.outTime + Self.dark + Self.inTime + 0.6)
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, outStart + Continuum.pageOut - CACurrentMediaTime()) + 0.05) { box.removeFromSuperview() }
+            TurnState.shared.quiet(after: max(0, land) + 0.6)
             let ms = (now - started) * 1000
             HitchLog.shared.note(String(format: "turn %@ continuum moves at %.0f ms (ready %@) %@", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-", costs()))
-            HitchLog.shared.note(String(format: "turn %@ page in at %.0f ms", label, (begin - started) * 1000))
+            HitchLog.shared.note(String(format: "turn %@ page in at %.0f ms, %@", label, (begin - started) * 1000, plan.together ? "with its title" : String(format: "%.0f ms after its title began", (plan.pageAt - plan.titleAt) * 1000)))
             MotionProbe.shared.note(String(format: "turn %@ continuum moves %.0f", label, ms))
             busy = false
             return
@@ -1022,9 +1053,23 @@ extension EnvironmentValues {
         ready[what] = r
         UserDefaults.standard.set(r, forKey: "turnReady." + what)
     }
-    // How long after the page begins to turn out the tapped name leaves its row. No source: own (see run()'s timeline; until
-    // run 185 the name went first and the page 0.1 s after it, the study's measure of WP7's music hub).
-    nonisolated static let nameLead = 0.05
+    // continuumForwardOut's page (animation-sources A12): the picture of the page he tapped grows to 1.1 about its middle in
+    // 120 ms on cubic-bezier(0.3825, 0.0025, 0.8775, -0.1075), whole until its last moment (snap-out), then gone. Handed to
+    // the render server as the rule's own sizes a 120th of a second apart (LFMMotionRule.swift).
+    private func continuumOut(_ box: UIView, at t0: CFTimeInterval) {
+        let n = Continuum.steps(Continuum.pageOut)
+        let k = CAKeyframeAnimation(keyPath: "transform.scale")
+        k.values = (0...n).map { Continuum.pageLeaving(Continuum.pageOut * Double($0) / Double(n)) }
+        k.calculationMode = .linear
+        let o = CAKeyframeAnimation(keyPath: "opacity")
+        o.values = [1, 1, 0]; o.keyTimes = [0, 0.999, 1]
+        for a in [k, o] as [CAAnimation] {
+            a.beginTime = t0; a.duration = Continuum.pageOut
+            a.fillMode = .both; a.isRemovedOnCompletion = false
+            a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        }
+        box.layer.add(k, forKey: "cOut"); box.layer.add(o, forKey: "cGone")
+    }
     private func win(of v: UIView) -> UIWindow { v.window! }
 
     // Reduce Motion (#31): nothing turns, flies or slides. The screen he tapped fades into the new page over WinJS's crossFade
@@ -1530,6 +1575,7 @@ struct W8PairPicker: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(W8Press())
+                .modifier(FilmAim(name: "pair-" + p.id))
                 .accessibilityLabel("Start colour \(p.id)")
                 .accessibilityAddTraits(theme.pairID == p.id ? .isSelected : [])
             }

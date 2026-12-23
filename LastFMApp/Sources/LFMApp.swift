@@ -303,6 +303,8 @@ struct RootView: View {
         } }
         // WP7's ContextMenu (LFMPin.swift): the page behind, as a picture, zooms to 0.94 while an item's menu is open.
         .overlay { PinMenuLayer() }
+        // Windows 8.1's side pane for Start's colour, open flat (StartColourPanel, LFMStartTiles.swift).
+        .overlay { StartColourLayer() }
         // WP's progress dots across the top edge while a refresh he asked for takes over half a second (Store.asking).
         .overlay(alignment: .top) { RefreshDots() }
         // The short note when something he pressed didn't go through (PressNote, LFMTheme.swift).

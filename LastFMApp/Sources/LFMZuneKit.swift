@@ -1706,3 +1706,27 @@ extension AnyTransition {
         .asymmetric(insertion: .opacity.animation(.linear(duration: W8.crossFade).delay(Ease.roomWait)), removal: .identity)
     }
 }
+
+// A row joining a list and one leaving it (animation-sources D8, D9; WinJS AddToListAnimation, DeleteFromListAnimation; the
+// figures are ListMotion's in LFMMotionRule.swift, tested; D10, search results as he types, has its figures there, not yet used). They are Windows 8.1's: open
+// flat the platform's own. Folded and upright no source has a "new row" motion for Windows Phone: W8.1's, borrowed.
+// Under Reduce Motion (C2) nothing moves or grows: a row is there, or gone, in one frame.
+extension Ease {
+    // The rows that make way for a new one: 400 ms on Windows 8's curve, at once.
+    static var rowsPart: Animation? { still ? nil : W8.decelerate(ListMotion.moveTime) }
+    // The rows that close up after one has gone: the same, 60 ms after it begins to go.
+    static var rowsClose: Animation? { still ? nil : W8.decelerate(ListMotion.moveTime).delay(ListMotion.moveWait) }
+}
+extension AnyTransition {
+    // In: from 0.85 on Windows 8's curve and faded in on a straight line, 120 ms, after the 240 ms the others take to begin
+    // making way (none when nothing has to move). Out: to 0.85 on cubic-bezier(0.11, 0.5, 0.24, 0.96), faded out, 120 ms.
+    @MainActor static func joinsList(othersMove: Bool = true) -> AnyTransition {
+        if Ease.still { return .identity }
+        let wait = ListMotion.addDelay(othersMove: othersMove), c = ListMotion.removeCurve
+        return .asymmetric(
+            insertion: AnyTransition.scale(scale: ListMotion.grows).animation(W8.decelerate(ListMotion.addTime).delay(wait))
+                .combined(with: AnyTransition.opacity.animation(.linear(duration: ListMotion.addTime).delay(wait))),
+            removal: AnyTransition.scale(scale: ListMotion.grows).animation(.timingCurve(c.x1, c.y1, c.x2, c.y2, duration: ListMotion.removeTime))
+                .combined(with: AnyTransition.opacity.animation(.linear(duration: ListMotion.removeTime))))
+    }
+}

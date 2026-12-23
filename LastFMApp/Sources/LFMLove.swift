@@ -19,16 +19,27 @@ import MediaPlayer
     // when a send fails. (Each press was its own request, so love-unlove-love could land in any order, and a failure went back
     // to the state before that press, itself perhaps never sent.)
     @ObservationIgnored private var queues: [String: Settle] = [:]
+    // The songs whose heart he pressed and Last.fm has not yet answered for: drawn as sent, not as loved (LoveHeart). The
+    // queues are not watched by the views; this is, and changes only when a press goes out or its answer comes.
+    private(set) var out: Set<String> = []
     private init() {
         let now = Date().timeIntervalSince1970
         if let d = UserDefaults.standard.dictionary(forKey: "loves.here") as? [String: [Double]] {
             for (k, v) in d where v.count >= 2 && now - v[1] < 2 * 86400 {
                 set[k] = v[0] == 1; when[k] = v[1]
-                // Pressed, and the app closed before Last.fm said yes: sent again once the app is in front (resume).
-                if v.count >= 4, v[3] == 1 { queues[k] = Settle(v[2] == 1) }
+                // Pressed, and the app closed before Last.fm said yes: sent again once the app is in front (resume), and
+                // until then still only sent.
+                if v.count >= 4, v[3] == 1 { queues[k] = Settle(v[2] == 1); out.insert(k) }
             }
         }
     }
+    private func mark(_ k: String) {
+        // Sure when Last.fm has confirmed what the heart shows and nothing is on its way.
+        let sure = queues[k].map { $0.sure && $0.confirmed == (set[k] ?? $0.confirmed) } ?? true
+        if sure { if out.contains(k) { out.remove(k) } } else if !out.contains(k) { out.insert(k) }
+    }
+    // His press of this song's heart is out with Last.fm and not yet answered.
+    func sent(_ artist: String, _ title: String) -> Bool { !out.isEmpty && out.contains(Self.key(artist, title)) }
     // [shown, when, confirmed, still to be confirmed].
     private func save() {
         let now = Date().timeIntervalSince1970
@@ -72,8 +83,9 @@ import MediaPlayer
     // When he last pressed this song's heart, here or on the widget.
     func pressed(_ artist: String, _ title: String) -> Double? { when[Self.key(artist, title)] }
 
-    // The heart fills at the press; the send follows, one at a time; when Last.fm refuses or doesn't answer it goes back to
-    // what Last.fm last confirmed, on the widget too, with a short note.
+    // The heart answers at the press, as sent (LoveHeart: not yet as loved); the send follows, one at a time; when Last.fm
+    // says yes it is loved, and when Last.fm refuses or doesn't answer it goes back to what Last.fm last confirmed, on the
+    // widget too, with a short note in words.
     func toggle(_ artist: String, _ title: String, from was: Bool) {
         let artist = Self.name(artist, title)
         let k = Store.key(artist, title)
@@ -87,6 +99,7 @@ import MediaPlayer
         queues[k] = q
         when[k] = Date().timeIntervalSince1970
         show(k, now)
+        mark(k)
         LovedEdits.shared.pressed(artist, title, on: now)
         if let send { run(k, artist, title, send) }
     }
@@ -119,6 +132,7 @@ import MediaPlayer
                     PressNote.show(title + (on ? " isn't loved. " : " is still loved. ") + Trouble.why(trouble))
                     if case LFMError.api(9, _)? = trouble { LFMAccount.shared.signOut() }
                 }
+                mark(k)
                 next = r.send
             }
             save()
@@ -151,6 +165,7 @@ import MediaPlayer
             let parts = k.components(separatedBy: "\u{1}")
             guard parts.count == 2, let send = q.press(on) else { continue }
             queues[k] = q
+            mark(k)
             run(k, parts[0], parts[1], send)
         }
     }
@@ -162,6 +177,7 @@ import MediaPlayer
             when[k] = w.at
             queues[k]?.heard(w.loved)
             if set[k] != w.loved { set[k] = w.loved }
+            mark(k)
             changed = true
         }
         if changed { save() }
@@ -171,12 +187,17 @@ import MediaPlayer
         WidgetLoves.clear()
         for (k, q) in queues where !q.settled { set[k] = q.confirmed }
         queues = [:]
+        out = []
         save()
     }
     var canLove: Bool { LFMAccount.shared.signedIn || LastFM.shared.mock }
 }
 
 // The heart beside a song's name: WP's outline glyph, filled in the accent when loved.
+// A press answers in its own frame, and until Last.fm has said yes the heart stands at 0.6 of itself: sent, not yet loved
+// (or not yet unloved). When the answer comes it is whole, in one frame; when Last.fm refuses, it is back as it was and the
+// note at the foot says why in words (Loves.run). No source: neither platform had a heart or a "pending" look
+// (animation-sources D11, D12); the 0.6 is the app's own, the one its "send now" stands at while it sends.
 struct LoveHeart: View {
     let artist: String
     let title: String
@@ -186,9 +207,11 @@ struct LoveHeart: View {
     var ringed = false
     var body: some View {
         let on = Loves.shared.loved(artist, title, fallback: initial)
+        let sent = Loves.shared.sent(artist, title)
         Button { Loves.shared.toggle(artist, title, from: on) } label: {
             Image(systemName: on ? "heart.fill" : "heart").font(.system(size: ringed ? 17 : size, weight: ringed ? .regular : .light))
                 .foregroundStyle(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white.opacity(ringed ? 1 : 0.85)))
+                .opacity(Sent.strength(sure: !sent))
                 .frame(width: ringed ? 48 : 44, height: ringed ? 48 : 44)
                 .overlay { if ringed { Circle().strokeBorder(.white, lineWidth: 2) } }
                 .contentShape(Rectangle())
@@ -196,6 +219,7 @@ struct LoveHeart: View {
         .buttonStyle(Tilt())
         .modifier(FilmAim(name: ringed ? "heart" : ""))
         .accessibilityLabel(on ? "Unlove" : "Love")
+        .accessibilityValue(sent ? "Sending" : "")
         .opacity(Loves.shared.canLove ? 1 : 0)
         .allowsHitTesting(Loves.shared.canLove)
     }
@@ -306,11 +330,20 @@ extension Store {
 }
 
 // WP's progress indicator: the dots across the top edge, only while a refresh he asked for has run past half a second.
+// They come over 0.25 s (the bar's own fade, in its layer) and go over 0.75 s, as the toolkit's bar does (animation-sources
+// D2; Silverlight Toolkit WindowsPhone71 Themes/Generic.xaml 819-820; DotsFade in LFMMotionRule.swift). Here they stand at
+// an edge of their own, over nothing that arrives. Where dots stand in the very place of what they wait for (a list not
+// yet read), they still go in the frame it arrives: a fade there would lie across the first rows for 0.75 s. Own choice.
 struct RefreshDots: View {
     var body: some View {
         // Shown only once the asking has gone on half a second (Store.asking): the dots' own wait is off here.
-        Group { if Store.shared.asking { WPDots(wait: 0).padding(.top, 4).transition(.opacity) } }
-            .allowsHitTesting(false)
+        Group {
+            if Store.shared.asking {
+                WPDots(wait: 0).padding(.top, 4)
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.linear(duration: DotsFade.hidden))))
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -318,21 +351,47 @@ struct RefreshDots: View {
 // accent filling the track when on, the state's word ("On"/"Off") beside it (fable-audit-1209 fix 11: the capsule switch
 // was iOS inside a Windows page).
 struct WPToggle: ToggleStyle {
-    func makeBody(configuration c: Configuration) -> some View {
+    func makeBody(configuration c: Configuration) -> some View { WPSwitch(c: c) }
+}
+// The thumb goes over in 0.05 s on ExponentialEase out, exponent 15 (animation-sources D3: Silverlight Toolkit
+// WindowsPhone71 Themes/Generic.xaml, the ToggleSwitchButton template): all but a cut, never an iOS glide. The curve is a
+// cubic with that ease's first slope (15); at 50 ms it is within a frame of it. And it follows the finger while it is
+// dragged along the track, the accent filling in behind it; let go, it goes to the side it is nearer in the same 0.05 s
+// (SwitchRule in LFMMotionRule.swift, tested). A tap anywhere on the row turns it over, as before.
+private struct WPSwitch: View {
+    let c: ToggleStyleConfiguration
+    // How far the finger has taken the thumb along the track; nil when no finger has it (and again if the drag is called off).
+    @GestureState(resetTransaction: Transaction(animation: WPSwitch.over)) private var pull: CGFloat? = nil
+    // A drag just ended here: the lift that ended it is not also a tap.
+    @State private var noTapUntil = Date.distantPast
+    private static let over: Animation = .timingCurve(0.0667, 1, 0.3, 1, duration: SwitchRule.time)
+    private static let track = CGSize(width: 60, height: 26), thumb: CGFloat = 14, inset: CGFloat = 4
+    private static var travel: CGFloat { track.width - thumb }
+    var body: some View {
         let on = c.isOn
-        // The thumb goes over in 0.05 s on ExponentialEase out, exponent 15 (animation-sources D3: Silverlight Toolkit
-        // WindowsPhone71 Themes/Generic.xaml, the ToggleSwitchButton template): all but a cut, never an iOS glide. The curve
-        // is a cubic with that ease's first slope (15); at 50 ms it is within a frame of it. Not built: following a drag.
-        return Button { withAnimation(.timingCurve(0.0667, 1, 0.3, 1, duration: 0.05)) { c.isOn.toggle() } } label: {
+        // Where the thumb stands: 0 off, 1 on, between while a finger has it.
+        let place = pull.map { CGFloat(SwitchRule.place(on: on, dx: Double($0), travel: Double(Self.travel))) } ?? (on ? 1 : 0)
+        Button { if Date() < noTapUntil { return }; withAnimation(Self.over) { c.isOn.toggle() } } label: {
             HStack(alignment: .center, spacing: 14) {
                 c.label.frame(maxWidth: .infinity, alignment: .leading)
                 Text(on ? "On" : "Off").font(.zune(size: 20, .light)).foregroundStyle(.white).contentTransition(.identity).frame(width: 36, alignment: .trailing)
-                ZStack(alignment: on ? .trailing : .leading) {
-                    Rectangle().fill(on ? AnyShapeStyle(Z.magenta) : AnyShapeStyle(Color.clear)).padding(4)
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(Z.magenta).frame(width: max(0, (Self.track.width - Self.inset * 2) * place), height: Self.track.height - Self.inset * 2).padding(.leading, Self.inset)
                     Rectangle().strokeBorder(.white, lineWidth: 2)
-                    Rectangle().fill(.white).frame(width: 14)
+                    Rectangle().fill(.white).frame(width: Self.thumb).offset(x: Self.travel * place)
                 }
-                .frame(width: 60, height: 26)
+                .frame(width: Self.track.width, height: Self.track.height)
+                .contentShape(Rectangle())
+                // Beside the page's own scroll, never instead of it: only a finger that moves along the track takes the thumb.
+                .simultaneousGesture(DragGesture(minimumDistance: 8)
+                    .updating($pull) { v, s, _ in if s != nil || abs(v.translation.width) > abs(v.translation.height) { s = v.translation.width } }
+                    .onChanged { v in if abs(v.translation.width) > abs(v.translation.height) { noTapUntil = Date().addingTimeInterval(0.3) } }
+                    .onEnded { v in
+                        guard Date() < noTapUntil else { return }
+                        noTapUntil = Date().addingTimeInterval(0.3)
+                        let to = SwitchRule.lifted(on: c.isOn, dx: Double(v.translation.width), travel: Double(Self.travel))
+                        if to != c.isOn { withAnimation(Self.over) { c.isOn = to } }
+                    })
             }
             .contentShape(Rectangle())
         }

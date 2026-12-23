@@ -56,10 +56,14 @@ enum LibShelf: Int, CaseIterable, Sendable {
     @ObservationIgnored private var lovedTaken = 0
     // Hearts pressed since the list was read: in it, or out of it, now (it was read once a launch, so a song loved on its page
     // was missing from the loved shelf until the app was next closed and opened).
-    func takeLoved() {
+    // `seen`: the shelf is up, so the row is seen to leave or join (W8.1's DeleteFromList and AddToList, D9 and D8: the row
+    // itself by its transition, the rest closing up or making way on Ease's curves; folded and upright borrowed).
+    func takeLoved(seen: Bool = false) {
         let e = LovedEdits.shared.list
         guard lovedTaken < e.count else { return }
-        for x in e[lovedTaken...] { loved = Loved.edited(loved, x) }
+        var now = loved
+        for x in e[lovedTaken...] { now = Loved.edited(now, x) }
+        if seen { withAnimation(now.count < loved.count ? Ease.rowsClose : Ease.rowsPart) { loved = now } } else { loved = now }
         lovedTaken = e.count
         Task { lovedPlays = await HistoryDB.reader.lovedPlays(loved.map { ($0.artist, $0.title) }) }
     }
@@ -208,7 +212,7 @@ struct LibraryTab: View {
         .sensoryFeedback(.tick, trigger: m.sort)
         .onAppear { m.appear() }
         // A heart pressed from a row's own menu while the shelf is up.
-        .onChange(of: LovedEdits.shared.list.count) { _, _ in m.takeLoved() }
+        .onChange(of: LovedEdits.shared.list.count) { _, _ in m.takeLoved(seen: true) }
         // Leaving for a page puts the keyboard away; it never outlives the search it served.
         .onDisappear { typing = nil }
         .task {
@@ -329,7 +333,7 @@ struct LibraryTab: View {
         .padding(.horizontal, S.margin).padding(.bottom, pane ? max(0, 44 * W8.unit - 34) : S.head).clearOfStrip()
         .zIndex(2)
         if isLoved {
-            ForEach(m.loved) { l in lovedRow(l).padding(.horizontal, S.margin).modifier(FilmAim(name: l.id == m.loved.first?.id ? "loved1" : "")) }
+            ForEach(m.loved) { l in lovedRow(l).padding(.horizontal, S.margin).modifier(FilmAim(name: l.id == m.loved.first?.id ? "loved1" : "")).transition(.joinsList()) }
             if m.loved.isEmpty { Text("Songs you love on Last.fm show here.").font(.zune(size: 19)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).padding(.top, S.head) }
         } else {
             // His plays as a bar on every row against the shelf's most played, so a wide row isn't a name, a gulf and a

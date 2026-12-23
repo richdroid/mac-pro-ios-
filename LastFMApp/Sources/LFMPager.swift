@@ -38,7 +38,7 @@ struct Panel: Identifiable {
     // A landing runs: the scroll's own reports are ignored (it reports its target at once), and the names keep the page
     // they were counted from, so the landing only slides and fades them (no name changes place in its frames).
     @ObservationIgnored private(set) var landing = false
-    // A finger has the page, or it is landing: only then does a page coming in trail its edge (PivotTrail).
+    // A finger has the page, or it is landing: only then do the lines of a page coming in stand behind it (PivotLine).
     private(set) var moving = false
     func track(_ on: Bool) { if moving != on { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { moving = on } } }
     var heldBase: Int?
@@ -81,7 +81,11 @@ struct Panel: Identifiable {
     @ObservationIgnored private(set) var decided = false
     // The finger's speed at this touch's release (points a second), handed to the landing once, then forgotten.
     @ObservationIgnored var releaseVelocity: CGFloat?
-    func began() { startX = offset; startT = Date().timeIntervalSinceReferenceDate; release = nil; decided = false; releaseVelocity = nil; samples.removeAll(keepingCapacity: true); track(true) }
+    // Where the pivot stood when the finger took it (or a name was tapped): the page there is the one he has hold of.
+    @ObservationIgnored private(set) var heldX: CGFloat = 0
+    func holdHere() { heldX = offset }
+    func holds(slot: Int, width: CGFloat) -> Bool { abs(CGFloat(slot) * width - heldX) < width / 2 }
+    func began() { heldX = offset; startX = offset; startT = Date().timeIntervalSinceReferenceDate; release = nil; decided = false; releaseVelocity = nil; samples.removeAll(keepingCapacity: true); track(true) }
     @ObservationIgnored private var startT: Double = 0
     // Where the finger had the page over the last moments of the drag, for its own velocity: UIKit's at the lift is 0 when
     // the finger pauses before it lifts (profile runs 10 and 11: the folded flick read 0 page/s and sprang back, though
@@ -130,19 +134,41 @@ struct Panel: Identifiable {
     }
 }
 
-// A page coming in trails the finger's page by a tenth of its distance from rest and closes up as it lands (own: no source for the
-// tenth; the WP7 study saw the new page's rows arrive behind its edge). Read from the pager's own place and landed on the page's
-// curve: until run 182 it was read from the scroll's geometry, which is at the target the moment the finger lifts (the landing is
-// the render server's), so at every release the page coming in jumped up to 28 pt sideways before it slid (#44).
-// Windows Phone 8.1's rows in three groups 200, 400 and 600 px behind (WinJS slideLeftIn) are not used: they start as the page
-// turns, and here the page is already under the finger with its rows in view, which would all jump.
-private struct PivotTrail: ViewModifier {
+// The pivot's lines (animation-sources A30; WinJS slideLeftIn / slideRightIn, animStaggeredSlide; the rule is PivotSlide in
+// LFMMotionRule.swift, tested): a page comes from one screen's width away, and inside it up to three groups of lines start
+// 200, 400 and 600 px (of 480) further and catch up as it lands. WinJS begins them when the page turns; here the page is
+// under the finger all the way with its rows in view, so a group stands behind its page by how far the page still has to go
+// (200 px of 480 for a whole width, nothing at rest) and closes up on the landing's own curve: nothing jumps at the lift.
+// The page he has hold of goes as one (its lines would run ahead of his finger; WinJS's leaving page is under no finger).
+// A30 it is, not A31 (the WP8 toolkit's 50 px a line). Until 12-23 the whole page trailed by a tenth, a figure of our own.
+// Which lines: WinJS leaves that to the app (win-pivot-slide1 to 3). A row's name is the first group (fliesName says which
+// text that is); a line under it is the second where a row says so (pivotLine).
+struct PivotPlace: Equatable {
     let motion: PagerMotion
     let slot: Int
     let width: CGFloat
-    func body(content: Content) -> some View {
-        content.offset(x: motion.moving ? max(0, min(width, CGFloat(slot) * width - motion.x)) * 0.1 : 0)
+    static func == (a: PivotPlace, b: PivotPlace) -> Bool { a.motion === b.motion && a.slot == b.slot && a.width == b.width }
+}
+private struct PivotPlaceKey: EnvironmentKey { static let defaultValue: PivotPlace? = nil }
+extension EnvironmentValues {
+    // The pivot page a row stands in (nil anywhere else).
+    var pivotPlace: PivotPlace? { get { self[PivotPlaceKey.self] } set { self[PivotPlaceKey.self] = newValue } }
+}
+private struct PivotLine: ViewModifier {
+    let group: Int
+    @Environment(\.pivotPlace) private var place
+    @Environment(\.accessibilityReduceMotion) private var still
+    func body(content: Content) -> some View { content.offset(x: behind) }
+    // Read from the pager's own place (never the scroll's geometry, which is at the target the moment the finger lifts: #44),
+    // and only while a finger has the pivot or it is landing; at rest no line reads anything.
+    private var behind: CGFloat {
+        guard let p = place, !still, p.motion.moving, !p.motion.holds(slot: p.slot, width: p.width) else { return 0 }
+        return CGFloat(PivotSlide.behind(group: group, distance: Double(CGFloat(p.slot) * p.width - p.motion.x), width: Double(p.width)))
     }
+}
+extension View {
+    // This line is of the pivot's slide group `group` (1 to 3): in a pivot page coming in it starts behind and catches up.
+    func pivotLine(_ group: Int) -> some View { modifier(PivotLine(group: group)) }
 }
 
 // The landing's haptic, alone in a view of its own, so a tick redraws nothing else.
@@ -294,7 +320,7 @@ struct Pager: View {
                             Group {
                                 if ready.contains(slot.key) || n == 1, panels.indices.contains(slot.page) {
                                     panel(panels[slot.page], head, cut, bars.bottom, pw, side)
-                                        .modifier(PivotTrail(motion: motion, slot: order.firstIndex(of: slot) ?? 0, width: W))
+                                        .environment(\.pivotPlace, PivotPlace(motion: motion, slot: order.firstIndex(of: slot) ?? 0, width: W))
                                 } else { Color.clear }
                             }
                             .environment(\.turnstileUntil, born.addingTimeInterval(1.2))
@@ -436,6 +462,7 @@ struct Pager: View {
         else if let s = order.indices.first(where: { order[$0].page == i }) { target = s }
         else { return }
         motion.lander.stop()
+        motion.holdHere()
         arrive(target, W)
     }
 

@@ -45,7 +45,10 @@ films_upright() {
   # picture of home as last seen; and the first 25 s of it untouched, so everything the launch still does shows in the frame
   # times (#42). Before any other film, on a simulator that has just been warmed.
   STEPS="shot:1 shot:2 shot:6 away:1 relaunch:3 shot:1 shot:1 shot:3 shot:10 shot:10" film launch-home-portrait 3 44 -hub home
-  # The first tap (#35, #25, #26, #34, #33): the artist's name flies from its row to the title's place; Back by a slow drag.
+  # The first tap (#35, #25, #26, #34, #33): continuum as WinJS plays it (A12, A13): the artist's name tips, grows and sinks
+  # out of its row in 152 ms while the page grows to 1.1 and goes (120 ms); in the frame it is gone the title is 225 px (of
+  # 480) below its place, tipped, and comes up in 350 ms; the page grows from half its size. Read at 0.017 s steps from the
+  # log's "turn page out at tap"; "turn page page in at" says whether the page came with its title. Back by a slow drag.
   STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-portrait 3 20 -tab 1 -kind 0
   # First and second visit in one launch: row 1's artist, Back by the bar's button, row 2's artist.
   STEPS="aim=row1,0.4,0.75:7 shot:2 tap=0.06,0.04:2 shot:1 aim=row2,0.4,0.8:3 shot:2" film tap-twice-portrait 3 24 -tab 1 -kind 0
@@ -337,6 +340,10 @@ films_open() {
   Y=0.55 STEPS="shot:5 side:2 shot:2 sideback:2 aim=tile-charts,0.56,0.55:2 ready=charts-list:3 aimhold=row1,0.70,0.45:2 shot:2 aim=menu-pin,0.72,0.5:1 shot:1 tap=0.948,0.22:2 shot:2 shot:2 reopen:1 shot:6 side:2 shot:2" film pin-made-open 3 46 -hub home -startReset YES
   pin_proof pin-made-open
   STEPS="shot:5 aimhold=tile-today,0.8,0.35:1 shot:2 aim=bar-resize,0.14,0.92:1 shot:1 aim=size-wide,0.16,0.72:1 shot:2 aimmove=tile-today,tile-profile:1 shot:2 aim=bar-done,0.93,0.92:1 shot:3" film start-edit-open 3 28 -hub home -startReset YES
+  # Start's colour, open flat (never filmed before 12-23; B15): a tile held for the edit bar, "colour" pressed: the pane comes
+  # from the right edge, 364 px in 550 ms, Start still showing beside it; a colour picked (Start changes under it); done: out
+  # the same way. The log says "colour panel shown".
+  STEPS="shot:5 aimhold=tile-today,0.8,0.35:1 shot:2 aim=bar-colour,0.86,0.92:1 shot:1 shot:1 aim=pair-teal,0.83,0.16:1 shot:2 aim=colour-done,0.96,0.07:1 shot:1 shot:2" film start-colour-open 3 26 -hub home -startReset YES
   STEPS="shot:6 shot:8" film now-open-drift 3 18 -hub nowPlaying
   X=0.72 STEPS="fling:7 fling:1 shot:2 tap=0.15,0.13:2 shot:2" film top-tap-open 3 18 -tab 1
   # Typed, open flat (run 185, 8c): the library's own box, results in the list beside it, the first opened, Back.

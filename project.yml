@@ -232,8 +232,6 @@ targets:
         # The scrobbler's catch-up runs on background refresh (BGTaskScheduler).
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: [local.macpro.LastFM.scrobble]
-        # Claude's key for the taste writing (portrait, week note, picks, ask), set at signing; empty, those hide.
-        AnthropicKey: ""
         # The widgets' links into the app (rotation://you, /now, /artist?name=…; LinkScheme).
         CFBundleURLTypes: [{ CFBundleURLName: rotation, CFBundleURLSchemes: [rotation] }]
         CADisableMinimumFrameDurationOnPhone: true

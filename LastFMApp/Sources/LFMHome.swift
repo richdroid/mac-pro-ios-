@@ -1485,21 +1485,6 @@ enum Quickplay {
 }
 
 
-// Home's WP7 mini app bar: the strip with "•••"; raised, refresh (and its name under it).
-private struct HomeMiniBar: View {
-    @State private var open = false
-    var body: some View {
-        AppBar(open: $open, mini: true) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.3)) { open = false }
-                Task { await Store.shared.refreshAll() }
-            } label: { AppBarIcon(icon: "arrow.clockwise", label: "refresh") }
-            .buttonStyle(Tilt())
-        }
-        .transition(.offset(y: 40).combined(with: .opacity))
-    }
-}
-
 // MARK: - Windows 8.1's hub page, for every page open flat (fable-audit-1209 fix 3)
 
 // Open flat (and folded sideways) a page is a Windows 8.1 hub, as home is, never a Windows Phone pivot laid in two panes

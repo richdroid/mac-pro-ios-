@@ -378,7 +378,8 @@ struct TasteAsk: View {
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { AskKeyboard.shared.field = $0 }
                         .onChange(of: focused) { _, f in AskKeyboard.shared.up = f }
                         .modifier(FilmAim(name: "ask-field"))
-                    if t.asking { ProgressView().tint(.white).frame(width: 44, height: 44) }
+                    // Windows Phone's dots while it waits, in the button's own place (an iOS wheel stood here: warden's gap 10).
+                    if t.asking { WPDots(wait: 0).frame(width: 44, height: 44).accessibilityLabel("Asking") }
                     else {
                         // Dimmed until there's a question to send.
                         Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 17)).foregroundStyle(.white).frame(width: 42, height: 42).overlay { Circle().strokeBorder(.white, lineWidth: 2) }.opacity(ready ? 1 : 0.3) }
