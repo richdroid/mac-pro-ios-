@@ -1123,11 +1123,13 @@ struct TileGrid<Item: Identifiable, Cell: View>: View {
         let shown = all ? items : Array(items.prefix(cols * 2))
         VStack(alignment: .leading, spacing: S.gap) {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(w), spacing: S.gap, alignment: .top), count: cols), alignment: .leading, spacing: S.gap) {
-                ForEach(Array(shown.enumerated()), id: \.element.id) { k, e in cell(k, e, w) }
+                ForEach(Array(shown.enumerated()), id: \.element.id) { k, e in cell(k, e, w).transition(.opensInPlace) }
             }
             if items.count > cols * 2 {
-                Button { withAnimation(Z.easeOut(0.35)) { all.toggle() } } label: {
-                    Text(all ? "Show fewer" : "Show all \(items.count)").textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
+                // Room on Ease.room, the tiles fading in when it is made (A37; B18 open flat), as the lists that open in place;
+                // the button's words change in one frame (they were cross-faded on a 0.35 s ease, with the tiles).
+                Button { withAnimation(Ease.room) { all.toggle() } } label: {
+                    Text(all ? "Show fewer" : "Show all \(items.count)").contentTransition(.identity).textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
                         .frame(maxWidth: .infinity).frame(height: 44).wpButton()
                 }
                 .buttonStyle(Press())

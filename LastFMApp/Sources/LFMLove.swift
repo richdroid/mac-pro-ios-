@@ -296,7 +296,7 @@ struct WPToggle: ToggleStyle {
         return Button { withAnimation(.timingCurve(0.0667, 1, 0.3, 1, duration: 0.05)) { c.isOn.toggle() } } label: {
             HStack(alignment: .center, spacing: 14) {
                 c.label.frame(maxWidth: .infinity, alignment: .leading)
-                Text(on ? "On" : "Off").font(.zune(size: 20, .light)).foregroundStyle(.white).frame(width: 36, alignment: .trailing)
+                Text(on ? "On" : "Off").font(.zune(size: 20, .light)).foregroundStyle(.white).contentTransition(.identity).frame(width: 36, alignment: .trailing)
                 ZStack(alignment: on ? .trailing : .leading) {
                     Rectangle().fill(on ? AnyShapeStyle(Z.magenta) : AnyShapeStyle(Color.clear)).padding(4)
                     Rectangle().strokeBorder(.white, lineWidth: 2)
