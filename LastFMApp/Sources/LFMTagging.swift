@@ -19,7 +19,8 @@ import SwiftUI
     private var params: [String: String] {
         var p = ["artist": ref.artist]
         if ref.kind == .album { p["album"] = ref.album }
-        if ref.kind == .track { p["track"] = ref.title }
+        // (A song's tags are his under the name it was scrobbled with, as its love is: Names.)
+        if ref.kind == .track { p["artist"] = Names.sent(ref.artist, ref.title); p["track"] = ref.title }
         return p
     }
     static func clean(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }

@@ -159,7 +159,7 @@ final class TouchClock: @unchecked Sendable {
             }
         }
     }
-    // Whether the lift of this press is a hold's (the tap opens nothing) or the tap itself. Run 185 review (Opus, O2,
+    // Whether the lift of this press is a hold's (the tap opens nothing) or the tap itself. Run 185, second review (O2,
     // press-artist-open 14.9 s: a 0.51 s press on a row, then no page and no menu for 17 s; press-tile-open 62.0 s: 0.87 s
     // on a tile, no page and no edit state): every tap asked `held()`, which says hold from half a second by the touch's
     // own times, while the hold itself comes from SwiftUI's long press 0.2 s later still, or never when the main thread was

@@ -51,7 +51,7 @@ films_upright() {
   STEPS="aim=row1,0.4,0.75:7 shot:2 tap=0.06,0.04:2 shot:1 aim=row2,0.4,0.8:3 shot:2" film tap-twice-portrait 3 24 -tab 1 -kind 0
   STEPS="aim=row1,0.4,0.75:7 shot:2 tap=0.06,0.04:2 shot:2" film tap-album-portrait 3 16 -tab 1 -kind 1
   # Friends' listening as recommendations (#109): Discover turned back to "friends", down the page, a row's Apple Music.
-  Y=0.6 STEPS="shot:8 sideback:1 shot:3 slow:1 shot:2 fling:1 shot:2 flingback:2 aim=apple1,0.9,0.4:2 shot:3" film friends-walk-portrait 3 34 -hub discover
+  Y=0.6 STEPS="shot:8 sideback:1 shot:3 slow:1 shot:2 fling:1 shot:2 flingback:2 aim=apple1,0.9,0.4:2 shot:4 comeback:2 shot:1 shot:3" film friends-walk-portrait 3 38 -hub discover
   # The heart (#69, the 12-22 audit): loved and unloved quickly, then a send that fails: put back with its note.
   STEPS="aim=heart,0.55,0.35:6 aim=heart,0.55,0.35:1 aim=heart,0.55,0.35:1 shot:1 shot:3" film love-portrait 3 18 -tab 0 -pose track
   STEPS="aim=heart,0.55,0.35:6 shot:1 shot:1 shot:3" film love-fails-portrait 3 16 -tab 0 -pose track -mockLoveFail YES
@@ -68,7 +68,7 @@ films_upright() {
   STEPS="aim=lib-search,0.3,0.19:7 shot:4 shot:5 aim=find1,0.4,0.4:1 shot:3 tap=0.06,0.04:2 shot:1 shot:3" film_typed type-search-portrait 3 34 -tab 2 -typeDemo glass
   STEPS="aim=tag-field,0.35,0.3:7 shot:4 shot:6 aim=tag-add,0.9,0.3:1 shot:1 shot:3" film_typed type-tag-portrait 3 30 -tab 0 -pose tags -typeDemo "night drive"
   STEPS="aim=ask-field,0.4,0.6:9 shot:4 shot:6 shot:3" film_typed type-ask-portrait 3 30 -tab 0 -panel 0 -pose ask -typeDemo "my top song"
-  # An artist he has never played, opened from Discover's first "for you" row (run 185, Opus 14: it opened on "yours" with
+  # An artist he has never played, opened from Discover's first "for you" row (run 185, second review 14: it opened on "yours" with
   # nothing under it): the page leads with Last.fm's songs, and nothing on it moves after it lands.
   STEPS="aim=rec1,0.3,0.3:8 shot:1 shot:2 shot:3 tap=0.06,0.04:2 shot:2" film new-artist-portrait 3 22 -hub discover
   # Last.fm gone (12-23 ship bar A9): Discover's pages from the phone's own copy, each saying so; a pull that brings nothing and
@@ -78,8 +78,17 @@ films_upright() {
   # The date picker used upright (#61): a month, a day, then done.
   STEPS="shot:6 tap=0.5,0.72:1 shot:2 aim=date-done,0.12,0.88:1 shot:3" film date-pick-portrait 3 18 -tab 0 -pose date
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 sideback:2 shot:2" film pivot-charts-portrait 3 18 -tab 1
+  # The all-time chart kept across launches (KeptCharts): counted once and kept, the app ended while the mock goes on playing
+  # (a song every 4 s, so the plays kept have changed), then opened again: the kept chart is there with the page, and the
+  # count behind it takes its place as a cut, no bare header and no blink. launch-charts-kept-portrait.txt says which it was:
+  # "chart all … kept shown", then "counted again" (or "kept is current" if nothing had changed).
+  STEPS="shot:8 relaunch:2 shot:1 shot:1 shot:2 shot:4" film charts-kept-portrait 3 24 -tab 1 -period 6 -mockAdvance 4
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-now-portrait 3 18 -hub nowPlaying
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-charts-portrait 3 26 -tab 1
+  # Rows upright (LFMParts.swift): Discover flung down the moment it is up and back, then a place far down kept over a
+  # row opened and Back by the bar's button. (Charts' own flings are scroll-charts-portrait, above.)
+  STEPS="ready=hub-discover:1 fling:0 fling:1 shot:1 flingback:1 flingback:1 shot:2" film rows-flick-portrait 3 18 -hub discover
+  STEPS="ready=hub-discover:1 fling:1 fling:1 shot:2 tap=0.4,0.5:1 shot:3 tap=0.06,0.04:1 shot:1 shot:2" film rows-back-portrait 3 24 -hub discover
   # A row pressed and let go (#37, #35): the tilt, then the name's flight. Then Back by the bar's button (#39).
   STEPS="aimpress=row1,0.4,0.75:7 shot:3 tap=0.06,0.04:1 shot:1 shot:2" film press-artist-portrait 3 18 -tab 1 -kind 0
   # A pivot's name tapped (#44): the names in 250 ms, the page in 350.
@@ -92,7 +101,9 @@ films_upright() {
   STEPS="shot:6 aim=tile-now,0.45,0.5:2 shot:3 tap=0.06,0.04:2 shot:2 aim=tile-friends,0.5,0.7:2 shot:3 tap=0.06,0.04:2 shot:2 aim=tile-week,0.8,0.7:2 shot:3 tap=0.06,0.04:2 shot:3" film walk-start-portrait 3 44 -hub home
   STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-portrait 3 16 -hub charts
   STEPS="shot:3 shot:2 shot:4" film collage-pick-portrait 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
-  STEPS="shot:7 aim=range-chart,0.10,0.90:1 shot:3 shot:2 tap=0.06,0.04:2 shot:2 aim=range-report,0.27,0.90:2 shot:3 shot:3" film range-custom-portrait 3 30 -tab 1 -pose weeks
+  # Dates he chooses (run 198: after the chart the script pressed Back, which left Charts for Home, and tapped a tile there):
+  # "from" opened, a day chosen, done; the chart of those days; "any time" again from Charts, and their report.
+  STEPS="shot:7 aim=range-from,0.5,0.76:1 shot:2 tap=0.5,0.72:1 aim=date-done,0.12,0.88:2 shot:2 aim=range-chart,0.10,0.90:1 shot:3 shot:2 aim=any-time,0.7,0.198:1 shot:2 aim=range-report,0.27,0.90:1 shot:3 shot:3" film range-custom-portrait 3 34 -tab 1 -pose weeks
   # Charts' "report": the 12 months he stands on, as a report, and Back to them (12-23). Then an album's song opened from now
   # playing's own album page, its name flying as on the album's page.
   STEPS="shot:7 aimpress=chart-report,0.88,0.19:1 shot:1 shot:3 slow:1 shot:2 tap=0.06,0.04:2 shot:2" film chart-report-portrait 3 26 -tab 1 -period 5
@@ -153,7 +164,7 @@ films_upright() {
   STEPS="shot:6 aim=run1,0.5,0.16:1 shot:1 shot:2 aim=run1,0.5,0.16:1 shot:1 shot:2" film run-open-portrait 3 16 -hub history -panel 1
   # A page left waiting (a biography whose answer is held 25 s), the app left and come back to: its dots run again, and the
   # words fade in when they come.
-  STEPS="shot:6 shot:2 away:1 comeback:3 shot:1 shot:2 shot:3 shot:8" film dots-return-portrait 3 30 -tab 0 -pose bio -mockHold artist.getinfo
+  STEPS="shot:6 shot:2 away:1 comeback:3 shot:1 shot:2 shot:3 shot:8 away:1 comeback:3 shot:2 away:2 comeback:3 shot:3" film dots-return-portrait 3 30 -tab 0 -pose bio -mockHold artist.getinfo
   # The scrobbler's switch thrown off and on again (D3: 0.05 s, all but a cut). Last: the switch is a setting that is kept.
   STEPS="shot:5 aim=toggle,0.5,0.25:1 shot:1 shot:1 aim=toggle,0.5,0.25:1 shot:1 shot:2" film switch-portrait 3 14 -hub scrobbling -panel 1 -scrobbleState connected
 }
@@ -200,7 +211,7 @@ films_folded() {
   STEPS="aim=row1,0.4,0.75:7 shot:2 slow:2 shot:2 open:2 closed:8 shot:1 shot:2 shot:3" film posture-fold-page 1 34 -tab 1 -kind 0
   folded
   STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-tiles 1 64 -hub home -startReset YES
-  Y=0.6 STEPS="shot:8 sideback:1 shot:3 slow:1 shot:2 fling:1 shot:2 aim=apple1,0.8,0.4:2 shot:3" film friends-walk 1 30 -hub discover
+  Y=0.6 STEPS="shot:8 sideback:1 shot:3 slow:1 shot:2 fling:1 shot:2 aim=apple1,0.8,0.4:2 shot:4 comeback:2 shot:1 shot:3" film friends-walk 1 36 -hub discover
   STEPS="aim=heart,0.5,0.4:6 aim=heart,0.5,0.4:1 aim=heart,0.5,0.4:1 shot:1 shot:3" film love 1 18 -tab 0 -pose track
   STEPS="aim=heart,0.5,0.4:6 shot:1 shot:1 shot:3" film love-fails 1 16 -tab 0 -pose track -mockLoveFail YES
   STEPS="fling:7 fling:1 shot:2 tap=0.3,0.085:2 shot:2" film top-tap 1 18 -tab 1
@@ -245,6 +256,10 @@ films_folded() {
   STEPS="shot:6 fling:1 shot:2 tap=0.5,0.62:1 shot:2 shot:2" film date-pick 1 18 -tab 0 -pose date
   # The song on this phone: pause, then next (#70).
   STEPS="shot:6 aim=pause,0.45,0.8:1 shot:2 aim=pause,0.45,0.8:1 shot:2" film transport 1 16 -tab 0 -panel 1 -mockHere YES
+  # Rows folded, its place far down kept over a fold (LFMParts.swift; no other film scrolls a list down before the fold):
+  # Discover flung down twice, opened and closed again. The rows made at the kept place run as wide as they did before
+  # it; only one that rests beside Back at the top of the page is short of the strip (ClearOfBox).
+  STEPS="ready=hub-discover:1 fling:1 fling:1 shot:2 open:2 shot:2 closed:8 shot:2 flingback:1 flingback:2 shot:2" film rows-fold 1 36 -hub discover
   # Reduce Motion (#31): a page opened and Start at rest, everything faded or still.
   xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
   STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:2" film reduce-tap 1 16 -tab 1 -kind 0
@@ -284,15 +299,29 @@ films_open() {
   Y=0.55 STEPS="shot:3 side:2 side:2 shot:1 side:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 sideback:2 shot:1 flick:2 shot:2 sideshort:2 shot:3" film home-open-pan 3 40 -hub home
   Y=0.6 STEPS="ready=charts-list:1 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-charts-open 3 22 -hub charts
   Y=0.6 STEPS="ready=hub-profile:3 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-profile-open 3 18 -hub profile
+  # A long list makes its rows as they are needed (Rows, LFMParts.swift): the ones in sight and half a screen more with
+  # the page, the rest a piece a turn at rest or ahead of the scroll. Discover open flat, its first section flung down the
+  # moment the hub is up, twice, and back: no stretch of the section may ever be in sight without its rows, the scroll's bar
+  # may not jump, and the log's "rows …: N made at once under a scroll" says where a fling outran the pieces. Then the
+  # same with every list made whole (-rowsLater NO), for the two "moves at" lines and the frame times side by side. Then
+  # his place far down a list kept: flung down twice, a row opened, Back, and the same rows stand where they stood.
+  X=0.3 STEPS="ready=hub-discover:1 fling:0 fling:1 shot:1 flingback:1 flingback:1 shot:2 side:1 fling:1 shot:2" film rows-flick-open 3 24 -hub discover
+  X=0.3 STEPS="ready=hub-discover:1 fling:0 fling:1 shot:1 flingback:1 flingback:1 shot:2 side:1 fling:1 shot:2" film rows-flick-off-open 3 24 -hub discover -rowsLater NO
+  X=0.3 STEPS="ready=hub-discover:1 fling:1 fling:1 shot:2 tap=0.3,0.5:1 shot:3 tap=0.948,0.22:1 shot:1 shot:2" film rows-back-open 3 24 -hub discover
+  # The same hub panned the moment it is up, then again: a section off to the side has the rows its screen shows from the
+  # hub's first frame, so none may come into sight without them.
+  Y=0.6 STEPS="ready=hub-discover:1 side:0 shot:1 side:1 shot:2 sideback:2 sideback:1 shot:2" film rows-pan-open 3 20 -hub discover
   STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-open 3 16 -hub discover
   X=0.72 STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-now-open 3 18 -tab 0
   X=0.72 STEPS="slow:7 shot:2 fling:2 shot:2 edge:2 shot:2" film artist-scroll-open 3 20 -tab 0 -pose artist
   STEPS="shot:4 aim=picker,0.13,0.89:2 shot:2 aim=picker-last,0.13,0.80:2 shot:3" film collage-pick-open 3 16 -tab 1 -kind 0 -pose collage
   # A late stretch on show (12 months), its drop-down opened: every stretch in the list whole, and the first one chosen.
   STEPS="ready=charts-list:4 aim=stretch,0.2,0.265:1 shot:2 aim=stretch-first,0.2,0.27:2 shot:3" film stretch-pick-open 3 16 -tab 1 -period 5 -kind 2
-  STEPS="shot:7 aim=range-chart,0.45,0.564:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2 aim=range-report,0.56,0.564:2 shot:3 shot:3" film range-custom-open 3 30 -tab 1 -pose weeks
-  STEPS="shot:7 aimpress=chart-report,0.36,0.27:1 shot:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2" film chart-report-open 3 24 -tab 1 -period 5
-  STEPS="shot:7 aimpress=now-song2,0.5,0.5:1 shot:1 shot:2 tap=0.948,0.22:2 shot:2" film now-album-song-open 3 20 -hub nowPlaying -panel 3
+  # (As range-custom-portrait: a day chosen in the calendar, the chart, then the report by "any time" again.)
+  STEPS="shot:7 aim=range-from,0.56,0.33:1 shot:2 aim=day-pick,0.66,0.30:1 shot:1 aim=date-done,0.16,0.38:1 shot:2 aim=range-chart,0.45,0.564:1 shot:3 shot:2 aim=any-time,0.337,0.268:1 shot:2 aim=range-report,0.56,0.564:1 shot:3 shot:3" film range-custom-open 3 34 -tab 1 -pose weeks
+  STEPS="shot:7 aimpress=chart-report,0.39,0.332:1 shot:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2" film chart-report-open 3 24 -tab 1 -period 5
+  # The album's section stands at the hub's far end, its songs under two rows of figures: scrolled to first.
+  X=0.62 STEPS="shot:7 slow:1 shot:2 aimpress=now-song2,0.6,0.7:1 shot:1 shot:2 tap=0.948,0.22:2 shot:2" film now-album-song-open 3 22 -hub nowPlaying -panel 3
   STEPS="ready=charts-list:4 aimhold=row1,0.70,0.45:1 shot:2 aim=menu-pin,0.72,0.5:1 shot:1 shot:2 tap=0.948,0.22:2 shot:2 shot:2" film pin-open 3 24 -hub charts
   # A pin made from nothing, open flat (run 185 #9): Start and its far end with no such tile; Charts by its tile, the first
   # row held and pinned, the line at the foot; Back, and Start goes to the new tile; the app closed and opened (without the
@@ -305,7 +334,8 @@ films_open() {
   # Typed, open flat (run 185, 8c): the library's own box, results in the list beside it, the first opened, Back.
   films_typing_ready
   STEPS="aim=lib-field,0.15,0.3:7 shot:4 shot:5 aim=find1,0.7,0.35:1 shot:3 tap=0.948,0.22:2 shot:1 shot:3" film_typed type-search-open 3 34 -tab 2 -typeDemo glass
-  STEPS="shot:6 fling:1 shot:2 tap=0.5,0.62:1 shot:2 shot:2" film date-pick-open 3 18 -tab 0 -pose date
+  # A day chosen in the calendar (it was tapped below the month's last row), then done.
+  STEPS="shot:6 aim=day-pick,0.66,0.30:1 shot:1 shot:1 aim=date-done,0.16,0.38:1 shot:3" film date-pick-open 3 18 -tab 0 -pose date
   STEPS="shot:5 aim=send-now,0.17,0.86:1 shot:1 shot:2 shot:2" film send-now-open 3 14 -hub scrobbling -scrobbleState connected -mockQueue YES
   STEPS="shot:6 aim=preset-the-past-3-days,0.2,0.34:1 shot:1 shot:3" film range-preset-open 3 16 -tab 1 -pose weeks
   # What opens in place, open flat, where Windows 8.1 times it (B18: the others move for 367 ms, what is revealed fades in

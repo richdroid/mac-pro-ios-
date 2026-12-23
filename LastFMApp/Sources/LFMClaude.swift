@@ -293,6 +293,67 @@ struct TasteWeekNote: View {
     }
 }
 
+// The ask's row whole above the keys, with air under it (run 198, upright: the scroll brings the words being typed above the
+// keyboard and no more, so the field's lower edge and half of the send ring stood behind it). Once the keyboard's own move has
+// placed the page, the page goes on by what is still missing, within the same move; again if the field grows to a second line.
+private struct AboveKeyboard: ViewModifier {
+    func body(content: Content) -> some View {
+        #if canImport(UIKit)
+        content.background(AboveKeyboardProbe().allowsHitTesting(false).accessibilityHidden(true))
+        #else
+        content
+        #endif
+    }
+}
+#if canImport(UIKit)
+private struct AboveKeyboardProbe: UIViewRepresentable {
+    final class Probe: UIView {
+        // The keyboard's top in the window, while it is up.
+        private var keys: CGFloat?
+        private var tall: CGFloat = 0
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            for n in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardDidShowNotification, UIResponder.keyboardDidChangeFrameNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(shown(_:)), name: n, object: nil)
+            }
+            NotificationCenter.default.addObserver(self, selector: #selector(hidden), name: UIResponder.keyboardWillHideNotification, object: nil)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        @objc private func hidden() { keys = nil }
+        @objc private func shown(_ n: Notification) {
+            guard AskKeyboard.shared.up || n.name == UIResponder.keyboardWillShowNotification, let w = window, let r = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+            let top = w.convert(r, from: nil).minY
+            guard top < w.bounds.height - 40 else { return }
+            keys = top
+            let move = (n.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
+            // After the page's own move has been set (it is set as the keyboard says it is coming), and once more at rest.
+            DispatchQueue.main.async { [weak self] in self?.lift(n.name == UIResponder.keyboardWillShowNotification ? max(0.1, move) : 0.167) }
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.height != tall else { return }
+            tall = bounds.height
+            if keys != nil { DispatchQueue.main.async { [weak self] in self?.lift(0.167) } }
+        }
+        private func lift(_ time: Double) {
+            guard let keys, AskKeyboard.shared.up, let w = window else { return }
+            var up = superview
+            while let u = up, !((u as? UIScrollView).map { $0.contentSize.height > $0.bounds.height } ?? false) { up = u.superview }
+            guard let sv = up as? UIScrollView, !sv.isDragging else { return }
+            let by = AskRule.lift(foot: Double(convert(bounds, to: w).maxY), keys: Double(keys))
+            guard by > 0.5 else { return }
+            UIView.animate(withDuration: time, delay: 0, options: [.beginFromCurrentState, .curveEaseOut, .allowUserInteraction]) {
+                sv.contentOffset.y += CGFloat(by)
+            }
+            HitchLog.shared.note(String(format: "ask lifted %.0f pt clear of the keyboard", by))
+        }
+    }
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ v: Probe, context: Context) {}
+}
+#endif
+
 struct TasteAsk: View {
     private var t: Taste { Taste.shared }
     @State private var q = ""
@@ -326,6 +387,7 @@ struct TasteAsk: View {
                             .accessibilityLabel("Ask")
                     }
                 }
+                .modifier(AboveKeyboard())
                 if let e = t.askError { Text(e).font(.zune(.subheadline)).foregroundStyle(S.soft) }
                 ForEach(t.kept.asked.prefix(3), id: \.self) { a in
                     VStack(alignment: .leading, spacing: S.pair) {

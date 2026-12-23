@@ -122,29 +122,65 @@ actor HistoryDB {
         if !HistoryFile.exec(db, "COMMIT") { misses += 1; sqlite3_exec(db, "ROLLBACK", nil, nil, nil); return 0 }
         return added
     }
-    // The rows themselves, inside whoever's transaction it is (`plays: false`: only their covers' addresses).
+    // The rows themselves, inside whoever's transaction it is (`plays: false`: only their covers' addresses): HistoryFile.put,
+    // which keeps a play sent under a renamed name under the new one (LFMNames.swift).
     private func put(_ rs: [Row], plays: Bool = true) -> Int {
-        guard !rs.isEmpty, let p = prepare("INSERT OR IGNORE INTO plays(uts, artist, album, track, day, hour, month) VALUES(?,?,?,?,?,?,?)"),
-              let a = prepare("INSERT OR IGNORE INTO art(artist, album, url) VALUES(?,?,?)") else { return 0 }
-        defer { sqlite3_finalize(p); sqlite3_finalize(a) }
-        var added = 0
-        for r in rs {
-            if plays {
-                sqlite3_reset(p)
-                sqlite3_bind_int64(p, 1, sqlite3_int64(r.uts))
-                sqlite3_bind_text(p, 2, r.artist, -1, TRANSIENT); sqlite3_bind_text(p, 3, r.album, -1, TRANSIENT); sqlite3_bind_text(p, 4, r.track, -1, TRANSIENT)
-                let day = LocalDay.key(r.uts)
-                sqlite3_bind_int64(p, 5, sqlite3_int64(day)); sqlite3_bind_int64(p, 6, sqlite3_int64(LocalDay.hour(r.uts))); sqlite3_bind_int64(p, 7, sqlite3_int64(LocalDay.month(day)))
-                let rc = sqlite3_step(p)
-                if rc == SQLITE_DONE { if sqlite3_changes(db) > 0 { added += 1 } } else { miss(rc, "keep a play") }
-            }
-            if let u = r.image, !r.album.isEmpty {
-                sqlite3_reset(a)
-                sqlite3_bind_text(a, 1, r.artist, -1, TRANSIENT); sqlite3_bind_text(a, 2, r.album, -1, TRANSIENT); sqlite3_bind_text(a, 3, u, -1, TRANSIENT)
-                sqlite3_step(a)
-            }
-        }
-        return added
+        let r = HistoryFile.put(db, rs, plays: plays, names: names())
+        misses += r.refused
+        return r.added
+    }
+
+    // MARK: One name per artist (LFMNames.swift)
+
+    // The renamed names (was: now), read once and again whenever they have changed (Names.generation). A connection that
+    // could not read them goes on with the ones it had.
+    // Inside a read under way (`known`, a chart being counted) the file is seen as it was when the read began: the names
+    // read there are used for that read and not taken as the latest (NameMap).
+    private var nameMap = NameMap()
+    private func names() -> [String: String] {
+        if !opened { open() }
+        return nameMap.current(gen: Names.generation, inRead: asking > 0) { Names.applied(db) }
+    }
+    // For the questions that ask case aside: the other name his plays of this one are kept under, if there is one that is
+    // more than the same name in other capitals.
+    func nowAnyCase(_ artist: String) -> String? {
+        let m = names()
+        guard !m.isEmpty else { return nil }
+        let l = artist.lowercased()
+        let to = m[artist] ?? m.first { $0.key.lowercased() == l }?.value
+        return to.flatMap { $0.lowercased() == l ? nil : $0 }
+    }
+    // The name an artist's plays are kept under: every question that names an artist asks under this, so a page opened
+    // with the name a play was sent under (the list of what he just played, a pin made before) finds its plays.
+    func now(_ artist: String) -> String { names()[artist] ?? artist }
+    // What the names step needs in one look: his plays by artist, what Last.fm has been asked, whether it is switched off.
+    func nameStand() -> (counts: [String: Int], answers: [String: (now: String, asked: Int, applied: Int)], total: Int)? {
+        known { h -> (counts: [String: Int], answers: [String: (now: String, asked: Int, applied: Int)], total: Int)? in
+            guard let c = Names.counts(h.db), let a = Names.answers(h.db) else { h.misses += 1; return nil }
+            return (c, a, h.count())
+        } ?? nil
+    }
+    // Whether the names are to be looked at now: not switched off (meta "names"), and not already today ("namesDay").
+    func nameDue() -> Bool? { known { $0.meta("names") != "off" && Int($0.meta("namesDay") ?? "") != LocalDay.today } }
+    func nameAnswer(was: String, now: String) { if !opened { open() }; if !Names.answer(db, was: was, now: now, at: Int(Date().timeIntervalSince1970)) { misses += 1 } }
+    func nameStop(_ was: String) { if !opened { open() }; Names.stop(db, was: was) }
+    // How many names were renamed (0: none held in the file as counted, Names.rename); nil when the file refused and
+    // nothing changed.
+    func rename(_ pairs: [(was: String, now: String)], expect: [String: Int]) -> Int? {
+        if !opened { open() }
+        guard !isReader, db != nil else { return nil }
+        return Names.rename(db, pairs, expect: expect)
+    }
+    func undoNames() -> Bool { if !opened { open() }; return !isReader && Names.undo(db) }
+    // Whether the names are switched off in the file, and how many plays stand renamed; and switched on again.
+    func nameState() -> (off: Bool, renamed: Int)? { if !opened { open() }; return Names.state(db) }
+    func namesOn() -> Bool { if !opened { open() }; return !isReader && Names.on(db) }
+    // The names in hand for what is keyed by a name outside this file (Names.hold).
+    func nameBook() -> (now: [String: String], sent: [String: String])? {
+        if !opened { open() }
+        guard let now = Names.applied(db) else { return nil }
+        if now.isEmpty { return ([:], [:]) }
+        return Names.lastSent(db).map { (now, $0) }
     }
 
     // A stretch read again whole from Last.fm: what's kept for it is replaced, so a play he deleted or edited on the
@@ -163,7 +199,9 @@ actor HistoryDB {
         }
         let before = misses
         guard let n = HistoryFile.number(db, "SELECT COUNT(*) FROM plays"), HistoryFile.exec(db, "BEGIN IMMEDIATE") else { misses += 1; return 0 }
-        if let d = prepare("DELETE FROM plays WHERE uts >= ? AND uts <= ?") {
+        // (With them go the first names of the renamed ones among them: put gives each play that comes back its own again.)
+        for sql in ["DELETE FROM plays WHERE uts >= ? AND uts <= ?", "DELETE FROM spelled WHERE uts >= ? AND uts <= ?"] {
+            guard let d = prepare(sql) else { continue }
             sqlite3_bind_int64(d, 1, sqlite3_int64(from)); sqlite3_bind_int64(d, 2, sqlite3_int64(to))
             let rc = sqlite3_step(d)
             if rc != SQLITE_DONE { miss(rc, "replace a stretch") }
@@ -174,6 +212,8 @@ actor HistoryDB {
         guard misses == before, let after = HistoryFile.number(db, "SELECT COUNT(*) FROM plays"), HistoryFile.exec(db, "COMMIT") else {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
             HistoryFile.say("history: a stretch read again was not kept; it stays as it was")
+            // (Counted as a miss whatever refused: the launch's names step runs only on a stretch that was kept.)
+            if misses == before { misses += 1 }
             return 0
         }
         return after - n
@@ -214,18 +254,18 @@ actor HistoryDB {
         rows("SELECT artist, COUNT(*) c FROM plays WHERE uts >= ? AND uts < ? GROUP BY artist ORDER BY c DESC LIMIT ?", [from, to, limit]) { out.append((text($0, 0), int($0, 1))) }
         return out
     }
-    func plays(of artist: String, from: Int, to: Int) -> Int { var n = 0; rows("SELECT COUNT(*) FROM plays WHERE artist = ? AND uts >= ? AND uts < ?", [artist, from, to]) { n = int($0, 0) }; return n }
-    func firstPlay(of artist: String) -> Int? { var n: Int?; rows("SELECT MIN(uts) FROM plays WHERE artist = ?", [artist]) { n = sqlite3_column_type($0, 0) == SQLITE_NULL ? nil : int($0, 0) }; return n }
+    func plays(of artist: String, from: Int, to: Int) -> Int { var n = 0; rows("SELECT COUNT(*) FROM plays WHERE artist = ? AND uts >= ? AND uts < ?", [now(artist), from, to]) { n = int($0, 0) }; return n }
+    func firstPlay(of artist: String) -> Int? { var n: Int?; rows("SELECT MIN(uts) FROM plays WHERE artist = ?", [now(artist)]) { n = sqlite3_column_type($0, 0) == SQLITE_NULL ? nil : int($0, 0) }; return n }
     // His most played album by an artist in a window, and its cover if one was ever seen.
     func cover(of artist: String, from: Int = 0) -> (album: String, url: String?)? {
         var album: String?
-        rows("SELECT album, COUNT(*) c FROM plays WHERE artist = ? AND uts >= ? AND album != '' GROUP BY album ORDER BY c DESC LIMIT 1", [artist, from]) { album = text($0, 0) }
+        rows("SELECT album, COUNT(*) c FROM plays WHERE artist = ? AND uts >= ? AND album != '' GROUP BY album ORDER BY c DESC LIMIT 1", [now(artist), from]) { album = text($0, 0) }
         guard let album else { return nil }
         var url: String?
-        rows("SELECT url FROM art WHERE artist = ? AND album = ?", [artist, album]) { url = text($0, 0) }
+        rows("SELECT url FROM art WHERE artist = ? AND album = ?", [now(artist), album]) { url = text($0, 0) }
         return (album, url)
     }
-    func artURL(_ artist: String, _ album: String) -> String? { var u: String?; rows("SELECT url FROM art WHERE artist = ? AND album = ?", [artist, album]) { u = text($0, 0) }; return u }
+    func artURL(_ artist: String, _ album: String) -> String? { var u: String?; rows("SELECT url FROM art WHERE artist = ? AND album = ?", [now(artist), album]) { u = text($0, 0) }; return u }
     // How many calendar months had any music, and each artist heard in at least `min` of them: his canon.
     // Worked out once a day and kept (it moves by a month at a time), so a launch never waits on a scan of every play.
     func canon(share: Double = 0.6) -> (months: Int, names: Set<String>) {
@@ -307,18 +347,169 @@ actor HistoryDB {
         guard !running else { return }
         running = true
         caughtUp = false
+        level = (false, false)
         Task {
             // The file didn't answer (HistoryDB.standing): nothing is known to have changed, so nothing is told, saved or
             // read again; what the last launch kept stays on the screens, and the next time the app comes forward asks again.
-            guard await load() else { running = false; return }
+            // What the row in settings says about names, first of all: the standing read next counts the plays as they
+            // are then, and plays that arrive in this read are kept as the row says.
+            await wantNames()
+            guard await load() else { running = false; if again { again = false; start() } else { namesWorking = false }; return }
+            await holdNames()
             onProgress?()
             if !complete { await firstRead() }
             if complete { await catchUp() }
             // The last two weeks read again whole: deleted or edited scrobbles leave, and backdated ones (the scrobbler's
             // catch-up) arrive even when newer plays were kept first (function-audit-1214 S5, F3).
             if complete { await recheck(since: Int(Date().timeIntervalSince1970) - 14 * 86400) }
+            // Last of all, with the history whole and level with Last.fm: one name per artist (LFMNames.swift).
+            await holdNames()
+            if complete { await settleNames() }
             running = false
+            // The row in settings was changed while this read was under way: once more, for it.
+            if again { again = false; start() } else { namesWorking = false }
         }
+    }
+
+    // MARK: One name per artist, as Last.fm has it (LFMNames.swift)
+
+    // This launch's catch-up was whole, and the two weeks read again were whole and are what is kept: only then are names
+    // looked at, never during a first read or a catch-up, and never on a history that may be missing plays.
+    @ObservationIgnored private var level = (caught: false, rechecked: false)
+    // How many times names have changed in this launch: what was worked out from the old ones and is held in memory
+    // (Charts, the Library) is worked out again.
+    private(set) var edition = 0
+    @ObservationIgnored var onNames: (() -> Void)?
+
+    // His say (settings, "Last.fm's artist names"): on, artists are kept under the one name Last.fm lists them by; off,
+    // every play goes back to the name it was sent with and stays so. Kept in the defaults ("names.off"); the file follows
+    // at the start of the next read (wantNames), which the row starts at once.
+    private(set) var namesOn = !UserDefaults.standard.bool(forKey: "names.off")
+    // For the row itself: the file is being made to follow (putting every play back can take seconds, combining waits on
+    // Last.fm), and switched on, whether the combining is still to come (a read that could not finish leaves it for the
+    // next). A press meanwhile is taken at once as his say and carried out after the read under way.
+    private(set) var namesWorking = false
+    private(set) var namesAwaited = false
+    @ObservationIgnored private var again = false
+    func setNames(on: Bool) {
+        guard on != namesOn else { return }
+        namesOn = on
+        namesWorking = true
+        namesAwaited = on && !LastFM.shared.mock      // (the build's stand-in has nothing to combine)
+        Names.wanted = on
+        UserDefaults.standard.set(!on, forKey: "names.off")
+        HistoryFile.say("history: names switched \(on ? "on" : "off") in settings")
+        if running { again = true } else { start() }
+    }
+    private func wantNames() async {
+        let d = UserDefaults.standard
+        // The build's two switches say the same as the row: put back and left alone (-namesUndo YES), on again (-namesAgain YES).
+        if d.bool(forKey: "namesUndo") { d.set(true, forKey: "names.off"); namesOn = false }
+        if d.bool(forKey: "namesAgain") { d.set(false, forKey: "names.off"); namesOn = true }
+        Names.wanted = namesOn
+        let db = HistoryDB.shared
+        guard let s = await db.nameState() else { return }
+        if !namesOn, !s.off || s.renamed > 0 {
+            if await db.undoNames() { HistoryFile.say("history: names put back as they were sent"); await namesChanged() }
+        } else if namesOn, s.off {
+            if await db.namesOn() { HistoryFile.say("history: names to be as Last.fm has them again") }
+        }
+    }
+
+    // The names in hand for what is keyed by a name outside the history's file (a pin, a love): Names.hold.
+    private func holdNames() async {
+        if let b = await HistoryDB.shared.nameBook() { Names.hold(now: b.now, sent: b.sent) }
+    }
+    private func namesChanged() async {
+        await holdNames()
+        edition += 1
+        save()
+        onProgress?()
+        onNames?()
+    }
+
+    // Once a day at most. Last.fm's own list of his artists is read whole (a thousand a page); it must add up to the plays
+    // kept, or nothing is done (a play landed meanwhile: the next launch). The names it lacks are asked about, each once,
+    // the answers kept as they come, so a launch that is closed half-way carries on at the next. Then the rule (Names.plan)
+    // and one transaction (Names.rename): all of it or nothing.
+    func settleNames() async {
+        let db = HistoryDB.shared
+        guard namesOn, complete, level.caught, level.rechecked, !LastFM.shared.mock else { return }
+        guard await db.nameDue() == true else { return }
+        var theirs: [String: Int] = [:]
+        var page = 1
+        while page <= 40 {
+            guard let j = try? await LastFM.shared.call("user.gettopartists", ["period": "overall", "limit": "1000", "page": "\(page)"], keep: false, lane: .background) else { return }
+            let list = j["topartists"]["artist"].array
+            for a in list { if let n = a["playcount"].int, !a["name"].text.isEmpty { theirs[a["name"].text] = n } }
+            if page >= (j["topartists"]["@attr"]["totalPages"].int ?? 1) || list.isEmpty { break }
+            page += 1
+        }
+        // His plays by artist, read after the list (on the screens' connection: it reads every play). Each name is judged
+        // by its own counts (Names.plan), so a list a play or two behind holds back only the names that play touches.
+        guard !theirs.isEmpty, let now = await HistoryDB.reader.nameStand() else { return }
+        // (What follows goes over every artist of his: off the main thread, the sums, the names to ask about in order, and
+        // the rule itself further down.)
+        let lists = theirs
+        let look = await Task.detached(priority: .utility) { () -> (sum: Int, adrift: Int, lacking: [String]) in
+            // Names renamed before whose plays no longer add up to Last.fm's count for the name they went to: Last.fm may
+            // have changed its mind about one of them. Said, not acted on (the row in settings puts everything back).
+            let went = Set(now.answers.values.filter { $0.applied == 1 }.map(\.now))
+            return (lists.values.reduce(0, +), went.filter { lists[$0] != now.counts[$0] }.count, now.counts.keys.filter { lists[$0] == nil }.sorted())
+        }.value
+        if look.sum != now.total { HistoryFile.say("history: Last.fm's artists do not add up to the plays kept (\(look.sum - now.total) apart)") }
+        if look.adrift > 0 { HistoryFile.say("history: \(look.adrift) names renamed before no longer add up to Last.fm's counts") }
+        // A name once renamed that Last.fm lists apart again: no more plays are renamed from it.
+        for (was, a) in now.answers where a.applied == 1 && theirs[was] != nil {
+            HistoryFile.say("history: Last.fm lists a renamed name apart again; plays under it are no longer renamed")
+            await db.nameStop(was)
+        }
+        var answers = now.answers.reduce(into: [String: String]()) { $0[$1.key] = $1.value.now }
+        let at = Int(Date().timeIntervalSince1970)
+        var asked = 0, more = false
+        var asking = Names.Asking()
+        for name in look.lacking {
+            // Asked once; a name still not on Last.fm's list a month later is asked about again.
+            if let a = now.answers[name], a.applied == 1 || at - a.asked < 30 * 86400 { continue }
+            guard asked < 60 else { more = true; break }
+            // (Switched off in settings while this waits on the network: no more of it.)
+            guard namesOn else { return }
+            var to = "", answered = true
+            do {
+                let j = try await LastFM.shared.call("artist.getcorrection", ["artist": name], keep: false, lane: .background)
+                to = j["corrections"]["correction"]["artist"]["name"].string ?? ""
+            } catch LFMError.api(let code, _) where Names.isAnswer(apiError: code) {
+                // Last.fm answered, and has nothing for the name.
+            } catch {
+                // Anything else (offline, busy, a failing service) has said nothing about the name: nothing is kept for
+                // it and it is passed over, so a name that fails every time does not hold up the ones after it. Three in
+                // a row and the asking ends for this launch (Names.Asking).
+                answered = false
+            }
+            asked += 1
+            guard answered else { if asking.took(false) { continue } else { break } }
+            _ = asking.took(true)
+            if to == name { to = "" }
+            await db.nameAnswer(was: name, now: to)
+            answers[name] = to
+        }
+        if !asking.whole { HistoryFile.say("history: some names got no answer from Last.fm; asked again at the next launch") }
+        let said = answers
+        let plan = await Task.detached(priority: .utility) { Names.plan(history: now.counts, lastfm: lists, answers: said) }.value
+        var settled = true
+        // (Switched off meanwhile: nothing is renamed and the day is not marked. Names.rename looks once more itself.)
+        guard namesOn else { return }
+        if !plan.pairs.isEmpty {
+            if let n = await db.rename(plan.pairs, expect: plan.expect) {
+                if n > 0 { HistoryFile.say("history: \(n) names now as Last.fm has them"); await namesChanged() }
+            } else { settled = false }
+        }
+        if !plan.left.isEmpty { HistoryFile.say("history: \(plan.left.count) names Last.fm's list lacks stay as they are") }
+        // Looked at for today. With more names to ask, or a rename the file refused (a play that landed meanwhile), the next
+        // launch goes on.
+        if !more, settled, asking.whole, namesOn { await db.setMeta("namesDay", "\(LocalDay.today)") }
+        // What was asked for in settings is done (as far as Last.fm answered; not when it stopped answering).
+        if settled, namesOn, !asking.stopped { namesAwaited = false }
     }
 
     // Whether the history has been read back to a moment (all of it: from 0), for anything that shows a figure of his:
@@ -487,6 +678,7 @@ actor HistoryDB {
         }
         if run.mark != mark { await db.setMeta("caught", "\(run.mark)") }
         caughtUp = true
+        level.caught = true
         save()
         onProgress?()
     }
@@ -519,7 +711,9 @@ actor HistoryDB {
             if added != 0 { read += added; save(); onProgress?() }
             return
         }
+        let refused = await HistoryDB.shared.misses
         let change = await HistoryDB.shared.replace(from: since, to: to, with: all)
+        if await HistoryDB.shared.misses == refused { level.rechecked = true }
         if change != 0 { read = max(0, read + change); save(); onProgress?() }
     }
 

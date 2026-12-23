@@ -23,6 +23,7 @@ struct LastFMApp: App {
         // Home as he last saw it, for the first frame (LFMLaunch.swift).
         #if canImport(UIKit)
         LaunchPicture.preload()
+        LaunchPicture.listen()
         #endif
         _ = FirstFrames.launching
         // The build's mock lives in an evening, so its day is full whatever hour the build runs.
@@ -37,6 +38,8 @@ struct LastFMApp: App {
         Store.preload()
         // The scrobbler's catch-up on background refresh: registered before launch ends, as BGTaskScheduler asks.
         Scrobbler.registerBackground()
+        // "Love this song" in this process: the name a song's love is under, for songs not handed to the widget yet.
+        PlayingFacts.inApp = { Loves.name($0, $1) }
         // Open flat, Segoe UI rather than Zune's face (F14).
         Z.w8Now = { Thread.isMainThread ? MainActor.assumeIsolated { W8.on } : false }
         // The first page with a chart (a Canvas) made SwiftUI load Metal and open the GPU on the main thread, inside that
@@ -70,6 +73,12 @@ struct LastFMApp: App {
         // What was true when he left and may not be now: who is listening, and which days "7 days" are.
         Friends.shared.returned(); ChartsModel.shared.returned()
         Task { await WidgetPush.register() }
+        #if canImport(UIKit)
+        // Back from the background: the system has had the app in other shapes meanwhile, to photograph it. The bar is read
+        // again once all is still, and Home, if it is in front, kept for the next opening.
+        BarClock.shared.sizeChanged()
+        LaunchPicture.shared.settle()
+        #endif
     }
     var body: some Scene {
         WindowGroup {
@@ -80,21 +89,16 @@ struct LastFMApp: App {
                 .background { PostureWatch().frame(width: 1, height: 1).allowsHitTesting(false).accessibilityHidden(true) }
                 .preferredColorScheme(.dark)
                 .onChange(of: phase) { _, p in
+                    LaunchLog.mark("phase \(p)")
                     if p == .active {
                         // At launch, after home has been made (LaunchGate): the first frame waits for none of it.
                         Front.active = true
                         if Front.up { cameForward() }
-                    } else if p == .inactive {
-                        // He is leaving and the app is still on the screen: the picture of Home for the next opening is
-                        // taken now, where the system always draws (LFMLaunch.swift). Only from in front, never on the way in.
-                        #if canImport(UIKit)
-                        if Front.active, Front.up { LaunchPicture.shared.take("leaving") }
-                        #endif
                     } else if p == .background {
+                        // (The picture of Home for the next opening is taken by the scene's own word: LaunchPicture.listen.)
                         Front.active = false
                         Store.shared.stop(); Scrobbler.shared.stop()
                         #if canImport(UIKit)
-                        LaunchPicture.shared.take("in the back")
                         Task { await MotionProbe.shared.flush() }
                         #endif
                     }

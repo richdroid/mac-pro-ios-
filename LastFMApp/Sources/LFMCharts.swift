@@ -50,7 +50,7 @@ enum Period: Hashable, Sendable {
 
 // ChartSummary, HistoryDB.chartWhole and the all-time chart kept across launches (KeptCharts): LFMData.swift.
 
-// Worked out ahead (run 185 open flat, Opus O5: opened from Home, Charts stood as its header alone for 1.1 s, and the
+// Worked out ahead (run 185 open flat, second review O5: opened from Home, Charts stood as its header alone for 1.1 s, and the
 // library as two of its four counts): the chart he will land on and his shelves, asked for once the launch is at rest and
 // only of plays already on the phone, so each page's first frame has them. Nothing on screen changes when they come.
 @MainActor enum PagesWarm {
@@ -92,12 +92,13 @@ enum Period: Hashable, Sendable {
     @ObservationIgnored private var bumpCache: [Kind: ([Entry], [[String: Int]], [(Int, Int)])] = [:]
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var stamp = 0       // the history's size when the cache was made
+    @ObservationIgnored private var edition = 0     // and how many times artists had been renamed (HistorySync.edition)
     @ObservationIgnored private var day = LocalDay.today    // the day it was made on: tomorrow "7 days" are other days
     @ObservationIgnored private var topped = 0      // the history's size when the short stretches were last counted again
     private func freshen() {
-        let read = HistorySync.shared.read
-        guard abs(read - stamp) > 3 || day != LocalDay.today else { topUp(read); return }
-        cache = [:]; bumpCache = [:]; stamp = read; topped = read; day = LocalDay.today; generation += 1
+        let read = HistorySync.shared.read, names = HistorySync.shared.edition
+        guard abs(read - stamp) > 3 || day != LocalDay.today || edition != names else { topUp(read); return }
+        cache = [:]; bumpCache = [:]; stamp = read; topped = read; day = LocalDay.today; edition = names; generation += 1
     }
     // A song or two since: the charts stay up, but the short stretches are counted again behind them, so "7 days" here is never
     // a play or two short of Start's week tile, which counts each play as it comes. (A few thousand plays: milliseconds.)
@@ -132,7 +133,8 @@ enum Period: Hashable, Sendable {
     }
 
     func appear() {
-        // Kept for a while: worked out again only when the history has grown by a song or two, or the day has turned.
+        // Kept for a while: worked out again only when the history has grown by a song or two, the day has turned, or
+        // artists have been renamed.
         freshen()
         // Last.fm's own charts that came back empty (most often it didn't answer) are asked again on the next visit.
         for k in emptyRemote { cache[k] = nil }
@@ -211,12 +213,12 @@ enum Period: Hashable, Sendable {
             let withPrev = sync.knows(from: w.prevFrom)
             var isAll = false
             if case .all = p { isAll = true }
-            // Not known is not none (run 185, finding 8a and Opus 1: the week's albums read "Nothing played in this stretch.
+            // Not known is not none (run 185, finding 8a and second review 1: the week's albums read "Nothing played in this stretch.
             // 0 plays, 0 artists, 0 albums, 0 songs" for a whole launch beside 822 plays on the artists' page; the history's
             // file had refused the question, and the empty answer was kept as the chart). A question that got no answer is
             // asked again, the page still showing the chart as being worked out; nothing is kept until one comes.
-            // All time, as last counted, at once (KeptCharts): on his 225,959 plays it was counted afresh at every launch, 1.2 to
-            // 3.8 s behind a bare header. It is counted again behind what is shown only when something it is made of has changed
+            // All time, as last counted, at once (KeptCharts): on a long history it was counted afresh at every launch, seconds
+            // behind a bare header. It is counted again behind what is shown only when something it is made of has changed
             // (the plays, the lengths known, the day its arrows look back from); the mark is read before the count, so a play
             // that lands between the two is counted again next time rather than missed.
             var mark: String?
@@ -227,9 +229,10 @@ enum Period: Hashable, Sendable {
                     cache[ck] = (kept.entries, kept.summary)
                     arrived[ck] = Date()
                     if period == p, kind == k { show(ck) }
+                    LaunchLog.mark("chart all \(k.noun): kept shown")
                 }
                 mark = await db.known { $0.chartStamp() } ?? nil
-                if let kept, let mark, kept.stamp == mark { return }
+                if let kept, let mark, kept.stamp == mark { LaunchLog.mark("chart all \(k.noun): kept is current"); return }
             }
             var r: ([Entry], ChartSummary)?
             var tries = 0
@@ -244,7 +247,10 @@ enum Period: Hashable, Sendable {
             }
             guard let r else { return }
             list = r.0; sum = r.1
-            if let mark { let keep = KeptChart(stamp: mark, entries: r.0, summary: r.1); Task.detached(priority: .utility) { KeptCharts.write(k, keep) } }
+            if let mark {
+                LaunchLog.mark("chart all \(k.noun): counted" + (cache[ck] != nil ? " again" : ""))
+                let keep = KeptChart(stamp: mark, entries: r.0, summary: r.1); Task.detached(priority: .utility) { KeptCharts.write(k, keep) }
+            }
         } else {
             var week: ChartWeek?
             if case .week(let x) = p { week = x }
@@ -342,7 +348,7 @@ struct ChartsTab: View {
     @State private var all = false
     // The kinds and "any time" on two rows (folded, no room beside Back for both): the pivot gives the accessory both rows.
     @State private var kindStacked = false
-    // The width the figures have: folded, the plays are set smaller so the largest count he has ("33,022") fits beside
+    // The width the figures have: folded, the plays are set smaller so the largest count (five figures) fits beside
     // the change unshrunk.
     @Environment(\.pageWidth) private var figuresWidth
     // The stretch it opens on, from the start: set in onAppear it came after the pager had fixed where it begins, and a
@@ -369,7 +375,9 @@ struct ChartsTab: View {
                 // words; its figures and collage, then the list, as sections side by side.
                 W8Hub(title: "charts", sections: [
                     Panel(0, m.period.name.lowercased()) {
-                        // The stretch and "any time" on one row, the kinds under it, the collage's size and Share on its own
+                        // The stretch and "any time" on one row, the kinds and "report" under it (run 198: three on the first row
+                        // were wider than the column, so "report" was cut to "r" and couldn't be pressed; here it ends at the
+                        // column's edge, as "share" does), the collage's size and Share on its own
                         // heading's row (#106: the size picker stood cut in half at the column's foot; now the fold falls across
                         // the covers, which read as running on).
                         VStack(alignment: .leading, spacing: S.inner) {
@@ -377,10 +385,10 @@ struct ChartsTab: View {
                                 HStack(alignment: .bottom, spacing: S.gap) {
                                     W8DropDown(header: "", items: pages, selection: Binding(get: { m.period }, set: { m.period = $0 }), label: { $0.name }, aim: "stretch")
                                     anyWeek(words: true, height: 34)
-                                    reportWord(height: 34)
                                 }
                                 .zIndex(2)
-                                kindPicker
+                                // (The kinds take what "report" leaves and step down a size where that is short; Segments.)
+                                HStack(spacing: 0) { kindPicker; reportWord(height: 34).layoutPriority(1) }
                             }
                             .zIndex(2)
                             .padding(.horizontal, S.margin)
@@ -478,7 +486,7 @@ struct ChartsTab: View {
                 return
             }
             // Once a launch: this task begins again each time Charts comes back in front, so the pose opened "any time" again
-            // 2 s after every choice made on it, and no film ever showed the chosen stretch's chart at rest (run 185, Opus).
+            // 2 s after every choice made on it, and no film ever showed the chosen stretch's chart at rest (run 185, second review).
             guard Pose.name == "weeks", !Self.posedWeeks else { return }
             Self.posedWeeks = true
             try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -635,14 +643,17 @@ struct ChartsTab: View {
     private var folded: Bool { figuresWidth < 440 && !pane }
     @ViewBuilder private func smallFigures(_ s: ChartSummary) -> some View {
                 // Folded a year's "2,187 h" ran into "533" (run 37): a size smaller there, and more air between them.
-                HStack(alignment: .top, spacing: figuresWidth < 440 ? 16 : S.figures) {
+                // Open flat and folded a day's "4 h 51 min" was cut to "4 h 51 m…" and drawn smaller than the three beside it
+                // (run 198): there it is "4 h 51", and the first column is as wide as it needs (LeadColumns).
+                let narrow = pane || figuresWidth < 440
+                LeadColumns(gap: narrow ? 16 : S.figures) {
                     ForEach(Array([
-                        s.secs.map { (duration($0), "listening") },
+                        s.secs.map { ((narrow ? Spell.short($0) : nil) ?? duration($0), "listening") },
                         (number(s.artists), "artists"),
                         (number(s.albums), "albums"),
                         (number(s.tracks), "songs"),
                     ].compactMap { $0 }.enumerated()), id: \.offset) { _, f in
-                        Figure(value: f.0, label: f.1, size: figuresWidth < 440 ? 21 : 24).frame(maxWidth: .infinity, alignment: .leading)
+                        Figure(value: f.0, label: f.1, size: figuresWidth < 440 ? 21 : 24)
                     }
                 }
     }
@@ -995,6 +1006,27 @@ struct WeekPicker: View {
     }
 }
 
+// Figures in a row of equal columns, but for the first, which has all the width it needs (LeadRule); the others share the rest.
+struct LeadColumns: Layout {
+    let gap: CGFloat
+    private func widths(_ width: CGFloat, _ subviews: Subviews) -> [CGFloat] {
+        LeadRule.widths(Double(width), gap: Double(gap), count: subviews.count, lead: Double(subviews.first?.sizeThatFits(.unspecified).width ?? 0)).map { CGFloat($0) }
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.reduce(CGFloat(0)) { $0 + $1.sizeThatFits(.unspecified).width } + gap * CGFloat(max(0, subviews.count - 1))
+        let w = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? ideal
+        let ws = widths(w, subviews)
+        return CGSize(width: w, height: zip(subviews, ws).map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }.max() ?? 0)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (v, w) in zip(subviews, widths(bounds.width, subviews)) {
+            v.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading, proposal: ProposedViewSize(width: w, height: nil))
+            x += w + gap
+        }
+    }
+}
+
 struct WeekRow: View {
     let w: ChartWeek
     let pick: () -> Void
@@ -1051,25 +1083,34 @@ struct WorldChart: View {
     let kind: Kind
     @State private var list: [Entry] = []
     @State private var loaded = false
+    // Everyone's listeners of each, as Last.fm's chart gives them: an artist's second line.
+    @State private var reach: [String: Int] = [:]
+    // Folded his plays follow the line under the name; one he has never played has nothing to add to it there.
+    @Environment(\.stripInset) private var strip
     @Environment(\.w8Section) private var w8
     static func name(_ k: Kind) -> String { k == .tracks ? "the world's songs" : "the world's artists" }
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             SectionHead(text: Self.name(kind), restatesHub: true).padding(.bottom, w8 ? 0 : S.head)
             if list.isEmpty { if loaded { Text("Last.fm's chart isn't answering.").font(.zune(size: 19)).foregroundStyle(Z.subtle) } else { WPDots() } }
-            ForEach(list) { e in EntryRow(e: e, context: "world", trailing: e.plays > 0 ? "you: \(number(e.plays))" : "–") }
+            ForEach(list) { e in 
+                // His plays once (run 198: "you: 16,700" stood over "16,700 plays" on every row).
+                EntryRow(e: e, context: "world", trailing: e.plays > 0 ? "you: \(number(e.plays))" : strip > 0 ? " " : "–", under: reach[e.id].map { "\(compact($0)) listeners" }, counted: true)
+            }
         }
         .padding(.horizontal, S.margin)
         .task(id: kind == .tracks) {
             let tracks = kind == .tracks
             let j = try? await LastFM.shared.call(tracks ? "chart.gettoptracks" : "chart.gettopartists", ["limit": "40"], fresh: 6 * 3600)
-            var out: [Entry] = []
+            var out: [Entry] = [], heard: [String: Int] = [:]
             for (i, x) in (j?[tracks ? "tracks" : "artists"][tracks ? "track" : "artist"].array ?? []).enumerated() {
                 let name = x["name"].text
                 guard !name.isEmpty else { continue }
                 let artist = tracks ? (x["artist"]["name"].string ?? x["artist"].text) : name
                 out.append(Entry(kind: tracks ? .tracks : .artists, artist: artist, album: "", track: tracks ? name : "", plays: 0,
                                  image: Scrobble.bestImage(x["image"]), rank: i + 1))
+                // (A song's second line is its artist.)
+                if !tracks, let n = x["listeners"].int, n > 0, let e = out.last { heard[e.id] = n }
             }
             // His own plays of each, from his history.
             let db = HistoryDB.reader
@@ -1081,7 +1122,7 @@ struct WorldChart: View {
                 mine = out.map { m[$0.artist] ?? m[$0.artist.lowercased()] ?? 0 }
             }
             out = out.enumerated().map { i, e in Entry(kind: e.kind, artist: e.artist, album: "", track: e.track, plays: mine[i], image: e.image, rank: e.rank) }
-            withAnimation(.linear(duration: W8.fadeIn)) { list = out; loaded = true }
+            withAnimation(.linear(duration: W8.fadeIn)) { list = out; reach = heard; loaded = true }
         }
     }
 }

@@ -20,7 +20,10 @@ import ImageIO
     // One per window size and per build: a picture of another build's Home (its layout as it then was) would be a first frame
     // that jumps as the real one fades in; the first launch of a new build opens with the entrance instead.
     nonisolated private static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
-    nonisolated private static func file(_ s: CGSize) -> URL { dir.appendingPathComponent("\(Int(s.width.rounded()))x\(Int(s.height.rounded()))-b\(build).jpg") }
+    nonisolated private static func file(_ s: CGSize) -> URL { dir.appendingPathComponent("\(Int(s.width.rounded()))x\(Int(s.height.rounded()))-b\(build)\(whole)") }
+    // Only pictures taken whole (HomePictureRule, 12-23) have this in their names: one an older rule kept, by this build or
+    // another, is never shown and is let go with the rest.
+    nonisolated private static let whole = "-whole.jpg"
     nonisolated private static func decode(_ u: URL) -> CGImage? {
         guard let src = CGImageSourceCreateWithURL(u as CFURL, nil), let raw = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         return ArtStore.ready(raw)
@@ -32,7 +35,7 @@ import ImageIO
     nonisolated private static let early = DispatchWorkItem(qos: .userInteractive) {
         let every = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         // Other builds' pictures are let go.
-        let all = every.filter { $0.lastPathComponent.hasSuffix("-b\(build).jpg") }
+        let all = every.filter { $0.lastPathComponent.hasSuffix("-b\(build)\(whole)") }
         for u in every where !all.contains(u) { try? FileManager.default.removeItem(at: u) }
         func when(_ u: URL) -> Date { (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
         guard let u = all.max(by: { when($0) < when($1) }) else { return }
@@ -64,13 +67,43 @@ import ImageIO
     // - taken once by itself when Home has come to rest in a posture that has no picture yet (the first opening of a build,
     //   the first time in a posture), so the second opening has one however he left;
     // - whatever refuses says so in the launch log ("picture not taken: ...").
+    // Run 198, open flat: twelve openings of twelve began on flat coloured tiles with white signs and a black panel. The one
+    // picture had been taken at the first look at rest after the first launch, before anything had loaded (nothing was "on its
+    // way", as nothing had been asked for yet), and a size that had a picture never got another. Now a picture is taken
+    // only of a Home that is whole (HomePictureRule), each launch takes its own once Home rests, and leaving takes it again.
+    // Leaving itself is heard from the scene (listen), and says so in the log the moment it is heard: on that film the app was
+    // left and neither "kept" nor "not taken" was written, which only a picture still being written when the app was closed,
+    // or a change of phase that never came, can do. So the writing now goes ahead of other work too.
     private var tookAt: (size: CGSize, when: CFTimeInterval)?
+    // The sizes this launch has kept a picture for, and the last refusal said (each said once in a row).
+    private var done: Set<String> = []
+    private var refused = ""
+    private static var listening = false
+    static var up = false
+    static func listen() {
+        guard !listening else { return }
+        listening = true
+        for (n, what) in [(UIScene.willDeactivateNotification, "leaving"), (UIScene.didEnterBackgroundNotification, "in the back")] {
+            NotificationCenter.default.addObserver(forName: n, object: nil, queue: nil) { _ in
+                guard Thread.isMainThread else { return }
+                MainActor.assumeIsolated { LaunchLog.mark("scene \(what)"); if up { shared.take(what) } }
+            }
+        }
+    }
+    // What still keeps Home from being whole, or nil.
+    private static func lacking() -> String? {
+        HomePictureRule.refusal(songKnown: Store.shared.shown != nil, covers: ArtWait.young(HomePictureRule.cover), signs: SignWait.young, sinceCover: ArtWait.sinceLast)
+    }
     @discardableResult func take(_ why: String) -> Bool {
-        func no(_ what: String) -> Bool { LaunchLog.mark("picture not taken (\(why)): \(what)"); return false }
+        func no(_ what: String) -> Bool {
+            let line = "picture not taken (\(why)): \(what)"
+            if line != refused { refused = line; LaunchLog.mark(line) }
+            return false
+        }
         let wins = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).filter { !$0.isHidden && $0.bounds.width > 200 }
         guard let win = wins.first(where: \.isKeyWindow) ?? wins.max(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }) else { return no("no window") }
         // Just taken at this size (leaving: inactive, then the back): once is enough.
-        if let t = tookAt, t.size == win.bounds.size, CACurrentMediaTime() - t.when < 20 { return true }
+        if let t = tookAt, t.size == win.bounds.size, CACurrentMediaTime() - t.when < 20 { LaunchLog.mark("picture as just taken (\(why))"); return true }
         guard let nav = TopBar.navigation() else { return no("no navigation") }
         guard nav.viewControllers.count == 1 else { return no("a page is open (\(nav.viewControllers.count) deep)") }
         guard nav.presentedViewController == nil, nav.transitionCoordinator == nil else { return no("a page is on its way") }
@@ -84,14 +117,17 @@ import ImageIO
         // is at its left is read from its scroll below (run 185 O4: no picture of it was ever kept).
         if win.bounds.width <= win.bounds.height, HomeRest.page != 0 { return no("home rests on section \(HomeRest.page)") }
         if let s = Self.scrolled(home, win) { return no("scrolled, \(s)") }
+        if let l = Self.lacking() { return no(l) }
         let size = win.bounds.size
         let f = UIGraphicsImageRendererFormat(); f.opaque = true; f.scale = win.screen.scale
         let ok = OkBox()
         let img = UIGraphicsImageRenderer(size: size, format: f).image { _ in ok.v = win.drawHierarchy(in: win.bounds, afterScreenUpdates: false) }
         guard ok.v, let cg = img.cgImage else { return no("the system would not draw the window") }
         tookAt = (size, CACurrentMediaTime())
+        done.insert(Self.file(size).lastPathComponent); refused = ""
+        LaunchLog.mark("picture taken (\(why)), being kept")
         let task = UIApplication.shared.beginBackgroundTask(withName: "launch picture")
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .userInitiated).async {
             // A picture that came out black is no picture (the system may refuse to draw once the app is in the back).
             if let p = ArtStore.extract(cg), max(p.average.r, p.average.g, p.average.b) > 0.01, let d = UIImage(cgImage: cg).jpegData(compressionQuality: 0.88) {
                 try? FileManager.default.createDirectory(at: Self.dir, withIntermediateDirectories: true)
@@ -99,7 +135,7 @@ import ImageIO
                 LaunchLog.mark("picture kept \(Int(size.width))x\(Int(size.height)) \(d.count / 1024) KB (\(why))")
             } else {
                 LaunchLog.mark("picture not taken (\(why)): it came out black")
-                DispatchQueue.main.async { self.tookAt = nil }
+                DispatchQueue.main.async { self.tookAt = nil; self.done.remove(Self.file(size).lastPathComponent) }
             }
             DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(task) }
         }
@@ -120,23 +156,24 @@ import ImageIO
         return nil
     }
 
-    // Home has come to rest (the launch is over, a fold has ended, Back has come home): if this window size has no picture
-    // yet, one is taken once nothing has been touched for a while. One drawing of the window, once per posture and build.
+    // Home has come to rest (the launch is over, a fold has ended, Back has come home, he is back in the app): once this
+    // launch has none of this window size, one is taken when Home is whole and nothing has been touched for a while. One
+    // drawing of the window, once per posture and launch.
     private var settling = false
     func settle() {
         guard !settling else { return }
         settling = true
         Task { @MainActor in
             defer { settling = false }
-            for n in 0..<6 {
+            for _ in 0..<40 {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 guard UIApplication.shared.applicationState == .active,
                       let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
-                if FileManager.default.fileExists(atPath: Self.file(win.bounds.size).path) { return }
-                // Not under his finger, nor in the first moments after one; and with its covers in (the first two looks wait
-                // for them: a picture of flat squares would be the next opening's first frame).
-                if TouchClock.shared.fingers == 0, Date().timeIntervalSince(TouchClock.shared.lastTouch) > 2,
-                   ArtWait.count == 0 || n >= 2, take("home at rest") { return }
+                if done.contains(Self.file(win.bounds.size).lastPathComponent) { return }
+                // On a page: asked again as Home comes back.
+                if let nav = TopBar.navigation(), nav.viewControllers.count > 1 { return }
+                // Not under his finger, nor in the first moments after one.
+                if TouchClock.shared.fingers == 0, Date().timeIntervalSince(TouchClock.shared.lastTouch) > 2, take("home at rest") { return }
             }
         }
     }
@@ -193,9 +230,30 @@ import ImageIO
 // (LaunchGate: it showed Home whole, and the live Home under it had flat squares where its covers were still coming), and
 // the warm-ups wait (HubWarm.quiet).
 @MainActor enum ArtWait {
-    private(set) static var count = 0
-    static func begin() { count += 1 }
-    static func end() { count = max(0, count - 1) }
+    private static var coming = Coming()
+    // (One that has not come in half a minute is not waited for: it can never hold anything up for good.)
+    static var count: Int { young(HomePictureRule.cover) }
+    static func young(_ s: Double) -> Int { coming.count(CACurrentMediaTime(), within: s) }
+    static var sinceLast: Double { CACurrentMediaTime() - coming.lastEnd }
+    static func begin() -> Int { coming.begin(CACurrentMediaTime()) }
+    static func end(_ id: Int) { coming.end(id, CACurrentMediaTime()) }
+}
+
+// The tiles (and the panel beside them) that show their sign because no picture is there: for the launch's picture of Home. One
+// that has stood on its sign for a while has none to come (HomePictureRule.sign), and stands in no picture's way.
+@MainActor enum SignWait {
+    private static var on = Coming()
+    static var young: Int { on.count(CACurrentMediaTime(), within: HomePictureRule.sign) }
+    static func begin() -> Int { on.begin(CACurrentMediaTime()) }
+    static func end(_ id: Int) { on.end(id, CACurrentMediaTime()) }
+}
+struct OnItsSign: ViewModifier {
+    @State private var id: Int?
+    @Environment(\.offscreen) private var offscreen
+    func body(content: Content) -> some View {
+        content.onAppear { if id == nil, !offscreen { id = SignWait.begin() } }
+            .onDisappear { if let i = id { SignWait.end(i); id = nil } }
+    }
 }
 
 // The app's content, made in the turn after the first frame has gone to the screen; the picture over it until it has drawn.
@@ -255,6 +313,7 @@ struct LaunchGate<C: View>: View {
         #endif
         mounted()
         #if canImport(UIKit)
+        LaunchPicture.up = true
         if owed {
             DeepLaunch.whole { ms, grew, found in
                 LaunchLog.mark("page whole after \(ms) ms" + (found ? "" : " (none found)") + (grew ? ", seen growing under the first frame" : "") + ": first frame lets go")

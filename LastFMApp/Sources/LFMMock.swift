@@ -550,6 +550,51 @@ final class MockLastFM: @unchecked Sendable {
             let h = Self.hash(name)
             return ["tag": ["name": name, "reach": "\(120_000 + h % 2_400_000)", "total": "\(900_000 + h % 9_000_000)",
                             "wiki": ["summary": "\(name.capitalized) is music of patient builds and warm production."]]]
+        case "tag.gettopartists", "tag.gettopalbums", "tag.gettoptracks":
+            // A tag's own page (run 198: no reply here, so it always read "nothing under this tag yet"): everyone in the catalog who
+            // carries it, then the rest in an order of the tag's own, so any tag has a page; some of them his, some he has never
+            // played. Real Last.fm sends no plays with these, only places.
+            let name = (params["tag"] ?? "").lowercased(), h = Self.hash(name)
+            let limit = min(Int(params["limit"] ?? "") ?? 30, 50)
+            let tagged = artists.indices.filter { artists[$0].tags.contains { $0.lowercased() == name } }
+            let others = artists.indices.filter { !tagged.contains($0) }.sorted { Self.hash(artists[$0].name + name) < Self.hash(artists[$1].name + name) }
+            let order = Array((tagged + others).prefix(min(limit, max(12, tagged.count))))
+            func place(_ k: Int) -> [String: Any] { ["rank": "\(k + 1)"] }
+            if method == "tag.gettopartists" {
+                var list: [[String: Any]] = order.map { ["name": artists[$0].name, "image": image(artists[$0].albums[0].art), "url": ""] }
+                let new = Self.invented.filter { n in !artists.contains { $0.name == n } }
+                for k in 0..<3 { list.insert(["name": new[(h / 7 + k * 5) % new.count], "image": [[String: Any]](), "url": ""], at: min(list.count, 2 + k * 3)) }
+                return ["topartists": ["artist": list.prefix(limit).enumerated().map { k, a in a.merging(["@attr": place(k)]) { x, _ in x } }, "@attr": ["tag": name, "total": "\(list.count)"]]]
+            }
+            if method == "tag.gettopalbums" {
+                let list: [[String: Any]] = order.enumerated().map { k, i in
+                    let al = artists[i].albums[(h / 5 + k) % artists[i].albums.count]
+                    return ["name": al.name, "artist": ["name": artists[i].name], "image": image(al.art), "url": "", "@attr": place(k)]
+                }
+                return ["albums": ["album": list, "@attr": ["tag": name, "total": "\(list.count)"]]]
+            }
+            let list: [[String: Any]] = order.enumerated().compactMap { k, i in
+                let al = artists[i].albums[(h / 3 + k) % artists[i].albums.count]
+                guard !al.tracks.isEmpty else { return nil }
+                return ["name": al.tracks[(h / 11 + k) % al.tracks.count], "artist": ["name": artists[i].name], "image": image(al.art), "url": "", "@attr": place(k)]
+            }
+            return ["tracks": ["track": list, "@attr": ["tag": name, "total": "\(list.count)"]]]
+        case "artist.search", "album.search", "track.search":
+            // Search's "on last.fm" (it had never been pictured): what the catalog has under the words, and one he has never played.
+            let kind = method.components(separatedBy: ".")[0], q = (params[kind] ?? "").lowercased()
+            let limit = Int(params["limit"] ?? "") ?? 4
+            var list: [[String: Any]] = [], had = Set<String>()
+            for a in artists where list.count < limit {
+                switch kind {
+                case "artist": if a.name.lowercased().contains(q) { list.append(["name": a.name, "listeners": "\(a.listeners)", "image": image(a.albums[0].art)]) }
+                case "album": for al in a.albums where al.name.lowercased().contains(q) { list.append(["name": al.name, "artist": a.name, "image": image(al.art)]) }
+                default: for al in a.albums { for t in al.tracks where t.lowercased().contains(q) && had.insert(a.name + t).inserted { list.append(["name": t, "artist": a.name, "listeners": "\(a.listeners / 3)", "image": image(al.art)]) } }
+                }
+            }
+            let other = q.capitalized + (kind == "artist" ? " Avenue" : kind == "album" ? " Hours" : " Again"), by = Self.invented[Self.hash(q + kind) % Self.invented.count]
+            list = Array(list.prefix(max(0, limit - 1)))
+            list.append(kind == "artist" ? ["name": other, "listeners": "48210", "image": [[String: Any]]()] : ["name": other, "artist": by, "image": [[String: Any]]()])
+            return ["results": ["\(kind)matches": [kind: list]]]
         default:
             return ["error": 3, "message": "Invalid Method"]
         }

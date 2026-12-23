@@ -75,7 +75,7 @@ struct FriendPage: View {
     private static func said(_ d: Date) -> String {
         Calendar.current.isDate(d, inSameDayAs: Clock.now) ? d.formatted(date: .omitted, time: .shortened).plainSpaces : dayName(d)
     }
-    private func note(_ t: String) -> some View { Text(t).font(.zune(size: 20)).foregroundStyle(S.soft) }
+    private func note(_ t: String) -> some View { Text(t).font(.zune(size: 20)).foregroundStyle(S.soft).fixedSize(horizontal: false, vertical: true).clearOfStrip() }
 
     private func load() async {
         func artists(_ j: J?) -> [(String, Int)] { (j?["topartists"]["artist"].array ?? []).map { ($0["name"].text, $0["playcount"].int ?? 0) }.filter { !$0.0.isEmpty } }

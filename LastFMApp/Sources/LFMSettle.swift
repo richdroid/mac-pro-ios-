@@ -53,3 +53,106 @@ extension Sequence {
         return out
     }
 }
+
+// Where the navigation bar runs, from a frame read off it (BarClock, LFMTransit.swift). Run 198: the first page after every
+// launch stood 26 pt (its small capitals) and 52 pt (all under them) too low, then jumped up: the bar had been read in the
+// moment it came out of hiding, when UIKit still has it at a large title's height, 52 pt more than it has a moment later; and
+// after a return a reading of the bar in another shape of the window was kept as "no bar across the top" for good. So a
+// reading counts only when it fits the window it was read in, and the large title's 52 pt are taken off.
+enum BarRule {
+    enum Reading: Equatable { case across(CGRect), side, unsound }
+    static let largeTitle: CGFloat = 52
+    // `sides`: the window's larger side inset. The bar is a column on the side strip exactly when there is one.
+    static func read(_ f: CGRect, window: CGSize, sides: CGFloat) -> Reading {
+        if f.height > f.width { return f.height > 100 && sides >= 1 ? .side : .unsound }
+        guard sides < 1, abs(f.width - window.width) < 1, f.minY >= 0, f.minY < 100 else { return .unsound }
+        let h = f.height > 80 ? f.height - largeTitle : f.height
+        guard h >= 36, h <= 64 else { return .unsound }
+        return .across(CGRect(x: f.minX, y: f.minY, width: f.width, height: h))
+    }
+    // No bar read yet at this size: across the top, a bar's height under the status line, exactly when the window is taller than
+    // wide and has no side strip.
+    static func workedOut(window: CGSize, sides: CGFloat, top: CGFloat) -> CGRect? {
+        sides < 1 && window.height > window.width ? CGRect(x: 0, y: top, width: window.width, height: 44) : nil
+    }
+}
+
+// What is known of the bar's place, by window size, and what pages have been told (BarClock).
+struct BarPlaces {
+    private(set) var seen: [String: CGRect?] = [:]
+    private(set) var told: [String: [CGRect?]] = [:]
+    // Kept by an earlier launch.
+    mutating func remember(_ k: String, _ r: CGRect?) { seen[k] = .some(r) }
+    // A page laid out at size `k` asks. `worked` is asked only when nothing was ever read there. `held`: the window is in another
+    // shape than the page (a fold, a turn, the system's photographs), so nothing can be worked out from it now.
+    mutating func place(_ k: String, held: Bool, worked: () -> CGRect?) -> CGRect? {
+        let r: CGRect?
+        if let known = seen[k] { r = known } else if held, let last = told[k]?.last { r = last } else { r = worked() }
+        if told[k]?.contains(r) != true { told[k, default: []].append(r) }
+        return r
+    }
+    // A sound reading at rest: whether it is news to keep, and what a page still on screen was told instead of it.
+    mutating func read(_ k: String, _ r: CGRect?) -> (news: Bool, wrong: CGRect??) {
+        let news = seen[k] != .some(r)
+        seen[k] = .some(r)
+        let wrong = told[k]?.first { $0 != r }
+        told = [k: [r]]
+        return (news, wrong)
+    }
+}
+
+// Things on their way (a cover asked for, a tile still on its sign): each counted up once with its own number and down once by
+// it, so a thing taken away twice, or never, puts nothing out. One that never says it is done stops counting by its age.
+struct Coming {
+    private var since: [Int: Double] = [:]
+    private var next = 0
+    private(set) var lastEnd = -Double.infinity
+    mutating func begin(_ now: Double) -> Int { next += 1; since[next] = now; return next }
+    mutating func end(_ id: Int, _ now: Double) { if since.removeValue(forKey: id) != nil { lastEnd = now } }
+    func count(_ now: Double, within: Double) -> Int { since.values.filter { now - $0 < within }.count }
+}
+
+// Whether Home may be kept as the next opening's first frame (LaunchPicture). Run 198, open flat: every opening began on flat
+// coloured tiles with white signs beside a black panel, a picture taken once before anything had loaded and never again.
+enum HomePictureRule {
+    // A cover asked for this long ago is not coming; a tile this long on its sign has no picture to come (an empty shelf, an
+    // album without a cover, nothing loved yet). No source: own.
+    static let cover = 30.0, sign = 20.0
+    // The last cover's own fade (250 ms, 500 at most) is over by then.
+    static let still = 0.6
+    static func refusal(songKnown: Bool, covers: Int, signs: Int, sinceCover: Double) -> String? {
+        if !songKnown { return "nothing he played is known yet" }
+        if covers > 0 { return "\(covers) covers still coming" }
+        if signs > 0 { return "\(signs) tiles still on their sign" }
+        if sinceCover < still { return "a cover is still fading in" }
+        return nil
+    }
+}
+
+// A turn of the phone (PostureStill): the same window on its other side. A fold changes the display, and its size with it.
+enum TurnRule {
+    static func quarter(_ a: CGSize, _ b: CGSize) -> Bool {
+        (a.width > a.height) != (b.width > b.height) && abs(a.width - b.height) < 40 && abs(a.height - b.width) < 40
+    }
+    // The page's own ground out of a small picture of it: in each cell of a grid the middle one of its colours by brightness, so
+    // words, lines and small covers, a minority wherever they stand, leave nothing. Colours as packed r, g, b, a.
+    static func ground(_ px: [UInt8], width: Int, height: Int, cols: Int, rows: Int) -> [UInt8] {
+        var out: [UInt8] = []
+        guard width >= cols, height >= rows, cols > 0, rows > 0, px.count >= width * height * 4 else { return out }
+        for r in 0..<rows {
+            for c in 0..<cols {
+                var cell: [(Int, Int)] = []
+                for y in (r * height / rows)..<((r + 1) * height / rows) {
+                    for x in (c * width / cols)..<((c + 1) * width / cols) {
+                        let i = (y * width + x) * 4
+                        cell.append((Int(px[i]) * 3 + Int(px[i + 1]) * 6 + Int(px[i + 2]), i))
+                    }
+                }
+                cell.sort { $0.0 < $1.0 }
+                let i = cell[cell.count / 2].1
+                out += [px[i], px[i + 1], px[i + 2], 255]
+            }
+        }
+        return out
+    }
+}

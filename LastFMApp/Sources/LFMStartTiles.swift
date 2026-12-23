@@ -68,7 +68,9 @@ struct PinRef: Codable, Hashable, Sendable {
         case .track: return .track(Scrobble.song(artist: artist, title: title, album: album, image: image))
         }
     }
-    var id: String { "\(kind.rawValue)|\(artist.lowercased())|\(album.lowercased())|\(title.lowercased())" }
+    // (By the name the artist's plays are kept under, Names: a pin made from the list of what he just played and the same
+    // artist's row in the Library are one pin, whichever name each came with.)
+    var id: String { "\(kind.rawValue)|\(Names.now(artist).lowercased())|\(album.lowercased())|\(title.lowercased())" }
     var ref: ArtRef { ArtRef(artist: artist, album: kind == .artist ? (album.isEmpty ? "" : album) : album, url: image) }
     var label: String { kind == .artist ? artist : kind == .album ? album : title }
     // What it is, whatever record it was shown with: an artist's pin carries the album of the cover it had in that row and a
@@ -195,10 +197,13 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     func isPinned(_ p: PinRef) -> Bool { tiles.contains { $0.pin?.thing == p.thing } }
     func pin(_ p: PinRef) {
         guard !isPinned(p) else { return }
-        tiles.append(StartTile(id: "pin|" + p.id, kind: .pin, size: .medium, pin: p))
+        // (A pin's id follows the names in hand; after names are put back it can come to one an older tile was stored
+        // under. Two tiles never share an id: Names.free.)
+        let id = Names.free("pin|" + p.id, taken: Set(tiles.map(\.id)))
+        tiles.append(StartTile(id: id, kind: .pin, size: .medium, pin: p))
         save()
-        said("tile pinned pin|\(p.id)")
-        StartReveal.shared.pinned("pin|" + p.id, name: p.label)
+        said("tile pinned \(id)")
+        StartReveal.shared.pinned(id, name: p.label)
         // Pinned from a place that had no picture for it at hand (a row, a word): its cover found, so the tile is a picture
         // from the start, never an icon (Richard, 12-08: "the text only tiles look stupid").
         guard p.image == nil else { return }
@@ -489,7 +494,7 @@ struct StartTileFace: View, Equatable {
         case .trend: TrendLiveTile()
         case .loved: LovedLiveTile()
         case .friends: FriendsLiveTile()
-        case .pin: if let p = tile.pin { PinnedTile(pin: p) } else { TileIcon(name: "pin") }
+        case .pin: if let p = tile.pin { PinnedTile(pin: p, id: tile.id) } else { TileIcon(name: "pin") }
         }
     }
 }
@@ -634,7 +639,7 @@ struct TopArtistLiveTile: View {
             let cover = ArtRef(artist: a.name, album: a.album, url: a.image)
             // Without a photo, another record of theirs than the one on the now tile beside it.
             let pic = ArtistPhotos.shared.plain(a.name)
-                ?? store.recent.first { $0.artist == a.name && !$0.album.isEmpty && $0.art.key != store.shown?.art.key && $0.art.key != cover.key }?.art ?? cover
+                ?? store.recent.first { Names.now($0.artist) == a.name && !$0.album.isEmpty && $0.art.key != store.shown?.art.key && $0.art.key != cover.key }?.art ?? cover
             LiveTile(id: "topArtist", name: "top artist", motion: .peek, fill: tileColor(cover),
                      w8Face: W8Face(icon: "star", header: a.name, body: "\(number(a.plays)) plays this week" + (w.count > 1 ? "\nthen \(w[1].name)" : ""), picture: true, backdrop: pic)) {
                 TileCover(ref: pic, px: 600)
@@ -870,9 +875,12 @@ struct FriendsLiveTile: View {
 // A pinned artist, album or song: its picture, its name.
 struct PinnedTile: View {
     let pin: PinRef
+    // The tile's own id, as Start keeps it ("pin|" and the pin's id on the day it was pinned). It was built again here from
+    // the pin, which gives another id once the pin's artist is kept under Last.fm's name for them (Names).
+    let id: String
     var body: some View {
         let photo = pin.kind == .artist ? ArtistPhotos.shared.plain(pin.artist) : nil
-        LiveTile(id: "pin|" + pin.id, name: pin.label.lowercased(), motion: .peek, fill: tileColor(pin.ref),
+        LiveTile(id: id, name: pin.label.lowercased(), motion: .peek, fill: tileColor(pin.ref),
                  w8Face: W8Face(icon: pin.kind == .artist ? "music.mic" : pin.kind == .album ? "square.stack" : "music.note", header: pin.label,
                                 body: pin.kind == .artist ? "artist" : pin.kind == .album ? "album\n\(pin.artist)" : "song\n\(pin.artist)", picture: photo != nil || pin.image != nil, backdrop: photo ?? (pin.image != nil ? pin.ref : nil))) {
             if let r = photo ?? (pin.image != nil ? pin.ref : nil) { TileCover(ref: r, px: 400) } else { TileIcon(name: pin.kind == .artist ? "music.mic" : pin.kind == .album ? "square.stack" : "music.note") }

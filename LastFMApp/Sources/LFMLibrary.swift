@@ -21,6 +21,7 @@ enum LibShelf: Int, CaseIterable, Sendable {
     private(set) var loved: [Loved] = Loved.kept()
     private(set) var lovedPlays: [String: Int] = [:]
     @ObservationIgnored private var stamp: [Kind: Int] = [:]
+    @ObservationIgnored private var edition: [Kind: Int] = [:]
     // Each shelf's count and its first rows as last worked out, kept on disk: the library's first frame shows them, never
     // a spinner, while the shelves are worked out again behind (gate 3).
     private(set) var preview: [Kind: [Entry]] = [:]
@@ -81,13 +82,16 @@ enum LibShelf: Int, CaseIterable, Sendable {
     func load(_ k: Kind) {
         let read = HistorySync.shared.read
         // Fifty plays on, or five minutes with any new play: an artist first heard this morning was "nothing you've played
-        // matches" in the search until the fiftieth play after.
-        guard !loading.contains(k), lists[k] == nil || abs((stamp[k] ?? 0) - read) > 50 || (stamp[k] != read && Date().timeIntervalSince(worked[k] ?? .distantPast) > 300) else { return }
+        // matches" in the search until the fiftieth play after. (Or artists have been renamed to Last.fm's names for them
+        // since: HistorySync.edition.)
+        let names = HistorySync.shared.edition
+        guard !loading.contains(k), lists[k] == nil || edition[k] != names || abs((stamp[k] ?? 0) - read) > 50
+            || (stamp[k] != read && Date().timeIntervalSince(worked[k] ?? .distantPast) > 300) else { return }
         worked[k] = Date()
         loading.insert(k)
         Task {
             let db = HistoryDB.reader
-            // Not known is not none (run 185, Opus 1: "0 artists, 0 albums, 0 songs. Nothing here yet." for a whole launch,
+            // Not known is not none (run 185, second review 1: "0 artists, 0 albums, 0 songs. Nothing here yet." for a whole launch,
             // and the zeros written over the kept shelves): a question the history's file didn't answer is asked again;
             // until one comes the shelves stay as they were kept, and nothing is written.
             var got: [Entry]?
@@ -107,11 +111,14 @@ enum LibShelf: Int, CaseIterable, Sendable {
             }
             lists[k] = got
             stamp[k] = read
+            edition[k] = names
+            // (The sorted copies were of the list this one replaces: same length and moment, other names.)
+            sortedCache = [:]
             loading.remove(k)
             keep()
         }
     }
-    // Sorted once per list and order, not on every redraw (sixteen thousand tracks by name is a noticeable sort).
+    // Sorted once per list and order, not on every redraw (a long shelf by name is a noticeable sort).
     @ObservationIgnored private var sortedCache: [String: [Entry]] = [:]
     func sorted(_ k: Kind) -> [Entry] {
         guard let l = lists[k] else { return sort == .plays ? preview[k] ?? [] : [] }
@@ -138,7 +145,7 @@ enum LibShelf: Int, CaseIterable, Sendable {
 extension HistoryDB {
     func lovedPlays(_ list: [(String, String)]) -> [String: Int] {
         var out: [String: Int] = [:]
-        for (a, t) in list { rows("SELECT COUNT(*) FROM plays WHERE artist = ? AND track = ?", [a, t]) { out["\(a)|\(t)"] = int($0, 0) } }
+        for (a, t) in list { rows("SELECT COUNT(*) FROM plays WHERE artist = ? AND track = ?", [now(a), t]) { out["\(a)|\(t)"] = int($0, 0) } }
         return out
     }
 }
@@ -231,7 +238,7 @@ struct LibraryTab: View {
         let top = m.shelf == .loved ? lovedTop : Array((m.lists[kind] ?? []).prefix(9))
         VStack(alignment: .leading, spacing: S.section) {
             // Each count once it's known, never a zero while it's being worked out (gate 1, item 3).
-            // Four places from the first frame, a dash in one still being counted (run 185 open flat, Opus O5: "1,122 albums"
+            // Four places from the first frame, a dash in one still being counted (run 185 open flat, second review O5: "1,122 albums"
             // and "59 loved" stood alone, then artists and songs came in ahead of them and moved them).
             FigureGrid(items: [
                 (m.count(.artists).map { number($0) } ?? "–", "artists"),
@@ -488,7 +495,7 @@ struct OnLastFM: View {
         VStack(alignment: .leading, spacing: S.head) {
             if !found.isEmpty {
                 SectionHead(text: "on last.fm")
-                VStack(spacing: 0) { ForEach(found) { e in EntryRow(e: e, showRank: false, context: "lastfm") } }
+                VStack(spacing: 0) { ForEach(found) { e in EntryRow(e: e, showRank: false, context: "lastfm", trailing: e.plays > 0 ? nil : " ") } }
             } else if away {
                 // Said, so an artist he has never played isn't taken for one that doesn't exist.
                 Text(Net.shared.online ? "Last.fm isn't answering, so only what you've played is searched." : "You're offline, so only what you've played is searched.")
@@ -514,6 +521,8 @@ struct OnLastFM: View {
             for x in jc?["results"]["trackmatches"]["track"].array ?? [] where !x["name"].text.isEmpty {
                 out.append(Entry(kind: .tracks, artist: x["artist"].text, album: "", track: x["name"].text, plays: 0, image: Scrobble.bestImage(x["image"])))
             }
+            // His own plays of each, and nothing for one he has never played (every row ended in "0").
+            out = await HistoryDB.reader.withHis(out)
             guard !Task.isCancelled else { return }
             withAnimation(.linear(duration: W8.fadeIn)) { found = out; away = ja == nil && jb == nil && jc == nil }
         }

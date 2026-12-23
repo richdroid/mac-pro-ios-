@@ -782,7 +782,7 @@ struct WHeart: View {
             let on = entry.loved ?? false
             // A Toggle, not a Button: the system draws its new state at the press, while the intent is still asking Last.fm (up to
             // 15 s), and draws the widget again from the truth when it ends or fails.
-            Toggle(isOn: on, intent: LoveSongIntent(artist: s.artist, title: s.title, love: !on)) { EmptyView() }
+            Toggle(isOn: on, intent: LoveSongIntent(artist: s.artist, title: s.title, love: !on, loveArtist: entry.loveArtist)) { EmptyView() }
                 .toggleStyle(HeartToggle(size: size, ring: ring))
             .accessibilityLabel(on ? "Unlove" : "Love")
         }

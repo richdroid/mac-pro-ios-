@@ -422,27 +422,7 @@ enum TopBar {
     @MainActor static func across() -> CGRect? {
         let clock = BarClock.shared
         _ = clock.tick
-        let size = Win.bounds.size
-        if let k = clock.kept, k.size == size { return k.rect }
-        let live = liveBar()
-        // A hidden bar (home has none) is no reading: where the bar was last seen at this size, or where it must be (BarClock).
-        guard live.known else { return clock.expected(size) }
-        if !NavTransit.shared.inFlight { clock.keep(size, live.rect) }
-        return live.rect
-    }
-    @MainActor static func liveAcross() -> CGRect? { liveBar().rect }
-    // The bar's place now, and whether it can be read at all: only from a bar that is shown.
-    @MainActor static func liveBar() -> (rect: CGRect?, known: Bool) {
-        #if canImport(UIKit)
-        guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
-              let n = nav(w.rootViewController) else { return (nil, false) }
-        let b = n.navigationBar
-        guard !n.isNavigationBarHidden, !b.isHidden, b.window != nil else { return (nil, false) }
-        let f = b.convert(b.bounds, to: nil)
-        return (f.width > f.height * 3 && f.height > 20 && f.minY < 140 ? f : nil, true)
-        #else
-        return (nil, true)
-        #endif
+        return clock.place()
     }
     #if canImport(UIKit)
     // The app's navigation stack.
@@ -898,7 +878,7 @@ struct LiveTile<Front: View, Back: View>: View {
                     } else if f.picture {
                         front()
                     } else {
-                        logo(f.icon, 60 * s)
+                        logo(f.icon, 60 * s).modifier(OnItsSign())
                     }
                 }
                 .frame(width: size.width, height: size.height, alignment: .topLeading).clipped()
@@ -1222,6 +1202,8 @@ struct WPScroll<Content: View>: View {
     // laid out again at the new width (clamped, often to its top) before it goes: that is written under the new width now,
     // never over the posture it came from.
     @State private var seen: CGFloat = 0
+    // The same, for the rows that are made while the page is scrolled (ClearOfBox).
+    @State private var down = ScrolledDown()
     // How far the page can scroll, and (run 185, #41: his place lost between folded and upright) a place owed as a share of
     // it: the two are one page in Windows Phone's layout at two widths, so a place kept in one is found in the other as the
     // same share of the way down, until he scrolls there himself.
@@ -1249,7 +1231,7 @@ struct WPScroll<Content: View>: View {
         // whole, never of each piece.
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
-                VStack { content() }.modifier(Compressed(ends: ends))
+                VStack { content() }.environment(\.scrolledDown, down).modifier(Compressed(ends: ends))
                     .overlay(alignment: .top) { Color.clear.frame(height: 1).id(WPScrollTop.id) }
             }
             .scrollPosition($place)
@@ -1262,7 +1244,7 @@ struct WPScroll<Content: View>: View {
             // scroll of his: that clamp landed in the store over the place he left. A clamp changes no scroll phase, so a
             // place read as a scroll settles is always one he scrolled to (or a panorama landing put it at).
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
-                seen = y
+                seen = y; down.y = y
             }
             .onScrollPhaseChange { old, new in
                 guard new == .idle, old != .idle, pending == nil, let k = keyed else { return }

@@ -60,7 +60,8 @@ struct ScrobbleLogPage: View {
                     if let c = sc.lastCatchUp {
                         Text("library checked at " + c.formatted(date: .omitted, time: .shortened).plainSpaces).font(.zune(size: 18.667)).monospacedDigit().foregroundStyle(Z.subtle)
                     }
-                    LazyVStack(spacing: 0) { ForEach(sc.log.prefix(150)) { n in LogRow(n: n) } }
+                    LazyVStack(spacing: 0) { // By when each was played, newest first: what "send now" sends was played before what already stands here.
+                        ForEach(sc.log.sorted { $0.played > $1.played }.prefix(150)) { n in LogRow(n: n) } }
                 }
                 .padding(.horizontal, S.margin)
             }
@@ -262,6 +263,20 @@ struct ScrobbleSettingsPage: View {
                 }
             }
             .padding(.horizontal, S.margin)
+            // One name per artist, as Last.fm lists them (LFMNames.swift), and the way back: off, every play is under the
+            // name it was sent with again, and stays so. While the file is made to follow, the row says so; a press then is
+            // taken as his say at once (the switch shows it) and carried out after what is under way.
+            VStack(alignment: .leading, spacing: S.head) {
+                SectionHead(text: "history")
+                Toggle(isOn: Binding(get: { HistorySync.shared.namesOn }, set: { HistorySync.shared.setNames(on: $0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Combine artist spellings").font(.zune(.body)).foregroundStyle(.white)
+                        Text(namesLine).font(.zune(.subheadline)).foregroundStyle(Z.subtle)
+                    }
+                }
+                .toggleStyle(WPToggle())
+            }
+            .padding(.horizontal, S.margin)
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "how it works")
                 // Folded a few lines and the rest behind "more" (run 157 early review: six paragraphs read as a wall); upright
@@ -292,6 +307,12 @@ struct ScrobbleSettingsPage: View {
             .padding(.horizontal, S.margin)
         }
         .buttonStyle(Tilt())
+    }
+    private var namesLine: String {
+        let h = HistorySync.shared
+        if h.namesWorking { return h.namesOn ? "Combining spellings…" : "Separating spellings…" }
+        if h.namesOn, h.namesAwaited { return "Not combined yet. It will be the next time you open the app." }
+        return h.namesOn ? "Different spellings of an artist count as one, as on Last.fm" : "Each spelling counts as its own artist"
     }
     private var libraryOK: Bool { LastFM.shared.mock ? account.signedIn : Scrobbler.shared.library == .authorized }
     private var accountLine: String {

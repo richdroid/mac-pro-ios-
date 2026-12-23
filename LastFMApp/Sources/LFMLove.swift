@@ -14,7 +14,7 @@ import MediaPlayer
     // What he loved or unloved here, ahead of Last.fm's lists catching up; kept on disk for two days, so a relaunch inside
     // the hour Last.fm's kept replies live never shows the old heart again (function-audit-1214 F1).
     private(set) var set: [String: Bool] = [:]
-    @ObservationIgnored private var when: [String: Double] = [:]
+    @ObservationIgnored private var when: [String: Double] = [:] { didSet { Self.nameMemo = ("", [:]) } }
     // One queue for each song (Settle): one send at a time, the last press sent last, back to what Last.fm last confirmed
     // when a send fails. (Each press was its own request, so love-unlove-love could land in any order, and a failure went back
     // to the state before that press, itself perhaps never sent.)
@@ -39,11 +39,35 @@ import MediaPlayer
     }
     // Loved as Last.fm last said: his recent plays' flag, else his loved list.
     static func known(_ artist: String, _ title: String) -> Bool {
-        let k = Store.key(artist, title)
-        if let r = Store.shared.recent.first(where: { Store.key($0.artist, $0.title) == k }) , r.loved { return true }
+        let k = key(artist, title)
+        if let r = Store.shared.recent.first(where: { key($0.artist, $0.title) == k }) , r.loved { return true }
         return Loved.kept().contains { Store.key($0.artist, $0.title) == k }
     }
-    static func key(_ artist: String, _ title: String) -> String { Store.key(artist, title) }
+    // What a heart shows before it is pressed, given what Last.fm said for the row's own name: for an artist with more
+    // than one name the love may be under another of them, which the loved list knows.
+    static func told(_ artist: String, _ title: String, _ loved: Bool) -> Bool { loved || (Names.concerns(artist) && known(artist, title)) }
+    // The name a song is loved under. Nearly always the row's own. For a song of an artist whose plays are kept under
+    // Last.fm's name for them (Names): first the name a press of its heart is remembered under (two days), so what he did
+    // here stands whatever a list read since says; then the name Last.fm's list of his loved songs has it under, if it is
+    // there under any of the artist's names, so the heart is the love that exists and an unlove goes to it; else the name
+    // the song was last scrobbled with, which is what a row of his history sent before the plays were renamed
+    // (Names.loveName).
+    static func name(_ artist: String, _ title: String) -> String {
+        guard Names.concerns(artist) else { return artist }
+        // (Worked out once for each song, until the names in hand, the loved list or a press change: a heart asks at every
+        // redraw.)
+        let list = Loved.kept()
+        let mark = "\(Names.handedOver)|\(list.count)|\(list.first?.id ?? "")"
+        if nameMemo.mark != mark { nameMemo = (mark, [:]) }
+        let k = Store.key(artist, title)
+        if let hit = nameMemo.names[k] { return hit }
+        let b = Names.inHand
+        let n = Names.loveName(artist, title, loved: list.map { ($0.artist, $0.title) }, now: b.now, sent: b.sent, pressed: shared.when)
+        nameMemo.names[k] = n
+        return n
+    }
+    private static var nameMemo: (mark: String, names: [String: String]) = ("", [:])
+    static func key(_ artist: String, _ title: String) -> String { Store.key(name(artist, title), title) }
     func loved(_ artist: String, _ title: String, fallback: Bool) -> Bool { set[Self.key(artist, title)] ?? fallback }
     // When he last pressed this song's heart, here or on the widget.
     func pressed(_ artist: String, _ title: String) -> Double? { when[Self.key(artist, title)] }
@@ -51,7 +75,8 @@ import MediaPlayer
     // The heart fills at the press; the send follows, one at a time; when Last.fm refuses or doesn't answer it goes back to
     // what Last.fm last confirmed, on the widget too, with a short note.
     func toggle(_ artist: String, _ title: String, from was: Bool) {
-        let k = Self.key(artist, title)
+        let artist = Self.name(artist, title)
+        let k = Store.key(artist, title)
         let now = !was
         #if canImport(UIKit)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -72,6 +97,9 @@ import MediaPlayer
             save()
             guard var f = PlayingFacts.read(), Self.key(f.artist, f.title) == k, let now = set[k] else { return }
             f.loved = now; f.lovedAt = when[k]
+            // (And the name this press went under, for the widget's heart and "Love this song": PlayingFacts.loveArtist.)
+            let under = Self.name(f.artist, f.title)
+            f.loveArtist = under.lowercased() == f.artist.lowercased() ? nil : under
             if f.write() { WidgetCenter.shared.reloadTimelines(ofKind: "now") }
         }
     }

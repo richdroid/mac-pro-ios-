@@ -82,65 +82,106 @@ extension Win {
 // live turn sideways the caption sat where the bar had been (posture-outer-8). The reading is kept per window size and
 // taken again only once nothing is moving: 0.35 s and 0.9 s after the window's size changes, and as each move ends. Views
 // that read it are told (`tick`), so they lay out again once with the settled place.
+//
+// 12-23 (run 198): it still jumped, 26 pt for the small capitals and 52 for the rest, on the first page after every launch, and
+// after a return it stayed a row low for good. Pages read the bar themselves whenever nothing was kept yet, and that is just
+// as a push brings it out of hiding (at a large title's height still) or as the window comes back from the picture the
+// system takes of the app in another shape (the bar still a column). Now a page never reads the bar: it is told the place
+// known for the size it is laid out at, from the last reading made at rest, this launch or before; with none, what the bar's
+// frame says once it is put right (BarRule), else where a bar must be. The bar is read only at rest, and only a reading that
+// fits its window is kept.
 @MainActor @Observable final class BarClock {
     static let shared = BarClock()
     private(set) var tick = 0
     @ObservationIgnored private var job: Task<Void, Never>?
-    @ObservationIgnored var kept: (size: CGSize, rect: CGRect?)?
-    // Run 185 (second review, item 6): pages opened from home had their small capitals under Back and their title a row lower
-    // than the same page opened any other way. Home shows no bar, a hidden bar read as "no bar across the top", and that was
-    // kept for the window's size, so the page pushed from home laid itself out for a side strip. A hidden bar says nothing
-    // about where a page's will be: it is never kept. Then the place is the one last read from a shown bar at this size (in
-    // this launch, else an earlier one), else worked out: bars lie across the top exactly when there is no side strip.
-    @ObservationIgnored private var seen: [String: CGRect?] = [:]
-    private static func key(_ s: CGSize) -> String { "barAcross.\(Int(s.width))x\(Int(s.height))" }
-    func keep(_ size: CGSize, _ rect: CGRect?) {
-        kept = (size, rect)
-        let k = Self.key(size)
-        if let known = seen[k], known == rect { return }
-        seen[k] = .some(rect)
-        UserDefaults.standard.set(rect.map { "\($0.minX),\($0.minY),\($0.width),\($0.height)" } ?? "none", forKey: k)
-    }
-    func expected(_ size: CGSize) -> CGRect? {
-        let k = Self.key(size)
-        if let known = seen[k] { return known }
-        if let d = UserDefaults.standard.string(forKey: k) {
-            let n = d.split(separator: ",").compactMap { Double($0) }
-            let r: CGRect? = n.count == 4 ? CGRect(x: n[0], y: n[1], width: n[2], height: n[3]) : nil
-            if d == "none" || r != nil { seen[k] = .some(r); return r }
+    // What was read, and what pages were told since the last look at rest: one told something else is told again.
+    @ObservationIgnored private var places = BarPlaces()
+    @ObservationIgnored private var looked: Set<String> = []
+    // (A new name for each reading rule: what an older build kept may be one of the wrong readings above.)
+    private static func key(_ s: CGSize) -> String { "barPlace2.\(Int(s.width))x\(Int(s.height))" }
+    private static func said(_ r: CGRect?) -> String { r.map { String(format: "across, %.0f to %.0f", $0.minY, $0.maxY) } ?? "on the side" }
+    private static var sides: CGFloat { let i = Win.insets; return max(i.leading, i.trailing) }
+
+    // The window the pages are laid out for: through a fold or a turn they keep the old one (PostureHold), so they are told
+    // the old one's place, never that of a shape they are not drawn in.
+    private static var size: CGSize { PostureHold.shared.window ?? Win.bounds.size }
+
+    func place() -> CGRect? {
+        let size = Self.size, k = Self.key(size)
+        if looked.insert(k).inserted { recall(k) }
+        let first = places.told[k] == nil
+        var from = "as last read"
+        let r = places.place(k, held: PostureHold.shared.window != nil) {
+            if case .across(let f) = reading() { from = "from the bar as it is"; return f }
+            from = "worked out"
+            return BarRule.workedOut(window: size, sides: Self.sides, top: Win.insets.top)
         }
-        // Never read at this size: worked out for the page's first frames, and read from the bar itself as its push lands
-        // (refresh). The hidden bar's own frame when it has a sound one, else a bar's height under the status line.
-        let i = Win.insets
-        guard i.leading < 1, i.trailing < 1, size.height > size.width else { return nil }
+        if first { note("bar place \(k.dropFirst(10)): \(Self.said(r)) (\(from))") }
+        return r
+    }
+    // What an earlier launch read at this size.
+    private func recall(_ k: String) {
+        guard let d = UserDefaults.standard.string(forKey: k) else { return }
+        let n = d.split(separator: ",").compactMap { Double($0) }
+        let r: CGRect? = n.count == 4 ? CGRect(x: n[0], y: n[1], width: n[2], height: n[3]) : nil
+        if d == "none" || r != nil { places.remember(k, r) }
+    }
+    private func note(_ s: String) {
         #if canImport(UIKit)
-        if let b = TopBar.navigation()?.navigationBar, b.window != nil {
-            let f = b.convert(b.bounds, to: nil)
-            if f.width > f.height * 3, f.height > 20, f.minY >= 0, f.minY < 140, abs(f.width - size.width) < 1 { return f }
-        }
+        HitchLog.shared.note(s)
         #endif
-        return CGRect(x: 0, y: i.top, width: size.width, height: 44)
     }
+    private func reading() -> BarRule.Reading {
+        #if canImport(UIKit)
+        guard let b = TopBar.navigation()?.navigationBar, b.window != nil else { return .unsound }
+        return BarRule.read(b.convert(b.bounds, to: nil), window: Win.bounds.size, sides: Self.sides)
+        #else
+        return .side
+        #endif
+    }
+    // The window's size has changed, or the app has come back to the front: read once all is still, and again a little later.
     func sizeChanged() {
         job?.cancel()
         job = Task { @MainActor in
-            for wait in [0.35, 0.55] {
+            var good = 0
+            for wait in [0.35, 0.55, 0.6, 0.8, 1.0, 1.5] {
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
                 if Task.isCancelled { return }
-                refresh()
+                if refresh() { good += 1 }
+                if good == 2 { return }
             }
         }
     }
-    func refresh() {
-        let size = Win.bounds.size
-        let live = TopBar.liveBar()
-        guard live.known else { return }
-        guard kept?.size != size || kept?.rect != live.rect else { return }
-        // What the pages were laid out from until now: only a different place has them lay out again.
-        let was: CGRect?
-        if let k = kept, k.size == size { was = k.rect } else { was = expected(size) }
-        keep(size, live.rect)
-        if was != live.rect { tick += 1 }
+    // Read at rest; whether it could be.
+    @discardableResult func refresh() -> Bool {
+        #if canImport(UIKit)
+        guard UIApplication.shared.applicationState == .active, PostureHold.shared.frozen == nil, !NavTransit.shared.inFlight, !PushTurn.shared.busy,
+              let n = TopBar.navigation(), !n.isNavigationBarHidden, !n.navigationBar.isHidden else { return false }
+        let r: CGRect?
+        switch reading() {
+        case .across(let f): r = f
+        case .side: r = nil
+        case .unsound:
+            let f = n.navigationBar.convert(n.navigationBar.bounds, to: nil)
+            note(String(format: "bar place not read: %.0f,%.0f %.0fx%.0f in %.0fx%.0f", f.minX, f.minY, f.width, f.height, Win.bounds.width, Win.bounds.height))
+            return false
+        }
+        let k = Self.key(Win.bounds.size)
+        looked.insert(k)
+        let (news, wrong) = places.read(k, r)
+        if news {
+            UserDefaults.standard.set(r.map { "\($0.minX),\($0.minY),\($0.width),\($0.height)" } ?? "none", forKey: k)
+            note("bar place \(k.dropFirst(10)): \(Self.said(r)) (read at rest)")
+        }
+        // Only a page told something else has them lay out again.
+        if let wrong {
+            tick += 1
+            note("bar place moved: pages told \(Self.said(wrong)), now \(Self.said(r))")
+        }
+        return true
+        #else
+        return true
+        #endif
     }
 }
 
@@ -186,7 +227,7 @@ struct W8Press: ButtonStyle {
 // Windows 8 Start's press (F22, warden #37): the tile sinks to WinJS's 97.5 % in 167 ms, the one press Windows 8.1's own
 // library gives (B6). Until run 185 it also tipped toward the finger (up to ~10 degrees at a corner, an angle with no source):
 // tipped, the half that went away from him passed behind Start's ground in the same space and was not drawn, so every
-// tile tapped open flat lost half of itself until the page left (run 185 review, Opus O1 / Fable O1, walk-hub-open 85.0,
+// tile tapped open flat lost half of itself until the page left (run 185 review, second review O1 / first review O1, walk-hub-open 85.0,
 // 137.67, 181.5). Nothing tips open flat now, here or in the picture PushTurn presses (pointerDown).
 struct W8TiltPress: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { W8TiltBody(label: configuration.label, pressed: configuration.isPressed) }
@@ -197,7 +238,8 @@ struct W8TiltPress: ButtonStyle {
 // recogniser per tile (run 118/121: one each cost the pans and crashed). 50 ms after the touch, as WinJS's list does
 // (_ItemEventsHandler.js), so a swipe begun on a tile never tips it; a pan lets go at once.
 @MainActor @Observable final class W8PressBox {
-    @ObservationIgnored let box = FrameBox()
+    // Its own, or the probe of the row it is the press of (W8TiltBody).
+    @ObservationIgnored var box = FrameBox()
     var on = false
 }
 @MainActor enum W8Pressed {
@@ -238,12 +280,14 @@ struct W8TiltBody<L: View>: View {
     let pressed: Bool
     @State private var press = W8PressBox()
     @Environment(\.accessibilityReduceMotion) private var still
+    // A row that opens a page has its probe on this same label, under this same scale (Opens): read here, not doubled.
+    @Environment(\.rowBox) private var given
     var body: some View {
         let down = pressed || press.on
         let on = down && !still
         label
-            .background(FrameProbe(box: press.box).allowsHitTesting(false).accessibilityHidden(true))
-            .onAppear { W8Pressed.add(press) }
+            .background { if given == nil { FrameProbe(box: press.box).allowsHitTesting(false).accessibilityHidden(true) } }
+            .onAppear { if let given { press.box = given }; W8Pressed.add(press) }
             // Only the scale, and only it animated (scoped: nothing else of the label rides this animation).
             .animation(W8.decelerate(W8.press)) { $0.scaleEffect(on ? W8.pressScale : 1) }
             // Reduce Motion: nothing sinks; it dims a little while it is held, so a press is still answered.
@@ -1541,8 +1585,11 @@ struct TitleMark: View { var body: some View { Color.clear } }
     // The size the app is given at rest (the window's less its safe area): what it is held at, so held it is offered the very
     // size it has and lays nothing out again.
     @ObservationIgnored var natural: CGSize?
+    // The window it is held for (BarClock: where the bar is, for pages still laid out in the old shape).
+    @ObservationIgnored private(set) var window: CGSize?
     nonisolated static let ended = Notification.Name("posture.hold.ended")
-    func hold() { if frozen == nil { frozen = natural } }
+    func hold(_ old: CGSize) { if frozen == nil, let n = natural { frozen = n; window = old } }
+    func letGo() { frozen = nil; window = nil }
 }
 struct PostureFreeze: ViewModifier {
     func body(content: Content) -> some View {
@@ -1575,6 +1622,8 @@ struct PostureFreeze: ViewModifier {
     var isUp: Bool { cover != nil }
     private(set) var downAt: CFTimeInterval = 0
     private var target: CGSize = .zero
+    // The page is out of the still for this turn (12-23, below).
+    private var bare = false
 
     // Run 173 review (#40): the still stood 1.0-3.7 s. The app was held at its old size until the system's turn reported
     // done (600-2600 ms on CI: "posture release after 1943 ms"), and only then laid out; and the still kept its own size,
@@ -1610,6 +1659,18 @@ struct PostureFreeze: ViewModifier {
     // Two: the size. The still is the screen as it was, life size and centred, from the first frame to the last: a window
     // that turns takes it round with it, so there is no step at all, and what the old shape leaves uncovered in the new one
     // is the page's own ground (Windows Phone's black, Windows 8's colour), not a picture zoomed to cover it.
+    //
+    // 12-23, later (run 198, both reviews): one turn of three, upright to flat, still squeezed the page: Charts, posture-inner
+    // 41.35-42.0. What each frame measures is the window's own shape on its way to 951 x 669, drawn into a screen still
+    // upright (0.70 as wide, 1.42 as tall by 41.45), and only 0.25 s after that the system began to turn it. The window's
+    // change is one animation, ours to run; the turn round it is the system's; the two begin together unless the system is
+    // late, and nothing in the app can see that it is. So no picture of a page can be trusted to a turn: as the window begins
+    // to change the page goes out of the still (60 ms, linear; the window is then 2 % on its way) and what turns is the
+    // page's ground alone, soft colour that no shape can squeeze; the new layout fades in over that. And the ground is the
+    // page's own, its colours read from the screen as it was (TurnRule.ground): Start's indigo stood in bands beside Charts and the
+    // artist page turning back upright (88.0-88.7; posture-unfold-page 90.6-91.1), black on the way to flat. A fold, whose
+    // window changes in one step with the display, keeps the page in its still as before, on that same ground.
+    nonisolated static let leave = 0.06
     func begin(to size: CGSize, _ coordinator: UIViewControllerTransitionCoordinator) {
         guard let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
         let old = win.bounds.size
@@ -1621,7 +1682,15 @@ struct PostureFreeze: ViewModifier {
             // The render server's own picture of the screen (no drawing on the main thread).
             guard let snap = win.snapshotView(afterScreenUpdates: false) else { return }
             let c = UIView(frame: win.bounds)
-            c.backgroundColor = W8.on ? UIColor(W8Theme.shared.pair.background) : .black
+            let t0 = CACurrentMediaTime()
+            c.backgroundColor = .black
+            let g = UIImageView(image: Self.ground(of: win))
+            g.frame = c.bounds
+            g.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            g.contentMode = .scaleToFill
+            c.addSubview(g)
+            let groundMs = (CACurrentMediaTime() - t0) * 1000
+            bare = false
             c.isUserInteractionEnabled = true
             // The cover follows the window's bounds; the tick keeps the still centred in it.
             c.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -1633,13 +1702,14 @@ struct PostureFreeze: ViewModifier {
             win.addSubview(c)
             cover = c
             began = CACurrentMediaTime(); beganCPU = ThreadCPU.ms()
-            HitchLog.shared.note(String(format: "posture still up %.0fx%.0f to %.0fx%.0f", old.width, old.height, size.width, size.height))
+            HitchLog.shared.note(String(format: "posture still up %.0fx%.0f to %.0fx%.0f", old.width, old.height, size.width, size.height)
+                                    + (g.image == nil ? ", no ground of its own" : String(format: ", on the page's own ground (%.0f ms, %@)", groundMs, Self.groundSaid)))
         } else {
             // A second notice for the same fold (the Duo's size, then its quarter turn): the same still, whole again.
             cover?.layer.removeAllAnimations(); cover?.alpha = 1
             if let c = cover { win.bringSubviewToFront(c) }
         }
-        PostureHold.shared.hold()
+        PostureHold.shared.hold(old)
         // Until the window turns: the screen exactly as it is.
         fit(win.bounds.size)
         // Run 185, both reviews (posture-unfold-page 95.6-96.35, posture-unfold-home 87.9-88.35): turning upright to flat, the
@@ -1656,23 +1726,67 @@ struct PostureFreeze: ViewModifier {
         coordinator.animate(alongsideTransition: { [weak self] _ in
             // The turn's own pass: the window has its new bounds now.
             guard let self, let w = self.cover?.window else { return }
+            if TurnRule.quarter(old, w.bounds.size) { self.pageLeaves() }
             self.fit(w.bounds.size, animated: true)
             self.turnAt = CACurrentMediaTime()
         }, completion: { [weak self] _ in self?.turned() })
         watch()
+    }
+    // Its own animation, begun with the window's: neither its length nor its curve is the turn's.
+    private func pageLeaves() {
+        guard !bare, let snap = still else { return }
+        bare = true
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = 1; a.toValue = 0; a.duration = Self.leave; a.timingFunction = CAMediaTimingFunction(name: .linear)
+        UIView.performWithoutAnimation { snap.alpha = 0 }
+        snap.layer.add(a, forKey: "pageLeaves")
+        HitchLog.shared.note(String(format: "posture page out of the turn at %.0f ms, its ground turns", (CACurrentMediaTime() - began) * 1000))
+    }
+    // The still itself, over its ground.
+    private var still: UIView? { cover?.subviews.last }
+    // The ground of the page on the screen: the screen drawn very small, each part of it one colour, spread soft.
+    private static var groundSaid = ""
+    private static func ground(of win: UIWindow) -> UIImage? {
+        let b = win.bounds
+        let w = 48, h = max(16, Int((48 * b.height / max(1, b.width)).rounded()))
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let space = CGColorSpaceCreateDeviceRGB(), info = CGImageAlphaInfo.premultipliedLast.rawValue
+        let drawn = px.withUnsafeMutableBytes { m -> Bool in
+            guard let c = CGContext(data: m.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: info) else { return false }
+            c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: CGFloat(w) / b.width, y: -CGFloat(h) / b.height)
+            UIGraphicsPushContext(c)
+            defer { UIGraphicsPopContext() }
+            return win.drawHierarchy(in: b, afterScreenUpdates: false)
+        }
+        guard drawn else { return nil }
+        let wide = b.width > b.height, cols = wide ? 4 : 3, rows = wide ? 3 : 4
+        var out = TurnRule.ground(px, width: w, height: h, cols: cols, rows: rows)
+        guard out.count == cols * rows * 4 else { return nil }
+        groundSaid = String(format: "top #%02x%02x%02x, foot #%02x%02x%02x", out[0], out[1], out[2], out[out.count - 4], out[out.count - 3], out[out.count - 2])
+        let small = out.withUnsafeMutableBytes { m in
+            CGContext(data: m.baseAddress, width: cols, height: rows, bitsPerComponent: 8, bytesPerRow: cols * 4, space: space, bitmapInfo: info)?.makeImage()
+        }
+        guard let small else { return nil }
+        // Spread once here with even steps (a layer scaling so few points up shows them as diamonds).
+        let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = true
+        let size = CGSize(width: cols * 24, height: rows * 24)
+        return UIGraphicsImageRenderer(size: size, format: f).image { r in
+            r.cgContext.interpolationQuality = .high
+            UIImage(cgImage: small).draw(in: CGRect(origin: .zero, size: size))
+        }
     }
     // The app laid out at the window's own size, under the still.
     private func free(_ why: String) {
         guard cover != nil, freed == 0 else { return }
         freed = CACurrentMediaTime(); onTime = 0
         var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { PostureHold.shared.frozen = nil }
+        withTransaction(t) { PostureHold.shared.letGo() }
         NotificationCenter.default.post(name: PostureHold.ended, object: nil)
         HitchLog.shared.note(String(format: "posture %@, app let go at %.0f ms", why, (freed - began) * 1000))
     }
     // The still life size in the middle of the window at its present shape.
     private func fit(_ size: CGSize, animated: Bool = false) {
-        guard let c = cover, let snap = c.subviews.first else { return }
+        guard let c = cover, let snap = still else { return }
         // Each change of the window under it logged (the films' check that the still has one size: "drawn" below never changes
         // but by the turn itself).
         let said = String(format: "%.0fx%.0f", size.width, size.height)
@@ -1688,7 +1802,7 @@ struct PostureFreeze: ViewModifier {
         if animated { place(); return }
         UIView.performWithoutAnimation {
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            c.layer.removeAllAnimations(); snap.layer.removeAllAnimations()
+            c.layer.removeAllAnimations(); if !self.bare { snap.layer.removeAllAnimations() }
             place()
             CATransaction.commit()
         }
@@ -1713,14 +1827,14 @@ struct PostureFreeze: ViewModifier {
         lastTick = now
         let win = cover?.window
         let sized = win.map { abs($0.bounds.width - target.width) < 2 && abs($0.bounds.height - target.height) < 2 } ?? true
-        if let c = cover, let snap = c.subviews.first, let ps = snap.layer.presentation(), let wl = c.window?.layer.presentation() {
+        if !bare, let snap = still, let c = cover, let ps = snap.layer.presentation(), let wl = c.window?.layer.presentation() {
             // The still's corners in the screen's space: whatever moves them (this fit, the window's bounds, the system's turn).
             let r = ps.convert(ps.bounds, to: wl)
             let said = String(format: "%.0fx%.0f", r.width, r.height)
             if said != lastDrawn { lastDrawn = said; HitchLog.shared.note(String(format: "posture still drawn %@ at %.0f ms", said, (now - began) * 1000)) }
         }
         // Centred in the window as it now is (the cover follows the window's size; the scale never changes here).
-        if let c = cover, let w = win, let snap = c.subviews.first,
+        if let c = cover, let w = win, let snap = still,
            abs(c.bounds.width - w.bounds.width) > 0.5 || abs(c.bounds.height - w.bounds.height) > 0.5
             || abs(snap.center.x - c.bounds.midX) > 0.5 || abs(snap.center.y - c.bounds.midY) > 0.5 { fit(w.bounds.size) }
         // The window at its new size with no turn announced (a change of display brings no animation), or a turn never begun:
@@ -1738,6 +1852,8 @@ struct PostureFreeze: ViewModifier {
         UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { c.alpha = 0 } completion: { _ in c.removeFromSuperview() }
         // The posture he is in now gets its picture of Home for the next opening, if it has none (LFMLaunch.swift).
         LaunchPicture.shared.settle()
+        // And its bar read, once all is still.
+        BarClock.shared.sizeChanged()
     }
 }
 // Told before the window changes size: a child of the root hosting controller, which hands viewWillTransition down.

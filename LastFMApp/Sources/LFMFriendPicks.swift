@@ -256,7 +256,7 @@ struct MusicRow: View {
                         RowName(title, w8: w8)
                         if let tail {
                             let who = second ?? line
-                            if second != nil { Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
+                            if second != nil { Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading) }
                             ViewThatFits(in: .horizontal) {
                                 Text(who + " · " + tail).lineLimit(1)
                                 VStack(alignment: .leading, spacing: 1) {
@@ -266,8 +266,9 @@ struct MusicRow: View {
                             }
                             .font(ListItem.line(w8)).foregroundStyle(Z.subtle)
                         } else {
-                            Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(second == nil ? 2 : 1).multilineTextAlignment(.leading)
-                            if let second { Text(second).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1).minimumScaleFactor(0.85) }
+                            Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading)
+                            // (Whole, on two lines where it is long: "kestrelbloom is on it…" beside Back folded, run 198.)
+                            if let second { Text(second).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading) }
                         }
                     }
                     Spacer(minLength: 0)
@@ -307,14 +308,14 @@ struct FriendsListening: View {
                 if m.failed || m.nobody { FromYourOwn() }
             } else {
                 let on = m.on, last = Array(m.before.prefix(on.count >= 3 ? 0 : 4 - on.count))
-                if !on.isEmpty { section("playing now") { ForEach(Array(on.prefix(5).enumerated()), id: \.element.id) { i, f in song(f, on: true, aim: i == 0 ? "apple1" : "") } } }
-                if !last.isEmpty { section(on.isEmpty ? "played last" : "just before") { ForEach(last) { f in song(f) } } }
+                if !on.isEmpty { section("playing now") { Rows(Array(on.prefix(5).enumerated()), id: \.element.id, name: "friends.on") { i, f in song(f, on: true, aim: i == 0 ? "apple1" : "") } } }
+                if !last.isEmpty { section(on.isEmpty ? "played last" : "just before") { Rows(last, name: "friends.last") { f in song(f) } } }
                 if !m.artists.isEmpty {
-                    section("artists new to you") { ForEach(Array(m.artists.prefix(8).enumerated()), id: \.element.id) { i, p in FriendArtistRow(p: p, aim: i == 0 && on.isEmpty ? "apple1" : "") } }
+                    section("artists new to you") { Rows(Array(m.artists.prefix(8).enumerated()), id: \.element.id, name: "friends.artists") { i, p in FriendArtistRow(p: p, aim: i == 0 && on.isEmpty ? "apple1" : "") } }
                 }
                 if !m.songs.isEmpty {
                     section("songs new to you") {
-                        ForEach(m.songs.prefix(12)) { p in
+                        Rows(Array(m.songs.prefix(12)), name: "friends.songs") { p in
                             MusicRow(route: .track(Scrobble.song(artist: p.artist, title: p.title, album: p.album, image: p.image)), ref: p.art, title: p.title, line: p.artist, second: p.who, tail: p.count,
                                      zoom: "fsong|\(p.id)", what: .song, artist: p.artist, song: p.title)
                         }
@@ -356,7 +357,7 @@ struct FromYourOwn: View {
             if !list.isEmpty {
                 SectionHead(text: "meanwhile, ones you left")
                 VStack(spacing: 0) {
-                    ForEach(list) { e in
+                    Rows(Array(list), name: "own.songs") { e in
                         MusicRow(route: e.route, ref: e.art, title: e.track, line: e.artist, second: "\(plays(e.plays))" + (e.last.map { ", last in " + String(LocalDay.parts(LocalDay.key($0)).year) } ?? ""),
                                  zoom: "own|\(e.id)", what: .song, artist: e.artist, song: e.track)
                     }

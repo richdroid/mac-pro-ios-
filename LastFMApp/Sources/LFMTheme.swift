@@ -501,7 +501,7 @@ private struct DriftHost: UIViewRepresentable {
 #endif
 
 // What scrolls up a page passes out of sight at the foot of the bar's row, behind Back and the clock, and the page's own
-// ground shows there (run 185, finding 11 and Opus 7: a solid black band stood across a scrolled artist page, over a blue
+// ground shows there (run 185, finding 11 and second review 7: a solid black band stood across a scrolled artist page, over a blue
 // ground; "why is there a black bar"). The band was WP7's tray drawn over the content; these pages have a ground of their own
 // now, so the content is cut instead, at a hard line as a pivot's pages are cut under its names, and whatever the ground is
 // (a photo, a cover's colours) runs to the top untouched: it is drawn behind this, never under the cut.

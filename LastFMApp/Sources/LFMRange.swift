@@ -139,6 +139,7 @@ struct AnyDays: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())
+        .modifier(FilmAim(name: "range-" + word))
         .accessibilityLabel("\(word) \(Self.say(day, year: true))")
     }
 
@@ -314,7 +315,7 @@ struct WPLoopColumn: View {
         .contentMargins(.vertical, CGFloat(rows / 2) * (cell + 6), for: .scrollContent)
         .scrollIndicators(.hidden)
         .frame(width: cell, height: cell * CGFloat(rows) + 6 * CGFloat(rows - 1))
-        // Set once laid out as well (run 157 Fable review: a column set before its first layout sat a row off the others).
+        // Set once laid out as well (run 157 review: a column set before its first layout sat a row off the others).
         .onAppear { pos = (reps / 2) * n + (values.firstIndex(of: value) ?? 0) }
         // Set again once laid out, twice, with a frame between letting go and setting (run 164 review: upright the month and
         // year sat two rows below the day: nil and the same cell in one update are no change at all, so the column was never
@@ -430,6 +431,8 @@ struct W8Month: View {
                     }
                     .buttonStyle(W8Press())
                     .disabled(ahead)
+                    // (The films choose the month's third day, or today when that is sooner.)
+                    .modifier(FilmAim(name: i == min(2, max(0, today - first)) ? "day-pick" : ""))
                     .accessibilityLabel("\(i + 1), \(plays == 1 ? "1 play" : "\(plays) plays")")
                 }
             }

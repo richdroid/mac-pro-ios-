@@ -31,7 +31,7 @@ struct ZoomIf: ViewModifier {
     }
 }
 
-// A page arrives whole (run 185, finding 4 and Opus 4: the song page's two buttons stood under the cover, then were pushed
+// A page arrives whole (run 185, finding 4 and second review 4: the song page's two buttons stood under the cover, then were pushed
 // down three times as "about", the figures and the tide came; the album's song list landed in one order and turned into
 // another). Its layout is decided from what is known as it is made: what the last visit kept is there in the first frame.
 // What is still being asked for fills the page from the top down: a section is drawn only once everything above it has had
@@ -160,7 +160,7 @@ struct StoryFigures: View {
                     Text("first listen").font(.zune(size: 42.667, .light)).foregroundStyle(.white).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 } else {
                     // Nothing drawn until his plays are known, and the figure set in one step when they are: the stand-in "0"
-                    // cross-faded into the count as the part came in ("0 your plays" under 24,935, run 185 Opus 4).
+                    // cross-faded into the count as the part came in ("0 your plays" under 24,935, run 185 second review 4).
                     Text(st.map { number($0.plays) } ?? "0").font(.zune(size: 64, .thin)).monospacedDigit().foregroundStyle(.white)
                         .lineLimit(1).minimumScaleFactor(0.6)
                         .contentTransition(.identity)
@@ -284,7 +284,7 @@ struct PageHead<Byline: View>: View {
                         // Under the cover the grid is below Back's foot, where the page runs on under the strip: the page's
                         // width, so an artist's and an album's six figures stand two across as a song's do (folded they ran
                         // down one column with the right half empty: "of your 1,085 artists" missed two columns by a few
-                        // points of the strip's inset, Opus 11). Beside the box (a short cover) it still stops short.
+                        // points of the strip's inset, second review 11). Beside the box (a short cover) it still stops short.
                         StoryFigures(story: story, noun: noun, extra: extra, part: .grid).clearOfBox()
                     }
                 }
@@ -432,8 +432,9 @@ struct TagPage: View {
     }
     @ViewBuilder private func list(_ items: [Entry], _ i: Int) -> some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            if items.isEmpty { if loaded { Text(!away.contains(i) ? "Last.fm has nothing under this tag yet." : Net.shared.online ? "Last.fm isn't answering. Pull down to ask again." : "You're offline.").font(.zune(.body)).foregroundStyle(S.soft) } else { WPDots() } }
-            ForEach(items) { e in EntryRow(e: e, context: "tag", peak: items.first?.plays) }
+            if items.isEmpty { if loaded { Text(!away.contains(i) ? "Last.fm has nothing under this tag yet." : Net.shared.online ? "Last.fm isn't answering. Pull down to ask again." : "You're offline.").font(.zune(.body)).foregroundStyle(S.soft).clearOfStrip() } else { WPDots() } }
+            // His own plays of each, and nothing for one he has never played (every row ended in "0").
+            ForEach(items) { e in EntryRow(e: e, context: "tag", trailing: e.plays > 0 ? nil : " ") }
         }
         .padding(.horizontal, S.margin)
     }
@@ -453,10 +454,12 @@ struct TagPage: View {
         async let b = try? LastFM.shared.call("tag.gettopalbums", ["tag": tag, "limit": "30"], fresh: 86400)
         async let c = try? LastFM.shared.call("tag.gettoptracks", ["tag": tag, "limit": "30"], fresh: 86400)
         let (ja, jb, jc) = await (a, b, c)
+        let db = HistoryDB.reader
+        let la = await db.withHis(parse(ja, "topartists", "artist", .artists))
+        let lb = await db.withHis(parse(jb, "albums", "album", .albums))
+        let lc = await db.withHis(parse(jc, "tracks", "track", .tracks))
         withAnimation(.linear(duration: W8.fadeIn)) {
-            artists = parse(ja, "topartists", "artist", .artists)
-            albums = parse(jb, "albums", "album", .albums)
-            tracks = parse(jc, "tracks", "track", .tracks)
+            artists = la; albums = lb; tracks = lc
             away = Set([ja, jb, jc].enumerated().filter { $0.element == nil }.map(\.offset))
             loaded = true
         }
@@ -515,7 +518,7 @@ struct ArtistPage: View {
     @State private var late = false
     // What the line under the lead album may say, once it is known to be true of the album shown: "the one you play most"
     // only of his most played album of theirs, "their best known" only of Last.fm's first. Until then the line is empty,
-    // its place kept (run 185, Opus 4: it read "their best known", then the cover and the words changed after landing).
+    // its place kept (run 185, second review 4: it read "their best known", then the cover and the words changed after landing).
     @State private var lead: String?
     var body: some View {
         let ref = cover ?? ArtRef(artist: name, album: "", url: nil)
@@ -591,23 +594,30 @@ struct ArtistPage: View {
         let mine = story?.top ?? []
         if !mine.isEmpty || !theirs.isEmpty {
             // An artist he has never played has no "yours": the page opens on Last.fm's songs, said in the heading, with no
-            // choice that leads to an empty list (run 185, Opus 14: Kestrel Bloom opened on "yours" with nothing under it).
-            let both = !mine.isEmpty && !theirs.isEmpty
-            let show = mine.isEmpty ? 1 : (theirs.isEmpty ? 0 : which)
+            // choice that leads to an empty list (run 185, second review 14: Kestrel Bloom opened on "yours" with nothing under it).
+            // With songs of his the choice is there from the first frame (SongsRule); "on last.fm" says what it is waiting for, or
+            // that Last.fm isn't answering, if he goes there before there is a list.
+            let rule = SongsRule(his: mine.count, theirs: theirs.count, picked: which, asked: infoIn, heard: info?.listeners != nil)
             VStack(alignment: .leading, spacing: S.head) {
-                SectionHead(text: "songs", trailing: both ? nil : (show == 1 ? "on last.fm" : nil))
-                if both {
+                SectionHead(text: "songs", trailing: rule.choice ? nil : "on last.fm")
+                if rule.choice {
                     Segments(items: [0, 1], selection: $which, fill: true) { $0 == 0 ? "yours" : "on last.fm" }
                         .padding(.bottom, S.pair)
                 }
-                if show == 0 {
-                    ForEach(mine) { e in EntryRow(e: e, context: "mine") }
-                } else {
+                // (Whose they are is the page's title; under a song of his, the album he plays it from. The artist's name stood under
+                // every row.)
+                switch rule.shows {
+                case .his:
+                    ForEach(mine) { e in EntryRow(e: e, context: "mine", under: e.album) }
+                case .theirs:
                     ForEach(theirs) { e in
                         let you = mineOnTheirs[e.track.lowercased()] ?? 0
                         EntryRow(e: Entry(kind: .tracks, artist: e.artist, album: e.album, track: e.track, plays: you, image: e.image, rank: e.rank),
-                                 context: "theirs", trailing: you > 0 ? nil : " ")
+                                 context: "theirs", trailing: you > 0 ? nil : " ", under: mine.first { $0.track.lowercased() == e.track.lowercased() }?.album ?? "")
                     }
+                case .waiting: WPDots()
+                case .none: Text("Last.fm lists no songs for them.").font(.zune(size: 19)).foregroundStyle(Z.subtle)
+                case .away: Text(Net.shared.online ? "Last.fm isn't answering." : "You're offline.").font(.zune(size: 19)).foregroundStyle(Z.subtle)
                 }
             }
             .padding(.horizontal, S.margin)
@@ -652,16 +662,19 @@ struct ArtistPage: View {
         let story0 = await st
         guard !Task.isCancelled else { return }
         // The album that leads the page, with his story and before the turn: his most played of theirs is a question to the
-        // phone, as quick as the story (run 185, Opus 4: the cover the row showed turned into another album 0.4 s after the
+        // phone, as quick as the story (run 185, second review 4: the cover the row showed turned into another album 0.4 s after the
         // page had landed, and "their best known" into "the one you play most").
         let own = story0.plays > 0 ? await HistoryDB.pages.cover(of: name) : nil
         guard !Task.isCancelled else { return }
         let landed = TurnState.shared.quiet
+        // He is looking at the page from the moment it begins to come in, not only once it has landed (run 198, tap-twice-portrait
+        // 49.5: Glass Harbor came in with the row's "Paper Machines" and turned into "Electric Rivers" over 0.4 s).
+        let seen = landed || TurnState.shared.arriving
         let set = {
             story = story0
             if let own, let u = own.url {
-                // Changed before the page is pictured; once he is looking at a cover it stays for the visit.
-                if cover == nil || (!landed && cover?.album != own.album) { cover = ArtRef(artist: name, album: own.album, url: u) }
+                // Changed before the page is shown; once he is looking at a cover it stays for the visit.
+                if cover == nil || (!seen && cover?.album != own.album) { cover = ArtRef(artist: name, album: own.album, url: u) }
                 if cover?.album == own.album { lead = "the one you play most" }
             }
         }
@@ -754,7 +767,7 @@ struct AlbumPage: View {
         } rest: {
             if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil).enters(8) }
             // The songs once, in the order they will keep: the album's own when Last.fm has said it (the list landed in his
-            // order, Second Nature, Neon Rain, and turned into the album's, Seventeen, Rooftops; run 185, Opus 4).
+            // order, Second Nature, Neon Rain, and turned into the album's, Seventeen, Rooftops; run 185, second review 4).
             tracks(ref).enters(9).waits(for: allIn)
             AfterTurn {
             Group {
@@ -934,7 +947,9 @@ struct TrackPage: View {
         VStack(alignment: .leading, spacing: S.pair) {
             // Love the song from its own page (fable-audit-1209 fix 7).
             // The same ringed app-bar heart as now playing (run 157 early review: three hearts).
-            LoveHeart(artist: s.artist, title: s.title, initial: info?.loved ?? s.loved, ringed: true)
+            // (Last.fm's answer for the song is asked under the row's name; for an artist with more than one name the love
+            // may be under another, which the loved list knows: Loves.name.)
+            LoveHeart(artist: s.artist, title: s.title, initial: Loves.told(s.artist, s.title, info?.loved ?? s.loved), ringed: true)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Opens(route: .artist(s.artist)) {
                     HStack(spacing: 6) {
@@ -955,7 +970,7 @@ struct TrackPage: View {
             }
             // Live only while it's still the song on now and Last.fm is answering: the page was opened on a snapshot, and
             // it said "Now playing" with live bars long after the song had ended.
-            let live = s.nowPlaying && !Store.shared.trouble && Store.shared.nowPlaying.map { $0.artist == s.artist && $0.title == s.title } == true
+            let live = s.nowPlaying && !Store.shared.trouble && Store.shared.nowPlaying.map { Names.now($0.artist) == Names.now(s.artist) && $0.title == s.title } == true
             if live || s.date != nil {
                 HStack(spacing: 7) {
                     if live {

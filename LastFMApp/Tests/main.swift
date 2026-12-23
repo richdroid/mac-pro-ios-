@@ -563,6 +563,282 @@ do {
     sqlite3_close(w)
 }
 
+// One name per artist, as Last.fm has it (LFMNames.swift). The rule first: only names Last.fm's own list lacks, only
+// when the counts add up to Last.fm's exactly.
+do {
+    let history = ["Alpha": 1200, "ALPHA (live)": 345, "Beta": 40, "beta": 2, "Gamma feat. X": 7, "Delta": 5, "Odd": 3, "Lone": 9, "Chi": 4]
+    let lastfm = ["Alpha": 1545, "Beta": 42, "Gamma": 7, "Delta": 5, "Omega": 13, "Lone 2": 10]
+    let answers = ["ALPHA (live)": "Alpha", "beta": "Beta", "Gamma feat. X": "Gamma", "Odd": "", "Lone": "Lone 2", "Chi": "Psi"]
+    let plan = Names.plan(history: history, lastfm: lastfm, answers: answers)
+    let pairs = plan.pairs.map { $0.was + ">" + $0.now }.sorted()
+    check(pairs == ["ALPHA (live)>Alpha", "Gamma feat. X>Gamma", "beta>Beta"], "names: the three whose counts add up are renamed", "\(pairs)")
+    check(plan.expect == ["Alpha": 1545, "Beta": 42, "Gamma": 7], "names: each to Last.fm's own count", "\(plan.expect)")
+    let left = Dictionary(uniqueKeysWithValues: plan.left.map { ($0.name, $0.why) })
+    check(left["Odd"] != nil && left["Lone"]?.contains("add up") == true && left["Chi"]?.contains("does not have") == true && left.count == 3,
+          "names: no answer, counts that do not add up (9 against 10), and a name Last.fm's list lacks are left", "\(left)")
+    check(!pairs.contains { $0.hasPrefix("Delta") }, "names: a name Last.fm's list has is never asked about")
+    // (Controls: one play more or less at Last.fm and the pair is not taken; an answer not yet asked is waited for.)
+    var off = lastfm; off["Alpha"] = 1544
+    check(!Names.plan(history: history, lastfm: off, answers: answers).pairs.contains { $0.now == "Alpha" }, "names: one play short at Last.fm and nothing is renamed to that name")
+    var two = history; two["Alpha II"] = 5; var twoL = lastfm; twoL["Alpha"] = 1550
+    var twoA = answers
+    check(!Names.plan(history: two, lastfm: twoL, answers: twoA).pairs.contains { $0.now == "Alpha" }, "names: a second name not asked about yet holds its group back")
+    twoA["Alpha II"] = "Alpha"
+    check(Names.plan(history: two, lastfm: twoL, answers: twoA).pairs.filter { $0.now == "Alpha" }.count == 2, "names: and once it is answered both go together")
+    check(Names.plan(history: history, lastfm: lastfm, answers: ["Odd": "Odd"]).pairs.isEmpty, "names: its own name back is no other name")
+}
+
+// Then the file: all of it or nothing, each play's first name beside it, later plays following, the two weeks read again
+// compared by the names they were sent under, and everything put back.
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lfm-names-\(ProcessInfo.processInfo.processIdentifier)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var said: [String] = []
+    HistoryFile.listen { said.append($0) }
+    let w = HistoryFile.openWriter(dir.appendingPathComponent("h.sqlite").path)
+    func n(_ sql: String) -> Int { HistoryFile.number(w, sql) ?? -1 }
+    func dump() -> [String] { (Names.texts(w, "SELECT uts, artist, album, track FROM plays ORDER BY uts, artist, track") ?? []).map { $0.joined(separator: "|") } }
+    var rows: [Row] = []
+    for i in 0..<30 { rows.append(Row(uts: 1000 + i * 200, artist: i % 3 == 0 ? "ALPHA (live)" : "Alpha", album: i % 2 == 0 ? "One" : "", track: "t\(i % 7)", image: i % 2 == 0 ? "http://x/one.jpg" : nil)) }
+    for i in 0..<5 { rows.append(Row(uts: 9000 + i * 200, artist: "Gamma feat. X", album: "G", track: "g\(i)", image: "http://x/g.jpg")) }
+    for i in 0..<4 { rows.append(Row(uts: 12000 + i * 200, artist: "Lone", album: "", track: "l\(i)", image: nil)) }
+    HistoryFile.exec(w, "BEGIN"); let first = HistoryFile.put(w, rows, names: [:]); HistoryFile.exec(w, "COMMIT")
+    check(first.added == 39 && first.refused == 0 && n("SELECT COUNT(*) FROM spelled") == 0, "names: plays kept with no names renamed are kept as sent")
+    Names.run(w, "INSERT INTO durations(artist, track, secs) VALUES('ALPHA (live)', 't0', 200)")
+    Names.run(w, "INSERT INTO filled(artist, album) VALUES('ALPHA (live)', 'One')")
+    Names.run(w, "INSERT INTO meta(k, v) VALUES('canon', 'x')")
+    let before = dump(), changes = HistoryFile.changes(w) ?? -1
+    let pairs = [(was: "ALPHA (live)", now: "Alpha"), (was: "Gamma feat. X", now: "Gamma")]
+    // (Controls first: a count that is not Last.fm's, and two plays that would become one, change nothing at all.)
+    check(Names.rename(w, pairs, expect: ["Alpha": 31, "Gamma": 99]) == 0 && dump() == before && n("SELECT COUNT(*) FROM spelled") == 0 && n("SELECT COUNT(*) FROM names") == 0
+          && HistoryFile.changes(w) == changes && n("SELECT COUNT(*) FROM meta WHERE k = 'canon'") == 1, "names: a count that is not Last.fm's and nothing is renamed, nothing at all changed")
+    Names.run(w, "INSERT INTO plays(uts, artist, album, track, day, hour, month) VALUES(1000, 'Alpha', 'One', 't0', 0, 0, 0)")
+    let clash = dump()
+    check(Names.rename(w, [pairs[0]], expect: ["Alpha": 31]) == 0 && dump() == clash, "names: the same song at the same second under both names and that name is not renamed")
+    Names.run(w, "DELETE FROM plays WHERE uts = 1000 AND artist = 'Alpha'")
+    check(dump() == before, "names: (the file as it was before the controls)")
+    check(Names.rename(w, pairs, expect: ["Alpha": 30, "Gamma": 5]) == 2, "names: renamed when every count is Last.fm's")
+    check(n("SELECT COUNT(*) FROM plays") == 39 && n("SELECT COUNT(*) FROM plays WHERE artist = 'Alpha'") == 30 && n("SELECT COUNT(*) FROM plays WHERE artist IN ('ALPHA (live)', 'Gamma feat. X')") == 0
+          && n("SELECT COUNT(*) FROM plays WHERE artist = 'Gamma'") == 5, "names: as many plays as before, under Last.fm's names")
+    check(n("SELECT COUNT(*) FROM spelled") == 15 && n("SELECT COUNT(*) FROM spelled WHERE was = 'ALPHA (live)' AND artist = 'Alpha'") == 10, "names: each renamed play has the name it was sent under beside it")
+    check(n("SELECT COUNT(*) FROM art WHERE artist = 'Alpha' AND album = 'One'") == 1 && n("SELECT COUNT(*) FROM art WHERE artist = 'Gamma'") == 1
+          && n("SELECT COUNT(*) FROM durations WHERE artist = 'Alpha' AND track = 't0'") == 1 && n("SELECT COUNT(*) FROM filled WHERE artist = 'Alpha'") == 1, "names: covers, lengths and filled albums follow")
+    check(HistoryFile.changes(w) == changes + 1 && n("SELECT COUNT(*) FROM meta WHERE k = 'canon'") == 0, "names: counted as a change, and what was kept for the day from the old names is dropped")
+    check(Names.applied(w) ?? [:] == ["ALPHA (live)": "Alpha", "Gamma feat. X": "Gamma"], "names: the renamed names are known", "\(String(describing: Names.applied(w)))")
+    // The two weeks read again: Last.fm sends the names as they were sent; that is what is held.
+    check(HistoryFile.holds(w, from: 0, to: 99999, rows) == true, "names: the plays as Last.fm sends them again are the plays kept")
+    check(HistoryFile.holds(w, from: 0, to: 99999, rows.map { $0.artist == "ALPHA (live)" ? Row(uts: $0.uts, artist: "Alpha", album: $0.album, track: $0.track, image: nil) : $0 }) == false,
+          "names: (control) the same plays sent under the new name are a change")
+    // Plays that come later.
+    let later = [Row(uts: 20000, artist: "ALPHA (live)", album: "Two", track: "t0", image: "http://x/two.jpg"), Row(uts: 20200, artist: "Alpha", album: "Two", track: "t1", image: nil),
+                 Row(uts: 20400, artist: "Lone", album: "", track: "l9", image: nil)]
+    let map = Names.applied(w) ?? [:]
+    HistoryFile.exec(w, "BEGIN"); let more = HistoryFile.put(w, later, names: map); HistoryFile.exec(w, "COMMIT")
+    check(more.added == 3 && n("SELECT COUNT(*) FROM plays WHERE artist = 'ALPHA (live)'") == 0 && n("SELECT COUNT(*) FROM plays WHERE artist = 'Alpha'") == 32
+          && n("SELECT COUNT(*) FROM spelled WHERE uts = 20000 AND was = 'ALPHA (live)'") == 1 && n("SELECT COUNT(*) FROM spelled") == 16
+          && n("SELECT COUNT(*) FROM art WHERE artist = 'Alpha' AND album = 'Two'") == 1, "names: a later play under a renamed name is kept under the new one, its own beside it")
+    HistoryFile.exec(w, "BEGIN"); let again = HistoryFile.put(w, later, names: map); HistoryFile.exec(w, "COMMIT")
+    check(again.added == 0 && n("SELECT COUNT(*) FROM plays") == 42, "names: and the same play sent again is not kept twice")
+    check(HistoryFile.holds(w, from: 0, to: 99999, rows + later) == true, "names: later plays too are held as sent")
+    HistoryFile.exec(w, "BEGIN"); let bare = HistoryFile.put(w, [Row(uts: 30000, artist: "ALPHA (live)", album: "", track: "t0", image: nil)], names: [:]); HistoryFile.exec(w, "COMMIT")
+    check(bare.added == 1 && n("SELECT COUNT(*) FROM plays WHERE artist = 'ALPHA (live)'") == 1, "names: (control) without the names in hand the play is kept as sent")
+    // A name kept apart by mistake is renamed again at the next look; what a love sends is the name last scrobbled.
+    check(Names.rename(w, [(was: "ALPHA (live)", now: "Alpha")], expect: ["Alpha": 33]) == 1 && n("SELECT COUNT(*) FROM spelled") == 17, "names: a play that slipped in under the old name is renamed at the next look")
+    let sent = Names.lastSent(w) ?? [:]
+    check(sent[Names.song("Alpha", "t0")] == "ALPHA (live)" && sent[Names.song("Alpha", "t1")] == nil && sent[Names.song("Gamma", "g0")] == "Gamma feat. X",
+          "names: a song is loved under the name its latest play was sent with", "\(sent)")
+    // Last.fm later files the new name under yet another: the plays follow, and keep the name they were first sent under.
+    check(Names.rename(w, [(was: "Alpha", now: "Alpha!")], expect: ["Alpha!": 33]) == 1, "names: a name renamed again")
+    check(n("SELECT COUNT(*) FROM spelled WHERE artist = 'Alpha!' AND was = 'ALPHA (live)'") == 12 && n("SELECT COUNT(*) FROM spelled WHERE artist = 'Alpha!' AND was = 'Alpha'") == 21
+          && (Names.applied(w) ?? [:])["ALPHA (live)"] == "Alpha!", "names: each play still has its first name, and the first names now go to the latest one")
+    check(HistoryFile.holds(w, from: 0, to: 99999, rows + later + [Row(uts: 30000, artist: "ALPHA (live)", album: "", track: "t0", image: nil)]) == true, "names: and the plays are still held as Last.fm sends them")
+    // A name Last.fm lists apart again: no more plays are renamed from it.
+    Names.stop(w, was: "Gamma feat. X")
+    check((Names.applied(w) ?? [:])["Gamma feat. X"] == nil && n("SELECT COUNT(*) FROM plays WHERE artist = 'Gamma'") == 5, "names: a name listed apart again renames no more plays; the ones renamed stay")
+    // Put back.
+    let gen = Names.generation
+    check(Names.undo(w), "names: put back")
+    let back = dump()
+    let want = (before + ["20000|ALPHA (live)|Two|t0", "20200|Alpha|Two|t1", "20400|Lone||l9", "30000|ALPHA (live)||t0"]).sorted()
+    check(back.sorted() == want, "names: every play is back under the name it was sent with", "\(Set(back).symmetricDifference(Set(want)).sorted().prefix(4))")
+    check(n("SELECT COUNT(*) FROM spelled") == 0 && (Names.applied(w) ?? ["x": "y"]).isEmpty && n("SELECT COUNT(*) FROM meta WHERE k = 'names' AND v = 'off'") == 1 && Names.generation == gen + 1,
+          "names: nothing is renamed any more, and the renaming is off until asked for again")
+    check(Names.answers(w)?["ALPHA (live)"]?.now == "Alpha!", "names: Last.fm's answers are kept")
+    check(!said.contains { $0.contains("refused") } , "names: nothing was refused along the way but the two controls", "\(said.filter { $0.contains("refused") })")
+    sqlite3_close(w)
+    HistoryFile.listen { _ in }
+}
+
+// The review of one name per artist (12-23), each finding first as a test that failed.
+do {
+    // 1. A song last sent as "Old", loved at Last.fm as "New" (its loved list gives its own name): it is that love, whichever
+    // row asks, and what is sent is the name the love is under. Not on the loved list: the name it was last sent with.
+    let now = ["Old": "New", "Older": "New"], sent = [Names.song("New", "Song"): "Old", Names.song("New", "Other"): "Old"]
+    let loved = [(artist: "New", title: "Song"), (artist: "Else", title: "Other"), (artist: "Older", title: "Third"), (artist: "New", title: "Both"), (artist: "Old", title: "Both")]
+    func love(_ a: String, _ t: String) -> String { Names.loveName(a, t, loved: loved, now: now, sent: sent) }
+    check(love("New", "Song") == "New", "loves: a song loved under Last.fm's name is that love from a history row", love("New", "Song"))
+    check(love("Old", "song") == "New", "loves: and from the list of what he just played, sent under the old name", love("Old", "song"))
+    check(love("New", "Third") == "Older" && love("Old", "Third") == "Older", "loves: a love under another old name of the artist is found too")
+    check(love("Old", "Both") == "Old" && love("New", "Both") == "New", "loves: loved under two of the artist's names, each row is its own love")
+    check(love("New", "Other") == "Old", "loves: (control) not on the loved list under any of the artist's names: the name it was last sent with", love("New", "Other"))
+    check(love("New", "Fourth") == "New" && love("Old", "Fourth") == "Old", "loves: (control) never sent under another name, not loved: the row's own name")
+    check(love("Else", "Song") == "Else" && Names.loveName("New", "Song", loved: loved, now: [:], sent: [:]) == "New", "loves: (control) another artist's song of the same title, and no names renamed, are left alone")
+
+    // 3. The names read inside a long read are the ones of that read's moment: they are not taken as the latest.
+    var book = NameMap()
+    _ = book.current(gen: 0, inRead: false) { [:] }
+    let during = book.current(gen: 1, inRead: true) { [:] }                 // a chart being counted when the rename lands: it still sees the old file
+    let after = book.current(gen: 1, inRead: false) { ["Old": "New"] }      // the next question, outside it
+    check(during.isEmpty && after == ["Old": "New"], "names: names read inside a long read are read again after it", "\(after)")
+    var reads = 0
+    _ = book.current(gen: 1, inRead: false) { reads += 1; return ["Old": "New"] }
+    check(reads == 0, "names: (control) and once read outside one they are not read at every question")
+    check(book.current(gen: 2, inRead: false) { nil } == ["Old": "New"], "names: (control) a read that was refused keeps the ones in hand")
+
+    // 5. Only "no such artist" is an answer; a service that is down or busy has said nothing about the name.
+    check(Names.isAnswer(apiError: 6), "names: error 6 is an answer (nothing for that name)")
+    check(![8, 11, 16, 29, 26, 10].contains { Names.isAnswer(apiError: $0) }, "names: errors 8, 11, 16 and 29 are not answers and are not kept as one")
+
+    // 9. A new tile never takes an id a tile already has.
+    check(Names.free("pin|artist|b||", taken: ["now", "pin|artist|a||"]) == "pin|artist|b||", "pins: (control) a free id is used as it is")
+    let second = Names.free("pin|artist|b||", taken: ["pin|artist|b||"]), third = Names.free("pin|artist|b||", taken: ["pin|artist|b||", second])
+    check(second != "pin|artist|b||" && third != second && third != "pin|artist|b||" && second.hasPrefix("pin|artist|b||"), "pins: an id already on Start gets a suffix, and the next another", "\(second) \(third)")
+}
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lfm-names2-\(ProcessInfo.processInfo.processIdentifier)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var said: [String] = []
+    HistoryFile.listen { said.append($0) }
+    let w = HistoryFile.openWriter(dir.appendingPathComponent("h.sqlite").path)
+    func n(_ sql: String) -> Int { HistoryFile.number(w, sql) ?? -1 }
+    func put(_ rs: [Row]) -> Int { HistoryFile.exec(w, "BEGIN"); let r = HistoryFile.put(w, rs, names: Names.applied(w) ?? [:]); HistoryFile.exec(w, "COMMIT"); return r.added }
+    var rows: [Row] = []
+    for i in 0..<20 { rows.append(Row(uts: 1000 + i * 200, artist: i % 2 == 0 ? "Old" : "New", album: "One", track: "t\(i % 5)", image: nil)) }
+    for i in 0..<6 { rows.append(Row(uts: 9000 + i * 200, artist: "Sole", album: "", track: "s\(i)", image: nil)) }
+    _ = put(rows)
+    check(Names.rename(w, [(was: "Old", now: "New")], expect: ["New": 20]) == 1 && n("SELECT COUNT(*) FROM plays") == 26, "review: (the file renamed)")
+
+    // 2. Last.fm lists the old name apart again: no more plays are renamed from it, and the plays already renamed, sent
+    // again as they were first sent (the list of what he just played, the two weeks read again), are not kept twice.
+    Names.stop(w, was: "Old")
+    check(put(rows) == 0 && n("SELECT COUNT(*) FROM plays") == 26, "review: a renamed play sent again under its first name is not kept a second time", "\(n("SELECT COUNT(*) FROM plays")) plays")
+    check(put([Row(uts: 50000, artist: "Old", album: "One", track: "t0", image: nil)]) == 1 && n("SELECT COUNT(*) FROM plays WHERE artist = 'Old'") == 1, "review: (control) a new play under that name is kept, as sent")
+    // The same plays twice over are not "the plays kept".
+    Names.run(w, "INSERT INTO plays(uts, artist, album, track, day, hour, month) VALUES(1000, 'Old', 'One', 't0', 0, 0, 0)")
+    check(HistoryFile.holds(w, from: 0, to: 8999, Array(rows.prefix(20))) == false, "review: a play kept twice, under both names, is not held as the plays Last.fm sent")
+    Names.run(w, "DELETE FROM plays WHERE uts = 1000 AND artist = 'Old'")
+    check(HistoryFile.holds(w, from: 0, to: 8999, Array(rows.prefix(20))) == true, "review: (control) and without the second copy it is")
+    // Put back with a play there under both names (a file an earlier build doubled): the renamed copy goes, nothing is refused.
+    Names.run(w, "INSERT INTO plays(uts, artist, album, track, day, hour, month) VALUES(1000, 'Old', 'One', 't0', 0, 0, 0)")
+    Names.run(w, "INSERT INTO plays(uts, artist, album, track, day, hour, month) VALUES(1400, 'Old', 'One', 't2', 0, 0, 0)")
+    HistoryFile.exec(w, "INSERT OR REPLACE INTO meta(k, v) VALUES('namesDay', '20261223')")
+    check(Names.undo(w), "review: put back although two plays are there under both names")
+    check(n("SELECT COUNT(*) FROM plays") == 27 && n("SELECT COUNT(*) FROM plays WHERE artist = 'Old'") == 11 && n("SELECT COUNT(*) FROM plays WHERE artist = 'New'") == 10 && n("SELECT COUNT(*) FROM spelled") == 0,
+          "review: every play once, under the name it was sent with", "\(n("SELECT COUNT(*) FROM plays")) plays, \(n("SELECT COUNT(*) FROM plays WHERE artist = 'Old'")) old")
+    check(n("SELECT COUNT(*) FROM meta WHERE k = 'namesDay'") == 0, "review: putting back clears the day the names were last looked at")
+    // Switched off by it, and on again: the day is clear both ways, so the names are looked at at the next read.
+    check(Names.state(w).map { $0.off && $0.renamed == 0 } == true, "review: put back is switched off, with no play renamed")
+    HistoryFile.exec(w, "INSERT OR REPLACE INTO meta(k, v) VALUES('namesDay', '20261223')")
+    check(Names.on(w) && Names.state(w).map { !$0.off } == true && n("SELECT COUNT(*) FROM meta WHERE k = 'namesDay'") == 0, "review: switched on again clears the day too")
+
+    // 6. One group that does not hold in the file (a name that is two to SQLite and one to Swift: an accent composed or
+    // not) is left; the others are renamed.
+    Names.run(w, "DELETE FROM meta WHERE k = 'names'")
+    _ = put([Row(uts: 60000, artist: "Cafe\u{301}", album: "", track: "c1", image: nil), Row(uts: 60200, artist: "Caf\u{E9}", album: "", track: "c2", image: nil),
+             Row(uts: 60400, artist: "Caf\u{E9} (live)", album: "", track: "c3", image: nil)])
+    // (As Swift sees it "Café" has 2 plays here; in the file the composed one has 1.)
+    let before = n("SELECT COUNT(*) FROM plays")
+    let done = Names.rename(w, [(was: "Caf\u{E9} (live)", now: "Caf\u{E9}"), (was: "Sole", now: "Solo")], expect: ["Caf\u{E9}": 3, "Solo": 6])
+    check(done == 1 && n("SELECT COUNT(*) FROM plays WHERE artist = 'Solo'") == 6 && n("SELECT COUNT(*) FROM plays WHERE artist = 'Sole'") == 0, "review: a group whose count holds is renamed though another's does not", "\(String(describing: done))")
+    check(Names.texts(w, "SELECT COUNT(*) FROM plays WHERE artist = ?1", ["Caf\u{E9} (live)"])?.first?.first == "1" && n("SELECT COUNT(*) FROM plays") == before, "review: and the one that does not hold is left exactly as it was")
+    check(Names.rename(w, [(was: "Caf\u{E9} (live)", now: "Caf\u{E9}")], expect: ["Caf\u{E9}": 3]) == 0, "review: (control) alone, it renames nothing and refuses nothing")
+    sqlite3_close(w)
+    HistoryFile.listen { _ in }
+}
+
+// The second review (12-23): loves outside the app and after an unlove, a third name, a name that always fails, the row
+// switched off while names are being asked. Each first as a test that failed.
+do {
+    // A. The widget's heart and "Love this song" send the name the love is under, which the app hands over with the song.
+    let kept = #"{"at":1,"title":"Song","artist":"Old","album":"A","started":1,"duration":200,"playing":true,"loved":true,"lovedAt":5}"#
+    let f = try? JSONDecoder().decode(PlayingFacts.self, from: Data(kept.utf8))
+    check(f != nil && f?.loveArtist == nil && f?.loveAs == "Old", "widget love: (control) a song handed over by an older build still reads, and is sent under the player's name")
+    if var g = f {
+        g.loveArtist = "New"
+        check(g.loveAs == "New", "widget love: \"Love this song\" sends the name the love is under", g.loveAs)
+        let again = (try? JSONEncoder().encode(g)).flatMap { try? JSONDecoder().decode(PlayingFacts.self, from: $0) }
+        check(again?.loveArtist == "New" && again?.artist == "Old", "widget love: (control) that name is kept with the song, beside the player's")
+        check(PlayingFacts.sends(artist: "Old", title: "Song", given: nil, facts: g) == "New", "widget love: the heart sends the name handed over for the song that is on")
+        check(PlayingFacts.sends(artist: "Old", title: "Song", given: "New", facts: nil) == "New", "widget love: with the song no longer handed over, the name the widget was drawn with")
+        check(PlayingFacts.sends(artist: "Old", title: "Other", given: nil, facts: g) == "Old", "widget love: (control) another song than the one on goes under the player's name")
+        var h = g; h.loveArtist = nil
+        check(PlayingFacts.sends(artist: "Old", title: "Song", given: "New", facts: h) == "Old", "widget love: (control) the app's latest word for the song on wins over the one the widget was drawn with")
+        g.loveArtist = ""
+        check(g.loveAs == "Old", "widget love: (control) an empty name is no name")
+    }
+    // "Love this song" for a song the app has not handed over (it was in the back when the song came on): the app's own rule.
+    MainActor.assumeIsolated {
+        check(PlayingFacts.under("Old", "Unseen") == "Old", "widget love: (control) in the widget's process, a song not handed over goes under the player's name")
+        PlayingFacts.inApp = { a, t in Names.loveName(a, t, loved: [(artist: "New", title: "Unseen")], now: ["Old": "New"], sent: [:]) }
+        check(PlayingFacts.under("Old", "Unseen") == "New", "widget love: \"Love this song\" for a song not handed over yet finds the love there is", PlayingFacts.under("Old", "Unseen"))
+        check(PlayingFacts.under("Old", "Neither") == "Old", "widget love: (control) and one not loved goes under the player's name")
+        PlayingFacts.inApp = nil
+    }
+    // (The record for the app stays under the player's name: that is what the app looks its presses up by.)
+    let list = WidgetLoves.adding(.init(artist: "Old", title: "Song", loved: false, at: 10), to: [.init(artist: "old", title: "song", loved: true, at: 5)], now: 20)
+    check(list.count == 1 && list.first?.artist == "Old" && list.first?.loved == false, "widget love: (control) the press is kept for the app under the player's name, the newest for the song")
+
+    // B. A remembered press comes first: a song unloved under one name does not come back as loved under another once the
+    // loved list is read again without it.
+    let now = ["Old": "New", "Older": "New"], sent = [Names.song("New", "Gone"): "Old"]
+    let loved = [(artist: "Old", title: "Both"), (artist: "Else", title: "Gone")]
+    func love(_ a: String, _ t: String, _ p: [String: Double]) -> String { Names.loveName(a, t, loved: loved, now: now, sent: sent, pressed: p) }
+    check(love("New", "Gone", [Names.song("New", "Gone"): 100]) == "New", "loves: unloved under Last.fm's name and gone from the loved list, the heart stays the one that was pressed", love("New", "Gone", [Names.song("New", "Gone"): 100]))
+    check(love("Old", "Gone", [Names.song("New", "Gone"): 100]) == "New", "loves: and from a row under the old name too", love("Old", "Gone", [Names.song("New", "Gone"): 100]))
+    check(love("New", "Gone", [Names.song("Old", "Gone"): 50, Names.song("Older", "Gone"): 100]) == "Older", "loves: pressed under two names, the newest press")
+    check(love("New", "Both", [Names.song("New", "Both"): 100]) == "New", "loves: a remembered press comes before the loved list")
+    check(love("New", "Gone", [:]) == "Old" && love("New", "Gone", [Names.song("New", "Other"): 100, Names.song("Else", "Gone"): 100]) == "Old", "loves: (control) no press for the song under any of the artist's names: the loved list, then the name last sent")
+    check(love("Else", "Gone", [Names.song("New", "Gone"): 100]) == "Else", "loves: (control) another artist's song is left alone")
+
+    // D. A name Last.fm keeps failing on is passed over; three in a row and the asking stops; the day is then not marked.
+    var ask = Names.Asking()
+    check(ask.took(true) && ask.whole, "names: (control) an answer, and the asking goes on whole")
+    check(ask.took(false) && !ask.whole, "names: one name that fails is passed over, and the day is not marked")
+    check(ask.took(true) && ask.took(false) && ask.took(false) && !ask.whole, "names: failures that are not three in a row do not stop the asking")
+    check(!ask.stopped, "names: (control) and it is not said to have stopped")
+    check(!ask.took(false) && ask.stopped, "names: three failures in a row stop the asking")
+    var one = Names.Asking()
+    _ = one.took(false); _ = one.took(false); _ = one.took(true)
+    check(one.took(false) && one.took(false) && !one.took(false), "names: (control) an answer between starts the count again")
+}
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lfm-names3-\(ProcessInfo.processInfo.processIdentifier)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    HistoryFile.listen { _ in }
+    let w = HistoryFile.openWriter(dir.appendingPathComponent("h.sqlite").path)
+    func n(_ sql: String) -> Int { HistoryFile.number(w, sql) ?? -1 }
+    func put(_ rs: [Row], _ names: [String: String]) -> Int { HistoryFile.exec(w, "BEGIN"); let r = HistoryFile.put(w, rs, names: names); HistoryFile.exec(w, "COMMIT"); return r.added }
+    var rows: [Row] = []
+    for i in 0..<60 { rows.append(Row(uts: 1000 + i * 200, artist: i % 3 == 0 ? "Old" : "New", album: "One", track: "t\(i % 7)", image: nil)) }
+    _ = put(rows, [:])
+    // E. Switched off while the names were being asked about: nothing is renamed.
+    Names.wanted = false
+    check(Names.rename(w, [(was: "Old", now: "New")], expect: ["New": 60]) == 0 && n("SELECT COUNT(*) FROM plays WHERE artist = 'Old'") == 20 && n("SELECT COUNT(*) FROM spelled") == 0,
+          "names: switched off before the rename, nothing is renamed", "\(n("SELECT COUNT(*) FROM plays WHERE artist = 'Old'")) old")
+    Names.wanted = true
+    check(Names.rename(w, [(was: "Old", now: "New")], expect: ["New": 60]) == 1 && n("SELECT COUNT(*) FROM plays WHERE artist = 'New'") == 60, "names: (control) switched on, it is")
+    // C. The names say something else now (the old name goes to a third): a play kept under the name it was renamed to is
+    // still that play.
+    check(put(rows, ["Old": "Third"]) == 0 && n("SELECT COUNT(*) FROM plays") == 60, "names: a renamed play sent again while its first name goes to a third name is not kept a second time", "\(n("SELECT COUNT(*) FROM plays")) plays")
+    check(put([Row(uts: 90000, artist: "Old", album: "One", track: "t0", image: nil)], ["Old": "Third"]) == 1 && n("SELECT COUNT(*) FROM plays WHERE artist = 'Third'") == 1 && n("SELECT COUNT(*) FROM spelled WHERE artist = 'Third' AND was = 'Old'") == 1,
+          "names: (control) a new play under that name goes to the third, its own name beside it")
+    check(HistoryFile.holds(w, from: 0, to: 80000, rows) == true, "names: (control) and the stretch still holds as the plays Last.fm sent")
+    sqlite3_close(w)
+}
+
 // The catch-up (HistorySync.catchUp, CatchUpRun): three weeks away, 1,500 plays on eight pages, newest first, and the
 // request for page 3 fails once. The way it was (the mark is the newest play in the file) never asks for pages 3 to 8
 // again; with the mark kept apart, and moved only by a whole catch-up, the next one brings them all.
@@ -670,6 +946,123 @@ do {
     // A name of 131 characters, and one of none, through the form and the signature.
     let long = String(repeating: "ß é — ", count: 22).prefix(131).description
     check(!ScrobbleRules.form(["artist": long, "album": ""]).isEmpty && ScrobbleRules.signatureBase(["artist": long], secret: "s").hasSuffix("s"), "stops: a 131-character name goes through")
+}
+
+// A list made as it is needed (Rows).
+do {
+    typealias R = RowsRule
+    // Room: ten rows of 60 with three made, none, all, none at all, one; with spacing the last row has none after it.
+    check(R.height(total: 10, made: 3, extent: 180, spacing: 0, nominal: 60, width: 400, seen: nil) == 600, "rows: the ones to come have their room")
+    check(R.height(total: 10, made: 3, extent: 200, spacing: 10, nominal: 60, width: 400, seen: nil) == 690, "rows: room with spacing")
+    check(R.height(total: 4, made: 0, extent: 0, spacing: 10, nominal: 60, width: 400, seen: nil) == 270, "rows: room before any is made")
+    check(R.height(total: 0, made: 0, extent: 0, spacing: 10, nominal: 60, width: 400, seen: nil) == 0 && R.height(total: 1, made: 1, extent: 72, spacing: 10, nominal: 60, width: nil, seen: nil) == 72, "rows: none and one")
+    let was = R.Seen(rows: 7, made: 10, extent: 655, width: 400)
+    check(R.height(total: 10, made: 3, extent: 180, spacing: 0, nominal: 60, width: 400, seen: was) == 655, "rows: the same list has the room it had")
+    check(R.height(total: 10, made: 3, extent: 180, spacing: 0, nominal: 60, width: 300, seen: was) == 600 && R.height(total: 8, made: 3, extent: 180, spacing: 0, nominal: 60, width: 400, seen: was) == 480, "rows: not at another width, nor a shorter list")
+    check(R.keeps(nil, was) && !R.keeps(was, R.Seen(rows: 7, made: 4, extent: 240, width: 400)) && R.keeps(was, R.Seen(rows: 8, made: 4, extent: 240, width: 400)) && R.keeps(was, R.Seen(rows: 7, made: 4, extent: 300, width: 300)), "rows: the fullest of the same list is kept")
+    // Every pass at rest ends with the screen and half of one more made, whatever the first row's height said.
+    for heights in [[60.0], [20, 90, 60], [140, 40]] {
+        var made = 1, passes = 0
+        func tall(_ n: Int) -> CGFloat { (0..<n).reduce(CGFloat(0)) { $0 + CGFloat(heights[$1 % heights.count]) } }
+        while passes < 30 {
+            let e = tall(made), a = R.add(need: R.need(screen: 700, top: 120, aside: false, moving: false), extent: e, pitch: e / CGFloat(made), screen: 700, top: 120, moving: false, piece: 3).rows
+            if a == 0 { break }
+            made += a; passes += 1
+        }
+        check(tall(made) >= 930 && passes <= 5, "rows: at rest a screen and a half is made", "\(made) rows, \(passes) passes")
+    }
+    let slow = R.add(need: 1400, extent: 1000, pitch: 60, screen: 700, top: 0, moving: true, piece: 3), fast = R.add(need: 2400, extent: 1000, pitch: 60, screen: 700, top: -1000, moving: true, piece: 3)
+    check(slow.rows == 3 && !slow.late && fast.rows == 13 && fast.late, "rows: a piece ahead of a scroll, all of it where the scroll outran them", "\(slow) \(fast)")
+    check(R.add(need: -200, extent: 60, pitch: 60, screen: 700, top: 1300, moving: false, piece: 3).rows == 0 && R.add(need: 100, extent: 0, pitch: 0, screen: 700, top: 0, moving: false, piece: 3).rows == 0, "rows: nothing for a list far down, nothing without a height")
+    check(R.first(need: 930, screen: 700, pitch: 60) == 16 && R.first(need: -400, screen: 700, pitch: 60) == 1 && R.first(need: 5000, screen: 700, pitch: 60) == 18 && R.first(need: 900, screen: 700, pitch: 0) == 1, "rows: the first frame's rows, however far down it was read")
+    check(R.piece(was: 3, rows: 3, took: 0.060, aim: 0.040) == 3 && R.piece(was: 3, rows: 3, took: 0.400, aim: 0.040) == 2 && R.piece(was: 1, rows: 1, took: 1, aim: 0.040) == 1 && R.piece(was: 8, rows: 8, took: 0.001, aim: 0.040) == 8, "rows: a piece is one to eight")
+    // Beside Back's box or not: a row far down made while the page is scrolled isn't taken for one at its top.
+    check(R.rest(209, scrolled: 0) == 209 && R.rest(209, scrolled: 230) == 209 && R.rest(-500, scrolled: 1500) == 1000 && R.rest(40, scrolled: 900) == 940, "rows: where a row rests, read with its page scrolled")
+}
+
+// Figures side by side, time said short, the songs' two lists and the ask above the keys (LFMFigures.swift; run 198).
+do {
+    let even = LeadRule.widths(301, gap: 16, count: 4, lead: 50), day = LeadRule.widths(301, gap: 16, count: 4, lead: 70), huge = LeadRule.widths(301, gap: 16, count: 4, lead: 400)
+    check(even == Array(repeating: 63.25, count: 4), "figures: equal columns where each fits", "\(even)")
+    check(day[0] == 70 && day[1] == day[3] && day[1] == 61 && day.reduce(0, +) + 48 == 301, "figures: the first has what it needs", "\(day)")
+    check(huge[0] == 126.5 && huge.reduce(0, +) + 48 == 301, "figures: never more than half the row", "\(huge)")
+    check(LeadRule.widths(301, gap: 16, count: 1, lead: 400) == [301] && LeadRule.widths(301, gap: 16, count: 0, lead: 9).isEmpty && LeadRule.widths(0, gap: 16, count: 4, lead: 70).allSatisfy { $0 == 0 }, "figures: one, none, no room")
+    check(LeadRule.widths(301, gap: 16, count: 2, lead: 200) == [142.5, 142.5], "figures: two are halves")
+    check(Spell.short(4 * 3600 + 51 * 60) == "4 h 51" && Spell.short(9 * 3600 + 59 * 60 + 59) == "9 h 59" && Spell.short(8 * 3600 + 60) == "8 h 01", "time said short")
+    check(Spell.short(23 * 3600 + 59 * 60) == nil && Spell.short(48 * 60) == nil && Spell.short(2 * 3600 + 59) == nil && Spell.short(0) == nil, "time already short is left")
+    let before = SongsRule(his: 10, theirs: 0, picked: 0, asked: false, heard: false), after = SongsRule(his: 10, theirs: 10, picked: 0, asked: true, heard: true), never = SongsRule(his: 10, theirs: 0, picked: 0, asked: true, heard: false)
+    check(before == after && after == never && before.choice && before.shows == .his, "songs: his list and the choice over it stand the same before the answer, after it and without one")
+    check(SongsRule(his: 10, theirs: 0, picked: 1, asked: false, heard: false).shows == .waiting && SongsRule(his: 10, theirs: 0, picked: 1, asked: true, heard: false).shows == .away && SongsRule(his: 10, theirs: 0, picked: 1, asked: true, heard: true).shows == .none && SongsRule(his: 10, theirs: 3, picked: 1, asked: true, heard: true).shows == .theirs, "songs: Last.fm's list says what it waits for")
+    check(SongsRule(his: 0, theirs: 5, picked: 0, asked: true, heard: true) == SongsRule(his: 0, theirs: 5, picked: 1, asked: true, heard: true) && !SongsRule(his: 0, theirs: 5, picked: 0, asked: true, heard: true).choice, "songs: none of his, no choice")
+    check(AskRule.lift(foot: 620, keys: 600) == 36 && AskRule.lift(foot: 584, keys: 600) == 0 && AskRule.lift(foot: 300, keys: 600) == 0, "ask: whole above the keys, and left alone where it is")
+}
+
+// The bar's place for a page's first frame and after a return (run 198: walk-start-portrait, dots-return-portrait).
+do {
+    typealias B = BarRule
+    let up = CGSize(width: 669, height: 951), flat = CGSize(width: 951, height: 669), folded = CGSize(width: 466, height: 678), photo = CGSize(width: 678, height: 466)
+    let rest = CGRect(x: 0, y: 31.5, width: 669, height: 44), large = CGRect(x: 0, y: 31.5, width: 669, height: 96), column = CGRect(x: 610, y: 0, width: 68, height: 466)
+    check(B.read(rest, window: up, sides: 0) == .across(rest), "bar: read at rest")
+    check(B.read(large, window: up, sides: 0) == .across(rest), "bar: just out of hiding, at a large title's height, it is the same place", "\(B.read(large, window: up, sides: 0))")
+    check(B.read(column, window: up, sides: 0) == .unsound && B.read(column, window: photo, sides: 68) == .side, "bar: still a column in an upright window is no reading")
+    check(B.read(rest, window: flat, sides: 0) == .unsound && B.read(CGRect(x: 0, y: -60, width: 669, height: 44), window: up, sides: 0) == .unsound && B.read(.zero, window: up, sides: 0) == .unsound, "bar: another window's, off the screen, none")
+    check(B.workedOut(window: up, sides: 0, top: 31.5) == rest && B.workedOut(window: folded, sides: 68, top: 0) == nil && B.workedOut(window: flat, sides: 68, top: 0) == nil, "bar: where it must be")
+    // The window as each step has it, the bar's frame then, and what the page is told: always the resting place.
+    var p = BarPlaces()
+    func ask(_ laid: CGSize, held: Bool, window: CGSize, bar: CGRect, sides: CGFloat) -> CGRect? {
+        p.place("\(laid)", held: held) { if case .across(let f) = B.read(bar, window: window, sides: sides) { return f }; return B.workedOut(window: laid, sides: sides, top: 31.5) }
+    }
+    check(ask(up, held: false, window: up, bar: large, sides: 0) == rest, "bar: the first page of a first launch stands in its place")
+    check(p.read("\(up)", rest) == (news: true, wrong: nil), "bar: at rest nothing moves")
+    for n in 1...4 {
+        // Left: the system photographs it lying down and standing up; back: the bar a column for a moment yet.
+        check(ask(up, held: true, window: photo, bar: column, sides: 68) == rest && ask(up, held: false, window: up, bar: column, sides: 0) == rest, "bar: return \(n), the same place")
+        check(p.read("\(up)", rest) == (news: false, wrong: nil), "bar: return \(n), nothing moves at rest")
+    }
+    // Left upright, back open flat, left again, back upright.
+    check(ask(flat, held: false, window: flat, bar: column, sides: 68) == nil && p.read("\(flat)", nil) == (news: true, wrong: nil) && ask(up, held: true, window: photo, bar: column, sides: 68) == rest && ask(up, held: false, window: up, bar: large, sides: 0) == rest, "bar: a return in another posture and back")
+    // Never read before the first photograph: still not taken from it; and a page told wrong is told again.
+    var q = BarPlaces()
+    let first = q.place("u", held: false) { rest }
+    check(q.place("u", held: true) { nil } == first && q.read("u", CGRect(x: 0, y: 40, width: 669, height: 44)).wrong == .some(rest), "bar: held, what it was told; at rest, put right")
+}
+
+// Home's kept picture (run 198, open flat: launch-home-open).
+do {
+    typealias H = HomePictureRule
+    check(H.refusal(songKnown: false, covers: 0, signs: 0, sinceCover: 9) != nil, "picture: never before anything is known, though nothing is on its way")
+    check(H.refusal(songKnown: true, covers: 0, signs: 0, sinceCover: 9) == nil && H.refusal(songKnown: true, covers: 0, signs: 0, sinceCover: .infinity) == nil, "picture: a whole Home")
+    check(H.refusal(songKnown: true, covers: 0, signs: 0, sinceCover: 0.2) != nil, "picture: not through a cover's fade")
+    var covers = Coming(), signs = Coming()
+    func ok(_ t: Double) -> Bool { H.refusal(songKnown: true, covers: covers.count(t, within: H.cover), signs: signs.count(t, within: H.sign), sinceCover: t - covers.lastEnd) == nil }
+    let a = covers.begin(10), b = covers.begin(10)
+    check(!ok(12), "picture: a cover still coming stands in its way")
+    covers.end(a, 12); check(!ok(14), "picture: nor with one of two in")
+    // (The same end for a cover that came and one asked for that there is none of.)
+    covers.end(b, 14); check(ok(15), "picture: asked for, and there is none: no hindrance")
+    covers.end(b, 15); covers.end(b, 15); let c = covers.begin(20)
+    check(!ok(21), "picture: put down three times, the next one still counts")
+    check(ok(51), "picture: one that never says it is done stops counting"); covers.end(c, 60)
+    let s1 = signs.begin(60); check(!ok(62), "picture: a tile just come up on its sign may yet have its picture")
+    check(ok(81), "picture: a tile whose design is its sign does not hold it up for good")
+    signs.end(s1, 82); signs.end(s1, 82)
+    // Taken off Start and put back, ten times over: as many up as down.
+    for i in 0..<10 { let x = signs.begin(90 + Double(i)); signs.end(x, 90.5 + Double(i)) }
+    check(signs.count(101, within: H.sign) == 0 && covers.count(101, within: H.cover) == 0 && ok(101), "picture: nothing left behind")
+}
+
+// A turn of the phone: which changes are one, and the page's ground without its words.
+do {
+    typealias T = TurnRule
+    let up = CGSize(width: 669, height: 951), flat = CGSize(width: 951, height: 669), folded = CGSize(width: 466, height: 678), side = CGSize(width: 678, height: 466)
+    check(T.quarter(up, flat) && T.quarter(flat, up) && T.quarter(folded, side), "turn: upright, flat, folded on its side")
+    check(!T.quarter(up, folded) && !T.quarter(up, side) && !T.quarter(folded, flat) && !T.quarter(up, CGSize(width: 669, height: 600)), "turn: a fold, a keyboard are none")
+    // Brown, lighter at the foot, a third of it white words and a cover.
+    var px: [UInt8] = []
+    for y in 0..<40 { for x in 0..<30 { px += x % 3 == 0 || (x < 6 && y > 30) ? [255, 255, 255, 255] : y < 20 ? [40, 20, 20, 255] : [60, 30, 30, 255] } }
+    let g = T.ground(px, width: 30, height: 40, cols: 3, rows: 4)
+    check(g.count == 48 && Array(g[0..<3]) == [40, 20, 20] && Array(g[44..<47]) == [60, 30, 30], "turn: the ground, no words", "\(g)")
+    check(T.ground([], width: 30, height: 40, cols: 3, rows: 4).isEmpty, "turn: no picture, no ground")
 }
 
 print("\(passed) passed, \(failed) failed")
