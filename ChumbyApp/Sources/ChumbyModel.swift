@@ -591,12 +591,31 @@ final class ChumbyModel: ObservableObject {
         Haptic.fire(.warn)
         if Self.keptNotes.contains(id) { withAnimation(.snappy) { kept[id] = text }; return }
         // The note's row comes and goes in one spring, never in one frame.
+        // Where the note has a row of its own (FailRow), its words wait for the row to open and go before it closes, as an
+        // alarm's note does (failnote gate 11-13; the Now card's dropped and was cut in half, gate A 12-23).
+        let row = "row:" + id, standing = failure?.id == id && !fading.contains(row)
+        if !standing { fading.remove(row); arriving.insert(row) }
         withAnimation(.snappy) { failure = Failure(id: id, text: text, at: Date()) }
+        if !standing { Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 520_000_000)
+            withAnimation(.easeIn(duration: 0.18)) { _ = self?.arriving.remove(row) }
+        } }
         failureClear?.cancel()
-        failureClear = Task { [weak self] in try? await Task.sleep(nanoseconds: 6_000_000_000); if !Task.isCancelled { withAnimation(.snappy) { self?.failure = nil } } }
+        failureClear = Task { [weak self] in try? await Task.sleep(nanoseconds: 6_000_000_000); if !Task.isCancelled { self?.clearFail(id) } }
     }
     func failed(_ id: String) -> String? { kept[id] ?? (failure?.id == id ? failure?.text : nil) }
-    func clearFail(_ id: String) { if failure?.id == id { withAnimation(.snappy) { failure = nil } } }
+    func clearFail(_ id: String) {
+        let row = "row:" + id
+        guard let was = failure, was.id == id, !fading.contains(row) else { return }
+        withAnimation(.easeOut(duration: 0.15)) { _ = fading.insert(row) }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 160_000_000)
+            // A newer failure for the same thing took its place: fail() has put its words back.
+            guard let self, self.fading.contains(row), self.failure?.at == was.at else { return }
+            withAnimation(.snappy) { self.failure = nil }
+            self.fading.remove(row); self.arriving.remove(row)
+        }
+    }
     // A calm note, not a failure: no warning haptic, and it stays (with its ✕) until letGo, as the kept notes do.
     func note(_ id: String, _ text: String) { withAnimation(.snappy) { kept[id] = text } }
     // Nothing that reloads the Chumby's channel goes while an alarm rings, snoozes or is a minute or two from ringing (a

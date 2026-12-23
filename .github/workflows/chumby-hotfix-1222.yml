@@ -81,17 +81,12 @@ jobs:
               openup) $D "$DEVICE" rotate 1 || true; d=3 ;;
             esac
             sleep 5
-            for A in light dark; do
+            for A in light; do
               say "$P $A"
               xcrun simctl ui "$DEVICE" appearance $A
               shot home $M -tab 0
               shot alarms $M -tab 2
-              shot alarmsmine $M -tab 2 -pose alarmsmine
               shot backup $M -tab 4 -pose backup
-              shot justonce $M -tab 0 -pose justonce
-              shot justonceonce $M/onceonly -tab 0 -pose justonce
-              shot justonceoncefoot $M/onceonly -tab 0 -pose justoncefoot
-              shot justoncecal $M/calonly -tab 0 -pose justonce
             done
           done
           # 12-22: Stop on the Now card, filmed: pressed at about 4 s, the wheel and "Stopping…", then "Stopped", then rest;
@@ -115,6 +110,16 @@ jobs:
               stoprec
               T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
             done
+          done
+          # Dark, upright (his main posture): his usual case, and the note.
+          xcrun simctl ui "$DEVICE" appearance dark
+          for S in stopsong stopnever; do
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$S-dark.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/$S -tab 3 -pose stopmusic || true
+            [ $S = stopnever ] && sleep 52 || sleep 22
+            stoprec
+            T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
           done
           T 60 xcrun simctl shutdown "$DEVICE" || true
           ls dist

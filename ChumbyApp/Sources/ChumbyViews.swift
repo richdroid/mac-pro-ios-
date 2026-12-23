@@ -2542,14 +2542,11 @@ struct NowPlaying: View {
                 } label: { Image(systemName: shown > 0 ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(width: 26) }
                 .buttonStyle(.borderless).accessibilityLabel(shown > 0 ? "Mute" : "Unmute")
             }
-            // The row opens for it first, then it fades in; what's above stays where it is (12-22).
-            if let f = model.failed(failID) { FailNote(text: f).transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.25)), removal: .opacity.animation(.easeIn(duration: 0.1)))) }
+            // Its own note (a Stop not confirmed, a volume turned down) is a row of its own under the card (FailRow), so nothing here can move for it.
             // About the Mac's song (it couldn't start, or didn't stop): kept until put away.
             if let f = model.failed("macmusic") { FailNote(text: f, dismiss: model.dismissal("macmusic")) }
         }
         .padding(.vertical, 6)
-        // Held to the row's top while the list opens or closes the row for a note, so the cover and the words never drop and slide back.
-        .frame(maxHeight: .infinity, alignment: .top)
         .animation(.snappy, value: playing)
         // While this tab is up, the Mac is asked what it's playing here: often while it is, so the card lets go soon after
         // the song ends, and now and then otherwise, so a song started earlier (the phone has been away) shows.
@@ -2573,6 +2570,19 @@ struct NowPlaying: View {
                 await model.loadSongs(force: model.state.musicPlaying)
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
             }
+        }
+    }
+}
+
+// A failure's note in a row of its own: the row opens, then the words come in; the words go, then it closes (ChumbyModel.fail).
+struct FailRow: View {
+    let id: String
+    @EnvironmentObject private var model: ChumbyModel
+    var body: some View {
+        if let f = model.failed(id) {
+            FailNote(text: f)
+                .opacity(model.arriving.contains("row:" + id) || model.fading.contains("row:" + id) ? 0 : 1)
+                .listRowSeparator(.hidden, edges: .top)
         }
     }
 }
@@ -2876,6 +2886,7 @@ struct SoundsTab: View {
                         model.change(.volume(model.state.volume >= 95 ? model.state.volume - 5 : model.state.volume + 5))
                         model.change(.fade(model.state.fade == 30 ? 15 : 30))
                     }
+                FailRow(id: "sounds")
                 Toggle(isOn: Binding(get: { model.sys.airplayOn }, set: { on in model.sys.airplayOn = on; model.cmd("airplay", on ? "1" : "0", id: "airplay") })) {
                     Label("Accept AirPlay", systemImage: "airplayaudio")
                 }
