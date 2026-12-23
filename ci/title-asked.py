@@ -13,6 +13,8 @@ import re, sys
 name = sys.argv[1]
 want = [s for s in (sys.argv[2] if len(sys.argv) > 2 else '').split(',') if s]
 goes = sys.argv[3] if len(sys.argv) > 3 else ''
+# The films that choose an episode by hand: Episode 3's row in the Remote's list, and the key for the one after S1 E2.
+if not want and re.match(r'(eprow-tap|next-back)-', name): want = ['S1 E3']
 def read(path):
     try: return open(path).read().splitlines()
     except Exception: return []

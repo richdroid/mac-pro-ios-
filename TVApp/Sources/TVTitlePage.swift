@@ -325,15 +325,6 @@ struct TitlePage: View {
             model.clearStart()
         }
     }
-    // The TV gone on to its next episode by itself: a show's page nobody has chosen on goes with it, but never under his
-    // hand. With the card in it, the next flick would have sent another episode than the one he picked up; with the list of
-    // episodes open, it jumped to the TV's season and closed as he read it.
-    var following: Bool { !choosingEpisode && carry.phase == .rest }
-    func follow() {
-        guard following else { return }
-        if let l = Hand.shared.lifted, l.carry !== carry { return }
-        st.followTV(model)
-    }
     // MARK: the card
     var art: String { st.item.art }
     // The card's corner, here and in his hand (HandOverlay), so it keeps its shape as it lifts.
@@ -781,6 +772,15 @@ struct TitlePage: View {
     private struct NoteRoom: ViewModifier {
         @ScaledMetric(relativeTo: .subheadline) private var room: CGFloat = 40
         func body(content: Content) -> some View { content.frame(maxWidth: .infinity, minHeight: room, alignment: .topLeading) }
+    }
+    // The TV gone on to its next episode by itself: a show's page nobody has chosen on goes with it, but never under his
+    // hand. With the card in it, the next flick would have sent another episode than the one he picked up; with the list of
+    // episodes open, it jumped to the TV's season and closed as he read it.
+    var following: Bool { !choosingEpisode && carry.phase == .rest }
+    func follow() {
+        guard following else { return }
+        if let l = Hand.shared.lifted, l.carry !== carry { return }
+        st.followTV(model)
     }
     @ViewBuilder var details: some View {
         VStack(alignment: .leading, spacing: 0) {

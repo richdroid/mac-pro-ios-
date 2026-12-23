@@ -410,8 +410,7 @@ jobs:
               flickfilm flick-tvdown-$p ftvdown $d 0 -0.25 0.10 0
               flickfilm flick-covered-$p fcovered $d 0 -0.25 0.10 0
               SPOT=stream flickfilm stream-throw-$p fnormal $d 0 -0.25 0.10 0
-              # Round 34 (gate A on r33, high 1): the page it opens says the row's own episode, S1 E3, not the TV's S1 E2.
-              EPISODES="S1 E3" SPOT=eprow POSE=episodes TAB=0 DWELL=0.05 flickfilm eprow-tap-$p repisode $d 0 0 0.03 1
+              SPOT=eprow POSE=episodes TAB=0 DWELL=0.05 flickfilm eprow-tap-$p repisode $d 0 0 0.03 1
               SCENE=falready shelffilm shelf-already-$p $d
               # 12-23, gate B on r32 and the warden's six. H1: the bridge as it is live today (no "got", its first word
               # 6 s in): "Reaching the TV…" at most, never "Can't reach"; and its pick thrown cold from a shelf, asked
@@ -437,7 +436,7 @@ jobs:
               SPOT=pagerow POSE=realseries DWELL=0.45 AFTER=18 flickfilm pagerow-throw-$p real $d 0 -0.28 0.10 0
               cp /tmp/tv-real-sends.log dist/tv-pagerow-throw-$p-real-sends.log 2>/dev/null || true
               # The Remote's next-episode key, then the system's Back from the page it opened.
-              EPISODES="S1 E3" D_=$d SECS=24 pressfilm next-back-$p repisode -tab 0 -pressFrom reading -press nextep@5,back@11
+              D_=$d SECS=24 pressfilm next-back-$p repisode -tab 0 -pressFrom reading -press nextep@5,back@11
               # Round 34, folded: the TV going on to another episode by itself with a page open. S1 E3 by the next key: the page
               # stays on it while the TV goes to S1 E4. The show's own card: its page goes with the TV, S1 E2 to S1 E3.
               if [ "$p" = folded ]; then
@@ -499,15 +498,16 @@ jobs:
               dh_rot 3 || true; sleep 4
               turn_to 1 landscape
               has sweep && sweep 1 sideways
-              if has flick; then flickfilm flick-sideways fnormal 1; throws 1 sideways; flickfilm flick-unreach-sideways funreach 1 0 -0.25 0.10 0
+              if has flick; then flickfilm flick-sideways fnormal 1; throws 1 sideways; flickfilm flick-unreach-sideways funreach 1 0 -0.25 0.10 0; fi
+              if has presses; then D_=1; SECS=30 pressfilm press-fail-sideways rpressfail -tab 0 -pressFrom reading -press next@5,play@10,power@15; SECS=26 pressfilm power-sideways rpower -tab 0 -press power@9,power@17; SECS=30 pressfilm power-away-stuck-sideways rawaystuck -tab 0 -press switch@9; fi
+              if has flows; then film open-show-sideways 1 14 $M -tab 3 -pose details; film skip-music-sideways 1 18 $M/rskip -tab 2 -press next@9; fi
+              if has flick; then
                 # Round 34 (gate A on r33, high 2): the longest failure line in the narrowest place at the largest of the ordinary
                 # text sizes, whole. flick-unreach-sideways has it at the size as sent, flick-covered-folded folded.
                 xcrun simctl ui "$DEVICE" content_size extra-extra-extra-large
                 AFTER=12 flickfilm flick-covered-big-sideways fcovered 1 0 -0.25 0.10 0
                 xcrun simctl ui "$DEVICE" content_size large
               fi
-              if has presses; then D_=1; SECS=30 pressfilm press-fail-sideways rpressfail -tab 0 -pressFrom reading -press next@5,play@10,power@15; SECS=26 pressfilm power-sideways rpower -tab 0 -press power@9,power@17; SECS=30 pressfilm power-away-stuck-sideways rawaystuck -tab 0 -press switch@9; fi
-              if has flows; then film open-show-sideways 1 14 $M -tab 3 -pose details; film skip-music-sideways 1 18 $M/rskip -tab 2 -press next@9; fi
               # r19 (gate B on r18: no film at all sideways): the Remote's states cycling and Up next.
               if has flows; then film remote-cycle-sideways 1 48 $M/rcycle -tab 0; film queue-sideways 1 20 $M/rmint -tab 2 -pose queue; fi
               dh_rot 1 || true; sleep 4
