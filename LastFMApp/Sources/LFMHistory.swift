@@ -193,6 +193,14 @@ actor HistoryDB {
         for (d, n) in dayCounts() { k.read += n; k.years[cal.component(.year, from: LocalDay.date(d)), default: 0] += n }
         return k
     }
+    // Plays before a moment, newest first, each with its record's cover (History's "all plays" further down).
+    func older(than uts: Int, limit: Int) -> [Row] {
+        var out: [Row] = []
+        rows("SELECT p.uts, p.artist, p.album, p.track, a.url FROM plays p LEFT JOIN art a ON a.artist = p.artist AND a.album = p.album WHERE p.uts < ? ORDER BY p.uts DESC LIMIT ?", [uts, limit]) {
+            out.append(Row(uts: int($0, 0), artist: text($0, 1), album: text($0, 2), track: text($0, 3), image: sqlite3_column_type($0, 4) == SQLITE_NULL ? nil : text($0, 4)))
+        }
+        return out
+    }
     func count() -> Int { var n = 0; rows("SELECT COUNT(*) FROM plays") { n = int($0, 0) }; return n }
     // The catch-up's mark (the newest play up to which every play is kept; nil before the first catch-up of a file) and
     // the newest play in the file; nil if the file refused.

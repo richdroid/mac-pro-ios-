@@ -737,8 +737,8 @@ struct LovedLiveTile: View {
         } back: {
             TileWords(big: loved.isEmpty ? "–" : number(loved.count), line: loved.first.map { "latest: \($0.title)" } ?? "loved songs")
         }
-        .task {
-            // What he has loved or unloved since is in the kept list: read again each time Start comes up.
+        .task(id: LovedEdits.shared.list.count) {
+            // What he has loved or unloved since is in the kept list: read again at each heart, and each time Start comes up.
             loved = Loved.kept()
             guard loved.isEmpty else { return }
             try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -794,6 +794,15 @@ extension LovedLiveTile {
             heard = heard.map { h in h.now ? Heard(name: h.name, track: h.track, artist: h.artist, image: h.image, now: false, when: then, avatar: h.avatar) : h }
         }
         Task { try? await Task.sleep(nanoseconds: 4_000_000_000); await load() }
+    }
+    // What Discover has just heard of the same friends: Start's tile and the profile's list say the same, not what they were on
+    // up to a quarter of an hour before.
+    func heard(_ songs: [FriendSong]) {
+        let by = Dictionary(songs.map { ($0.friend, $0) }) { a, _ in a }
+        guard !heard.isEmpty, !by.isEmpty else { return }
+        heard = heard.map { h in by[h.name].map { Heard(name: h.name, track: $0.title, artist: $0.artist, image: $0.image, now: $0.now, when: $0.now ? Int.max : $0.at, avatar: h.avatar) } ?? h }
+            .sorted { $0.when > $1.when }
+        keep()
     }
     func load() async {
         guard Date().timeIntervalSince(asked) > 900 else { return }

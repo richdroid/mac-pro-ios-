@@ -17,6 +17,8 @@ final class OpenRoute: Equatable, @unchecked Sendable {
     var report: (Int) -> Void = { _ in }
     // A report on any stretch he chose: from, to, its name (#61).
     var span: (Int, Int, String) -> Void = { _, _, _ in }
+    // A report on the stretch Charts stands on.
+    var stretch: (Stretch) -> Void = { _ in }
     // His tags on a thing (warden #69), and the date picker page (#61).
     var tagEdit: (PinRef) -> Void = { _ in }
     var datePick: (Bool) -> Void = { _ in }

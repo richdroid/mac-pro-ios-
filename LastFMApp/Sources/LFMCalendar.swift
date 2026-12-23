@@ -33,6 +33,18 @@ enum LocalDay {
 // the phone's own clock: set back, or read in another time zone on New Year's Eve, it can stand before the newest play kept.
 extension LocalDay { static func through(_ a: Int, _ b: Int) -> ClosedRange<Int> { a...max(a, b) } }
 
+// What a report is about: a stretch, the one it is set against, and what they are called. Charts hands over exactly the two it
+// counts itself ("7 days" against the same days a week earlier, up to this time of day), so the report's figures are the chart's.
+struct Stretch: Hashable, Sendable {
+    let from: Int, to: Int
+    let prevFrom: Int, prevTo: Int      // none (both 0) for all time
+    let name: String
+    let before: String                  // "the week before", "the 3 months before"
+    // The days in it as he lived them. Counted by dividing its seconds it was a day too many in the week the clocks go back;
+    // "past day" is 24 hours, one day though they fall on two.
+    var days: Int { to - from <= 86401 ? 1 : max(1, LocalDay.key(to - 1) - LocalDay.key(from) + 1) }
+}
+
 // Any stretch he chooses (Richard, 11-11: "u can do whatever like i just wanna pull from the past day or whatever").
 extension LocalDay {
     // From the first chosen day's midnight to the midnight after the last, either order; never past `now`.

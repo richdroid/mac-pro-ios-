@@ -643,6 +643,20 @@ do {
     check([String]().firstOfEach(18, by: { $0 }).isEmpty, "covers: none of none")
 }
 
+// A report on any stretch (12-23): the days it is over, as he lived them.
+do {
+    func st(_ a: Int, _ b: Int) -> Stretch { Stretch(from: a, to: b, prevFrom: 0, prevTo: 0, name: "", before: "") }
+    let t = Int(now.timeIntervalSince1970)
+    for n in [7, 30, 90, 180, 365] { let w = LocalDay.last(days: n, now: t); check(st(w.from, w.to).days == n, "report: \(n) days are \(n)", "\(st(w.from, w.to).days)") }
+    let d = LocalDay.pastDay(now: t)
+    check(st(d.from, d.to).days == 1, "report: the past day is one day though it falls on two")
+    // The week the clocks go back is 169 hours: seven days, not eight.
+    let sun = LocalDay.key(year: 2026, month: 11, day: 1), w = LocalDay.span(sun - 3, sun + 3, now: Int.max - 1)
+    check(st(w.from, w.to).days == 7 && w.to - w.from == 7 * 86400 + 3600, "report: a week with the clocks going back is seven days", "\(st(w.from, w.to).days)")
+    let m = LocalDay.lastMonth(now: t)
+    check(st(m.from, m.to).days == 30, "report: november is thirty", "\(st(m.from, m.to).days)")
+}
+
 // What stops an app outright (12-23): each of these ended it before.
 do {
     check(ScrobbleRules.seconds(.infinity) == 0 && ScrobbleRules.seconds(.nan) == 0 && ScrobbleRules.seconds(-3) == 0, "stops: an endless station or no length is 0")

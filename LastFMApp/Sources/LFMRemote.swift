@@ -240,6 +240,24 @@ struct PlayRing: View {
     }
 }
 
+// The hearts he pressed since the app opened, in order: what the loved shelf and the loved tile put in or take out at once.
+struct LovedEdit { let artist: String; let title: String; let image: String?; let on: Bool; let at: Date; var was: Loved? = nil }
+@MainActor @Observable final class LovedEdits {
+    static let shared = LovedEdits()
+    private(set) var list: [LovedEdit] = []
+    // `back`: Last.fm didn't take it. An unlove put back stands where it stood, with its own date, not as a new love.
+    func pressed(_ artist: String, _ title: String, on: Bool, back: Bool = false) {
+        let k = Store.key(artist, title)
+        let old = Loved.kept().first { Store.key($0.artist, $0.title) == k } ?? list.last { Store.key($0.artist, $0.title) == k && $0.was != nil }?.was
+        let image = old?.image ?? Store.shared.recent.first { Store.key($0.artist, $0.title) == k }?.image
+        let e = LovedEdit(artist: artist, title: title, image: image, on: on, at: Date(), was: on && !back ? nil : old)
+        Loved.take(e)
+        list.append(e)
+    }
+    // Over a list just read, which may be from before the last presses reached Last.fm.
+    func over() { for e in list { Loved.take(e) } }
+}
+
 // Loved tracks, newest love first, every page of them; the last list shows at once while it's asked again.
 struct Loved: Identifiable, Hashable, Sendable {
     var id: String { "\(artist)|\(title)" }
@@ -249,8 +267,8 @@ struct Loved: Identifiable, Hashable, Sendable {
     let when: Date?
     // Read from the disk and parsed once, then kept until load() brings a fresh page: a tile's @State seeded with it ran this
     // (500 songs' JSON) in every init of its view, and a fold or turn made every Start tile again (run 134 posture stalls:
-    // Loved.kept under DiskCache; run 137: still there a minute in, when a 60 s memo had lapsed). Loves and unloves don't
-    // touch the kept page (Loves.shared overlays them), so nothing else makes it stale.
+    // Loved.kept under DiskCache; run 137: still there a minute in, when a 60 s memo had lapsed). A heart
+    // pressed here changes it too (take).
     nonisolated(unsafe) private static var memo: [Loved]?
     private static let memoLock = NSLock()
     static func kept() -> [Loved] {
@@ -259,6 +277,15 @@ struct Loved: Identifiable, Hashable, Sendable {
         let list = (LastFM.shared.kept("user.getlovedtracks", ["limit": "500", "page": "1"])?.0).map(parse) ?? []
         memo = list
         return list
+    }
+    static func take(_ e: LovedEdit) { let now = edited(kept(), e); memoLock.withLock { memo = now } }
+    static func edited(_ l: [Loved], _ e: LovedEdit) -> [Loved] {
+        let k = Store.key(e.artist, e.title)
+        var out = l.filter { Store.key($0.artist, $0.title) != k }
+        guard e.on else { return out }
+        let item = e.was ?? Loved(artist: e.artist, title: e.title, image: e.image, when: e.at)
+        out.insert(item, at: out.firstIndex { ($0.when ?? .distantPast) <= (item.when ?? .distantPast) } ?? out.count)
+        return out
     }
     static func parse(_ j: J) -> [Loved] {
         j["lovedtracks"]["track"].array.compactMap { t in
@@ -271,6 +298,7 @@ struct Loved: Identifiable, Hashable, Sendable {
         guard let j = try? await LastFM.shared.call("user.getlovedtracks", ["limit": "500", "page": "1"]) else { return nil }
         var all = parse(j)
         memoLock.withLock { memo = all }
+        await MainActor.run { LovedEdits.shared.over() }
         let pages = j["lovedtracks"]["@attr"]["totalPages"].int ?? 1
         if pages > 1 {
             for p in 2...min(pages, 20) {

@@ -58,16 +58,18 @@ extension HistoryDB {
     static let shared = RediscoverModel()
     private(set) var r = Rediscovery()
     private(set) var day = 0
+    @ObservationIgnored private var likesDay = 0
     private(set) var working = false
     // Songs like his favourites of the last month that he's never played (Last.fm's similar tracks), kept a day.
     private(set) var likeFavourites: [Entry] = []
     func appear() {
-        guard HistorySync.shared.complete, !working, day != LocalDay.today else { return }
+        guard HistorySync.shared.complete, !working, day != LocalDay.today || likesDay != LocalDay.today else { return }
         working = true
         Task {
             let db = HistoryDB.reader
             let now = Int(Clock.now.timeIntervalSince1970)
             let year = now - 365 * 86400
+            if day != LocalDay.today {
             var out = Rediscovery()
             out.songs = await db.forgotten(.tracks, least: 15, quietSince: year)
             out.albums = await db.forgotten(.albums, least: 30, quietSince: now - 270 * 86400)
@@ -79,6 +81,8 @@ extension HistoryDB {
             // What comes where there was nothing fades into its place (WinJS fadeIn, 250 ms linear: A38, B17), here and below;
             // what takes another day's place is a cut (12-23 rule: words are never cross-faded over other words). It was iOS's spring.
             withAnimation(day == 0 ? .linear(duration: W8.fadeIn) : nil) { r = out }
+            day = LocalDay.today
+            }
             // Then songs like his month's favourites that he hasn't played.
             let favs = await db.top(.tracks, from: now - 30 * 86400, to: now + 1, limit: 4, median: 215)
             var seen = Set<String>(), found: [Entry] = []
@@ -93,8 +97,12 @@ extension HistoryDB {
                     if found.count >= 12 { break }
                 }
             }
-            withAnimation(likeFavourites.isEmpty ? .linear(duration: W8.fadeIn) : nil) { likeFavourites = found }
-            day = LocalDay.today
+            // None at all is Last.fm away: the last ones stay, and they are asked for again the next time he looks (a first look
+            // underground had emptied them until the next day).
+            if !found.isEmpty || favs.isEmpty {
+                withAnimation(likeFavourites.isEmpty ? .linear(duration: W8.fadeIn) : nil) { likeFavourites = found }
+                likesDay = LocalDay.today
+            }
             working = false
         }
     }

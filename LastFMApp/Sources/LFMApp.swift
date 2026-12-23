@@ -141,6 +141,8 @@ enum Nav: Hashable, Sendable {
     case report(Int)
     // A report on any stretch he chose (#61): from, to, its name.
     case span(Int, Int, String)
+    // A report on the stretch Charts stands on, whichever it is.
+    case stretch(Stretch)
     // His tags on an artist, album or song, to add and remove (warden #69).
     case tagEdit(PinRef)
     // WP7's DatePicker page for one end of a chosen stretch (#61, Richard 12-16: "a full-page WP picker").
@@ -197,6 +199,13 @@ struct RootView: View {
             PushTurn.shared.forward("hub", waitsForPage: true) {
                 var tr = Transaction(); tr.disablesAnimations = true
                 withTransaction(tr) { stack.wrappedValue.append(.span(f, t, n)) }
+            }
+        }
+        opener.stretch = { st in
+            guard !PushTurn.shared.busy else { return }
+            PushTurn.shared.forward("hub", waitsForPage: true) {
+                var tr = Transaction(); tr.disablesAnimations = true
+                withTransaction(tr) { stack.wrappedValue.append(.stretch(st)) }
             }
         }
         opener.tagEdit = { r in
@@ -268,6 +277,7 @@ struct RootView: View {
                             case .tag(let t): TagPage(tag: t)
                             case .report(let d): ReportPage(days: d)
                             case .span(let f, let t, let n): ReportPage(days: 0, span: (f, t, n))
+                            case .stretch(let st): ReportPage(days: 0, stretch: st)
                             case .tagEdit(let r): TagEditPage(ref: r)
                             case .datePick(let from): DatePickPage(from: from)
                             case .bio(let a): BioPage(artist: a)
@@ -340,7 +350,7 @@ struct RootView: View {
         }
         .task {
             // The build's poses for the 12-16 pages: tags, a friend, a biography, the date picker, a chosen stretch's report.
-            guard ["tags", "friend", "bio", "date", "span"].contains(Pose.name) else { return }
+            guard ["tags", "friend", "bio", "date", "span", "tag"].contains(Pose.name) else { return }
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             let h = store.hero
             var t = Transaction(); t.disablesAnimations = true
@@ -348,6 +358,7 @@ struct RootView: View {
                 switch Pose.name {
                 case "tags": if let h { path.append(.tagEdit(PinRef(kind: .track, artist: h.artist, album: h.album, title: h.title, image: h.image))) }
                 case "friend": path.append(.friend("northwindow"))
+                case "tag": path.append(.tag("dream pop"))
                 case "bio": path.append(.bio(store.insights.week.first?.name ?? h?.artist ?? ""))
                 case "date": path.append(.datePick(true))
                 default:
@@ -402,7 +413,7 @@ struct RootView: View {
         case nil: return "home"
         case .hub(let h, _)?: return h.rawValue
         case .tag?: return "tag"
-        case .report?, .span?: return "report"
+        case .report?, .span?, .stretch?: return "report"
         case .tagEdit?: return "tags"
         case .datePick?: return "date"
         case .bio?: return "bio"
