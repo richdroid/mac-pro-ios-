@@ -54,6 +54,8 @@ struct RestsWhileMoving: ViewModifier {
     private var kept: EdgeInsets?
     // The insets to lay out from: the live ones at rest (kept), the kept ones while held.
     func read(_ live: EdgeInsets, held: EdgeInsets?) -> EdgeInsets {
+        // Through a fold or a turn too, while the page is still laid out in the old shape (PostureHold).
+        if PostureHold.shared.window != nil, let kept { return kept }
         guard let held else { kept = live; return live }
         return kept ?? live.sides(held)
     }
@@ -216,7 +218,9 @@ enum W8 {
     static var curve: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: 0.1, 0.9, 0.2, 1) }
     #endif
     // Windows 8 while the window is landscape (open flat, folded sideways); WP7/Zune upright and folded.
-    @MainActor static var on: Bool { let b = Win.bounds; return b.width > b.height }
+    // While a fold or a turn holds the app in its old shape, by that shape: the window's own is not the one the page is drawn in
+    // yet, and a page asked again then was laid out in a mixture of the two, for nothing.
+    @MainActor static var on: Bool { let b = PostureHold.shared.window ?? Win.bounds.size; return b.width > b.height }
 }
 
 // WinJS pointerDown / pointerUp: what's pressed sinks to 97.5 % and comes back, 167 ms each on the decelerate curve.
@@ -1587,15 +1591,26 @@ struct TitleMark: View { var body: some View { Color.clear } }
     @ObservationIgnored var natural: CGSize?
     // The window it is held for (BarClock: where the bar is, for pages still laid out in the old shape).
     @ObservationIgnored private(set) var window: CGSize?
+    // Where in the new window the old shape stands: against the side its strip was on, so the page still runs under a strip
+    // of the same width there and is not laid out again for having lost it (set-up, below).
+    @ObservationIgnored private(set) var side: Alignment = .center
     nonisolated static let ended = Notification.Name("posture.hold.ended")
-    func hold(_ old: CGSize) { if frozen == nil, let n = natural { frozen = n; window = old } }
+    func hold(_ old: CGSize) { if frozen == nil, let n = natural { side = strip; frozen = n; window = old } }
+    // The strip's side at rest, read as the natural size is.
+    @ObservationIgnored var strip: Alignment = .center
     func letGo() { frozen = nil; window = nil }
 }
 struct PostureFreeze: ViewModifier {
+    private struct Rested: Equatable { var size: CGSize, left: Bool, right: Bool }
     func body(content: Content) -> some View {
         let f = PostureHold.shared.frozen
         content.frame(width: f?.width, height: f?.height)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { if PostureHold.shared.frozen == nil, $0.width > 100 { PostureHold.shared.natural = $0 } }
+            .onGeometryChange(for: Rested.self) { Rested(size: $0.size, left: $0.safeAreaInsets.leading > 1, right: $0.safeAreaInsets.trailing > 1) } action: { r in
+                guard PostureHold.shared.frozen == nil, r.size.width > 100 else { return }
+                PostureHold.shared.natural = r.size
+                PostureHold.shared.strip = r.right ? .trailing : r.left ? .leading : .center
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: f == nil ? .center : PostureHold.shared.side)
     }
 }
 #if canImport(UIKit)
