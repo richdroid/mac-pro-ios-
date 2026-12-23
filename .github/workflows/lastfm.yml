@@ -13,6 +13,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  actions: read   # to take another run's build ([reuse ID])
+# A commit tagged [reuse RUNID] builds nothing: it films the app that run built (the same code), so jobs that found no
+# machine wait only for their own (12-23).
 # A commit tagged [beside] runs beside the newest run instead of ending it: for the jobs of a run that found no machine (12-23).
 concurrency:
   group: ${{ contains(github.event.head_commit.message, '[beside]') && format('lastfm-{0}', github.run_id) || 'lastfm' }}
@@ -87,7 +90,7 @@ jobs:
           upload dist/prof-env.txt dist/prof-records.txt dist/prof-probe.log prof-probe.txt
   build:
     if: ${{ !contains(github.event.head_commit.message, '[hub probe]') && !contains(github.event.head_commit.message, '[prof probe]') }}
-    runs-on: xcode-27
+    runs-on: ${{ contains(github.event.head_commit.message, '[reuse ') && 'ubuntu-latest' || 'xcode-27' }}
     timeout-minutes: 45
     outputs:
       postures: ${{ steps.pick.outputs.postures }}
@@ -105,14 +108,29 @@ jobs:
           for q in upright folded open; do case "$MSG" in *"[only $q]"*) p="$p\"$q\",";; esac; done
           [ -z "$p" ] && p='"upright","folded","open",'
           echo "postures=[${p%,}]" >> "$GITHUB_OUTPUT"
+      - name: The run whose build is taken
+        id: reuse
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: echo "id=$(printf '%s' "$MSG" | sed -n 's/.*\[reuse \([0-9]*\)\].*/\1/p' | head -1)" >> "$GITHUB_OUTPUT"
+      - name: Take that run's build
+        if: steps.reuse.outputs.id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: lastfm-sim
+          run-id: ${{ steps.reuse.outputs.id }}
+          github-token: ${{ github.token }}
       # Scrobbling's rules on their own (LastFMApp/Tests): a failing case stops the build.
       - name: Scrobble rules tests
+        if: steps.reuse.outputs.id == ''
         run: ci/lfm-rules-test.sh
       - name: Generate Xcode project
+        if: steps.reuse.outputs.id == ''
         run: |
           brew install xcodegen
           xcodegen generate
       - name: Build unsigned for iPhone
+        if: steps.reuse.outputs.id == ''
         run: |
           set -o pipefail
           mkdir -p dist
@@ -122,6 +140,7 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/LastFM.app dist/Payload/
           (cd dist && zip -qry LastFM.ipa Payload && rm -rf Payload)
       - name: Build for the simulator
+        if: steps.reuse.outputs.id == ''
         run: |
           set -o pipefail
           # Release, as his phone runs it (12-15: the run 150 review held on fold stalls measured in a Debug build, whose
@@ -137,6 +156,7 @@ jobs:
       # A build that fails says why where the lead can read it without a token: its log on the release.
       # The phone's build at once (2026-11-26): an instrumented build reaches him without waiting ~70 min for the shots.
       - name: Publish the ipa early
+        if: steps.reuse.outputs.id == ''
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -147,7 +167,7 @@ jobs:
           echo "$GITHUB_SHA ipa run $GITHUB_RUN_NUMBER" > ipa.txt
           upload LastFM-early.ipa ipa.txt
       - name: Publish the build log on failure
-        if: failure()
+        if: failure() && steps.reuse.outputs.id == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

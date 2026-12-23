@@ -1188,8 +1188,7 @@ struct ChartsLiveTile: View {
     }
     // Each record among his latest plays once, newest first.
     static func recent(_ plays: [Scrobble]) -> [ArtRef] {
-        var seen = Set<String>()
-        return plays.lazy.filter { !$0.album.isEmpty }.map(\.art).filter { seen.insert($0.key).inserted }.prefix(18).map { $0 }
+        plays.filter { !$0.album.isEmpty }.map(\.art).firstOfEach(18, by: \.key)
     }
     static func covers(_ week: [ArtistCount]) -> [ArtRef] {
         var seen = Set<String>()
