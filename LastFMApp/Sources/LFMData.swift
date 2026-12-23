@@ -282,24 +282,32 @@ extension HistoryDB {
             return Entry(kind: .artists, artist: e.artist, album: c.album, track: "", plays: e.plays, image: c.url, last: e.last)
         }
     }
+    // Every way each artist is written in his plays (PlaysOf.swift), kept while the file is unchanged, as the ranks are.
+    private func written(_ artist: String) -> [String] {
+        var version = 0
+        rows("PRAGMA data_version") { version = int($0, 0) }
+        if spellings?.version != version || !reads {
+            guard let names = PlaysOf.spellings(db) else { refused(); return [] }
+            spellings = (version, names)
+        }
+        // A name whose plays are kept under another (Names): those are his plays of it too.
+        let l = artist.lowercased()
+        return (spellings?.names[l] ?? []) + (nowAnyCase(artist).flatMap { spellings?.names[$0.lowercased()] } ?? [])
+    }
     // His plays of each name in a list (an artist's top tracks on Last.fm, similar artists), by name, case aside.
     func playsOf(artists: [String]) -> [String: Int] {
         var out: [String: Int] = [:]
-        for a in artists {
-            rows("SELECT COUNT(*) FROM plays WHERE artist = ? COLLATE NOCASE", [a]) { out[a.lowercased()] = int($0, 0) }
-            // A name whose plays are kept under another (Names): those are his plays of it too.
-            if let b = nowAnyCase(a) { rows("SELECT COUNT(*) FROM plays WHERE artist = ? COLLATE NOCASE", [b]) { out[a.lowercased(), default: 0] += int($0, 0) } }
+        for a in artists where out[a.lowercased()] == nil {
+            guard let n = PlaysOf.plays(db, artist: written(a)) else { refused(); continue }
+            out[a.lowercased()] = n
         }
         return out
     }
     func playsOf(artist: String, tracks: [String]) -> [String: Int] {
-        var out: [String: Int] = [:]
-        let other = nowAnyCase(artist)
-        for t in tracks {
-            rows("SELECT COUNT(*) FROM plays WHERE artist = ? COLLATE NOCASE AND track = ? COLLATE NOCASE", [artist, t]) { out[t.lowercased()] = int($0, 0) }
-            if let other { rows("SELECT COUNT(*) FROM plays WHERE artist = ? COLLATE NOCASE AND track = ? COLLATE NOCASE", [other, t]) { out[t.lowercased(), default: 0] += int($0, 0) } }
-        }
-        return out
+        guard !tracks.isEmpty else { return [:] }
+        let n = PlaysOf.each(.track, db, artist: written(artist))
+        if n == nil { refused() }
+        return Dictionary(tracks.map { ($0.lowercased(), n?[$0.lowercased()] ?? 0) }) { a, _ in a }
     }
     // The most played album of a week (the week list's covers).
     func weekTop(from: Int, to: Int) -> (plays: Int, artist: String, album: String, url: String?)? {
@@ -740,18 +748,22 @@ extension HistoryDB {
 }
 
 extension HistoryDB {
-    // A list of Last.fm's with his own plays of each thing on it, counted in one look for all of its albums and one for its songs.
+    // A list of Last.fm's with his own plays of each thing on it: one look for each artist it names.
     func withHis(_ list: [Entry]) -> [Entry] {
-        var n: [String: Int] = [:]
-        func key(_ artist: String, _ name: String) -> String { artist.lowercased() + "\u{1}" + name.lowercased() }
-        for (kind, column) in [(Kind.albums, "album"), (Kind.tracks, "track")] where list.contains(where: { $0.kind == kind }) {
-            rows("SELECT artist, \(column), COUNT(*) FROM plays GROUP BY artist, \(column)", []) { n["\(kind.rawValue)" + key(text($0, 0), text($0, 1)), default: 0] += int($0, 2) }
-        }
         let artists = playsOf(artists: list.filter { $0.kind == .artists }.map(\.artist))
+        var n: [String: [String: Int]] = [:]
         return list.map { e in
-            var plays = e.kind == .artists ? artists[e.artist.lowercased()] ?? 0 : n["\(e.kind.rawValue)" + key(e.artist, e.title)] ?? 0
-            // (Plays kept under the artist's other name are his plays of it too, as in playsOf.)
-            if e.kind != .artists, let other = nowAnyCase(e.artist) { plays += n["\(e.kind.rawValue)" + key(other, e.title)] ?? 0 }
+            let who = e.artist.lowercased()
+            var plays = artists[who] ?? 0
+            if e.kind != .artists {
+                let key = "\(e.kind.rawValue)" + who
+                if n[key] == nil {
+                    let got = PlaysOf.each(e.kind == .albums ? .album : .track, db, artist: written(e.artist))
+                    if got == nil { refused() }
+                    n[key] = got ?? [:]
+                }
+                plays = n[key]?[e.title.lowercased()] ?? 0
+            }
             return Entry(kind: e.kind, artist: e.artist, album: e.album, track: e.track, plays: plays, image: e.image, rank: e.rank)
         }
     }
