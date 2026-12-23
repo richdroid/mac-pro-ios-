@@ -85,6 +85,8 @@ struct Lip: View {
     @Environment(\.tabsSide) private var stripSide
     // The tab it sits on: only the one showing says where the lip is.
     let tab: Int
+    // Out of sight above the page while Search is typed in (StepAside): where it rests stays where it was last seen.
+    var aside = false
     static let height: CGFloat = 56
     @State private var pull: CGFloat = 0
     @State private var place = FrameBox()
@@ -184,6 +186,7 @@ struct Lip: View {
         // 4f36e1e).
         .padding(.leading, panes ? 34 : 20).padding(.trailing, 12).padding(.top, 2).padding(.bottom, 6)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { r in
+            guard !aside else { return }
             place.rect = r
             guard model.tab == tab, r.width > 40 else { return }
             Hand.shared.lipFrame = r
