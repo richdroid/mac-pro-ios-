@@ -497,6 +497,40 @@ do {
     check(HistoryFile.whole(total: 0, got: 0, kept: 0), "recheck: two weeks with nothing played, nothing kept, is whole")
 }
 
+// What is counted from all of his plays and kept across launches (the all-time chart) is counted again only when the plays
+// kept have changed (HistoryFile.changed, said by whoever changes them); and the two weeks read again at every launch
+// change nothing when they are, play for play, what is kept (HistoryFile.holds).
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lfm-changes-\(ProcessInfo.processInfo.processIdentifier)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let w = HistoryFile.openWriter(dir.appendingPathComponent("h.sqlite").path)
+    func keep(_ uts: Int, _ artist: String, _ album: String, _ track: String) {
+        HistoryFile.exec(w, "INSERT OR IGNORE INTO plays(uts, artist, album, track, day, hour, month) VALUES(\(uts), '\(artist)', '\(album)', '\(track)', 0, 0, 0)")
+    }
+    check(HistoryFile.changes(w) == 0, "changes: a file from before they were counted reads 0", "\(String(describing: HistoryFile.changes(w)))")
+    check(HistoryFile.changed(w) && HistoryFile.changes(w) == 1, "changes: one change is counted")
+    check(HistoryFile.changed(w) && HistoryFile.changed(w) && HistoryFile.changes(w) == 3, "changes: and each one after it")
+    // (Control: a change that was not kept is not counted.)
+    HistoryFile.exec(w, "BEGIN IMMEDIATE"); keep(50, "a", "b", "t"); HistoryFile.changed(w); HistoryFile.exec(w, "ROLLBACK")
+    check(HistoryFile.changes(w) == 3 && HistoryFile.number(w, "SELECT COUNT(*) FROM plays") == 0, "changes: a change rolled back is not counted")
+    check(HistoryFile.changes(nil) == nil, "changes: a file that is not open gives no number, not 0")
+    keep(100, "a", "b", "t1"); keep(200, "a", "b", "t2"); keep(200, "c", "", "t9"); keep(300, "a", "b2", "t3"); keep(900, "z", "y", "x")
+    let rows = [Row(uts: 100, artist: "a", album: "b", track: "t1", image: nil), Row(uts: 200, artist: "a", album: "b", track: "t2", image: "u"),
+                Row(uts: 200, artist: "c", album: "", track: "t9", image: nil), Row(uts: 300, artist: "a", album: "b2", track: "t3", image: nil)]
+    check(HistoryFile.holds(w, from: 100, to: 300, rows) == true, "holds: the same plays at the same seconds are held")
+    check(HistoryFile.holds(w, from: 100, to: 300, rows + [rows[1]]) == true, "holds: a play sent twice (it sat on two pages) is still the same plays")
+    check(HistoryFile.holds(w, from: 100, to: 300, Array(rows.dropLast())) == false, "holds: a play Last.fm no longer has is a change")
+    check(HistoryFile.holds(w, from: 100, to: 300, rows + [Row(uts: 250, artist: "n", album: "", track: "new", image: nil)]) == false, "holds: a play not yet kept is a change")
+    check(HistoryFile.holds(w, from: 100, to: 300, rows.map { $0.uts == 300 ? Row(uts: 300, artist: "a", album: "b3", track: "t3", image: nil) : $0 }) == false, "holds: an album Last.fm has changed is a change")
+    check(HistoryFile.holds(w, from: 100, to: 300, rows.map { $0.uts == 100 ? Row(uts: 101, artist: "a", album: "b", track: "t1", image: nil) : $0 }) == false, "holds: the same play a second later is a change")
+    check(HistoryFile.holds(w, from: 100, to: 900, rows) == false, "holds: a play kept in the stretch that Last.fm did not send is a change")
+    check(HistoryFile.holds(w, from: 400, to: 800, []) == true, "holds: nothing kept and nothing sent is held")
+    check(HistoryFile.holds(w, from: 100, to: 300, []) == false, "holds: nothing sent where plays are kept is a change")
+    check(HistoryFile.holds(nil, from: 100, to: 300, rows) == nil, "holds: a file that is not open is not known to hold anything")
+    sqlite3_close(w)
+}
+
 // The catch-up (HistorySync.catchUp, CatchUpRun): three weeks away, 1,500 plays on eight pages, newest first, and the
 // request for page 3 fails once. The way it was (the mark is the newest play in the file) never asks for pages 3 to 8
 // again; with the mark kept apart, and moved only by a whole catch-up, the next one brings them all.
