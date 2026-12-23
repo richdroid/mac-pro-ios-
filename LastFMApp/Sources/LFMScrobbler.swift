@@ -213,7 +213,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         didSet { if library != oldValue { UserDefaults.standard.set(library.rawValue, forKey: "scrobble.library") } }
     }
     private nonisolated static func permission() async -> MPMediaLibraryAuthorizationStatus { MPMediaLibrary.authorizationStatus() }
-    // The log and the counts, written in order off the main thread (LFMKeep.swift); the queue never waits for it.
+    // The log and the counts, written in order off the main thread (FileLane, LFMScrobbleRules.swift); the queue never waits for it.
     @ObservationIgnored private let lane = FileLane("scrobble.files")
     @ObservationIgnored private var fronted = false
     private(set) var lastCatchUp: Date?
@@ -603,7 +603,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         let all = log
         lane.write(logFile) { try? JSONEncoder().encode(all) }
     }
-    // Written there and then, before anything else says its plays are dealt with (LFMKeep.swift).
+    // Written there and then, before anything else says its plays are dealt with (FileLane, LFMScrobbleRules.swift).
     private func saveQueue() { if let d = try? JSONEncoder().encode(queue) { try? d.write(to: queueFile, options: .atomic) } }
 
     // What the log says today.
