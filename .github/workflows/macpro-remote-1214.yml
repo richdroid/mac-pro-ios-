@@ -31,6 +31,11 @@ jobs:
           mkdir -p dist
           xcodebuild -project MacPro.xcodeproj -scheme MacPro -configuration Debug -sdk iphonesimulator \
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
+      - name: Build errors as annotations
+        if: failure()
+        run: |
+          grep -E "error:|fatal error|xcodegen|Error:" dist/build.log 2>/dev/null | sort -u | head -25 | sed 's/^/::error::/' || true
+          tail -15 dist/build.log 2>/dev/null | sed 's/^/::warning::/' || true
       - name: History axis test
         continue-on-error: true
         run: |
