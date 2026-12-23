@@ -681,7 +681,15 @@ final class SongArt: ObservableObject {
         // Kept from before: shown at once, never fetched again.
         let sk = Self.stored(s)
         if let d = try? Data(contentsOf: Self.file(sk)), let i = PlatformImage(data: d) {
-            found[k] = Found(image: i, link: links[sk].flatMap(URL.init(string:)), tint: Self.tint(d))
+            // Its colour is worked out off the main thread (or already in hand); nothing is drawn from it while it isn't.
+            found[k] = Found(image: i, link: links[sk].flatMap(URL.init(string:)), tint: Self.tints[sk])
+            if Self.tints[sk] == nil {
+                Task {
+                    guard let c = await Self.tint(sk, d) else { return }
+                    var still = Transaction(); still.disablesAnimations = true
+                    withTransaction(still) { found[k]?.tint = c }
+                }
+            }
             return
         }
         Task {
@@ -701,7 +709,7 @@ final class SongArt: ObservableObject {
                     // A white frame some covers carry inside the picture (American Teen's) is trimmed, so a cover fills its tile.
                     let img = Self.unframed(raw)
                     try? img.write(to: Self.file(sk), options: .atomic)
-                    f.image = PlatformImage(data: img); f.tint = Self.tint(img)
+                    f.image = PlatformImage(data: img); f.tint = await Self.tint(sk, img)
                 }
             }
             // Arriving late, the cover crossfades in rather than cutting.
@@ -739,8 +747,17 @@ final class SongArt: ObservableObject {
         CGImageDestinationAddImage(dst, inner, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
         return CGImageDestinationFinalize(dst) ? out as Data : d
     }
-    // The cover's average colour, for the tile behind it.
-    static func tint(_ d: Data) -> Color? {
+    // The cover's average colour, worked out once per cover and never on the main thread: Core Image's render there held
+    // it 1.4 s and 0.66 s in one launch of the 12-22 build films (CI 4be9357, CIContext.render under look(_:)), in the
+    // turn a page was being pushed. Kept by the cover's own key for the life of the app.
+    private static var tints: [String: Color] = [:]
+    static func tint(_ key: String, _ d: Data) async -> Color? {
+        if let c = tints[key] { return c }
+        let c = await Task.detached(priority: .utility) { render(d) }.value
+        if let c { tints[key] = c }
+        return c
+    }
+    nonisolated private static func render(_ d: Data) -> Color? {
         guard let i = CIImage(data: d), let f = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: i, kCIInputExtentKey: CIVector(cgRect: i.extent)]), let o = f.outputImage else { return nil }
         var px = [UInt8](repeating: 0, count: 4)
         CIContext(options: [.workingColorSpace: NSNull()]).render(o, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
@@ -2239,9 +2256,16 @@ struct GlassKeyLabel: View {
 private struct AlarmsPagePush: ViewModifier {
     @ObservedObject private var nav = AlarmsNav.shared
     func body(content: Content) -> some View {
-        content.navigationDestination(isPresented: $nav.page) {
-            Group { if let k = nav.day { CalendarDayPage(key: k) } else { CalendarWakeSettings() } }
-                .holdsWhileMoving("calendar")
-        }
+        content.navigationDestination(isPresented: $nav.page) { AlarmsPushed() }
+    }
+}
+// The pushed page as the destination hands it over: a view with nothing stored in it, which makes the page in its own
+// body, never the page made in the destination's closure (see PinsPushed: See all froze 1.1 to 21.6 s on its first
+// push that way, 12-22). A day's "Change in Calendar settings" still swaps the page in place: the day is watched here.
+private struct AlarmsPushed: View {
+    @ObservedObject private var nav = AlarmsNav.shared
+    var body: some View {
+        Group { if let k = nav.day { CalendarDayPage(key: k) } else { CalendarWakeSettings() } }
+            .holdsWhileMoving("calendar")
     }
 }

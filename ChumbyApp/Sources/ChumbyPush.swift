@@ -157,6 +157,12 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         // shows the ring itself, so no banner over it. Everything else stays as it was.
         let c = n.request.content
         if c.interruptionLevel == .timeSensitive, c.sound != nil { done([.sound, .list]); return }
+        // A new pin (12-20: "alert me when an article is pinned like a notif on the phone"): shown with the app open too,
+        // and the list asked for at once.
+        if Self.isPin(c.userInfo, id: n.request.identifier) {
+            Task { await PinStore.shared.pinArrived() }
+            done([.banner, .list]); return
+        }
         done(n.request.identifier == "chumby-skip-refused" ? [.banner, .list] : [])
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
@@ -180,6 +186,13 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
             }
             return
         }
+        // A pin's notification opens its article, over Tinker.
+        if Self.isPin(info, id: response.notification.request.identifier) {
+            let pin = info["pin"] as? String ?? String(id.dropFirst(Self.pinPrefix.count))
+            UserDefaults.standard.set(4, forKey: "tab")
+            DispatchQueue.main.async { PinStore.shared.opening = pin; NotificationCenter.default.post(name: Self.openedPin, object: pin) }
+            done(); return
+        }
         UserDefaults.standard.set(2, forKey: "tab")
         DispatchQueue.main.async { NotificationCenter.default.post(name: Self.opened, object: id) }
         done()
@@ -196,6 +209,12 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     static func letSleep(_ t: Int) {}
     #endif
     static let opened = Notification.Name("chumbyOpenedNotification")
+    static let openedPin = Notification.Name("chumbyOpenedPin")
+    // The Mac's pin notice (chumby-pins.js): alert id "chumby-pin-<id>", with `pin: <id>`.
+    static let pinPrefix = "chumby-pin-"
+    nonisolated static func isPin(_ info: [AnyHashable: Any], id: String) -> Bool {
+        info["pin"] is String || (info["alert"] as? String)?.hasPrefix(pinPrefix) == true || id.hasPrefix(pinPrefix)
+    }
     static let openedRing = Notification.Name("chumbyOpenedRing")
     struct RingTap { var hint: ChumbyRingAttributes.ContentState? }
     private var ringTap: RingTap?
@@ -523,6 +542,11 @@ final class ChumbyPushDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         // the Mac's wake at a ring (and any other) arms the backup again from the rings kept
         ChumbyBackupAlarm.shared.rearm()
+        // A new pin (content-available): the list and its card fetched now, so they're there when he opens the app.
+        if ChumbyNotify.isPin(userInfo, id: "") {
+            _ = await chumbyWithin(20) { await PinStore.shared.pinArrived() }
+            if userInfo["ring"] == nil && userInfo["ringPlan"] == nil && userInfo["calendar"] == nil { return .newData }
+        }
         // 12-13: the Mac's daily wake, and its wake when a work event in the coming week has no wake-up on the Chumby
         // (push.js calendarWake): the week's calendar wake-ups are planned and sent now, not when he next opens the app.
         // Bounded (gate 12-13): iOS gives a background push about 30 s, and one that overruns is killed and its later
