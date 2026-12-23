@@ -174,10 +174,16 @@ struct NowBody: View {
             .padding(14)
         } else {
             VStack(alignment: .leading, spacing: 1) {
-                WArt(cover: s, data: entry.image(s), corner: 8).frame(width: 56, height: 56)
-                Spacer(minLength: 4)
+                // The cover as large as the words leave room for (it was 56 pt in a corner of a 158 pt widget), the heart in
+                // the corner beside it when the song can be loved from here.
+                HStack(alignment: .top, spacing: 0) {
+                    Color.clear.overlay { WArt(cover: s, data: entry.image(s), corner: 8) }.clipped().aspectRatio(1, contentMode: .fit)
+                    Spacer(minLength: 0)
+                    WHeart(entry: entry, size: 30)
+                }
+                .frame(maxHeight: .infinity, alignment: .topLeading).padding(.bottom, 6)
                 WStatus(entry: entry).font(.zune(size: 11)).opacity(0.85).padding(.bottom, 2)
-                WLine(text: waiting ? "song on its way" : s?.title ?? "").font(.zune(size: 15)).widgetAccentable().redacted(reason: waiting ? .placeholder : [])
+                WLine(text: waiting ? "song on its way" : s?.title ?? "").font(.zune(size: 16)).widgetAccentable().redacted(reason: waiting ? .placeholder : [])
                 WLine(text: waiting ? "artist" : s?.artist ?? "").font(.zune(size: 13)).opacity(0.85).redacted(reason: waiting ? .placeholder : [])
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -248,10 +254,12 @@ struct NowBody: View {
             // Small: the cover is the widget; the words sit on a dark fade at its foot.
             ZStack(alignment: .bottomLeading) {
                 WArt(cover: s, data: entry.image(s))
-                LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .black.opacity(0.78), location: 1)], startPoint: .top, endPoint: .bottom)
+                // The shade is already deep where the first of the four lines stands (it was a quarter of its depth there, and
+                // "now playing" was lost on a light cover: the finish pass's drawing, 12-23).
+                WFoot()
                 VStack(alignment: .leading, spacing: 1) {
                     WStatus(entry: entry).font(.zune(size: 11)).foregroundStyle(.white.opacity(0.85)).padding(.bottom, 2)
-                    WLine(text: waiting ? "song on its way" : s?.title ?? "").font(.zune(size: 15)).widgetAccentable().redacted(reason: waiting ? .placeholder : [])
+                    WLine(text: waiting ? "song on its way" : s?.title ?? "").font(.zune(size: 16)).widgetAccentable().redacted(reason: waiting ? .placeholder : [])
                     WLine(text: waiting ? "artist" : s?.artist ?? "").font(.zune(size: 13)).foregroundStyle(.white.opacity(0.85)).redacted(reason: waiting ? .placeholder : [])
                     if entry.seen != nil {
                         if let l = entry.listeners { WLine(text: "\(WS.compact(l)) listeners").font(.zune(size: 11)).foregroundStyle(.white.opacity(0.7)) }
@@ -261,6 +269,16 @@ struct NowBody: View {
                 WHeart(entry: entry, size: 30).padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
         }
+    }
+}
+
+// The shade at the foot of a cover that carries words, one for every square widget: nothing over the upper third, deep by
+// the first line of words (0.56 of the height, where a small widget's label stands), deeper to the foot, so white words
+// read on a light cover and a cover's own lettering is not read through them. The widgets had three different ones.
+struct WFoot: View {
+    var body: some View {
+        LinearGradient(stops: [.init(color: .clear, location: 0.3), .init(color: .black.opacity(0.64), location: 0.56), .init(color: .black.opacity(0.88), location: 1)],
+                       startPoint: .top, endPoint: .bottom)
     }
 }
 
@@ -327,10 +345,10 @@ struct CollageBody: View {
                     square(0, h, h).overlay(alignment: .bottomLeading) {
                         if mode != .accented {
                             ZStack(alignment: .bottomLeading) {
-                                LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .black.opacity(0.78), location: 1)], startPoint: .top, endPoint: .bottom)
-                                VStack(alignment: .leading, spacing: 0) {
+                                WFoot()
+                                VStack(alignment: .leading, spacing: 1) {
                                     if let c = entry.week.first {
-                                        WLine(text: c.album).font(.zune(size: 17))
+                                        WLine(text: c.album).font(.zune(size: 16))
                                         Text("\(c.plays) \(c.plays == 1 ? "play" : "plays")").font(.zune(size: 13)).monospacedDigit().foregroundStyle(.white.opacity(0.85))
                                     }
                                     Group {
@@ -338,7 +356,7 @@ struct CollageBody: View {
                                         else if entry.stale, let s = entry.seen { Text(lastSeen(s, now: entry.date).lowercased()) }
                                         else { Text("this week") }
                                     }
-                                    .font(.zune(size: 13)).foregroundStyle(.white.opacity(0.85)).lineLimit(1).padding(.top, 3)
+                                    .font(.zune(size: 11)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                                 }
                                 .padding(.horizontal, 12).padding(.bottom, 11)
                             }
@@ -596,25 +614,25 @@ struct ArtistBody: View {
         default:
             // On glass (a clear or tinted Home Screen) a dark fade is drawn as a white sheet: the picture small, the words under it.
             if mode == .accented { VStack(alignment: .leading, spacing: 1) {
-                WArt(cover: a, data: entry.image(a)).frame(width: 60, height: 60)
-                Spacer(minLength: 4)
-                Text("top artist this week").font(.zune(size: 11)).opacity(0.85).lineLimit(1).minimumScaleFactor(0.8)
+                Color.clear.overlay { WArt(cover: a, data: entry.image(a)) }.clipped().aspectRatio(1, contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(.bottom, 6)
+                Text("top artist this week").font(.zune(size: 11)).opacity(0.85).lineLimit(1).minimumScaleFactor(0.8).padding(.bottom, 2)
                 WLine(text: a?.artist ?? "").font(.zune(size: 16)).widgetAccentable()
-                Text(a.map { "\($0.plays) plays" } ?? " ").font(.zune(size: 12)).monospacedDigit().opacity(0.85)
+                Text(a.map { "\($0.plays) plays" } ?? " ").font(.zune(size: 13)).monospacedDigit().opacity(0.85)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(12)
             } else {
             ZStack(alignment: .bottomLeading) {
                 WArt(cover: a, data: entry.image(a))
                 // Darkening over the cover's lower part, under the words, so they read on any lettering (run 25: "86 plays" sat on a cover's own title at 55 %).
-                LinearGradient(stops: [.init(color: .clear, location: 0.4), .init(color: .black.opacity(0.6), location: 0.62), .init(color: .black.opacity(0.86), location: 1)], startPoint: .top, endPoint: .bottom)
+                WFoot()
                 VStack(alignment: .leading, spacing: 1) {
                     if entry.seen == nil { WWait() }
                     else {
                         Text(entry.stale ? entry.seen.map { lastSeen($0, now: entry.date) } ?? "" : "top artist this week").font(.zune(size: 11)).foregroundStyle(.white.opacity(0.85))
-                            .lineLimit(1).minimumScaleFactor(0.8)
+                            .lineLimit(1).minimumScaleFactor(0.8).padding(.bottom, 2)
                         WLine(text: a?.artist ?? "").font(.zune(size: 16)).widgetAccentable()
-                        Text(a.map { "\($0.plays) plays" } ?? " ").font(.zune(size: 12)).monospacedDigit().foregroundStyle(.white.opacity(0.85))
+                        Text(a.map { "\($0.plays) plays" } ?? " ").font(.zune(size: 13)).monospacedDigit().foregroundStyle(.white.opacity(0.85))
                     }
                 }
                 .padding(12)

@@ -356,7 +356,9 @@ struct Segments<T: Hashable>: View {
                 ScrollView(.horizontal) { bar.padding(.horizontal, S.margin) }
                     .scrollIndicators(.hidden)
                     .mask { HStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: S.margin) } }
-                    .onChange(of: selection) { _, t in withAnimation(.snappy) { proxy.scrollTo(t, anchor: .center) } }
+                    // The chosen word brought into view on Windows Phone's arriving curve (ExponentialEase 6 out, 0.35 s); no
+                    // source for a filter row's own scroll: own.
+                    .onChange(of: selection) { _, t in withAnimation(Z.easeOut(0.35)) { proxy.scrollTo(t, anchor: .center) } }
             }
         }
     }
@@ -366,7 +368,10 @@ struct Segments<T: Hashable>: View {
         HStack(alignment: .firstTextBaseline, spacing: 20) {
             ForEach(items, id: \.self) { t in
                 let on = t == selection
-                Button { withAnimation(.snappy(duration: 0.25)) { selection = t } } label: {
+                // The choice is a cut, as the phone's was: the word takes the accent at once and what it filters changes in one
+                // frame. It was iOS's spring, which cross-faded one list's names through the other's for a quarter second
+                // (12-23 rule: words are never cross-faded over other words). What then comes late arrives by the page's own rule.
+                Button { var tr = Transaction(); tr.disablesAnimations = true; withTransaction(tr) { selection = t } } label: {
                     // WP's filter words (Mail's "all unread flagged"): PhoneTextLargeStyle, the chosen one in the accent,
                     // the rest white, so the row never reads as a second pivot under the first (fidelity-audit-1214 F12).
                     Text(label(t).lowercased()).font(.zuneLower(size: 31))

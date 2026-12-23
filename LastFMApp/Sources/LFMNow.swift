@@ -187,8 +187,12 @@ private struct DotsLayer: UIViewRepresentable {
                 d.opacity = 0
                 layer.addSublayer(d); dots.append(d)
             }
+            // iOS takes every layer's animations away when the app leaves the screen: a page still waiting when he comes
+            // back had no dots at all (so it was before the 12-23 pass as well). Laid out again on the way back.
+            NotificationCenter.default.addObserver(self, selector: #selector(again), name: UIApplication.willEnterForegroundNotification, object: nil)
         }
         required init?(coder: NSCoder) { fatalError() }
+        @objc private func again() { laidFor = -1; setNeedsLayout() }
         override func didMoveToWindow() { super.didMoveToWindow(); laidFor = -1; setNeedsLayout() }
         override func layoutSubviews() {
             super.layoutSubviews()
