@@ -36,6 +36,7 @@ enum LFMSample {
         if long { song.title = "An Extraordinarily Long Song Title (Extended Version)"; song.artist = "The Artist With A Very Long Name Indeed" }
         e.song = song
         e.playing = playing
+        e.ground = albums.dropFirst(6).first?.0.url
         // Last.fm's numbers for the song, as the widget shows them (everyone's listeners, his plays).
         e.listeners = 1_240_000; e.everyone = 9_800_000; e.yours = 48
         e.songAt = playing ? nil : now.addingTimeInterval(-14 * 60)
@@ -75,8 +76,8 @@ struct LFMSheets: View {
             ForEach(LFMSample.states, id: \.0) { name, e in
                 SheetRow(name) {
                     HomeCell(look, Fam.small, margins: false, bg: WBlur(data: e.image(e.song))) { NowBody(family: .systemSmall, entry: e).foregroundStyle(.white) }
-                    HomeCell(look, Fam.medium, bg: WBlur(data: e.image(e.song))) { NowBody(family: .systemMedium, entry: e).foregroundStyle(.white) }
-                    HomeCell(look, Fam.small, bg: StreakGround()) { StreakBody(family: .systemSmall, entry: e).foregroundStyle(.white) }
+                    HomeCell(look, Fam.medium, margins: false, bg: WBlur(data: e.image(e.song))) { NowBody(family: .systemMedium, entry: e).foregroundStyle(.white) }
+                    HomeCell(look, Fam.small, bg: WPicture(data: e.groundImage)) { StreakBody(family: .systemSmall, entry: e).foregroundStyle(.white) }
                 }
             }
         }
@@ -86,12 +87,12 @@ struct LFMSheets: View {
             ForEach([LFMSample.states[0], LFMSample.states[2], LFMSample.states[3], LFMSample.states[4], LFMSample.states[5]], id: \.0) { name, e in
                 SheetRow(name) {
                     HomeCell(look, Fam.small, margins: false, bg: WS.ground) { CollageBody(family: .systemSmall, entry: e).foregroundStyle(.white) }
-                    HomeCell(look, Fam.medium, bg: StreakGround()) { PaceBody(family: .systemMedium, entry: e).foregroundStyle(.white) }
-                    HomeCell(look, Fam.small, bg: StreakGround()) { PaceBody(family: .systemSmall, entry: e).foregroundStyle(.white) }
+                    HomeCell(look, Fam.medium, bg: WPicture(data: e.groundImage)) { PaceBody(family: .systemMedium, entry: e).foregroundStyle(.white) }
+                    HomeCell(look, Fam.small, bg: WPicture(data: e.groundImage)) { PaceBody(family: .systemSmall, entry: e).foregroundStyle(.white) }
                 }
                 SheetRow(name + ", continued") {
-                    HomeCell(look, Fam.medium, bg: WS.ground) { CollageBody(family: .systemMedium, entry: e).foregroundStyle(.white) }
-                    HomeCell(look, Fam.medium, margins: true, bg: WBlur(data: e.image(e.artists.first))) { ArtistBody(family: .systemMedium, entry: e).foregroundStyle(.white) }
+                    HomeCell(look, Fam.medium, margins: false, bg: WS.ground) { CollageBody(family: .systemMedium, entry: e).foregroundStyle(.white) }
+                    HomeCell(look, Fam.medium, margins: false, bg: WBlur(data: e.image(e.artists.first))) { ArtistBody(family: .systemMedium, entry: e).foregroundStyle(.white) }
                 }
                 SheetRow(name + ", top artist small") {
                     HomeCell(look, Fam.small, margins: false, bg: WBlur(data: e.image(e.artists.first))) { ArtistBody(family: .systemSmall, entry: e).foregroundStyle(.white) }

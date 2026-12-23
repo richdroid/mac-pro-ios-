@@ -44,6 +44,7 @@ struct LFMEntry: TimelineEntry {
     var pace: WPace?
     var days: [Int?] = []             // plays on each of the last 28 days, oldest first; nil where Last.fm's page doesn't reach
     var images: [String: Data] = [:]  // covers, by address
+    var ground: String?               // the streak's and the week's picture: one of his covers, by address
     // Now playing, Marvis-style: the song Apple Music has on (handed over by the app), its numbers on Last.fm.
     var fromMusic = false
     var loved: Bool?                  // the song on now, loved (from the app's or the heart's last word)
@@ -53,6 +54,7 @@ struct LFMEntry: TimelineEntry {
     var ends: Date?                   // when the song on now should end (Apple Music's length)
     var stale: Bool { seen.map { date.timeIntervalSince($0) > 30 * 60 } ?? false }
     func image(_ c: WCover?) -> Data? { c?.url.flatMap { images[$0] } }
+    var groundImage: Data? { ground.flatMap { images[$0] } ?? image(song) }
 }
 
 // "Last seen 9:41 PM", with the day when it isn't today (the shared stale phrase).
@@ -174,6 +176,13 @@ enum WClient {
                     e.song = WCover(artist: t["artist"].text, album: t["album"].text, title: t["name"].text, url: t["image"].image)
                     e.songAt = t["date"]["uts"].int.map { Date(timeIntervalSince1970: TimeInterval($0)) }
                 }
+                // The week stands on the record he has played most of late, the streak on the last one before what's on now, so
+                // three widgets side by side aren't one cover three times.
+                if kind != "now" {
+                    let urls = tracks.compactMap { $0["image"].image }
+                    if kind == "week" { e.ground = Dictionary(urls.map { ($0, 1) }, uniquingKeysWith: +).max { ($0.value, $1.key) < ($1.value, $0.key) }?.key }
+                    else { e.ground = urls.first { $0 != urls.first } ?? urls.first }
+                }
                 let days = tracks.compactMap { $0["date"]["uts"].int }.map { WidgetFacts.localDay(Date(timeIntervalSince1970: TimeInterval($0))) }
                 let today = WidgetFacts.localDay(Date())
                 e.today = days.filter { $0 == today }.count
@@ -229,7 +238,8 @@ enum WClient {
         if let u = e.song?.url, u != "music:local" { want.append((u, 600)) }
         if kind == "collage" { want += e.week.prefix(9).compactMap { $0.url.map { ($0, 360) } } }
         if kind == "artist" { want += e.artists.prefix(1).compactMap { $0.url.map { ($0, 600) } } }
-        if kind != "now", kind != "collage", kind != "artist" { want = [] }
+        // Their ground, darkened: a small one will do.
+        if kind == "streak" || kind == "week" { want = (e.ground ?? e.song?.url).map { [($0, 400)] } ?? [] }
         await withTaskGroup(of: (String, Data?).self) { g in
             for (u, px) in want { g.addTask { (u, await image(u, px: px)) } }
             for await (u, d) in g { if let d { e.images[u] = d } }

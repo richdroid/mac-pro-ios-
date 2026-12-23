@@ -320,8 +320,9 @@ private struct MetroHub: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(h.word).font(.zuneLower(size: size)).tracking(-1.2).foregroundStyle(.white)
                             .lineLimit(1).fixedSize().padding(.leading, -3)
-                        Text(MenuWords.inside(h)).textCase(.uppercase).font(.zuneCaps(size: 14))
-                            // Zune HD's small grey capitals of what's inside, regular, untracked (fidelity-audit-1214 F27).
+                        Text(MenuWords.inside(h)).font(.w8UI(16))
+                            // What's inside, small and grey, in lowercase as everything Windows Phone's is (the capitals were
+                            // Zune HD's, not the phone's: warden, ten things 8).
                             .foregroundStyle(Z.subtle).lineLimit(1)
                     }
                     .frame(width: colW, height: t, alignment: .topLeading)
@@ -689,7 +690,10 @@ private struct HomePanorama: View {
                 // at the face's own spacing, never fitted: wider than the screen and cut by its right edge (under the strip's
                 // clock folded, as WP7 drew the tray over its title), sliding slowest as the panorama pans, so its end comes
                 // into view only toward the last section. Not grown by Dynamic Type (WP's chrome wasn't).
-                let T = min(300, max(112, W * 186.667 / 480))
+                // And WP's share of the height, 186.667 of 800: this window is wider for its height than WP's 480 x 800 was,
+                // and by the width alone the title and its air took the first 40 % of it (warden, ten things 10; his 11-25
+                // "artifically lowered like the interface").
+                let T = min(300, max(112, min(W * 186.667 / 480, H * 186.667 / 800)))
                 let m = Self.metrics(T)
                 let across = TopBar.across()
                 let tray = across?.maxY ?? insets.top
@@ -889,9 +893,12 @@ struct StartTiles: View {
     @Environment(\.pageWidth) private var pageWidth
     var body: some View {
         let cw = width ?? max(200, pageWidth - S.margin * 2)
-        let t = floor((cw - S.gap) / 2)
+        // Three medium tiles across open upright, two folded: Windows Phone 8's third column on its big screens (GDR3), so a
+        // tile is the same size in the hand in both and the first screen is tiles, not two huge ones cut by its foot.
+        let n: CGFloat = cw > 460 ? 3 : 2
+        let t = floor((cw - S.gap * (n - 1)) / n)
         // His start, as he has laid it out (LFMStartTiles.swift): WP7's tiles and tilt here.
-        StartGrid(medium: t, gap: S.gap, go: go)
+        StartGrid(medium: t, gap: S.gap, cols: Int(n) * 2, go: go)
         .frame(width: cw, alignment: .leading)
         // WP8: a tap off the tiles ends the edit state (there's no bar folded).
         .background {
@@ -923,7 +930,7 @@ struct TileWords: View {
         GeometryReader { g in
             let k = min(1, max(0.6, g.size.height / 150))
             VStack(alignment: .leading, spacing: 0) {
-                if let small { Text(small).font(.zuneCaps(size: 14 * k)).textCase(.uppercase).foregroundStyle(Z.subtle).lineLimit(1) }
+                if let small { Text(small.lowercased()).font(.zune(size: 15 * k)).foregroundStyle(Z.subtle).lineLimit(1) }
                 Text(big).font(.zune(size: 40 * k, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
                 Text(line).font(.zune(size: max(11, 16 * k), .regular)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
             }
@@ -1091,15 +1098,22 @@ private struct NowWords: View {
     }
 }
 
+// Him: his picture with his name and his count on it (Richard, 11-14: "start should be like my profile image with my stats"),
+// never the picture alone (warden, ten things 10: a blank square until the name at its foot scrolled in); on the back, his streak
+// and his week.
 struct ProfileLiveTile: View {
     private var store: Store { Store.shared }
+    @Environment(\.w8Mode) private var w8
     var body: some View {
         let p = store.profile
         let me = p.map { ArtRef(artist: $0.name, album: "avatar", url: $0.image) }
         LiveTile(id: "profile", name: "profile", w8Face: W8Face(icon: "person", header: p.map { compact($0.playcount) }, body: "scrobbles", picture: p != nil, backdrop: me)) {
-            if let me { TileCover(ref: me, px: 300) } else { TileIcon(name: "person") }
+            if let me, let p {
+                CardFace(card: TileCard(ref: me, title: ProfileHead.name, line: "\(compact(p.playcount)) scrobbles"), words: !w8)
+            } else { TileIcon(name: "person") }
         } back: {
-            TileWords(big: p.map { compact($0.playcount) } ?? "–", line: "scrobbles", small: ProfileHead.name)
+            let days = store.insights.streak ?? 0
+            TileWords(big: days > 1 ? number(days) : p.map { compact($0.playcount) } ?? "–", line: days > 1 ? "days in a row" : "scrobbles", small: ProfileHead.name)
         }
     }
 }
@@ -1286,15 +1300,16 @@ struct MenuWords: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Hub.menu, id: \.self) { h in
                 Button { if PinMenu.shared.swallowsTap() { return }; go("w-" + h.rawValue, h, nil) } label: {
-                    // Zune HD's menu: the huge word, and under it in small grey capitals what's inside.
+                    // Zune HD's menu: the huge word, and under it, small and grey, what's inside.
                     VStack(alignment: .leading, spacing: 2) {
                         Text(h.word)
                             .font(.zuneLower(size: size)).tracking(-1.2)
                             .foregroundStyle(.white)
                             .lineLimit(1).fixedSize()
                             .padding(.leading, -3)
-                        Text(Self.inside(h)).textCase(.uppercase).font(.zuneCaps(size: 14))
-                            // Zune HD's small grey capitals of what's inside, regular, untracked (fidelity-audit-1214 F27).
+                        Text(Self.inside(h)).font(.zune(size: 17))
+                            // What's inside, small and grey, in lowercase as everything Windows Phone's is (the capitals were
+                            // Zune HD's, not the phone's: warden, ten things 8).
                             .foregroundStyle(Z.subtle).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, minHeight: size * 1.3, alignment: .leading)
@@ -1387,6 +1402,7 @@ struct ArtistTiles: View {
                         Opens(route: .artist(a.name), zoom: "tile|a|\(a.name)", seed: ArtRef(artist: a.name, album: a.album, url: a.image)) {
                             CoverTile(ref: ArtRef(artist: a.name, album: a.album, url: a.image), name: a.name, line: "\(number(a.plays)) plays", side: t)
                                 .zoomSource("tile|a|\(a.name)")
+                                .modifier(FilmAim(name: a.name == list.first?.name ? "repeat1" : ""))
                         }
                     }
                 }

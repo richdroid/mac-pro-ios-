@@ -35,6 +35,13 @@ extension FrameBox {
 extension FrameBox { @MainActor var turnable: Bool { true } }
 #endif
 
+// A line in the build's films' log (-hitchLog): a tile turned, moved, resized or pinned, with its time.
+@MainActor func tileNote(_ s: String) {
+    #if canImport(UIKit)
+    HitchLog.shared.note(s)
+    #endif
+}
+
 // One clock for every mosaic, so two on one screen never turn together: each tick one picture of one of them.
 @MainActor final class MosaicClock {
     static let shared = MosaicClock()
@@ -196,9 +203,7 @@ struct FlipMosaic: View {
         guard let to = refs.indices.filter({ !shown.contains($0) }).randomElement(), await ArtStore.shared.image(refs[to], px: px) != nil else { return }
         guard i < cells.count, cells.count == n, cells[i].angle == 0, !TileClock.still else { return }
         resting.append(i); if resting.count > min(3, max(0, n - from - 1)) { resting.removeFirst() }
-        #if canImport(UIKit)
-        HitchLog.shared.note("tile flip \(tile) cell \(i)")
-        #endif
+        tileNote("tile flip \(tile) cell \(i)")
         TileClock.shared.hold(tile, 0.9)
         cells[i].back = to
         withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.85)) { cells[i].angle = 180 }
@@ -221,9 +226,7 @@ struct FlipMosaic: View {
         let to = (0..<n).map { $0 < from ? $0 : from + (last - from + 1 + ($0 - from)) % pool }
         for i in Set(to) { _ = await ArtStore.shared.image(refs[i % refs.count], px: px) }
         guard cells.count == n, !TileClock.still else { return }
-        #if canImport(UIKit)
-        HitchLog.shared.note("tile flip \(tile) cycle")
-        #endif
+        tileNote("tile flip \(tile) cycle")
         var t = Transaction(); t.disablesAnimations = true
         withTransaction(t) { next = to }
         try? await Task.sleep(nanoseconds: 34_000_000)
@@ -285,7 +288,7 @@ struct CycleTile: View {
         Task { _ = await ArtStore.shared.image(to, px: 400) }
     }
 }
-private struct CardFace: View {
+struct CardFace: View {
     let card: TileCard
     let words: Bool
     var body: some View {
@@ -317,6 +320,12 @@ private struct CardFace: View {
             .frame(width: g.size.width, height: g.size.height, alignment: .bottomLeading)
         }
     }
+}
+
+// A cover as the ground of a tile's words: closer in, so its own lettering (at a cover's edges) never reads through them.
+struct BackCover: View {
+    let ref: ArtRef
+    var body: some View { GeometryReader { g in TileCover(ref: ref, px: 300).scaleEffect(1.6).frame(width: g.size.width, height: g.size.height).clipped() } }
 }
 
 // The words a dropped picture uncovers (HubTile's Semiexpanded state shows the lower 94 of the tile's 173): low in the tile,

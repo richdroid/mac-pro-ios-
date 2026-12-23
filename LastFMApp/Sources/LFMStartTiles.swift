@@ -149,7 +149,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     func begin(_ id: String) {
         pending = nil
         begunAt = Date()
-        HitchLog.shared.note("edit begin \(id)")
+        tileNote("edit begin \(id)")
         withAnimation(W8.decelerate(W8.press)) { editing = true; selected = id }
     }
     func end() { withAnimation(W8.decelerate(W8.press)) { editing = false; selected = nil; drag = .zero }; lifted = nil; swallowNextTap = false }
@@ -162,7 +162,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         withAnimation(W8.decelerate(StartGrid.reposition)) { tiles[i].size = s }
         save()
         resized += 1
-        HitchLog.shared.note("tile resized \(id) \(s.rawValue)")
+        tileNote("tile resized \(id) \(s.rawValue)")
         // Grown past the foot of the screen, it and its badges come into view.
         StartReveal.shared.show(id, after: StartGrid.reposition + 0.05)
     }
@@ -177,7 +177,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         guard from != to else { return }
         withAnimation(W8.decelerate(StartGrid.reposition)) { let t = tiles.remove(at: from); tiles.insert(t, at: to) }
         save()
-        HitchLog.shared.note("tile moved \(id) \(from) to \(to)")
+        tileNote("tile moved \(id) \(from) to \(to)")
     }
     func replace(_ t: [StartTile]) { withAnimation(W8.decelerate(StartGrid.reposition)) { tiles = t }; save() }
     func isPinned(_ p: PinRef) -> Bool { tiles.contains { $0.pin?.id == p.id } }
@@ -210,13 +210,13 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-// Where each tile sits: rows of four small units, filled top to bottom and left to right (a medium on an even column, a wide
-// or large at the left), in blocks of `maxRows` (the W8 hub's height) set side by side, or one block (the panorama).
+// Where each tile sits: rows of four small units (six upright, `cols`), filled top to bottom and left to right (everything over
+// a small on an even column), in blocks of `maxRows` (the W8 hub's height) set side by side, or one block (the panorama).
 struct StartPlacement {
     struct Spot { let x: CGFloat; let y: CGFloat; let w: CGFloat; let h: CGFloat }
     var spots: [String: Spot] = [:]
     var size: CGSize = .zero
-    init(_ tiles: [StartTile], unit u: CGFloat, gap g: CGFloat, maxRows: Int, blockGap: CGFloat, groupGap: CGFloat = 0) {
+    init(_ tiles: [StartTile], unit u: CGFloat, gap g: CGFloat, maxRows: Int, blockGap: CGFloat, groupGap: CGFloat = 0, cols: Int = 4) {
         var blocks: [[[Bool]]] = []
         func free(_ b: Int, _ r: Int, _ c: Int, _ w: Int, _ h: Int) -> Bool {
             if r + h > maxRows { return false }
@@ -233,12 +233,12 @@ struct StartPlacement {
                 var r = 0
                 while r + h <= maxRows, !placed {
                     var c = 0
-                    while c + w <= 4, !placed {
-                        if c % w == 0 || w == 1, free(b, r, c, w, h) {
-                            while blocks[b].count < r + h { blocks[b].append([false, false, false, false]) }
+                    while c + w <= cols, !placed {
+                        if c % min(w, 2) == 0, free(b, r, c, w, h) {
+                            while blocks[b].count < r + h { blocks[b].append(Array(repeating: false, count: cols)) }
                             for rr in r..<(r + h) { for cc in c..<(c + w) { blocks[b][rr][cc] = true } }
                             // W8.1 Start's groups: three columns to a group, 80 u between groups (fable-audit-1209 fix 14).
-                            let x = CGFloat(b) * (4 * u + 3 * g + blockGap) + CGFloat(b / 3) * max(0, groupGap - blockGap) + CGFloat(c) * (u + g)
+                            let x = CGFloat(b) * (CGFloat(cols) * u + CGFloat(cols - 1) * g + blockGap) + CGFloat(b / 3) * max(0, groupGap - blockGap) + CGFloat(c) * (u + g)
                             let y = CGFloat(r) * (u + g)
                             let s = Spot(x: x, y: y, w: CGFloat(w) * u + CGFloat(w - 1) * g, h: CGFloat(h) * u + CGFloat(h - 1) * g)
                             spots[t.id] = s
@@ -264,6 +264,8 @@ struct StartGrid: View {
     var maxRows = 1000
     var blockGap: CGFloat = 40
     var groupGap: CGFloat = 0
+    // Small units across: four, two medium tiles; six upright, three (Windows Phone's own Start on its wide phones).
+    var cols = 4
     // WP7's tilt folded and upright, W8's press on the W8 hub.
     var w8 = false
     let go: (String, Hub, Int?) -> Void
@@ -272,7 +274,7 @@ struct StartGrid: View {
     nonisolated static let reposition = 0.367
     var body: some View {
         let u = floor((medium - gap) / 2)
-        let place = StartPlacement(layout.tiles, unit: u, gap: gap, maxRows: maxRows, blockGap: blockGap, groupGap: groupGap)
+        let place = StartPlacement(layout.tiles, unit: u, gap: gap, maxRows: maxRows, blockGap: blockGap, groupGap: groupGap, cols: cols)
         ZStack(alignment: .topLeading) {
             ForEach(Array(layout.tiles.enumerated()), id: \.element.id) { i, t in
                 if let s = place.spots[t.id] {
@@ -346,7 +348,6 @@ struct StartGrid: View {
         .modifier(TurnstileOut(index: Home.order(t.id), count: Home.count))
         // Windows 8.1's Start comes in column by column from the right (WinJS enterPage, 83 ms apart): the W8 hub only.
         .modifier(EnterPage(index: w8 ? 1 + Int(s.x / max(1, medium + gap)) : -1, u: 1))
-        .zIndex(chosen ? 1 : 0)
         .modifier(FilmAim(name: "tile-" + (t.kind == .pin ? "pin" : t.kind.rawValue)))
         .position(Self.middle(s, layout, chosen))
         // Moved by the edit state only (a tile moved, resized or unpinned). A new size (a fold, a turn) places them at once:
@@ -355,6 +356,7 @@ struct StartGrid: View {
         // The one under the finger stays under it: no glide of its own.
         .animation(dragging ? nil : editing ? W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)) : nil, value: s.x)
         .animation(dragging ? nil : editing ? W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)) : nil, value: s.y)
+        .zIndex(chosen ? 1 : 0)
     }
     // A tile's middle: its place, or where the finger has it.
     private static func middle(_ s: StartPlacement.Spot, _ l: StartLayout, _ chosen: Bool) -> CGPoint {
@@ -373,20 +375,20 @@ struct StartGrid: View {
                 // different sizes never trade places back and forth under a resting finger.
                 guard Date().timeIntervalSince(layout.movedAt) > Self.reposition, let p = layout.lifted else { return }
                 let c = CGPoint(x: p.x + v.translation.width, y: p.y + v.translation.height)
-                if let over = Self.under(c, t.id, place(layout.tiles)) { layout.movedAt = Date(); layout.move(t.id, to: over) }
+                if let over = Self.under(c, t.id, placed(layout.tiles)) { layout.movedAt = Date(); layout.move(t.id, to: over) }
             }
             .onEnded { v in
                 // Let go before the others had time to make room (a quick throw), or between two tiles: the nearest one's place.
                 let from = layout.lifted ?? CGPoint(x: s.x + s.w / 2, y: s.y + s.h / 2)
                 let c = CGPoint(x: from.x + v.translation.width, y: from.y + v.translation.height)
-                let now = place(layout.tiles)
+                let now = placed(layout.tiles)
                 let over = Self.under(c, t.id, now) ?? Self.nearest(c, t.id, layout.tiles, now)
                 withAnimation(W8.decelerate(Self.reposition)) { layout.drag = .zero; layout.lifted = nil }
                 if let over { layout.move(t.id, to: over) }
             }
     }
-    private func place(_ tiles: [StartTile]) -> StartPlacement {
-        StartPlacement(tiles, unit: floor((medium - gap) / 2), gap: gap, maxRows: maxRows, blockGap: blockGap, groupGap: groupGap)
+    private func placed(_ tiles: [StartTile]) -> StartPlacement {
+        StartPlacement(tiles, unit: floor((medium - gap) / 2), gap: gap, maxRows: maxRows, blockGap: blockGap, groupGap: groupGap, cols: cols)
     }
     // The tile (its place in the order) a point is over, if it isn't the dragged one's own.
     private static func under(_ c: CGPoint, _ me: String, _ p: StartPlacement) -> Int? {
@@ -541,10 +543,10 @@ struct StartEditBar: View {
                     .foregroundStyle(.black)
                     .padding(.horizontal, 14)
                     .frame(width: 150, height: 40, alignment: .leading)
+                    .modifier(FilmAim(name: "size-" + z.rawValue))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .modifier(FilmAim(name: "size-" + z.rawValue))
             }
         }
         .padding(.vertical, 6)

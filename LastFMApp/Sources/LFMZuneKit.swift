@@ -754,7 +754,7 @@ struct LiveTile<Front: View, Back: View>: View {
                     // Darkened to 0.8 (run 134 gate: the words read over the dot mosaics with no ground at 0.6).
                     ZStack {
                         base
-                        if let b = w8Face?.backdrop { TileCover(ref: b, px: 300) } else { front().frame(width: g.size.width, height: h).clipped() }
+                        if let b = w8Face?.backdrop { BackCover(ref: b) } else { front().frame(width: g.size.width, height: h).clipped() }
                         Color.black.opacity(0.8)
                         back()
                     }
@@ -783,7 +783,7 @@ struct LiveTile<Front: View, Back: View>: View {
                 // colour (Richard, 12-08: "the text only tiles look stupid"): the tile's own backdrop (one cover, never its bars or
                 // its mosaic: run 135 gate, the bars and a ghost "769" read through the words). No picture yet: the solid ground.
                 if let b = w8Face?.backdrop, !twin {
-                    TileCover(ref: b, px: 300)
+                    BackCover(ref: b)
                     Color.black.opacity(0.76)
                 } else {
                     (ground == .clear ? Z.magenta : ground).mix(with: .black, by: 0.45)
@@ -853,7 +853,7 @@ struct LiveTile<Front: View, Back: View>: View {
                         .background {
                             ZStack {
                                 colour
-                                if let b = f.backdrop { TileCover(ref: b, px: 300) } else if f.picture { front() }
+                                if let b = f.backdrop { BackCover(ref: b) } else if f.picture { front() }
                                 if f.backdrop != nil || f.picture {
                                     LinearGradient(colors: [.black.opacity(0.78), .black.opacity(0.62)], startPoint: .top, endPoint: .bottom)
                                 }

@@ -262,6 +262,15 @@ hitches() {
   cp "$c/Library/Caches/stalls.txt" dist/stalls-$1.txt 2>/dev/null || true
 }
 
+# Where the app says a named thing is (Caches/aim.txt), as "x y"; NAME,X,Y falls back to X Y after 10 s, and says so.
+aim_at() {
+  local film=$1 an=${2%%,*} c n=0 xy=""
+  c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null)
+  while [ $n -lt 20 ]; do xy=$(awk -v k="$an" '$1==k{p=$2" "$3} END{print p}' "$c/Library/Caches/aim.txt" 2>/dev/null); [ -n "$xy" ] && break; sleep 0.5; n=$((n + 1)); done
+  if [ -z "$xy" ]; then xy=$(echo "${2#*,}" | tr , ' '); echo "AIM MISSING $film $an" >> dist/lands.txt; else echo "AIM $film $an $xy" >> dist/lands.txt; fi
+  echo "$xy"
+}
+
 # One film: name, display, seconds, then the app's own arguments; steps run while it records (STEPS="cmd:wait ...").
 # A step may carry a place: tap=0.4,0.6:2 taps there after 2 s. Its stills (lfm-NAME-T.png, lfm-NAME-end.png) are taken
 # as it runs.
@@ -321,6 +330,10 @@ film() {
         if [ -z "$xy" ]; then xy=$(echo "${arg#*,}" | tr , ' '); [ "$xy" = "$an" ] && xy="0.4 0.75"; echo "::warning::AIM MISSING $name $an, tapped $xy"; echo "AIM MISSING $name $an" >> dist/lands.txt
         else echo "aim $name $an at $xy after $((n / 2)) s"; echo "AIM $name $an $xy" >> dist/lands.txt; fi
         $D "$DEVICE" touch $xy 0.05 || echo "tap failed";;
+      # A hold on a thing the app names (as aim): aimhold=NAME,X,Y. A drag from one named thing to another, each held a beat by
+      # the finger's own slow start: aimmove=NAME,NAME (Start's edit state: a tile onto another's place).
+      aimhold) xy=$(aim_at $name "$arg"); $D "$DEVICE" touch $xy 0.9 || echo "hold failed";;
+      aimmove) x1=$(aim_at $name "${arg%%,*},0.27,0.6"); x2=$(aim_at $name "${arg#*,},0.7,0.6"); $D "$DEVICE" drag $x1 $x2 1.4 || echo "move failed";;
       open|partial|closed) $D "$DEVICE" pose $cmd || echo "pose failed";;
       portrait) orient portrait $display;;
       landscape) orient landscape $display;;

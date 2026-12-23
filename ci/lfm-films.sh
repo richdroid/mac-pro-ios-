@@ -47,13 +47,25 @@ films_upright() {
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-charts-portrait 3 26 -tab 1
   # The ring, and a minute of Start's tiles turning (#110, #28): a still every 5 s.
   Y=0.6 EXPECT="1 1 1 1 -1 -1" STEPS="side:6 side:2 side:2 shot:1 side:2 shot:2 sideback:2 shot:2 sideback:2 shot:2" film home-wrap-portrait 3 24 -hub home
-  STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-tiles-portrait 3 64 -hub home
+  STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-tiles-portrait 3 64 -hub home -startReset YES
   STEPS="shot:6 tap=0.45,0.58:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.25,0.86:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.7,0.86:2 shot:3 tap=0.06,0.04:2 shot:3" film walk-start-portrait 3 44 -hub home
   STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-portrait 3 16 -hub charts
   STEPS="shot:3 shot:2 shot:4" film collage-pick-portrait 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
   STEPS="shot:7 tap=0.10,0.92:1 shot:3 shot:2 tap=0.06,0.04:2 shot:2 tap=0.27,0.92:2 shot:3 shot:3" film range-custom-portrait 3 30 -tab 1 -pose weeks
   # Start's edit state upright: a tile held, dragged, made another size, done (#62).
-  STEPS="shot:5 hold=0.53,0.72:1 shot:2 move=0.53,0.72,0.2,0.72:1 shot:2 aim=badge-size,0.6,0.86:2 shot:3 tap=0.02,0.62:2 shot:3" film start-edit-portrait 3 30 -hub home
+  # The tile taken by its name; it and the others are where the app says they are after each step.
+  STEPS="shot:6 aimhold=tile-week,0.8,0.72:1 shot:2 aimmove=tile-week,tile-profile:1 shot:1 shot:2 aim=badge-size,0.9,0.6:1 shot:2 aim=badge-size,0.9,0.6:1 shot:2 tap=0.02,0.62:2 shot:3" film start-edit-portrait 3 32 -hub home -startReset YES
+  # Pinned from "on repeat" by its hold menu: home lands on Start at the new tile; the app closed and opened again, it is still
+  # there (#58). Then from a page: the line at the top, and Start at the tile on the way back.
+  Y=0.6 STEPS="shot:5 sideback:2 aimhold=repeat1,0.27,0.5:2 shot:1 aim=menu-pin,0.3,0.3:1 shot:1 shot:2 relaunch:2 shot:6 fling:1 fling:1 fling:1 shot:2" film pin-portrait 3 34 -hub home
+  STEPS="aimhold=row1,0.4,0.75:7 shot:1 aim=menu-pin,0.3,0.3:1 shot:1 shot:1 tap=0.06,0.04:3 shot:2 shot:2" film pin-page-portrait 3 24 -tab 1 -kind 0
+  # Start's lower rows, at rest after each scroll (#63, #65); the panorama under a slow finger, its layers' rates (#13, #111).
+  STEPS="shot:6 slow:1 shot:2 shot:4 slow:1 shot:2 shot:4" film start-down-portrait 3 26 -hub home
+  Y=0.6 STEPS="sideslow:6 shot:2 sideslow:2 shot:2 sideshort:2 shot:2" film home-pan-portrait 3 20 -hub home
+  # Reduce Motion upright (#31): a minute's start with every tile still.
+  xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+  STEPS="shot:6 shot:6 shot:6" film reduce-tiles-portrait 3 22 -hub home
+  xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool false
   # Postures changed live, the inner display filmed (#40, #41).
   STEPS="slow:6 shot:2 landscape:6 shot:2 partial:6 shot:2 open:6 shot:2 portrait:6 shot:2" film posture-inner 3 44 -tab 1
   upright
@@ -75,7 +87,7 @@ films_folded() {
   STEPS="landscape:6 shot:2 portrait:6 shot:2" film posture-now 1 22 -tab 0 -panel 1
   STEPS="landscape:8 shot:2 portrait:6 shot:2" film posture-artist 1 24 -tab 0 -pose artist
   folded
-  STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-tiles 1 64 -hub home
+  STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-tiles 1 64 -hub home -startReset YES
   Y=0.6 STEPS="shot:8 sideback:1 shot:3 slow:1 shot:2 fling:1 shot:2 aim=apple1,0.8,0.4:2 shot:3" film friends-walk 1 30 -hub discover
   STEPS="aim=heart,0.5,0.4:6 aim=heart,0.5,0.4:1 aim=heart,0.5,0.4:1 shot:1 shot:3" film love 1 18 -tab 0 -pose track
   STEPS="aim=heart,0.5,0.4:6 shot:1 shot:1 shot:3" film love-fails 1 16 -tab 0 -pose track -mockLoveFail YES
@@ -98,9 +110,10 @@ films_folded() {
   STEPS="slow:6 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 shot:1 push:2 shot:2" film scroll-foot 1 24 -tab 1
   STEPS="shot:8 relaunch:2 shot:1 shot:2 shot:4" film launch-warm 1 30 -tab 0
   STEPS="shot:3 shot:2 shot:4" film collage-pick 1 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
-  STEPS="shot:5 hold=0.53,0.68:1 shot:2 tap=0.84,0.89:2 shot:3 tap=0.02,0.62:2 shot:3" film start-edit 1 26 -hub home
-  STEPS="shot:5 hold=0.53,0.68:1 shot:2 move=0.53,0.68,0.2,0.68:1 shot:2 tap=0.02,0.62:2 shot:3" film start-move 1 22 -hub home
-  Y=0.6 STEPS="shot:5 sideback:2 shot:1 hold=0.27,0.47:1 shot:1 shot:1 tap=0.3,0.72:2 shot:1 hold=0.73,0.47:1 shot:1 tap=0.5,0.12:1 shot:1 side:2 shot:1 fling:1 fling:1 fling:1 shot:3" film pin-cover 1 34 -hub home
+  STEPS="shot:6 aimhold=tile-today,0.7,0.8:1 shot:2 aim=badge-size,0.84,0.9:1 shot:2 aim=badge-size,0.84,0.9:1 shot:2 tap=0.02,0.62:2 shot:3" film start-edit 1 26 -hub home -startReset YES
+  STEPS="shot:6 aimhold=tile-today,0.7,0.8:1 shot:2 aimmove=tile-today,tile-profile:1 shot:1 shot:2 tap=0.02,0.62:2 shot:3" film start-move 1 24 -hub home -startReset YES
+  STEPS="shot:6 slow:1 shot:2 shot:4 slow:1 shot:2 shot:4" film start-down 1 26 -hub home
+  Y=0.6 STEPS="shot:5 sideback:2 aimhold=repeat1,0.27,0.47:2 shot:1 aim=menu-pin,0.3,0.2:1 shot:1 shot:2 relaunch:2 shot:6 fling:1 fling:1 fling:1 fling:1 shot:2" film pin-cover 1 36 -hub home
   STEPS="shot:6 tap=0.45,0.48:2 shot:3 tap=0.895,0.29:2 shot:2 tap=0.25,0.78:2 shot:3 tap=0.895,0.29:2 shot:2 tap=0.66,0.78:2 shot:3 tap=0.895,0.29:2 shot:2 fling:2 shot:2 tap=0.25,0.7:2 shot:3 tap=0.895,0.29:2 shot:2 tap=0.7,0.7:2 shot:3 tap=0.895,0.29:2 shot:3" film walk-start 1 70 -hub home
   STEPS="shot:6 hold=0.4,0.42:1 shot:1 shot:2 tap=0.2,0.577:2 shot:2 hold=0.4,0.42:1 shot:2 tap=0.5,0.12:1 shot:2 pulllong:2 shot:1 shot:1 shot:2" film hold-song 1 32 -hub history -panel 1 -mockSyncSlow YES
   STEPS="shot:6 hold=0.4,0.42:1 shot:1 shot:1 tap=0.2,0.765:2 shot:2 shot:2 tap=0.1,0.69:2 shot:1 tap=0.1,0.69:2 shot:2" film hold-tag 1 26 -hub history -panel 1
@@ -126,7 +139,7 @@ films_open() {
   STEPS="shot:5 tap=0.3,0.5:2 shot:1 shot:2 edgeslow:3 shot:1 shot:3" film home-open-back 3 24 -hub home
   Y=0.55 STEPS="shot:5 tap=0.2,0.5:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.73,0.33:2 shot:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.9,0.6:2 shot:3 tap=0.948,0.22:2 shot:3" film walk-hub-open 3 44 -hub home
   # W8.1's live tiles for a minute (#110, #28).
-  Y=0.55 STEPS="shot:3 side:2 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-open-tiles 3 66 -hub home
+  Y=0.55 STEPS="shot:3 side:2 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-open-tiles 3 66 -hub home -startReset YES
   Y=0.6 STEPS="ready=hub-discover:3 shot:2 side:2 shot:2 side:2 shot:2 side:2 shot:2 shot:2" film friends-walk-open 3 26 -hub discover
   STEPS="aim=heart,0.28,0.24:6 aim=heart,0.28,0.24:1 aim=heart,0.28,0.24:1 shot:1 shot:3" film love-open 3 18 -tab 0 -pose track
   STEPS="aim=heart,0.28,0.24:6 shot:1 shot:1 shot:3" film love-fails-open 3 16 -tab 0 -pose track -mockLoveFail YES
@@ -140,8 +153,8 @@ films_open() {
   X=0.72 STEPS="slow:7 shot:2 fling:2 shot:2 edge:2 shot:2" film artist-scroll-open 3 20 -tab 0 -pose artist
   STEPS="shot:4 aim=picker,0.13,0.89:2 shot:2 aim=picker-last,0.13,0.80:2 shot:3" film collage-pick-open 3 16 -tab 1 -kind 0 -pose collage
   STEPS="shot:7 tap=0.507,0.564:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2 tap=0.621,0.564:2 shot:3 shot:3" film range-custom-open 3 30 -tab 1 -pose weeks
-  STEPS="shot:4 hold=0.70,0.45:1 shot:2 shot:2 tap=0.5,0.08:1 shot:2" film pin-open 3 16 -hub charts
-  STEPS="shot:4 hold=0.8,0.35:1 shot:3 tap=0.14,0.92:2 shot:2 tap=0.16,0.62:2 shot:3" film start-edit-open 3 20 -hub home
+  STEPS="ready=charts-list:4 aimhold=row1,0.70,0.45:1 shot:2 aim=menu-pin,0.72,0.5:1 shot:1 shot:2 tap=0.948,0.22:2 shot:2 shot:2" film pin-open 3 24 -hub charts
+  STEPS="shot:5 aimhold=tile-today,0.8,0.35:1 shot:2 aim=bar-resize,0.14,0.92:1 shot:1 aim=size-wide,0.16,0.72:1 shot:2 aimmove=tile-today,tile-profile:1 shot:2 aim=bar-done,0.93,0.92:1 shot:3" film start-edit-open 3 28 -hub home -startReset YES
   STEPS="shot:6 shot:8" film now-open-drift 3 18 -hub nowPlaying
   X=0.72 STEPS="fling:7 fling:1 shot:2 tap=0.15,0.13:2 shot:2" film top-tap-open 3 18 -tab 1
   STEPS="shot:6 fling:1 shot:2 tap=0.5,0.62:1 shot:2 shot:2" film date-pick-open 3 18 -tab 0 -pose date

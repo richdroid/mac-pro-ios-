@@ -21,6 +21,8 @@ struct WArt: View {
     let cover: WCover?
     let data: Data?
     var corner: CGFloat = 0
+    // Its place among the covers, for the calm squares of a collage still waiting.
+    var place = 0
     var body: some View {
         Group {
             #if canImport(UIKit)
@@ -43,12 +45,13 @@ struct WArt: View {
             }
         } else { colourStand }
     }
-    private var colourStand: some View {
+    @ViewBuilder private var colourStand: some View {
         let h = Self.hue((cover?.artist ?? "") + (cover?.album ?? ""))
-        return ZStack {
+        // Nothing known yet: a dark square, each a little off its neighbour, never one olive block.
+        if cover == nil { Color(white: [0.17, 0.13, 0.11, 0.15, 0.12][place % 5]) } else { ZStack {
             LinearGradient(colors: [Color(hue: h, saturation: 0.55, brightness: 0.62), Color(hue: (h + 0.08).truncatingRemainder(dividingBy: 1), saturation: 0.6, brightness: 0.26)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-        }
+        } }
     }
     static func hue(_ s: String) -> Double {
         var x: UInt64 = 1469598103934665603
@@ -181,6 +184,19 @@ struct NowBody: View {
             .padding(12)
         }
     }
+    private func figures(both: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            if let y = entry.yours { figure(y.formatted(), y == 1 ? "play of yours" : "plays of yours") }
+            if both, let l = entry.listeners { figure(WS.compact(l), "listeners") }
+        }
+    }
+    private func figure(_ n: String, _ what: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(n).font(.zune(size: 17)).monospacedDigit().foregroundStyle(.white)
+            Text(what).foregroundStyle(.white.opacity(0.75))
+        }
+        .lineLimit(1).fixedSize()
+    }
     @ViewBuilder private func full(_ s: WCover?) -> some View {
         switch family {
         case .accessoryRectangular:
@@ -202,23 +218,30 @@ struct NowBody: View {
                 // Held to the widget's own size: filled, the cover had made the stack wider and taller than the widget and its
                 // words fell outside it (run 133 gate: a bare picture with dark bars beside it).
                 Color.clear.overlay { WArt(cover: s, data: entry.image(s)) }.clipped()
-                LinearGradient(stops: [.init(color: .clear, location: 0.25), .init(color: .black.opacity(0.72), location: 1)], startPoint: .top, endPoint: .bottom)
+                LinearGradient(stops: [.init(color: .clear, location: 0.12), .init(color: .black.opacity(0.62), location: 0.6), .init(color: .black.opacity(0.8), location: 1)], startPoint: .top, endPoint: .bottom)
                 if entry.seen != nil {
-                    HStack(alignment: .top, spacing: 14) {
-                        WHeart(entry: entry)
-                        Spacer(minLength: 0)
-                        if let l = entry.listeners { WFigure(value: WS.compact(l), label: "listeners") }
-                        if let y = entry.yours { WFigure(value: y.formatted(), label: y == 1 ? "your play" : "your plays") }
-                    }
-                    .padding(.horizontal, 14).padding(.top, 12)
-                    .frame(maxHeight: .infinity, alignment: .top)
+                    WHeart(entry: entry).padding(.trailing, 14).padding(.top, 12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     WLine(text: waiting ? "song on its way" : s?.title ?? "").font(.zune(size: 20)).widgetAccentable().redacted(reason: waiting ? .placeholder : [])
                     WLine(text: waiting ? "artist" : s?.artist ?? "").font(.zune(size: 14)).foregroundStyle(.white.opacity(0.8)).redacted(reason: waiting ? .placeholder : [])
-                    WStatus(entry: entry).font(.zune(size: 13)).foregroundStyle(.white.opacity(0.85)).padding(.top, 4)
+                    // The figures on the foot's shade with the words, never up on the picture (run 182: "1.2M" and "48" lost on its
+                    // sun); they give way before the status does.
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        WStatus(entry: entry).foregroundStyle(.white.opacity(0.85)).layoutPriority(1)
+                        Spacer(minLength: 0)
+                        if entry.seen != nil {
+                            ViewThatFits(in: .horizontal) {
+                                figures(both: true)
+                                figures(both: false)
+                                Color.clear.frame(width: 1, height: 1)
+                            }
+                        }
+                    }
+                    .font(.zune(size: 13)).padding(.top, 4)
                 }
-                .padding(.horizontal, 14).padding(.bottom, 10)
+                .padding(.horizontal, 14).padding(.bottom, 11)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         default:
@@ -242,14 +265,21 @@ struct NowBody: View {
 }
 
 // The cover blurred to colour behind a widget, darker toward the foot.
-// A figure and its label, Zune's way, small enough for a widget.
-struct WFigure: View {
-    let value: String
-    let label: String
+// A cover as a tile's ground, darkened so white words read on any picture: the streak's and the week's (they stood on flat
+// magenta: "the text only tiles look stupid", 12-08). With no picture yet, a dark magenta deepening to the foot. WidgetKit takes
+// it away on a clear or tinted Home Screen, where the words sit on the glass.
+struct WPicture: View {
+    let data: Data?
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(value).font(.zune(size: 24, .light)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-            Text(label.lowercased()).font(.zune(size: 11)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.46, green: 0.02, blue: 0.27), Color(red: 0.16, green: 0.01, blue: 0.13)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            #if canImport(UIKit)
+            if let data, let ui = UIImage(data: data) {
+                // Soft and a little closer in: a cover's own lettering never stands behind the words.
+                Color.clear.overlay { Image(uiImage: ui).resizable().scaledToFill().scaleEffect(1.3).blur(radius: 9) }.clipped()
+                LinearGradient(colors: [.black.opacity(0.5), .black.opacity(0.74)], startPoint: .top, endPoint: .bottom)
+            }
+            #endif
         }
     }
 }
@@ -279,31 +309,45 @@ func songLink(_ e: LFMEntry) -> URL {
 struct CollageBody: View {
     let family: WidgetFamily
     let entry: LFMEntry
+    @Environment(\.widgetRenderingMode) private var mode
+    private func square(_ i: Int, _ w: CGFloat, _ h: CGFloat) -> some View {
+        let c = i < entry.week.count ? entry.week[i] : nil
+        return Link(destination: c.map { LinkScheme.album($0.artist, $0.album) } ?? LinkScheme.charts("week")) {
+            Color.clear.overlay { WArt(cover: c, data: entry.image(c), place: i) }.frame(width: w, height: h).clipped()
+        }
+    }
     var body: some View {
         switch family {
         case .systemMedium:
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("this week").font(.zune(size: 17)).lineLimit(1).fixedSize().widgetAccentable()
-                    Spacer(minLength: 6)
-                    if entry.stale, let s = entry.seen { Text(lastSeen(s, now: entry.date)).font(.zune(.caption2)).foregroundStyle(WS.soft).lineLimit(1) }
-                    else if entry.seen == nil { WWait() }
-                }
-                HStack(spacing: 6) {
-                    ForEach(0..<5, id: \.self) { i in
-                        let c = i < entry.week.count ? entry.week[i] : nil
-                        Link(destination: c.map { LinkScheme.album($0.artist, $0.album) } ?? LinkScheme.charts("week")) {
-                            // The rank off the cover, beside his plays under it: a thin numeral over busy art could
-                            // not be read ("3" on the dots; review 2026-11-14, item 8, still so in run 26).
-                            VStack(alignment: .leading, spacing: 5) {
-                                WArt(cover: c, data: entry.image(c), corner: 6).aspectRatio(1, contentMode: .fit)
-                                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                                    Text("\(i + 1)").font(.zune(size: 17)).monospacedDigit().foregroundStyle(.white).widgetAccentable()
-                                    Text(c.map { "\($0.plays)" } ?? " ").font(.zune(size: 12, .medium)).monospacedDigit().foregroundStyle(WS.soft)
+            // The charts tile's own form: the week's number one the widget's full height, two to five beside it, edge to edge;
+            // what it is and how much on the big one's foot (it was five small covers on a black card).
+            GeometryReader { g in
+                let h = g.size.height, cw = (g.size.width - h - 2) / 2, ch = (h - 1) / 2
+                HStack(spacing: 1) {
+                    square(0, h, h).overlay(alignment: .bottomLeading) {
+                        if mode != .accented {
+                            ZStack(alignment: .bottomLeading) {
+                                LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .black.opacity(0.78), location: 1)], startPoint: .top, endPoint: .bottom)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    if let c = entry.week.first {
+                                        WLine(text: c.album).font(.zune(size: 17))
+                                        Text("\(c.plays) \(c.plays == 1 ? "play" : "plays")").font(.zune(size: 13)).monospacedDigit().foregroundStyle(.white.opacity(0.85))
+                                    }
+                                    Group {
+                                        if entry.seen == nil { Text("waiting for last.fm") }
+                                        else if entry.stale, let s = entry.seen { Text(lastSeen(s, now: entry.date).lowercased()) }
+                                        else { Text("this week") }
+                                    }
+                                    .font(.zune(size: 13)).foregroundStyle(.white.opacity(0.85)).lineLimit(1).padding(.top, 3)
                                 }
-                                .lineLimit(1)
+                                .padding(.horizontal, 12).padding(.bottom, 11)
                             }
+                            .allowsHitTesting(false)
                         }
+                    }
+                    VStack(spacing: 1) {
+                        HStack(spacing: 1) { square(1, cw, ch); square(2, cw, ch) }
+                        HStack(spacing: 1) { square(3, cw, ch); square(4, cw, ch) }
                     }
                 }
             }
@@ -316,11 +360,7 @@ struct CollageBody: View {
                     ForEach(0..<n, id: \.self) { r in
                         HStack(spacing: 1) {
                             ForEach(0..<n, id: \.self) { col in
-                                let i = r * n + col
-                                let c = i < entry.week.count ? entry.week[i] : nil
-                                Link(destination: c.map { LinkScheme.album($0.artist, $0.album) } ?? LinkScheme.charts("week")) {
-                                    WArt(cover: c, data: entry.image(c)).frame(width: cw, height: ch).clipped()
-                                }
+                                square(r * n + col, cw, ch)
                             }
                         }
                     }
@@ -328,7 +368,7 @@ struct CollageBody: View {
             }
             .overlay(alignment: .bottomLeading) {
                 if entry.stale, let s = entry.seen { StaleChip(text: lastSeen(s, now: entry.date)) }
-                else if entry.seen == nil { StaleChip(text: "Waiting for Last.fm") }
+                else if entry.seen == nil { StaleChip(text: "waiting for last.fm") }
             }
         }
     }
@@ -336,19 +376,12 @@ struct CollageBody: View {
 struct StaleChip: View {
     let text: String
     var body: some View {
-        Text(text).font(.zune(size: 10)).foregroundStyle(.white)
+        Text(text.lowercased()).font(.zune(size: 11)).foregroundStyle(.white)
             .padding(.horizontal, 7).padding(.vertical, 3).background(.black.opacity(0.55), in: Rectangle()).padding(8)
     }
 }
 
 // MARK: Streak and scrobbles
-
-struct Flame: View {
-    var body: some View {
-        // The word, not a glyph: WP8's iconic tile titles its count in words (fidelity-audit-1214 F20, run 150 review).
-        Text("streak").fontWeight(.light).foregroundStyle(WS.accent).widgetAccentable()
-    }
-}
 
 struct StreakBody: View {
     let family: WidgetFamily
@@ -368,56 +401,48 @@ struct StreakBody: View {
         case .accessoryInline:
             Text(entry.streak.map { "\($0.formatted()) \($0 == 1 ? "day" : "days") in a row" } ?? "your streak")
         default:
-            if entry.streak == nil {
-                // Nothing to count yet (Last.fm hasn't answered, or the app hasn't handed over the streak): the flame and one calm line.
-                VStack(alignment: .leading, spacing: 0) {
-                    Flame().font(.zune(size: 34)).opacity(0.5)
-                    Spacer(minLength: 4)
-                    if entry.seen == nil { WWait() }
-                    else { Text("Open Rotation to start your streak").font(.zune(.caption)).foregroundStyle(WS.soft).lineLimit(2) }
+            VStack(alignment: .leading, spacing: 0) {
+                if let k = entry.streak {
+                    Text(k.formatted()).font(.zune(size: 44, .light)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).widgetAccentable()
+                    Text(k == 1 ? "day in a row" : "days in a row").font(.zune(size: 15)).lineLimit(1)
+                } else {
+                    // Nothing to count yet (Last.fm hasn't answered, or the app hasn't handed over the streak).
+                    Text("streak").font(.zune(size: 34, .light)).widgetAccentable()
+                    Text(entry.seen == nil ? "waiting for last.fm" : "open rotation once to count it").font(.zune(size: 13)).foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true).padding(.top, 2)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(n).font(.zune(size: 42, .light)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).widgetAccentable()
-                    }
-                    Text(entry.streak == 1 ? "day in a row" : "days in a row").font(.zune(.subheadline)).foregroundStyle(WS.soft).lineLimit(1)
-                    Spacer(minLength: 4)
-                    if let sc = entry.scrobbles {
-                        Text(sc.formatted()).font(.zune(size: 22, .light)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-                            .widgetAccentable()
-                    }
-                    if entry.stale, let s = entry.seen {
-                        Text(lastSeen(s, now: entry.date)).font(.zune(.caption2)).foregroundStyle(WS.soft).lineLimit(1).minimumScaleFactor(0.8)
-                    } else {
-                        Text(entry.today.map { "scrobbles · \($0) today" } ?? "scrobbles").font(.zune(.caption)).foregroundStyle(WS.soft).lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    DaysRow(days: entry.days, streak: entry.streak ?? 0).frame(height: 8).padding(.top, 6)
+                Spacer(minLength: 6)
+                DayBars(days: entry.days, streak: entry.streak ?? 0).frame(height: 34)
+                Group {
+                    if entry.stale, let s = entry.seen { Text(lastSeen(s, now: entry.date).lowercased()) }
+                    else if let sc = entry.scrobbles { Text("\(sc.formatted()) scrobbles") }
+                    else if let t = entry.today { Text("\(t) today") }
+                    else { Text(" ") }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .font(.zune(size: 13)).monospacedDigit().foregroundStyle(.white.opacity(0.85)).lineLimit(1).minimumScaleFactor(0.8)
+                .padding(.top, 5)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }
 
-// The last 28 days as a row of dots along the foot: lit in the flame's colour, larger the more he played that day.
-// Days the last page of plays doesn't reach are lit from the streak itself.
-struct DaysRow: View {
+// The last 28 days as bars, as the app's week and month tiles draw theirs: taller the more he played, today the brightest. A
+// day the last page of plays doesn't reach is a low bar if the streak covers it, else a mark on the line.
+struct DayBars: View {
     let days: [Int?]
     let streak: Int
     var body: some View {
         let counts: [Int?] = days.count == 28 ? days : Array(repeating: nil, count: 28)
         let top = max(1, counts.compactMap { $0 }.max() ?? 1)
         Canvas { ctx, size in
-            let pitch = size.width / 28
+            let gap: CGFloat = 1.5, w = (size.width - gap * 27) / 28
             for i in 0..<28 {
                 let n = counts[i]
                 let lit = n.map { $0 > 0 } ?? (28 - i <= streak)
-                let f = n.map { lit ? 0.45 + 0.55 * Double($0) / Double(top) : 0 } ?? 0.55
-                let d = lit ? pitch * (0.5 + 0.4 * CGFloat(f)) : pitch * 0.4
-                let r = CGRect(x: pitch * CGFloat(i) + (pitch - d) / 2, y: (size.height - d) / 2, width: d, height: d)
-                ctx.fill(Path(ellipseIn: r), with: .color(lit ? WS.accent.opacity(0.4 + 0.6 * f) : .white.opacity(0.16)))
+                let h = !lit ? 2 : max(3, size.height * (n.map { CGFloat($0) / CGFloat(top) } ?? 0.3))
+                ctx.fill(Path(CGRect(x: (w + gap) * CGFloat(i), y: size.height - h, width: w, height: h)),
+                         with: .color(.white.opacity(i == 27 ? 0.95 : !lit ? 0.3 : n == nil ? 0.4 : 0.62)))
             }
         }
         .widgetAccentable()
@@ -428,7 +453,7 @@ struct DaysRow: View {
 
 struct PaceChart: View {
     let pace: WPace
-    var line: Color = WS.accent
+    var line: Color = .white
     var body: some View {
         Canvas { ctx, size in
             let top = Double(max(pace.hi.max() ?? 1, pace.line.compactMap { $0 }.max() ?? 1, 1))
@@ -440,11 +465,11 @@ struct PaceChart: View {
             for d in 1..<7 { band.addLine(to: pt(d, pace.lo[d])) }
             for d in stride(from: 6, through: 0, by: -1) { band.addLine(to: pt(d, pace.hi[d])) }
             band.closeSubpath()
-            ctx.fill(band, with: .color(.white.opacity(0.14)))
+            ctx.fill(band, with: .color(.white.opacity(0.18)))
             var mid = Path()
             mid.move(to: pt(0, pace.mid[0]))
             for d in 1..<7 { mid.addLine(to: pt(d, pace.mid[d])) }
-            ctx.stroke(mid, with: .color(.white.opacity(0.5)), style: StrokeStyle(lineWidth: 1.2))
+            ctx.stroke(mid, with: .color(.white.opacity(0.5)), style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
             let known = pace.line.enumerated().compactMap { d, v in v.map { (d, $0) } }
             if let first = known.first {
                 var p = Path()
@@ -486,7 +511,6 @@ struct PaceBody: View {
                 }
                 if entry.seen == nil {
                     Spacer(minLength: 0)
-                    Image(systemName: "opticaldisc").font(.zune(size: 34, .ultraLight)).foregroundStyle(.white.opacity(0.3))
                     WWait()
                 } else {
                     HStack(alignment: .bottom, spacing: 16) {
@@ -497,8 +521,10 @@ struct PaceBody: View {
                         }
                         .fixedSize(horizontal: family == .systemMedium, vertical: false)
                         if family == .systemMedium {
-                            if let p { PaceChart(pace: p).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.vertical, 4) }
-                            else { Spacer(minLength: 0) }
+                            if let p {
+                                PaceChart(pace: p).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.vertical, 4)
+                                    .overlay(alignment: .bottomTrailing) { Text("your usual").font(.zune(size: 12)).foregroundStyle(WS.soft).offset(y: 2) }
+                            } else { DayBars(days: entry.days, streak: 0).frame(maxWidth: .infinity).frame(height: 56).padding(.bottom, 4) }
                         }
                     }
                     .frame(maxHeight: .infinity, alignment: .bottom)
@@ -532,16 +558,18 @@ struct PaceBody: View {
 struct ArtistBody: View {
     let family: WidgetFamily
     let entry: LFMEntry
+    @Environment(\.widgetRenderingMode) private var mode
     var body: some View {
         let a = entry.artists.first
         switch family {
         case .systemMedium:
+            // The picture the widget's full height, flush to its edge as a tile's is (it was a shadowed card in a grey one).
             HStack(spacing: 14) {
                 Link(destination: a.map { LinkScheme.artist($0.artist) } ?? LinkScheme.charts("week")) {
-                    WArt(cover: a, data: entry.image(a), corner: 10).frame(width: 126, height: 126).shadow(color: .black.opacity(0.4), radius: 10, y: 4)
+                    Color.clear.overlay { WArt(cover: a, data: entry.image(a)) }.clipped().aspectRatio(1, contentMode: .fit)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("top artist this week").font(.zune(.caption)).foregroundStyle(.white.opacity(0.85))
+                    Text("top artist this week").font(.zune(size: 13)).foregroundStyle(.white.opacity(0.85)).lineLimit(1).minimumScaleFactor(0.85)
                     if entry.seen == nil { WWait() }
                     if let a {
                         WTitle(text: a.artist, size: 20, width: 166).widgetAccentable()
@@ -560,15 +588,26 @@ struct ArtistBody: View {
                             }
                         }
                     }
-                    if entry.stale, let s = entry.seen { Text(lastSeen(s, now: entry.date)).font(.zune(.caption2)).foregroundStyle(WS.soft) }
+                    if entry.stale, let s = entry.seen { Text(lastSeen(s, now: entry.date).lowercased()).font(.zune(.caption2)).foregroundStyle(WS.soft) }
                 }
-                Spacer(minLength: 0)
+                .padding(.vertical, 14).padding(.trailing, 14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         default:
+            // On glass (a clear or tinted Home Screen) a dark fade is drawn as a white sheet: the picture small, the words under it.
+            if mode == .accented { VStack(alignment: .leading, spacing: 1) {
+                WArt(cover: a, data: entry.image(a)).frame(width: 60, height: 60)
+                Spacer(minLength: 4)
+                Text("top artist this week").font(.zune(size: 11)).opacity(0.85).lineLimit(1).minimumScaleFactor(0.8)
+                WLine(text: a?.artist ?? "").font(.zune(size: 16)).widgetAccentable()
+                Text(a.map { "\($0.plays) plays" } ?? " ").font(.zune(size: 12)).monospacedDigit().opacity(0.85)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(12)
+            } else {
             ZStack(alignment: .bottomLeading) {
                 WArt(cover: a, data: entry.image(a))
                 // Darkening over the cover's lower part, under the words, so they read on any lettering (run 25: "86 plays" sat on a cover's own title at 55 %).
-                LinearGradient(stops: [.init(color: .clear, location: 0.4), .init(color: .black.opacity(0.45), location: 0.62), .init(color: .black.opacity(0.78), location: 1)], startPoint: .top, endPoint: .bottom)
+                LinearGradient(stops: [.init(color: .clear, location: 0.4), .init(color: .black.opacity(0.6), location: 0.62), .init(color: .black.opacity(0.86), location: 1)], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 1) {
                     if entry.seen == nil { WWait() }
                     else {
@@ -579,6 +618,7 @@ struct ArtistBody: View {
                     }
                 }
                 .padding(12)
+            }
             }
         }
     }
@@ -629,7 +669,6 @@ private struct CollageView: View {
     @Environment(\.widgetFamily) private var family
     var body: some View {
         CollageBody(family: family, entry: entry)
-            .padding(family == .systemMedium ? 16 : 0)
             .foregroundStyle(.white)
             .containerBackground(for: .widget) { WS.ground }
             .widgetURL(LinkScheme.charts("week"))
@@ -650,17 +689,10 @@ private struct StreakView: View {
     var body: some View {
         StreakBody(family: family, entry: entry)
             .foregroundStyle(.white)
-            .containerBackground(for: .widget) { StreakGround() }
+            .containerBackground(for: .widget) { WPicture(data: entry.groundImage) }
             .widgetURL(LinkScheme.you)
     }
 }
-struct StreakGround: View {
-    var body: some View {
-        // A live tile's flat colour (WP7's magenta), as the streak's tile on Start would be (fable-audit-1209 fix 13).
-        Color(red: 0.85, green: 0.0, blue: 0.45)
-    }
-}
-
 struct PaceWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "week", provider: LFMProvider(kind: "week")) { e in PaceView(entry: e) }
@@ -675,7 +707,7 @@ private struct PaceView: View {
     var body: some View {
         PaceBody(family: family, entry: entry)
             .foregroundStyle(.white)
-            .containerBackground(for: .widget) { StreakGround() }
+            .containerBackground(for: .widget) { WPicture(data: entry.groundImage) }
             .widgetURL(LinkScheme.you)
     }
 }
@@ -694,7 +726,6 @@ private struct ArtistView: View {
     @Environment(\.widgetFamily) private var family
     var body: some View {
         ArtistBody(family: family, entry: entry)
-            .padding(family == .systemMedium ? 16 : 0)
             .foregroundStyle(.white)
             .containerBackground(for: .widget) { WBlur(data: entry.image(entry.artists.first)) }
             .widgetURL(entry.artists.first.map { LinkScheme.artist($0.artist) } ?? LinkScheme.charts("week"))

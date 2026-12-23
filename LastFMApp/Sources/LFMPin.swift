@@ -363,17 +363,17 @@ struct PinMenuLayer: View {
     private var homeShowing: Bool { false }
     #endif
     func pinned(_ id: String, name: String) {
-        HitchLog.shared.note("tile pinned \(id)")
+        tileNote("tile pinned \(id)")
         due = id
         if homeShowing {
             // Once the page behind the menu has zoomed back.
             Task { @MainActor in try? await Task.sleep(nanoseconds: UInt64((PinMenu.zoom + 0.1) * 1_000_000_000)); goToDue() }
         } else {
             let s = Said(name: name, at: Date())
-            withAnimation(W8.decelerate(0.367)) { said = s }
+            withAnimation(.linear(duration: W8.fadeIn)) { said = s }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 2_400_000_000)
-                if said == s { withAnimation(.linear(duration: 0.167)) { said = nil } }
+                if said == s { withAnimation(.linear(duration: W8.fadeOut)) { said = nil } }
             }
         }
     }
@@ -395,8 +395,8 @@ struct PinMenuLayer: View {
         #if canImport(UIKit)
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000))
-            guard let (v, sc, g) = home, let s = g.spots[id] else { return }
-            let w8 = g.w8
+            guard let h = home, let s = h.grid.spots[id] else { return }
+            let v = h.view, sc = h.scroll, w8 = h.grid.w8
             let r = v.convert(CGRect(x: s.x, y: s.y, width: s.w, height: s.h), to: sc).insetBy(dx: w8 ? -40 : 0, dy: w8 ? 0 : -14)
             var o = sc.contentOffset
             let i = sc.adjustedContentInset
@@ -416,23 +416,19 @@ struct PinMenuLayer: View {
     }
 }
 
-// WP8's toast: a band across the top in the accent, the app's words bold and light on one line.
+// The same band as the note under a press that failed (PressNote): the accent across the very top, one line, gone by itself.
 private struct PinToast: View {
-    private var reveal: StartReveal { StartReveal.shared }
     var body: some View {
-        if let s = reveal.said {
-            HStack(spacing: 8) {
-                Text("pinned to start").font(.zune(size: 17, .semibold)).fixedSize()
-                Text(s.name.lowercased()).font(.zune(size: 17)).lineLimit(1)
-                Spacer(minLength: 0)
+        Group {
+            if let s = StartReveal.shared.said {
+                Text("\(s.name.lowercased()) is on start").font(.zune(size: 19)).foregroundStyle(.white).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, S.margin).padding(.vertical, 12)
+                    .background { Rectangle().fill(S.accent).ignoresSafeArea(edges: [.top, .horizontal]) }
+                    .transition(.opacity)
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, S.margin).padding(.vertical, 12)
-            .background(Z.magenta.ignoresSafeArea(edges: .top))
-            .transition(.move(edge: .top).combined(with: .opacity))
-            .allowsHitTesting(false)
-            .accessibilityElement(children: .combine)
         }
+        .allowsHitTesting(false)
     }
 }
 
@@ -458,10 +454,10 @@ private struct WP7ContextMenu: View {
                             .lineLimit(1)
                             .padding(.horizontal, 24).padding(.vertical, 10)
                             .frame(maxWidth: .infinity, minHeight: Self.itemH, alignment: .leading)
+                            .modifier(FilmAim(name: c.wp.hasSuffix("to start") || c.wp.hasSuffix("from start") ? "menu-pin" : ""))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .modifier(FilmAim(name: c.wp.hasSuffix("to start") || c.wp.hasSuffix("from start") ? "menu-pin" : ""))
                     .accessibilityLabel(c.w8)
                 }
             }
@@ -498,10 +494,10 @@ private struct W8Flyout: View {
                     Text(c.w8).font(.w8UI(16)).foregroundStyle(.black)
                         .padding(.horizontal, 20)
                         .frame(width: w, height: 40, alignment: .leading)
+                        .modifier(FilmAim(name: c.wp.hasSuffix("to start") || c.wp.hasSuffix("from start") ? "menu-pin" : ""))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(W8Press())
-                .modifier(FilmAim(name: c.wp.hasSuffix("to start") || c.wp.hasSuffix("from start") ? "menu-pin" : ""))
             }
         }
         .padding(.vertical, 10)
