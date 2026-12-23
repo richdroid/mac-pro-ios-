@@ -125,6 +125,18 @@ struct PlayingFacts: Codable, Equatable {
     var loved: Bool? = nil
     // When that heart was pressed, so an older word never undoes a newer one.
     var lovedAt: Double? = nil
+    // The name a love of this song is under on Last.fm, when it is another than the player's: an artist with more than one
+    // spelling there (the app works it out, Loves.name). nil: the player's own; a song handed over by an older build has
+    // no such field and reads as nil.
+    var loveArtist: String? = nil
+    // What a love or unlove of it is sent with.
+    var loveAs: String { loveArtist.flatMap { $0.isEmpty ? nil : $0 } ?? artist }
+    // The same for a press on the widget's heart, which names the song it was drawn with: the app's latest word if that
+    // song is still the one on (`facts`), else the name the widget was drawn with (`given`), else the player's.
+    static func sends(artist: String, title: String, given: String?, facts: PlayingFacts?) -> String {
+        if let f = facts, f.artist == artist, f.title == title { return f.loveAs }
+        return given.flatMap { $0.isEmpty ? nil : $0 } ?? artist
+    }
 
     // Still on: playing, and not past its end (with a minute's grace for a pause the app didn't see).
     func current(now: Date = Date()) -> Bool {
@@ -383,15 +395,18 @@ struct LoveSongIntent: AppIntent {
     @Parameter(title: "Artist") var artist: String
     @Parameter(title: "Title") var song: String
     @Parameter(title: "Love") var love: Bool
+    // The name the love is under, when it is another than the player's (PlayingFacts.loveArtist).
+    @Parameter(title: "Loved As") var loveArtist: String?
     init() {}
-    init(artist: String, title: String, love: Bool) { self.artist = artist; self.song = title; self.love = love }
+    init(artist: String, title: String, love: Bool, loveArtist: String? = nil) { self.artist = artist; self.song = title; self.love = love; self.loveArtist = loveArtist }
     func perform() async throws -> some IntentResult {
         let at = Date().timeIntervalSince1970
         guard let s = LastFMSigner.read() else {
             WidgetCenter.shared.reloadTimelines(ofKind: "now")
             throw LoveTrouble.notConnected
         }
-        guard await s.love(love, artist: artist, title: song) else {
+        // Sent under the name the love is under; kept for the app, and on the widget's song, under the player's name.
+        guard await s.love(love, artist: PlayingFacts.sends(artist: artist, title: song, given: loveArtist, facts: PlayingFacts.read()), title: song) else {
             WidgetCenter.shared.reloadTimelines(ofKind: "now")
             throw LoveTrouble.noAnswer
         }
@@ -409,7 +424,7 @@ struct LoveNowPlayingIntent: AppIntent {
         let at = Date().timeIntervalSince1970
         guard let f = PlayingFacts.read(), f.current() else { return .result(dialog: "Nothing's playing.") }
         guard let s = LastFMSigner.read() else { return .result(dialog: "Open the app and connect your profile first.") }
-        guard await s.love(true, artist: f.artist, title: f.title) else { return .result(dialog: "That didn't go through. Try again in a moment.") }
+        guard await s.love(true, artist: f.loveAs, title: f.title) else { return .result(dialog: "That didn't go through. Try again in a moment.") }
         WidgetLoves.confirmed(artist: f.artist, title: f.title, loved: true, at: at)
         WidgetCenter.shared.reloadTimelines(ofKind: "now")
         return .result(dialog: "Loved \(f.title) by \(f.artist).")

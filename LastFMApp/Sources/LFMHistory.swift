@@ -346,7 +346,7 @@ actor HistoryDB {
             // What the row in settings says about names, first of all: the standing read next counts the plays as they
             // are then, and plays that arrive in this read are kept as the row says.
             await wantNames()
-            guard await load() else { running = false; if again { again = false; start() }; return }
+            guard await load() else { running = false; if again { again = false; start() } else { namesWorking = false }; return }
             await holdNames()
             onProgress?()
             if !complete { await firstRead() }
@@ -359,7 +359,7 @@ actor HistoryDB {
             if complete { await settleNames() }
             running = false
             // The row in settings was changed while this read was under way: once more, for it.
-            if again { again = false; start() }
+            if again { again = false; start() } else { namesWorking = false }
         }
     }
 
@@ -377,10 +377,18 @@ actor HistoryDB {
     // every play goes back to the name it was sent with and stays so. Kept in the defaults ("names.off"); the file follows
     // at the start of the next read (wantNames), which the row starts at once.
     private(set) var namesOn = !UserDefaults.standard.bool(forKey: "names.off")
+    // For the row itself: the file is being made to follow (putting every play back can take seconds, combining waits on
+    // Last.fm), and switched on, whether the combining is still to come (a read that could not finish leaves it for the
+    // next). A press meanwhile is taken at once as his say and carried out after the read under way.
+    private(set) var namesWorking = false
+    private(set) var namesAwaited = false
     @ObservationIgnored private var again = false
     func setNames(on: Bool) {
         guard on != namesOn else { return }
         namesOn = on
+        namesWorking = true
+        namesAwaited = on && !LastFM.shared.mock      // (the build's stand-in has nothing to combine)
+        Names.wanted = on
         UserDefaults.standard.set(!on, forKey: "names.off")
         HistoryFile.say("history: names switched \(on ? "on" : "off") in settings")
         if running { again = true } else { start() }
@@ -390,6 +398,7 @@ actor HistoryDB {
         // The build's two switches say the same as the row: put back and left alone (-namesUndo YES), on again (-namesAgain YES).
         if d.bool(forKey: "namesUndo") { d.set(true, forKey: "names.off"); namesOn = false }
         if d.bool(forKey: "namesAgain") { d.set(false, forKey: "names.off"); namesOn = true }
+        Names.wanted = namesOn
         let db = HistoryDB.shared
         guard let s = await db.nameState() else { return }
         if !namesOn, !s.off || s.renamed > 0 {
@@ -450,29 +459,38 @@ actor HistoryDB {
         var answers = now.answers.reduce(into: [String: String]()) { $0[$1.key] = $1.value.now }
         let at = Int(Date().timeIntervalSince1970)
         var asked = 0, more = false
+        var asking = Names.Asking()
         for name in look.lacking {
             // Asked once; a name still not on Last.fm's list a month later is asked about again.
             if let a = now.answers[name], a.applied == 1 || at - a.asked < 30 * 86400 { continue }
             guard asked < 60 else { more = true; break }
-            var to = ""
+            // (Switched off in settings while this waits on the network: no more of it.)
+            guard namesOn else { return }
+            var to = "", answered = true
             do {
                 let j = try await LastFM.shared.call("artist.getcorrection", ["artist": name], keep: false, lane: .background)
                 to = j["corrections"]["correction"]["artist"]["name"].string ?? ""
             } catch LFMError.api(let code, _) where Names.isAnswer(apiError: code) {
                 // Last.fm answered, and has nothing for the name.
             } catch {
-                // Anything else (offline, busy, a failing service) has said nothing about the name: not kept as an
-                // answer, and the next launch asks from here.
-                return
+                // Anything else (offline, busy, a failing service) has said nothing about the name: nothing is kept for
+                // it and it is passed over, so a name that fails every time does not hold up the ones after it. Three in
+                // a row and the asking ends for this launch (Names.Asking).
+                answered = false
             }
+            asked += 1
+            guard answered else { if asking.took(false) { continue } else { break } }
+            _ = asking.took(true)
             if to == name { to = "" }
             await db.nameAnswer(was: name, now: to)
             answers[name] = to
-            asked += 1
         }
+        if !asking.whole { HistoryFile.say("history: some names got no answer from Last.fm; asked again at the next launch") }
         let said = answers
         let plan = await Task.detached(priority: .utility) { Names.plan(history: now.counts, lastfm: lists, answers: said) }.value
         var settled = true
+        // (Switched off meanwhile: nothing is renamed and the day is not marked. Names.rename looks once more itself.)
+        guard namesOn else { return }
         if !plan.pairs.isEmpty {
             if let n = await db.rename(plan.pairs, expect: plan.expect) {
                 if n > 0 { HistoryFile.say("history: \(n) names now as Last.fm has them"); await namesChanged() }
@@ -481,7 +499,9 @@ actor HistoryDB {
         if !plan.left.isEmpty { HistoryFile.say("history: \(plan.left.count) names Last.fm's list lacks stay as they are") }
         // Looked at for today. With more names to ask, or a rename the file refused (a play that landed meanwhile), the next
         // launch goes on.
-        if !more, settled { await db.setMeta("namesDay", "\(LocalDay.today)") }
+        if !more, settled, asking.whole, namesOn { await db.setMeta("namesDay", "\(LocalDay.today)") }
+        // What was asked for in settings is done (as far as Last.fm answered).
+        if settled, namesOn { namesAwaited = false }
     }
 
     // Whether the history has been read back to a moment (all of it: from 0), for anything that shows a figure of his:

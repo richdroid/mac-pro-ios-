@@ -330,7 +330,7 @@ struct ChartsTab: View {
     @State private var all = false
     // The kinds and "any time" on two rows (folded, no room beside Back for both): the pivot gives the accessory both rows.
     @State private var kindStacked = false
-    // The width the figures have: folded, the plays are set smaller so the largest count he has (five figures) fits beside
+    // The width the figures have: folded, the plays are set smaller so the largest count (five figures) fits beside
     // the change unshrunk.
     @Environment(\.pageWidth) private var figuresWidth
     // The stretch it opens on, from the start: set in onAppear it came after the pager had fixed where it begins, and a

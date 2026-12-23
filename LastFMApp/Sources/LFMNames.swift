@@ -147,6 +147,7 @@ enum Names {
     // Returns how many names were renamed (0: none held); nil: the file refused, and nothing changed.
     static func rename(_ db: OpaquePointer?, _ pairs: [(was: String, now: String)], expect: [String: Int], at: Int = Int(Date().timeIntervalSince1970)) -> Int? {
         guard db != nil else { return nil }
+        guard wanted else { HistoryFile.say("history: names switched off meanwhile; nothing renamed"); return 0 }
         var groups: [(now: String, names: [String])] = []
         for p in pairs where p.was != p.now {
             // (Grouped by the name as SQLite will compare it, byte for byte.)
@@ -343,22 +344,25 @@ extension HistoryFile {
               check(sqlite3_prepare_v2(db, "INSERT OR IGNORE INTO art(artist, album, url) VALUES(?,?,?)", -1, &a, nil), db, "keep covers") else { return (0, 1) }
         let renamed = plays && (number(db, "SELECT EXISTS(SELECT 1 FROM spelled)") ?? 0) > 0
         if !names.isEmpty || renamed, !check(sqlite3_prepare_v2(db, "INSERT OR IGNORE INTO spelled(uts, artist, track, was) VALUES(?,?,?,?)", -1, &w, nil), db, "keep a first name") { return (0, 1) }
-        // A play already kept under another name than it was sent with is that play, whatever the names in hand say now
-        // (a name Last.fm lists apart again renames no more plays, Names.stop; the ones renamed before it are still
-        // sent as they were, by the list of what he just played and the two weeks read again, and were kept a second time).
+        // A play already kept under another name than it was sent with is that play, whatever the names in hand say now:
+        // looked for first, before the names are asked. (A name Last.fm lists apart again renames no more plays,
+        // Names.stop, and one that now goes to a third name would take the play there: either way the plays renamed
+        // before are still sent as they were, by the list of what he just played and the two weeks read again, and were
+        // kept a second time.)
         var k: OpaquePointer?
         defer { sqlite3_finalize(k) }
         if renamed,
            !check(sqlite3_prepare_v2(db, "SELECT artist FROM spelled WHERE uts = ? AND track = ? AND was = ? LIMIT 1", -1, &k, nil), db, "look for a first name") { return (0, 1) }
         var added = 0, refused = 0
         for r in rs {
-            var artist = names[r.artist] ?? r.artist
-            if artist == r.artist, k != nil {
+            var artist = r.artist, known = false
+            if k != nil {
                 sqlite3_reset(k)
                 sqlite3_bind_int64(k, 1, sqlite3_int64(r.uts)); sqlite3_bind_text(k, 2, r.track, -1, TRANSIENT); sqlite3_bind_text(k, 3, r.artist, -1, TRANSIENT)
-                if sqlite3_step(k) == SQLITE_ROW, let t = sqlite3_column_text(k, 0) { artist = String(cString: t) }
+                if sqlite3_step(k) == SQLITE_ROW, let t = sqlite3_column_text(k, 0) { artist = String(cString: t); known = true }
                 sqlite3_reset(k)
             }
+            if !known { artist = names[r.artist] ?? r.artist }
             if plays {
                 sqlite3_reset(p)
                 sqlite3_bind_int64(p, 1, sqlite3_int64(r.uts))
@@ -391,12 +395,15 @@ extension HistoryFile {
 // MARK: - Rules kept apart so they can be tested
 
 extension Names {
-    // The name a song is loved under: what a love of it is keyed by and sent with. If Last.fm's list of his loved songs has
+    // The name a song is loved under: what a love of it is keyed by and sent with. First of all the name a press of its
+    // heart is still remembered under (`pressed`: when, by Names.song; the newest if under several): what he did here is
+    // truer than a list read before it, and a song unloved under one name must not come back as loved under another when
+    // the list is read again without it. Then, if Last.fm's list of his loved songs has
     // the song under any of the artist's names (the row's, the one the plays are kept under, another that was renamed to
     // it), it is that love and that name: a heart filled from a history row is the heart Last.fm has, and an unlove goes to
     // the love that exists. If not: the name the song was last scrobbled with (`sent`), as the row sent it before the plays
     // were renamed; else the row's own.
-    static func loveName(_ artist: String, _ title: String, loved: [(artist: String, title: String)], now: [String: String], sent: [String: String]) -> String {
+    static func loveName(_ artist: String, _ title: String, loved: [(artist: String, title: String)], now: [String: String], sent: [String: String], pressed: [String: Double] = [:]) -> String {
         guard !now.isEmpty else { return artist }
         let kept = now[artist] ?? artist
         var same: Set<String> = [artist.lowercased(), kept.lowercased()]
@@ -404,10 +411,37 @@ extension Names {
         // (No name of the artist's is on either side of a rename: nothing to look up.)
         guard same.count > 1 || now[artist] != nil else { return artist }
         let t = title.lowercased(), own = artist.lowercased()
+        if !pressed.isEmpty {
+            var last: (name: String, at: Double)?
+            for name in [artist, kept] + now.filter({ $0.value == kept }).keys.sorted() {
+                if let at = pressed[song(name, title)], at > (last?.at ?? -.infinity) { last = (name, at) }
+            }
+            if let last { return last.name }
+        }
         // (Loved under two of the artist's names: each row is its own love.)
         if let hit = loved.first(where: { $0.title.lowercased() == t && $0.artist.lowercased() == own }) { return hit.artist }
         if let hit = loved.first(where: { $0.title.lowercased() == t && same.contains($0.artist.lowercased()) }) { return hit.artist }
         return sent[song(artist, title)] ?? artist
+    }
+    // The asking, name by name: a name Last.fm fails on (not an answer: isAnswer) is passed over, so one that always fails
+    // does not stand in the way of the names after it; three failures in a row and the asking stops for this launch (it
+    // is the service, not the name). `took` says whether to go on. Not `whole`: the day is not marked, and the next launch
+    // asks again for the ones without an answer.
+    struct Asking {
+        private(set) var whole = true
+        private var row = 0
+        mutating func took(_ answered: Bool) -> Bool {
+            if answered { row = 0; return true }
+            whole = false; row += 1
+            return row < 3
+        }
+    }
+    // What the row in settings says, for the rename itself: switched off while the names were being asked about (the
+    // asking waits on the network), nothing is renamed. Set by HistorySync; looked at inside Names.rename.
+    private static var wish = true
+    static var wanted: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return wish }
+        set { lock.lock(); wish = newValue; lock.unlock() }
     }
     // Whether an error Last.fm gave to artist.getcorrection is an answer to be kept ("nothing for that name": 6, invalid
     // parameters, which is what it says of an artist it does not know). A service that is offline, busy or failing (8,

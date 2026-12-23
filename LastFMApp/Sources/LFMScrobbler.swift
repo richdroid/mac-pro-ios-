@@ -655,6 +655,10 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         Loves.shared.absorb()
         f.loved = Loves.shared.loved(l.artist, l.title, fallback: Loves.known(l.artist, l.title))
         f.lovedAt = Loves.shared.pressed(l.artist, l.title)
+        // The name that love is under, for the widget's heart and "Love this song": the heart shown is that love, so what
+        // they send must reach it (an artist with more than one spelling on Last.fm; nearly always nil).
+        let under = Loves.name(l.artist, l.title)
+        f.loveArtist = under.lowercased() == l.artist.lowercased() ? nil : under
         // The same song still on (a pause, a resume): the figures already known stay with it.
         if let was = PlayingFacts.read(), was.title == f.title, was.artist == f.artist { f.listeners = was.listeners; f.scrobbles = was.scrobbles; f.yours = was.yours }
         if let art = item?.artwork?.image(at: CGSize(width: 240, height: 240)) {

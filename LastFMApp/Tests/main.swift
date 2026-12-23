@@ -726,6 +726,78 @@ do {
     HistoryFile.listen { _ in }
 }
 
+// The second review (12-23): loves outside the app and after an unlove, a third name, a name that always fails, the row
+// switched off while names are being asked. Each first as a test that failed.
+do {
+    // A. The widget's heart and "Love this song" send the name the love is under, which the app hands over with the song.
+    let kept = #"{"at":1,"title":"Song","artist":"Old","album":"A","started":1,"duration":200,"playing":true,"loved":true,"lovedAt":5}"#
+    let f = try? JSONDecoder().decode(PlayingFacts.self, from: Data(kept.utf8))
+    check(f != nil && f?.loveArtist == nil && f?.loveAs == "Old", "widget love: (control) a song handed over by an older build still reads, and is sent under the player's name")
+    if var g = f {
+        g.loveArtist = "New"
+        check(g.loveAs == "New", "widget love: \"Love this song\" sends the name the love is under", g.loveAs)
+        let again = (try? JSONEncoder().encode(g)).flatMap { try? JSONDecoder().decode(PlayingFacts.self, from: $0) }
+        check(again?.loveArtist == "New" && again?.artist == "Old", "widget love: (control) that name is kept with the song, beside the player's")
+        check(PlayingFacts.sends(artist: "Old", title: "Song", given: nil, facts: g) == "New", "widget love: the heart sends the name handed over for the song that is on")
+        check(PlayingFacts.sends(artist: "Old", title: "Song", given: "New", facts: nil) == "New", "widget love: with the song no longer handed over, the name the widget was drawn with")
+        check(PlayingFacts.sends(artist: "Old", title: "Other", given: nil, facts: g) == "Old", "widget love: (control) another song than the one on goes under the player's name")
+        var h = g; h.loveArtist = nil
+        check(PlayingFacts.sends(artist: "Old", title: "Song", given: "New", facts: h) == "Old", "widget love: (control) the app's latest word for the song on wins over the one the widget was drawn with")
+        g.loveArtist = ""
+        check(g.loveAs == "Old", "widget love: (control) an empty name is no name")
+    }
+    // (The record for the app stays under the player's name: that is what the app looks its presses up by.)
+    let list = WidgetLoves.adding(.init(artist: "Old", title: "Song", loved: false, at: 10), to: [.init(artist: "old", title: "song", loved: true, at: 5)], now: 20)
+    check(list.count == 1 && list.first?.artist == "Old" && list.first?.loved == false, "widget love: (control) the press is kept for the app under the player's name, the newest for the song")
+
+    // B. A remembered press comes first: a song unloved under one name does not come back as loved under another once the
+    // loved list is read again without it.
+    let now = ["Old": "New", "Older": "New"], sent = [Names.song("New", "Gone"): "Old"]
+    let loved = [(artist: "Old", title: "Both"), (artist: "Else", title: "Gone")]
+    func love(_ a: String, _ t: String, _ p: [String: Double]) -> String { Names.loveName(a, t, loved: loved, now: now, sent: sent, pressed: p) }
+    check(love("New", "Gone", [Names.song("New", "Gone"): 100]) == "New", "loves: unloved under Last.fm's name and gone from the loved list, the heart stays the one that was pressed", love("New", "Gone", [Names.song("New", "Gone"): 100]))
+    check(love("Old", "Gone", [Names.song("New", "Gone"): 100]) == "New", "loves: and from a row under the old name too", love("Old", "Gone", [Names.song("New", "Gone"): 100]))
+    check(love("New", "Gone", [Names.song("Old", "Gone"): 50, Names.song("Older", "Gone"): 100]) == "Older", "loves: pressed under two names, the newest press")
+    check(love("New", "Both", [Names.song("New", "Both"): 100]) == "New", "loves: a remembered press comes before the loved list")
+    check(love("New", "Gone", [:]) == "Old" && love("New", "Gone", [Names.song("New", "Other"): 100, Names.song("Else", "Gone"): 100]) == "Old", "loves: (control) no press for the song under any of the artist's names: the loved list, then the name last sent")
+    check(love("Else", "Gone", [Names.song("New", "Gone"): 100]) == "Else", "loves: (control) another artist's song is left alone")
+
+    // D. A name Last.fm keeps failing on is passed over; three in a row and the asking stops; the day is then not marked.
+    var ask = Names.Asking()
+    check(ask.took(true) && ask.whole, "names: (control) an answer, and the asking goes on whole")
+    check(ask.took(false) && !ask.whole, "names: one name that fails is passed over, and the day is not marked")
+    check(ask.took(true) && ask.took(false) && ask.took(false) && !ask.whole, "names: failures that are not three in a row do not stop the asking")
+    check(!ask.took(false), "names: three failures in a row stop the asking")
+    var one = Names.Asking()
+    _ = one.took(false); _ = one.took(false); _ = one.took(true)
+    check(one.took(false) && one.took(false) && !one.took(false), "names: (control) an answer between starts the count again")
+}
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lfm-names3-\(ProcessInfo.processInfo.processIdentifier)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    HistoryFile.listen { _ in }
+    let w = HistoryFile.openWriter(dir.appendingPathComponent("h.sqlite").path)
+    func n(_ sql: String) -> Int { HistoryFile.number(w, sql) ?? -1 }
+    func put(_ rs: [Row], _ names: [String: String]) -> Int { HistoryFile.exec(w, "BEGIN"); let r = HistoryFile.put(w, rs, names: names); HistoryFile.exec(w, "COMMIT"); return r.added }
+    var rows: [Row] = []
+    for i in 0..<60 { rows.append(Row(uts: 1000 + i * 200, artist: i % 3 == 0 ? "Old" : "New", album: "One", track: "t\(i % 7)", image: nil)) }
+    _ = put(rows, [:])
+    // E. Switched off while the names were being asked about: nothing is renamed.
+    Names.wanted = false
+    check(Names.rename(w, [(was: "Old", now: "New")], expect: ["New": 60]) == 0 && n("SELECT COUNT(*) FROM plays WHERE artist = 'Old'") == 20 && n("SELECT COUNT(*) FROM spelled") == 0,
+          "names: switched off before the rename, nothing is renamed", "\(n("SELECT COUNT(*) FROM plays WHERE artist = 'Old'")) old")
+    Names.wanted = true
+    check(Names.rename(w, [(was: "Old", now: "New")], expect: ["New": 60]) == 1 && n("SELECT COUNT(*) FROM plays WHERE artist = 'New'") == 60, "names: (control) switched on, it is")
+    // C. The names say something else now (the old name goes to a third): a play kept under the name it was renamed to is
+    // still that play.
+    check(put(rows, ["Old": "Third"]) == 0 && n("SELECT COUNT(*) FROM plays") == 60, "names: a renamed play sent again while its first name goes to a third name is not kept a second time", "\(n("SELECT COUNT(*) FROM plays")) plays")
+    check(put([Row(uts: 90000, artist: "Old", album: "One", track: "t0", image: nil)], ["Old": "Third"]) == 1 && n("SELECT COUNT(*) FROM plays WHERE artist = 'Third'") == 1 && n("SELECT COUNT(*) FROM spelled WHERE artist = 'Third' AND was = 'Old'") == 1,
+          "names: (control) a new play under that name goes to the third, its own name beside it")
+    check(HistoryFile.holds(w, from: 0, to: 80000, rows) == true, "names: (control) and the stretch still holds as the plays Last.fm sent")
+    sqlite3_close(w)
+}
+
 // The catch-up (HistorySync.catchUp, CatchUpRun): three weeks away, 1,500 plays on eight pages, newest first, and the
 // request for page 3 fails once. The way it was (the mark is the newest play in the file) never asks for pages 3 to 8
 // again; with the mark kept apart, and moved only by a whole catch-up, the next one brings them all.

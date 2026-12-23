@@ -254,14 +254,14 @@ struct ScrobbleSettingsPage: View {
             }
             .padding(.horizontal, S.margin)
             // One name per artist, as Last.fm lists them (LFMNames.swift), and the way back: off, every play is under the
-            // name it was sent with again, and stays so.
+            // name it was sent with again, and stays so. While the file is made to follow, the row says so; a press then is
+            // taken as his say at once (the switch shows it) and carried out after what is under way.
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "history")
                 Toggle(isOn: Binding(get: { HistorySync.shared.namesOn }, set: { HistorySync.shared.setNames(on: $0) })) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Last.fm's artist names").font(.zune(.body)).foregroundStyle(.white)
-                        Text(HistorySync.shared.namesOn ? "One name for each artist, as Last.fm lists them" : "Every play under the name it was sent with")
-                            .font(.zune(.subheadline)).foregroundStyle(Z.subtle)
+                        Text("Combine artist spellings").font(.zune(.body)).foregroundStyle(.white)
+                        Text(namesLine).font(.zune(.subheadline)).foregroundStyle(Z.subtle)
                     }
                 }
                 .toggleStyle(WPToggle())
@@ -297,6 +297,12 @@ struct ScrobbleSettingsPage: View {
             .padding(.horizontal, S.margin)
         }
         .buttonStyle(Tilt())
+    }
+    private var namesLine: String {
+        let h = HistorySync.shared
+        if h.namesWorking { return h.namesOn ? "Combining spellings…" : "Separating spellings…" }
+        if h.namesOn, h.namesAwaited { return "Not combined yet. It will be at the next refresh." }
+        return h.namesOn ? "Different spellings of an artist count as one, as on Last.fm" : "Each spelling counts as its own artist"
     }
     private var libraryOK: Bool { LastFM.shared.mock ? account.signedIn : Scrobbler.shared.library == .authorized }
     private var accountLine: String {
