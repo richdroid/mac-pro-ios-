@@ -331,8 +331,9 @@ struct TitlePage: View {
     }
     // The page's words, under the card or beside it.
     func words<C: View>(@ViewBuilder _ content: () -> C) -> some View {
-        ScrollViewReader { sp in
-            ScrollView { content() }
+        let page = content()
+        return ScrollViewReader { sp in
+            ScrollView { page }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
                 // The build's film of an episode's row thrown from this page ("-openEpisodes YES", under a pose): the episodes
