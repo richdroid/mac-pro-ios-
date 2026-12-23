@@ -701,6 +701,7 @@ do {
     // Put back with a play there under both names (a file an earlier build doubled): the renamed copy goes, nothing is refused.
     Names.run(w, "INSERT INTO plays(uts, artist, album, track, day, hour, month) VALUES(1000, 'Old', 'One', 't0', 0, 0, 0)")
     Names.run(w, "INSERT INTO plays(uts, artist, album, track, day, hour, month) VALUES(1400, 'Old', 'One', 't2', 0, 0, 0)")
+    HistoryFile.exec(w, "INSERT OR REPLACE INTO meta(k, v) VALUES('namesDay', '20261223')")
     check(Names.undo(w), "review: put back although two plays are there under both names")
     check(n("SELECT COUNT(*) FROM plays") == 27 && n("SELECT COUNT(*) FROM plays WHERE artist = 'Old'") == 11 && n("SELECT COUNT(*) FROM plays WHERE artist = 'New'") == 10 && n("SELECT COUNT(*) FROM spelled") == 0,
           "review: every play once, under the name it was sent with", "\(n("SELECT COUNT(*) FROM plays")) plays, \(n("SELECT COUNT(*) FROM plays WHERE artist = 'Old'")) old")
