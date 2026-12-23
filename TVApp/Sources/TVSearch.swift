@@ -635,12 +635,14 @@ struct SearchPage: View {
                 // up to a second before it comes, and everything that made room for it at the tap stood half done
                 // meanwhile (gate A on r33). iOS says when it starts up; a focus it says nothing about (a keyboard that is
                 // up already) is taken at its word after 0.6 s.
+                #if os(iOS)
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                     guard !KeyboardWarm.warming else { return }
                     keysComing = true
                     if focused { barAway = true }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keysComing = false }
+                #endif
                 .onChange(of: focused) { _, on in
                     if on {
                         if keysComing { barAway = true }
