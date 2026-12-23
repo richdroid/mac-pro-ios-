@@ -193,6 +193,8 @@ private struct StatsPage<C: View>: View {
     let title: String
     let byline: String?
     let open: Route?
+    // Whose it is opens them, as on the song's and the album's own pages.
+    var by: Route? = nil
     @ViewBuilder let rest: () -> C
     var body: some View {
         VStack(alignment: .leading, spacing: S.section) {
@@ -207,7 +209,10 @@ private struct StatsPage<C: View>: View {
                 } else {
                     Text(title).font(.zune(size: S.large, .light)).foregroundStyle(.white).lineLimit(2)
                 }
-                if let byline { Text(byline).font(.zune(.body)).foregroundStyle(Z.subtle).lineLimit(1) }
+                if let byline, let by {
+                    Opens(route: by) { Text(byline).font(.zune(.body)).foregroundStyle(Z.subtle).lineLimit(1).fliesName(byline, size: 17, .regular).frame(minHeight: 32, alignment: .leading) }
+                        .accessibilityHint("Opens the artist")
+                } else if let byline { Text(byline).font(.zune(.body)).foregroundStyle(Z.subtle).lineLimit(1) }
             }
             .padding(.horizontal, S.margin)
             rest()
@@ -232,7 +237,7 @@ struct SongStats: View {
     private var store: Store { Store.shared }
     var body: some View {
         if let s = store.shown {
-            StatsPage(title: s.title, byline: s.artist, open: .track(s)) {
+            StatsPage(title: s.title, byline: s.artist, open: .track(s), by: .artist(s.artist)) {
                 BigFigures(items: [
                     stats.track?.listeners.map { (compact($0), "listeners") },
                     stats.track?.plays.map { (compact($0), "plays on Last.fm") },
@@ -302,7 +307,7 @@ struct AlbumStats: View {
     var body: some View {
         if let s = store.shown, !s.album.isEmpty {
             let mine = HistorySync.shared.complete ? (stats.albumStory?.plays ?? stats.album?.userPlays) : (stats.album?.userPlays ?? stats.albumStory?.plays)
-            StatsPage(title: s.album, byline: s.artist, open: .album(s.artist, s.album)) {
+            StatsPage(title: s.album, byline: s.artist, open: .album(s.artist, s.album), by: .artist(s.artist)) {
                 BigFigures(items: [
                     stats.album?.listeners.map { (compact($0), "listeners") },
                     stats.album?.plays.map { (compact($0), "plays on Last.fm") },
@@ -316,16 +321,19 @@ struct AlbumStats: View {
                     let peak = max(counts.values.max() ?? 1, 1)
                     VStack(alignment: .leading, spacing: S.head) {
                         SectionHead(text: "songs")
-                        VStack(spacing: 10) {
+                        // Each opens its song, as on the album's own page: the same press, the same turn, the name flying to the title.
+                        VStack(spacing: 0) {
                             ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
                                 let n = counts[t.title.lowercased()] ?? 0
                                 let on = t.title.lowercased() == s.title.lowercased()
+                                Opens(route: .track(Scrobble.song(artist: s.artist, title: t.title, album: s.album, image: s.image)), seed: s.art) {
                                 HStack(spacing: S.gap) {
                                     Text("\(i + 1)").font(.zune(size: 22, .light)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 30, alignment: .trailing)
                                     VStack(alignment: .leading, spacing: 4) {
                                         // WP's list item (25.333 px Semilight); the song on now in the accent, never bold (run 157 early review).
                                         // (Open flat a section's list item, 22, as every list there.)
                                         Text(t.title).font(.zune(size: w8 ? 22 : 25.333, .light)).foregroundStyle(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white)).lineLimit(1)
+                                            .fliesName(t.title, size: w8 ? 22 : 25.333, .light)
                                         GeometryReader { g in
                                             Rectangle().fill(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white.opacity(0.5)))
                                                 .frame(width: n > 0 ? max(2, g.size.width * CGFloat(n) / CGFloat(peak)) : 0, height: 3)
@@ -334,7 +342,10 @@ struct AlbumStats: View {
                                     // Unplayed: the slot left empty, never a dash that stays (warden #82); nor a 2 pt speck for a bar.
                                     Text(n > 0 ? number(n) : " ").font(.zune(size: w8 ? 15 : 18)).monospacedDigit().foregroundStyle(Z.subtle)
                                 }
+                                .padding(.vertical, 5)
+                                }
                                 .accessibilityElement(children: .combine)
+                                .modifier(FilmAim(name: i < 2 ? "now-song\(i + 1)" : ""))
                             }
                         }
                     }
@@ -350,11 +361,18 @@ struct AlbumStats: View {
 struct TagsBlock: View {
     let tags: [String]
     let reach: (tag: String, reach: Int)?
+    @Environment(\.openRoute) private var open
     var body: some View {
         if !tags.isEmpty {
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "tags")
-                Text(tags.joined(separator: "  ")).font(.zune(.title2, .light)).foregroundStyle(.white.opacity(0.9)).fixedSize(horizontal: false, vertical: true)
+                // Each opens its page, as the tags on a song's own page do (they were one line of dead words here).
+                FlowRow(spacing: 14) {
+                    ForEach(tags, id: \.self) { t in
+                        Button { open.tag(t) } label: { Text(t).font(.zune(.title2, .light)).foregroundStyle(.white.opacity(0.9)).frame(minHeight: 36).contentShape(Rectangle()) }
+                            .buttonStyle(Tilt())
+                    }
+                }
                 if let r = reach, tags.contains(r.tag) {
                     Text("\(compact(r.reach)) people listen to \(r.tag) on Last.fm").font(.zune(size: 18)).foregroundStyle(Z.subtle)
                 }

@@ -8,6 +8,8 @@ struct ReportPage: View {
     let days: Int
     // Any stretch he chose (#61): its bounds and its name; nil for the rolling week or month.
     var span: (from: Int, to: Int, name: String)? = nil
+    // The stretch Charts stood on (its "report" word), set against what Charts sets it against.
+    var stretch: Stretch? = nil
     @State private var r: Report?
     struct Report {
         var plays = 0, before = 0, secs: Int?
@@ -17,8 +19,8 @@ struct ReportPage: View {
         var days = 1
     }
     private var store: Store { Store.shared }
-    private var name: String { span?.name ?? (days == 7 ? "this week" : "this month") }
-    private var spanWord: String { span != nil ? "days" : days == 7 ? "week" : "month" }
+    private var name: String { stretch?.name ?? span?.name ?? (days == 7 ? "this week" : "this month") }
+    private var before: String { stretch?.before ?? (span != nil ? "the days before" : days == 7 ? "the week before" : "the month before") }
     @Environment(\.paneLayout) private var pane
     var body: some View {
         // Open flat, a Windows 8.1 hub like every other page there (run 144 whole-app review, blocker 2: the report was the
@@ -100,17 +102,23 @@ struct ReportPage: View {
             // Charts' wording and form, one for one thing: "↑ 12%" over "vs the week before" (it read "+15%" over "on the
             // week before" here; run 185, walk-start-portrait 29 s). The arrow is drawn as Charts draws it (Figure).
             // A change that rounds to nothing is "level" over "with the week before", the tiles' words for it (it read "↑ 0%").
-            let span = r.days == 1 ? "day" : spanWord
-            out.append(p == 0 ? ("level", "with the \(span) before") : ((p > 0 ? "↑ " : "↓ ") + "\(abs(p))%", "vs the \(span) before"))
+            let than = r.days == 1 ? "the day before" : before
+            out.append(p == 0 ? ("level", "with " + than) : ((p > 0 ? "↑ " : "↓ ") + "\(abs(p))%", "vs " + than))
         }
         if let s = r.secs { out.append((s >= 3600 ? "\(number(s / 3600)) h" : "\(max(1, s / 60)) min", "listening")) }
-        if let b = r.busiest { out.append((b.day.formatted(.dateTime.weekday(.wide)).lowercased(), b.plays < 1000 ? "busiest, \(plays(b.plays))" : "busiest, \(number(b.plays))")) }
+        if let b = r.busiest { out.append((Self.said(b.day, of: r.days), b.plays < 1000 ? "busiest, \(plays(b.plays))" : "busiest, \(number(b.plays))")) }
         out.append((number(r.distinct.artists), r.distinct.artists == 1 ? "artist" : "artists"))
         out.append((number(r.distinct.albums), r.distinct.albums == 1 ? "album" : "albums"))
         out.append((number(r.distinct.tracks), r.distinct.tracks == 1 ? "song" : "songs"))
         // An eighth, so the figures fill their rows in every posture (they were seven: "monday" stood on a row of its own).
         if out.count % 2 == 1, r.days > 1 { out.insert((number(Int((Double(r.plays) / Double(r.days)).rounded())), "plays a day"), at: min(1, out.count)) }
         return out
+    }
+    // The busiest day: a weekday names it within a week; in anything longer there are several mondays, so its date does.
+    private static func said(_ d: Date, of days: Int) -> String {
+        if days <= 7 { return d.formatted(.dateTime.weekday(.wide)).lowercased() }
+        let sameYear = Calendar.current.isDate(d, equalTo: Clock.now, toGranularity: .year)
+        return (sameYear ? d.formatted(.dateTime.month(.abbreviated).day()) : d.formatted(.dateTime.month(.abbreviated).day().year())).lowercased()
     }
     // The one that led, large: its cover, its name, his plays.
     @ViewBuilder private func lead(_ what: String, _ e: Entry?) -> some View {
@@ -136,10 +144,12 @@ struct ReportPage: View {
     }
     private func load() async {
         let now = Int(Clock.now.timeIntervalSince1970) + 1
-        let to = span?.to ?? now
+        let to = stretch?.to ?? span?.to ?? now
         // His days (LocalDay.last, the one rule): "this week" here is the week tile's seven days and Charts' "7 days".
-        let from = span?.from ?? LocalDay.last(days: days, now: now - 1).from, prev = from - (to - from)
-        let dayCount = max(1, Int((Double(to - from) / 86400).rounded(.up)))
+        let from = stretch?.from ?? span?.from ?? LocalDay.last(days: days, now: now - 1).from, prev = from - (to - from)
+        // All time begins with his first play, not in 1970 ("plays a day" is over the days he has listened).
+        let counted = from > 0 ? from : (store.insights.days.keys.min().map { Int(LocalDay.date($0).timeIntervalSince1970) } ?? from)
+        let dayCount = Stretch(from: counted, to: to, prevFrom: 0, prevTo: 0, name: "", before: "").days
         let db = HistoryDB.reader
         let median = await db.medianLength()
         var x = Report()
@@ -153,11 +163,11 @@ struct ReportPage: View {
         // The stretch before, by the one rule (LFMCalendar.swift): his same days one stretch earlier, up to the same time of
         // day, exactly as Charts and the tile that opens this page count it; a stretch chosen by date is set against the
         // same length before it (Charts' own way for those).
-        let b = span == nil ? LocalDay.before(days: days, now: now - 1) : (from: prev, to: from)
-        x.before = await db.between(b.from, b.to)
+        let b = stretch.map { (from: $0.prevFrom, to: $0.prevTo) } ?? (span == nil ? LocalDay.before(days: days, now: now - 1) : (from: prev, to: from))
+        x.before = b.to > b.from ? await db.between(b.from, b.to) : 0
         x.distinct = await db.distinct(from: from, to: to)
         let today = LocalDay.today, last = LocalDay.key(to - 1)
-        if let best = (0..<dayCount).map({ (last - $0, store.insights.days[last - $0] ?? 0) }).max(by: { $0.1 < $1.1 }), best.1 > 0 {
+        if dayCount > 1, let best = (0..<dayCount).map({ (last - $0, store.insights.days[last - $0] ?? 0) }).max(by: { $0.1 < $1.1 }), best.1 > 0 {
             x.busiest = (Clock.now.addingTimeInterval(-Double(today - best.0) * 86400), best.1)
         }
         // Before the turn: set at once and the turn told (it waits for this); after it, faded in.

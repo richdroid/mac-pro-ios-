@@ -451,7 +451,7 @@ private struct WP7ContextMenu: View {
                             .lineLimit(1)
                             .padding(.horizontal, 24).padding(.vertical, 10)
                             .frame(maxWidth: .infinity, minHeight: Self.itemH, alignment: .leading)
-                            .modifier(FilmAim(name: c.wp.hasSuffix("to start") || c.wp.hasSuffix("from start") ? "menu-pin" : ""))
+                            .modifier(FilmAim(name: c.wp.hasSuffix("to start") || c.wp.hasSuffix("from start") ? "menu-pin" : c.wp.hasSuffix("love") ? "menu-love" : ""))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -491,7 +491,7 @@ private struct W8Flyout: View {
                     Text(c.w8).font(.w8UI(16)).foregroundStyle(.black)
                         .padding(.horizontal, 20)
                         .frame(width: w, height: 40, alignment: .leading)
-                        .modifier(FilmAim(name: c.wp.hasSuffix("to start") || c.wp.hasSuffix("from start") ? "menu-pin" : ""))
+                        .modifier(FilmAim(name: c.wp.hasSuffix("to start") || c.wp.hasSuffix("from start") ? "menu-pin" : c.wp.hasSuffix("love") ? "menu-love" : ""))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(W8Press())

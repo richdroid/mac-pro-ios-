@@ -376,6 +376,17 @@ struct Profile: Sendable, Equatable {
         guard !loadingMore, !reachedEnd, let oldest = recent.last?.date else { return }
         loadingMore = true
         defer { loadingMore = false }
+        // His whole history is on the phone: the next hundred from there, at once and with no network (the list stopped at its
+        // first page underground, and said nothing).
+        if sync.complete, let kept = await HistoryDB.pages.known({ $0.older(than: Int(oldest.timeIntervalSince1970), limit: 100) }), !kept.isEmpty {
+            let hearts = Set(Loved.kept().map { Self.key($0.artist, $0.title) })
+            let more = kept.map { r in
+                Scrobble(id: "\(r.uts)|\(r.artist)|\(r.track)", title: r.track, artist: r.artist, album: r.album, image: r.image, date: Date(timeIntervalSince1970: TimeInterval(r.uts)),
+                         nowPlaying: false, loved: hearts.contains(Self.key(r.artist, r.track)), url: nil)
+            }
+            recent += more; if queued != nil { queued! += more }
+            return
+        }
         if let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "100", "extended": "1", "to": "\(Int(oldest.timeIntervalSince1970) - 1)"], fresh: 3600) {
             let more = j["recenttracks"]["track"].array.map(Scrobble.parse).filter { !$0.nowPlaying }
             if more.isEmpty { reachedEnd = true } else { recent += more; if queued != nil { queued! += more } }
