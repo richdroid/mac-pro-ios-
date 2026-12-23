@@ -246,7 +246,7 @@ struct HistoryView: View {
             if points.isEmpty {
                 if failed {
                     ContentUnavailableView {
-                        Label(Phrase.macAway, systemImage: "wifi.exclamationmark")
+                        AwayLabel()
                     } actions: {
                         Button("Try again") { Task { await load() } }.buttonStyle(.bordered)
                     }

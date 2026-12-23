@@ -253,6 +253,23 @@ enum APIError: LocalizedError {
         case .status(let code): return Self.say(code)
         }
     }
+    static let unsure = "No answer from the Mac, so it may have been done. Look before doing it again."
+    // A refusal as an error: the Mac's own reason when it gave one, else what the code means.
+    static func reply(_ code: Int, _ d: Data) -> APIError {
+        let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+        guard code != 401, code != 403, !Wire.noDashboard(code, d), let why = (o?["error"] ?? o?["say"]) as? String, !why.isEmpty else { return code == 401 ? .signInNeeded : .status(code) }
+        // The dashboard's own fault, in its own words ("spawn EAGAIN"), is no use to him.
+        if o?["reason"] as? String == "bridge-error", !why.contains(" ") || why.range(of: "undefined|null|spawn|ENOENT|EAGAIN|JSON|token", options: .regularExpression) != nil { return .status(500) }
+        return .message(plain(why))
+    }
+    // The Mac's words, with none of its plumbing: what it calls the bridge is the Mac dashboard here.
+    static func plain(_ t: String) -> String {
+        if t == "not a running app" { return "It isn’t open any more." }
+        if t == "Only through Tailscale." { return "That only works through Tailscale." }
+        if t == "unknown action" { return say(404) }
+        return t.replacingOccurrences(of: "The Mac’s bridge", with: "The Mac dashboard").replacingOccurrences(of: "The bridge", with: "The Mac dashboard").replacingOccurrences(of: "the bridge", with: "the Mac dashboard")
+            .replacingOccurrences(of: "Serve still isn’t pointing at the Mac dashboard", with: "The phone link still isn’t set up").replacingOccurrences(of: "Serve points at the Mac dashboard again", with: "The phone link is set up again")
+    }
     static func say(_ code: Int) -> String {
         switch code {
         case 401: return "Sign in to the Mac Pro."
@@ -270,7 +287,7 @@ enum APIError: LocalizedError {
 // Talks to the dashboard. The Tailscale address needs no login; the public link uses the access code.
 struct API {
     let base: URL
-    var session: URLSession = .shared
+    var session: Wire = .shared
 
     private func request(_ path: String, method: String = "GET") -> URLRequest {
         var r = URLRequest(url: URL(string: path, relativeTo: base)!)
@@ -363,9 +380,7 @@ struct API {
         let (data, response) = try await session.data(for: r)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         if code == 200 { return data }
-        let err = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-        if code == 401 { throw APIError.signInNeeded }
-        throw err.map(APIError.message) ?? APIError.status(code)
+        throw APIError.reply(code, data)
     }
 
     // Hands an app package to the Mac's library, ready to seed.
@@ -377,7 +392,7 @@ struct API {
         r.timeoutInterval = 600
         let (data, response) = try await session.upload(for: r, fromFile: file)
         if (response as? HTTPURLResponse)?.statusCode == 200 { return }
-        throw APIError.message((try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? "The Mac refused that file.")
+        throw APIError.reply((response as? HTTPURLResponse)?.statusCode ?? 0, data)
     }
 
     // A small file from the Mac, such as an app's icon.
@@ -474,14 +489,20 @@ struct API {
 
     // Secrets are encrypted here, to a one-time offer from the Mac, before they leave the phone.
     func sendSealed(_ name: String, secret: String, extra: [String: Any] = [:]) async throws {
-        let (data, _) = try await session.data(for: request("/api/seal"))
+        let (data, resp) = try await session.data(for: request("/api/seal"))
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw APIError.reply(code, data) }
         guard let offer = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let nonce = offer["nonce"] as? String, let jwk = offer["jwk"] as? [String: Any],
               let n = jwk["n"] as? String, let e = jwk["e"] as? String else { throw APIError.badResponse }
         let plain = try JSONSerialization.data(withJSONObject: ["secret": secret, "nonce": nonce])
         var body = extra
         body["sealed"] = try Sealer.encrypt(plain, modulus: n, exponent: e).base64EncodedString()
-        try await action(name, body)
+        do { try await action(name, body) }
+        // Sent, and no word back: it may well have been done, and a password typed twice goes wherever the Mac's typing
+        // then goes. Never "not typed", never "try again".
+        catch let e as URLError where [.timedOut, .networkConnectionLost].contains(e.code) { throw APIError.message(APIError.unsure) }
+        catch APIError.status(let c) where [502, 504].contains(c) { throw APIError.message(APIError.unsure) }
     }
 }
 

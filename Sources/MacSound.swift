@@ -54,7 +54,7 @@ struct MacSoundSection: View {
             if feed.value == nil {
                 // Before the first answer: the card at its full two-row height, so nothing under it moves when it lands
                 // (gate 12-14). The Mac out of reach says so in the first row.
-                if feed.away { Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary) }
+                if feed.away { AwayLabel().foregroundStyle(.secondary) }
                 else { outputRow(nil).redacted(reason: .placeholder).disabled(true) }
                 volumePlaceholder
             } else {
@@ -65,7 +65,8 @@ struct MacSoundSection: View {
         } header: { Text("Sound") }
         .id("sound")
         .disabled(feed.away)
-        .taskInFront { await feed.loop(model, every: 10) }
+        // At once what the Mac read last, then as it is now, every few seconds (the plain ask can be ten minutes old).
+        .taskInFront { await feed.read(model.api); await feed.loop(model, every: 3, query: "?fresh") }
     }
 
     // Every output as its own row, the one in use ticked (flatten 12-22: they were a menu behind an Output row). Connected
@@ -132,11 +133,13 @@ struct MacSoundSection: View {
         withAnimation(Motion.quick) { picked = o.id; busy = "output"; fail = nil }
         let api = model.api
         Task {
-            let r = try? await api.macDo("/api/mac/audio/select", ["id": o.id], timeout: 30)
+            let r = await api.macTell("/api/mac/audio/select", ["id": o.id], timeout: 30)
             await feed.read(api, query: "?fresh")
+            // No answer, but the Mac's own list says it plays there now: it happened.
+            let so = r.done || (r.unheard && feed.value?.outputs.first { $0.current == true }?.id == o.id)
             withAnimation(Motion.quick) {
                 busy = nil
-                if r?.done != true { picked = before; fail = r?.error ?? r?.say ?? "The Mac didn’t switch to \(MacMusicSection.plain(o.name))." }
+                if !so { picked = before; fail = r.error ?? r.say ?? "The Mac didn’t switch to \(MacMusicSection.plain(o.name))." }
                 else { picked = nil }
             }
         }
@@ -173,11 +176,11 @@ struct MacSoundSection: View {
             var settle = true, ok = true
             while !queued.isEmpty {
                 let body = queued; settle = queuedSettle; queued = [:]
-                let r = try? await api.macDo("/api/mac/audio/volume", body, timeout: 10)
-                ok = r?.done == true
+                let r = await api.macTell("/api/mac/audio/volume", body, timeout: 10)
+                ok = r.done
                 // A later change that got through takes the last failure's words with it (gate B 12-23 N7).
                 if ok, fail != nil { withAnimation(Motion.quick) { fail = nil } }
-                if !ok { withAnimation(Motion.quick) { fail = r?.error ?? r?.say ?? (body["muted"] != nil ? "The Mac didn’t change mute. Try again." : "The Mac didn’t change the volume. Try again.") } }
+                if !ok { withAnimation(Motion.quick) { fail = r.error ?? r.say ?? (body["muted"] != nil ? "The Mac didn’t change mute. Try again." : "The Mac didn’t change the volume. Try again.") } }
             }
             posting = false
             guard settle else { return }

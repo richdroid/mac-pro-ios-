@@ -132,7 +132,7 @@ final class MacFilesStore: ObservableObject {
         fetchTask = (k, task)
     }
     func openOnMac(_ api: API, folder f: MacFolder, entry e: MacFolderList.Entry) async -> MacActionResult? {
-        try? await api.macDo("/api/files/open", ["place": f.place, "path": Self.join(f.path, e.name)], timeout: 20)
+        await api.macTell("/api/files/open", ["place": f.place, "path": Self.join(f.path, e.name)], timeout: 20)
     }
 
     // Fetches one file (or finds the phone's copy) and hands back its URL for Quick Look.
@@ -149,12 +149,12 @@ final class MacFilesStore: ObservableObject {
         // Without a byte for a minute it has stalled; a big file keeps going as long as bytes move.
         r.timeoutInterval = 60
         do {
-            let (tmp, code) = try await download(api.session, r) { [weak self] p in
+            let (tmp, code) = try await download(api.session.session, r) { [weak self] p in
                 Task { @MainActor in if self?.fetching[path] != nil { self?.fetching[path] = .some(p) } }
             }
             guard code == 200 else {
                 try? FileManager.default.removeItem(at: tmp)
-                fetchFailed[path] = code == 404 ? "That file isn’t on the Mac any more." : code == 403 ? "macOS hasn’t let the Mac’s dashboard into this folder yet." : code == 401 ? "The Mac didn’t accept this iPhone. Sign in again." : "The Mac couldn’t send it (error \(code))."
+                fetchFailed[path] = code == 404 ? "That file isn’t on the Mac any more." : code == 403 ? "macOS hasn’t let the Mac’s dashboard into this folder yet." : code == 401 ? "The Mac didn’t accept this iPhone. Sign in again." : [502, 503, 504].contains(code) ? APIError.say(503) : "The Mac couldn’t send it. Try again in a moment."
                 return nil
             }
             let fm = FileManager.default
@@ -166,7 +166,7 @@ final class MacFilesStore: ObservableObject {
         } catch is CancellationError {
             return nil
         } catch {
-            fetchFailed[path] = MacFiles.unreachable(error) ? Phrase.macAway : "The file didn’t arrive. Try again."
+            fetchFailed[path] = MacFiles.unreachable(error) ? AppModel.say(error) : "The file didn’t arrive. Try again."
             return nil
         }
     }

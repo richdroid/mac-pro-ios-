@@ -88,6 +88,8 @@ struct AlertBanner: View {
         else if a.id == OTAInstaller.alertID { model.tab = 1; OTAInstaller.shared.wanted = true }
         // Claude usage near its limit: the usage itself, on the Claude tab.
         else if a.kind == "usage" { model.show(tab: 3) }
+        // A window on the Mac's screen: the screen, where it can be seen and closed (Everything says nothing of it).
+        else if a.kind == "window" { model.openScreen() }
         // Claude needs signing in: the sign-in sheet, over Status.
         else if a.kind == "claude" { model.claudeSignIn = true }
         // Anything else (a service down…): Everything, on Status's own stack (flatten 12-22: it changed the tab to Control).
@@ -230,6 +232,10 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
         await update(alerts, notify: true)
     }
 
+    // An alert's id, by what the Mac raises them for (server.js, trackAlert).
+    static func isAlert(_ id: String) -> Bool {
+        id == "several" || id == "disk" || ["temp:", "service:", "tv:", "testflight:", "youtube:", "credits:", "window:", "usage:", "session:", "ios:"].contains { id.hasPrefix($0) }
+    }
     private func update(_ alerts: [Status.Alert], notify: Bool) async {
         let now = Date().timeIntervalSince1970
         var ledger = UserDefaults.standard.dictionary(forKey: Self.ledgerKey) as? [String: Double] ?? [:]
@@ -241,7 +247,9 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
 
         var live = Set(alerts.map(\.id))
         if !alerts.isEmpty { live.insert("several") }
-        let over = await center.deliveredNotifications().map(\.request.identifier).filter { !live.contains($0) }
+        // Only the alerts' own: this took every other one of the Mac's off the Lock Screen too ("Something at home needs
+        // you", what a restart left undone, the music), sometimes before he had seen it (12-23).
+        let over = await center.deliveredNotifications().map(\.request.identifier).filter { !live.contains($0) && Self.isAlert($0) }
         if !over.isEmpty { center.removeDeliveredNotifications(withIdentifiers: over) }
 
         // The Mac sends the real notification now, the moment something changes. This check is only the fallback, for
@@ -290,7 +298,9 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
         // Handoff from the Mac's Console: the page it names, opened as its link would be.
         // 12-02: kept as pending and posted, as an alert is: a tap that launched the app opens it once the app is up (the
         // system's open after a guessed 0.8 s could land before the window, or ask "Open in Mac Pro?").
-        if let l = response.notification.request.content.userInfo["link"] as? String, let u = URL(string: l), u.scheme == "macproapp" {
+        // What a check found needs him is named on Everything, not on Status, where its link leads.
+        let page = ["mac-cycle", "home-health"].contains(id) ? "macproapp://health" : response.notification.request.content.userInfo["link"] as? String
+        if let l = page, let u = URL(string: l), u.scheme == "macproapp" {
             Self.pendingLink = u
             DispatchQueue.main.async { NotificationCenter.default.post(name: Self.openLink, object: u) }
             done(); return
