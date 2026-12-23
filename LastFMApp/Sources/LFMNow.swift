@@ -138,14 +138,20 @@ struct TroubleNote: View {
 // WP7's indeterminate progress (the PerformanceProgressBar): five small dots in the accent crossing the page's top, quick
 // in from the left, slow through the middle, quick out at the right, one after another. Never a centred wheel on an
 // empty page (audit item 20: the system's activity wheel alone for seconds, scroll-foot 9.85-12.6 s).
+// Its numbers are the toolkit's own (animation-sources D1, D2: Silverlight Toolkit WindowsPhone71 Themes/Generic.xaml, the
+// PerformanceProgressBar template): the whole loop 4.4 s; each dot's run 2.5 s, a third of the width by 0.5 s
+// (ExponentialEase out, exponent 1), two thirds by 2.0 s (linear), off the far edge by 2.5 s (ExponentialEase in, exponent 1),
+// seen only for its run; the dots start 0.2 s apart; the bar fades in over 0.25 s. `wait`: how long the page has to be
+// waiting before the dots show at all, 0.5 s (his 12-02 ruling: never at once); 0 where the caller has already waited.
+// Not built: the 0.75 s fade out (D2). What the dots stood for arrives in their place, and nothing fades over it.
 struct WPDots: View {
+    var wait = 0.5
     var body: some View {
-        // WP's indeterminate progress, five dots that run in from the left, drift across the middle and run out to the
-        // right. Run by Core Animation in the render server (run 173, #42: as a Canvas redrawn every frame in a TimelineView
+        // Run by Core Animation in the render server (run 173, #42: as a Canvas redrawn every frame in a TimelineView
         // each loading page's dots drew on the main thread and waited on the render server's surfaces: pivot-charts-
         // portrait's 1,163 ms stall at launch was RBLayer display in wait_image_queue, seven stretches' dots at once).
         #if canImport(UIKit)
-        DotsLayer()
+        DotsLayer(wait: wait)
             .frame(height: 12)
             .frame(maxWidth: .infinity)
             .allowsHitTesting(false)
@@ -157,11 +163,19 @@ struct WPDots: View {
 }
 #if canImport(UIKit)
 private struct DotsLayer: UIViewRepresentable {
-    func makeUIView(context: Context) -> DotsView { DotsView() }
+    let wait: Double
+    func makeUIView(context: Context) -> DotsView { let v = DotsView(); v.wait = wait; return v }
     func updateUIView(_ v: DotsView, context: Context) {}
     final class DotsView: UIView {
+        var wait = 0.5
         private var dots: [CALayer] = []
         private var laidFor: CGFloat = -1
+        // The toolkit's figures, in seconds.
+        private static let loop = 4.4, run = 2.5, inBy = 0.5, acrossBy = 2.0, apart = 0.2, fadeIn = 0.25
+        // ExponentialEase with exponent 1, f(t) = (e^t - 1) / (e - 1), as a cubic through its end slopes (0.582 and 1.582);
+        // off the true curve by 0.003 at most. Out is its mirror.
+        private static let expIn = CAMediaTimingFunction(controlPoints: 1.0 / 3, 0.194, 2.0 / 3, 0.473)
+        private static let expOut = CAMediaTimingFunction(controlPoints: 1.0 / 3, 0.527, 2.0 / 3, 0.806)
         override init(frame: CGRect) {
             super.init(frame: frame)
             isUserInteractionEnabled = false
@@ -169,6 +183,8 @@ private struct DotsLayer: UIViewRepresentable {
             for _ in 0..<5 {
                 let d = CALayer(); d.backgroundColor = UIColor(S.accent).cgColor
                 d.bounds = CGRect(x: 0, y: 0, width: 4, height: 4)
+                // Unseen except during its run.
+                d.opacity = 0
                 layer.addSublayer(d); dots.append(d)
             }
         }
@@ -178,23 +194,30 @@ private struct DotsLayer: UIViewRepresentable {
             super.layoutSubviews()
             let w = bounds.width
             guard window != nil, w > 0, w != laidFor else { return }
+            // A new width (a fold, a turn) lays the runs out again without the wait: the dots were already showing.
+            let first = laidFor < 0
             laidFor = w
-            let now = CACurrentMediaTime()
+            let start = layer.convertTime(CACurrentMediaTime(), from: nil) + (first ? wait : 0)
+            if first {
+                layer.removeAnimation(forKey: "show")
+                let show = CABasicAnimation(keyPath: "opacity")
+                show.fromValue = 0; show.toValue = 1; show.duration = Self.fadeIn
+                show.beginTime = start; show.fillMode = .backwards
+                layer.add(show, forKey: "show")
+            }
+            let l = Self.loop
             for (i, d) in dots.enumerated() {
                 d.removeAllAnimations()
-                d.position = CGPoint(x: -20, y: bounds.midY)
+                d.position = CGPoint(x: 0, y: bounds.midY)
                 let x = CAKeyframeAnimation(keyPath: "position.x")
-                // In (0-0.22): eased in from off the left to 40 %; across (0.22-0.6): 40 % to 60 %; out (0.6-0.82): past
-                // the right; then gone until the next round. Each dot 9 pt behind the one before, 0.13 s later.
-                x.values = [-0.05, 0.4, 0.6, 1.1, 1.1].map { $0 * w - CGFloat(i) * 9 }
-                x.keyTimes = [0, 0.22, 0.6, 0.82, 1]
-                x.timingFunctions = [CAMediaTimingFunction(controlPoints: 0.215, 0.61, 0.355, 1), CAMediaTimingFunction(name: .linear),
-                                     CAMediaTimingFunction(controlPoints: 0.55, 0.055, 0.675, 0.19), CAMediaTimingFunction(name: .linear)]
+                x.values = [0, w / 3, w * 2 / 3, w + 4, w + 4]
+                x.keyTimes = [0, Self.inBy / l, Self.acrossBy / l, Self.run / l, 1].map { NSNumber(value: $0) }
+                x.timingFunctions = [Self.expOut, CAMediaTimingFunction(name: .linear), Self.expIn, CAMediaTimingFunction(name: .linear)]
                 let o = CAKeyframeAnimation(keyPath: "opacity")
-                o.values = [1, 0]; o.keyTimes = [0, 0.82, 1]; o.calculationMode = .discrete
+                o.values = [1, 0]; o.keyTimes = [0, NSNumber(value: Self.run / l), 1]; o.calculationMode = .discrete
                 let g = CAAnimationGroup()
-                g.animations = [x, o]; g.duration = 2.4; g.repeatCount = .infinity
-                g.beginTime = now + Double(i) * 0.13; g.fillMode = .backwards
+                g.animations = [x, o]; g.duration = l; g.repeatCount = .infinity
+                g.beginTime = start + Double(i) * Self.apart
                 d.add(g, forKey: "run")
             }
         }

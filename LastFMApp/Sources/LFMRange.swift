@@ -283,7 +283,10 @@ struct WPLoopColumn: View {
                     face(v, on: v == value)
                         .frame(width: cell, height: cell)
                         .contentShape(Rectangle())
-                        .onTapGesture { withAnimation(.easeOut(duration: 0.25)) { pos = i } }
+                        // A tapped cell comes to the middle over 500 ms on ExponentialEase in-out, exponent 2 (animation-sources D4:
+                        // Silverlight Toolkit Primitives/LoopingSelector.cs:31-37), here a cubic through that ease's first and
+                        // middle slopes (0.313 and 2.31).
+                        .onTapGesture { withAnimation(.timingCurve(0.655, 0.205, 0.345, 0.795, duration: 0.5)) { pos = i } }
                         .id(i)
                 }
             }
