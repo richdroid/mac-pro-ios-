@@ -127,6 +127,7 @@ struct DeviceTab: View {
     // is here (it said "Awake" beside the Remote's "Asleep", gate of 8446178).
     var screenWords: String {
         guard let s = model.status else { return "Awake" }
+        if let w = model.powerAsk?.words { return w }
         if s.screen == "asleep" { return "Asleep" }
         if let a = s.away { return a.line }
         if s.comingOn { return TVStatus.comingOnLine }

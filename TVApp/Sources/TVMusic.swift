@@ -188,8 +188,9 @@ struct MusicTab: View {
     // with the layout's move, never a second copy.
     func songCover(_ m: TVStatus.Music, queue q: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: q ? 10 : 18, style: .continuous)
-        return Cover(url: URL(string: m.art)) { Color.clear }
-            .aspectRatio(1, contentMode: .fill)
+        // Turned with the lip's cover, the names and the wall, on the reading that brings the song: Cover changed by a task of
+        // its own, a step after the lip's (gate A on r31, 3).
+        return Color.clear.overlay { TurnCover(url: URL(string: m.art), blank: .clear) }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipShape(shape)
             // The shape's shadow, drawn under the cover, not a shadow of the cover's pixels (an offscreen pass at every step of
@@ -203,13 +204,17 @@ struct MusicTab: View {
         VStack(alignment: .leading, spacing: 3) {
             // A song that has run out is what played last, not what's on (Q-TV-18, director 12-02).
             if let caption { Text(caption).font(.footnote.weight(.semibold)).foregroundStyle(.secondary) }
+            // The old names out, then the new in, never two printed over each other (gate A on r31, 3).
+            TurnInPlace(id: title + "\u{1}" + more.joined(separator: "\u{1}")) {
+            VStack(alignment: .leading, spacing: 3) {
             Text(title).font(.title2.weight(.bold)).lineLimit(2)
             // Two lines rather than cut ("Sample Albu…" beside Up next's thumbnail, gate B on r2).
             Text(more.filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentTransition(.opacity)
-        .settledAnimation(.easeInOut(duration: 0.25), value: title)
     }
     // Brings Mint's screen for this song to the front of the TV; it sends nothing, the song is already the TV's.
     @ViewBuilder var showOnTV: some View {

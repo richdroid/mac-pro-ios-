@@ -31,30 +31,31 @@ final class SeekQueue: ObservableObject {
     private var spin: Task<Void, Never>?
     private static let hold: TimeInterval = 3
     // Start over is on its way (up to a minute on a slow TV): the bar stays at the start until the player answers. Held for
-    // 3 s only, it went back to the old spot and then to the start again (audit 12-22, item 14).
-    private var waiting = false
+    // 3 s only, it went back to the old spot and then to the start again (audit 12-22, item 14). Which press it is for, so a
+    // late answer to an older one lets nothing go.
+    private(set) var waitingFor: Date?
     private static func key(_ s: TVStatus.Session?) -> String { s?.description.joined(separator: "\n") ?? "" }
     // How far the bar is ahead of where the TV is known to be, in ms.
     func offset(for s: TVStatus.Session?) -> Double { Self.key(s) == film ? Double(pending) * 10000 : 0 }
     // The player's own answer, carried on while it plays, for as long as it's held.
     func held(for s: TVStatus.Session?, at date: Date) -> Double? {
         guard Self.key(s) == film, let a = adopted else { return nil }
-        if waiting { return a.ms }
+        if waitingFor != nil { return a.ms }
         guard date.timeIntervalSince(a.at) < Self.hold else { return nil }
         return a.ms + (s?.playing == true ? date.timeIntervalSince(a.at) * 1000 : 0)
     }
     // A jump to a spot, answered by the TV with where it landed.
     // `untilAnswered`: asked for, not answered yet; held still until adopt or letGo says otherwise.
-    func adopt(_ ms: Double, for s: TVStatus.Session?, untilAnswered: Bool = false) {
+    func adopt(_ ms: Double, for s: TVStatus.Session?, untilAnswered press: Date? = nil) {
         let k = Self.key(s)
         if k != film { reset(k) }
-        waiting = untilAnswered
+        waitingFor = press
         adopted = (ms, Date())
     }
     // The asked-for spot never came: the bar goes back to where the TV says it is, at once.
-    func letGo() { if waiting { waiting = false; adopted = nil } }
+    func letGo(_ press: Date) { if waitingFor == press { waitingFor = nil; adopted = nil } }
     private func reset(_ k: String) {
-        film = k; pending = 0; unsent = 0; generation += 1; adopted = nil; waiting = false
+        film = k; pending = 0; unsent = 0; generation += 1; adopted = nil; waitingFor = nil
         spin?.cancel(); spinning = false
     }
     func add(_ step: Int, for s: TVStatus.Session?, model: TVModel) {
@@ -107,7 +108,7 @@ final class SeekQueue: ObservableObject {
                     model.say("Couldn’t move it")
                 } else if let ms = (answer?["position"] as? NSNumber)?.doubleValue {
                     // Where it landed, and this send's taps let go, together. Later taps stay on top of it.
-                    self.waiting = false
+                    self.waitingFor = nil
                     self.adopted = (ms, Date())
                     self.pending -= n
                     Task { await model.load() }
@@ -602,20 +603,45 @@ enum StremioBack {
             return
         }
         // The bar is at the start the moment it's pressed, and held there until the player says where it landed.
-        q.adopt(0, for: s, untilAnswered: true)
+        let pressed = now
+        q.adopt(0, for: s, untilAnswered: pressed)
+        // The send may take a minute, and its answer can be lost: the TV's own reading that it is back at the start is as good
+        // an answer, and after 20 s with neither the bar goes back to where the TV says it is (gate B on r31, later 7).
+        let seen = Seen()
+        Task {
+            while q.waitingFor == pressed {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard q.waitingFor == pressed else { return }
+                if let v = model.status?.session, v.description == s.description, let p = v.position, let t = v.sampledAt {
+                    let since = t - pressed.timeIntervalSince1970 * 1000
+                    if since > 0, p < since + 4000 {
+                        seen.there = true
+                        q.adopt(p + (v.playing ? max(0, Date().timeIntervalSince1970 * 1000 - t) : 0), for: v)
+                        return
+                    }
+                }
+                if Date().timeIntervalSince(pressed) > 20 {
+                    q.letGo(pressed)
+                    model.say("The TV hasn’t answered yet")
+                    return
+                }
+            }
+        }
         Task {
             do {
                 let d = try await TVBridge.post("player-seek-to", ["ms": 0], timeout: 60)
-                if let ms = ((try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["position"] as? NSNumber)?.doubleValue { q.adopt(ms, for: s) }
-            } catch {
-                q.letGo()
+                if let ms = ((try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["position"] as? NSNumber)?.doubleValue, !seen.there { q.adopt(ms, for: s) }
+            } catch where !seen.there {
+                q.letGo(pressed)
                 Haptic.fire(.fail)
                 model.say("Couldn’t go back to the start")
-            }
+            } catch {}
             await model.load()
-            q.letGo()
+            q.letGo(pressed)
         }
     }
+    // Whether the TV itself has been read back at the start, between the two tasks of a press.
+    private final class Seen { var there = false }
 }
 
 // What Stremio's catalogue knows of each episode beyond the bridge's list: its own description and its running time,

@@ -933,7 +933,7 @@ function chumbyScene(q, s) {
 function tvPose(q, s) {
   const fs = require('fs');
   const json = v => { s.setHeader('content-type', 'application/json'); s.end(typeof v === 'string' ? v : JSON.stringify(v)); return true; };
-  const scene = (q.url.match(/^\/(tour|flickstream|blankbanner|cold|rtvoff|rtvwaking|rtvawayfilm|rtvaway|rcecoff|rasleep|roffline|ryoutubebare|ryoutube|rmintplain|rmidturn|rskip|rpressfail|rpowerstuck|rpower|rsongend|rmint|rcycle|ridle|repisode|rfilm|rjoin|rstall|rnoruntime|realscrub|reallong|real|live|fnormal|fslow|ffail|foffline|falready|fbridgeon|fjoined|slowhome|slowdev|outage|fslowlist|freal|wsparse)(?=\/)/) || [])[1];
+  const scene = (q.url.match(/^\/(tour|flickstream|blankbanner|cold|rtvoff|rtvwaking|rtvawayfilm|rtvaway|rcecoff|rasleep|roffline|ryoutubebare|ryoutube|rmintplain|rmidturn|rskip|rsame|rlost|rseeklost|rawaystuck|raway|rwakecec|rpressfail|rpowerstuck|rpowerslow|rpower|rsongend|rmint|rcycle|ridle|repisode|rfilm|rjoin|rstall|rnoruntime|realscrub|reallong|real|live|fnormal|fslow|ffail|foffline|falready|fbridgeon|fjoined|slowhome|slowdev|outage|fslowlist|freal|wsparse)(?=\/)/) || [])[1];
   if (scene) q.url = q.url.slice(scene.length + 1);
   const path = q.url.split('?')[0], query = new URL(q.url, 'http://x').searchParams;
   // /rmidturn (r26, gate A on r25: the mid-turn wait never logged): Heat, then the song for one reading only, then the home
@@ -952,7 +952,16 @@ function tvPose(q, s) {
   //   /rpowerstuck  the same, the key taken and the TV never going to sleep.
   //   /rsongend     Mint playing behind the home screen, 12 s from its end on the first reading, that same reading ever
   //                 after: the song runs out by the clock alone, and the face must turn whole.
-  if (/^r(skip|pressfail|power|powerstuck|songend)$/.test(scene || '')) {
+  // Round 32:
+  //   /raway        a film paused on the box, the Sony on PlayStation 5; "tv-on" (or the sleep key, as the bridge takes it
+  //                 then) brings the Sony to the box 3 s later.
+  //   /rawaystuck   the same, the Sony never coming over.
+  //   /rpowerslow   rpower with the first reading 4 s late: Power pressed before it, on the kept reading.
+  //   /rsame        Mint playing, next taken and the song never changing.
+  //   /rlost        Mint playing; once any key has been taken, no reading is ever answered again.
+  //   /rseeklost    a film; Start over takes effect 3 s later and its own answer never comes.
+  //   /rwakecec     box and Sony asleep; wake brings the box up at once and the Sony says "coming on" for 28 s.
+  if (/^r(skip|same|lost|seeklost|away|awaystuck|wakecec|pressfail|power|powerstuck|powerslow|songend)$/.test(scene || '')) {
     if (path === '/reset' || !tvPose.press || tvPose.press.scene !== scene) tvPose.press = { scene, song: 0, began: Date.now() - 40000, asleep: false, home: false, first: 0 };
     if (path === '/reset') return json({ ok: true });
     const st = tvPose.press, now = Date.now();
@@ -960,15 +969,32 @@ function tvPose(q, s) {
     if (q.method === 'POST' && path === '/api/tv/key') {
       let b = ''; q.on('data', c => b += c); q.on('end', () => {
         let k = ''; try { k = JSON.parse(b).key; } catch {}
-        if (k === 'next' || k === 'previous') setTimeout(() => { st.song = Math.max(0, st.song + (k === 'next' ? 1 : -1)); st.began = Date.now(); }, 2000);
-        if (scene === 'rpower' && (k === 'sleep' || k === 'wake')) setTimeout(() => { st.asleep = k === 'sleep'; st.home = true; }, 2500);
+        if (scene !== 'rsame' && scene !== 'rlost' && (k === 'next' || k === 'previous')) setTimeout(() => { st.song = Math.max(0, st.song + (k === 'next' ? 1 : -1)); st.began = Date.now(); }, 2000);
+        st.keyed = true;
+        if (scene === 'raway' && k === 'sleep') setTimeout(() => { st.here = true; }, 3000);
+        if (scene === 'rwakecec' && k === 'wake') st.woke = Date.now();
+        if (/^rpower(slow)?$/.test(scene) && (k === 'sleep' || k === 'wake')) setTimeout(() => { st.asleep = k === 'sleep'; st.home = true; }, 2500);
         json({ ok: true });
       });
       return true;
     }
+    if (q.method === 'POST' && path === '/api/tv/tv-on') { q.resume(); if (scene === 'raway') setTimeout(() => { st.here = true; }, 3000); json({ ok: true }); return true; }
+    if (q.method === 'POST' && path === '/api/tv/player-seek-to' && scene === 'rseeklost') { q.resume(); setTimeout(() => { st.began = Date.now() + 3000000; }, 3000); return true; }
     if (path === '/api/tv/status') {
+      if (scene === 'rlost' && st.keyed) return true;
+      if (scene === 'rpowerslow' && !st.first) { st.first = now + 4000; }
+      if (scene === 'rpowerslow' && now < st.first) { setTimeout(() => tvPose(Object.assign(q, { url: '/rpowerslow/api/tv/status' }), s), st.first - now + 5); return true; }
       const v = JSON.parse(tvStatus);
-      if (/^rpower/.test(scene)) {
+      if (/^raway/.test(scene)) {
+        delete v.music; v.app = 'com.stremio.one';
+        v.session = { pkg: 'com.stremio.one', playing: false, description: ['Heat'], position: 3000000, sampledAt: now, duration: 10200000, canSeek: true, art: tvBase + '/poster.png' };
+        v.cec = st.here ? { enabled: true, tv: 'on', input: 'box', brand: 'Sony' } : { enabled: true, tv: 'on', input: 'other', source: 'PlayStation 5', brand: 'Sony' };
+      } else if (scene === 'rwakecec') {
+        delete v.music; v.app = 'com.google.android.tvlauncher';
+        const up = st.woke ? now - st.woke : -1;
+        if (up < 0) v.screen = 'asleep';
+        v.cec = { enabled: true, tv: up < 0 ? 'off' : up < 28000 ? 'waking' : 'on', input: 'box', brand: 'Sony' };
+      } else if (/^r(power|seeklost)/.test(scene)) {
         delete v.music;
         if (st.home) { v.app = 'com.google.android.tvlauncher'; if (st.asleep) v.screen = 'asleep'; }
         else { v.app = 'com.stremio.one'; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Heat'], position: 3000000 + (now - st.began), sampledAt: now, duration: 10200000, canSeek: true, art: tvBase + '/poster.png' }; }

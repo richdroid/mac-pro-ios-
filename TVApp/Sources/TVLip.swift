@@ -32,7 +32,7 @@ struct TVNow: Equatable {
         // The Mac answers and the TV doesn't: said here as the Remote's picture says it, not the app last in front.
         if !model.staleStatus, !s.online { return TVNow(kind: .away, title: "Can’t reach the TV", line: nil, art: nil, playing: nil) }
         // Power pressed by the Remote's name: what was asked for, until the TV agrees (TVModel.powerAsk).
-        if let p = model.powerAsk { return TVNow(kind: .home, title: p.on ? "Waking the TV…" : "Turning off…", line: nil, art: nil, playing: nil) }
+        if let p = model.powerAsk, let w = p.words { return TVNow(kind: p.want == .here ? .away : .home, title: w, line: nil, art: nil, playing: nil) }
         // One black TV, one name and one glyph, whichever way it went black (the box asleep, or the television off over
         // HDMI-CEC): "Asleep", as the Remote and Status say it (TVShared's Away.line; gate on eb040c7: "Off" here).
         if s.screen == "asleep" { return TVNow(kind: .asleep, title: "Asleep", line: nil, art: nil, playing: nil) }
@@ -101,10 +101,27 @@ struct Lip: View {
                     // "Starting…" over "…the stream" for 0.2 s (gate on 339958b). While a start is under way its own title
                     // and line (the model's) are the words; the landing only gives the picture.
                     let starting = now.kind == .starting
+                    // A short note ("The TV didn’t get that") takes the words' place for its few seconds: beside the lip's keys, never
+                    // over a key or a tab (gate A on r31, 1). The words go and come back by the turn, out then in.
+                    ZStack(alignment: .leading) {
+                    if let note = model.toast {
+                        Text(note).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
+                            .fixedSize(horizontal: false, vertical: true).id(note).transition(.wordsTurn)
+                    } else if now.kind == .music, landed == nil, model.reachable {
+                        // A song's name and artist, turned as one with its cover, the Music page's and the wall: the cover changed two frames
+                        // before the names, and the two names printed over each other (gate A on r31, 3).
+                        TurnInPlace(id: now.title + "\u{1}" + (now.line ?? ""), alignment: .leading) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(now.title).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                                if let l = now.line, !l.isEmpty { Text(l).font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.7)).lineLimit(1) }
+                            }
+                        }
+                        .skipDim()
+                        .transition(.wordsTurn)
+                    } else {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(starting ? now.title : landed?.title ?? now.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
                             .foregroundStyle(now.kind == .asleep ? .white.opacity(0.6) : .white)
-                            .skipDim(now.kind == .music && landed == nil)
                         // The Mac out of reach (after its 25 s grace) is said here, in the lip's own line, calmly: never a pill
                         // over the page's title, never cut in (gate on 339958b).
                         if !model.reachable, landed == nil, !starting {
@@ -130,12 +147,16 @@ struct Lip: View {
                     // over its fading words (gates on 7893778).
                     .transaction { if starting || landed != nil || model.starting != nil || Date().timeIntervalSince(model.startEndedAt) < 1 { $0.animation = nil } }
                     .animation(.easeOut(duration: 0.3), value: model.reachable)
+                    .transition(.wordsTurn)
+                    }
+                    }
+                    .animation(PictureTurn.curve, value: model.toast)
                     Spacer(minLength: 0)
                 }
                 .frame(maxHeight: .infinity).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("TV: \(now.title)" + (now.line.map { ", \($0)" } ?? ""))
+            .accessibilityLabel("TV: \(now.title)" + (now.line.map { ", \($0)" } ?? "") + (model.toast.map { ". \($0)" } ?? ""))
             .accessibilityHint("Opens the remote")
             // While it says Starting…, pulling down on it calls the start off (brief 3.4).
             .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { v in
@@ -177,7 +198,9 @@ struct Lip: View {
     @ViewBuilder func picture(_ art: String?, kind: TVNow.Kind) -> some View {
         let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
         Group {
-            if let a = art, !a.isEmpty, let u = URL(string: a) {
+            if kind == .music, let a = art, !a.isEmpty, let u = URL(string: a) {
+                TurnCover(url: u, blank: .white.opacity(0.08))
+            } else if let a = art, !a.isEmpty, let u = URL(string: a) {
                 Art(url: u) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }
             } else {
                 ZStack {
@@ -192,7 +215,7 @@ struct Lip: View {
     @ViewBuilder func trailing(_ now: TVNow) -> some View {
         // On the Remote the big key in the pad's ring wakes it; the lip's own would be a second way on one screen.
         if now.kind == .asleep {
-            if tab != 0, model.reachable { LipKey(icon: "power", label: "Wake the TV") { model.pressPower(felt: true) } }
+            if tab != 0, model.reachable { LipKey(icon: "power", label: "Wake the TV") { model.pressPower(.on, felt: true) } }
         // On Music with a song, the player under it has the one pause (gate B on r2: two pause keys 300 pt apart).
         } else if now.playing != nil, model.reachable, !(tab == 2 && now.kind == .music) {
             let shown = model.shownPlaying(now.playing)

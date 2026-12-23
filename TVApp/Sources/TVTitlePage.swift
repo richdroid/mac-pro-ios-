@@ -1057,11 +1057,11 @@ struct StartChip: UIViewRepresentable {
     }
     func updateUIView(_ v: StartChipView, context: Context) { v.show(word, icon: icon, lit: lit, animated: true) }
     // As wide as it's offered (the card's foot), the pill centred in it: the room never changes with the words, so nothing
-    // SwiftUI lays out or eases moves the pill; only the pill's own width turns. Wider words than the card overflow it as the
-    // plain chip's did. An unbounded offer counts as none (gate B on r29b: never an infinite width).
+    // SwiftUI lays out or eases moves the pill; only the pill's own width turns. An unbounded offer counts as none (gate B on r29b: never an infinite width).
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: StartChipView, context: Context) -> CGSize? {
         let offered = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 0
-        return CGSize(width: max(uiView.target.width, offered), height: uiView.target.height)
+        // Never wider than offered: the words are made to fit it (StartChipFace), so the view's width is always the room there is.
+        return CGSize(width: offered > 0 ? offered : uiView.target.width, height: uiView.target.height)
     }
 }
 final class StartChipView: UIView {
@@ -1072,6 +1072,8 @@ final class StartChipView: UIView {
     private var face: StartChipFace?
     private var going: [StartChipFace] = []
     private var shown = ""
+    private var last: (word: String?, icon: String?, lit: Bool)?
+    private var fittedTo: CGFloat = 0
     private var empty = true
     private(set) var target = CGSize(width: 60, height: 30)
     static let turn: Double = 0.35
@@ -1096,6 +1098,11 @@ final class StartChipView: UIView {
         pill.layer.position = mid
         clip.layer.position = mid
         CATransaction.commit()
+        // The room known only now (first laid out after its words were set), or changed by a turn or fold: the same words, fitted.
+        if let last, abs(bounds.width - fittedTo) > 0.5, bounds.width > 40 {
+            fittedTo = bounds.width
+            if last.word != nil, target.width > bounds.width + 0.5 || (face?.fit ?? 1) < 1 { shown = ""; show(last.word, icon: last.icon, lit: last.lit, animated: false) }
+        }
     }
     // The pill's rect about its own centre, so a change of width grows or shrinks it evenly both ways and the words, set at
     // the centre, never move.
@@ -1105,6 +1112,7 @@ final class StartChipView: UIView {
         let k = "\(lit)|\(icon ?? "")|\(word ?? "")|\(size)"
         guard k != shown else { return }
         shown = k
+        last = (word, icon, lit)
         let wasHidden = empty
         let fill = (lit ? Self.litFill : Self.darkFill).cgColor
         let fromFill = pill.layer.presentation()?.backgroundColor ?? pill.layer.backgroundColor ?? fill
@@ -1112,8 +1120,9 @@ final class StartChipView: UIView {
         let from = pill.layer.presentation()?.bounds ?? pill.layer.bounds
         let old = face
         // Never wider than the card's foot it sits on (r30 CI flick-fail folded 39.80 s: longer words ran under the card's
-        // edge, cut mid-word): longer words end in "…" inside the pill.
-        let room = bounds.width > 40 ? bounds.width - 20 : .greatestFiniteMagnitude
+        // edge, cut mid-word), and never cut: wider words are set a little smaller. Cut to 20 pt less than a foot already inset
+        // by the card, "Flick up to play" ended in "…" folded and sideways (gate A on r31, 4).
+        let room = bounds.width > 40 ? bounds.width : .greatestFiniteMagnitude
         let new = word.map { StartChipFace(word: $0, icon: icon, lit: lit, traits: traitCollection, maxWidth: room) }
         empty = new == nil
         if let new { target = CGSize(width: new.bounds.width + 20 * new.scale, height: new.bounds.height) }
@@ -1215,14 +1224,26 @@ private extension UIColor {
 // between, 30 pt tall at the default size), black on the lit pill and white on the dark one, all scaled with Dynamic Type.
 final class StartChipFace: UIView {
     let scale: CGFloat
+    // How much smaller than its own size it is set, to be whole in the room there is (1: none).
+    let fit: CGFloat
     init(word: String, icon: String?, lit: Bool, traits: UITraitCollection, maxWidth: CGFloat = .greatestFiniteMagnitude) {
         let metrics = UIFontMetrics(forTextStyle: .subheadline)
-        let k = metrics.scaledValue(for: 1, compatibleWith: traits)
+        var k = metrics.scaledValue(for: 1, compatibleWith: traits)
+        let full = metrics.scaledFont(for: UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .semibold), compatibleWith: traits)
+        func wide(_ f: CGFloat) -> CGFloat {
+            let t = (word as NSString).size(withAttributes: [.font: full.withSize(full.pointSize * f)]).width
+            let i = icon.flatMap { UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12 * k * f, weight: .bold)) }.map { ceil($0.size.width + 5 * k * f) } ?? 0
+            return ceil(t) + i + 20 * k * f + 2
+        }
+        var f: CGFloat = 1
+        while f > 0.5, wide(f) > maxWidth { f -= 0.04 }
+        fit = f
+        k *= f
         scale = k
         let ink: UIColor = lit ? .black : .white
         let label = UILabel()
         label.text = word
-        label.font = metrics.scaledFont(for: UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .semibold), compatibleWith: traits)
+        label.font = full.withSize(full.pointSize * f)
         label.textColor = ink
         label.lineBreakMode = .byTruncatingTail
         label.sizeToFit()
@@ -1239,7 +1260,7 @@ final class StartChipFace: UIView {
         // An even width, so centred on the pill its words sit on whole points.
         var w = ceil(lead + label.bounds.width)
         if Int(w) % 2 == 1 { w += 1 }
-        var h = max(30, ceil(label.bounds.height + 12 * k))
+        var h = max(30 * min(1, f + 0.1), ceil(label.bounds.height + 12 * k))
         if Int(h) % 2 == 1 { h += 1 }
         super.init(frame: CGRect(x: 0, y: 0, width: w, height: h))
         isUserInteractionEnabled = false

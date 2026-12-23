@@ -722,7 +722,7 @@ private struct ResultList: View {
             if SendBar.isLink(results.text) {
                 if part != .right { LinkRow(text: results.text) }
             } else {
-                if part != .right, let top = results.top { TopHit(hit: top).transition(.opacity) }
+                if part != .right, let top = results.top { TopHit(hit: top).id(top.id) }
                 ForEach(showsGroups ? results.groups : []) { g in
                     let open = opened.contains(g.kind)
                     let few = 4
@@ -744,7 +744,6 @@ private struct ResultList: View {
                         }
                         .padding(.horizontal, 12)
                     }
-                    .transition(.opacity)
                 }
                 if part != .left, results.isEmpty, !results.short {
                     if results.offline {
@@ -758,7 +757,9 @@ private struct ResultList: View {
                 }
             }
         }
-        .animation(.snappy(duration: 0.28), value: results)
+        // New answers take the old ones' place at once: eased, each keystroke's rows were printed over the last one's while he
+        // typed (gate A on r31, later).
+        .transaction(value: results) { $0.animation = nil }
         // "Show all" is for these words: new words start folded again.
         .onChange(of: SearchQuery.key(results.text)) { _, _ in if !opened.isEmpty { opened = [] } }
     }
@@ -882,7 +883,9 @@ private struct HitArt: View {
     var body: some View {
         Group {
             if hit.item.art.isEmpty { CoverFallback(title: hit.item.title, tint: CoverWait.band) }
-            else { Art(url: URL(string: hit.item.art)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() } }
+            // Its own picture or none: kept from the hit before it in this place, another title's poster stood beside this one
+            // until its own came (Spider-Man's beside SpongeBob for 6 s, gate A on r31, later).
+            else { Art(url: URL(string: hit.item.art)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() }.id(hit.item.art) }
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: height > 80 ? 9 : 6, style: .continuous))
