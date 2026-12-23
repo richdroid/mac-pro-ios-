@@ -300,9 +300,9 @@ actor LastFM {
             // About a real reply's wait, or a slow one (-mockSyncSlow YES) so the build can film the history arriving: slow
             // enough that the read lasts the whole film (at 90 ms the reading card was gone by the first frame, run 32).
             try? await Task.sleep(nanoseconds: UserDefaults.standard.bool(forKey: "mockSyncSlow") ? 400_000_000 : 12_000_000)
-            // One question held (-mockHold artist.getinfo): asked afresh and answered 20 s late, so the build can film a page
+            // One question held (-mockHold artist.getinfo): asked afresh and answered 25 s late, so the build can film a page
             // left waiting, the app left and come back to, and its dots running again.
-            if Self.held == method { try? await Task.sleep(nanoseconds: 20_000_000_000) }
+            if Self.held == method { try? await Task.sleep(nanoseconds: 25_000_000_000) }
             // Last.fm gone (-mockDown YES): every call fails, so the build can shoot the app's notes for it.
             if Self.away { throw LFMError.http(503) }
             let o = MockLastFM.shared.respond(method, params)

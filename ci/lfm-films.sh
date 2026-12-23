@@ -136,14 +136,14 @@ films_upright() {
   # What opens in place, pressed at last (12-23, the finisher's round 3: no film had opened any of them). A song's "about"
   # opened by "more" and closed by "less": a frame growing over words already set, what is under it moving with its edge
   # (animation-sources A37 here; B18 open flat), no words melting into other words.
-  STEPS="shot:7 slow:1 shot:2 aim=more,0.5,0.62:1 shot:1 shot:2 aim=more,0.5,0.62:1 shot:1 shot:2" film more-portrait 3 20 -tab 0 -pose track
+  STEPS="shot:10 aim=more,0.5,0.3:1 shot:1 shot:2 aim=more,0.5,0.3:1 shot:1 shot:2" film more-portrait 3 20 -tab 0 -pose track -poseAt about
   # "show all" under what search found (the keyboard put away by a pull first, so the button is clear of it), then the rows.
   STEPS="aim=lib-search,0.3,0.19:7 shot:4 pull:5 shot:2 aim=find-all,0.5,0.55:1 shot:1 shot:2 slow:1 shot:2" film_typed show-all-portrait 3 28 -tab 2 -typeDemo glass
   # "show all" under his eras, on the story.
   STEPS="shot:9 aim=eras-all,0.5,0.8:1 shot:1 shot:2 slow:1 shot:2" film eras-all-portrait 3 18 -tab 0 -panel 3 -poseAt eras
   # An album played through, in history: opened to its songs and closed.
   STEPS="shot:6 aim=run1,0.5,0.16:1 shot:1 shot:2 aim=run1,0.5,0.16:1 shot:1 shot:2" film run-open-portrait 3 16 -hub history -panel 1
-  # A page left waiting (a biography whose answer is held 20 s), the app left and come back to: its dots run again, and the
+  # A page left waiting (a biography whose answer is held 25 s), the app left and come back to: its dots run again, and the
   # words fade in when they come.
   STEPS="shot:6 shot:2 away:1 comeback:3 shot:1 shot:2 shot:3 shot:8" film dots-return-portrait 3 30 -tab 0 -pose bio -mockHold artist.getinfo
   # The scrobbler's switch thrown off and on again (D3: 0.05 s, all but a cut). Last: the switch is a setting that is kept.
@@ -242,7 +242,7 @@ films_folded() {
   STEPS="shot:5 aim=send-now,0.2,0.9:1 shot:1 shot:2 shot:5" film send-fails 1 18 -hub scrobbling -scrobbleState connected -mockQueue YES -mockSendFail YES
   # What opens in place, folded (as films_upright's): a song's "about" by "more" and "less"; an album played through in
   # history; a waiting page's dots after the app is left and come back to.
-  STEPS="shot:7 slow:1 slow:2 shot:2 aim=more,0.5,0.62:1 shot:1 shot:2 aim=more,0.5,0.62:1 shot:1 shot:2" film more 1 22 -tab 0 -pose track
+  STEPS="shot:10 aim=more,0.5,0.4:1 shot:1 shot:2 aim=more,0.5,0.4:1 shot:1 shot:2" film more 1 20 -tab 0 -pose track -poseAt about
   STEPS="shot:6 aim=run1,0.4,0.3:1 shot:1 shot:2 aim=run1,0.4,0.3:1 shot:1 shot:2" film run-open 1 16 -hub history -panel 1
   STEPS="shot:6 shot:2 away:1 comeback:3 shot:1 shot:2 shot:3 shot:8" film dots-return 1 30 -tab 0 -pose bio -mockHold artist.getinfo
 }

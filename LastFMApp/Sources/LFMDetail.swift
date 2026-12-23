@@ -900,6 +900,8 @@ struct TrackPage: View {
                     if !info.tags.isEmpty { TagLine(tags: info.tags) }
                 }
                 .padding(.horizontal, S.margin)
+                // (Where the films' -poseAt about scrolls to.)
+                .id("about")
             }
             }
             .waits(for: storyIn)
