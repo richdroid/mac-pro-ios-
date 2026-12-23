@@ -1586,6 +1586,9 @@ struct W8Hub: View {
                 let top = 140 * u
                 let foot = max(50 * u, insets.bottom + 24)
                 let sub = 44 * u
+                // Only at a size that is a Windows 8 hub's, wider than tall. In a turn it was made twice at the old upright size and a
+                // third time at its own (12-23, the Mac's bench: 418 x 644, 418 x 644, 678 x 466), every section whole each time.
+                if g.size.width <= max(50, g.size.height) { Color.clear } else {
                 ZStack(alignment: .topLeading) {
                     ScrollViewReader { across in
                     ScrollView(.horizontal) {
@@ -1700,6 +1703,7 @@ struct W8Hub: View {
                         }
                         .padding(.leading, left - 2).offset(y: headTop)
                         .accessibilityAddTraits(.isHeader)
+                }
                 }
             }
             .ignoresSafeArea()
