@@ -285,7 +285,7 @@ struct Profile: Sendable, Equatable {
             // A new scrobble on screen: how long after Last.fm's own time for it.
             if let f = latest.first, f.id != before, before != nil, let d = f.date { Fresh.note("new", Date().timeIntervalSince(d) * 1000) }
             failingSince = nil
-            if trouble { withAnimation(.smooth) { trouble = false } }
+            if trouble { trouble = false }
             if latest.first?.id != before || nowPlaying?.id != playingBefore {
                 WidgetCenter.shared.reloadTimelines(ofKind: "now")
             }
@@ -298,7 +298,7 @@ struct Profile: Sendable, Equatable {
         } catch {
             // (-mockDown YES, -mockAway YES: as if gone for a while already, so the build's shots show the note without waiting.)
             if failingSince == nil { failingSince = Date().addingTimeInterval(LastFM.away ? -30 : 0) }
-            if let f = failingSince, Date().timeIntervalSince(f) > 25, !trouble { withAnimation(.smooth) { trouble = true } }
+            if let f = failingSince, Date().timeIntervalSince(f) > 25, !trouble { trouble = true }
         }
     }
 
@@ -444,7 +444,8 @@ struct Profile: Sendable, Equatable {
         deepTask = Task {
             let (_, names) = await HistoryDB.shared.canon()
             let d = await Deep.work(canon: names)
-            withAnimation(.smooth(duration: 0.4)) { deep = d }
+            // The first deep read of a launch makes its room on Ease.room; one that takes another's place is a cut.
+            withAnimation(deep.months.isEmpty ? Ease.room : nil) { deep = d }
             Task.detached(priority: .utility) { d.keep() }
             deepTask = nil
             // Track lengths after: the database answers the screens first.

@@ -831,7 +831,7 @@ struct BumpSection: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: S.figures)], alignment: .leading, spacing: S.pair * 2) {
             ForEach(byNow) { e in
                 let on = followed == e.id
-                Button { withAnimation(.snappy) { follow = e.id }; picked += 1 } label: {
+                Button { follow = e.id; picked += 1 } label: {
                     HStack(spacing: 8) {
                         // Every name at full strength with its line's colour (dimmed read as switched off; review
                         // 2026-11-14, item 13); the one followed is bold with a heavier mark. Its rank now says what it is.
@@ -916,7 +916,7 @@ struct WeekPicker: View {
     }
     // A year on the left pane: large and thin, its weeks beside it; the chosen one lit with a bar at its edge.
     private func yearRow(_ y: Int, weeks: Int, on: Bool) -> some View {
-        Button { withAnimation(.smooth(duration: 0.3)) { year = y } } label: {
+        Button { year = y } label: {
             HStack(alignment: .firstTextBaseline, spacing: S.gap) {
                 Text(String(y)).font(.zune(size: 44, .thin)).monospacedDigit().foregroundStyle(.white.opacity(on ? 1 : 0.55))
                 Text(weeks == 1 ? "1 week" : "\(weeks) weeks").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft)

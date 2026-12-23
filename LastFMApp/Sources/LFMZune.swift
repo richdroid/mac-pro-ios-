@@ -344,7 +344,7 @@ struct MixView: View {
                 }
                 .opacity(shown ? 1 : 0)
                 .offset(y: shown ? 0 : 10)
-                .animation(still ? nil : .smooth(duration: 0.4).delay(0.04 * Double(k)), value: shown)
+                .animation(still ? nil : Z.easeOut(0.4).delay(0.04 * Double(k)), value: shown)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(n.name), " + (n.plays > 0 ? plays(n.plays) : "new to you"))
                 .accessibilityAddTraits(.isButton)
@@ -400,7 +400,7 @@ struct MixView: View {
                     .position(shown ? p : layout.center)
                     .opacity(shown ? 1 : 0)
                     .scaleEffect(shown ? 1 : 0.4)
-                    .animation(still ? nil : .spring(response: 0.55, dampingFraction: 0.78).delay(0.04 * Double(k)), value: shown)
+                    .animation(still ? nil : Z.easeOut(0.55).delay(0.04 * Double(k)), value: shown)
             }
         }
         .frame(height: height)
