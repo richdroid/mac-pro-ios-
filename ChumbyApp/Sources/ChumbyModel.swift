@@ -782,11 +782,13 @@ final class ChumbyModel: ObservableObject {
             case .unconfirmed:
                 // if the Mac reports the ring over within 3 minutes, this was his Stop and the backup goes then
                 ChumbyBackupAlarm.shared.stopUnconfirmed(name: was.components(separatedBy: "\t").dropFirst().first)
+                Task { _ = await ChumbyBackupAlarm.shared.stopAgainNow(name: was.components(separatedBy: "\t").dropFirst().first) }   // gate A 12-22: a Stop pressed here ends the repeats whatever the Chumby says
                 withAnimation(Self.ringSpring) { sys.ring = was }
                 fail("ring", Self.unconfirmed)
                 Task { await self.loadSys() }
                 return false
             case .failed(let why):
+                Task { _ = await ChumbyBackupAlarm.shared.stopAgainNow(name: was.components(separatedBy: "\t").dropFirst().first) }
                 withAnimation(Self.ringSpring) { sys.ring = was }
                 fail("ring", "Didn’t stop. \(why)")
                 return false
@@ -1268,6 +1270,11 @@ final class ChumbyModel: ObservableObject {
     @Published var macStarting: MacPlaying?
     // A Pandora station asked for from Sounds (a=play), until the Chumby's player says it has it: about 7 s, or about
     // 25 s on the first play after the Chumby's panel restarts (Pandora only logs in then, and the Chumby asks again).
+    // Stop pressed on what the Now card shows (Richard, 12-22: "it doesn't really give you any indication that the music
+    // stopped … the button doesn't change"): .stopping from the press until the Chumby's own reading says it plays nothing,
+    // then .stopped for a moment.
+    enum MusicStop { case stopping, stopped }
+    @Published var musicStop: MusicStop?
     @Published var pandoraStarting: NamedID?
     // The station the last play was asked for, so its note (refused, didn't start) shows under that row.
     @Published var pplayStation: String?

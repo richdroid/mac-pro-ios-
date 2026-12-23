@@ -67,6 +67,12 @@ enum BackupStop {
         for id in BackupPlan.stopCandidates(at: at) {
             do { try m.cancel(id: id); gone += 1 } catch {}
         }
+        // gate B 12-22: the repeats of a ring he slept through before this one, and of a ring the Chumby rang late
+        let held = ((try? m.alarms) ?? []).map { a -> (id: UUID, fire: Date?) in
+            if case .fixed(let d)? = a.schedule { return (a.id, d) }
+            return (a.id, nil)
+        }
+        for id in BackupPlan.stopAgainMatches(held, at: at) { do { try m.cancel(id: id); gone += 1 } catch {} }
         let after = (try? m.alarms.map(\.id)).map { BackupPlan.stopMatches($0, at: at) }
         let seen = before.map { "\($0.count) listed" } ?? "list unreadable"
         let left = after.map { "\($0.count) left" } ?? "?"

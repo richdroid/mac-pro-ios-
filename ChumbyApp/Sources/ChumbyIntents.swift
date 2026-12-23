@@ -208,7 +208,7 @@ struct ChumbyMorningIntent: AppIntent {
 struct ChumbyStopMusicIntent: AppIntent {
     static var title: LocalizedStringResource = "Stop Chumby Music"
     static var description = IntentDescription("Stops whatever the Chumby is playing.")
-    func perform() async throws -> some IntentResult { try await chumbyTry { try await $0.cmd("stopmusic") }; return .result() }
+    func perform() async throws -> some IntentResult & ProvidesDialog { try await chumbyTry { try await $0.cmd("stopmusic") }; return .result(dialog: "The Chumby is stopping the music.") }
 }
 struct ChumbyVolumeIntent: AppIntent {
     static var title: LocalizedStringResource = "Set Chumby Volume"

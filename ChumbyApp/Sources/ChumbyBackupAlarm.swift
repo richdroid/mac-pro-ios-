@@ -237,7 +237,7 @@ final class ChumbyBackupAlarm: ObservableObject {
         queue { [self] in
             await commit(BackupPlan.handled(entries, now: Date(), name: name), ends: true)
             await commit(BackupPlan.handled(early, now: Date(), name: name), lane: .early, ends: true)
-            for i in Self.againSlots { await commit(BackupPlan.handled(again(i), now: Date(), name: name), lane: .again(i), ends: true) }
+            for i in Self.againSlots { await commit(BackupPlan.againHandled(again(i), now: Date(), name: name), lane: .again(i), ends: true) }
             await commit(BackupPlan.handled(shownList, now: Date(), name: name), lane: .shown, ends: true)
             await report()
         }
@@ -269,7 +269,7 @@ final class ChumbyBackupAlarm: ObservableObject {
         queue { [self] in
             var gone = 0
             for i in Self.againSlots {
-                let a = BackupPlan.handled(again(i), now: Date(), name: name)
+                let a = BackupPlan.againHandled(again(i), now: Date(), name: name)
                 gone += a.cancel.count
                 await commit(a, lane: .again(i), ends: true)
             }
@@ -299,7 +299,7 @@ final class ChumbyBackupAlarm: ObservableObject {
             await commit(BackupPlan.handled(early, now: Date(), name: name), lane: .early, ends: true)
             var more: [BackupPlan.Entry] = []
             for i in Self.againSlots {
-                let a = BackupPlan.handled(again(i), now: Date(), name: name)
+                let a = BackupPlan.againHandled(again(i), now: Date(), name: name)
                 more += a.cancel
                 await commit(a, lane: .again(i), ends: true)
             }
@@ -352,12 +352,12 @@ final class ChumbyBackupAlarm: ObservableObject {
             // the ring-again alarms keep going (lead's ruling 12-22): a ring over with no Stop is one he slept through
             queue { [self] in await commit(BackupPlan.ringOver(shownList, now: Date(), at: at), lane: .shown, ends: true); await report() }
         // stopped on the Chumby itself: the Mac read the hook's "stop" row for this ring (Richard, 11-19: yes, cancel it)
-        case .stopped(_, let at)?:
+        case .stopped(let name, let at)?:
             queue { [self] in
-                await commit(BackupPlan.stoppedRing(entries, now: Date(), at: at), ends: true)
-                await commit(BackupPlan.stoppedRing(early, now: Date(), at: at), lane: .early, ends: true)
-                for i in Self.againSlots { await commit(BackupPlan.stoppedRing(again(i), now: Date(), at: at), lane: .again(i), ends: true) }
-                await commit(BackupPlan.stoppedRing(shownList, now: Date(), at: at), lane: .shown, ends: true)
+                await commit(BackupPlan.stoppedRing(entries, now: Date(), at: at, name: name), ends: true)
+                await commit(BackupPlan.stoppedRing(early, now: Date(), at: at, name: name), lane: .early, ends: true)
+                for i in Self.againSlots { await commit(BackupPlan.againStopped(again(i), now: Date(), at: at), lane: .again(i), ends: true) }
+                await commit(BackupPlan.stoppedRing(shownList, now: Date(), at: at, name: name), lane: .shown, ends: true)
                 await report()
             }
         case .snoozed(let name, let until)?: snoozed(name: name, until: until)

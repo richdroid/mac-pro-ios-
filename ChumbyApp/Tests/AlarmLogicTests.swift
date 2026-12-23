@@ -1266,7 +1266,7 @@ do {
         expect(gone.allSatisfy { $0.cancel.count == 1 && $0.entries.isEmpty }, "a Stop at +\(Int(mins)) min takes every lane, the ones that rang and the ones to come")
     }
     // lead's ruling 12-22: a ring over with no Stop or Snooze (played out, timed out, the Mac's "over") is one he slept
-    // through, so the ring-again alarms keep going to +60; only a Stop ends them, and "replaced" (alarm changed or deleted)
+    // through, so the ring-again alarms keep going to +60; only a Stop ends them, and "replaced" (another alarm rang over it)
     let l = lanes(), at20 = ringAt.addingTimeInterval(20 * 60)
     func end(_ kind: String, _ d: Date, until: Date? = nil) -> RingEnd { RingEnd(t: d.timeIntervalSince1970, kind: kind, name: ring.name, until: until?.timeIntervalSince1970) }
     let played = l.map { BackupPlan.againFromEnds($0, ends: [end("played", ringAt.addingTimeInterval(1800))], now: ringAt.addingTimeInterval(1810)) }
@@ -1275,7 +1275,7 @@ do {
     let timedOut = l.map { BackupPlan.againFromEnds($0, ends: [end("stop", ringAt.addingTimeInterval(1800))], now: ringAt.addingTimeInterval(1810)) }
     expect(timedOut.allSatisfy { $0.cancel.isEmpty }, "dismissed by itself at its length (a stop row at +30): they stay")
     let replaced = l.map { BackupPlan.againFromEnds($0, ends: [end("replaced", ringAt.addingTimeInterval(600))], now: ringAt.addingTimeInterval(610)) }
-    expect(replaced.allSatisfy { $0.entries.isEmpty && $0.cancel.count == 1 }, "replaced (the alarm changed or deleted): they go")
+    expect(replaced.allSatisfy { $0.entries.isEmpty && $0.cancel.count == 1 }, "replaced (another alarm rang over it): they go")
     let stop = l.map { BackupPlan.againFromEnds($0, ends: [end("stop", ringAt.addingTimeInterval(600))], now: ringAt.addingTimeInterval(610)) }
     expect(stop.allSatisfy { $0.entries.isEmpty }, "a Stop on the Chumby at +10 min takes all five")
     let until = ringAt.addingTimeInterval(600 + 540)
@@ -1310,6 +1310,35 @@ do {
     expect(cleared.allSatisfy { r in r.cancel.count == 1 && r.cancel[0].ringAt == ringAt && !r.entries.contains { $0.ringAt == ringAt } }, "and every ring-again alarm for it is cancelled")
     // a ring deleted from the list (no longer read) clears its ring-again alarms the same way
     expect(l.enumerated().allSatisfy { i, x in BackupPlan.reconcile(kept: x, wanted: [], delay: 0, now: before, makeID: mk).cancel.count == 1 }, "a deleted ring's ring-again alarms go at the next reading")
+    // gate B round 3 (H1): 11:25 slept through, omg at 12:00 stopped: nothing left armed for either, by every route
+    let r1 = BackupPlan.Ring(at: at(2026, 12, 23, 11, 25), name: "Calendar: CR Shift: Backup Expediter", lead: 240, leadAgain: 60)
+    let r2 = BackupPlan.Ring(at: at(2026, 12, 23, 12, 0), name: "omg", lead: 240, leadAgain: 60)
+    let eve = r1.at.addingTimeInterval(-3600), t2 = r2.at.addingTimeInterval(120)
+    let two = BackupPlan.againLeads.indices.map { BackupPlan.reconcile(kept: [], wanted: BackupPlan.againRings([r1, r2], slot: $0, now: eve), delay: 0, now: eve, makeID: mk).entries }
+    expect(two.allSatisfy { $0.count == 2 }, "both rings have their five")
+    expect(two.map { BackupPlan.againHandled($0, now: t2, name: "omg") }.allSatisfy { $0.entries.isEmpty && $0.cancel.count == 2 }, "omg stopped on the phone: both rings' repeats go")
+    expect(two.map { BackupPlan.againStopped($0, now: t2, at: r2.at) }.allSatisfy { $0.entries.isEmpty }, "omg stopped on the Chumby (the Mac's push): both go")
+    func row(_ kind: String, _ n: String, _ d: Date) -> RingEnd { RingEnd(t: d.timeIntervalSince1970, kind: kind, name: n, until: nil) }
+    expect(two.map { BackupPlan.againFromEnds($0, ends: [row("stop", "omg", t2), row("played", r1.name, r1.at.addingTimeInterval(1800))], now: t2.addingTimeInterval(30)) }.allSatisfy { $0.entries.isEmpty }, "the same from a read of the Chumby")
+    let held = two.flatMap { $0 }.enumerated().map { i, e in (id: BackupPlan.stableID(ringAt: e.ringAt, gen: i % 5, shown: false), fire: Optional(e.fireAt)) }
+    expect(BackupPlan.stopAgainMatches(held, at: r2.at).count == 10, "and from the notification extension")
+    // the first stopped on time leaves the second whole, and a push landing late never touches a newer ring
+    let t1 = r1.at.addingTimeInterval(60)
+    expect(two.map { BackupPlan.againHandled($0, now: t1, name: r1.name) }.allSatisfy { $0.entries.map(\.name) == ["omg"] }, "11:25 stopped: omg keeps its five")
+    expect(two.map { BackupPlan.againStopped($0, now: t2, at: r1.at) }.allSatisfy { $0.entries.map(\.name) == ["omg"] }, "11:25's Stop landing at 12:02: omg keeps its five")
+    expect(BackupPlan.stopAgainMatches(held, at: r1.at).count == 5, "the extension too")
+    expect(two.map { BackupPlan.againFromEnds($0, ends: [row("stop", r1.name, t1)], now: t2) }.allSatisfy { $0.entries.map(\.name) == ["omg"] }, "and a read")
+    expect(two.map { BackupPlan.againFromEnds($0, ends: [row("stop", "omg", t2), row("played", "omg", t2.addingTimeInterval(-60))], now: t2.addingTimeInterval(30)) }.allSatisfy { $0.entries.count == 2 }, "omg played out, then dismissed: nobody is up, both keep going")
+    // a ring he snoozed keeps its moved alarms when another is stopped
+    let sn = two.map { BackupPlan.snoozed($0, now: t1, name: r1.name, until: r1.at.addingTimeInterval(2400.5), delay: 0, makeID: mk).entries }
+    expect(sn.map { BackupPlan.againHandled($0, now: t2, name: "omg") }.allSatisfy { $0.entries.map(\.name) == [r1.name] }, "11:25 snoozed, omg stopped: the snooze's alarms stay")
+    // H2: a ring the Chumby rang 5 (or 20) min late, stopped there
+    let one = two.map { $0.filter { $0.name == r1.name } }, l5 = r1.at.addingTimeInterval(300), l20 = r1.at.addingTimeInterval(1200)
+    expect(one.map { BackupPlan.againStopped($0, now: l5.addingTimeInterval(60), at: l5) }.allSatisfy { $0.entries.isEmpty }, "rang 5 min late, stopped on the Chumby: its repeats go")
+    let mainLate = BackupPlan.Entry(id: mk(), ringAt: r1.at, name: r1.name, fireAt: r1.at.addingTimeInterval(300), again: 60)
+    expect(BackupPlan.stoppedRing([mainLate], now: l5.addingTimeInterval(60), at: l5, name: r1.name).entries.isEmpty, "and its sounding backup")
+    expect(BackupPlan.stoppedRing([mainLate], now: l5.addingTimeInterval(60), at: l5, name: "omg").entries.count == 1, "never another alarm's")
+    expect(one.map { BackupPlan.againFromEnds($0, ends: [row("stop", r1.name, l20.addingTimeInterval(900))], now: l20.addingTimeInterval(910)) }.allSatisfy { $0.entries.isEmpty }, "rang 20 min late, stopped 15 min in, by a read: they go")
     // S3: each again row carries again and the ring's own epoch seconds, as the main row does
     let main5 = BackupPlan.Entry(id: mk(), ringAt: ringAt, name: ring.name, fireAt: ringAt.addingTimeInterval(300), again: 60)
     let rows = BackupPlan.report(primary: [main5], early: [], again: l.flatMap { $0 }, live: nil, auth: "authorized", failures: [], now: before)["armed"] as? [[String: Any]] ?? []

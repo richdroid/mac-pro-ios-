@@ -657,7 +657,7 @@ function chumbyScene(q, s) {
     return false;
   }
   if (a === 'shot' && !/^\/slow\//.test(q.url)) return shot();
-  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke)\//);
+  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|airplaying)\//);
   if (!m) return false;
   const scene = m[1];
   // failonce…: a live copy of the sample whose first save is turned down after 3 s ("can't write") and whose next is
@@ -904,6 +904,15 @@ function chumbyScene(q, s) {
     const rings = w.rings.map(r => ({ ...r, t: r.t + shift })), ends = w.ends.map(e => ({ ...e, t: e.t + shift }));
     if (a === 'hist') return json({ ok: true, songs: [loc, ...songs].sort((x, y) => y.t - x.t), rings, ends });
     return json({ ...stateNow(data.state), song: loc, rang: rings[0], music: { source: 'pandora', label: 'Step On Me Radio', state: 'playing', playing: true } });
+  }
+  // Stop on the Now card (12-22): stopslow goes quiet 3 s after the press, stopnever keeps playing; airplaying is a phone's
+  // AirPlay on the Chumby, stopped the same way. Each launch starts afresh (a state asked for over 25 s after the Stop).
+  if (scene === 'stopslow' || scene === 'stopnever' || scene === 'airplaying') {
+    const st = global.stopDemo = global.stopDemo || {};
+    if (a === 'cmd' && new URL(q.url, 'http://x').searchParams.get('c') === 'stopmusic') { st[scene] = Date.now(); return json({ ok: true }); }
+    const since = st[scene] ? Date.now() - st[scene] : -1, quiet = scene !== 'stopnever' && since > 3000 && since < 25000;
+    const music = scene === 'airplaying' ? { source: 'airplay', label: 'Sample Phone', state: '', playing: true } : { source: 'pandora', label: 'Sample Radio', state: '1', playing: true };
+    if (a === 'state') return json({ ...stateNow(data.state), music: quiet ? null : music });
   }
   if (scene === 'playing' && a === 'state') return json({ ...stateNow(data.state), music: { source: 'pandora', label: 'Pandora Radio', state: 'playing', playing: true } });
   // Night mode on, for Home's day/night pill lit as Night.
