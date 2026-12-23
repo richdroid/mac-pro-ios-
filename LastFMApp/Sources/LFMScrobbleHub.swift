@@ -195,7 +195,7 @@ private struct ConnectBlock: View {
             Text("Scrobble what you play in Apple Music: live while the app is open, and caught up from your library's play counts when it opens again.")
                 .font(.zune(.body)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
             Button { account.connect() } label: {
-                Text(account.busy ? "connecting…" : account.state == .waiting ? "Finish in Safari, then come back" : "Connect Last.fm")
+                Text(account.busy ? "connecting…" : account.state == .waiting ? "finish in safari, then come back" : "connect last.fm")
                     .font(.zune(.body)).foregroundStyle(.white)
                     .padding(.horizontal, 20).frame(minHeight: 44)
             }
@@ -204,6 +204,8 @@ private struct ConnectBlock: View {
             if let p = account.problem { Text(p).font(.zune(.subheadline)).foregroundStyle(Z.subtle) }
         }
         .padding(.horizontal, S.margin)
+        // Folded its words end short of Back's box, as WaitingNote's do (stills of 9747637, scrobble-connect: "live wh").
+        .clearOfBox()
     }
 }
 
@@ -212,6 +214,7 @@ struct ScrobbleSettingsPage: View {
     @Environment(\.w8Section) private var w8
     @Bindable private var sc = Scrobbler.shared
     private var account: LFMAccount { LFMAccount.shared }
+    @State private var howAll = false
     var body: some View {
         VStack(alignment: .leading, spacing: S.section) {
             // (Not set up / not connected are said once, on the log page: open flat both panes show at once.)
@@ -265,7 +268,16 @@ struct ScrobbleSettingsPage: View {
                     VStack(alignment: .leading, spacing: S.gap) {
                         ForEach(how, id: \.self) { Text($0).font(.zune(.body)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true) }
                     }
-                } else { MoreText(text: how.joined(separator: "\n\n")) }
+                } else {
+                    // The first paragraph whole, then "more" for the rest: three lines of it ended "30 seconds…." (stills
+                    // of 9747637, scrobble-settings folded).
+                    VStack(alignment: .leading, spacing: S.gap) {
+                        ForEach(howAll ? how : Array(how.prefix(1)), id: \.self) { Text($0).font(.zune(.body)).foregroundStyle(.white.opacity(0.9)).fixedSize(horizontal: false, vertical: true) }
+                        Button { withAnimation(.linear(duration: W8.fadeIn)) { howAll.toggle() } } label: {
+                            Text(howAll ? "less" : "more").font(.zune(.subheadline)).foregroundStyle(.white).frame(minHeight: 32, alignment: .leading).contentShape(Rectangle())
+                        }
+                    }
+                }
             }
             .padding(.horizontal, S.margin)
         }

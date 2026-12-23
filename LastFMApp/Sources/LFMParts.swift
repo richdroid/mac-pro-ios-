@@ -248,6 +248,9 @@ struct EntryRow: View {
                 row
                 PlayRing(what: e.kind == .artists ? .artist : e.kind == .albums ? .album : .song, artist: e.artist, title: e.kind == .artists ? "" : e.title)
             }
+            // Only a row beside Back's box ends short of it (its play button under Back); the rows below run the page's
+            // width (Rediscover had every "years ago" row short of the strip, and its names cut for it).
+            .clearOfBox()
         } else { row }
     }
     private var row: some View {
@@ -267,10 +270,18 @@ struct EntryRow: View {
                     RowName(e.title, w8: w8)
                     // Folded, what a list says instead of plays ("last 2019", a date) follows the artist on this line, as the
                     // played lists' times do (PlayedRow): at the right it left the names too little room beside the strip.
+                    // Where the artist and the year won't share the line the artist has it whole and the year stands under it:
+                    // Rediscover's folded rows read "The Long After…2024" (run 185; nothing is cut short).
                     if inLine, let trailing {
-                        HStack(spacing: 0) {
-                            if e.kind != .artists { Text(e.artist + "  ").lineLimit(1) }
-                            Text(trailing).lineLimit(1).fixedSize()
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) {
+                                if e.kind != .artists { Text(e.artist).lineLimit(1) }
+                                Text(trailing).lineLimit(1).fixedSize()
+                            }
+                            VStack(alignment: .leading, spacing: 0) {
+                                if e.kind != .artists { Text(e.artist).lineLimit(2).multilineTextAlignment(.leading) }
+                                Text(trailing).lineLimit(1)
+                            }
                         }
                         .font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle)
                     }
@@ -340,7 +351,7 @@ struct Panorama: View {
                     }
                 }
                 .padding(.bottom, ranks ? S.gap : S.pair)
-                Text(e.title).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2, reservesSpace: true).fliesName(e.title, size: 15, .regular)
+                Text(e.title).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading).fliesName(e.title, size: 15, .regular)
                 Text(caption(e)).font(.zune(.footnote)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1)
             }
             .frame(width: side, alignment: .leading)
@@ -358,12 +369,21 @@ struct Segments<T: Hashable>: View {
     var fill = false
     let label: (T) -> String
     @Namespace private var lit
+    @Environment(\.w8Section) private var w8
     var body: some View {
         if fill {
-            bar.frame(maxWidth: .infinity)
+            // Every word whole and pressable: the size steps down until they all fit (stills of 9747637, library open flat
+            // and folded sideways: "loved", the fourth word, was cut or off the section's edge). In a Windows 8.1 hub's
+            // section the words are 24 pt, 14 apart (four of them are about 286 pt in the section's 301).
+            ViewThatFits(in: .horizontal) {
+                bar(w8 ? 24 : 31, w8 ? 14 : 20).frame(maxWidth: .infinity)
+                bar(w8 ? 21 : 26, w8 ? 12 : 14).frame(maxWidth: .infinity)
+                bar(w8 ? 19 : 22, w8 ? 10 : 12).frame(maxWidth: .infinity)
+            }
         } else {
+            let words = bar(w8 ? 24 : 31, w8 ? 14 : 20)
             ScrollViewReader { proxy in
-                ScrollView(.horizontal) { bar.padding(.horizontal, S.margin) }
+                ScrollView(.horizontal) { words.padding(.horizontal, S.margin) }
                     .scrollIndicators(.hidden)
                     .mask { HStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: S.margin) } }
                     .onChange(of: selection) { _, t in withAnimation(.snappy) { proxy.scrollTo(t, anchor: .center) } }
@@ -372,14 +392,14 @@ struct Segments<T: Hashable>: View {
     }
     // Zune's way of choosing among siblings: the words themselves, lowercase, the chosen one in the accent,
     // no box round them (gate 1: iOS glass capsules sat oddly under WP7 type).
-    private var bar: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 20) {
+    private func bar(_ size: CGFloat, _ gap: CGFloat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: gap) {
             ForEach(items, id: \.self) { t in
                 let on = t == selection
                 Button { withAnimation(.snappy(duration: 0.25)) { selection = t } } label: {
                     // WP's filter words (Mail's "all unread flagged"): PhoneTextLargeStyle, the chosen one in the accent,
                     // the rest white, so the row never reads as a second pivot under the first (fidelity-audit-1214 F12).
-                    Text(label(t).lowercased()).font(.zuneLower(size: 31))
+                    Text(label(t).lowercased()).font(.zuneLower(size: size))
                         .foregroundStyle(on ? Z.magenta.mix(with: .white, by: 0.3) : .white)
                         // (the accent lifted a little: Light strokes in pure magenta all but vanished over a warm cover, run 144)
                         .lineLimit(1).fixedSize()
@@ -502,7 +522,7 @@ struct FigureGrid: View {
         // The columns chosen from the width offered, in the same layout pass: the grid measured its own width and laid
         // out one frame late, at 360 pt first whatever the room (run 39 review, fault 1).
         FigureLayout(need: need) {
-            ForEach(Array(items.enumerated()), id: \.offset) { i, f in Figure(value: f.0, label: f.1, size: size).environment(\.entranceIndex, entrance + 1 + i) }
+            ForEach(Array(items.enumerated()), id: \.offset) { i, f in Figure(value: f.0, label: f.1, size: size, labelSpill: 8).environment(\.entranceIndex, entrance + 1 + i) }
         }
     }
     // The most columns that fit and leave no row short, else as many as fit.

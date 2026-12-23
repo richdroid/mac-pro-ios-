@@ -18,8 +18,9 @@ struct FriendPage: View {
             Panel(2, "you two") { youTwo },
         ])
         .environment(\.hubName, "friends")
-        // The visit's calm ground, darker (run 157 early review: a busy cover pattern behind one row and pink words).
-        .background { Backdrop(ref: Ground.hubs.pick?.ref, dim: 0.3) }
+        // The hubs' ground as every hub has it. The extra dim (0.3 over a wash already 0.58 to 0.7) made the page flat
+        // black (stills of 9747637, friend).
+        .background { Backdrop(ref: Ground.hubs.pick?.ref) }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: user) { await load() }

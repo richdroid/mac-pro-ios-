@@ -136,7 +136,6 @@ struct RediscoverPage: View {
                             EntryRow(e: y.e, showRank: false, context: "years", trailing: String(y.year), music: true)
                         }
                     }
-                    .clearOfStrip()
                 }
                 .padding(.horizontal, S.margin)
             }

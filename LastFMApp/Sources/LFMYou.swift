@@ -352,7 +352,8 @@ struct WeekHub: View {
                 }
             }
             .padding(.bottom, title == "new to you" ? S.pair : S.gap)
-            Text(a.name).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2, reservesSpace: true)
+            // No room kept for a second line: a one-line name left a blank line before its plays (stills of 9747637, lately).
+            Text(a.name).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
             // New to him said with the plays, not in bold capitals over the cover (12-23, thing 8: white on a white cover).
             Text("\(a.plays) \(a.plays == 1 ? "play" : "plays")" + (a.isNew && title != "new to you" ? " · new" : "")).font(.zune(.footnote)).monospacedDigit().foregroundStyle(S.soft)
         }

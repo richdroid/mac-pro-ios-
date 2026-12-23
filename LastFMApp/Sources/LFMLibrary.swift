@@ -239,7 +239,7 @@ struct LibraryTab: View {
     private func search(_ sh: LibShelf) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(S.soft)
-            TextField("Artists, albums and songs", text: Binding(get: { m.query }, set: { m.query = $0 }))
+            TextField("artists, albums and songs", text: Binding(get: { m.query }, set: { m.query = $0 }))
                 .focused($typing, equals: sh)
                 .submitLabel(.search)
                 .onSubmit { typing = nil }
@@ -251,7 +251,8 @@ struct LibraryTab: View {
                     .accessibilityLabel("Clear")
             }
         }
-        .padding(.leading, 16).frame(height: 48)
+        // "clear" 12 pt from the box's edge (it touched it open flat; stills of 9747637, search).
+        .padding(.leading, 16).padding(.trailing, 12).frame(height: 48)
         .wpButton()
         // The films tap the box by name, open flat.
         .modifier(FilmAim(name: "lib-field"))

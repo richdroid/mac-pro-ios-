@@ -223,6 +223,8 @@ struct FromBefore: View {
             .buttonStyle(Press())
             .disabled(busy)
         }
+        // It heads its page, beside the strip folded: its sentence lost "now." under it (stills of 9747637, friends-down).
+        .clearOfStrip()
     }
 }
 
@@ -273,6 +275,8 @@ struct MusicRow: View {
             PlayRing(what: what, artist: artist, title: song).modifier(FilmAim(name: aim))
         }
         .padding(.vertical, S.row / 2)
+        // Beside Back's box the row ends short of it, so its play button can be pressed (discover-friends folded).
+        .clearOfBox()
         .accessibilityElement(children: .contain)
     }
     private var side: CGFloat { w8 ? 64 : 76 }

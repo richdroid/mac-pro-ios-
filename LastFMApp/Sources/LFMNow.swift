@@ -109,24 +109,23 @@ struct TroubleNote: View {
     @State private var hide = TroubleHide.shared
     var body: some View {
         if !hide.hidden {
-            HStack(spacing: 8) {
+            // Words on the page, as Discover says it (19 pt, the subtle colour), and "hide" a word beside them: no grey band
+            // (stills of 9747637, down / charts-down / now-down: the band with "hide" is not Windows Phone).
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 // Words only, wrapping inside its column (run 150 review B2: "and ther…" cut; F18: no SF glyphs).
                 Text(nothing ? "Last.fm isn't answering, and there's nothing saved for this yet." : "Last.fm isn't answering. Showing what it last said.")
-                    .font(.zune(.subheadline)).foregroundStyle(.white)
+                    .font(.zune(size: 19)).foregroundStyle(Z.subtle)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button { withAnimation(Z.easeOut(0.25)) { hide.until = Date().addingTimeInterval(1800) } } label: {
-                    Text("hide").font(.zune(.subheadline)).foregroundStyle(Z.subtle)
+                    Text("hide").font(.zune(size: 19)).foregroundStyle(.white)
                         .frame(minWidth: 44, minHeight: 32).contentShape(Rectangle())
                 }
                 .buttonStyle(Tilt())
                 .accessibilityLabel("Dismiss")
             }
-            .padding(.leading, S.inner).padding(.trailing, 6).padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            // A plain band, as flat as the rest: a note, not a control.
-            .background(.white.opacity(0.1), in: Rectangle())
-            .transition(.move(edge: .top).combined(with: .opacity))
+            .transition(.opacity)
         }
     }
 }

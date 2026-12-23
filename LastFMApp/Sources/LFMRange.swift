@@ -181,7 +181,7 @@ struct DatePickPage: View {
             // marked, the day chosen outlined; a tap chooses a day.
             Panel(1, "the month") { W8Month(day: $day, from: from).padding(.horizontal, S.margin) },
         ], width: { $0 == 0 ? 400 : 460 })
-        .background { Backdrop(ref: Ground.hubs.pick?.ref, dim: 0.2) }
+        .background { Backdrop(ref: Ground.hubs.pick?.ref) }
     }
     private var phone: some View {
         Page(capsRow: true) {
