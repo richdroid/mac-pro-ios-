@@ -139,6 +139,7 @@ struct AnyDays: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())
+        .modifier(FilmAim(name: "range-" + word))
         .accessibilityLabel("\(word) \(Self.say(day, year: true))")
     }
 
@@ -430,6 +431,8 @@ struct W8Month: View {
                     }
                     .buttonStyle(W8Press())
                     .disabled(ahead)
+                    // (The films choose the month's third day, or today when that is sooner.)
+                    .modifier(FilmAim(name: i == min(2, max(0, today - first)) ? "day-pick" : ""))
                     .accessibilityLabel("\(i + 1), \(plays == 1 ? "1 play" : "\(plays) plays")")
                 }
             }
