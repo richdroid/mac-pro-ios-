@@ -191,16 +191,19 @@ jobs:
             local rec; rec=$(python3 -c 'import time; print("%.3f" % time.time())')
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
             sleep 4
-            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/$scene -tab 3 -pose flick-starting -swipeLog YES $FLICK_EXTRA
+            # Round 33: SPOT (what the finger lands on: card, stream, eprow), POSE, TAB and DWELL (seconds the finger rests
+            # before it moves) may be given; as before without them.
+            local spot=${SPOT:-card}
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/$scene -tab ${TAB:-3} -pose ${POSE:-flick-starting} -swipeLog YES $FLICK_EXTRA
             at=""
             for i in $(seq 1 60); do
-              at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
+              at=$(grep -o "what=$spot&x=[0-9.]*&y=[0-9.]*" /tmp/tv-home-applied.log 2>/dev/null | tail -1)
               [ -n "$at" ] && [ $i -ge 16 ] && break
               sleep 0.5
             done
             # Two seconds more once it's known, for the page to settle under the finger.
             sleep 2
-            at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
+            at=$(grep -o "what=$spot&x=[0-9.]*&y=[0-9.]*" /tmp/tv-home-applied.log 2>/dev/null | tail -1)
             if [ -n "$at" ]; then
               x=${at#*x=}; x=${x%%&*}; y=${at##*y=}
               echo "$name card at $x $y after $((i / 2)) s"
@@ -212,8 +215,8 @@ jobs:
                   px=$(echo "$px + $1" | bc -l); py=$(echo "$py + $2" | bc -l)
                   pts="$pts $px $py $3 $4"; shift 4
                 done
-                echo "$name path $x $y 0.3$pts"
-                $D "$DEVICE" path $x $y 0.3 $pts || echo "path failed"
+                echo "$name path $x $y ${DWELL:-0.3}$pts"
+                $D "$DEVICE" path $x $y ${DWELL:-0.3} $pts || echo "path failed"
               fi
             else echo "no card position for $name" | tee -a dist/PROBLEMS.txt; fi
             sleep 14
@@ -239,13 +242,13 @@ jobs:
           }
           # Watch's first shelf card held and thrown up.
           shelffilm() {
-            local name=$1 display=$2 x=0.15 y=0.33 at
-            curl -s $M/fnormal/reset > /dev/null
+            local name=$1 display=$2 x=0.15 y=0.33 at scene=${SCENE:-fnormal}
+            curl -s $M/$scene/reset > /dev/null
             rm -f /tmp/tv-home-applied.log /tmp/tv-flick-sends.log
             echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) FILM $name" >> /tmp/tv-hitches.log
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
             sleep 3
-            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/fnormal -tab 3 -pose shelf
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/$scene -tab 3 -pose shelf
             sleep 10
             at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | head -1)
             if [ -n "$at" ]; then x=${at#*x=}; x=${x%%&*}; y=${at##*y=}; else echo "no card position for $name" | tee -a dist/PROBLEMS.txt; fi
@@ -347,6 +350,15 @@ jobs:
               # A start called off 3 s after the throw (the slow TV's start runs 9 s): the card's chip back to dark.
               FLICK_EXTRA="-callOffAfter 3" flickfilm calloff-$p fslow $d
               shelffilm shelf-throw-$p $d
+              # Round 33 (the warden's fixes 1, 4, 5, 8): the Mac out of reach, the TV not answering, something over the
+              # start; a stream's row thrown as itself; a tap on an episode in the Remote's panel (it must send nothing);
+              # and a shelf card of what is already playing, thrown.
+              flickfilm flick-unreach-$p funreach $d 0 -0.25 0.10 0
+              flickfilm flick-tvdown-$p ftvdown $d 0 -0.25 0.10 0
+              flickfilm flick-covered-$p fcovered $d 0 -0.25 0.10 0
+              SPOT=stream flickfilm stream-throw-$p fnormal $d 0 -0.25 0.10 0
+              SPOT=eprow POSE=episodes TAB=0 DWELL=0.05 flickfilm eprow-tap-$p repisode $d 0 0 0.03 1
+              SCENE=falready shelffilm shelf-already-$p $d
             fi
             if has flows; then
               film open-show-$p $d 14 $M -tab 3 -pose details
