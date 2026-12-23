@@ -21,7 +21,7 @@ jobs:
       matrix:
         part: [open, closed]
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,7 +40,7 @@ jobs:
           done
       - name: Shots and films
         continue-on-error: true
-        timeout-minutes: 85
+        timeout-minutes: 115
         env:
           PART: ${{ matrix.part }}
         run: |
@@ -118,6 +118,14 @@ jobs:
             xcrun simctl launch "$DEVICE" local.macpro.TV -address $address "$@"
             sleep $wait
             xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name.png
+            # Black, taken before the app had drawn (r31: remote-roffline-folded, search-empty-sideways; 53-106 KB against
+            # 2 MB and more for any drawn page): taken again, up to three times.
+            local n
+            for n in 1 2 3; do
+              [ "$(stat -f %z dist/tv-$name.png 2>/dev/null || echo 0)" -gt 250000 ] && break
+              echo "shot $name black, again ($n)"; sleep 5
+              xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name.png
+            done
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
           }
           ensure_turn() {
@@ -297,7 +305,7 @@ jobs:
           presses() {
             local D_=$1 p=$2 SECS
             # One next; then two 0.4 s apart, which must skip two; then previous. The Remote, and Music.
-            SECS=28 pressfilm skip-$p rskip -tab 0 -press next@9,next@15,next@15.4,previous@22
+            SECS=40 pressfilm skip-$p rskip -tab 0 -press next@9,next@15,next@15.4,previous@22
             SECS=18 pressfilm skip-music-$p rskip -tab 2 -press next@9
             # Off, then on again once it's asleep; then a TV that takes the key and stays on (the note at 10 s).
             SECS=26 pressfilm power-$p rpower -tab 0 -press power@9,power@17
@@ -311,6 +319,22 @@ jobs:
             SECS=17 pressfilm setting-fail-$p rpressfail -tab 9 -pose tvsettings -press setting@11
             # Mint behind the home screen, its song running out by the clock alone: picture, words and keys turn together.
             SECS=28 pressfilm song-end-$p rsongend -tab 0
+            # Round 32. The Sony on PlayStation 5: Power brings it here ("Switching…" on the lip, picture, pad and header); then
+            # the pad's own key with the Sony never coming ("The TV is still on PlayStation 5" at 12 s).
+            SECS=22 pressfilm power-away-$p raway -tab 0 -press power@9
+            SECS=30 pressfilm power-away-stuck-$p rawaystuck -tab 0 -press switch@9
+            # Power on last night's "Asleep" with the TV really on, before the first reading (4 s late): held, then "Turning off…".
+            curl -s $M/rpowerslow/reset > /dev/null; keptfilm power-kept-$p $D_ rasleep recent $M/rpowerslow -tab 0 -press power@1
+            # The Sony coming on for 28 s: "Waking the TV…" throughout and no "still asleep" at 25 s.
+            SECS=46 pressfilm wake-cec-$p rwakecec -tab 0 -press power@9
+            # Next taken and the song never changing: "Still the same song". Then no reading after the key: never a word of what
+            # the TV did, "Can't reach the TV right now", for next and for Power.
+            SECS=22 pressfilm skip-same-$p rsame -tab 0 -press next@9
+            SECS=28 pressfilm press-lost-$p rlost -tab 0 -press next@9,power@17
+            # Start over with its answer lost: the bar stays at the start and takes the TV's own reading 3 s later.
+            SECS=18 pressfilm startover-lost-$p rseeklost -tab 0 -press startover@9
+            # A note over a page on the Remote's own stack, which has no lip and covers the picture.
+            SECS=20 pressfilm note-page-$p rpressfail -tab 0 -press settings@9,next@13
           }
           flows() {
             local d=$1 p=$2
@@ -366,6 +390,8 @@ jobs:
               has sweep && sweep 3 flat
               if has flick; then flickfilm flick-flat fnormal 3; throws 3 flat; fi
               if has flows; then film open-show-flat 3 14 $M -tab 3 -pose details; film music-flat 3 16 $M/rmint -tab 2; fi
+              # Round 32: the notes' places and Power's turn beside the pad.
+              if has presses; then D_=3; SECS=20 pressfilm press-fail-flat rpressfail -tab 0 -press next@9,play@14; SECS=26 pressfilm power-flat rpower -tab 0 -press power@9,power@17; SECS=30 pressfilm power-away-stuck-flat rawaystuck -tab 0 -press switch@9; fi
               # r19 (gate B on r18, evidence gap): the Remote's states cycling and Up next filmed flat too.
               if has flows; then film remote-cycle-flat 3 48 $M/rcycle -tab 0; film queue-flat 3 20 $M/rmint -tab 2 -pose queue; fi
             fi
@@ -375,6 +401,8 @@ jobs:
               turn_to 1 landscape
               has sweep && sweep 1 sideways
               if has flick; then flickfilm flick-sideways fnormal 1; throws 1 sideways; fi
+              if has presses; then D_=1; SECS=20 pressfilm press-fail-sideways rpressfail -tab 0 -press next@9,play@14; SECS=26 pressfilm power-sideways rpower -tab 0 -press power@9,power@17; SECS=30 pressfilm power-away-stuck-sideways rawaystuck -tab 0 -press switch@9; fi
+              if has flows; then film open-show-sideways 1 14 $M -tab 3 -pose details; film skip-music-sideways 1 18 $M/rskip -tab 2 -press next@9; fi
               # r19 (gate B on r18: no film at all sideways): the Remote's states cycling and Up next.
               if has flows; then film remote-cycle-sideways 1 48 $M/rcycle -tab 0; film queue-sideways 1 20 $M/rmint -tab 2 -pose queue; fi
               dh_rot 1 || true; sleep 4
