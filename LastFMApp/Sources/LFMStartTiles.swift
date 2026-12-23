@@ -594,11 +594,13 @@ struct PinToStart: View {
 // MARK: - The new live tiles
 
 private extension Store {
-    // Plays over the `days` days to today, and over the same span before it.
+    // Plays over the `days` days to today, and over the same days one stretch earlier up to the same time of day (the one
+    // rule, LFMCalendar.swift), as the report the tile opens and Charts count it; 0 (the tile then says no change) until
+    // the insights have counted it. It was the whole days before, set against a day still going.
     func span(_ days: Int) -> (now: Int, before: Int) {
         let d = insights.days, today = LocalDay.today
         let now = (0..<days).reduce(0) { $0 + (d[today - $1] ?? 0) }
-        let before = (days..<(2 * days)).reduce(0) { $0 + (d[today - $1] ?? 0) }
+        let before = (days == 7 ? insights.weekBefore : days == 30 ? insights.monthBefore : nil) ?? 0
         return (now, before)
     }
 }

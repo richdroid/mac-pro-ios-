@@ -142,7 +142,11 @@ struct ReportPage: View {
         x.plays = t.plays
         x.days = dayCount
         x.secs = HistoryDB.listening(plays: t.plays, secs: t.secs, known: t.known, median: median)
-        x.before = await db.between(prev, from)
+        // The stretch before, by the one rule (LFMCalendar.swift): his same days one stretch earlier, up to the same time of
+        // day, exactly as Charts and the tile that opens this page count it; a stretch chosen by date is set against the
+        // same length before it (Charts' own way for those).
+        let b = span == nil ? LocalDay.before(days: days, now: now - 1) : (from: prev, to: from)
+        x.before = await db.between(b.from, b.to)
         x.distinct = await db.distinct(from: from, to: to)
         let today = LocalDay.today, last = LocalDay.key(to - 1)
         if let best = (0..<dayCount).map({ (last - $0, store.insights.days[last - $0] ?? 0) }).max(by: { $0.1 < $1.1 }), best.1 > 0 {

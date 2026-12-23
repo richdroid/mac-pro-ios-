@@ -542,6 +542,13 @@ struct Insights: Sendable, Codable {
     var hoursWeek: [Int] = []         // the last seven days by hour
     var dayStart = 6                  // his quietest hour: where his day begins
     var canon: Canon?
+    // His seven and thirty days one stretch earlier, up to the same time of day (LocalDay.before, the one rule): what the
+    // week and month tiles set their figure against, the same plays the report they open and Charts count. Checked on his
+    // real history 12-23: the tile counted seven whole days before, the report the same length back from the first
+    // midnight, Charts the rule, so one week read as three different changes. nil until that stretch is read (and in a
+    // copy kept by a build before this): then the tile says no change at all.
+    var weekBefore: Int? = nil
+    var monthBefore: Int? = nil
 
     // The last worked out, kept, so the first frame of a launch shows them; they're worked out again behind it.
     static var file: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(LastFM.shared.mock ? "insights-mock.json" : "insights.json") }
@@ -573,6 +580,9 @@ struct Insights: Sendable, Codable {
         // the middle of his evening), once there's enough to know.
         s.hours = await db.hourCounts()
         s.hoursWeek = await db.hourCounts(since: LocalDay.last(days: 7, now: now).from)
+        let b7 = LocalDay.before(days: 7, now: now), b30 = LocalDay.before(days: 30, now: now)
+        if complete || coveredFrom <= b7.from { s.weekBefore = await db.between(b7.from, b7.to) }
+        if complete || coveredFrom <= b30.from { s.monthBefore = await db.between(b30.from, b30.to) }
         if s.hours.reduce(0, +) > 2000, let q = s.hours.indices.min(by: { s.hours[$0] < s.hours[$1] }) { s.dayStart = q }
         let today = LocalDay.today
         let coveredDay = complete ? Int.min : LocalDay.key(coveredFrom) + 1
