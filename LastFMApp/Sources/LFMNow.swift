@@ -15,7 +15,8 @@ struct TodayFigures: View {
             }
             .accessibilityElement(children: .combine)
             FigureGrid(items: [
-                store.todaySecs.map { (duration($0), "listening") },
+                // Its place held while the time is worked out (it came in first and moved the three after it).
+                (store.todaySecs.map { duration($0) } ?? "–", "listening"),
                 (number(Set(today.map(\.artist)).count), Set(today.map(\.artist)).count == 1 ? "artist" : "artists"),
                 // Albums, not the streak: the streak has its own card on the same screen (review 2026-11-14, item 2).
                 { (n: Int) in (number(n), n == 1 ? "album" : "albums") }(Set(today.filter { !$0.album.isEmpty }.map { $0.artist + "\u{1F}" + $0.album }).count),
@@ -590,7 +591,10 @@ struct RunRow: View {
         if let newest = run.first, let oldest = run.last {
             Button(action: toggle) {
                 // The same row as a song's (PlayedRow), its songs and their time on the line, WP's word at its end.
+                // Beside Back, folded, "6 songs · 9:18 – 9:38 PM" was cut to "9:18 – 9:…" (run 185, history's first row): where
+                // the whole line won't fit, the times alone (the songs are counted when it opens).
                 PlayedRow(title: newest.album, line: "\(run.count) songs · " + (pageWidth >= 560 || w8 ? newest.artist : Self.span(oldest.date, newest.date)),
+                          lineShort: pageWidth >= 560 || w8 ? nil : Self.span(oldest.date, newest.date),
                           mark: pageWidth >= 560 && !w8 ? Self.span(oldest.date, newest.date) : nil, more: open ? "less" : "more", high: high) {
                     ArtView(newest.art, px: 156, corner: 6)
                 }

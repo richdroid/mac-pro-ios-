@@ -233,7 +233,7 @@ struct ScrobbleSettingsPage: View {
                 SectionHead(text: "account")
                 row(title: "Last.fm", value: accountLine) {
                     switch account.state {
-                    case .signedIn: Button("Disconnect") { account.signOut() }
+                    case .signedIn: Button("disconnect") { account.signOut() }
                     case .signedOut, .waiting: EmptyView()
                     case .noSecret: EmptyView()
                     }
@@ -242,9 +242,9 @@ struct ScrobbleSettingsPage: View {
                     if account.signedIn, !libraryOK {
                         if Scrobbler.shared.library == .denied || Scrobbler.shared.library == .restricted {
                             #if canImport(UIKit)
-                            Button("Settings") { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
+                            Button("settings") { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
                             #endif
-                        } else { Button("Allow") { Scrobbler.shared.askLibrary() } }
+                        } else { Button("allow") { Scrobbler.shared.askLibrary() } }
                     }
                 }
             }
