@@ -51,6 +51,15 @@ final class LiveSparkView: UIView {
         // of a scroll (off-screen bench, status-1223: 5.7 of 6 ms of the frame's processor time; kept, 0.6). It is the same
         // picture to within 2 of 255 where the line's edge meets its fill.
         layer.shouldRasterize = true
+        // A layer keeps the colour it was given: light or dark, or more contrast, is worked out again as it changes.
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (v: LiveSparkView, _: UITraitCollection) in v.paint() }
+    }
+    private func paint() {
+        guard let c = color?.resolvedColor(with: traitCollection) else { return }
+        still {
+            line.strokeColor = c.cgColor
+            fill.fillColor = c.withAlphaComponent(0.18).cgColor
+        }
     }
     // At the display's own scale, or the picture would be drawn at one and stretched.
     private func atScale() { layer.rasterizationScale = window?.screen.scale ?? max(traitCollection.displayScale, 1) }
@@ -61,10 +70,7 @@ final class LiveSparkView: UIView {
         let styled = color != self.color
         if styled {
             self.color = color
-            still {
-                line.strokeColor = color.cgColor
-                fill.fillColor = color.withAlphaComponent(0.18).cgColor
-            }
+            paint()
         }
         guard new != values || top != self.top else { return }
         let old = values
@@ -192,6 +198,9 @@ final class LiveTicksView: UIView {
         isAccessibilityElement = false
         backgroundColor = .clear
         layer.shouldRasterize = true
+        // The ticks' colours are kept in their layers: drawn again as light, dark or contrast changes, not at the next
+        // reading that moves a tick.
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (v: LiveTicksView, _: UITraitCollection) in v.redraw() }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     private func atScale() { layer.rasterizationScale = window?.screen.scale ?? max(traitCollection.displayScale, 1) }

@@ -163,12 +163,23 @@ struct MacCycleButton: View {
         withAnimation(Motion.quick) { starting = true }
         defer { withAnimation(Motion.quick) { starting = false } }
         do {
+            let before = cycle?.id
             try await model.api.macCycleStart()
             mine = -1
+            var heard = false, began = false
             // The run writes its first step within a second or two: read until it shows (the bridge may restart later).
             for _ in 0..<8 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                if let c = try? await model.api.macCycle(), c.running { mine = c.id; withAnimation(Motion.quick) { cycle = c }; break }
+                guard let c = try? await model.api.macCycle() else { continue }
+                heard = true
+                if c.running { began = true; mine = c.id; withAnimation(Motion.quick) { cycle = c }; break }
+                // Begun and over between two looks.
+                if let id = c.id, id != before { began = true; mine = nil; answerWarn = !c.needs.isEmpty; answered += 1; withAnimation(Motion.quick) { cycle = c }; break }
+            }
+            // Its yes only says the Mac was asked: with no run to see, that is said, never silence.
+            if !began {
+                fail = heard ? "The Mac was asked, but no check has started. Try again." : "The Mac was asked, but hasn’t answered since."
+                answerWarn = true; answered += 1
             }
         } catch {
             fail = "Didn’t start: " + AppModel.say(error)
