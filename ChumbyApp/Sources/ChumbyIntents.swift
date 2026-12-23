@@ -369,6 +369,9 @@ struct ChumbyRingAttributes: Codable, Hashable {
         // 12-16: the Mac's beat while it rings (push.js ringBeat), counted up every 3 s: the octopus swings across with a
         // rattle at each (RingOctopus). Nil in every real change, so a snooze or a press leaves him still.
         var beat: Int?
+        // 12-23: the Chumby's backup birdsong is what's playing (its alarm never rang, or its ring was cut). The card
+        // says so and offers Stop only. Sent by the Mac when it starts the card for the birdsong; absent otherwise.
+        var birdsong: Bool?
         var rang: Date { Date(timeIntervalSince1970: at) }
         var again: Date? { until.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
         // "Work", or the time it's for when it has no name of its own.

@@ -160,6 +160,8 @@ extension ChumbyModel {
             do { try await api.post("test", extra: "&tone=" + ChumbyAPI.enc(tone)) } catch {
                 guard toneAsk == ask else { return }
                 withAnimation(.snappy) { toneTry = nil }
+                // The 12-24 device build turns a try down under a ring, a snooze, or with an alarm about to ring.
+                if case ChumbyError.message(let m) = error, m.hasPrefix("an alarm is") { fail("test", "Not while \(m)."); return }
                 fail("test", "Couldn’t play it. \(AlarmWriter.explain(error))")
                 return
             }

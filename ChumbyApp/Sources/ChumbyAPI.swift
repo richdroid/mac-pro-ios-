@@ -874,11 +874,78 @@ actor AlarmWriter {
             case "too soon": return "It’s about to ring, so nothing was changed. Snooze it when it does."
             case "an alarm is ringing": return "An alarm is ringing, so nothing was changed."
             case "can't read": return "The Chumby couldn’t read its alarms. Nothing was changed."
-            default: return m.hasPrefix("bad ") ? "The Chumby turned that down (\(m))." : m
+            default:
+                // A Snooze while only the backup birdsong plays (the 12-24 device build's 409).
+                if m.hasPrefix("the backup birdsong") { return "That’s the backup birdsong. Stop ends it." }
+                return m.hasPrefix("bad ") ? "The Chumby turned that down (\(m))." : m
             }
         case is URLError: return ChumbyWords.notAnswering + "."
         default: return e.localizedDescription
         }
+    }
+}
+
+// The Chumby's backup birdsong (its chbackup.sh): an alarm never rang, or restarts cut its ring three times, so the
+// Chumby plays birdsong for up to five minutes instead. Its ring line stays empty then, so a phone that reads only the
+// line says "quiet" while the room rings. From the 12-24 device build a=ring (and every command's `now`) says so:
+// "backup":{"on":true,"due":SECS,"since":SECS}. Today's Chumby never sends it, and then nothing here shows.
+struct RingBirdsong: Decodable, Equatable, Sendable {
+    var on: Bool
+    // When the alarm it stands in for was due, and when the birdsong began, by the Chumby's clock.
+    var due: Double?
+    var since: Double?
+    private struct Answer: Decodable { var ring: String?; var backup: RingBirdsong? }
+    // From an a=ring answer: the birdsong, only while it plays.
+    static func playing(in data: Data) -> RingBirdsong? {
+        guard let a = try? JSONDecoder().decode(Answer.self, from: data), let b = a.backup, b.on else { return nil }
+        return b
+    }
+    // "Your 11:00 AM alarm didn’t ring properly, so the Chumby is playing birdsong instead." Not "didn't ring": a ring
+    // cut short by restarts brings the birdsong too.
+    var words: String {
+        let t = due.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0).formatted(date: .omitted, time: .shortened) : nil }
+        return "\(t.map { "Your \($0) alarm" } ?? "Your alarm") didn’t ring properly, so the Chumby is playing birdsong instead."
+    }
+}
+extension ChumbyState {
+    // Whether an alarm was due in the last `window` seconds: the only time the birdsong can be playing, so the only time
+    // the app asks the Chumby about it. Every alarm counts, on or off (a one-time alarm is switched off once its minute
+    // has come) and whatever the calendar's day says: asking once too often costs little.
+    func ringDue(within window: TimeInterval, now: Date = Date()) -> Bool {
+        let from = now.addingTimeInterval(-window)
+        return alarms.contains { a in
+            if a.when == "once" { return Double(a.time).map { $0 * 60 > from.timeIntervalSince1970 && $0 * 60 <= now.timeIntervalSince1970 } ?? false }
+            return a.isOn && (a.nextFire(after: from).map { $0 <= now } ?? false)
+        }
+    }
+    // Why a repeating alarm of his stays quiet today (12-23): the calendar set today's alarm, and on such a day the
+    // Chumby passes his repeating alarms over ("Calendar days skip my other alarms"). `name` and `at`: the calendar's
+    // alarm that day, when the list still has it; `rang`: the Chumby logged its ring.
+    struct QuietToday: Equatable {
+        var name: String?
+        var at: Date?
+        var rang = false
+        func words(now: Date = Date()) -> String {
+            guard let name, let at else { return "Skipped today: your calendar set today’s alarm" }
+            let t = at.formatted(date: .omitted, time: .shortened)
+            if rang { return "Skipped today: your “\(name)” alarm rang at \(t)" }
+            return at > now ? "Skipped today: “\(name)” wakes you at \(t)" : "Skipped today: “\(name)” was set for \(t)"
+        }
+    }
+    func quietToday(_ a: Alarm, now: Date = Date()) -> QuietToday? {
+        guard a.isOn, a.when != "once", !a.isCalendar, !a.isHelper else { return nil }
+        let cal = ChumbyClock.calendar, before = cal.startOfDay(for: now).addingTimeInterval(-1)
+        // Today's ring of it, by the Chumby's day; passed over by the calendar's day (his own skip is another matter).
+        guard let fire = a.nextFire(after: before), cal.isDate(fire, inSameDayAs: now), ring(of: a, after: before, skip: false) != fire else { return nil }
+        let todays = alarms.compactMap { c -> (alarm: Alarm, at: Date)? in
+            guard c.isCalendar, c.when == "once", let m = Double(c.time) else { return nil }
+            let d = Date(timeIntervalSince1970: m * 60)
+            return cal.isDate(d, inSameDayAs: now) ? (c, d) : nil
+        }
+        // The one still to ring, else the latest.
+        guard let c = todays.filter({ $0.alarm.isOn && $0.at > now }).min(by: { $0.at < $1.at }) ?? todays.max(by: { $0.at < $1.at }) else { return QuietToday() }
+        let rang = ends.contains { $0.name == c.alarm.name && $0.kind != "replaced" && cal.isDate(Date(timeIntervalSince1970: $0.t), inSameDayAs: now) }
+        return QuietToday(name: String(c.alarm.name.dropFirst(Alarm.calendarPrefix.count)), at: c.at, rang: rang)
     }
 }
 

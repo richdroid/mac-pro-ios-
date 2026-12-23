@@ -1506,5 +1506,74 @@ do {
     }
 }
 
+// MARK: A repeating alarm quiet on a calendar day says so on its row (12-23)
+section("quiet today, and why (12-23)")
+do {
+    let daily = alarm("omg", "daily", "660")                                   // 11:00; now is 09:00 on 11-11
+    let shift = once("Calendar: Shift", at(2026, 11, 11, 14, 40))
+    var s = state([daily, shift])
+    var q = s.quietToday(daily, now: now)
+    expect(q == ChumbyState.QuietToday(name: "Shift", at: at(2026, 11, 11, 14, 40), rang: false), "a calendar day: the daily alarm is quiet, and the calendar's alarm is named")
+    expect(q?.words(now: now).hasPrefix("Skipped today: “Shift” wakes you at ") == true, "before it: when the calendar wakes him")
+    // The same day after both times: the calendar's alarm rang (the Chumby logged it) and is switched off, as a one-time alarm is.
+    let later = at(2026, 11, 11, 16)
+    var rung = shift; rung.enabled = "0"
+    s = state([daily, rung], clock: later)
+    s.ends = [RingEnd(t: at(2026, 11, 11, 14, 43).timeIntervalSince1970, kind: "stop", name: "Calendar: Shift")]
+    q = s.quietToday(daily, now: later)
+    expect(q?.rang == true && q?.words(now: later).hasPrefix("Skipped today: your “Shift” alarm rang at ") == true, "after it rang: said as rung")
+    s.ends = []
+    q = s.quietToday(daily, now: later)
+    expect(q?.rang == false && q?.words(now: later).hasPrefix("Skipped today: “Shift” was set for ") == true, "past with no ring logged: never called rung")
+    s.ends = [RingEnd(t: at(2026, 11, 10, 14, 43).timeIntervalSince1970, kind: "stop", name: "Calendar: Shift")]
+    expect(s.quietToday(daily, now: later)?.rang == false, "yesterday's ring of the same name is not today's")
+    // Only the Chumby's own record of the day is left (the calendar's alarm has gone from the list).
+    s = state([daily], clock: later); s.calDays = ["20261111"]
+    expect(s.quietToday(daily, now: later) == ChumbyState.QuietToday(), "the day known only from the Chumby's record: quiet, with no name")
+    expect(s.quietToday(daily, now: later)?.words(now: later) == "Skipped today: your calendar set today’s alarm", "and said without one")
+    // Not quiet: no calendar day, the rule switched off, his own skip, a one-time alarm, an alarm that's off, tomorrow's calendar day.
+    expect(state([daily]).quietToday(daily, now: now) == nil, "an ordinary day: nothing said")
+    s = state([daily, shift]); s.calOverride = 0
+    expect(s.quietToday(daily, now: now) == nil, "the rule switched off: it rings, nothing said")
+    s = state([daily]); s.skipped = SkippedAlarm(name: "omg", at: at(2026, 11, 11, 11).timeIntervalSince1970, when: "daily")
+    expect(s.quietToday(daily, now: now) == nil, "his own skip is not the calendar's")
+    let own = once("Dentist", at(2026, 11, 11, 10))
+    expect(state([own, shift]).quietToday(own, now: now) == nil, "a one-time alarm of his own still rings")
+    var off = daily; off.enabled = "0"
+    expect(state([off, shift]).quietToday(off, now: now) == nil, "an alarm that's off has nothing to skip")
+    let tomorrow = once("Calendar: Shift", at(2026, 11, 12, 14, 40))
+    expect(state([daily, tomorrow]).quietToday(daily, now: now) == nil, "tomorrow's calendar day says nothing today")
+    let weekend = alarm("lie in", "weekend", "600")
+    expect(state([weekend, shift]).quietToday(weekend, now: now) == nil, "an alarm that doesn't ring today anyway says nothing")
+}
+
+// MARK: The backup birdsong, as the 12-24 device build reports it (and today's Chumby doesn't)
+section("the backup birdsong in a=ring (12-23)")
+do {
+    func read(_ json: String) -> RingBirdsong? { RingBirdsong.playing(in: Data(json.utf8)) }
+    expect(read(#"{"ok":true,"ring":""}"#) == nil, "today's Chumby, quiet: no birdsong")
+    expect(read(#"{"ok":true,"ring":"r\tomg\tSunny Came Home Radio"}"#) == nil, "today's Chumby, ringing: no birdsong")
+    expect(read(#"{"ok":true,"ring":"","backup":{"on":true,"due":1798045200,"since":1798045320}}"#) == RingBirdsong(on: true, due: 1798045200, since: 1798045320), "tomorrow's, the birdsong playing")
+    expect(read(#"{"ok":true,"ring":"","press":{"what":"stop","at":1798045259,"state":"waiting"},"backup":{"on":true,"due":1798045200,"since":1798045320}}"#)?.on == true, "with a press record beside it")
+    expect(read(#"{"ok":true,"ring":"","backup":{"on":false,"due":1798045200,"since":1798045320}}"#) == nil, "said off: not playing")
+    expect(read(#"{"ok":true,"ring":"","backup":{"on":true}}"#) == RingBirdsong(on: true, due: nil, since: nil), "on with no times: still shown")
+    expect(read(#"{"ok":true,"ring":"","press":{"what":"stop","at":1798045259,"state":"done","when":1798045261,"why":"stopped"}}"#) == nil, "after its Stop: gone")
+    expect(read("<html>502</html>") == nil && read("{}") == nil, "no answer or another shape: nothing claimed")
+    expect(RingBirdsong(on: true, due: nil, since: nil).words == "Your alarm didn’t ring properly, so the Chumby is playing birdsong instead.", "its words with no time")
+    expect(RingBirdsong(on: true, due: at(2026, 11, 11, 11).timeIntervalSince1970, since: nil).words.hasSuffix(" alarm didn’t ring properly, so the Chumby is playing birdsong instead."), "and with the alarm's time")
+    // When the app asks at all: only with an alarm due in the last 20 minutes.
+    let daily = alarm("omg", "daily", "660")
+    expect(state([daily]).ringDue(within: 1200, now: at(2026, 11, 11, 11, 5)), "five minutes after an alarm's time: asked")
+    expect(!state([daily]).ringDue(within: 1200, now: at(2026, 11, 11, 11, 25)), "25 minutes after: not asked")
+    expect(!state([daily]).ringDue(within: 1200, now: at(2026, 11, 11, 10, 59)), "before it: not asked")
+    var gone = once("Calendar: Shift", at(2026, 11, 11, 14, 40)); gone.enabled = "0"
+    expect(state([gone]).ringDue(within: 1200, now: at(2026, 11, 11, 14, 47)), "a one-time alarm switched off at its minute still counts")
+    expect(!state([gone]).ringDue(within: 1200, now: at(2026, 11, 11, 15, 30)), "but not long after")
+    var off = daily; off.enabled = "0"
+    expect(!state([off]).ringDue(within: 1200, now: at(2026, 11, 11, 11, 5)), "a repeating alarm that's off was never due")
+    // A Snooze while only the birdsong plays, in the app's words.
+    expect(AlarmWriter.explain(ChumbyError.message("the backup birdsong is playing: Stop ends it")) == "That’s the backup birdsong. Stop ends it.", "the birdsong's refusal of a Snooze")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

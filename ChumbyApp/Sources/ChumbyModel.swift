@@ -1365,6 +1365,9 @@ final class ChumbyModel: ObservableObject {
         var tone: String { switch self { case .starting(let t), .playing(let t), .stopping(let t): return t } }
     }
     @Published var toneTry: ToneTry?
+    // The Chumby's backup birdsong, while it plays (ChumbyBirdsong.swift): only the 12-24 device build says so.
+    @Published var birdsong: RingBirdsong?
+    var birdsongQuietUntil = Date.distantPast
     // Which try an answer belongs to: only the newest one's counts.
     var toneAsk = 0
     @Published var pandoraStarting: NamedID?

@@ -1,8 +1,14 @@
 name: Chumby polish check (chumby-polish-1223)
 # Branch-only (12-23): the alarm rules (ci/chumby-tests.sh), the Chumby app built for the device (Release) and the
 # simulator, then, on the Duo folded (closed), open upright (open) and open sideways (openup), light:
-#  - stills, unchanged pages: Home (home-*), Alarms (alarms-*), Sounds (sounds-*), Tinker (tinker-*); and Pinned to read
-#    with See all: pins-*, pins-scrolled-*, pinsone-* (a list of one sample pin), pinsoneedit-* (its page in Edit);
+#  - stills, unchanged pages: Home (home-*), Alarms (alarms-*), Sounds (sounds-*); and Pinned to read with See all:
+#    pins-*, pins-scrolled-*, pinsone-* (a list of one sample pin);
+#  - quietday-*: Alarms scrolled to My alarms on a calendar day (the mock's quietday scene): the daily alarm's row says
+#    "Skipped today: your “Shift” alarm rang at …" (in the day's first two hours: "wakes you at …");
+#  - birdsong-open.mp4 (the mock's birdsong scene, the 12-24 device build's answers): Home with "Backup birdsong" where
+#    a ringing alarm's card goes, and Stop alone; Stop pressed about 9 s in ("Stopping…"), the card gone when the
+#    stand-in says "backup stopped", and the next alarm back in its place. birdsong-alarms-open.png: the same card on
+#    Alarms. birdsongfail-open.mp4: the Stop gets no answer; Stop comes back with its note under it;
 #  - typing-*.mp4: Tinker taken to the X widget's account field by the page itself, the keyboard up at about 8 s after
 #    launch, "sample" typed, the keyboard down. Sideways the right pane must stay where it is as the keyboard comes, and
 #    in every posture the typed letters must sit whole above the keyboard. typing-*-log.txt has the split's size
@@ -116,16 +122,18 @@ jobs:
             if [ $P != closed ]; then film macfail 32 -address $M -mac $M/macfail-$P -tab 3 -pose macfail; fi
             if [ $P = open ]; then
               film tonefail 28 -address $M/tonefail -tab 3 -pose tonetry
+              film birdsong 20 -address $M/birdsong -tab 0 -pose birdsong
+              film birdsongfail 26 -address $M/birdsongfail -tab 0 -pose birdsong
+              shot birdsong-alarms 10 -address $M/birdsongfail -tab 2 -pose birdsongshown
               film stopnever 52 -address $M/stopnever -tab 3 -pose stopmusic
             fi
             shot home 12 -address $M -tab 0
             shot alarms 12 -address $M -tab 2
             shot sounds 12 -address $M -tab 3
-            shot tinker 12 -address $M -tab 4
+            shot quietday 14 -address $M/quietday -tab 2 -pose alarmsmine
             shot pins 14 -address $M -tab 4 -pose pins
             shot pins-scrolled 14 -address $M -tab 4 -pose pinsscrolled
             shot pinsone 14 -address $M -tab 4 -pose pinsone
-            shot pinsoneedit 14 -address $M -tab 4 -pose pinsoneedit
           done
           ls dist/pins-stalls-*.txt >/dev/null 2>&1 && T 300 python3 ci/stall-names.py build-sim/Build/Products/Release-iphonesimulator/Chumby.app dist/pins-stalls-*.txt > dist/pins-stalls-named.txt 2>&1 || true
           T 60 xcrun simctl shutdown "$DEVICE" || true

@@ -17,6 +17,7 @@ enum RingCardLook {
     // doing, which is still ringing (or snoozed) until it answers.
     static func headline(_ s: ChumbyRingAttributes.ContentState, stale: Bool) -> String {
         if stale { return "Rang at \(time(s.rang))" }
+        if s.birdsong == true { return "Backup birdsong" }
         if s.snoozed { return "Snoozed" }
         return "Ringing"
     }
@@ -27,6 +28,8 @@ enum RingCardLook {
     }
     // Under the name, whole or not at all (never cut short): the time it's for and what it plays, then the sound alone.
     static func details(_ s: ChumbyRingAttributes.ContentState, stale: Bool) -> [String] {
+        // The birdsong: why it plays, in place of a sound (it has none of its own to name).
+        if s.birdsong == true, !stale { return ["Your alarm didn’t ring properly", "The alarm didn’t ring"] }
         let at = s.name.isEmpty || stale ? "" : time(s.rang)
         let forms = [[at, s.sound].filter { !$0.isEmpty }.joined(separator: " · "), s.sound, at].filter { !$0.isEmpty }
         // Each form once (a nameless or stale card has only the sound, twice over): ViewThatFits keys them by their words.
@@ -238,7 +241,8 @@ struct RingLockCard: View {
             }
             .padding(.horizontal, Self.side).padding(.top, Self.edge).padding(.bottom, stale ? Self.edge : 0)
             // A card nothing has reached in half an hour can't say what the Chumby is doing: no keys that may do nothing.
-            if !stale { RingKeys(snoozed: state.snoozed, working: state.working, reach: EdgeInsets(top: 10, leading: Self.side, bottom: Self.edge, trailing: Self.side)) }
+            // The birdsong has Stop only, as a snooze has: there is nothing to snooze.
+            if !stale { RingKeys(snoozed: state.snoozed || state.birdsong == true, working: state.working, reach: EdgeInsets(top: 10, leading: Self.side, bottom: Self.edge, trailing: Self.side)) }
         }
         // Under everything, the whole card: a touch that misses the keys does nothing (ChumbyRingCardIntent), where iOS
         // would open the app and ask for Face ID.
@@ -306,7 +310,7 @@ struct RingIslandBottom: View {
                 Text(p).font(RingCardLook.face(13, bold: false)).foregroundStyle(ChumbyPalette.warn(true)).fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 4)
             }
-            if !stale { RingKeys(snoozed: state.snoozed, height: 44, size: 17, working: state.working, reach: EdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0)) }
+            if !stale { RingKeys(snoozed: state.snoozed || state.birdsong == true, height: 44, size: 17, working: state.working, reach: EdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0)) }
         }
     }
 }

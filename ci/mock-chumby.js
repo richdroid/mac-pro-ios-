@@ -657,7 +657,7 @@ function chumbyScene(q, s) {
     return false;
   }
   if (a === 'shot' && !/^\/slow\//.test(q.url)) return shot();
-  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|stopsong|airplaying|toneslow|tonefail)\//);
+  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|stopsong|airplaying|toneslow|tonefail|birdsongfail|birdsong|quietday)\//);
   if (!m) return false;
   const scene = m[1];
   // failonce…: a live copy of the sample whose first save is turned down after 3 s ("can't write") and whose next is
@@ -669,6 +669,25 @@ function chumbyScene(q, s) {
   if ((scene === 'livenap' || scene === 'livenapfail') && !chumbyLive[scene]) { const st = JSON.parse(JSON.stringify(data.state)); st.alarms = [...st.alarms, alarm({ name: 'Nap', when: 'once', time: String(Math.floor(Date.now() / 60000) + 21), duration: '5' })]; chumbyLive[scene] = { sys: { ...data.sys, ring: '' }, state: st, ...(scene === 'livenapfail' ? { failsLeft: 1 } : {}) }; }
   if (scene === 'livenap' && q.method === 'POST') { const end = s.end.bind(s); s.end = (...x) => { setTimeout(() => end(...x), 4000); return s; }; }
   const json = v => { s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(v)); return true; };
+  // The backup birdsong (12-23, the 12-24 device build's answers): a=ring says "backup" on with an empty ring line until
+  // Stop (cmd ringoff) is answered "backup stopped" 1.5 s later. birdsongfail: the Stop gets no answer worth the name.
+  if (scene === 'birdsong' || scene === 'birdsongfail') {
+    const t = Math.floor(Date.now() / 1000), b = (birdsongs[scene] = birdsongs[scene] || { since: t - 40, on: true });
+    if (a === 'ring') return json(b.on ? { ok: true, ring: '', backup: { on: true, due: b.since - 120, since: b.since } } : { ok: true, ring: '' });
+    if (a === 'cmd' && q.method === 'POST' && new URL(q.url, 'http://x').searchParams.get('c') === 'ringoff') {
+      q.resume();
+      if (scene === 'birdsongfail') { setTimeout(() => json({ ok: false, error: 'No answer' }), 1500); return true; }
+      setTimeout(() => { b.on = false; json({ ok: true, done: true, how: 'backup stopped', ring: '', now: { t: t + 2, ring: '', hook: true } }); }, 1500);
+      return true;
+    }
+  }
+  // quietday (12-23): today is a calendar day, so the daily alarm is passed over; the calendar's alarm rang 90 minutes
+  // ago (in the day's first two hours: it rings 90 minutes from now), for the note on the daily alarm's row.
+  if (scene === 'quietday' && a === 'state') {
+    const now = Math.floor(Date.now() / 60000), past = new Date().getHours() >= 2, m = now + (past ? -90 : 90);
+    return json({ ...stateNow(data.state), skipped: null, ends: past ? [{ t: m * 60 + 180, kind: 'stop', name: 'Calendar: Shift' }] : [],
+      alarms: [alarm({ name: 'omg', when: 'daily', time: '660' }), alarm({ name: 'Calendar: Shift', when: 'once', time: String(m), enabled: past ? '0' : '1' })] });
+  }
   // A tone tried from a sound's list (12-23): both scenes answer the try 1.5 s late, so the wheel is seen before Stop.
   // toneslow takes the Stop 1.5 s late too (the wheel, then the try again); tonefail never answers it as done ("No
   // answer"), so Stop comes back with its note and goes by itself when the tone's 6 s are up.
@@ -1584,6 +1603,7 @@ const macSongs = [
   ['00000000000000C1', 'Blue Champagne', 'The Standards Trio', 'Blue Standards', 299],
 ].map(([id, name, artist, album, secs]) => ({ id, name, artist, album, secs }));
 const macNow = {};
+const birdsongs = {};
 const macPinsLate = {};
 // Pinned articles (mac-dash chumby-pins.js): /mac<name>/api/chumby/pins. A Mac named "macpins" has five, "macnopins" none.
 const macPins = () => { const now = Date.now(), m = 60000; return [['NYT', 'Why the Fed held rates, and what it says about spring', 22 * m], ['The Hill', 'House passes stopgap bill hours before the deadline', 3.5 * 60 * m], ['Wikipedia', 'Cephalopod', 26 * 60 * m], ['Politico', 'Inside the quiet fight over the farm bill and a very long headline that has to wrap', 3 * 24 * 60 * m], ['The Nation', 'The case for slow mail', 9 * 24 * 60 * m]].map(([source, title, ago], i) => ({ id: 'a1b2c3d4e' + i, t: now - ago, source, title, url: 'https://example.com/' + i })); };

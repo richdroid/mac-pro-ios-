@@ -1120,6 +1120,7 @@ struct AlarmsTab: View {
             ReachRow()
             PhoneAlertsRow()
             if model.sys.ringing != nil { Section { RingingCard() } }
+            else if model.birdsong != nil { Section { BirdsongCard() } }
             Section { glance }
             if !missed.isEmpty {
                 Section {
@@ -1479,6 +1480,8 @@ struct AlarmsTab: View {
                                  Task { if let why = await model.undoJustOnce() { model.fail("skip", why) } }
                              } else { model.change(.toggle(a, on)) }
                          })) {
+                    // Quiet today because the calendar set today's alarm: said here, where he'd look for why it didn't ring.
+                    if let q = model.state.quietToday(a) { RowNote(icon: "calendar", text: q.words(), color: .secondary) }
                     if JustOnce.isOne(a), let j = model.state.justOnce(), j.alarm.key == a.key {
                         if let r = j.replaces { RowNote(icon: "clock.arrow.circlepath", text: "In place of the \(r.date.formatted(date: .omitted, time: .shortened)), just this once", color: .secondary) }
                         else if j.orphan, let u = j.usual { RowNote(icon: "exclamationmark.circle.fill", text: "The usual \(u.formatted(date: .omitted, time: .shortened)) isn’t skipped, so both ring") }

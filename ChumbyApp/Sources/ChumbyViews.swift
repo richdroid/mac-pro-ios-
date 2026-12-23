@@ -722,6 +722,8 @@ struct RootView: View {
             model.ringConfirmedElsewhere(stop: n.userInfo?["stop"] as? Bool ?? true, until: (n.userInfo?["until"] as? Double).flatMap { $0 > 0 ? $0 : nil })
         }
         .fillCover(isPresented: $model.needsAddress) { ConnectionView().environmentObject(model).interactiveDismissDisabled(model.api == nil) }
+        // The Chumby's backup birdsong, looked for while the app is up (ChumbyBirdsong.swift).
+        .task { await model.watchBirdsong() }
         // For the build's film of a second tap on the tab (never on the phone): the tab scrolled down, then tapped again.
         // For the build's film of the octopus coming back (never on the phone): Home, Alarms, Home, Sounds, Home.
         .task {
@@ -1576,19 +1578,22 @@ struct HomeTab: View {
         // the remote slid down across the card's keys, and the rows under the gel jumped up over it and back.
         ZStack(alignment: .top) {
             if model.sys.ringing != nil { RingingCard().card().padding(.top, Self.sectionGap).transition(.ringCard) }
+            else if model.birdsong != nil { BirdsongCard().card().padding(.top, Self.sectionGap).transition(.ringCard) }
             // The gel stays in the page through a ring, unseen, and only its opacity moves, over the same fifth of a
             // second as the ringing card's: the two fades overlap, so the slot is never bare (gate, 11-20). Put back by
             // a transition instead, it could come back while the ringing page covered Home and stay unseen for good
             // (film, 11-20: Home with no next alarm after a slide to stop).
             SkipCard().padding(.top, Self.sectionGap)
-                .opacity(model.sys.ringing == nil ? 1 : 0)
-                .animation(.easeOut(duration: ChumbyModel.slotFade), value: model.sys.ringing == nil)
-                .allowsHitTesting(model.sys.ringing == nil).accessibilityHidden(model.sys.ringing != nil)
+                .opacity(slotFree ? 1 : 0)
+                .animation(.easeOut(duration: ChumbyModel.slotFade), value: slotFree)
+                .allowsHitTesting(slotFree).accessibilityHidden(!slotFree)
         }
         // room for the cards' shadows inside the clip
         .padding(.horizontal, 16).padding(.bottom, 16).clipped().padding(.horizontal, -16).padding(.bottom, -16)
         plainNext
     }
+    // Nothing ringing and no backup birdsong: the slot is the next alarm's.
+    var slotFree: Bool { model.sys.ringing == nil && model.birdsong == nil }
     var wordmark: some View {
         ArtShape(art: ChumbyArt.word, box: ChumbyArt.wordBox).fill(ChumbyPalette.word(dark), style: FillStyle(eoFill: true))
             .frame(height: 30).frame(maxWidth: .infinity).accessibilityLabel("chumby")
