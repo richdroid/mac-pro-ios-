@@ -292,7 +292,9 @@ struct TitlePage: View {
                 let covered = why == TVModel.coveredWord, unreached = why == TVModel.unreachedWord
                 st.failWord = covered ? "Didn’t start" : "Can’t reach the TV"
                 st.say(covered ? "Something else came up on the TV. Clear it there, then flick again."
-                       : unreached ? "Can’t reach the TV right now. Check Tailscale is on, then flick again."
+                       // Tailscale is named only when it is the reason: the Mac's address is on the tailnet and this
+                       // phone has no way onto it now. At home with the Mac down it was wrong advice (warden, 12-23).
+                       : unreached ? (Tailnet.missing ? "Can’t reach the TV right now. Check Tailscale is on, then flick again." : "Can’t reach the TV right now. Flick again in a moment.")
                        : "\(why). Flick again in a moment.")
                 st.failedAt = Date()
                 model.clearStart()
@@ -502,12 +504,16 @@ struct TitlePage: View {
     // The line going: faded where it is, its room kept until the chip has said "Playing on the TV", then closed on a
     // spring (gate A on r7, blocker D: the line vanished, the streams jumped up 20 pt, the light stopped and the chip
     // swapped, all in one frame, the moment the flick worked).
-    @State private var resumeLeaving = false
+    // 12-23 (gate A on r32, H1): the line's room is held by a state that is already true in the update where it stops
+    // being wanted (`resumeHeld`, set while it shows), and let go only by its own close. It was held by a flag set in
+    // onChange, one update after `wanted` had gone false, so the line was removed, put back and removed again: the
+    // streams hopped up 50 pt, slid back through the fading words and rose again as the flick landed, in every posture.
+    @State private var resumeHeld = false
     @State private var resumeWords = ""
     @ViewBuilder var resumeLine: some View {
         let wanted = resumeWanted
         Group {
-            if wanted || resumeLeaving {
+            if wanted || resumeHeld {
                 let words = wanted ? (st.startOver ? "Plays from the start" : "Resumes" + (st.progress.flatMap(resumeClock).map { " at " + $0 } ?? " where you left off")) : resumeWords
                 HStack(spacing: 8) {
                     Text(words).lineLimit(1).minimumScaleFactor(0.85)
@@ -524,14 +530,14 @@ struct TitlePage: View {
                 .opacity(wanted ? 1 : 0)
                 .allowsHitTesting(wanted)
                 .animation(.easeOut(duration: 0.25), value: wanted)
-                .onAppear { if wanted { resumeWords = words } }
+                .onAppear { if wanted { resumeWords = words; resumeHeld = true } }
                 .onChange(of: words) { _, w in if wanted { resumeWords = w } }
                 .transition(.opacity)
             }
         }
         .onChange(of: wanted) { was, now in
-            guard was, !now else { if now { resumeLeaving = false }; return }
-            resumeLeaving = true
+            if now { resumeHeld = true; return }
+            guard was else { return }
             // Its room closes once its fade is done, on a spring: closed in the same move as the fade (a frame after it),
             // the "Streams" heading slid up across the fading "Resumes at …" (gate B on r29b, folded 30.517-30.633 s); faded,
             // then resting 0.4 s, then closing, the page settled twice (gate B on r18, 24.7-25.78 s). Never all in one frame,
@@ -539,7 +545,7 @@ struct TitlePage: View {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 guard !resumeWanted else { return }
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.92)) { resumeLeaving = false }
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.92)) { resumeHeld = false }
             }
         }
     }
@@ -592,14 +598,14 @@ struct TitlePage: View {
     // readied link plays some 5 s sooner (11-10 measures; his 11-11 "when i start to flick the tv starts the expected
     // work in background", and 12-09 "pre-pick the stream on the title page").
     func readyTick() {
-        guard let r = st.ref, let s = st.stream, !st.failed.contains(s.token), !model.isOnTV(st.cardItem, st.target.source) else { return }
+        guard let r = st.ref, let s = st.stream, !st.failed.contains(s.token), !model.isShowingOnTV(st.cardItem, st.target.source) else { return }
         var b: [String: Any] = ["type": r.type, "imdb": r.imdb, "token": s.token]
         if let v = st.video, r.type == "series" { b["video"] = v }
         Prepare.arm(b)
     }
     func release(_ v: DragGesture.Value) {
-        let vel = v.velocity
         guard carry.phase == .held else { return }
+        let vel = Carry.released(v.velocity)
         if carry.judge(vel) == .thrown { throwIt(vel); return }
         let d = v.translation
         // A tap: the card hops up, with a tick, saying the way to play it is up (12-16 first-time user review: a tap gave
@@ -820,7 +826,8 @@ struct TitlePage: View {
                     // tv"; gate 12-23, fix 8): held 0.2 s it lifts as it is, and a throw sends this stream, ticked. Held and
                     // let go where it was is a tap on it.
                     .liftable(st.cardItem, .stremio, wide: true, quickUp: false, key: "stream:" + s.token,
-                              face: AnyView(StreamRow(stream: s, chosen: true, failed: false, usedLast: usedLast, twin: twin) {}), radius: 14, onTap: tick) { v in
+                              face: AnyView(StreamRow(stream: s, chosen: true, failed: false, usedLast: usedLast, twin: twin) {}), radius: 14,
+                              tvWide: wideArt, tvArt: art, onTap: tick) { v in
                         var t = Transaction(); t.disablesAnimations = true
                         withTransaction(t) { st.chosen = s.token }
                         st.sentToken = s.token; st.sentAt = Date(); st.playedAt = nil
@@ -932,6 +939,8 @@ struct TitlePage: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, -10)
+        // For the build's film of this row thrown by itself: where the second episode's row is.
+        .shotSpot(e.episode == 2 ? "pagerow" : "", pose: "realseries")
     }
 }
 

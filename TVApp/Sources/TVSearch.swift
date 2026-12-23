@@ -1103,7 +1103,7 @@ private struct SuggestionRow: View {
             }
             .padding(.horizontal, 8).padding(.vertical, 6).frame(minHeight: 72).contentShape(Rectangle())
         }
-        .buttonStyle(PressCard(onPress: { if !model.isOnTV(hit.item, .stremio) { StreamCache.shared.prefetch(hit.item); Prepare.card(hit.item) } }, lifts: true))
+        .buttonStyle(PressCard(onPress: { if !model.isShowingOnTV(hit.item, .stremio) { StreamCache.shared.prefetch(hit.item); Prepare.card(hit.item) } }, lifts: true))
         .modifier(HitFlick(hit: hit, place: place, width: HitArt.width(hit, 60), item: hit.item))
         .onAppear { if hit.item.progress != nil, hit.kind == .show { NextUp.prefetch(hit.item) } }
     }

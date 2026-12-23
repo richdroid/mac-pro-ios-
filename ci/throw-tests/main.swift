@@ -1,0 +1,120 @@
+import Foundation
+import CoreGraphics
+
+// The throw's arithmetic, run on its own (warden, 12-23, call 5b): TVApp/Sources/TVThrow.swift compiled with this file
+// alone, on the Mac that builds the app.   swiftc TVApp/Sources/TVThrow.swift ci/throw-tests/main.swift -o /tmp/throw-tests
+// What it proves: the flight's length over 400 to 4,000 pt/s (never longer when he throws faster, held to 0.16 and
+// 0.45 s, the whole card past the top edge, worked out the same every time it is asked), and the finger's speed as the
+// sampler reads it at 2,000 pt/s. What it cannot: his own thumb, and how the flight is drawn.
+var failed = 0, passed = 0
+func check(_ ok: Bool, _ what: String) { if ok { passed += 1 } else { failed += 1; print("FAIL " + what) } }
+func near(_ a: Double, _ b: Double, _ tol: Double) -> Bool { abs(a - b) <= tol }
+
+// The card where a throw leaves it: screens and rests as in the four postures (points).
+struct Case { let name: String; let screen: CGSize; let card: CGSize; let center: CGPoint; let scale: CGFloat }
+let cases = [
+    Case(name: "folded, page card", screen: CGSize(width: 420, height: 912), card: CGSize(width: 187, height: 280), center: CGPoint(x: 210, y: 300), scale: 0.9),
+    Case(name: "upright open, page card low", screen: CGSize(width: 884, height: 1200), card: CGSize(width: 260, height: 390), center: CGPoint(x: 442, y: 760), scale: 0.95),
+    Case(name: "flat, shelf poster", screen: CGSize(width: 1200, height: 884), card: CGSize(width: 120, height: 180), center: CGPoint(x: 300, y: 420), scale: 1.0),
+    Case(name: "sideways, stream row", screen: CGSize(width: 912, height: 420), card: CGSize(width: 380, height: 64), center: CGPoint(x: 456, y: 250), scale: 1.0),
+    Case(name: "in the lip already", screen: CGSize(width: 420, height: 912), card: CGSize(width: 187, height: 280), center: CGPoint(x: 210, y: 40), scale: 0.7),
+]
+for c in cases {
+    var last = Double.infinity
+    var sawMin = false, sawMax = false
+    for speed in stride(from: 400.0, through: 4000.0, by: 50.0) {
+        let v = CGSize(width: 0, height: -speed)
+        let off = CGSize(width: 0, height: -120)
+        let f = ThrowRules.flight(v: v, center: c.center, offset: off, card: c.card, scale: c.scale, tilt: 0, top: 0)
+        check(f.dur <= last + 1e-12, "\(c.name): a faster throw is never a longer flight (\(speed) pt/s: \(f.dur) after \(last))")
+        last = f.dur
+        check(f.dur >= ThrowRules.flightMin - 1e-12 && f.dur <= ThrowRules.flightMax + 1e-12, "\(c.name): \(speed) pt/s flies \(f.dur) s, outside 0.16 to 0.45")
+        if f.dur == ThrowRules.flightMin { sawMin = true }
+        if f.dur == ThrowRules.flightMax { sawMax = true }
+        // The distance over his speed (never under the floor), opened at 1.3 times its average, then held to the limits.
+        let want = min(ThrowRules.flightMax, max(ThrowRules.flightMin, 1.3 * Double(f.dist) / max(speed, Double(ThrowRules.floorSpeed))))
+        check(near(f.dur, want, 1e-9), "\(c.name): \(speed) pt/s takes the distance over the speed (\(f.dur) against \(want))")
+        check(Double(f.speed) == speed, "\(c.name): the speed kept is the one he let go at")
+        // The whole card is past the top edge at the end: its middle is above the edge by more than its longest half.
+        let endY = c.center.y + (f.to.height - off.height)
+        let half = max(c.card.width, c.card.height) * c.scale * 0.6
+        check(endY + half <= 0, "\(c.name): \(speed) pt/s ends with the card off the top (\(endY) + \(half))")
+        // Asked twice, the same answer: what the send tells the TV (asked in the release) is what the hand then flies.
+        let again = ThrowRules.flight(v: v, center: c.center, offset: off, card: c.card, scale: c.scale, tilt: 0, top: 0)
+        check(again == f, "\(c.name): the same release gives the same flight")
+    }
+    print(String(format: "%@: 400 pt/s %.3f s, 1100 %.3f, 2000 %.3f, 2400 %.3f, 4000 %.3f", c.name,
+                 ThrowRules.flight(v: CGSize(width: 0, height: -400), center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0).dur,
+                 ThrowRules.flight(v: CGSize(width: 0, height: -1100), center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0).dur,
+                 ThrowRules.flight(v: CGSize(width: 0, height: -2000), center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0).dur,
+                 ThrowRules.flight(v: CGSize(width: 0, height: -2400), center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0).dur,
+                 ThrowRules.flight(v: CGSize(width: 0, height: -4000), center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0).dur) + (sawMin ? " (reaches the 0.16 floor)" : "") + (sawMax ? " (reaches the 0.45 cap)" : ""))
+}
+// Under the floor speed every throw flies as the floor's: a card let go nearly still still leaves briskly.
+do {
+    let c = cases[1]
+    let slow = ThrowRules.flight(v: CGSize(width: 0, height: -400), center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0)
+    let floor = ThrowRules.flight(v: CGSize(width: 0, height: -ThrowRules.floorSpeed), center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0)
+    check(slow.dur == floor.dur, "400 pt/s flies as the floor speed does")
+}
+// The lean: his own line, never more than 35 degrees, and the card still clears the top.
+for lean in [-2.0, -0.7, -0.3, 0.0, 0.3, 0.7, 2.0] {
+    let c = cases[0], speed = 2000.0
+    let v = CGSize(width: lean * speed / (1 + lean * lean).squareRoot(), height: -speed / (1 + lean * lean).squareRoot())
+    let f = ThrowRules.flight(v: v, center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0)
+    check(abs(f.lean) <= ThrowRules.maxLean + 1e-9, "lean \(lean) is held to 35 degrees (\(f.lean))")
+    check(near(Double(f.lean), max(-0.7, min(0.7, lean)), 1e-6), "lean \(lean) is his own line up to the limit (\(f.lean))")
+    check(abs(f.spin) <= ThrowRules.maxSpin, "the turn is held to 14 degrees")
+    check(f.dur >= ThrowRules.flightMin && f.dur <= ThrowRules.flightMax, "a leaning throw is held to the same limits")
+}
+// A release not going up (still, sideways, down) is flown straight up.
+for v in [CGSize.zero, CGSize(width: 900, height: 0), CGSize(width: 0, height: 300), CGSize(width: 100, height: -40)] {
+    check(ThrowRules.flight(v: v, center: cases[0].center, offset: .zero, card: cases[0].card, scale: 1, tilt: 0, top: 0).lean == 0, "a release at \(v) has no lean")
+}
+
+// The finger's speed as the sampler reads it. Made-up touches, straight up at 2,000 pt/s.
+func track(hz: Double, speed: Double, for seconds: Double, then extra: [(Double, CGPoint)] = []) -> VelocityTrack {
+    var t = VelocityTrack(), n = Int((seconds * hz).rounded())
+    for i in 0...n { let at = Double(i) / hz; t.add(CGPoint(x: 200, y: 700 - speed * at), at: 10 + at) }
+    let end = 10 + Double(n) / hz, y = 700 - speed * Double(n) / hz
+    for (dt, d) in extra { t.add(CGPoint(x: 200 + d.x, y: y + d.y), at: end + dt) }
+    return t
+}
+for hz in [60.0, 120.0, 240.0] {
+    let v = track(hz: hz, speed: 2000, for: 0.15).velocity
+    check(near(Double(v.height), -2000, 20) && abs(v.width) < 1, "\(Int(hz)) Hz touches at 2,000 pt/s read as 2,000 (\(v.height))")
+}
+for speed in [400.0, 1100.0, 2400.0, 4000.0] {
+    let v = track(hz: 120, speed: speed, for: 0.12).velocity
+    check(near(Double(v.height), -speed, speed * 0.01), "120 Hz touches at \(Int(speed)) pt/s read as that (\(v.height))")
+}
+do {
+    // A short flick: 50 ms of travel is enough to be read at its speed.
+    let v = track(hz: 120, speed: 2000, for: 0.05).velocity
+    check(near(Double(v.height), -2000, 20), "a 50 ms flick at 2,000 pt/s reads as 2,000 (\(v.height))")
+    // One touch, or two inside 8 ms, say nothing (no speed made up from a single sample).
+    var one = VelocityTrack(); one.add(CGPoint(x: 0, y: 0), at: 1)
+    check(one.velocity == .zero, "one touch has no speed")
+    one.add(CGPoint(x: 0, y: -40), at: 1.004)
+    check(one.velocity == .zero, "two touches 4 ms apart have no speed")
+    // Thrown, then held still for a tenth of a second before the lift: that is a card let go still.
+    let held = track(hz: 120, speed: 2000, for: 0.1, then: (1...12).map { (Double($0) / 120, CGPoint.zero) }).velocity
+    check(abs(held.height) < 1, "moved at 2,000 pt/s then held still 100 ms reads as still (\(held.height))")
+    // Only the last 80 ms count: slow for a while, then fast, reads fast.
+    var t = VelocityTrack()
+    for i in 0...24 { t.add(CGPoint(x: 0, y: 700 - 100 * Double(i) / 120), at: Double(i) / 120) }
+    for i in 1...12 { t.add(CGPoint(x: 0, y: 680 - 2000 * Double(i) / 120), at: 0.2 + Double(i) / 120) }
+    check(near(Double(t.velocity.height), -2000, 260), "slow, then 100 ms at 2,000 pt/s reads near 2,000 (\(t.velocity.height))")
+    t.reset(); check(t.velocity == .zero, "reset forgets")
+}
+// The build's forced speed: along his own line, only for a release going up, and off when not asked for.
+do {
+    let f = ThrowRules.forced(CGSize(width: 30, height: -300), to: 2400)
+    check(near(Double(hypot(f.width, f.height)), 2400, 0.001) && near(Double(f.width / f.height), 30.0 / -300.0, 1e-9), "forced to 2,400 pt/s along its own line")
+    check(ThrowRules.forced(CGSize(width: 30, height: -300), to: 0) == CGSize(width: 30, height: -300), "no forcing unless asked")
+    check(ThrowRules.forced(CGSize(width: 0, height: 200), to: 2400) == CGSize(width: 0, height: 200), "a release going down is left alone")
+    check(ThrowRules.forced(.zero, to: 2400) == .zero, "a tap is left alone")
+    check(ThrowRules.forcedSpeed == 0, "never forced outside the build's films")
+}
+print("\(passed) checks passed, \(failed) failed")
+exit(failed == 0 ? 0 : 1)

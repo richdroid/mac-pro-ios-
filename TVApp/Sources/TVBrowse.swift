@@ -500,7 +500,7 @@ struct FlickCardButton: View {
         // The tap iOS reports with the release of a card that was held (thrown, put back, or let go as a tap) is that.
         // The held card's own release (`held`) is the one that counts.
         if !held, Date().timeIntervalSince(ShelfHand.shared.handledAt) < 0.35 { return }
-        if model.isOnTV(item, source) { model.showOnRemote(); return }
+        if model.isShowingOnTV(item, source) { model.showOnRemote(); return }
         if item.isYouTube {
             // A YouTube video from Continue watching: thrown like anything else, and on the TV it opens in YouTube where
             // he left it, the way a pasted link does. Under half a minute in isn't worth resuming: it starts from the top.
@@ -516,7 +516,7 @@ struct FlickCardButton: View {
             // A sleeping box takes seconds to bring Stremio up, so it's told the moment a finger lands, not at the throw.
             // Whether it's what's on is asked at the press, not while drawing: read here, every card on every page was
             // redrawn each time the TV's status changed (once a second with something playing).
-            .buttonStyle(PressCard(onPress: source == .stremio && !item.isYouTube ? { [model] in if !model.isOnTV(item, source) { StreamCache.shared.prefetch(item); Prepare.card(item) } } : nil, lifts: true))
+            .buttonStyle(PressCard(onPress: source == .stremio && !item.isYouTube ? { [model] in if !model.isShowingOnTV(item, source) { StreamCache.shared.prefetch(item); Prepare.card(item) } } : nil, lifts: true))
             // Outside the press's own squeeze, so the measure never moves with what it measures.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place.rect = $0 }
             // Held, it lifts off the shelf; thrown up, it goes to the TV (ShelfFlick, the streams page's own hand).
@@ -576,7 +576,7 @@ struct FlickRowBox: View {
     var label: (FrameBox) -> AnyView
     var body: some View {
         Button { FlickCardButton.tap(model, item, source, origin: place.rect) } label: { label(place) }
-            .buttonStyle(PressCard(onPress: source == .stremio && !item.isYouTube ? { [model] in if !model.isOnTV(item, source) { StreamCache.shared.prefetch(item); Prepare.card(item) } } : nil, lifts: true))
+            .buttonStyle(PressCard(onPress: source == .stremio && !item.isYouTube ? { [model] in if !model.isShowingOnTV(item, source) { StreamCache.shared.prefetch(item); Prepare.card(item) } } : nil, lifts: true))
             .modifier(RowFlick(item: item, source: source, width: width, place: place))
             .accessibilityLabel(item.shownSubtitle.isEmpty ? item.title : "\(item.title), \(item.shownSubtitle)")
     }
