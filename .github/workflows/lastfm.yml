@@ -260,6 +260,9 @@ jobs:
             shot tracks$x $d 9 -tab 2 -shelf 2
             shot charts-5x5$x $d 10 -tab 1 -grid 5 -kind 0 -pose collage
             shot charts-year$x $d 11 -tab 1 -period 5 -kind 2
+            # 12-23 (pages): seven by seven of a year of artists (#86); the friends page and songs with Last.fm gone (#98, thing 7).
+            shot charts-7x7$x $d 13 -tab 1 -period 5 -grid 7 -kind 0 -pose collage
+            shot friends-down$x $d 22 -hub discover -panel 3 -mockDown YES
             # A long user name with no real name set: whole on the first section, small and whole over the others.
             shot name$x $d 9 -tab 0 -mockName midnightsignal
             shot name-story$x $d 9 -tab 0 -panel 3 -mockName midnightsignal

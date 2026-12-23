@@ -205,17 +205,18 @@ private struct MetroHub: View {
                     .onScrollGeometryChange(for: PanBar.Spot.self) { g in
                         PanBar.Spot(x: g.contentOffset.x, content: g.contentSize.width, view: g.containerSize.width)
                     } action: { _, v in PanBar.shared.spot = v }
-                    // Windows 8.1's semantic zoom (fable-audit-1209 fix 14): pinch the hub closed and it cross-fades (167 ms) to
-                    // its sections as tiles in a row; a tap pans to that section and zooms back in.
+                    // Windows 8.1's semantic zoom (fable-audit-1209 fix 14): pinch the hub closed and it zooms (333 ms, SemanticZoom.curve) to
+                    // its sections as tiles; a tap pans to that section and zooms back in.
                     .simultaneousGesture(MagnifyGesture().onEnded { v in
-                        if v.magnification < 0.85, !StartLayout.shared.editing { withAnimation(.linear(duration: W8.crossFade)) { zoomedOut = true } }
+                        if v.magnification < 0.85, !StartLayout.shared.editing { withAnimation(SemanticZoom.curve) { zoomedOut = true } }
                     })
+                    .scaleEffect(zoomedOut ? SemanticZoom.factor : 1)
                     .opacity(zoomedOut ? 0 : 1)
                     // The build's film of the zoom (-zoomOut YES; CI's touch tool can't pinch): zoomed out 6 s in, as a pinch would.
                     .task {
                         guard UserDefaults.standard.bool(forKey: "zoomOut") else { return }
                         try? await Task.sleep(nanoseconds: 6_000_000_000)
-                        withAnimation(.linear(duration: W8.crossFade)) { zoomedOut = true }
+                        withAnimation(SemanticZoom.curve) { zoomedOut = true }
                     }
                     .overlay {
                         if zoomedOut {
@@ -243,7 +244,7 @@ private struct MetroHub: View {
                                                   top: contentTop + sub, view: AnyView(artists(t, gap))),
                             ])) { picked in
                                 let id = picked == "z-tiles" ? "z-menu" : picked
-                                withAnimation(.linear(duration: W8.crossFade)) { zoomedOut = false }
+                                withAnimation(SemanticZoom.curve) { zoomedOut = false }
                                 // The group lands at the hub's left margin, as 8.1's Start lands a group chosen zoomed out (run 164
                                 // review, blocker 10: scrolled to its leading edge, "menu" sat against the screen's edge with
                                 // "charts" and "library" clipped). The hero, first, lands at the start.
@@ -251,7 +252,7 @@ private struct MetroHub: View {
                                 else if let x = spots.x[id] { withAnimation(W8.decelerate(0.367)) { pan.scrollTo(x: max(0, x - left)) } }
                                 else { withAnimation(W8.decelerate(0.367)) { proxy.scrollTo(id, anchor: .leading) } }
                             }
-                            .transition(.opacity.combined(with: .scale(scale: 1.15)))
+                            .transition(.opacity.combined(with: .scale(scale: 1 / SemanticZoom.factor)))
                         }
                     }
                     }
@@ -1454,6 +1455,8 @@ struct W8Hub: View {
     let sections: [Panel]
     // Each section's width in u (a list wants more than a column of figures).
     var width: (Int) -> CGFloat = { _ in 480 }
+    // The section it opens on (Discover's "friends" from its tile, or the page he was on before unfolding), at the hub's margin.
+    var start: Int? = nil
     @Environment(\.restSide) private var restSide
     @State private var rest = RestInsets()
     // The strip's foot read again once the push has placed the bar's buttons (read in the first body it was often unread).
@@ -1479,6 +1482,7 @@ struct W8Hub: View {
                 let foot = max(50 * u, insets.bottom + 24)
                 let sub = 44 * u
                 ZStack(alignment: .topLeading) {
+                    ScrollViewReader { across in
                     ScrollView(.horizontal) {
                         HStack(alignment: .top, spacing: (compact ? 56 : 80) * u) {
                             // Two sections or fewer: both whole on the screen at rest, never the last one's controls cut by
@@ -1522,6 +1526,7 @@ struct W8Hub: View {
                                     .environment(\.w8Section, true)
                                 }
                                 .frame(width: w, alignment: .topLeading)
+                                .id("w8s\(p.id)")
                             }
                         }
                         .padding(.leading, left)
@@ -1552,6 +1557,13 @@ struct W8Hub: View {
                     // Open flat the strip is the screen's edge for the hub: its sections fade out before the whole strip column,
                     // not only its top box (run 157 early review: a third section's words under Back and down the strip).
                     .mask { StripMask(width: insets.trailing > 0 ? insets.trailing + 8 : 0, height: insets.trailing > 0 ? 4000 : 0) }
+                    .onAppear {
+                        guard let start, start > 0, sections.contains(where: { $0.id == start }) else { return }
+                        let w = min(width(start) * u, g.size.width - left - 40 * u)
+                        var t = Transaction(); t.disablesAnimations = true
+                        withTransaction(t) { across.scrollTo("w8s\(start)", anchor: UnitPoint(x: left / max(1, g.size.width - w), y: 0)) }
+                    }
+                    }
                     // The system's Back swipe starts at the left edge: a strip there the hub never takes.
                     Color.clear.contentShape(Rectangle())
                         .frame(width: insets.leading + 24).frame(maxHeight: .infinity)
@@ -1598,37 +1610,56 @@ private struct SemanticZoom: View {
     let left: CGFloat
     let faces: [Face]
     let go: (String) -> Void
-    // Windows 8.1's zoomed-out Start: every group drawn as it is, all at one scale, side by side across the screen, each
-    // named under it (run 173 review, #36: "start" was six small tiles, nothing like the group; "menu" a list of words with
-    // "history" cut by the caption; now playing a third of the height). The real groups are drawn here, scaled as one, so
-    // the miniatures are the groups themselves and their sizes keep their proportions; the row runs from the hub's margin
-    // to the right edge's margin, as tall as that allows (60 % of the screen at most).
-    // Run 174 review (#36): the row stood ~35 % of the height in the middle of an empty screen, the captions on three
-    // baselines (each group centred on its own height), and the menu's tile list had no caption. Now the groups are drawn
-    // as the hub lays them (each at its own top), at one scale that gives the row Windows 8.1's zoomed-out height (two thirds of
-    // the screen with the names), panning across if they run past the edge as 8.1's does; every name on one baseline
-    // under the lowest group; every column named.
+    // WinJS SemanticZoom.js (54-80, 88-102; animation-sources B12): both views scale and cross-fade for 333 ms, ease in-out, the
+    // one in front down to 0.65 ("value used by the shell") as the other comes from the same step nearer.
+    static let factor: CGFloat = 0.65
+    static let curve: Animation = .easeInOut(duration: 0.333)
+    // Windows 8.1's zoomed-out Start shows the whole of it: every group as it is, all at one scale, each named under it. One
+    // row at the full height ran its last groups off the right edge and left the lower 40 % of the screen empty (run 179,
+    // #36); so the groups wrap, in order, into as many rows as let them be drawn largest with every one on the screen.
+    // A wide screen takes two rows of three; the rows fill the height under the hub's title.
+    static func rows(_ widths: [CGFloat], height: CGFloat, room: CGSize, gap: CGFloat, rowGap: CGFloat, caption: CGFloat) -> (breaks: [Range<Int>], k: CGFloat) {
+        let n = widths.count
+        guard n > 0, height > 0 else { return ([], 1) }
+        var best: (breaks: [Range<Int>], k: CGFloat) = ([0..<n], 0)
+        for bits in 0..<(1 << (n - 1)) {
+            var rows: [Range<Int>] = [], from = 0
+            for i in 1...n where i == n || bits & (1 << (i - 1)) != 0 { rows.append(from..<i); from = i }
+            let r = CGFloat(rows.count)
+            let band: CGFloat = (room.height - rowGap * (r - 1)) / r
+            let tall: CGFloat = (band - caption) / height
+            var wide: CGFloat = 1
+            for row in rows {
+                var sum: CGFloat = 0
+                for i in row { sum += widths[i] }
+                let clear: CGFloat = room.width - gap * CGFloat(row.count - 1)
+                wide = min(wide, clear / max(1, sum))
+            }
+            let k: CGFloat = min(tall, wide)
+            if k > best.k { best = (rows, k) }
+        }
+        return best
+    }
     var body: some View {
         GeometryReader { g in
-            let gap = 48 * u
-            let capH = 44 * u
-            // Measured from the highest group's top, so the band itself fills the row (no empty hub top above it).
-            let top0 = faces.map(\.top).min() ?? 0
-            let bottom = max(1, (faces.map { $0.top + $0.size.height }.max() ?? 1) - top0)
-            let k = max(0.1, (g.size.height * 0.66 - capH) / bottom)
-            ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: gap) {
-                    ForEach(faces, id: \.id) { f in group(f, k: k, slot: bottom * k, top0: top0) }
+            let gap = 36 * u, rowGap = 22 * u, caption = 38 * u
+            let top = 128 * u
+            let room = CGSize(width: max(100, g.size.width - left - 88 * u), height: max(100, g.size.height - top - 30 * u))
+            let h = max(1, faces.map(\.size.height).max() ?? 1)
+            let fit = Self.rows(faces.map(\.size.width), height: h, room: room, gap: gap, rowGap: rowGap, caption: caption)
+            VStack(alignment: .leading, spacing: rowGap) {
+                ForEach(Array(fit.breaks.enumerated()), id: \.offset) { _, row in
+                    HStack(alignment: .top, spacing: gap) {
+                        ForEach(faces[row], id: \.id) { f in group(f, k: fit.k, slot: h * fit.k, top0: f.top) }
+                    }
                 }
-                .padding(.leading, left).padding(.trailing, 72 * u)
-                .frame(minHeight: g.size.height, alignment: .center)
             }
-            .scrollIndicators(.hidden)
+            .padding(.leading, left).padding(.top, top)
         }
     }
     private func group(_ f: Face, k: CGFloat, slot: CGFloat, top0: CGFloat) -> some View {
         Button { go(f.id) } label: {
-            VStack(alignment: .leading, spacing: 10 * u) {
+            VStack(alignment: .leading, spacing: 4 * u) {
                 f.view
                     .frame(width: f.size.width, height: f.size.height, alignment: .topLeading)
                     .scaleEffect(k, anchor: .topLeading)
@@ -1639,7 +1670,7 @@ private struct SemanticZoom: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 // 8.1's zoomed-out group names: Segoe UI Light, larger than a tile's name, under each group, one baseline.
-                Text(f.name).font(.w8UI(26 * u, .light)).foregroundStyle(.white).lineLimit(1).fixedSize()
+                Text(f.name).font(.w8UI(24 * u, .light)).foregroundStyle(.white).lineLimit(1).fixedSize().frame(height: 34 * u, alignment: .top)
             }
             .contentShape(Rectangle())
         }

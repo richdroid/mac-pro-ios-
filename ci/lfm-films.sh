@@ -42,6 +42,12 @@ films_upright() {
   STEPS="fling:7 fling:1 shot:2 tap=0.3,0.085:2 shot:2" film top-tap-portrait 3 18 -tab 1
   # A tag added and taken off (#69).
   STEPS="shot:7 aim=tag1,0.2,0.4:1 shot:2 aim=tag1,0.2,0.4:1 shot:2" film tag-portrait 3 16 -tab 0 -pose tags
+  # Last.fm gone (12-23 ship bar A9): Discover's pages from the phone's own copy, each saying so; a pull that brings nothing and
+  # a love that can't be sent, each with its note.
+  Y=0.6 STEPS="shot:12 fling:1 shot:2 flingback:1 side:2 shot:2 sideback:2 sideback:2 shot:3 pulllong:2 shot:2 shot:4" film down-walk-portrait 3 40 -hub discover -mockDown YES
+  STEPS="aim=heart,0.55,0.35:8 shot:1 shot:1 shot:3" film down-love-portrait 3 18 -tab 0 -pose track -mockDown YES
+  # The date picker used upright (#61): a month, a day, then done.
+  STEPS="shot:6 tap=0.5,0.72:1 shot:2 aim=date-done,0.12,0.88:1 shot:3" film date-pick-portrait 3 18 -tab 0 -pose date
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 sideback:2 shot:2" film pivot-charts-portrait 3 18 -tab 1
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-now-portrait 3 18 -hub nowPlaying
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-charts-portrait 3 26 -tab 1

@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 // What Last.fm knows about an artist, album or track beyond his own plays: its listeners and plays everywhere, its
 // tags, its words, what's like it, and its top tracks. Asked when a page opens; kept a day.
@@ -111,14 +111,39 @@ extension TrackInfo {
 // A cover for an artist he may never have played: his own most played album when he has, else the artist's top album
 // on Last.fm (asked once, kept a month).
 enum ArtistArt {
+    // The covers found for artists he hasn't played, by name: album, address. On disk, for when Last.fm can't be asked.
+    @MainActor private static let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(LastFM.shared.mock ? "artist-covers-mock.json" : "artist-covers.json")
+    @MainActor private static var kept: [String: [String]] = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: [String]].self, from: $0) } ?? [:]
+    @MainActor private static var saving: Task<Void, Never>?
+    @MainActor private static func keep(_ name: String, _ album: String, _ url: String) {
+        let k = name.lowercased()
+        guard kept[k] != [album, url] else { return }
+        if kept.count > 1500 { kept.removeAll() }
+        kept[k] = [album, url]
+        guard saving == nil else { return }
+        saving = Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            saving = nil
+            let all = kept, to = file
+            Task.detached(priority: .utility) { if let d = try? JSONEncoder().encode(all) { try? d.write(to: to, options: .atomic) } }
+        }
+    }
+    @MainActor static func known(_ name: String) -> ArtRef? { kept[name.lowercased()].flatMap { $0.count == 2 ? ArtRef(artist: name, album: $0[0], url: $0[1]) : nil } }
     static func ref(_ name: String) async -> ArtRef {
         if let c = await HistoryDB.reader.cover(of: name), c.url != nil { return ArtRef(artist: name, album: c.album, url: c.url) }
         if let j = try? await LastFM.shared.call("artist.gettopalbums", ["artist": name, "limit": "2", "autocorrect": "1"], fresh: 30 * 86400) {
             for a in j["topalbums"]["album"].array {
                 let album = a["name"].text
-                if !album.isEmpty, album != "(null)" { return ArtRef(artist: name, album: album, url: Scrobble.bestImage(a["image"])) }
+                if !album.isEmpty, album != "(null)" {
+                    let r = ArtRef(artist: name, album: album, url: Scrobble.bestImage(a["image"]))
+                    if let u = r.url { await MainActor.run { keep(name, album, u) } }
+                    return r
+                }
             }
+            return ArtRef(artist: name, album: "", url: nil)
         }
+        // Last.fm away: the cover this artist was last seen with (12-23, thing 7: with it down every pick was a grey disc).
+        if let k = await MainActor.run(body: { kept[name.lowercased()] }), k.count == 2 { return ArtRef(artist: name, album: k[0], url: k[1]) }
         return ArtRef(artist: name, album: "", url: nil)
     }
 }

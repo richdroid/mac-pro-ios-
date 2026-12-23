@@ -79,7 +79,7 @@ import SwiftUI
     }
     private func send(_ t: String, _ on: Bool) async throws {
         if LastFM.shared.mock {
-            let fails = UserDefaults.standard.bool(forKey: "mockLoveFail")
+            let fails = UserDefaults.standard.bool(forKey: "mockLoveFail") || UserDefaults.standard.bool(forKey: "mockDown")
             try? await Task.sleep(nanoseconds: fails ? 1_600_000_000 : 350_000_000)
             if fails { throw LFMError.http(503) }
             return

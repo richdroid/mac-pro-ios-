@@ -97,7 +97,7 @@ import MediaPlayer
     private func send(_ on: Bool, _ artist: String, _ title: String) async throws {
         if LastFM.shared.mock {
             // The build's stand-in: a real answer's wait, and one that fails for the films (-mockLoveFail YES).
-            let fails = UserDefaults.standard.bool(forKey: "mockLoveFail")
+            let fails = UserDefaults.standard.bool(forKey: "mockLoveFail") || UserDefaults.standard.bool(forKey: "mockDown")
             try? await Task.sleep(nanoseconds: fails ? 1_600_000_000 : 350_000_000)
             if fails { throw LFMError.http(503) }
             return

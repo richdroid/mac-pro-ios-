@@ -57,6 +57,7 @@ struct Opens<C: View>: View {
             // blocker 2: on a slow host a pan pushed an album).
             if TouchClock.shared.swiped || TouchClock.shared.held() { return }
             if case .artist(let a) = route, let seed { Seed.art[a] = seed }
+            if case .album(let a, let l) = route, let seed, seed.url != nil { Seed.art[a + "|" + l] = seed }
             // The row itself lifts out as the page grows in (continuum, LFMTransit.swift).
             #if canImport(UIKit)
             let f = where_.frame
@@ -103,14 +104,15 @@ struct MoveMark: View {
             case nil: EmptyView()
             }
         }
-        .font(.zune(.footnote, .semibold)).monospacedDigit().foregroundStyle(.white)
+        .font(.zune(.footnote)).monospacedDigit().foregroundStyle(S.soft)
     }
 }
 
-// New to a chart or to him: small bold capitals in white, as Zune marks a thing (never a solid white block).
+// New to a chart or to him: the word, small, lowercase, in the subtle grey (12-23, thing 8: it was the only bold in the app,
+// in capitals nobody sourced).
 struct NewMark: View {
     var body: some View {
-        Text("New").textCase(.uppercase).font(.zuneCaps(.caption2, .heavy)).tracking(0.8).foregroundStyle(.white).fixedSize()
+        Text("new").font(.zune(.footnote)).foregroundStyle(S.soft).fixedSize()
             .accessibilityLabel("New")
     }
 }
@@ -309,14 +311,31 @@ struct Tide: View {
             VStack(alignment: .leading, spacing: S.pair * 2) {
                 Canvas { ctx, size in
                     let mid = size.height / 2
-                    func x(_ i: Int) -> CGFloat { CGFloat(i) / CGFloat(span - 1) * size.width }
-                    func h(_ v: Double) -> CGFloat { max(0.6, CGFloat(sqrt(v / peak)) * (size.height / 2 - 2)) }
-                    var p = Path()
-                    p.move(to: CGPoint(x: 0, y: mid - h(vals[0])))
-                    for i in 1..<span { p.addLine(to: CGPoint(x: x(i), y: mid - h(vals[i]))) }
-                    for i in stride(from: span - 1, through: 0, by: -1) { p.addLine(to: CGPoint(x: x(i), y: mid + h(vals[i]))) }
-                    p.closeSubpath()
-                    ctx.fill(p, with: .linearGradient(Gradient(colors: [tint.opacity(0.95), tint.opacity(0.55)]), startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: size.width, y: 0)))
+                    // Each month in the middle of its own slot, the shore drawn as a curve through them, coming to a point at
+                    // both ends inside the frame (12-23, thing 5: the last point sat on the frame's edge, so a big month now
+                    // was a spike cut in half). A second band inside at half its depth, brighter, so it reads as water.
+                    let slot = size.width / CGFloat(span)
+                    func x(_ i: Int) -> CGFloat { (CGFloat(i) + 0.5) * slot }
+                    func h(_ v: Double) -> CGFloat { max(0.8, CGFloat(sqrt(v / peak)) * (size.height / 2 - 3)) }
+                    func band(_ k: CGFloat) -> Path {
+                        var top: [CGPoint] = [CGPoint(x: 0, y: mid)]
+                        for i in 0..<span { top.append(CGPoint(x: x(i), y: mid - h(vals[i]) * k)) }
+                        top.append(CGPoint(x: size.width, y: mid))
+                        func curve(_ p: inout Path, _ pts: [CGPoint]) {
+                            for i in 1..<pts.count {
+                                let a = pts[i - 1], b = pts[i], c = (a.x + b.x) / 2
+                                p.addCurve(to: b, control1: CGPoint(x: c, y: a.y), control2: CGPoint(x: c, y: b.y))
+                            }
+                        }
+                        var p = Path()
+                        p.move(to: top[0])
+                        curve(&p, top)
+                        curve(&p, top.reversed().map { CGPoint(x: $0.x, y: size.height - $0.y) })
+                        p.closeSubpath()
+                        return p
+                    }
+                    ctx.fill(band(1), with: .color(tint.opacity(0.62)))
+                    ctx.fill(band(0.5), with: .color(tint.mix(with: .white, by: 0.18)))
                     // Year lines, faint.
                     for i in 0..<span where (first + i) % 12 == 0 {
                         ctx.stroke(Path { $0.move(to: CGPoint(x: x(i), y: 0)); $0.addLine(to: CGPoint(x: x(i), y: size.height)) }, with: .color(.white.opacity(0.09)), lineWidth: 1)
@@ -331,22 +350,25 @@ struct Tide: View {
     }
 }
 
-// The ways out: Apple Music, then Last.fm.
+// The ways out: Apple Music, then Last.fm, as Windows Phone's buttons (they were iOS's glass capsules inside a Windows page).
+// Apple Music answers at the press (MusicWay); it waited, unseen, until its address had been looked up.
 struct WaysOut: View {
-    let apple: URL?
+    let what: AppleMusic.What
+    let artist: String
+    var title = ""
     let lastfm: URL?
     @Environment(\.openURL) private var openURL
     var body: some View {
-        VStack(spacing: S.gap) {
-            if let apple {
-                Button { openURL(apple) } label: { Label("Open in Apple Music", systemImage: "music.note").frame(maxWidth: .infinity) }
-                    .buttonStyle(.glassProminent).tint(S.accent).controlSize(.large)
-            }
+        let on = MusicWay.shared.opening == MusicWay.key(what, artist, title)
+        HStack(spacing: S.gap) {
+            Button { MusicWay.shared.open(what, artist: artist, title: title) } label: { word(on ? "opening…" : "play in apple music") }.buttonStyle(Press())
             if let lastfm {
-                Button { openURL(lastfm) } label: { Label("Open on Last.fm", systemImage: "arrow.up.right").frame(maxWidth: .infinity) }
-                    .buttonStyle(.glass).controlSize(.large)
+                Button { if Net.shared.online { openURL(lastfm) } else { PressNote.show("You're offline. Last.fm opens once you're connected.") } } label: { word("last.fm") }.buttonStyle(Press())
             }
         }
+    }
+    private func word(_ t: String) -> some View {
+        Text(t).font(.zune(size: 20)).foregroundStyle(.white).lineLimit(1).padding(.horizontal, 20).frame(height: 48).wpButton()
     }
 }
 

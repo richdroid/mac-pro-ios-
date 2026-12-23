@@ -125,14 +125,15 @@ enum DiscoverParts {
                 VStack(alignment: .leading, spacing: S.section) { Away(); FriendsPart(); FromYourOwn(songs: 12) }
                     .padding(.horizontal, S.margin)
             } else if m.recs.isEmpty {
-                // The first time only: a record turning on glass while the first list is found.
-                VStack(spacing: S.inner) {
-                    Image(systemName: "opticaldisc").resizable().scaledToFit().foregroundStyle(.white.opacity(0.4))
-                        .frame(width: 72).symbolEffect(.rotate, options: .repeating)
-                    Text(HistorySync.shared.complete || m.working ? "Finding artists like yours" : "Ready once your history is read")
-                        .font(.zune(.body)).foregroundStyle(.white)
+                // The first time only: said, with WP's dots, and his own to look at meanwhile.
+                VStack(alignment: .leading, spacing: S.section) {
+                    VStack(alignment: .leading, spacing: S.head) {
+                        Text(HistorySync.shared.complete || m.working ? "Finding artists like yours" : "Ready once your history is read")
+                            .font(.zune(size: 22, .light)).foregroundStyle(Z.subtle)
+                        if HistorySync.shared.complete || m.working { WPDots() }
+                    }
+                    FromYourOwn()
                 }
-                .frame(maxWidth: .infinity).padding(.vertical, S.section)
                 .padding(.horizontal, S.margin)
             } else {
                 VStack(alignment: .leading, spacing: S.head) {
@@ -235,11 +236,14 @@ struct ArtistRec: View {
     var say = true
     // How it sounds beside his artist, in a few words (Claude's picks).
     var why: String? = nil
+    // Its cover when the list came without one (Claude's picks that Last.fm's list doesn't hold had none, ever).
+    @State private var found: ArtRef?
+    private var art: ArtRef { r.image != nil ? ArtRef(artist: r.name, album: r.album, url: r.image) : found ?? ArtistArt.known(r.name) ?? ArtRef(artist: r.name, album: r.album, url: nil) }
     var body: some View {
         HStack(spacing: 4) {
-            Opens(route: .artist(r.name), zoom: "rec|\(r.id)") {
+            Opens(route: .artist(r.name), zoom: "rec|\(r.id)", seed: art) {
                 HStack(spacing: S.inner) {
-                    ArtView(ArtRef(artist: r.name, album: r.album, url: r.image), px: 300, corner: 10).frame(width: 84).zoomSource("rec|\(r.id)")
+                    ArtView(art, px: 300, corner: 10).frame(width: 84).zoomSource("rec|\(r.id)")
                     // WP's two-line item (fidelity-audit-1214 F2/F26): the name light and large, one subtle line under it,
                     // no bold, never four lines; Claude's few words when there are some, else why it's here.
                     VStack(alignment: .leading, spacing: 2) {
@@ -252,6 +256,7 @@ struct ArtistRec: View {
             }
             PlayRing(what: .artist, artist: r.name)
         }
+        .task(id: r.image) { if r.image == nil, found == nil { let a = await ArtistArt.ref(r.name); if a.url != nil { found = a } } }
         .card()
         .accessibilityElement(children: .contain)
     }
