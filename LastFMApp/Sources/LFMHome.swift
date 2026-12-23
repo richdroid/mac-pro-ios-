@@ -12,6 +12,7 @@ import CoreText
 struct HomeView: View {
     @Environment(\.paneLayout) private var pane
     @Environment(\.openRoute) private var open
+    @Environment(\.offscreen) private var offscreen
     // Sideways and short (folded and turned, under 500 pt tall): WP7's panorama is portrait only (study line 103), and
     // there it drew a giant "ast.fm" cut at the top and left with no tiles (posture-home 24-62 s). Windows 8's hub is
     // the landscape form (audit item 3).
@@ -53,7 +54,13 @@ struct HomeView: View {
         // WP7's progress dots across the top, only while a refresh has taken over half a second.
 
         .animation(W8.decelerate(StartGrid.reposition), value: StartLayout.shared.editing)
-        .onAppear { TileClock.shared.start(); HomeSwipe.moving = false; TouchTravel.swiped = false; StartReveal.shared.homeUp() }
+        .onAppear {
+            TileClock.shared.start(); HomeSwipe.moving = false; TouchTravel.swiped = false; StartReveal.shared.homeUp()
+            #if canImport(UIKit)
+            // Home in front again: a posture with no picture of it yet gets one once it rests (LFMLaunch.swift).
+            if !offscreen { LaunchPicture.shared.settle() }
+            #endif
+        }
         // Back on home finds it as it was: everything flat again (reset once the hub has covered it).
         .onDisappear {
             TileClock.shared.stop()
@@ -443,6 +450,9 @@ private struct PanIndicator: View {
         guard !Store.shared.scrolling, !HomeSwipe.moving, HomeLeave.shared.chosen == nil, !NavTransit.shared.inFlight,
               PostureHold.shared.frozen == nil, !PushTurn.shared.busy,
               TouchClock.shared.fingers == 0, Date().timeIntervalSince(TouchClock.shared.lastTouch) > 1 else { return false }
+        // Not while the launch's covers are still on their way (run 185, open flat: "warm hub nowPlaying" took 534 ms of the
+        // main thread half a second into Home, and today, library and discover stood as flat squares for 2 s beside it).
+        if ArtWait.count > 0, Date().timeIntervalSince(ArtStore.born) < 6 { return false }
         #if canImport(UIKit)
         if let nav = TopBar.navigation(), (!pushed && nav.viewControllers.count > 1) || nav.transitionCoordinator != nil { return false }
         // Never under a fold's still or in the second after its fade (run 178: the fold changes the layout, this task starts
@@ -465,7 +475,8 @@ private struct PanIndicator: View {
     // Now playing, his most opened (and open flat Start's hero), then his pages, then the home a fold to landscape will show:
     // built for real, off screen, a part at a time (OffscreenWarm). The other hubs are not drawn any more: an ImageRenderer
     // makes nothing of a page that lives in a scroll view, so all it did was resolve their types, on the main thread (run 179:
-    // 241 samples of the stalls), and that is done off it now (LFMTypeWarm.swift).
+    // 241 samples of the stalls). (A walk of the types on a thread of its own, LFMTypeWarm, ran in no launch of run 185 and
+    // was taken out on the warden's ruling: a hub's types are resolved at its first opening.)
     static func run(pane: Bool) async {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         #if canImport(UIKit)
@@ -712,7 +723,14 @@ private struct HomePanorama: View {
                 // And WP's share of the height, 186.667 of 800: this window is wider for its height than WP's 480 x 800 was,
                 // and by the width alone the title and its air took the first 40 % of it (warden, ten things 10; his 11-25
                 // "artifically lowered like the interface").
-                let T = min(300, max(112, min(W * 186.667 / 480, H * 186.667 / 800)))
+                let T0 = min(300, max(112, min(W * 186.667 / 480, H * 186.667 / 800)))
+                // Folded, the strip's clock stands in the title's row and the title ended under it part way through its last
+                // letter: "last.fn" (run 185, every folded still of Home; both reviews). A word cut by the screen's edge
+                // reads as going on; one cut by a box in the middle of the screen reads as another word. So where there is
+                // a strip the title is fitted to end clear of it, whole, as it is upright (where it fits by itself).
+                let wide0 = textWidth(Home.title, size: T0, tracking: 0, weight: -0.4, face: Z.lower())
+                let fits = titleRoom - 10 - 16
+                let T = side.trailing > 0 && wide0 > fits ? max(96, T0 * fits / max(wide0, 1)) : T0
                 let m = Self.metrics(T)
                 let across = TopBar.across()
                 // Under the status line itself (WP7's title began under its 32 px tray), not under the empty row the system keeps
@@ -742,7 +760,7 @@ private struct HomePanorama: View {
                 if W < 200 || H < 200 { Color.black } else {
                 PanoramaStrip(
                     geo: PanoGeo(sec: sec, count: count, W: W, H: H, leading: side.leading, trailing: 0,
-                                 box: side.trailing > 0 ? CGSize(width: side.trailing + 8, height: StripBox.bottom) : .zero, sectionsTop: sectionsTop,
+                                 box: side.trailing > 0 ? CGSize(width: side.trailing + 8, height: StripBox.status) : .zero, sectionsTop: sectionsTop,
                                  titleTop: titleTop, titleW: titleW, titleH: ceil(T * 1.45),
                                  titleRate: titleRate, bgRate: bgRate, bgSide: bgSide),
                     start: max(0, min(count - 1, Int(UserDefaults.standard.string(forKey: "section") ?? "") ?? 0)),
@@ -1015,6 +1033,9 @@ private struct MetroHero: View {
                                     .lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
                             }
                         }
+                        // A new song's words take the old one's place at once: the pictures fade, words never dissolve through
+                        // each other (run 185, home-open-tiles 20.0-20.6: "Faultlines" and "Halogen" on top of one another).
+                        .transaction { $0.animation = nil }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     // The hero is narrower since 12-09 (at most 0.42 W): its words start 40 u in, not at the page's 120 u.
@@ -1148,9 +1169,24 @@ struct ChartsLiveTile: View {
             } back: {
                 TileWords(big: a.name, line: "\(number(a.plays)) plays this week", small: "no. 1")
             }
+        } else if store.recent.count >= 2 {
+            let covers = Self.recent(store.recent)
+            // The week not worked out yet (the first opening, his history still being read): the records he last played,
+            // turning as the week's would, with no place or count claimed. Never a glyph on flat colour while there are
+            // covers to show (#63).
+            LiveTile(id: "charts", name: "charts", fill: tileColor(covers.first), w8Face: W8Face(icon: "chart.bar", picture: true, backdrop: covers.first)) {
+                FlipMosaic(tile: "charts", refs: covers, shape: .lead, px: 200)
+            } back: {
+                if let c = covers.first { BackCover(ref: c).overlay(Color.black.opacity(0.25)) }
+            }
         } else {
             LiveTile(id: "charts", name: "charts", w8Face: W8Face(icon: "chart.bar")) { TileIcon(name: "chart.bar") } back: { TileIcon(name: "chart.bar") }
         }
+    }
+    // Each record among his latest plays once, newest first.
+    static func recent(_ plays: [Scrobble]) -> [ArtRef] {
+        var seen = Set<String>()
+        return plays.lazy.filter { !$0.album.isEmpty }.map(\.art).filter { seen.insert($0.key).inserted }.prefix(18).map { $0 }
     }
     static func covers(_ week: [ArtistCount]) -> [ArtRef] {
         var seen = Set<String>()

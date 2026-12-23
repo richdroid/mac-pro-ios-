@@ -388,7 +388,15 @@ struct Profile: Sendable, Equatable {
         let wait = now ? 0 : max(0, 1.5 - Date().timeIntervalSince(lastInsight))
         insightTask = Task {
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
-            let s = await Insights.work(coveredFrom: sync.coveredFrom, complete: sync.complete)
+            // What was known stays until something truer is (run 185: at a third of the launches the week's tile said "0" on
+            // flat magenta, the top artist and charts tiles went to bare glyphs, for 3 s: the kept figures had been replaced
+            // by a reading of a file that hadn't answered). A reading the file refused is no reading; and one that reaches
+            // less far back than what is shown (a read begun again) waits until it has caught up.
+            guard let s = await Insights.work(coveredFrom: sync.coveredFrom, complete: sync.complete),
+                  s.coveredFrom <= insights.coveredFrom else {
+                lastInsight = Date(); insightTask = nil
+                return
+            }
             insights = s
             // Written off the main thread (run 179 stalls: Insights.keep's JSON encode, 149 samples on the main thread, inside
             // the stalls under his finger).

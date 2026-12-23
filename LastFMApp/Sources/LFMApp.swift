@@ -9,8 +9,17 @@ struct LastFMApp: App {
     @Environment(\.scenePhase) private var phase
     init() {
         LaunchLog.mark("app init")
-        // The types home is made of, then every page's, resolved off the main thread (LFMTypeWarm.swift).
-        TypeWarm.start(first: [HomeView.self, StartTiles.self, AlbumTiles.self, ArtistTiles.self])
+        // Whatever the history's file refuses, said where it can be read afterwards: the launch log and the frame log of a
+        // build's film, and the phone's own motion log (LFMHistoryFile.swift).
+        HistoryFile.listen { s in
+            LaunchLog.mark(s)
+            Task { @MainActor in
+                #if canImport(UIKit)
+                HitchLog.shared.note(s)
+                #endif
+                Fresh.note("history refused", 0, ["said": s])
+            }
+        }
         // Home as he last saw it, for the first frame (LFMLaunch.swift).
         #if canImport(UIKit)
         LaunchPicture.preload()
@@ -67,11 +76,17 @@ struct LastFMApp: App {
                         // At launch, after home has been made (LaunchGate): the first frame waits for none of it.
                         Front.active = true
                         if Front.up { cameForward() }
+                    } else if p == .inactive {
+                        // He is leaving and the app is still on the screen: the picture of Home for the next opening is
+                        // taken now, where the system always draws (LFMLaunch.swift). Only from in front, never on the way in.
+                        #if canImport(UIKit)
+                        if Front.active, Front.up { LaunchPicture.shared.take("leaving") }
+                        #endif
                     } else if p == .background {
                         Front.active = false
                         Store.shared.stop(); Scrobbler.shared.stop()
                         #if canImport(UIKit)
-                        LaunchPicture.shared.take()
+                        LaunchPicture.shared.take("in the back")
                         Task { await MotionProbe.shared.flush() }
                         #endif
                     }
@@ -253,6 +268,8 @@ struct RootView: View {
                         }
                         // The whole page turns in (PushTurn); its parts don't swing again on their own.
                         .environment(\.turnstileArrived, PushTurn.on)
+                        // Its scroll place, kept through a fold or a turn under this push's own name (#41); forgotten on Back.
+                        .environment(\.pageKeep, "push\(path.lastIndex(of: n) ?? path.count)|\(RootView.name(n))\(n.hashValue)")
                     }
                     .toolbarBackground(.hidden, for: .navigationBar)
             }
@@ -278,7 +295,11 @@ struct RootView: View {
             NavTransit.shared.onEnd = { BarClock.shared.refresh() }
             armBack()
         }
-        .onChange(of: path) { _, _ in armBack(); PinMenu.shared.close() }
+        .onChange(of: path) { old, p in
+            armBack(); PinMenu.shared.close()
+            // A page gone by Back takes its kept place with it: opened again, it starts at its top.
+            if p.count < old.count { ScrollKeep.forget { k in (p.count..<old.count).contains { k.hasPrefix("push\($0)|") } } }
+        }
         #if canImport(UIKit)
         // The screen in front, for the phone's motion telemetry (LFMMotion.swift).
         .onChange(of: path) { old, p in

@@ -1177,12 +1177,26 @@ struct WPScroll<Content: View>: View {
     // laid out again at the new width (clamped, often to its top) before it goes: that is written under the new width now,
     // never over the posture it came from.
     @State private var seen: CGFloat = 0
+    // How far the page can scroll, and (run 185, #41: his place lost between folded and upright) a place owed as a share of
+    // it: the two are one page in Windows Phone's layout at two widths, so a place kept in one is found in the other as the
+    // same share of the way down, until he scrolls there himself.
+    @State private var room: CGFloat = 0
+    @State private var share: CGFloat?
     private func restore() {
-        guard let k = keyed, let y = ScrollKeep.y[k], y > 4 else { return }
-        pending = y; place.scrollTo(y: y)
-        #if canImport(UIKit)
-        HitchLog.shared.note(String(format: "scroll restore %@ %.0f", k, y))
-        #endif
+        guard let k = keyed else { return }
+        if let y = ScrollKeep.y[k] {
+            guard y > 4 else { return }
+            pending = y; share = nil; place.scrollTo(y: y)
+            #if canImport(UIKit)
+            HitchLog.shared.note(String(format: "scroll restore %@ %.0f", k, y))
+            #endif
+        } else if !W8.on, let n = keep, let f = ScrollKeep.share[n], f > 0.005 {
+            share = f
+            if room > 40 { place.scrollTo(y: f * room) }
+            #if canImport(UIKit)
+            HitchLog.shared.note(String(format: "scroll restore %@ at %.0f %% of the way", k, f * 100))
+            #endif
+        }
     }
     private var keyed: String? { keep.map { "\($0)|\(W8.on ? "w8" : "wp")|\(Int(Win.bounds.width.rounded()))" } }
     var body: some View {
@@ -1208,18 +1222,33 @@ struct WPScroll<Content: View>: View {
             .onScrollPhaseChange { old, new in
                 guard new == .idle, old != .idle, pending == nil, let k = keyed else { return }
                 ScrollKeep.y[k] = seen
+                // Windows Phone's two widths (folded, upright) are one page: the place he scrolled to in one stands for
+                // the other as a share of the way, in place of whatever the other had kept from before.
+                if !W8.on, let n = keep {
+                    ScrollKeep.share[n] = room > 1 ? min(1, max(0, seen / room)) : 0
+                    for other in ScrollKeep.y.keys where other != k && other.hasPrefix(n + "|wp|") { ScrollKeep.y[other] = nil }
+                }
                 #if canImport(UIKit)
                 HitchLog.shared.note(String(format: "scroll keep %@ %.0f", k, seen))
                 #endif
             }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height + $0.contentInsets.top + $0.contentInsets.bottom - $0.containerSize.height } action: { _, room in
-                if let p = pending, room >= p - 1 {
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height + $0.contentInsets.top + $0.contentInsets.bottom - $0.containerSize.height } action: { _, r in
+                room = r
+                if let p = pending, r >= p - 1 {
                     place.scrollTo(y: p); pending = nil
                     #if canImport(UIKit)
                     HitchLog.shared.note(String(format: "scroll restored %@ %.0f", keyed ?? "", p))
                     #endif
+                } else if let f = share, r > 40 {
+                    // Again as the page grows to its length (its rows land after it is made), until it holds still.
+                    place.scrollTo(y: f * r)
+                    #if canImport(UIKit)
+                    HitchLog.shared.note(String(format: "scroll restored %@ %.0f (%.0f %% of %.0f)", keyed ?? "", f * r, f * 100, r))
+                    #endif
                 }
             }
+            // A share owed is settled a second after it was asked for, or as soon as he touches the page.
+            .task(id: share == nil) { if share != nil { try? await Task.sleep(nanoseconds: 1_000_000_000); share = nil } }
             .onAppear { restore() }
             // A page kept through a turn (the same view at a new width) is found again too, not only one made anew.
             .onScrollGeometryChange(for: Int.self) { Int($0.containerSize.width.rounded()) } action: { old, new in
@@ -1227,7 +1256,7 @@ struct WPScroll<Content: View>: View {
             }
             // A place that never fits (the list came back shorter) is let go, so it never jumps under his finger later.
             .task(id: pending == nil) { if pending != nil { try? await Task.sleep(nanoseconds: 4_000_000_000); pending = nil } }
-            .onScrollPhaseChange { _, new in if new == .interacting { pending = nil } }
+            .onScrollPhaseChange { _, new in if new == .interacting { pending = nil; share = nil } }
             .onScrollGeometryChange(for: ScrollEnds.Pull.self) { ScrollEnds.Pull($0) } action: { _, p in
                 ends.pull = p
                 if p.by > pulled { pulled = p.by }
@@ -1260,7 +1289,21 @@ struct WPScroll<Content: View>: View {
     }
 }
 private enum WPScrollTop { static let id = "wpscroll.top" }
-@MainActor enum ScrollKeep { static var y: [String: CGFloat] = [:] }
+@MainActor enum ScrollKeep {
+    static var y: [String: CGFloat] = [:]
+    // By the page's name alone: how far down its length he was when he last scrolled it folded or upright (0...1).
+    static var share: [String: CGFloat] = [:]
+    // A page that has gone (Back): its place goes with it, so the same page opened again starts at its top.
+    static func forget(_ gone: (String) -> Bool) {
+        for k in y.keys where gone(k) { y[k] = nil }
+        for k in share.keys where gone(k) { share[k] = nil }
+    }
+}
+private struct PageKeepKey: EnvironmentKey { static let defaultValue: String? = nil }
+extension EnvironmentValues {
+    // The name a pushed page keeps its scroll place under, through a fold or a turn (RootView gives each push its own).
+    var pageKeep: String? { get { self[PageKeepKey.self] } set { self[PageKeepKey.self] = newValue } }
+}
 // Where the panorama is landing: the section and the landing's length (0 for a landing already there).
 @MainActor @Observable final class PanoPage {
     static let shared = PanoPage()

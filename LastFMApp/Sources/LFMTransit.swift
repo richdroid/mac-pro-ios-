@@ -1524,14 +1524,22 @@ struct PostureFreeze: ViewModifier {
         PostureHold.shared.hold()
         // Until the window turns: the screen exactly as it is.
         fit(win.bounds.size)
-        CATransaction.flush()
+        // Run 185, both reviews (posture-unfold-page 95.6-96.35, posture-unfold-home 87.9-88.35): turning upright to flat, the
+        // still stood squeezed sideways (the round cover an oval, black at both sides) for up to 0.75 s before the turn played.
+        // What the frames show is the whole window, already 951 x 669, drawn into the screen while it was still upright:
+        // the window's new shape had reached the screen before the system's turn. Two things of ours did that. This method
+        // and the turn's own pass each sent what they had changed to the screen at once (CATransaction.flush), outside the
+        // one change the system keeps in step with its turn; and the app was let go to its new size in the very next turn of
+        // the main thread, where laying it out (0.5-1.8 s on the build's machine) held back everything the system needed
+        // from the app to begin: the log's "turn done" came 0.3 s after that layout ended, every time, never during it. So
+        // the 12-23 order (lay out while the turn plays) never overlapped anything; it only put the squeeze on screen.
+        // Now nothing is sent early, and the app keeps its old size until the turn has played (its completion); the still,
+        // life size and centred, goes round with the window, and the new layout is made under it straight after.
         coordinator.animate(alongsideTransition: { [weak self] _ in
             // The turn's own pass: the window has its new bounds now.
             guard let self, let w = self.cover?.window else { return }
             self.fit(w.bounds.size, animated: true)
             self.turnAt = CACurrentMediaTime()
-            // The next turn of the main thread, once this one's animations are with the render server.
-            DispatchQueue.main.async { [weak self] in CATransaction.flush(); self?.free("turn begun") }
         }, completion: { [weak self] _ in self?.turned() })
         watch()
     }
@@ -1569,6 +1577,8 @@ struct PostureFreeze: ViewModifier {
     }
     private func turned() {
         HitchLog.shared.note(String(format: "posture turn done after %.0f ms", (CACurrentMediaTime() - began) * 1000))
+        // In the next turn of the main thread, so the turn's own end is on screen before the layout takes the thread.
+        DispatchQueue.main.async { [weak self] in self?.free("turn done") }
     }
     private func watch() {
         guard cover != nil else { return }
@@ -1597,7 +1607,8 @@ struct PostureFreeze: ViewModifier {
             || abs(snap.center.x - c.bounds.midX) > 0.5 || abs(snap.center.y - c.bounds.midY) > 0.5 { fit(w.bounds.size) }
         // The window at its new size with no turn announced (a change of display brings no animation), or a turn never begun:
         // the app let go now, so it can never be left at its old size.
-        if freed == 0, (sized && turnAt == 0 && now - began > 0.05) || now - began > 0.8 { free(sized ? "window at its size" : "no turn came"); return }
+        // (A turn that was begun is let go by its own completion; 1.2 s is only for one that never reports.)
+        if freed == 0, (sized && turnAt == 0 && now - began > 0.05) || now - began > 1.2 { free(sized && turnAt == 0 ? "window at its size" : "no turn end came"); return }
         // The fade as soon as the new layout is on screen: three frames on time after the app was let go (the first made, the
         // hub's late second pass, and one more), or a second and a half from then at most.
         guard freed > 0, (sized && onTime >= 3) || now - freed > 1.5 else { return }
@@ -1607,6 +1618,8 @@ struct PostureFreeze: ViewModifier {
         downAt = now + Self.fade
         HitchLog.shared.note(String(format: "posture fade after %.0f ms (%.0f ms from the app let go) cpu %.0f ms", (now - began) * 1000, (now - freed) * 1000, ThreadCPU.ms() - beganCPU))
         UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { c.alpha = 0 } completion: { _ in c.removeFromSuperview() }
+        // The posture he is in now gets its picture of Home for the next opening, if it has none (LFMLaunch.swift).
+        LaunchPicture.shared.settle()
     }
 }
 // Told before the window changes size: a child of the root hosting controller, which hands viewWillTransition down.
