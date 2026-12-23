@@ -634,5 +634,14 @@ do {
     check(r.whole && seen == long.count && r.mark == last, "catch-up: sixty pages are read to the last", "\(seen) of \(long.count)")
 }
 
+// Home's Charts tile before his week is counted: each record once, newest first (12-23: the lazy form stopped the app).
+do {
+    let few = ["a", "a", "b", "c", "b"].firstOfEach(18, by: { $0 })
+    check(few == ["a", "b", "c"], "covers: fewer than the tile holds, each once, in order", "\(few)")
+    let many = (0..<60).map { "k\($0 % 40)" }.firstOfEach(18, by: { $0 })
+    check(many.count == 18 && many.first == "k0" && many.last == "k17", "covers: no more than the tile holds", "\(many.count)")
+    check([String]().firstOfEach(18, by: { $0 }).isEmpty, "covers: none of none")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
