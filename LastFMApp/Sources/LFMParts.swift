@@ -594,6 +594,11 @@ private struct W8SectionKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     var w8Section: Bool { get { self[W8SectionKey.self] } set { self[W8SectionKey.self] = newValue } }
 }
+// Where the hub's section begins to scroll, in window points (W8Hub): nothing in it is seen above that line (W8DropDown).
+private struct W8SectionTopKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+extension EnvironmentValues {
+    var w8SectionTop: CGFloat { get { self[W8SectionTopKey.self] } set { self[W8SectionTopKey.self] = newValue } }
+}
 // How far a page with its small capitals on Back's row has scrolled, up to 12 pt (nil elsewhere): the small capitals fade
 // out over those points, by the scroll itself, and only then is what scrolls up cut at the bar's foot (BarFade). They were
 // cut off whole in the frame the scroll began (run 186 hand-back; the black tray used to fade over them).
@@ -717,9 +722,11 @@ func plays(_ n: Int) -> String { "\(number(n)) \(n == 1 ? "play" : "plays")" }
 func ago(_ uts: Int) -> String {
     let d = Date(timeIntervalSince1970: TimeInterval(uts))
     let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: d), to: Calendar.current.startOfDay(for: Clock.now)).day ?? 0
-    if days == 0 { return "Today" }
-    if days == 1 { return "Yesterday" }
-    if days < 7 { return d.formatted(.dateTime.weekday(.wide)) }
+    // Lowercase, as the report's "monday", the pivot's "dec 1 – dec 12" and every date in a list: "Yesterday" and "Mar 18, 2019"
+    // stood among the figures of an artist's, a song's and now playing's pages.
+    if days == 0 { return "today" }
+    if days == 1 { return "yesterday" }
+    if days < 7 { return d.formatted(.dateTime.weekday(.wide)).lowercased() }
     return dateShort(uts)
 }
 

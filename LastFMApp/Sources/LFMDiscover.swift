@@ -104,7 +104,7 @@ enum DiscoverParts {
             if let picks = Taste.shared.on ? Taste.shared.kept.discovery?.data : nil, !picks.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {
                     Away()
-                    SectionHead(text: "artists for you", restatesHub: true)
+                    SectionHead(text: "artists for you", restatesHub: true).padding(.bottom, S.row / 2)
                     VStack(spacing: S.figures) {
                         ForEach(picks, id: \.self) { p in
                             let r = m.recs.first { $0.id == p.artist.lowercased() }
@@ -116,7 +116,7 @@ enum DiscoverParts {
                     let named = Set(picks.map { $0.artist.lowercased() })
                     let more = m.recs.filter { !named.contains($0.id) }.prefix(6)
                     if !more.isEmpty {
-                        SectionHead(text: "more like yours").padding(.top, S.inner)
+                        SectionHead(text: "more like yours").padding(.top, S.section - S.head).padding(.bottom, S.row / 2)
                         VStack(spacing: S.figures) { ForEach(Array(more)) { r in ArtistRec(r: r, say: false) } }
                     }
                     FriendsPart()
@@ -140,7 +140,7 @@ enum DiscoverParts {
             } else {
                 VStack(alignment: .leading, spacing: S.head) {
                     Away()
-                    SectionHead(text: "artists for you", restatesHub: true)
+                    SectionHead(text: "artists for you", restatesHub: true).padding(.bottom, S.row / 2)
                     let mixed = m.recs.contains { $0.plays > 0 }
                     VStack(spacing: S.figures) { ForEach(m.recs) { r in ArtistRec(r: r, say: mixed, aim: r.id == m.recs.first?.id ? "rec1" : "") } }
                     FriendsPart()
@@ -154,10 +154,10 @@ enum DiscoverParts {
     struct FriendsPart: View {
         private var m: FriendPicks { FriendPicks.shared }
         var body: some View {
-            VStack(alignment: .leading, spacing: S.pair) {
+            VStack(alignment: .leading, spacing: S.head) {
                 Color.clear.frame(height: 0)
                 if !m.artists.isEmpty {
-                    SectionHead(text: "your friends, this week").padding(.top, S.inner)
+                    SectionHead(text: "your friends, this week").padding(.top, S.section - S.head * 2)
                     VStack(spacing: 0) { ForEach(m.artists.prefix(5)) { p in FriendArtistRow(p: p) } }
                 }
             }

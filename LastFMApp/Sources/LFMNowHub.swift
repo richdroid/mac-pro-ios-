@@ -200,12 +200,12 @@ private struct StatsPage<C: View>: View {
                 if let open {
                     Opens(route: open) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(title).font(.zune(.title, .light)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
+                            Text(title).font(.zune(size: S.large, .light)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
                         }
                     }
                     .accessibilityHint("Opens its page")
                 } else {
-                    Text(title).font(.zune(.title, .light)).foregroundStyle(.white).lineLimit(2)
+                    Text(title).font(.zune(size: S.large, .light)).foregroundStyle(.white).lineLimit(2)
                 }
                 if let byline { Text(byline).font(.zune(.body)).foregroundStyle(Z.subtle).lineLimit(1) }
             }
@@ -296,6 +296,7 @@ struct ArtistStats: View {
 }
 
 struct AlbumStats: View {
+    @Environment(\.w8Section) private var w8
     private var stats: NowStats { NowStats.shared }
     private var store: Store { Store.shared }
     var body: some View {
@@ -323,14 +324,15 @@ struct AlbumStats: View {
                                     Text("\(i + 1)").font(.zune(size: 22, .light)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 30, alignment: .trailing)
                                     VStack(alignment: .leading, spacing: 4) {
                                         // WP's list item (25.333 px Semilight); the song on now in the accent, never bold (run 157 early review).
-                                        Text(t.title).font(.zune(size: 25.333, .light)).foregroundStyle(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white)).lineLimit(1)
+                                        // (Open flat a section's list item, 22, as every list there.)
+                                        Text(t.title).font(.zune(size: w8 ? 22 : 25.333, .light)).foregroundStyle(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white)).lineLimit(1)
                                         GeometryReader { g in
                                             Rectangle().fill(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white.opacity(0.5)))
-                                                .frame(width: max(2, g.size.width * CGFloat(n) / CGFloat(peak)), height: 3)
+                                                .frame(width: n > 0 ? max(2, g.size.width * CGFloat(n) / CGFloat(peak)) : 0, height: 3)
                                         }.frame(height: 3)
                                     }
-                                    // Unplayed: the slot left empty, never a dash that stays (warden #82).
-                                    Text(n > 0 ? number(n) : " ").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(Z.subtle)
+                                    // Unplayed: the slot left empty, never a dash that stays (warden #82); nor a 2 pt speck for a bar.
+                                    Text(n > 0 ? number(n) : " ").font(.zune(size: w8 ? 15 : 18)).monospacedDigit().foregroundStyle(Z.subtle)
                                 }
                                 .accessibilityElement(children: .combine)
                             }
@@ -354,7 +356,7 @@ struct TagsBlock: View {
                 SectionHead(text: "tags")
                 Text(tags.joined(separator: "  ")).font(.zune(.title2, .light)).foregroundStyle(.white.opacity(0.9)).fixedSize(horizontal: false, vertical: true)
                 if let r = reach, tags.contains(r.tag) {
-                    Text("\(compact(r.reach)) people listen to \(r.tag) on Last.fm").font(.zune(.subheadline)).foregroundStyle(Z.subtle)
+                    Text("\(compact(r.reach)) people listen to \(r.tag) on Last.fm").font(.zune(size: 18)).foregroundStyle(Z.subtle)
                 }
             }
             .padding(.horizontal, S.margin)

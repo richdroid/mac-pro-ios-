@@ -331,7 +331,7 @@ struct FriendsListening: View {
         .task { while !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000_000); m.appear() } }
     }
     private func section<C: View>(_ head: String, @ViewBuilder _ rows: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: S.pair) {
+        VStack(alignment: .leading, spacing: S.head) {
             SectionHead(text: head)
             VStack(spacing: 0, content: rows)
         }
@@ -351,7 +351,7 @@ struct FromYourOwn: View {
     private var re: RediscoverModel { RediscoverModel.shared }
     var body: some View {
         let list = re.r.songs.prefix(songs)
-        VStack(alignment: .leading, spacing: S.pair) {
+        VStack(alignment: .leading, spacing: S.head) {
             if !list.isEmpty {
                 SectionHead(text: "meanwhile, ones you left")
                 VStack(spacing: 0) {

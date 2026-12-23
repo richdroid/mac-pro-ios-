@@ -26,7 +26,7 @@ struct ProfileHead: View {
                     // WP's contact card: details in Semilight, one line, no Semibold (fidelity-audit-1214 F19).
                     Text("scrobbling since \(p.registered.formatted(.dateTime.month(.wide).year()))").font(.zune(.title3, .light)).foregroundStyle(.white)
                         .lineLimit(1).minimumScaleFactor(0.7)
-                    if let pace = Self.pace(p) { Text(pace).font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft) }
+                    if let pace = Self.pace(p) { Text(pace).font(.zune(size: 18)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8) }
                 } else {
                     Text(" ").font(.zune(.title3, .light))
                 }
@@ -89,7 +89,7 @@ struct Totals: View {
                 }
                 .font(.zune(size: 64, .thin)).monospacedDigit().foregroundStyle(.white)
                 .lineLimit(1).minimumScaleFactor(0.6)
-                Text("scrobbles").font(.zune(.title3, .light)).foregroundStyle(S.soft)
+                Text("scrobbles").font(.zune(size: 20)).foregroundStyle(Z.subtle)
             }
             .accessibilityElement(children: .combine)
             if let p {
@@ -127,7 +127,7 @@ struct StreakCard: View {
                 Group { if let n = i.streak { Counting(n, key: "streak") { "\($0)" } } else { Text("–") } }
                     .font(.zune(size: 44, .light)).monospacedDigit().foregroundStyle(S.accent)
                 // One line, shrinking a little where the card is narrow, never "days in / a row".
-                Text(i.streak == 1 ? "day in a row" : "days in a row").font(.zune(.title3, .light)).foregroundStyle(S.soft)
+                Text(i.streak == 1 ? "day in a row" : "days in a row").font(.zune(size: 20)).foregroundStyle(Z.subtle)
                     .lineLimit(1).minimumScaleFactor(0.7).layoutPriority(-1)
                 Spacer(minLength: 0)
                 if let best = i.best { Figure(value: "\(best)", label: "best", size: 22).fixedSize() }
@@ -170,7 +170,7 @@ struct PaceCard: View {
                         Counting(held.flatMap { p.thisWeek.indices.contains($0) ? p.thisWeek[$0] : p.thisWeek.last } ?? p.now, key: "week")
                             .font(.zune(size: 40, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
                             .frame(height: 48, alignment: .bottom)
-                        Text(held.map { "by \(Self.dayName($0))" } ?? "plays so far").font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1)
+                        Text(held.map { "by \(Self.dayName($0))" } ?? "plays so far").font(.zune(size: 18)).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .accessibilityElement(children: .combine)
                     let up = p.delta >= 0
@@ -180,10 +180,10 @@ struct PaceCard: View {
                             Text("\(Int((abs(p.delta) * 100).rounded()))%").font(.zune(size: 40, .light)).monospacedDigit()
                         }
                         .foregroundStyle(.white)
-                        Text(up ? "more than usual by now" : "less than usual by now").font(.zune(.subheadline)).foregroundStyle(S.soft)
+                        Text(up ? "more than usual by now" : "less than usual by now").font(.zune(size: 18)).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
                             .opacity(held == nil ? 1 : 0)
                             .overlay(alignment: .leading) {
-                                if let d = held { Text("usual \(number(p.usualBand[d].mid))").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft).fixedSize() }
+                                if let d = held { Text("usual \(number(p.usualBand[d].mid))").font(.zune(size: 18)).monospacedDigit().foregroundStyle(S.soft).fixedSize() }
                             }
                     }
                     .accessibilityElement(children: .combine)
@@ -629,7 +629,7 @@ struct TodayGlance: View {
         VStack(alignment: .leading, spacing: S.inner) {
             VStack(alignment: .leading, spacing: S.pair) {
                 Counting(n, key: "glance").font(.zune(size: 64, .thin)).monospacedDigit().foregroundStyle(.white).lineLimit(1)
-                Text(n == 1 ? "play today" : "plays today").font(.zune(.title3, .light)).foregroundStyle(S.soft)
+                Text(n == 1 ? "play today" : "plays today").font(.zune(size: 20)).foregroundStyle(Z.subtle)
             }
             .accessibilityElement(children: .combine)
             if !store.insights.week.isEmpty {

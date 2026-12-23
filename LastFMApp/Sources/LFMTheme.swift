@@ -31,7 +31,12 @@ enum S {
     static let mosaic: CGFloat = 4       // between the covers of a mosaic
     // WP7's dark theme: the ground is flat black, nothing behind it (Richard, 2026-11-25: "nor do the colors and blur").
     static let ground = Color.black
-    static let soft = Color.white.opacity(0.66)   // second lines (an artist under a title), never a footnote
+    // The one dim white, PhoneSubtleBrush (#99FFFFFF, 0.6), Z.subtle by its older name: it was 0.66, so half the second lines
+    // on a page were one grey and half another (fidelity-audit-1214 F2).
+    static let soft = Color.white.opacity(0.6)
+    // PhoneTextLargeStyle, 32 px Semilight, as the app sets it (30 pt on a 466 pt screen): a list's names, a section's head
+    // (PhoneTextGroupHeaderStyle is the same 32), the presets, the tags. They were 28, 30 and 32 for the one style.
+    static let large: CGFloat = 30
     // Zune's magenta (the gradient's start, Z.accent): love, the streak, the history bars. Marks only.
     static let accent = Color(red: 0.85, green: 0.0, blue: 0.45)
 }
@@ -152,22 +157,35 @@ struct SectionHead: View {
     // "for you / artists for you", "all plays / recent", "settings / scrobbler", "your tide" under "more").
     var restatesHub = false
     @Environment(\.w8Section) private var inSection
+    @ScaledMetric(relativeTo: .title) private var k: CGFloat = 1
     var body: some View {
         if restatesHub && inSection { EmptyView() } else { head }
     }
+    // Open flat a head inside a section is the hub's own section header (Windows 8.1's Subheader, 20 pt = 27 u; W8Hub): it was
+    // 28 pt, larger than the header it stood under ("on repeat" over "lately"), and "your tide" stood larger and lower than
+    // "overview" beside it. Its line is the header's too: what follows starts 44 u under it, S.head of them the caller's.
+    // Folded and upright, PhoneTextGroupHeaderStyle's 32 px (S.large; it was 28, smaller than the names in its own list).
     private var head: some View {
         HStack(alignment: .firstTextBaseline) {
             // Zune's section name: large, light, lowercase, hung from the page's left edge.
-            Text(text.lowercased()).font(.zuneLower(.title)).foregroundStyle(.white.opacity(0.96)).lineLimit(1).minimumScaleFactor(0.8)
+            Text(text.lowercased()).font(.zuneLower(size: inSection ? 27 * W8.unit : S.large * k)).foregroundStyle(.white.opacity(0.96)).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 8)
-            if let trailing { Text(trailing).font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1) }
+            // (PhoneTextSmallStyle beside it on the phone, 18.667 px, as the labels under figures; 8.1's 11 pt open flat.)
+            if let trailing { Text(trailing).font(.zune(size: inSection ? 15 : 18)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1) }
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(height: inSection ? 44 * W8.unit - S.head : nil, alignment: .topLeading)
         // On a page under the side strip, a head that starts beside its clock, Wi-Fi or Back stops short of them (warden #52,
         // run 160 lfm-search: the count "37" under Back).
         .clearOfBox()
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
+}
+
+extension W8 {
+    // Windows 8.1's pixel in this window (W8Hub's u): a page is 768 of them tall, kept between 0.8 and 1.15 pt.
+    @MainActor static var unit: CGFloat { min(1.15, max(0.8, Win.bounds.height / 768)) }
 }
 
 // A figure and what it counts: the number is the graphic.

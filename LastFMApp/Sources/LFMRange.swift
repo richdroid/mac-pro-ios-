@@ -73,7 +73,7 @@ struct AnyDays: View {
     }
     private func rolling(_ p: Period) -> some View {
         Button { m.period = p; dismiss() } label: {
-            Text(p.name).font(.zune(size: 32, .light)).foregroundStyle(.white).lineLimit(1)
+            Text(p.name).font(.zune(size: S.large, .light)).foregroundStyle(.white).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, S.pair)
                 .contentShape(Rectangle())
         }
@@ -105,7 +105,7 @@ struct AnyDays: View {
     // A preset: WP's list item, Semilight 32 over nothing; tapped, Charts shows it.
     private func quick(_ name: String, _ range: @escaping () -> (from: Int, to: Int)) -> some View {
         Button { chart(range(), name: name) } label: {
-            Text(name).font(.zune(size: 32, .light)).foregroundStyle(.white).lineLimit(1)
+            Text(name).font(.zune(size: S.large, .light)).foregroundStyle(.white).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, S.pair)
                 .contentShape(Rectangle())
         }
@@ -167,27 +167,32 @@ struct DatePickPage: View {
                         if from { RangeChoice.shared.fromDay = day } else { RangeChoice.shared.toDay = day }
                         dismiss()
                     } label: {
-                        Text("done").font(.w8UI(15)).foregroundStyle(.white)
-                            .frame(minWidth: 120, minHeight: 34)
-                            .overlay(Rectangle().strokeBorder(.white, lineWidth: 2))
-                            .contentShape(Rectangle())
+                        // A word button standing alone, as "chart" and "report" on the page it came from (it was 34 high at 15).
+                        Text("done").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
                     }
                     .buttonStyle(W8Press())
+                    .modifier(FilmAim(name: "date-done"))
                 }
                 .padding(.horizontal, S.margin)
             },
             // The month around the day, as Windows 8.1's Calendar shows a month (run 173 review, #4: the drop-downs alone
             // left two thirds of the screen empty): each day tinted by how much he played it, the stretch he is choosing
             // marked, the day chosen outlined; a tap chooses a day.
-            Panel(1, "the month") { W8Month(day: $day, from: from).padding(.horizontal, S.margin) },
+            // Headed by the month it shows (it was "the month" over "december 2026").
+            Panel(1, W8Month.name(day)) { W8Month(day: $day, from: from).padding(.horizontal, S.margin) },
         ], width: { $0 == 0 ? 400 : 460 })
         .background { Backdrop(ref: Ground.hubs.pick?.ref) }
     }
     private var phone: some View {
         Page(capsRow: true) {
             VStack(alignment: .leading, spacing: S.section) {
-                AppTitle(text: "choose date", besideBack: true)
-                Text(from ? "from" : "to").font(.zune(size: 20)).foregroundStyle(S.soft).padding(.horizontal, S.margin)
+                // Which day it is, the page's title, as every other pushed page has one: it was 20 pt in the subtle grey, and folded
+                // it stood alone in 200 pt of black over the picker, which waits for Back's foot. (The toolkit's page has none: own.)
+                VStack(alignment: .leading, spacing: 0) {
+                    AppTitle(text: "choose date", besideBack: true)
+                    HubTitle(text: from ? "from" : "to", size: 72)
+                }
+                .padding(.bottom, S.head - S.section)
                 WPDatePicker(day: $day).padding(.horizontal, S.margin).belowStripBox()
                 Button {
                     if from { RangeChoice.shared.fromDay = day } else { RangeChoice.shared.toDay = day }
@@ -359,13 +364,17 @@ struct W8DateField: View {
     }
 }
 
-// A month as Windows 8.1's Calendar sets it: its name in Segoe UI Light, the weekdays' initials, the days in squares. Each day
+// A month as Windows 8.1's Calendar sets it, under its name (the section's header): the weekdays' initials, the days in squares. Each day
 // carries his plays as the accent's strength; the stretch being chosen (from the other end to this day) is lit; the chosen day
 // is outlined; days to come are dim and can't be chosen.
 struct W8Month: View {
     @Binding var day: Int
     let from: Bool
     @Environment(\.pageWidth) private var pageWidth
+    static func name(_ day: Int) -> String {
+        let p = LocalDay.parts(day)
+        return "\(Calendar.current.monthSymbols[p.month - 1].lowercased()) \(String(p.year))"
+    }
     var body: some View {
         let p = LocalDay.parts(day)
         let first = LocalDay.key(year: p.year, month: p.month, day: 1)
@@ -383,7 +392,6 @@ struct W8Month: View {
         let gap: CGFloat = 4
         let cell: CGFloat = min(52, max(36, ((pageWidth - 2 * S.margin - 6 * gap) / 7).rounded(.down)))
         VStack(alignment: .leading, spacing: 12) {
-            Text("\(cal.monthSymbols[p.month - 1].lowercased()) \(String(p.year))").font(.w8UI(28, .light)).foregroundStyle(.white)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: gap), count: 7), alignment: .leading, spacing: gap) {
                 // Each kind of cell its own ids: a lazy grid takes one id once, and 0 to 6 were the weekday names, the blanks and
                 // the first days all at once, so the 1st to the 7th of every month were never drawn and couldn't be chosen.
