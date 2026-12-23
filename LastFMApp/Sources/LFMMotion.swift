@@ -244,6 +244,8 @@ import MetricKit
         // No one line may outweigh a batch: a MetricKit payload is cut, an episode's stall stacks are thinned.
         if let p = line["payload"] as? String, p.utf8.count > 60_000 { line["payload"] = String(p.prefix(60_000)); line["payload_cut"] = true }
         if let st = line["stalls"] as? [[String: Any]], st.count > 8 { line["stalls"] = Array(st.sorted { ($0["ms"] as? Double ?? 0) > ($1["ms"] as? Double ?? 0) }.prefix(8)); line["stalls_cut"] = st.count }
+        // A line JSON can't hold (a figure that is no number) is refused here: written, it is an exception no `try?` catches.
+        guard JSONSerialization.isValidJSONObject(line) else { return }
         pending.append(line)
         if pending.count > 3000 { pending.removeFirst(pending.count - 3000) }
         save()

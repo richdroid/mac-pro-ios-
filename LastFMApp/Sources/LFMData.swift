@@ -601,7 +601,7 @@ struct Deep: Codable, Sendable {
         // The canon's river: his staples' months, smoothed over three.
         if let first = months.first, !canon.isEmpty {
             let staples = canon.sorted { (artistTotal[$0] ?? 0) > (artistTotal[$1] ?? 0) }.prefix(12)
-            let span = thisMonth - first + 1
+            let span = LocalDay.through(first, thisMonth).count
             var layers: [RiverLayer] = []
             for a in staples {
                 var raw = [Double](repeating: 0, count: span)

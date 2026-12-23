@@ -92,6 +92,15 @@ enum Period: Hashable, Sendable {
     @ObservationIgnored private var bumpCache: [Kind: ([Entry], [[String: Int]], [(Int, Int)])] = [:]
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var stamp = 0       // the history's size when the cache was made
+    @ObservationIgnored private var day = LocalDay.today    // the day it was made on: tomorrow "7 days" are other days
+    private func freshen() {
+        let read = HistorySync.shared.read
+        guard abs(read - stamp) > 3 || day != LocalDay.today else { return }
+        cache = [:]; bumpCache = [:]; stamp = read; day = LocalDay.today; generation += 1
+    }
+    // Back in the app on another day: a chart left open on last night's days (the Start tile beside it counting today's) is
+    // worked out again. Nothing if he hasn't been in Charts, or it is the same day.
+    func returned() { if day != LocalDay.today, !cache.isEmpty { appear() } }
     @ObservationIgnored private var emptyRemote: Set<String> = []
     @ObservationIgnored private(set) var arrived: [String: Date] = [:]
     // Until when a chart's parts made now still enter (they were made because it just came), for the page on screen.
@@ -108,15 +117,13 @@ enum Period: Hashable, Sendable {
     // keeps it.
     func warm() {
         guard figured(period) else { return }
-        let read = HistorySync.shared.read
-        if abs(read - stamp) > 3 { cache = [:]; bumpCache = [:]; stamp = read; generation += 1 }
+        freshen()
         ensure(period)
     }
 
     func appear() {
-        // Kept for a while: worked out again only when the history has grown by a song or two.
-        let read = HistorySync.shared.read
-        if abs(read - stamp) > 3 { cache = [:]; bumpCache = [:]; stamp = read; generation += 1 }
+        // Kept for a while: worked out again only when the history has grown by a song or two, or the day has turned.
+        freshen()
         // Last.fm's own charts that came back empty (most often it didn't answer) are asked again on the next visit.
         for k in emptyRemote { cache[k] = nil }
         emptyRemote = []

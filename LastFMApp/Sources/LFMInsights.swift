@@ -137,7 +137,7 @@ struct YearAxis: View {
         let step = max(1, Int((count * 34.0 / Double(max(width, 1))).rounded(.up)))
         let span = CGFloat(max(months - 1, 1))
         var out: [Mark] = []
-        for y in first...last where (y - first) % step == 0 {
+        for y in LocalDay.through(first, last) where (y - first) % step == 0 {
             let i = CGFloat(max(0, y * 12 - from))
             let x: CGFloat = min(max(12, i / span * width + 12), width - 12)
             // A year that began a few months before the first gives way to the next rather than sit on it.
@@ -457,7 +457,7 @@ struct VolumeCard: View {
         let d = store.deep
         if d.months.count >= 6, d.median > 0, let first = d.months.keys.min() {
             let last = LocalDay.month(LocalDay.today)
-            let all = (first...last).map { (m: $0, n: d.months[$0] ?? 0) }
+            let all = LocalDay.through(first, last).map { (m: $0, n: d.months[$0] ?? 0) }
             let busiest = all.max { $0.n < $1.n }
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "month by month")

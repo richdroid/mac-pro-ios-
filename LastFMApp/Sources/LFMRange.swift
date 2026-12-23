@@ -348,7 +348,7 @@ struct W8DateField: View {
                            label: { Calendar.current.monthSymbols[$0 - 1].lowercased() }, width: 140)
                 W8DropDown(header: "", items: Array(1...LocalDay.daysIn(month: p.month, year: p.year)), selection: Binding(get: { p.day }, set: { set(p.year, p.month, $0) }),
                            label: { String($0) }, width: 64)
-                W8DropDown(header: "", items: Array(min(first, today.year)...today.year), selection: Binding(get: { p.year }, set: { set($0, p.month, p.day) }),
+                W8DropDown(header: "", items: Array(LocalDay.through(min(first, today.year), today.year)), selection: Binding(get: { p.year }, set: { set($0, p.month, p.day) }),
                            label: { String($0) }, width: 84)
             }
         }

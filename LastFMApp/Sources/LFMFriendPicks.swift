@@ -306,7 +306,7 @@ struct FriendsListening: View {
                 if m.failed || m.nobody { FromYourOwn() }
             } else {
                 let on = m.on, last = Array(m.before.prefix(on.count >= 3 ? 0 : 4 - on.count))
-                if !on.isEmpty { section("playing now") { ForEach(Array(on.prefix(5).enumerated()), id: \.element.id) { i, f in song(f, aim: i == 0 ? "apple1" : "") } } }
+                if !on.isEmpty { section("playing now") { ForEach(Array(on.prefix(5).enumerated()), id: \.element.id) { i, f in song(f, on: true, aim: i == 0 ? "apple1" : "") } } }
                 if !last.isEmpty { section(on.isEmpty ? "played last" : "just before") { ForEach(last) { f in song(f) } } }
                 if !m.artists.isEmpty {
                     section("artists new to you") { ForEach(Array(m.artists.prefix(8).enumerated()), id: \.element.id) { i, p in FriendArtistRow(p: p, aim: i == 0 && on.isEmpty ? "apple1" : "") } }
@@ -336,8 +336,10 @@ struct FriendsListening: View {
             VStack(spacing: 0, content: rows)
         }
     }
-    private func song(_ f: FriendSong, aim: String = "") -> some View {
-        MusicRow(route: .track(f.song), ref: f.song.art, title: f.title, line: f.artist, second: f.now ? "\(f.friend) is on it now" : "\(f.friend) · \(agoWords(Double(f.at)))",
+    // `on`: read as playing in the last few minutes. Seen so longer ago, or with Last.fm away since, it is when it was seen (under
+    // "played last" a row still said "is on it now": stills of 9747637, friends-down).
+    private func song(_ f: FriendSong, on: Bool = false, aim: String = "") -> some View {
+        MusicRow(route: .track(f.song), ref: f.song.art, title: f.title, line: f.artist, second: on ? "\(f.friend) is on it now" : "\(f.friend) · \(agoWords(Double(f.at)))",
                  zoom: "fnow|\(f.friend)", what: .song, artist: f.artist, song: f.title, aim: aim)
     }
 }
