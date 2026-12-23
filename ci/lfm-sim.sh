@@ -102,9 +102,44 @@ dh_pose() {
   case $1 in closed) $H "$DEVICE" hinge 0 1;; open) $H "$DEVICE" hinge 180 1;; partial) $H "$DEVICE" hinge 90 1;; esac || echo "hinge $1 failed"
   return 0
 }
-folded() { dh_pose closed; sleep 4; orient portrait 1; pose_verify wp; }
-upright() { dh_pose open; sleep 8; orient portrait 3; sleep 4; pose_verify wp; }
-flat() { dh_pose open; sleep 6; orient landscape 3; sleep 4; pose_verify w8; }
+# Each names itself and the size the app must have in it: "w8" alone is said folded on its side too (run 207: the simulator
+# had closed itself, the app said 678x466 w8, that passed for open flat, and 38 films of the dark inner display followed).
+folded() { stopped && return 1; POSE_FN=folded POSE_SIZE=466x678; dh_pose closed; sleep 4; orient portrait 1; pose_verify wp; }
+upright() { stopped && return 1; POSE_FN=upright POSE_SIZE=669x951; dh_pose open; sleep 8; orient portrait 3; sleep 4; pose_verify wp; }
+flat() { stopped && return 1; POSE_FN=flat POSE_SIZE=951x669; dh_pose open; sleep 6; orient landscape 3; sleep 4; pose_verify w8; }
+# What the app said ("951x669 w8") is the pose wanted.
+pose_good() { [ -n "$1" ] && [ "$1" = "${POSE_SIZE:+$POSE_SIZE }${POSE_WANT}" ]; }
+
+# The filming is over because it films nothing: said in dist/stopped.txt, and every pose and film after it is passed over.
+stopped() { [ -f dist/stopped.txt ]; }
+films_stop() {
+  mkdir -p dist
+  echo "FILMING STOPPED: $*" | tee -a dist/lands.txt > dist/stopped.txt
+  echo "::error::FILMING STOPPED: $*"
+}
+# The simulator shut down and started again (the app and what it keeps stay), and the pose set anew.
+sim_again() {
+  echo "restarting the simulator"
+  xcrun simctl shutdown "$DEVICE"; sleep 3; xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+  dh_open; sleep 15
+  DH_DEAD=0; dh_ready
+  [ -n "${POSE_FN:-}" ] && $POSE_FN
+}
+# Before a film: the pose is still the one set. By where the app last said it stood (the film before, or the pose's own check)
+# and by the display it is filmed from being lit: with the phone the other way folded that one is dark, and a screenshot of
+# it is 106 KB where the Home Screen's is megabytes. Set again if not.
+pose_ready() {
+  local name=$1 display=$2 said lit
+  [ -n "${POSE_FN:-}" ] || return 0
+  said=$(app_layout)
+  lit=$(lit_bytes $display); [ "$lit" -lt 200000 ] && { sleep 3; lit=$(lit_bytes $display); }
+  { [ -z "$said" ] || pose_good "$said"; } && [ "$lit" -ge 200000 ] && return 0
+  echo "POSE SET AGAIN before $name: the app stood ${said:-unknown}, wanted $POSE_SIZE $POSE_WANT; display $display $lit bytes" | tee -a dist/lands.txt
+  $POSE_FN; lit=$(lit_bytes $display)
+  [ "$lit" -ge 200000 ] && return 0
+  sim_again
+}
+lit_bytes() { rm -f /tmp/lit.png; xcrun simctl io "$DEVICE" screenshot --display=$1 /tmp/lit.png > /dev/null 2>&1; stat -f %z /tmp/lit.png 2>/dev/null || echo 0; }
 
 # The pose checked by the app itself, not by a screenshot's shape (run 179: straight after prof-tapU the folded phone's
 # screenshots were portrait while the app stood on its side in the W8 layout, and 27 folded films were filmed sideways).
@@ -115,7 +150,7 @@ app_layout() {
   grep -o 'layout [0-9]*x[0-9]* w[p8]' "$c/Library/Caches/hitches.txt" 2>/dev/null | tail -1 | cut -d' ' -f2-
 }
 pose_verify() {
-  local want=$1 r got n lim tries
+  local want=$1 r got n lim tries swung=""
   POSE_WANT=$want
   [ "${DH_DEAD:-0}" = 1 ] && return 0
   hitches clear
@@ -126,12 +161,17 @@ pose_verify() {
   for r in $tries; do
     lim=12; if [ $r = - ]; then lim=36; else $D "$DEVICE" rotate $r > /dev/null 2>&1; fi
     n=0; got=""
-    while [ $n -lt $lim ]; do sleep 0.5; got=$(app_layout); [ "${got##* }" = "$want" ] && break; n=$((n + 1)); done
-    if [ "${got##* }" = "$want" ]; then
+    while [ $n -lt $lim ]; do sleep 0.5; got=$(app_layout); pose_good "$got" && break; n=$((n + 1)); done
+    if pose_good "$got"; then
       echo "pose verified $want (rotate $r): app ${got}"
       xcrun simctl terminate "$DEVICE" $APP > /dev/null 2>&1; return 0
     fi
     echo "pose not $want after rotate $r: app ${got:-silent}"
+    # Folded where it should be open, or open where it should be folded: no turn mends that. The hinge once more.
+    case "${POSE_FN:-}:$got" in upright:466x678*|upright:678x466*|flat:466x678*|flat:678x466*|folded:669x951*|folded:951x669*)
+      if [ -z "$swung" ]; then swung=1; echo "the hinge is the other way: swung again"
+        if [ $POSE_FN = folded ]; then dh_pose open; sleep 5; dh_pose closed; else dh_pose closed; sleep 5; dh_pose open; fi; sleep 6
+      fi;; esac
   done
   # Turned with the app closed, then launched again (run 180: on the outer display no turn reached the running app, which
   # stayed 678x466 w8 through 1, 3 and 4; "rotate 1" sent from the Home Screen and a fresh launch came up wp every time).
@@ -142,8 +182,8 @@ pose_verify() {
     hitches clear
     xcrun simctl launch "$DEVICE" $APP -hitchLog YES -hub home > /dev/null 2>&1
     n=0; got=""
-    while [ $n -lt 36 ]; do sleep 0.5; got=$(app_layout); [ "${got##* }" = "$want" ] && break; n=$((n + 1)); done
-    if [ "${got##* }" = "$want" ]; then
+    while [ $n -lt 36 ]; do sleep 0.5; got=$(app_layout); pose_good "$got" && break; n=$((n + 1)); done
+    if pose_good "$got"; then
       echo "pose verified $want (closed app, rotate $r): app ${got}"
       xcrun simctl terminate "$DEVICE" $APP > /dev/null 2>&1; return 0
     fi
@@ -164,11 +204,14 @@ pose_check() {
   [ -n "${POSE_WANT:-}" ] && [ -f "$f" ] || { echo ok; return; }
   first=$(grep -o 'layout [0-9]*x[0-9]* w[p8]' "$f" | head -1 | cut -d' ' -f2-)
   [ -z "$first" ] && { echo ok; return; }
-  if [ "${first##* }" != "$POSE_WANT" ]; then echo "began ${first}, wanted $POSE_WANT"; return; fi
+  if ! pose_good "$first"; then echo "began ${first}, wanted ${POSE_SIZE:-} $POSE_WANT"; return; fi
   case " $STEPS " in *landscape*|*portrait*|*" open"*|*" closed"*|*" partial"*) echo ok; return;; esac
   # Only the app's layout lines (run 180: "warm home w8", "warm page artist w8" from the off-screen warm-ups matched, every
   # folded film was refused twice and moved out, and the films ran out of time at 170 minutes).
   if [ "$POSE_WANT" = wp ] && grep -q 'layout [0-9]*x[0-9]* w8' "$f"; then echo "said w8 in a Windows Phone film"; return; fi
+  # Nor end anywhere else (run 207's first open film ended folded, 466x678, and nothing was said).
+  local last; last=$(grep -o 'layout [0-9]*x[0-9]* w[p8]' "$f" | tail -1 | cut -d' ' -f2-)
+  if ! pose_good "$last"; then echo "ended ${last}, wanted ${POSE_SIZE:-} $POSE_WANT"; return; fi
   echo ok
 }
 
@@ -291,8 +334,27 @@ aim_at() {
 
 # One film: name, display, seconds, then the app's own arguments; steps run while it records (STEPS="cmd:wait ...").
 # A step may carry a place: tap=0.4,0.6:2 taps there after 2 s. Its stills (lfm-NAME-T.png, lfm-NAME-end.png) are taken
-# as it runs.
+# as it runs. The pose is looked at before each, and the film after: one in the wrong pose, or with nothing on it, is filmed once
+# more. Nothing on it twice in a row, or two films in a row that never got their pose, and the filming ends (films_stop), so
+# a run can't go on for hours recording a dark display.
 film() {
+  stopped && { echo "== film $1 passed over: the filming was stopped"; return 1; }
+  local rc
+  pose_ready "$1" "$2"
+  film_once "$@"; rc=$?
+  if [ $rc = 1 ]; then ${POSE_FN:-true}
+  elif [ $rc = 2 ]; then echo "NOT FILMED $1: nothing was recorded, once more after a restart" | tee -a dist/lands.txt; sim_again; fi
+  if [ $rc != 0 ]; then FILM_AGAIN=1 film_once "$@"; rc=$?; fi
+  case $rc in
+    0) FILM_BAD=0;;
+    2) films_stop "nothing was recorded of $1, twice in a row, the second time after restarting the simulator. The display being filmed is dark or the recorder is not writing. No film after this one was made.";;
+    *) FILM_BAD=$((${FILM_BAD:-0} + 1))
+       [ $FILM_BAD -ge 2 ] && films_stop "two films in a row, the last of them $1, never got the pose they were for (${POSE_FN:-?}, ${POSE_SIZE:-?}), each tried twice. No film after this one was made.";;
+  esac
+  return $rc
+}
+# One take: 0 filmed, 1 filmed in the wrong pose, 2 nothing filmed (a file under 20 KB).
+film_once() {
   local name=$1 display=$2 secs=$3; shift 3
   echo "== film $name $(date -u +%T)"
   hitches clear
@@ -379,19 +441,21 @@ film() {
   xcrun simctl io "$DEVICE" screenshot --display=$display dist/lfm-$name-end.png
   stop_rec $name
   hitches $name
+  local size; size=$(stat -f %z dist/lfm-$name.mp4 2>/dev/null || echo 0)
+  if [ "$size" -lt 20000 ]; then
+    echo "::error::NOTHING FILMED $name: $size bytes"; rm -f dist/lfm-$name.mp4
+    xcrun simctl terminate "$DEVICE" $APP 2>/dev/null
+    return 2
+  fi
   local pc; pc=$(pose_check $name)
   if [ "$pc" != ok ]; then
     echo "::error::FILM IN THE WRONG POSE $name: $pc"
     xcrun simctl terminate "$DEVICE" $APP 2>/dev/null
     # The retake wrong too: kept and named, never lost (run 180 lost every upright tap film to dist/wrongpose/).
-    if [ -n "${FILM_AGAIN:-}" ]; then echo "POSE WRONG $name (retake, kept): $pc" >> dist/lands.txt; return; fi
+    if [ -n "${FILM_AGAIN:-}" ]; then echo "POSE WRONG $name (retake, kept): $pc" >> dist/lands.txt; return 1; fi
     echo "POSE WRONG $name: $pc" >> dist/lands.txt
     mkdir -p dist/wrongpose; mv -f dist/lfm-$name.mp4 dist/wrongpose/ 2>/dev/null; mv -f dist/hitches-$name.txt dist/wrongpose/ 2>/dev/null
-    if [ -z "${FILM_AGAIN:-}" ]; then
-      case $POSE_WANT in wp) [ $display = 1 ] && { orient portrait 1; pose_verify wp; } || { orient portrait 3; pose_verify wp; };; w8) orient landscape 3; pose_verify w8;; esac
-      FILM_AGAIN=1 film $name $display $secs "$@"
-    fi
-    return
+    return 1
   fi
   lands $name
   # Gone before the film ended (build 89 open flat: the Home Screen from 8 s on): the device's own log of its last
@@ -404,7 +468,7 @@ film() {
     { grep -iE 'fatal|crash|exception|terminat|signal|jetsam|memory|watchdog|abort|assert|exited' /tmp/crash-log.txt | tail -120; echo "---- tail"; tail -150 /tmp/crash-log.txt; } > dist/crash/log-$name.txt
     crash_reports
   fi
-  if [ "$(stat -f %z dist/lfm-$name.mp4 2>/dev/null || echo 0)" -lt 20000 ]; then echo "film $name empty"; fi
+  return 0
 }
 
 # The release, made if it isn't there yet; an upload tried three times.
