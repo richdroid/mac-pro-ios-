@@ -251,10 +251,42 @@ struct OnItsSign: ViewModifier {
     @State private var id: Int?
     @Environment(\.offscreen) private var offscreen
     func body(content: Content) -> some View {
-        content.onAppear { if id == nil, !offscreen { id = SignWait.begin() } }
+        // Only while it is on the screen: a tile below the fold, whose sign may be its design, kept the opening's picture up for its
+        // whole 3 s in 31 launches of 42 (run 207), and is in no picture of the screen.
+        content.onGeometryChange(for: Bool.self) { g in
+                let f = g.frame(in: .global), b = Win.bounds
+                return f.width > 1 && f.maxY > 1 && f.minY < b.height - 1 && f.minX < b.width - 1 && f.maxX > 1
+            } action: { seen in
+                if seen { if id == nil, !offscreen { id = SignWait.begin() } } else if let i = id { SignWait.end(i); id = nil }
+            }
             .onDisappear { if let i = id { SignWait.end(i); id = nil } }
     }
 }
+
+#if canImport(UIKit)
+// The kept picture of Home, fading into the live one in the render server: faded by SwiftUI on the main thread, just as Home's tiles set
+// off, it was seen to cut from one set of faces to another (run 207, launch-home-portrait 64.4-69.2).
+private struct LaunchCover: UIViewRepresentable {
+    // No source: own (the fold's, PostureStill.fade).
+    static let fade = 0.2
+    let image: CGImage
+    let going: Bool
+    let gone: () -> Void
+    func makeUIView(context: Context) -> UIImageView {
+        let v = UIImageView(image: UIImage(cgImage: image))
+        v.contentMode = .scaleToFill
+        v.isUserInteractionEnabled = false
+        return v
+    }
+    func updateUIView(_ v: UIImageView, context: Context) {
+        guard going, v.tag == 0 else { return }
+        v.tag = 1
+        let gone = gone
+        UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { v.alpha = 0 } completion: { _ in gone() }
+    }
+    func sizeThatFits(_ p: ProposedViewSize, uiView: UIImageView, context: Context) -> CGSize? { p.replacingUnspecifiedDimensions() }
+}
+#endif
 
 // The app's content, made in the turn after the first frame has gone to the screen; the picture over it until it has drawn.
 struct LaunchGate<C: View>: View {
@@ -262,6 +294,8 @@ struct LaunchGate<C: View>: View {
     @ViewBuilder let content: () -> C
     @State private var up = false
     @State private var over = true
+    // The picture is on its way out (LaunchCover).
+    @State private var going = false
     // A page is owed at this launch (DeepLaunch): the first frame stays over Home until the page is whole.
     @State private var deep = false
     var body: some View {
@@ -284,7 +318,7 @@ struct LaunchGate<C: View>: View {
             GeometryReader { g in
                 let s = CGSize(width: g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing, height: g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom)
                 if let i = LaunchPicture.shared.image(s) {
-                    Image(decorative: i, scale: 1).resizable().interpolation(.none).frame(width: s.width, height: s.height)
+                    LaunchCover(image: i, going: going) { over = false; LaunchPicture.shared.letGo() }.frame(width: s.width, height: s.height)
                         .offset(x: -g.safeAreaInsets.leading, y: -g.safeAreaInsets.top)
                 } else if s.width > s.height {
                     // No picture of the Windows 8 home yet (run 185 O4: black until the whole hub was made): its own ground
@@ -338,7 +372,10 @@ struct LaunchGate<C: View>: View {
                     lacks = LaunchPicture.lacking()
                 }
                 LaunchLog.mark(String(format: "home drawn, picture fades (%@ after %.0f ms)", lacks.map { "still " + $0 } ?? "whole", (CACurrentMediaTime() - t0) * 1000))
-                withAnimation(.linear(duration: W8.crossFade)) { over = false } completion: { LaunchPicture.shared.letGo() }
+                going = true
+                // (The picture may have left with its window's size, turned as it opened: nothing of it then says that it has gone.)
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                if over { over = false; LaunchPicture.shared.letGo() }
             }
         }
         #else

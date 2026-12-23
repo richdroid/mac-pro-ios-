@@ -286,6 +286,9 @@ struct TasteWeekNote: View {
     static let shared = AskKeyboard()
     var up = false
     @ObservationIgnored var field: CGRect = .null
+    // Room under the ask while the keyboard is up, where its page is at its end with the row still under the keys.
+    private(set) var room: CGFloat = 0
+    func give(_ r: CGFloat) { let r = min(600, max(0, r)); if abs(room - r) > 0.5 { room = r } }
     func dismiss() {
         #if canImport(UIKit)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -293,64 +296,180 @@ struct TasteWeekNote: View {
     }
 }
 
-// The ask's row whole above the keys, with air under it (run 198, upright: the scroll brings the words being typed above the
-// keyboard and no more, so the field's lower edge and half of the send ring stood behind it). Once the keyboard's own move has
-// placed the page, the page goes on by what is still missing, within the same move; again if the field grows to a second line.
+// The ask's row whole above the keys, with air under it. The scroll brings the words being typed above the keyboard and no more,
+// so the field's lower edge and half of the send ring stood behind it (run 198). The first cure looked once, at the keyboard's
+// own notices, and gave up without a word if anything wasn't ready: upright the keyboard came up in one stall of 1.3 s, both
+// notices went by, the scroll moved the page half a second after them, and nothing was done or said (run 207).
+// Now it is a watch, not a moment: from any sign of typing (a notice, the field's focus, a letter, the row growing) the row is
+// measured against the keys every 60 ms for two and a half seconds, and moved whenever it stands too low and the page is at
+// rest, whatever moved it there. Where the page has no room left to scroll it is given some under the row
+// (AskKeyboard.room). Every keyboard ends in one line in the log, moved or not.
 private struct AboveKeyboard: ViewModifier {
+    let typing: Bool
+    let text: String
     func body(content: Content) -> some View {
         #if canImport(UIKit)
-        content.background(AboveKeyboardProbe().allowsHitTesting(false).accessibilityHidden(true))
+        content.background(AboveKeyboardProbe(typing: typing, text: text).allowsHitTesting(false).accessibilityHidden(true))
         #else
         content
         #endif
     }
 }
 #if canImport(UIKit)
+// Where the keyboard is, kept by one listener for the app's life: a row made while the keyboard comes up has missed its notices.
+@MainActor final class KeyboardPlace: NSObject {
+    static let shared = KeyboardPlace()
+    // Its frame on the screen while it is up, and what was heard of it.
+    private(set) var frame: CGRect?
+    private(set) var heard = ""
+    private(set) var count = 0
+    static let moved = Notification.Name("rotation.keyboardMoved")
+    private override init() {
+        super.init()
+        let c = NotificationCenter.default
+        c.addObserver(self, selector: #selector(place(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
+        c.addObserver(self, selector: #selector(place(_:)), name: UIResponder.keyboardDidShowNotification, object: nil)
+        c.addObserver(self, selector: #selector(place(_:)), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+        c.addObserver(self, selector: #selector(gone), name: UIResponder.keyboardWillHideNotification, object: nil)
+    }
+    @objc private func place(_ n: Notification) {
+        guard let r = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+        let will = n.name == UIResponder.keyboardWillShowNotification, did = n.name == UIResponder.keyboardDidShowNotification
+        // (A frame changing as the keyboard goes away says nothing of one that is up.)
+        guard will || did || frame != nil else { return }
+        if frame == nil { count += 1; heard = "" }
+        frame = r
+        heard += will ? "will " : did ? "did " : "frame "
+        NotificationCenter.default.post(name: Self.moved, object: nil)
+    }
+    @objc private func gone() { frame = nil; NotificationCenter.default.post(name: Self.moved, object: nil) }
+    // Its top in a window; nil when it is down or leaves the window whole.
+    func top(in w: UIWindow) -> CGFloat? {
+        guard let frame else { return nil }
+        // (As the screen's place in the window; as given, should the two not agree which way up the screen is.)
+        return [w.convert(frame, from: w.screen.coordinateSpace).minY, frame.minY].first { $0 > 40 && $0 < w.bounds.height - 40 }
+    }
+}
 private struct AboveKeyboardProbe: UIViewRepresentable {
+    let typing: Bool
+    let text: String
     final class Probe: UIView {
-        // The keyboard's top in the window, while it is up.
-        private var keys: CGFloat?
+        var typing = false
+        var text = ""
+        private var until: CFTimeInterval = 0
+        private var began: CFTimeInterval = 0
+        private var running = false
         private var tall: CGFloat = 0
+        // The page's place at the last look (it is moved only when at rest), what this keyboard needed, and the one last spoken of.
+        private var was: CGFloat?
+        private var moves = 0, moved = 0.0
+        private var gave: Double?
+        // This keyboard is this row's.
+        private var ours = false
+        private var said = -1, current = -1, saidWhole = true
         override init(frame: CGRect) {
             super.init(frame: frame)
             isUserInteractionEnabled = false
-            for n in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardDidShowNotification, UIResponder.keyboardDidChangeFrameNotification] {
-                NotificationCenter.default.addObserver(self, selector: #selector(shown(_:)), name: n, object: nil)
-            }
-            NotificationCenter.default.addObserver(self, selector: #selector(hidden), name: UIResponder.keyboardWillHideNotification, object: nil)
+            _ = KeyboardPlace.shared
+            NotificationCenter.default.addObserver(self, selector: #selector(keys), name: KeyboardPlace.moved, object: nil)
         }
         required init?(coder: NSCoder) { fatalError() }
-        @objc private func hidden() { keys = nil }
-        @objc private func shown(_ n: Notification) {
-            guard AskKeyboard.shared.up || n.name == UIResponder.keyboardWillShowNotification, let w = window, let r = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
-            let top = w.convert(r, from: nil).minY
-            guard top < w.bounds.height - 40 else { return }
-            keys = top
-            let move = (n.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
-            // After the page's own move has been set (it is set as the keyboard says it is coming), and once more at rest.
-            DispatchQueue.main.async { [weak self] in self?.lift(n.name == UIResponder.keyboardWillShowNotification ? max(0.1, move) : 0.167) }
+        @objc private func keys() {
+            if KeyboardPlace.shared.frame == nil {
+                // Gone before the watch was over: said all the same.
+                if running, ours, current != said, let w = window { say(w, keys: nil) }
+                until = 0; AskKeyboard.shared.give(0)
+            } else { watch() }
         }
         override func layoutSubviews() {
             super.layoutSubviews()
-            guard bounds.height != tall else { return }
-            tall = bounds.height
-            if keys != nil { DispatchQueue.main.async { [weak self] in self?.lift(0.167) } }
+            if bounds.height != tall { tall = bounds.height; watch() }
         }
-        private func lift(_ time: Double) {
-            guard let keys, AskKeyboard.shared.up, let w = window else { return }
-            var up = superview
-            while let u = up, !((u as? UIScrollView).map { $0.contentSize.height > $0.bounds.height } ?? false) { up = u.superview }
-            guard let sv = up as? UIScrollView, !sv.isDragging else { return }
-            let by = AskRule.lift(foot: Double(convert(bounds, to: w).maxY), keys: Double(keys))
-            guard by > 0.5 else { return }
-            UIView.animate(withDuration: time, delay: 0, options: [.beginFromCurrentState, .curveEaseOut, .allowUserInteraction]) {
-                sv.contentOffset.y += CGFloat(by)
+        // Whether the field with the keyboard is this row's: by where it is, since the focus can be told late.
+        private func mine(_ w: UIWindow) -> Bool {
+            if typing { return true }
+            // (A pivot keeps copies of its pages off to the side.)
+            guard convert(bounds, to: w).intersects(w.bounds.insetBy(dx: 24, dy: -4000)), let f = Self.typed(w, 0) else { return false }
+            return f.convert(f.bounds, to: w).intersects(convert(bounds, to: w))
+        }
+        private static func typed(_ v: UIView, _ depth: Int) -> UIView? {
+            if v.isFirstResponder { return v is UIKeyInput ? v : nil }
+            guard depth < 60 else { return nil }
+            for s in v.subviews { if let r = typed(s, depth + 1) { return r } }
+            return nil
+        }
+        func watch() {
+            guard window != nil else { return }
+            let now = CACurrentMediaTime()
+            until = now + 2.5
+            if current != KeyboardPlace.shared.count { current = KeyboardPlace.shared.count; began = now; moves = 0; moved = 0; was = nil; gave = nil; ours = false }
+            guard !running else { return }
+            running = true
+            // The first look in the turn after this one: the page's own answer to the keyboard is set by then.
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.look(first: true) } }
+        }
+        private func again() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in MainActor.assumeIsolated { self?.look(first: false) } } }
+        private func look(first: Bool) {
+            guard let w = window, CACurrentMediaTime() < until else {
+                running = false
+                if let w = window, let top = KeyboardPlace.shared.top(in: w), mine(w) { say(w, keys: top) }
+                return
             }
-            HitchLog.shared.note(String(format: "ask lifted %.0f pt clear of the keyboard", by))
+            if let top = KeyboardPlace.shared.top(in: w), mine(w), let sv = scroll {
+                ours = true
+                // His own finger on the page is never pulled against.
+                if sv.isTracking || sv.isDragging || sv.isDecelerating { until = 0; again(); return }
+                let foot = Double(convert(bounds, to: w).maxY), y = sv.contentOffset.y
+                let rest = first || was.map { abs($0 - y) < 0.5 } ?? false
+                was = y
+                if rest, AskRule.lift(foot: foot, keys: Double(top)) > 0.5 {
+                    let most = Double(sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height)
+                    let r = AskRule.move(foot: foot, keys: Double(top), at: Double(y), most: most)
+                    // (Once for each length the page has: what was given takes a layout to show.)
+                    if r.room > 0.5, gave.map({ abs($0 - most) > 0.5 }) ?? true { gave = most; AskKeyboard.shared.give(AskKeyboard.shared.room + CGFloat(r.room)) }
+                    if r.to - Double(y) > 0.5 {
+                        moves += 1; moved += r.to - Double(y)
+                        UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .curveEaseOut, .allowUserInteraction]) { sv.contentOffset.y = CGFloat(r.to) }
+                        was = sv.contentOffset.y
+                    }
+                }
+                // Said after its two and a half seconds, though he types on.
+                if current != said, CACurrentMediaTime() - began > 2.5 { say(w, keys: top) }
+            }
+            again()
+        }
+        // The page's own scroll: the nearest that runs down (a pivot's or a hub's runs across, wider than itself).
+        private var scroll: UIScrollView? {
+            var up = superview, tallest: UIScrollView?
+            while let u = up {
+                if let s = u as? UIScrollView {
+                    if s.contentSize.width <= s.bounds.width + 1 { return s }
+                    if tallest == nil, s.contentSize.height > s.bounds.height + 1 { tallest = s }
+                }
+                up = u.superview
+            }
+            return tallest
+        }
+        // One line for each keyboard, and one more if what it said has changed for the worse or been put right.
+        private func say(_ w: UIWindow, keys top: CGFloat?) {
+            let row = convert(bounds, to: w), air = top.map { Double($0 - row.maxY) }
+            let whole = air.map { $0 >= AskRule.least } ?? false
+            guard current != said || whole != saidWhole else { return }
+            said = current; saidWhole = whole
+            let how = air == nil ? "not measured: the keyboard went first, or its place is not known"
+                : whole ? "whole above the keyboard" : "NOT CLEAR of the keyboard"
+            let sv = scroll
+            HitchLog.shared.note(String(format: "ask row %@: air %.0f pt (foot %.0f, keys %.0f), moved %d times by %.0f pt, room given %.0f, page %.0f of %.0f, heard %@, frame %@, window %.0fx%.0f", how, air ?? 0, row.maxY, top ?? 0,
+                                        moves, moved, AskKeyboard.shared.room, sv?.contentOffset.y ?? -1, sv.map { $0.contentSize.height + $0.adjustedContentInset.bottom - $0.bounds.height } ?? -1,
+                                        KeyboardPlace.shared.heard, KeyboardPlace.shared.frame.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? "none", w.bounds.width, w.bounds.height))
         }
     }
-    func makeUIView(context: Context) -> Probe { Probe() }
-    func updateUIView(_ v: Probe, context: Context) {}
+    func makeUIView(context: Context) -> Probe { let v = Probe(); v.typing = typing; v.text = text; return v }
+    func updateUIView(_ v: Probe, context: Context) {
+        let news = v.typing != typing || v.text != text
+        v.typing = typing; v.text = text
+        if news, typing { v.watch() }
+    }
 }
 #endif
 
@@ -387,7 +506,7 @@ struct TasteAsk: View {
                             .accessibilityLabel("Ask")
                     }
                 }
-                .modifier(AboveKeyboard())
+                .modifier(AboveKeyboard(typing: focused, text: q))
                 if let e = t.askError { Text(e).font(.zune(.subheadline)).foregroundStyle(S.soft) }
                 ForEach(t.kept.asked.prefix(3), id: \.self) { a in
                     VStack(alignment: .leading, spacing: S.pair) {
@@ -399,6 +518,7 @@ struct TasteAsk: View {
             }
             .padding(.horizontal, S.margin)
             .id("ask")
+            .padding(.bottom, AskKeyboard.shared.room)
         }
     }
     // The words stay in the field until an answer comes; a question that failed is still there to send again.
