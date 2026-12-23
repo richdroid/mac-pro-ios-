@@ -293,6 +293,10 @@ jobs:
             shot charts-7x7$x $d 13 -tab 1 -period 5 -grid 7 -kind 0 -pose collage
             shot friends-down$x $d 22 -hub discover -panel 3 -mockDown YES
             # A friend's page and the search with Last.fm gone: it is said, never "nothing played lately" or silence (12-23).
+            # A tag's page, and with Last.fm gone (it said "nothing under this tag"); "any time" with no weeks to list (12-23).
+            shot tag$x $d 10 -tab 0 -pose tag
+            shot tag-down$x $d 10 -tab 0 -pose tag -mockDown YES
+            shot weeks-down$x $d 10 -tab 1 -pose weeks -mockDown YES
             shot friend-down$x $d 12 -tab 0 -pose friend -mockDown YES
             shot search-down$x $d 11 -tab 2 -pose search -mockDown YES
             # A long user name with no real name set: whole on the first section, small and whole over the others.
