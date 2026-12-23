@@ -44,5 +44,12 @@ struct SongsRule: Equatable {
 // The ask's row over the keyboard: how much further up it must go to stand whole above the keys with `air` under it.
 enum AskRule {
     static let air = 16.0
+    // Under this it is not clear.
+    static let least = 12.0
     static func lift(foot: Double, keys: Double) -> Double { max(0, foot + air - keys) }
+    // Where the page goes for that, from `at`, and how much room it must be given first: it can't be scrolled past `most`.
+    static func move(foot: Double, keys: Double, at y: Double, most: Double) -> (to: Double, room: Double) {
+        let want = y + lift(foot: foot, keys: keys)
+        return (max(y, min(want, most)), max(0, want - max(y, most)))
+    }
 }

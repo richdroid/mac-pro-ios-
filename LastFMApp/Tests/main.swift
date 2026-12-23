@@ -997,6 +997,10 @@ do {
     check(SongsRule(his: 10, theirs: 0, picked: 1, asked: false, heard: false).shows == .waiting && SongsRule(his: 10, theirs: 0, picked: 1, asked: true, heard: false).shows == .away && SongsRule(his: 10, theirs: 0, picked: 1, asked: true, heard: true).shows == .none && SongsRule(his: 10, theirs: 3, picked: 1, asked: true, heard: true).shows == .theirs, "songs: Last.fm's list says what it waits for")
     check(SongsRule(his: 0, theirs: 5, picked: 0, asked: true, heard: true) == SongsRule(his: 0, theirs: 5, picked: 1, asked: true, heard: true) && !SongsRule(his: 0, theirs: 5, picked: 0, asked: true, heard: true).choice, "songs: none of his, no choice")
     check(AskRule.lift(foot: 620, keys: 600) == 36 && AskRule.lift(foot: 584, keys: 600) == 0 && AskRule.lift(foot: 300, keys: 600) == 0, "ask: whole above the keys, and left alone where it is")
+    let far = AskRule.move(foot: 790, keys: 600, at: 2000, most: 5000), near = AskRule.move(foot: 790, keys: 600, at: 2000, most: 2150), end = AskRule.move(foot: 790, keys: 600, at: 2000, most: 1900), clear = AskRule.move(foot: 500, keys: 600, at: 2000, most: 1900)
+    check(far == (2206, 0) && near == (2150, 56) && end == (2000, 206) && clear == (2000, 0), "ask: the page goes on as far as it can and is given room for the rest", "\(far) \(near) \(end) \(clear)")
+    // Given that room, the next look finds it whole.
+    check(AskRule.move(foot: 790 - 150, keys: 600, at: 2150, most: 2206) == (2206, 0) && AskRule.lift(foot: 790 - 206, keys: 600) == 0 && AskRule.air >= AskRule.least, "ask: and then stands whole, sixteen points clear")
 }
 
 // The bar's place for a page's first frame and after a return (run 198: walk-start-portrait, dots-return-portrait).
