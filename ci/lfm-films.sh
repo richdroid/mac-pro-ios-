@@ -148,6 +148,8 @@ films_upright() {
   # "show all" under his eras, on the story.
   STEPS="shot:9 aim=eras-all,0.5,0.8:1 shot:1 shot:2 slow:1 shot:2" film eras-all-portrait 3 18 -tab 0 -panel 3 -poseAt eras
   # An album played through, in history: opened to its songs and closed.
+  # "all plays" past its first two hundred, from the phone's own history: the list runs on, no dots and no end.
+  STEPS="shot:6 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 shot:2 fling:1 shot:2" film history-more-portrait 3 30 -hub history -panel 1
   STEPS="shot:6 aim=run1,0.5,0.16:1 shot:1 shot:2 aim=run1,0.5,0.16:1 shot:1 shot:2" film run-open-portrait 3 16 -hub history -panel 1
   # A page left waiting (a biography whose answer is held 25 s), the app left and come back to: its dots run again, and the
   # words fade in when they come.
