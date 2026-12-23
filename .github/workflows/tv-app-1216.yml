@@ -34,7 +34,7 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p dist
-          swiftc TVApp/Sources/TVThrow.swift ci/throw-tests/main.swift -o /tmp/throw-tests > dist/throw-tests.txt 2>&1 && /tmp/throw-tests >> dist/throw-tests.txt 2>&1 \
+          swiftc TVApp/Sources/TVThrow.swift TVApp/Sources/TVLanding.swift ci/throw-tests/main.swift -o /tmp/throw-tests > dist/throw-tests.txt 2>&1 && /tmp/throw-tests >> dist/throw-tests.txt 2>&1 \
             || echo "throw arithmetic tests FAILED (throw-tests.txt)" | tee -a dist/PROBLEMS.txt
           tail -8 dist/throw-tests.txt
       - name: Generate Xcode project
@@ -188,8 +188,8 @@ jobs:
             # Gate B on r32, M1: no prepare may be sent after the throw it readied. STARTS (when given): how many starts
             # the stand-in Mac must have logged for this film (H2: a paused film thrown is sent; H3: one start, whatever
             # "Try again" did). Anything else goes into PROBLEMS.txt beside the films.
-            python3 - "$1" "${STARTS:-}" <<'PY' | tee -a dist/PROBLEMS.txt
-          import json, sys
+            SPOTAT="${SPOTAT:-}" python3 - "$1" "${STARTS:-}" <<'PY' | tee -a dist/PROBLEMS.txt
+          import json, os, sys
           name, want = sys.argv[1], sys.argv[2]
           rows = []
           try:
@@ -197,9 +197,32 @@ jobs:
                   try: rows.append(json.loads(l))
                   except Exception: pass
           except Exception: pass
-          thrown = next((i for i, r in enumerate(rows) if r.get('what') == 'play-stream'), None)
-          late = [r for r in rows[thrown + 1:] if r.get('what') == 'prepare'] if thrown is not None else []
-          if late: print('%s: %d prepare(s) sent after the throw' % (name, len(late)))
+          # Round 34: from the throw until its start has ended (the stand-in's "start-ended"), not to the film's end: a
+          # start that failed is over, and the next stream, the one now on the card, is readied for his next flick
+          # (flick-fail: the failure, then 67 ms on its one prepare, of the stream the page had just named).
+          out, late = False, 0
+          for r in rows:
+              w = r.get('what')
+              if w == 'play-stream': out = True
+              elif w in ('start-ended', 'start-stopped'): out = False
+              elif w == 'prepare' and out: late += 1
+          if late: print('%s: %d prepare(s) sent while the throw was out' % (name, late))
+          # Round 34: the landing is on the word that it plays: within 150 ms of it, and never before the stand-in's
+          # start is playing (both off this machine's one clock).
+          import re
+          hand = ''
+          try: hand = open('dist/tv-%s-hand.log' % name).read()
+          except Exception: pass
+          word = [float(m) for m in re.findall(r'^(-?[0-9.]+) tv played', hand, re.M)]
+          land = re.findall(r'^(-?[0-9.]+) haptic landing .* at ([0-9.]+)$', hand, re.M)
+          plays = [r['body'].get('at', 0) / 1000 for r in rows if r.get('what') == 'plays']
+          if word and land and float(land[-1][0]) - word[-1] > 0.15: print('%s: landed %.0f ms after the word that it plays' % (name, (float(land[-1][0]) - word[-1]) * 1000))
+          if word and plays and not land: print('%s: it played and no landing was felt' % name)
+          if land and plays and float(land[0][1]) < plays[0] - 0.02: print('%s: landed %.0f ms before the TV played it' % (name, (plays[0] - float(land[0][1])) * 1000))
+          if len(land) > 1: print('%s: %d landings felt, one wanted' % (name, len(land)))
+          spot = os.environ.get('SPOTAT')
+          sent = next((r['body'].get('resume') for r in rows if r.get('what') == 'play-stream'), None)
+          if spot and (sent is None or abs(sent - float(spot)) > 0.01): print('%s: sent to start at %s, wanted %s' % (name, sent, spot))
           starts = sum(1 for r in rows if r.get('what') == 'start')
           if want != '' and starts != int(want): print('%s: %d start(s) in the sends log, %s wanted' % (name, starts, want))
           PY
@@ -272,6 +295,20 @@ jobs:
               flickfilm springback-$p fnormal $d 0 -0.05 0.35 1
             fi
           }
+          # Round 34: "Try again" on the lip pressed by a real finger, AGAIN seconds after its words come (where the app says
+          # the key is: what=again). A key that never came, or had gone by then, is a problem of the film.
+          tapagain() {
+            [ -n "${AGAIN:-}" ] || return 0
+            local at="" x y
+            for i in $(seq 1 60); do
+              at=$(grep -o 'what=again&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
+              [ -n "$at" ] && break; sleep 0.5
+            done
+            if [ -z "$at" ]; then echo "$1: no Try again on the lip to press" | tee -a dist/PROBLEMS.txt; return 0; fi
+            sleep $AGAIN
+            x=${at#*x=}; x=${x%%&*}; y=${at##*y=}
+            $D "$DEVICE" path $x $y 0.05 $x $y 0.03 1 || echo "tap failed"
+          }
           # Watch's first shelf card held and thrown up.
           shelffilm() {
             local name=$1 display=$2 x=0.15 y=0.33 at scene=${SCENE:-fnormal}
@@ -280,11 +317,12 @@ jobs:
             echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) FILM $name" >> /tmp/tv-hitches.log
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
             sleep 3
-            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/$scene -tab 3 -pose shelf $SHELF_EXTRA
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/$scene -tab 3 -pose shelf ${CARD:+-shelfCard $CARD} $SHELF_EXTRA
             sleep 10
             at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | head -1)
             if [ -n "$at" ]; then x=${at#*x=}; x=${x%%&*}; y=${at##*y=}; else echo "no card position for $name" | tee -a dist/PROBLEMS.txt; fi
             $D "$DEVICE" path $x $y 0.7 $x $(echo "$y - 0.25" | bc -l) 0.12 0 || echo "path failed"
+            tapagain $name
             sleep ${AFTER:-12}
             xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name-end.png
             kill -INT $REC; wait $REC
@@ -408,7 +446,7 @@ jobs:
               flickfilm flick-covered-$p fcovered $d 0 -0.25 0.10 0
               SPOT=stream flickfilm stream-throw-$p fnormal $d 0 -0.25 0.10 0
               SPOT=eprow POSE=episodes TAB=0 DWELL=0.05 flickfilm eprow-tap-$p repisode $d 0 0 0.03 1
-              SCENE=falready shelffilm shelf-already-$p $d
+              STARTS=0 CARD=tt7654320 SCENE=falready shelffilm shelf-already-$p $d
               # 12-23, gate B on r32 and the warden's six. H1: the bridge as it is live today (no "got", its first word
               # 6 s in): "Reaching the TV…" at most, never "Can't reach"; and its pick thrown cold from a shelf, asked
               # `again` and joined, one start. H2: Heat paused behind the home screen, thrown from its shelf card: it is
@@ -419,19 +457,23 @@ jobs:
               # the title's page, where the way on is to flick again.
               flickfilm flick-nogot-$p fnogot $d 0 -0.25 0.10 0
               STARTS=1 SCENE=fpick SHELF_EXTRA="-coldThrow YES" AFTER=16 shelffilm shelf-nogot-pick-$p $d
-              STARTS=1 SCENE=fpaused shelffilm shelf-paused-$p $d
-              STARTS=1 SCENE=flost SHELF_EXTRA="-tryAgainAfter 3" AFTER=26 shelffilm shelf-lost-again-$p $d
+              STARTS=1 SPOTAT=0.176 CARD=tt7654320 SCENE=fpaused shelffilm shelf-paused-$p $d
+              STARTS=1 CARD=tt7654320 SCENE=flost AGAIN=3 AFTER=16 shelffilm shelf-lost-again-$p $d
               STARTS=1 AFTER=26 flickfilm flick-lost-$p flost $d 0 -0.25 0.10 0
               if [ "$p" = upright ]; then
-                STARTS=1 SCENE=fpausedfront shelffilm shelf-pausedfront-$p $d
-                STARTS=1 SCENE=flost AFTER=26 shelffilm shelf-lost-heals-$p $d
-                STARTS=1 SCENE=flostquiet SHELF_EXTRA="-tryAgainAfter 12" AFTER=34 shelffilm shelf-lost-late-$p $d
+                STARTS=1 CARD=tt7654320 SCENE=fpausedfront shelffilm shelf-pausedfront-$p $d
+                STARTS=1 CARD=tt7654320 SCENE=flost AFTER=26 shelffilm shelf-lost-heals-$p $d
+                STARTS=1 CARD=tt7654320 SCENE=flostquiet AGAIN=12 AFTER=12 shelffilm shelf-lost-late-$p $d
               fi
               # A stream's row lifted, carried up, carried back and put down where it was: nothing sent, its tick unchanged.
               STARTS=0 SPOT=stream DWELL=0.45 flickfilm stream-putback-$p fnormal $d 0 -0.12 0.5 1 0 0.12 0.5 1
               # The title page's own episode row thrown by its row (the second episode of the series page).
-              SPOT=pagerow POSE=realseries DWELL=0.45 AFTER=18 flickfilm pagerow-throw-$p real $d 0 -0.28 0.10 0
+              FLICK_EXTRA="-openEpisodes YES" SPOT=pagerow POSE=realseries DWELL=0.45 AFTER=18 flickfilm pagerow-throw-$p real $d 0 -0.28 0.10 0
               cp /tmp/tv-real-sends.log dist/tv-pagerow-throw-$p-real-sends.log 2>/dev/null || true
+              # Round 34: another film playing on the TV, the Mac's status still saying the start before this one went well
+              # under the very token this throw has (s0): nothing may land until the Mac says this one plays, and the TV
+              # names it 1.2 s after that word.
+              if [ "$p" = folded ]; then STARTS=1 flickfilm flick-other-$p fother $d 0 -0.25 0.10 0; fi
               # The Remote's next-episode key, then the system's Back from the page it opened.
               D_=$d SECS=24 pressfilm next-back-$p repisode -tab 0 -pressFrom reading -press nextep@5,back@11
             fi
@@ -475,7 +517,7 @@ jobs:
               dh_rot 3 || true; sleep 5
               turn_to 3 landscape
               has sweep && sweep 3 flat
-              if has flick; then flickfilm flick-flat fnormal 3; throws 3 flat; fi
+              if has flick; then flickfilm flick-flat fnormal 3; throws 3 flat; SPOT=stream flickfilm stream-throw-flat fnormal 3 0 -0.25 0.10 0; fi
               if has flows; then film open-show-flat 3 14 $M -tab 3 -pose details; film music-flat 3 16 $M/rmint -tab 2; fi
               # Round 32: the notes' places and Power's turn beside the pad.
               if has presses; then D_=3; SECS=30 pressfilm press-fail-flat rpressfail -tab 0 -pressFrom reading -press next@5,play@10,power@15; SECS=26 pressfilm power-flat rpower -tab 0 -press power@9,power@17; SECS=30 pressfilm power-away-stuck-flat rawaystuck -tab 0 -press switch@9; fi
@@ -487,7 +529,7 @@ jobs:
               dh_rot 3 || true; sleep 4
               turn_to 1 landscape
               has sweep && sweep 1 sideways
-              if has flick; then flickfilm flick-sideways fnormal 1; throws 1 sideways; flickfilm flick-unreach-sideways funreach 1 0 -0.25 0.10 0; fi
+              if has flick; then flickfilm flick-sideways fnormal 1; throws 1 sideways; SPOT=stream flickfilm stream-throw-sideways fnormal 1 0 -0.25 0.10 0; flickfilm flick-unreach-sideways funreach 1 0 -0.25 0.10 0; fi
               if has presses; then D_=1; SECS=30 pressfilm press-fail-sideways rpressfail -tab 0 -pressFrom reading -press next@5,play@10,power@15; SECS=26 pressfilm power-sideways rpower -tab 0 -press power@9,power@17; SECS=30 pressfilm power-away-stuck-sideways rawaystuck -tab 0 -press switch@9; fi
               if has flows; then film open-show-sideways 1 14 $M -tab 3 -pose details; film skip-music-sideways 1 18 $M/rskip -tab 2 -press next@9; fi
               # r19 (gate B on r18: no film at all sideways): the Remote's states cycling and Up next.
