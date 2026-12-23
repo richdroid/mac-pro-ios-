@@ -2417,13 +2417,23 @@ struct RemoteTab: View {
         let now = TVNow.read(model)
         // Power pressed, what was asked for is what's written, whatever was on ("Turning off…").
         let asked = model.powerAsk?.words != nil
-        let named = ([.video, .music, .starting].contains(now.kind) || asked) && !dark
+        // The television off or on another input with a film still up on the box: the film keeps its name on the dark
+        // picture, over its bar, which stays (designer review 11-10: a film left paused for the PlayStation keeps its bar
+        // and keys, and Play brings the TV back). "On PlayStation 5" in the middle says where the TV is, the name says what
+        // the bar is of. The bar alone, with no name, was a live bar of nothing he could see (gate A on r32, M6).
+        let awayFilm = away != nil && model.videoIsCurrent ? model.status?.session.flatMap { $0.showName.isEmpty ? nil : $0 } : nil
+        let awayLine: String? = awayFilm.flatMap { f in f.episodeLine ?? f.seasonEpisode.map { "S\($0.season) E\($0.episode)" } ?? f.channel }
+        // Away with nothing the reading names: no bar.
+        let bare = away != nil && awayFilm == nil
+        let named = (([.video, .music, .starting].contains(now.kind) || asked) && !dark) || awayFilm != nil
         ZStack {
             if named {
                 // The words change with the picture, not before it: "Heat" and its times were written over the last show's art
                 // while Heat's poster loaded (gate A on r8, A: 21.645 s upright, 26.303 s folded). Held while the picture
                 // waits for its new art (PictureTurn), at most 1.5 s.
-                HeldWords(title: now.title, line: asked ? nil : model.status?.session?.episodeLine ?? now.line)
+                // Away, the same two lines the film had lit (TVNow's), so going dark changes neither.
+                HeldWords(title: awayFilm?.showName ?? now.title,
+                          line: awayFilm != nil ? awayLine : asked ? nil : model.status?.session?.episodeLine ?? now.line)
                 .skipDim(now.kind == .music)
                 .foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 4)
                 .padding(.horizontal, 14).padding(.top, 10)
@@ -2441,12 +2451,12 @@ struct RemoteTab: View {
                     .background(alignment: .bottom) { LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).frame(height: 70) }
                     // Typing, the field takes the bar's place on the picture's foot (gate on 4b26cb8: the title stays).
                     .modifier(AwayWhileTyping())
-                    // The television off or on another input: no bar. It was a live bar at 50:00 on a black picture, of a
-                    // film the picture no longer named and he couldn't see (gate A on r32, M6). Out and back with the black
-                    // itself, on the turn's curve, in its place (nothing under the picture moves for it).
+                    // The television off or on another input: the bar stays under the film's name (awayFilm, above), and
+                    // goes only when the reading has no name to put with it. Out and back on the turn's curve, in its place
+                    // (nothing under the picture moves for it).
                     // Turning off, dimmed with the transport's keys (transportRow).
-                    .modifier(TurnOpacity(p: away != nil ? 0 : turningOff ? Self.dim : 1))
-                    .settledAnimation(PictureTurn.curve, value: away != nil, evenQuiet: true)
+                    .modifier(TurnOpacity(p: bare ? 0 : turningOff ? Self.dim : 1))
+                    .settledAnimation(PictureTurn.curve, value: bare, evenQuiet: true)
                     .settledAnimation(PictureTurn.curve, value: turningOff, evenQuiet: true)
             }
             // A song gets its bar on the picture's foot too, as a video does (backlog 5; gate B on r2: no bar for a song on
@@ -2466,7 +2476,7 @@ struct RemoteTab: View {
         // ("ple Song", "· Episode Two") for a frame or two (gate A on r7, rc-song and real-rc-a).
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: TVLook.card, style: .continuous))
-        .allowsHitTesting(bar && session && !musicShown && away == nil && !turningOff)
+        .allowsHitTesting(bar && session && !musicShown && !bare && !turningOff)
         // On the turn's own curve, as the picture and the bar: on a quicker ease-out the words came up a frame ahead of the
         // picture on idle to episode and home to song (gate brief r12, A). The first reading after opening too (evenQuiet).
         .settledAnimation(PictureTurn.curve, value: named, evenQuiet: true)

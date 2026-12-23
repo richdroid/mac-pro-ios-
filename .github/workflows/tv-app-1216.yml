@@ -324,6 +324,8 @@ jobs:
             SECS=28 pressfilm song-end-$p rsongend -tab 0
             # Round 32. The Sony on PlayStation 5: Power brings it here ("Switching…" on the lip, picture, pad and header); then
             # the pad's own key with the Sony never coming ("The TV is still on PlayStation 5" at 12 s).
+            # Round 33 (gate A on r32, M6), before the press, 15.5 to 20 s in each posture: on the dark picture "Heat" at the
+            # top, "On PlayStation 5" under the glyph in the middle, and Heat's bar standing still at 50:00 at the foot.
             SECS=22 pressfilm power-away-$p raway -tab 0 -press power@9
             SECS=30 pressfilm power-away-stuck-$p rawaystuck -tab 0 -press switch@9
             # Round 33, the rest of the app (gate A on r32: H2, M2 to M7; the note on a pushed page is note-page's, below).
