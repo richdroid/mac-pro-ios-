@@ -73,8 +73,10 @@ struct ArcGauge<Center: View>: View {
     init(_ value: Double, tint: Color = macBlue, heat: Bool = false, ticks: Int = 40, length: CGFloat = 8, width: CGFloat = 2.6, sweep: Double = 270, @ViewBuilder center: () -> Center) {
         self.value = value; self.tint = tint; self.heat = heat; self.ticks = ticks; self.length = length; self.width = width; self.sweep = sweep; self.center = center()
     }
+    // The last tick lit.
+    var lit: Int { Int((min(max(value, 0), 1) * Double(ticks - 1)).rounded()) }
     // The ticks by colour: unlit, lit in the tint, or lit by heat in bands.
-    private func groups(lit: Int) -> [(color: Color, indices: [Int])] {
+    func groups(lit: Int) -> [(color: Color, indices: [Int])] {
         var order: [String] = [], byKey: [String: (Color, [Int])] = [:]
         for i in 0..<ticks {
             let t = Double(i) / Double(ticks - 1)
@@ -89,7 +91,6 @@ struct ArcGauge<Center: View>: View {
             // Drawn as shapes, one per colour of tick, not a Canvas: a Canvas's drawing went blank for the frames before a
             // turn (the system's snapshot for the rotation) and stayed blank while the main thread was busy (designer,
             // resize regate on 32dd2bd: "a chart keeps its last drawing until the next is ready").
-            let lit = Int((min(max(value, 0), 1) * Double(ticks - 1)).rounded())
             ForEach(Array(groups(lit: lit).enumerated()), id: \.offset) { _, g in
                 Ticks(indices: g.indices, ticks: ticks, length: length, sweep: sweep)
                     .stroke(g.color, style: StrokeStyle(lineWidth: width, lineCap: .round))

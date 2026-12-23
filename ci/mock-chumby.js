@@ -1676,3 +1676,25 @@ function macMusic(q, s) {
   } else { s.statusCode = 404; s.end(); }
   return true;
 }
+// For the films and stills of Status's frames (status-1223). The Mac keeps 120 samples of each history, two minutes; the
+// stand-in's own had 4 to 7, so its charts slid 20 times as fast as the real ones and cost the display a fifth of what
+// they do. These three Macs keep 120. 9121: every figure changes each second. 9123: nothing ever changes. 9124: twelve
+// readings, a second apart, then still, so what's left on screen when figures have rolled and charts have slid can be laid
+// beside another build's. Each run of 9124 begins with the first ask after 12 s of none.
+const longMac = n => {
+  const m = JSON.parse(macStatus), line = (a, b, p) => Array.from({ length: 120 }, (_, i) => Math.round(a + b * Math.abs(Math.sin((n + i) * p)) * (0.5 + (((n + i) * 7) % 10) / 20)));
+  m.hist = { cpu: line(8, 40, 0.7), mem: line(40, 6, 0.05), rx: line(20000, 180000, 0.9), tx: line(4000, 12000, 1.3), gpu: line(2, 20, 0.3) };
+  m.cpu.total = m.hist.cpu[119]; m.load = [0.8 + (n % 9) / 4, 1.1, 0.9]; m.mem.used = m.mem.total * m.hist.mem[119] / 100;
+  m.net.rxRate = m.hist.rx[119]; m.net.txRate = m.hist.tx[119];
+  if (m.gpu) { m.gpu.gpus[0].busy = m.hist.gpu[119]; m.gpu.total = Math.max(m.hist.gpu[119], m.gpu.gpus[1].busy); }
+  m.temps.forEach((t, i) => { t.c = Math.round(t.c + ((n * (i + 3)) % 7) - 3); });
+  m.procs.forEach((p, i) => { p.cpu = Math.max(0, p.cpu + ((n * (i + 2)) % 5) - 2); });
+  return m;
+};
+const longStatus = at => () => JSON.stringify(longMac(at()));
+const longLive = at => () => { const m = longMac(at()); return JSON.stringify({ uptime: m.uptime, load: m.load, cpu: m.cpu, mem: m.mem, net: m.net, hist: m.hist, temps: m.temps, displayOn: m.displayOn }); };
+const longPort = (port, at) => http.createServer((q, s) => macRoutes(q, s, longStatus(at), longLive(at))).listen(port, '127.0.0.1').on('upgrade', (q, k) => mockScreen(q, k));
+longPort(9121, () => Math.floor(Date.now() / 1000));
+longPort(9123, () => 40);
+const twelve = { began: 0, asked: 0 };
+longPort(9124, () => { const now = Date.now(); if (now - twelve.asked > 12000) twelve.began = now; twelve.asked = now; return 40 + Math.min(12, Math.floor((now - twelve.began) / 1000)); });

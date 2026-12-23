@@ -1,0 +1,100 @@
+name: Mac Pro Status frames (macpro-status-1223)
+# Branch only, removed before it merges: Status's frame times and its look at rest, this branch beside the one it was cut
+# from, with what has joined it since (51c85d5), and the build he has (344: 19a4401), in four postures side by side. ci/status-frames.sh has the films'
+# list. A commit tagged [hold] starts nothing; [only folded] (or side, portrait, open) films those alone.
+on:
+  push:
+    branches: [macpro-status-1223]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: macpro-status-1223
+  cancel-in-progress: true
+jobs:
+  build:
+    if: ${{ !contains(github.event.head_commit.message, '[hold]') }}
+    runs-on: xcode-27
+    timeout-minutes: 75
+    outputs:
+      postures: ${{ steps.pick.outputs.postures }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Pick the postures
+        id: pick
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          p=""
+          for q in portrait open folded side; do case "$MSG" in *"[only $q]"*) p="$p\"$q\",";; esac; done
+          [ -z "$p" ] && p='"portrait","open","folded","side",'
+          echo "postures=[${p%,}]" >> "$GITHUB_OUTPUT"
+      - name: Build the three
+        timeout-minutes: 65
+        run: |
+          set -eo pipefail
+          brew install xcodegen
+          mkdir -p dist apps
+          here=$(pwd)
+          for b in new:$GITHUB_SHA now:51c85d5 b344:19a4401; do
+            n=${b%%:*}; t=$RUNNER_TEMP/$n
+            git worktree add -q --detach "$t" "${b#*:}"
+            cd "$t"
+            swift ci/launch-glow.swift Assets.xcassets/LaunchHero.imageset
+            xcodegen generate
+            xcodebuild -project MacPro.xcodeproj -scheme MacPro -configuration Debug -sdk iphonesimulator \
+              -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$here/dist/build-$n.log" | tail -1
+            cd "$here"; mkdir -p apps/$n
+            ditto "$t/build-sim/Build/Products/Debug-iphonesimulator/MacPro.app" apps/$n/MacPro.app
+            rm -rf "$t/build-sim"
+          done
+          ditto -c -k --keepParent apps apps.zip
+      - name: Build errors as annotations
+        if: failure()
+        run: grep -hE "error:" dist/build-*.log 2>/dev/null | sort -u | head -25 | sed 's/^/::error::/' || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apps
+          path: apps.zip
+          retention-days: 2
+  films:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        posture: ${{ fromJSON(needs.build.outputs.postures) }}
+    name: Status frames (${{ matrix.posture }})
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: apps
+      - name: Stills, frames and films
+        timeout-minutes: 75
+        run: |
+          ditto -x -k apps.zip .
+          bash ci/status-frames.sh ${{ matrix.posture }}
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          P: ${{ matrix.posture }}
+        run: |
+          (cd dist && zip -qr0 ../films-$P.zip . -i '*.mp4' || zip -q ../films-$P.zip /dev/null)
+          (cd dist && zip -qr ../stills-$P.zip . -i '*.png' || zip -q ../stills-$P.zip /dev/null)
+          (cd dist && zip -qr ../logs-$P.zip . -i '*.log' '*.txt' || zip -q ../logs-$P.zip /dev/null)
+          state=${{ job.status }}; [ -s dist/PROBLEMS.txt ] && state=failure
+          { echo "$GITHUB_SHA $state $P"; cat dist/PROBLEMS.txt dist/stills.txt dist/frames.txt 2>/dev/null; } > status-$P.txt
+          gh release view macpro-status-1223 >/dev/null 2>&1 || gh release create macpro-status-1223 --prerelease --title "Mac Pro Status frames (macpro-status-1223)" --notes "Temporary films, stills and frame logs for the macpro-status-1223 branch."
+          for f in films-$P.zip stills-$P.zip logs-$P.zip status-$P.txt; do
+            for i in 1 2 3; do gh release upload macpro-status-1223 "$f" --clobber && break; sleep 15; done
+          done
+          cat status-$P.txt; [ "$state" = success ]

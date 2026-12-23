@@ -21,7 +21,9 @@ struct MacProApp: App {
                 .otaOffer(model)
                 .preferredColorScheme(.dark)   // black, like the machine and the web dashboard
                 .onChange(of: phase) { _, p in
-                    if p == .active { Reach.shared.cameForward(); model.start(); PushToken.share(model.api) } else { model.stop(); UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: AppModel.leftAtKey) }
+                    // Coming to the front is arriving, as a tab coming forward is: the first readings are simply there, not
+                    // rolled in while the page is still being drawn.
+                    if p == .active { AppModel.arrivedAt = Date(); Reach.shared.cameForward(); model.start(); PushToken.share(model.api) } else { model.stop(); UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: AppModel.leftAtKey) }
                     #if os(iOS)
                     if p == .background { AlertWatch.shared.scheduleRefresh(); WidgetCenter.shared.reloadAllTimelines() }
                     #endif
@@ -653,8 +655,15 @@ struct RootView: View {
         let model = self.model
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            for _ in 0..<40 where model.status == nil || NavTransit.shared.active || ScrollHold.holding { try? await Task.sleep(nanoseconds: 250_000_000) }
-            guard model.status != nil, model.macPage == nil, !NavTransit.shared.active, UIApplication.shared.applicationState == .active else { return }
+            // And not while he's at it: the page takes the main thread for 0.2 to 0.6 s as it's made (CI, 12-03: 222 ms and a
+            // 425 ms turn, 3 s after launch, just as a first scroll begins). Once nothing has touched the screen for 5 s and
+            // the app has been in front as long; if that never comes, the first push makes the page itself, as it did.
+            @MainActor func quiet() -> Bool {
+                model.status != nil && !NavTransit.shared.active && !ScrollHold.holding && TouchClock.down == 0
+                    && Date().timeIntervalSince(TouchClock.last) > 5 && Date().timeIntervalSince(AppModel.arrivedAt) > 5
+            }
+            for _ in 0..<480 where !quiet() { try? await Task.sleep(nanoseconds: 250_000_000) }
+            guard quiet(), model.macPage == nil, UIApplication.shared.applicationState == .active else { return }
             PageWarm.run("macos", [AnyView(MacOSPage(model: model).environmentObject(model).environmentObject(model.notice)
                 .environmentObject(model.liveStore).environmentObject(model.liveStore.display))])
         }
@@ -1230,11 +1239,19 @@ struct WebTile: View {
         let big = Font.system(size: 26, weight: .semibold).monospacedDigit()
         let small = Font.system(size: 17, weight: .semibold)
         let (number, unit) = Self.split(value)
-        return RollingFigure(number: number, unit: unit, numberFont: big, unitFont: small, roll: roll)
+        return RollingFigure(number: number, unit: unit, numberFont: big, unitFont: small, roll: roll, drawn: figureInk)
             .accessibilityElement(children: .ignore).accessibilityLabel(value)
     }
     // How a new reading comes in: rolled on a short ease, but simply there mid-slide or on arriving (below).
-    var roll: Animation? { NavTransit.shared.active || AppModel.justArrived ? nil : .easeOut(duration: 0.2) }
+    var roll: Animation? { NavTransit.shared.active || AppModel.justArrived || LiveMotion.still ? nil : .easeOut(duration: 0.2) }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    #if canImport(UIKit)
+    private var figureInk: RollInk? { .figure(26, .semibold) }
+    private var detailInk: RollInk? { .text(.footnote, .regular, typeSize, .secondaryLabel) }
+    #else
+    private var figureInk: RollInk? { nil }
+    private var detailInk: RollInk? { nil }
+    #endif
     var face: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 5) {
@@ -1280,7 +1297,7 @@ struct WebTile: View {
             // (designer gate on polish-1127). Kept by place, as the figure's forms are, so a new line rolls rather than cuts.
             // One line (Status's four): the line alone, as the figure (above).
             Group {
-                if details.isEmpty { Text(detail).lineLimit(1) }
+                if details.isEmpty { RollingFigure(number: detail, unit: "", numberFont: .footnote.monospacedDigit(), unitFont: .footnote, roll: roll, drawn: detailInk).lineLimit(1).accessibilityElement(children: .ignore).accessibilityLabel(detail) }
                 else {
                     ViewThatFits(in: .horizontal) {
                         let lines = Self.distinct([detail] + details)
@@ -1296,7 +1313,7 @@ struct WebTile: View {
                 // Only a picture here: a touch on it belongs to the page's scrolling or opens the full history.
                 // Sliding along by each second's sample, as the figure rolls (never mid-slide or on arriving). Drawn and slid
                 // by Core Animation (LiveSpark), never by SwiftUI frame by frame.
-                LiveSpark(values: spark, top: top, slide: NavTransit.shared.active || AppModel.justArrived ? nil : min(MacPrefs.liveEvery, 2))
+                LiveSpark(values: spark, top: top, slide: NavTransit.shared.active || AppModel.justArrived || LiveMotion.still ? nil : min(MacPrefs.liveEvery, 2))
                     .frame(height: 42).padding(.top, 8)
             }
         }
@@ -1320,13 +1337,23 @@ struct WebTile: View {
     }
 }
 
-struct LiveTiles: View {
+struct LiveTiles: View, Equatable {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var store: LiveStore
-    let s: Status
+    // The status's own figures, shown only until the first live reading; the live ones come from the store.
+    struct Kept: Equatable {
+        let cpu: Status.CPU, mem: Status.Memory, net: Status.Network, hist: Status.History, load: [Double]
+        init(_ s: Status) { cpu = s.cpu; mem = s.mem; net = s.net; hist = s.hist; load = s.load }
+    }
+    let kept: Kept
+    // Live readings are coming: a whole status landing then changes nothing here, and leaves the tiles alone, where it had
+    // all four worked out again in the turn that also redraws the page (every 10 s).
+    let live: Bool
+    init(s: Status, live: Bool) { kept = Kept(s); self.live = live }
+    nonisolated static func == (a: Self, b: Self) -> Bool { (a.live && b.live) || (a.live == b.live && a.kept == b.kept) }
     var body: some View {
         let _ = SwipeLog.mark("tiles body")
-        let cpu = store.live?.cpu ?? s.cpu, mem = store.live?.mem ?? s.mem, net = store.live?.net ?? s.net, h = store.live?.hist ?? s.hist, load = store.live?.load ?? s.load
+        let cpu = store.live?.cpu ?? kept.cpu, mem = store.live?.mem ?? kept.mem, net = store.live?.net ?? kept.net, h = store.live?.hist ?? kept.hist, load = store.live?.load ?? kept.load
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 WebTile(title: "CPU", value: "\(cpu.total)%", detail: String(format: "Load %.2f", load.first ?? 0), spark: h.cpu, top: 100, read: { "\(Int($0))%" }, open: { model.history = .cpu })
@@ -1340,7 +1367,20 @@ struct LiveTiles: View {
     }
 }
 
-// One dial per sensor: the number and how far the ticks reach say it all.
+// A live figure's font and colour as UIKit has them, for the roll that Core Animation moves (DigitRoll).
+struct RollInk {
+    #if canImport(UIKit)
+    let font: UIFont
+    var color: UIColor = .label
+    // As Font.system(size:weight:).monospacedDigit().
+    static func figure(_ size: CGFloat, _ weight: UIFont.Weight) -> RollInk { RollInk(font: .monospacedDigitSystemFont(ofSize: size, weight: weight)) }
+    // As Font.system(style).weight(weight).monospacedDigit(), at the text size he has chosen.
+    static func text(_ style: UIFont.TextStyle, _ weight: UIFont.Weight, _ size: DynamicTypeSize, _ color: UIColor = .label) -> RollInk {
+        let at = UIFont.preferredFont(forTextStyle: style, compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))).pointSize
+        return RollInk(font: .monospacedDigitSystemFont(ofSize: at, weight: weight), color: color)
+    }
+    #endif
+}
 // A live figure and its unit side by side, the unit kept clear of the digits while they roll. In an HStack of their own the
 // unit jumped to the new width while the old digits were still rolling out, over the last of them (designer gate 2 on
 // chumby-fix-1127, "100%" to "99%"). Losing a digit, the number's slot holds the wider width for the roll, then the
@@ -1352,31 +1392,72 @@ struct RollingFigure: View {
     let numberFont: Font
     let unitFont: Font
     let roll: Animation?
+    // The number's font and colour for UIKit: given, the roll is drawn once and moved by Core Animation (DigitRoll), with
+    // the number itself put away while it runs; not given, it's SwiftUI's numericText, drawn again on every frame of it.
+    let drawn: RollInk?
     @State private var shown: String
     @State private var slot: String
     @State private var step = 0
-    init(number: String, unit: String, numberFont: Font, unitFont: Font, roll: Animation?) {
-        self.number = number; self.unit = unit; self.numberFont = numberFont; self.unitFont = unitFont; self.roll = roll
+    @State private var rolling: Rolling?
+    // Kept once it has rolled, so the view that rolls it is made once.
+    @State private var rolled = false
+    init(number: String, unit: String, numberFont: Font, unitFont: Font, roll: Animation?, drawn: RollInk? = nil) {
+        self.number = number; self.unit = unit; self.numberFont = numberFont; self.unitFont = unitFont; self.roll = roll; self.drawn = drawn
         _shown = State(initialValue: number); _slot = State(initialValue: number)
     }
+    struct Rolling: Equatable { var id: Int; var from: String; var to: String }
     static let room = 0.15
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             ZStack(alignment: .leading) {
                 // The slot: never drawn, only its width taken, so the unit waits for the roll.
                 Text(slot).font(numberFont).hidden()
+                #if canImport(UIKit)
+                if let drawn {
+                    Text(shown).font(numberFont).contentTransition(.identity)
+                        .opacity(rolling == nil ? 1 : 0)
+                        .overlay {
+                            if rolled {
+                                DigitRoll(step: rolling.map { DigitRoll.Step(id: $0.id, from: $0.from, to: $0.to) }, font: drawn.font, color: drawn.color)
+                                    .allowsHitTesting(false).accessibilityHidden(true)
+                            }
+                        }
+                } else {
+                    Text(shown).font(numberFont).contentTransition(.numericText())
+                }
+                #else
                 Text(shown).font(numberFont).contentTransition(.numericText())
+                #endif
             }
             if !unit.isEmpty { Text(unit).font(unitFont) }
         }
         .onChange(of: number) { _, new in land(new) }
     }
+    // The new number in, rolled: with numericText on `roll`'s ease, or drawn (DigitRoll), its end put back to the plain
+    // figure once every digit is at rest.
+    private func put(_ new: String, _ roll: Animation) {
+        #if canImport(UIKit)
+        if drawn != nil {
+            let mine = step, from = shown
+            guard from != new else { return }
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { rolled = true; rolling = Rolling(id: mine, from: from, to: new); shown = new }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(DigitRoll.length(from, new) * 1e9))
+                guard rolling?.id == mine else { return }
+                withTransaction(t) { rolling = nil }
+            }
+            return
+        }
+        #endif
+        withAnimation(roll) { shown = new }
+    }
     private func land(_ new: String) {
         step += 1
         let mine = step
-        guard let roll else {
+        guard let roll, !LiveMotion.still else {
             var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { shown = new; slot = new }
+            withTransaction(t) { shown = new; slot = new; rolling = nil }
             return
         }
         if new.count > shown.count {
@@ -1385,11 +1466,11 @@ struct RollingFigure: View {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(Self.room * 1e9))
                 guard step == mine else { return }
-                withAnimation(roll) { shown = new }
+                put(new, roll)
             }
         } else {
             // Losing one, or the same width: the roll first in the slot as it was, then the unit eases in.
-            withAnimation(roll) { shown = new }
+            put(new, roll)
             guard slot != new else { return }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 200_000_000)
@@ -1399,29 +1480,43 @@ struct RollingFigure: View {
         }
     }
 }
-struct TempDials: View {
+// One dial per sensor: the number and how far the ticks reach say it all.
+struct TempDials: View, Equatable {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var store: LiveStore
-    let s: Status
+    @Environment(\.dynamicTypeSize) private var typeSize
+    #if canImport(UIKit)
+    private var ink: RollInk? { .text(.body, .semibold, typeSize) }
+    #else
+    private var ink: RollInk? { nil }
+    #endif
+    // The status's sensors: with every one of them in the live readings, only which there are matters here (as LiveTiles).
+    let kept: [Status.Temp]?
+    let live: Bool
+    init(s: Status, live: [Status.Temp]?) {
+        kept = s.temps
+        self.live = live.map { l in (s.temps ?? []).allSatisfy { t in l.contains { $0.name == t.name } } } ?? false
+    }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.live == b.live && (a.kept == b.kept || (a.live && a.kept?.map(\.name) == b.kept?.map(\.name))) }
     var body: some View {
         let _ = SwipeLog.mark("dials body")
         // The status's sensors, with the live reading's figures: a live reading with fewer (or none) never takes a row away.
         let live = store.live?.temps ?? []
-        let temps = (s.temps ?? live).map { t in live.first { $0.name == t.name } ?? t }
+        let temps = (kept ?? live).map { t in live.first { $0.name == t.name } ?? t }
         let hottest = temps.max { $0.c < $1.c }?.name
         // Laid out in the one pass from the width it is given (EvenGrid): read back with onGeometryChange, the grid was
         // three across for its first frame each time it was built, then four, and the page grew and shrank by a row.
         EvenGrid(spacing: 12, rowSpacing: 16) {
             ForEach(temps) { t in
                 VStack(spacing: 6) {
-                    ArcGauge(Heat.level(t.c), heat: true, ticks: 32, length: 7, width: 2.2) {
+                    LiveDial(ArcGauge(Heat.level(t.c), heat: true, ticks: 32, length: 7, width: 2.2) {
                         // The degree sign beside the number, not in it, as the tiles' units (a sensor going from 100° to 99°).
                         // Rolled to each reading, as the tiles' figures; simply there on arriving or mid-slide.
                         let font = Font.system(.body).weight(.semibold).monospacedDigit()
                         RollingFigure(number: "\(Heat.shown(t.c))", unit: "°", numberFont: font, unitFont: font,
-                                      roll: NavTransit.shared.active || AppModel.justArrived ? nil : .easeOut(duration: 0.25))
+                                      roll: NavTransit.shared.active || AppModel.justArrived ? nil : .easeOut(duration: 0.25), drawn: ink)
                             .accessibilityElement(children: .ignore).accessibilityLabel("\(Heat.shown(t.c))°")
-                    }
+                    })
                     // The hottest sensor's name stands out, so the one to watch is found at a glance (Richard, 2026-11-12:
                     // "iterate on the features u removed and make it even better").
                     Text(t.name).font(.caption2.weight(t.name == hottest && temps.count > 1 ? .semibold : .regular))
@@ -1521,10 +1616,21 @@ struct TempsHeader: View {
     var body: some View { Text("Temperatures") }
 }
 
-struct Hero: View {
+struct Hero: View, Equatable {
     @EnvironmentObject private var noticeState: NoticeStore  // redrawn when the Mac's reachability changes (not through the model)
     @EnvironmentObject var model: AppModel
-    let s: Status
+    // Only what it says, so a landing that changes none of it leaves the picture alone.
+    let macos: String, up: String
+    let alerts: [Status.Alert]?
+    let healthBad: Int?
+    // Read off the model as it draws; here so a landing in which only one of these changed still draws it.
+    let fresh: Bool, route: String
+    init(s: Status, model: AppModel) {
+        macos = s.macos; up = Format.span(s.uptime); alerts = s.alerts; healthBad = s.healthBad; fresh = model.gotFresh; route = model.route
+    }
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.macos == b.macos && a.up == b.up && a.alerts == b.alerts && a.healthBad == b.healthBad && a.fresh == b.fresh && a.route == b.route
+    }
     // One hero in every posture: the big centred portrait, its name, the subtitle and the chips, as open upright shows it.
     // The 11-21 folded form (a 72 pt portrait beside the name) looked off-centre and small (Richard, 2026-11-28: "it's how
     // the mac pro thing looks off centered and small"); on 11-27 he had already called a small one "too small".
@@ -1538,9 +1644,9 @@ struct Hero: View {
                 .background(EllipticalGradient(colors: [.white.opacity(0.18), .clear], center: .center, startRadiusFraction: 0.02, endRadiusFraction: 0.5).frame(width: 190, height: 148))
                 .accessibilityLabel("Mac Pro, Late 2013")
             Text("Mac Pro").font(.system(size: 28, weight: .bold)).padding(.top, 6)
-            Text("Late 2013 · macOS \(s.macos) · up \(Format.span(s.uptime))").font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            Text("Late 2013 · macOS \(macos) · up \(up)").font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             // Claude's usage running out isn't the Mac being unwell: it has its banner row, and stays out of this.
-            HeroChips(alerts: s.alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" }, healthBad: s.healthBad, offline: model.stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
+            HeroChips(alerts: alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" }, healthBad: healthBad, offline: model.stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
                 model.macPage = .health
             }
             .padding(.top, 9)
@@ -1629,7 +1735,7 @@ struct HeroChips: View {
                     // The dot beats each time the Mac answers.
                     chip({
                         Circle().fill(Color.green).frame(width: 9, height: 9)
-                            .keyframeAnimator(initialValue: 1.0, trigger: pulse.beats) { dot, k in dot.scaleEffect(k).opacity(2 - k) } keyframes: { _ in
+                            .keyframeAnimator(initialValue: 1.0, trigger: LiveMotion.still ? 0 : pulse.beats) { dot, k in dot.scaleEffect(k).opacity(2 - k) } keyframes: { _ in
                                 KeyframeTrack {
                                     CubicKeyframe(1.45, duration: 0.15)
                                     CubicKeyframe(1.0, duration: 0.34)
@@ -1760,10 +1866,10 @@ struct StatusTab: View {
         // page while the first answer comes over a slow link (Richard, 2026-11-12: "it was slightly darkened"). The chip
         // says how old they are until then.
         let dim = model.stale ? staleDim : 1
-        Section { LiveTiles(s: s).opacity(dim).place("tiles") }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+        Section { LiveTiles(s: s, live: model.liveStore.live != nil).equatable().opacity(dim).place("tiles") }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         if showTemps, let temps = s.temps, !temps.isEmpty {
             Section {
-                TempDials(s: s).opacity(dim).place("temps")
+                TempDials(s: s, live: model.liveStore.live?.temps).equatable().opacity(dim).place("temps")
                 // The fans are driven where their heat is read.
                 Button { model.macPage = .fans } label: {
                     HStack { Text("Fans & heat").foregroundStyle(Color.primary); Spacer(); RowChevron() }.contentShape(Rectangle())
@@ -1866,7 +1972,7 @@ struct StatusTab: View {
             // The disk is told by the orange indicator only, never a banner (Richard, 2026-12-17: "im sick of the disk popup in app … keep it to the orange indicator").
             if let alerts = s.alerts?.filter({ $0.id != OTAInstaller.alertID && $0.kind != "disk" }), !alerts.isEmpty { AlertBanner(alerts: alerts) }
             MacNotifsRow(count: s.macNotifications ?? 0)
-            Section { Hero(s: s).place("top") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden)
+            Section { Hero(s: s, model: model).equatable().place("top") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden)
             if showQuick { Section { QuickActions(displayOn: s.displayOn, displayOff: s.screen == "display off").place("quick") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden) }
         }
         if side != .left { graphics }
@@ -3714,21 +3820,26 @@ struct ShareSheet: View { let url: URL; var body: some View { Text(url.lastPathC
 // Rows going up under the clock fade out just above the page's own top, so nothing reads crisp under the status bar,
 // now that no bar is drawn there. Fixed to the safe area, never moved with the scroll, so it costs a scroll nothing.
 // Only where the status bar is across the top (folded, it's in the side bar and there's nothing to fade under).
+// Drawn over the page in its own background colour, not as a mask. A mask has everything under it drawn into a picture of
+// its own first, the whole display's worth, again on every frame anything in it changes or scrolls, and there were two, one
+// inside the other, even in the postures where they faded nothing. The page's background is behind the fade either way, so
+// it is the same picture (off-screen bench, status-1223: no value of any pixel more than 1 of 255 apart; 4.2 to 1.7 ms a
+// scrolled frame with the charts kept).
 struct StatusBarFade: ViewModifier {
     @State private var top: CGFloat = 0
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
-            .mask {
+            .overlay {
                 if top > 20 {
                     VStack(spacing: 0) {
-                        Color.clear.frame(height: top - 12)
-                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
-                        Color.black
+                        groupedBackground.frame(height: top - 12)
+                        LinearGradient(colors: [groupedBackground, groupedBackground.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                        Spacer(minLength: 0)
                     }
                     .ignoresSafeArea()
-                } else {
-                    Color.black.ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
             }
     }
@@ -3739,16 +3850,16 @@ struct TabBarFade: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { foot = $0 }
-            .mask {
+            .overlay {
                 if foot > 40 {
                     VStack(spacing: 0) {
-                        Color.black
-                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
-                        Color.clear.frame(height: foot)
+                        Spacer(minLength: 0)
+                        LinearGradient(colors: [groupedBackground.opacity(0), groupedBackground], startPoint: .top, endPoint: .bottom).frame(height: 18)
+                        groupedBackground.frame(height: foot)
                     }
                     .ignoresSafeArea()
-                } else {
-                    Color.black.ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
             }
     }
