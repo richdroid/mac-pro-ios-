@@ -3,6 +3,8 @@
 # One job per posture, side by side (round 6: all three in one job took 2 h 40 min). Leaves dist/*.png, *.mp4, *.log and,
 # for every touch that didn't land, a line in dist/PROBLEMS.txt with what was on screen instead, and a picture of it.
 POSTURE=${1:-folded}
+# "link": only the films of the Mac in trouble (linkfilms), about a quarter of an hour.
+SET=${2:-all}
 set +e
 mkdir -p dist
 exec > >(tee dist/sim.log) 2>&1
@@ -124,7 +126,9 @@ shot() {
   xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n.png > /dev/null 2>&1
   xcrun simctl terminate "$DEVICE" $MAC || true
 }
+. ci/installs-films.sh
 posture() {
+  [ "$MP_SET" = installs ] && { installfilms "$1" "$2"; return; }
   local d=$1 x=$2 sx=$3 sy=$4 look=$5 hx=$6 hy=$7 hw=$8 lx=$9 ly=${10} ax=${11} ay=${12}
   date; echo "posture $x"
   # Polish 12-15: every tab, Settings (cold and from the gear), the metric page, the Screen, Claude's sign-in.
@@ -270,6 +274,36 @@ posture() {
   # Status once more at the end of the posture (round 3: tab0-open was the Home Screen in round 2).
   shot status-end$x $d 10 -tab 0
 }
+# The Mac in trouble (12-23, ci/mock-link.js, a port each): what the app says, when, and what a press does meanwhile.
+# Judged by: "Can't reach the Mac" only in link-away; nothing said before about 25 s; figures and the song going on
+# within about 5 s of a dead connection; every press answered with what happened.
+linkfilms() {
+  local d=$1 x=$2
+  date; echo "link films $x"
+  # First an ordinary look, so there is a last reading to open on.
+  shot link-before$x $d 9 -tab 6
+  PORT=9101 PRE=2 film link-restart$x $d 56 "" -tab 6
+  PORT=9102 PRE=10 film link-press-restarting$x $d 12 "tap music.next" -tab 6
+  PORT=9103 PRE=2 film link-busy$x $d 60 "" -tab 5
+  PORT=9104 PRE=2 film link-dead$x $d 28 "" -tab 6
+  PORT=9104 PRE=2 film link-dead-status$x $d 28 "" -tab 0
+  PORT=9105 PRE=2 film link-slowpage$x $d 56 "" -tab 5 -openLink macproapp://control/storage
+  PORT=9106 PRE=2 film link-music-quiet$x $d 36 "" -tab 6
+  PORT=9107 PRE=10 GAP=8 film link-speaker$x $d 8 "tap switch.speaker;!again 'Let HK Invoke Go';tap switch.speaker" -tab 6
+  PORT=9108 PRE=10 GAP=6 film link-end$x $d 14 "tap music.end;!answer 'End the session?' 'End Session'" -tab 6
+  PORT=9109 PRE=2 film link-music-flow$x $d 46 "" -tab 6
+  PORT=9109 PRE=2 film link-sound$x $d 28 "" -tab 5
+  PORT=9110 PRE=2 film link-speaker-lost$x $d 26 "" -tab 6
+  # The bridge of 12-23 and the one before it: the key does what it shows; his volume holds, then the Mac's own turn to 35
+  # shows; dist/mock.log has every command sent (pause, play; on 9112 each is refused once, then playpause).
+  PORT=9111 PRE=10 GAP=4 film music-key$x $d 16 "tap music.playpause;tap music.playpause" -tab 6
+  PORT=9112 PRE=10 GAP=4 film music-key-older$x $d 6 "tap music.playpause;tap music.playpause" -tab 6
+  PORT=9111 PRE=2 film music-volume$x $d 32 "" -tab 6 -musicPress volume
+  PORT=9113 PRE=2 film music-no-speaker$x $d 14 "" -tab 6
+  PORT=9199 PRE=2 film link-away$x $d 44 "" -tab 6
+  PORT=9199 PRE=2 film link-away-status$x $d 44 "" -tab 0
+  PORT=9001
+}
 # After a rotation: one launch, unfilmed, before the posture's first shot (round 2's first open flat launch was not
 # running when its shot was taken: tab0-open showed the Home Screen).
 warm() { xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 0 > /dev/null; sleep 15; xcrun simctl terminate "$DEVICE" $MAC || echo "warm launch was not running" | tee -a dist/sim-notes.log; sleep 2; }
@@ -283,15 +317,20 @@ sleep 5; kill -INT $QREC; wait $QREC; xcrun simctl terminate "$DEVICE" $MAC || t
 xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 5 > /dev/null; sleep 25; xcrun simctl terminate "$DEVICE" $MAC || true
 case $POSTURE in
 folded)
+  [ $SET = link ] && linkfilms 1 "" ||
   posture 1 "" 0.479 0.59 "Lease renewal.pdf" 0.25 0.55 0.33 0.66 0.07 0.2 0.25 ;;
 portrait)
   dh_ready open || true; sleep 5
   $D "$DEVICE" rotate 1 || true; sleep 5; warm
+  linkfilms 3 -portrait
+  [ $SET = link ] ||
   posture 3 -portrait 0.40 0.567 setlist.txt 0.30 0.42 0.23 0.594 0.05 0.2 0.2 ;;
 open)
   dh_ready open || true; sleep 5; warm
+  [ $SET = link ] && linkfilms 3 -open ||
   posture 3 -open 0.688 0.359 "Lease renewal.pdf" 0.15 0.60 0.16 0.84 0.071 0.6 0.25 ;;
 esac
+[ "$MP_SET" = installs ] && { date; exit 0; }
 # Round 5: a posture change with a row open, both displays filmed: open flat with Receipts open in Files (then
 # Everything with Remote access chosen), folded, open again.
 foldfilm() {
@@ -309,8 +348,8 @@ foldfilm() {
   kill -INT $R3 $R1; wait $R3 $R1
   xcrun simctl terminate "$DEVICE" $MAC || true
 }
-[ $POSTURE = open ] && foldfilm fold-files "tap files.folder.Receipts" -tab 5 -pose files
-[ $POSTURE = open ] && foldfilm fold-everything "tap part.remote" -tab 5 -openLink macproapp://health
+[ $POSTURE = open ] && [ $SET = all ] && foldfilm fold-files "tap files.folder.Receipts" -tab 5 -pose files
+[ $POSTURE = open ] && [ $SET = all ] && foldfilm fold-everything "tap part.remote" -tab 5 -openLink macproapp://health
 date; ls dist | wc -l; du -sh dist
 # Any crash of the app, for the logs.
 for f in ~/Library/Logs/DiagnosticReports/MacPro*; do [ -f "$f" ] && cp "$f" "dist/crash-$(basename "$f").log"; done; true

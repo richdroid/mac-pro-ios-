@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 
@@ -45,6 +46,8 @@ final class StatusStore: ObservableObject {
 @MainActor
 final class NoticeStore: ObservableObject {
     @Published var problem: String?
+    // Why (LinkState): what the card offers with it. Tailscale is only worth opening when it may be the reason.
+    var why: LinkState = .away
     @Published var unreadable = false
     @Published var problemPutAway = false
     @Published var needsSignIn = false
@@ -112,10 +115,10 @@ final class AppModel: ObservableObject {
         get { statusStore.status }
         set { statusStore.status = newValue; seedStore.set(newValue?.iosApps); sessionStore.set(newValue?.claude.sessions ?? []) }
     }
-    // Can't reach the Mac: said only once it has failed to answer for 8 s straight, and never in the first 6 s back in
-    // front (Tailscale wakes up after the app does), so one missed reading or the bridge restarting never flips the app to
-    // unreachable (Richard, 2026-11-10, of the TV app: "cant reach the mac is tailscale on keeps happening"). An answer
-    // the app couldn't read isn't the Mac being away and never counts. Every view that says it reads this (or Reach).
+    // What stands between the app and the Mac, once something has for 25 s and never in the first 25 s back in front
+    // (MacReach.swift): "Can't reach the Mac" only when nothing there answers and its door doesn't open; its dashboard
+    // restarting, or the Mac being too busy, are said as that (Richard, 2026-11-10, of the TV app: "cant reach the mac is
+    // tailscale on keeps happening").
     var problem: String? { get { notice.problem } set { notice.problem = newValue } }
     // The Mac answered, but with a status this build can't read (the bridge changes daily; one renamed field was
     // enough). It's reachable, so not `problem`; but nothing on screen is live, and the app says so instead of freezing
@@ -224,6 +227,7 @@ final class AppModel: ObservableObject {
 
     var api: API { API(base: URL(string: address) ?? URL(string: "https://invalid.invalid")!) }
     private var loops: [Task<Void, Never>] = []
+    private var linkWatch: Any?
 
     // The Mac bakes its address into the build when it collects it, so it never has to live in the source.
     init() {
@@ -248,6 +252,10 @@ final class AppModel: ObservableObject {
         let page: MacPage? = ["health", "healthmemory", "healthbad", "healthone", "healthprograms", "healthprograms2", "healthprogramsforce", "healthfixing", "healthback", "healthstuck"].contains(pose) || pose == "didntconfirm" ? .health : ["restart", "restartred"].contains(pose) ? .restart : MacPage.consolePosed(pose) ?? (Self.firstTab == 4 ? .macos : nil)
         if Self.reopen { history = h; processes = p; reopenForShots() }
         else if h != nil || p != nil || page != nil { whenDrawn { [weak self] in self?.history = h; self?.processes = p; self?.macPage = page } }
+        Reach.shared.note = { SwipeLog.note("link: \($0)") }
+        linkWatch = Reach.shared.$state.removeDuplicates().dropFirst().sink { [weak self] s in self?.link(s) }
+        // The phone changed networks, or Tailscale came on: asked again at once, on new connections (Wire).
+        PhonePath.shared.watch { [weak self] in guard let self, !self.loops.isEmpty else { return }; self.start() }
         // The build's shot of the unreachable card, as it is said now.
         if pose == "unreachable" { problem = Phrase.macAway }
         // The build's shot of the Connection sheet.
@@ -268,6 +276,8 @@ final class AppModel: ObservableObject {
         Task { await ConsoleRemote.shared.refresh(self) }
         Task { await ConsoleSummary.shared.readAll(api) }
         Task { if let r = try? await api.macHealth() { HealthSummary.shared.set(r) } }
+        // What the Mac is playing, read as the app opens: the Dashboard's card arrives with it.
+        if MacMusicStore.shared.available, MacConsole.pose.isEmpty { Task { await MacMusicStore.shared.read(self) } }
     }
     // What's on screen is only the last the Mac sent: it can't be reached, or won't answer without its code.
     var stale: Bool { problem != nil || needsSignIn || unreadable }
@@ -399,7 +409,7 @@ final class AppModel: ObservableObject {
                     if self?.screenOpen != true { asked = await self?.refreshUnlessOut() ?? true }
                     // Asked again every 2 s while it isn't answering, said or not (as the Chumby's app does, 2026-11-12);
                     // and in a second when it stood down for another ask, so it never waits a whole interval on that one.
-                    let wait = !asked ? 1 : self?.problem != nil || Reach.shared.failing ? min(MacPrefs.fullEvery, 2) : MacPrefs.fullEvery
+                    let wait = !asked ? 1 : Reach.shared.state == .restarting ? min(MacPrefs.fullEvery, 1) : self?.problem != nil || Reach.shared.failing ? min(MacPrefs.fullEvery, 2) : MacPrefs.fullEvery
                     try? await Task.sleep(nanoseconds: Self.rest(wait, since: began))
                 }
             },
@@ -414,15 +424,34 @@ final class AppModel: ObservableObject {
     nonisolated static func rest(_ every: Double, since: Date) -> UInt64 {
         UInt64(max(every * 0.2, every - Date().timeIntervalSince(since)) * 1e9)
     }
-    // One missed answer from the Mac: unreachable once they've run 25 s with nothing between (Reach). The last readings
-    // stay on screen through it and after: blanked, the tiles fell back to the older full status (Richard, 2026-11-12).
-    private func missed(since started: Date) {
-        guard Reach.shared.miss(started: started), problem == nil else { return }
-        // The card at the top of every tab arrives in one animated move, as it leaves: put in at once, the whole page under
-        // it dropped by the card's height in one frame, and rose again when the Mac answered.
-        withAnimation(Motion.quick) { problem = Phrase.macAway }
-        // A new run of misses says it again, whatever was put away before.
-        problemPutAway = false
+    // What the link says, as it changes (Reach): the card at the top of every tab, with why. The last readings stay on
+    // screen through it and after: blanked, the tiles fell back to the older full status (Richard, 2026-11-12).
+    private func link(_ s: LinkState) {
+        guard pose != "unreachable" else { return }
+        switch s {
+        case .live:
+            // Anything the Mac answered puts it back within reach. Its readings being late is a matter for the readings.
+            guard problem != nil, notice.why != .slow else { return }
+            withAnimation(Motion.quick) { problem = nil }
+            Task { await refresh() }
+        case .waiting, .slow: break
+        case .busy, .restarting, .stranger, .offline, .away: say(s, s.words)
+        }
+    }
+    private func say(_ s: LinkState, _ words: String) {
+        guard problem != words else { return }
+        // A new run of misses says it again, whatever was put away before; a change of reason within one doesn't.
+        if problem == nil { problemPutAway = false }
+        notice.why = s
+        // The card arrives in one animated move, as it leaves: put in at once, the whole page under it dropped by the
+        // card's height in one frame, and rose again when the Mac answered.
+        withAnimation(Motion.quick) { problem = words }
+    }
+    // The Mac is there (its live figures or another page's reading land) but the full status hasn't come for a minute:
+    // what's on screen is not now, and no longer passes for it.
+    private var statusMisses = MissClock()
+    private func statusMissed() {
+        if statusMisses.miss(), statusMisses.running >= 60, Reach.shared.why == .slow, problem == nil { say(.slow, "The Mac is on, but its readings are late.") }
     }
 
     func refreshLive() async {
@@ -434,8 +463,8 @@ final class AppModel: ObservableObject {
         // A reading that failed to come back drops the last one, so the tiles fall back to the full status
         // rather than holding an old number over newer ones.
         // Missed once, the last reading stays: it's dropped only when the Mac counts as unreachable (missed).
+        // (Wire tells Reach of each answer and each miss.)
         let l: LiveStatus
-        let asked = Date()
         do { l = try await api.live() }
         catch {
             // An answer this build can't read is the Mac there, as it is for the full status. It counted as a miss, once
@@ -443,11 +472,9 @@ final class AppModel: ObservableObject {
             // and back again at the next, for as long as that lasted (CI 1b744be against a stand-in Mac with no live
             // figures: the red card on and off every 10 s; the brief's "cause unproven" flash).
             if Task.isCancelled { return }
-            if error is DecodingError { Reach.shared.hit(); SwipeLog.note("live unread") } else { SwipeLog.note("live missed: \(error)"); missed(since: asked) }
+            SwipeLog.note(error is DecodingError ? "live unread" : "live missed: \(error)")
             return
         }
-        Reach.shared.hit()
-        if problem != nil, pose != "unreachable" { problem = nil; Task { await refresh() } }
         // Not while a page is moving under his finger: a row changing height mid-bounce snaps the page back.
         if parks { heldLive = l; return }
         if liveStore.live != l { SwipeLog.note("live landed"); liveStore.live = l }
@@ -475,7 +502,7 @@ final class AppModel: ObservableObject {
             // beats for it, but not under his finger: the beat is an animation in the top row, worked out each frame
             // while the page scrolls (status-smooth-1129); the next answer at rest beats it.
             // (Readings that land while the page moves wait for it to settle; see `parks`.)
-            Reach.shared.hit()
+            statusMisses.hit()
             if problem != nil, pose != "unreachable" { withAnimation(Motion.quick) { problem = nil } }
             if needsSignIn { withAnimation(Motion.quick) { needsSignIn = false } }
             func markFresh() { unread = 0; pulse.lastFresh = pose == "unreachable" ? Date().addingTimeInterval(-25) : Date(); if !ScrollHold.holding { pulse.beats &+= 1 }; if !gotFresh { gotFresh = true; prefetchDashboard() }; if unreadable != (pose == "unreadable") { withAnimation(Motion.quick) { unreadable = pose == "unreadable" } } }
@@ -541,7 +568,7 @@ final class AppModel: ObservableObject {
         } catch {
             lastData = nil
             SwipeLog.note("status missed: \(error)")
-            missed(since: asked)
+            statusMissed()
         }
     }
 
@@ -655,8 +682,16 @@ final class AppModel: ObservableObject {
     // Nil when it worked, or what went wrong in plain words: the Mac out of reach reads the way it does everywhere, never
     // as the system's "The request timed out."
     func run(_ name: String, _ body: [String: Any] = [:]) async -> String? {
-        do { try await api.action(name, body); await refresh(); return nil }
+        do { try await api.action(name, body); await refreshed(within: 3); return nil }
         catch { return Self.say(error) }
+    }
+    // The status read again after a press, for up to `seconds`: the Mac has already said the press is done, so a slow
+    // reading never keeps its key waiting (it lands by itself when it comes).
+    private func refreshed(within seconds: Double) async {
+        final class Landed { var yet = false }
+        let landed = Landed(), until = Date().addingTimeInterval(seconds)
+        Task { await refresh(); landed.yet = true }
+        while !landed.yet, Date() < until { try? await Task.sleep(nanoseconds: 50_000_000) }
     }
     // The macOS update check, the same from both of its rows. The Mac's yes only says it was asked (its launchctl starts
     // nothing while a check already runs), so "checking" is said when its log moves and "checked" when its status line is
@@ -729,19 +764,28 @@ final class AppModel: ObservableObject {
         return heard ? .running : .unheard
     }
     func runSealed(_ name: String, secret: String, extra: [String: Any] = [:]) async -> String? {
-        do { try await api.sendSealed(name, secret: secret, extra: extra); await refresh(); return nil }
+        do { try await api.sendSealed(name, secret: secret, extra: extra); await refreshed(within: 3); return nil }
         catch { return Self.say(error) }
     }
     // Why, in a few words for a line on a row; nil when the Mac only said no.
     nonisolated static func brief(_ error: Error) -> String? {
-        if MacFiles.unreachable(error) { return "can’t reach the Mac" }
+        if MacFiles.unreachable(error) { return Reach.last.heard ? "the Mac didn’t answer in time" : Reach.last.why == .restarting ? "the Mac dashboard is restarting" : "can’t reach the Mac" }
         if case APIError.status = error { return nil }
         let t = say(error)
         return t.hasSuffix(".") ? String(t.dropLast()) : t
     }
     // Never the system's own words ("The data couldn’t be read because it is missing."): what failed, and what to do.
+    // "Can’t reach the Mac" only when that is what's known: a press that timed out against a Mac that answered something
+    // else a moment ago says it wasn't answered in time.
     nonisolated static func say(_ error: Error) -> String {
-        if MacFiles.unreachable(error) { return Phrase.macAway }
+        if MacFiles.unreachable(error), let u = error as? URLError {
+            if u.code == .notConnectedToInternet || u.code == .dataNotAllowed || u.code == .internationalRoamingOff { return LinkState.offline.words }
+            let (why, heard) = Reach.last
+            if heard || why == .busy { return "The Mac didn’t answer in time. Try again in a moment." }
+            if why == .restarting { return APIError.say(503) }
+            if why == .away || why == .stranger || why == .offline { return why.words }
+            return [.timedOut, .networkConnectionLost].contains(u.code) ? "The Mac didn’t answer. Try again in a moment." : Phrase.macAway
+        }
         if error is DecodingError { return APIError.badResponse.localizedDescription }
         if let u = error as? URLError {
             switch u.code {
@@ -809,41 +853,4 @@ final class Drafts: ObservableObject {
     static let shared = Drafts()
     @Published var typed = ""
     @Published var macPassword = ""
-}
-
-// Whether the Mac counts as unreachable yet, for the model and for each page that reads from the Mac on its own: a run
-// of failures 25 s long from the first failing request's start, with nothing answered between. Over Tailscale on
-// cellular the first answers after opening can take many seconds; 8 s said "Can't reach the Mac" at a Mac that was there
-// (Richard, 2026-11-12; the Chumby app's rule, 2026-11-11). Until then nothing is said and nothing dims.
-@MainActor final class Reach {
-    static let shared = Reach()
-    static let after: TimeInterval = 25
-    private var since: Date?
-    private var count = 0
-    private(set) var foregroundAt = Date()
-    // Something has gone unanswered since the last answer: asked again sooner, said nothing yet.
-    var failing: Bool { since != nil }
-    func cameForward() { foregroundAt = Date(); since = nil; count = 0 }
-    func hit() { since = nil; count = 0 }
-    // A miss; true once they add up to unreachable: two unanswered in a row as well as 25 s, and never inside the first
-    // 25 s back in front.
-    func miss(started: Date = Date()) -> Bool {
-        let now = Date()
-        if since == nil { since = max(started, foregroundAt) }
-        count += 1
-        return count >= 2 && now.timeIntervalSince(since!) >= Self.after && now.timeIntervalSince(foregroundAt) >= Self.after
-    }
-}
-// The same rule for a page's own reading (a history, the processes, a session's screen): its misses, counted from its
-// first, with the app's grace after coming back to the front.
-struct MissClock {
-    private var since: Date?
-    private var count = 0
-    mutating func hit() { since = nil; count = 0 }
-    @MainActor mutating func miss() -> Bool {
-        let now = Date()
-        if since == nil { since = now }
-        count += 1
-        return count >= 2 && now.timeIntervalSince(since!) >= Reach.after && now.timeIntervalSince(Reach.shared.foregroundAt) >= Reach.after
-    }
 }

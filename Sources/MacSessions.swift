@@ -56,6 +56,8 @@ struct SessionTerminal: View {
     @State private var message = ""
     @FocusState private var typing: Bool
     @State private var misses = MissClock()
+    // The note says why nothing has come yet, and goes when it does.
+    @State private var unheard = false
     @State private var note: String?
     // A send that didn't reach the session: said until the next one that does, with what was typed put back in the box.
     @State private var sendFailed: String?
@@ -124,14 +126,14 @@ struct SessionTerminal: View {
             if model.pose == "sessionstale" { stale = true; lastRead = Date().addingTimeInterval(-130); return }
             if model.pose == "sessionfail", sendFailed == nil { message = "run the tests again and tell me what fails"; sendFailed = "Not sent: \(Phrase.macAway) Your message is back in the box." }
             if stale { withAnimation(Motion.quick) { stale = false } }
-            if note == Phrase.macAway { note = nil }
+            if unheard { unheard = false; note = nil }
         }
         catch is CancellationError {}
         catch is DecodingError { misses.hit() }
         // Only after 8 s without an answer (MissClock): one missed screen said it at once.
         catch {
             guard misses.miss() else { return }
-            if loaded { if !stale { withAnimation(Motion.quick) { stale = true } } } else { note = Phrase.macAway }
+            if loaded { if !stale { withAnimation(Motion.quick) { stale = true } } } else { unheard = true; note = Reach.shared.why.words }
         }
     }
     // One after another, in the order pressed: ↓ then Enter must never reach the Mac as Enter then ↓.
@@ -149,7 +151,7 @@ struct SessionTerminal: View {
                 if sendFailed != nil { withAnimation(Motion.quick) { sendFailed = nil } }
             } catch {
                 if let restore { message = message.isEmpty ? restore : restore + "\n" + message }
-                let why = MacFiles.unreachable(error) ? Phrase.macAway : AppModel.say(error)
+                let why = AppModel.say(error)
                 withAnimation(Motion.quick) { sendFailed = restore != nil ? "Not sent: \(why) Your message is back in the box." : why }
             }
         }

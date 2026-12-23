@@ -10,6 +10,7 @@ import UIKit.UIGestureRecognizerSubclass
 struct MacProApp: App {
     @StateObject private var model = AppModel()
     @Environment(\.scenePhase) private var phase
+    @State private var awaySince: Date?
     #if canImport(UIKit)
     // Only for the notification token iOS hands to an app delegate.
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
@@ -21,6 +22,17 @@ struct MacProApp: App {
                 .otaOffer(model)
                 .preferredColorScheme(.dark)   // black, like the machine and the web dashboard
                 .onChange(of: phase) { _, p in
+                    // Back from being away: on new connections, the old ones may be dead and a request on one waits out its
+                    // whole limit. (A glance at Control Center only makes it inactive, and changes nothing.)
+                    if p == .background { awaySince = Date() }
+                    if p == .active, let a = awaySince {
+                        awaySince = nil
+                        if Date().timeIntervalSince(a) > 5 {
+                            Wire.shared.renew()
+                            // Whether the music is still on, whatever tab is up: "Playing on …" goes with it.
+                            if MacMusicStore.shared.available, MacConsole.pose.isEmpty { Task { await MacMusicStore.shared.read(model) } }
+                        }
+                    }
                     // Coming to the front is arriving, as a tab coming forward is: the first readings are simply there, not
                     // rolled in while the page is still being drawn.
                     if p == .active { AppModel.arrivedAt = Date(); Reach.shared.cameForward(); model.start(); PushToken.share(model.api) } else { model.stop(); UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: AppModel.leftAtKey) }
@@ -71,7 +83,7 @@ struct MacProApp: App {
         // Usage near its limit: the Claude tab, scrolled to the usage.
         // Claude needs signing in (claude-auth.js): the Claude tab, with the sign-in sheet over it.
         if id.hasPrefix("claude:") { model.tab = 2; model.claudeSignIn = true; return }
-        if id.hasPrefix("session:") { model.openSession(key: String(id.dropFirst(8))) } else if id.hasPrefix("usage:") { model.show(tab: 3) } else if id == "ios:waiting" { model.tab = 1 } else { model.tab = 0 }
+        if id.hasPrefix("session:") { model.openSession(key: String(id.dropFirst(8))) } else if id.hasPrefix("usage:") || id.hasPrefix("credits:") { model.show(tab: 3) } else if id == "ios:waiting" { model.tab = 1 } else { model.tab = 0 }
     }
     // The build's tour of the five tabs (-pose tour), once the Mac has first answered, so each first visit draws the tab
     // whole and its cost is read off the log: Status first, then the Dashboard, the rest, and all of them again.
@@ -560,7 +572,13 @@ struct FailText: View {
     }
 }
 
-// A pushed page reads from the Mac on its own. When the Mac stops answering (8 s of misses, MissClock), the page says so
+// Why something hasn't come, where it would be (Reach.why): the Mac out of reach, restarting, or only slow with this.
+struct AwayLabel: View {
+    @ObservedObject private var reach = Reach.shared
+    var body: some View { Label(reach.why.words, systemImage: reach.why.symbol) }
+}
+
+// A pushed page reads from the Mac on its own. When its readings stop (25 s of misses, MissClock), the page says so
 // in one line with how old what it shows is, dims it, and takes nothing that would act on it: a session could be answered
 // or a process quit against a screen that was minutes old and looked live (audit, 2026-11-10).
 struct StaleLine: View {
@@ -571,7 +589,9 @@ struct StaleLine: View {
     }
     var body: some View {
         TimelineView(.periodic(from: .now, by: 5)) { c in
-            Label(lastRead.map { "Last read \(Self.ago($0, now: c.date)) · \(Phrase.macAwayShort)" } ?? Phrase.macAway, systemImage: "wifi.exclamationmark")
+            // Why, as it stands now: the Mac gone, its dashboard restarting, or only slow with this page.
+            let why = Reach.shared.why
+            Label(lastRead.map { "Last read \(Self.ago($0, now: c.date)) · \(why.short)" } ?? why.words, systemImage: why.symbol)
                 .font(.footnote.weight(.medium)).foregroundStyle(.orange).monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -831,7 +851,7 @@ struct Notice: View {
         } else if let p = model.problem, !model.problemPutAway {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 8) {
-                    Label(p, systemImage: "wifi.exclamationmark").foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
+                    Label(p, systemImage: noticeState.why.symbol).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
                     // One ✕, full strength, a 44 pt target: put away, the card comes back with the next run of misses.
                     Button { withAnimation(Motion.quick) { model.problemPutAway = true } } label: {
                         Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(.primary).frame(width: 44, height: 30).contentShape(Rectangle())
@@ -839,7 +859,7 @@ struct Notice: View {
                     .buttonStyle(.plain).accessibilityLabel("Dismiss")
                 }
                 HStack(spacing: 10) {
-                    Button("Open Tailscale") { if let u = URL(string: "tailscale://") { openURL(u) } }.buttonStyle(.bordered)
+                    if noticeState.why.checkTailscale { Button("Open Tailscale") { if let u = URL(string: "tailscale://") { openURL(u) } }.buttonStyle(.bordered) }
                     Button {
                         Task { retrying = true; await model.refresh(); retrying = false }
                     } label: {
@@ -1802,7 +1822,8 @@ struct QuickActions: View {
                 busy.insert("copy")
                 Task {
                     defer { busy.remove("copy") }
-                    guard let t = try? await model.api.clipboard() else { fail("copy", Phrase.macAway); return }
+                    let t: String
+                    do { t = try await model.api.clipboard() } catch { fail("copy", AppModel.say(error)); return }
                     // The Mac only hands over text: a copied picture or file reads as nothing, so "empty" would be wrong.
                     if t.isEmpty { fail("copy", "No text on the Mac’s clipboard"); return }
                     #if canImport(UIKit)
@@ -1824,7 +1845,7 @@ struct QuickActions: View {
                 busy.insert("send")
                 Task {
                     defer { busy.remove("send") }
-                    do { try await model.api.setClipboard(t); succeed("send") } catch { fail("send", Phrase.macAway) }
+                    do { try await model.api.setClipboard(t); succeed("send") } catch { fail("send", AppModel.say(error)) }
                 }
             }
         }
@@ -2157,6 +2178,7 @@ struct AppsTab: View {
             // Updates first, as in the App Store, then what's on the iPhone.
             // Updates are for apps he added himself; his own three come from TestFlight, which updates them (2026-11-10).
             if let seed = s.iosApps {
+                AppleSignInSection(seed: seed)
                 if seed.apps.contains(where: { $0.own && !$0.testFlight }) { UpdatesSection(seed: seed) }
                 SeedSection(seed: seed)
             }
@@ -3218,7 +3240,9 @@ struct ControlTab: View {
             let e = await work()
             busy.remove(key)
             // Said with what it was that didn't happen: a bare "Can’t reach the Mac" under a red row read as another row.
-            if let e { withAnimation(Motion.quick) { fails[key] = Self.undone(key) + e }; return }
+            // With no answer it isn't known, and "Not typed" would be a guess.
+            let unsure = e == APIError.unsure || e?.hasPrefix("The Mac didn’t answer") == true
+            if let e { withAnimation(Motion.quick) { fails[key] = unsure ? e : Self.undone(key) + e }; return }
             withAnimation(Motion.quick) { _ = ticked.insert(key) }
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             withAnimation(Motion.quick) { _ = ticked.remove(key) }
@@ -3580,14 +3604,11 @@ struct SeedSection: View {
     @State private var linking = false
     @State private var link = ""
     @State private var uploading = false
-    // What went wrong, said in the row it happened to.
-    @State private var rowFail: [String: String] = [:]
     // The TestFlight tip, shown once until he puts it away.
     @AppStorage("tfAutoTipDone") private var autoTipDone = false
     @State private var addFail: String?
-    // A link, or an install, on its way to the Mac: its button waits and can't be pressed again.
+    // A link on its way to the Mac: its button waits and can't be pressed again.
     @State private var getting = false
-    @State private var seedAsked: String?
     @ObservedObject private var ota = OTAInstaller.shared
 
     static func daysLeft(_ a: Status.SeedApp) -> Int? {
@@ -3624,32 +3645,10 @@ struct SeedSection: View {
         if OTAInstaller.isThisApp(a), a.build == OTAInstaller.thisBuild, ["waiting", "update"].contains(a.state) {
             return ("Build \(a.build)" + (daysLeft(a).flatMap(Self.left).map { " · " + $0.0 } ?? ""), .secondary)
         }
-        switch a.state {
-        case "installing": return ("Installing build \(a.build)…", .secondary)
-        case "waiting" where otaLink(a) != nil:
-            return ota.wasOpened(a) ? ("Build \(a.build) sent to this iPhone", .secondary) : ("Build \(a.build) is ready", .secondary)
-        case "waiting": return ("Build \(a.build) installs on home Wi-Fi", .secondary)
-        case "failed": return ("\(build) · Install failed", .red)
-        case "missing": return ("Not on this iPhone", .orange)
-        case "update": return ("Build \(a.build) is ready", .secondary)
-        case "external": return ("Installed outside the Mac", .secondary)
-        case "unknown": return (build, .secondary)
-        default:
-            guard let days = daysLeft(a), let l = Self.left(days) else { return (build, .secondary) }
-            return (days > 0 ? "\(build) · \(l.0)" : "\(build) · Expired", l.1)
-        }
-    }
-    // A newer build signed for this iPhone installs over the air, at home or away: the Mac's link, opened here.
-    func otaLink(_ a: Status.SeedApp) -> URL? {
-        guard a.own, ["waiting", "update"].contains(a.state), let s = a.ota, !s.isEmpty,
-              !(OTAInstaller.isThisApp(a) && a.build == OTAInstaller.thisBuild) else { return nil }
-        return URL(string: s)
-    }
-    // Renewal is automatic, so a button only when something needs doing.
-    func needsHand(_ a: Status.SeedApp) -> Bool {
-        if ["missing", "update", "failed"].contains(a.state) { return true }
-        if let d = daysLeft(a) { return d <= 1 }
-        return false
+        // Everything else by the one rule (InstallStand): what the Mac has, what the phone has, and what's in the way.
+        if a.state == "external" { return ("Installed outside the Mac", .secondary) }
+        let st = a.stand(in: seed)
+        return (st.line, st.tone.color)
     }
     var body: some View {
         // Updates have their own section above, App Store style; here, what's on the iPhone.
@@ -3668,30 +3667,13 @@ struct SeedSection: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(a.name).font(.headline)
                         Text(l.0).font(.subheadline).foregroundStyle(l.1).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                        if !a.message.isEmpty { Text(a.message).font(.footnote).foregroundStyle(.secondary).lineLimit(3) }
-                        if let f = rowFail[a.id] { Text(f).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+                            .contentTransition(.numericText()).animation(Motion.fade, value: l.0)
+                        if a.testFlight { if !a.message.isEmpty { Text(a.message).font(.footnote).foregroundStyle(.secondary).lineLimit(3) } }
+                        else if a.own { InstallNote(app: a, stand: a.stand(in: seed)) }
                     }
                     Spacer(minLength: 8)
-                    if ota.current?.file == a.id { ProgressView().frame(width: 84) }
-                    else if otaLink(a) != nil, !ota.wasOpened(a) {
-                        // The way in now: a filled capsule, the one thing on the row to tap.
-                        Button("Install") { ota.install([a]) }
-                            .rowCapsule()
-                            .disabled(ota.running)
-                            .accessibilityLabel("Install \(a.name) build \(a.build)")
-                    }
-                    // At home the Mac installs it straight away. Away, every app gets its over-the-air link once the Mac has
-                    // signed it, so until then there's nothing to press (the footer says it's on its way).
-                    else if a.own, needsHand(a), seed.reachable {
-                        Button(a.state == "missing" ? "Install" : a.state == "update" ? "Update" : "Renew") {
-                            rowFail[a.id] = nil
-                            seedAsked = a.id
-                            Task { rowFail[a.id] = await model.run("ios-seed", ["file": a.file]); seedAsked = nil }
-                        }
-                        .rowCapsule(prominent: false)
-                        .disabled(!seed.seeding.isEmpty || seedAsked != nil)
-                        .opacity(seedAsked == a.id ? 0 : 1).overlay { if seedAsked == a.id { ProgressView() } }
-                    }
+                    // Install, Update, Sign In or Try Again: the one thing his tap can do, at home or away.
+                    if a.own, !a.testFlight { InstallKey(app: a, stand: a.stand(in: seed), seeding: !seed.seeding.isEmpty) }
                 }
                 .padding(.vertical, 6)
                 // In its own colours: the list's button style tints its whole label, and .primary resolved to that tint
@@ -3775,13 +3757,8 @@ struct SeedSection: View {
             if let f = seed.fetch, f.state == "failed" { Text(f.message).font(.footnote).foregroundStyle(.red) }
             if let addFail { FailText(addFail) }
         } header: { Text("On this iPhone") } footer: {
-            // Said only when it matters. The Mac signs every app ahead of time with his developer team, his own and any he
-            // adds, and each installs over the air from anywhere; an app away from home without its link yet is still
-            // being signed. Then one quiet line about where added apps come from.
+            // One quiet line about where added apps come from. (An app still being got ready says so in its own row.)
             VStack(alignment: .leading, spacing: 6) {
-                if !seed.reachable, seed.apps.contains(where: { $0.own && needsHand($0) && otaLink($0) == nil }) {
-                    Text("Still being signed on the Mac. Install will be ready in a minute.")
-                }
                 Text("An app you add runs as one of your own, so add only apps from places you trust.")
             }
         }

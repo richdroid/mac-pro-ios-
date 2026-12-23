@@ -155,6 +155,24 @@ struct TVGlance: Decodable, Equatable {
 // What the Mac said an action did: done with its words, or why not.
 struct MacActionResult: Decodable, Equatable {
     var ok: Bool?; var say: String?; var error: String?; var pending: Bool?; var command: String?
+    // No answer came: whether it happened isn't known, and the next reading is what tells.
+    var unheard = false
+    // The music session as it stands after the press, where the route sends it.
+    var session: MacSession?
+    // The volume as the Mac set it, with its own time for it (/api/mac/music/volume).
+    var volume: MacSession.Volume?
+    // The answer's code and the reason the Mac's dashboard gave with a refusal, for the few that act on them.
+    var code: Int?; var reason: String?
+    enum CodingKeys: String, CodingKey { case ok, say, error, pending, command, session, volume, reason }
+    init(ok: Bool? = nil, say: String? = nil, error: String? = nil, pending: Bool? = nil, command: String? = nil, unheard: Bool = false) {
+        self.ok = ok; self.say = say; self.error = error; self.pending = pending; self.command = command; self.unheard = unheard
+    }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        ok = try? c.decodeIfPresent(Bool.self, forKey: .ok); say = try? c.decodeIfPresent(String.self, forKey: .say); error = try? c.decodeIfPresent(String.self, forKey: .error)
+        pending = try? c.decodeIfPresent(Bool.self, forKey: .pending); command = try? c.decodeIfPresent(String.self, forKey: .command); session = try? c.decodeIfPresent(MacSession.self, forKey: .session)
+        volume = try? c.decodeIfPresent(MacSession.Volume.self, forKey: .volume); reason = try? c.decodeIfPresent(String.self, forKey: .reason)
+    }
     var done: Bool { ok == true }
 }
 
@@ -172,7 +190,8 @@ extension API {
         guard code == 200 else { throw APIError.status(code) }
         let v = try JSONDecoder().decode(T.self, from: d)
         // Kept, so the page (and the Dashboard's tile) opens on what the Mac last said, then quietly updates.
-        if !path.contains("?") { FeedCache.save(path, d) }
+        // (?fresh is the same feed read anew, so it is kept as the feed's last word too.)
+        if !path.contains("?") || path.hasSuffix("?fresh") { FeedCache.save(path.replacingOccurrences(of: "?fresh", with: ""), d) }
         return v
     }
     // An action. Only a request that never got an answer throws; a refusal comes back as the Mac's reason.
@@ -188,8 +207,19 @@ extension API {
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 404, (try? JSONDecoder().decode(MacActionResult.self, from: d))?.error == nil { return MacActionResult(ok: false, error: "The Mac doesn’t know how to do that yet.") }
         var a = (try? JSONDecoder().decode(MacActionResult.self, from: d)) ?? MacActionResult(ok: false, error: code == 200 ? APIError.badResponse.localizedDescription : APIError.say(code))
-        if code != 200 { a.ok = false; if a.error == nil { a.error = a.say ?? APIError.say(code) } }
+        if code != 200 {
+            a.ok = false
+            // The dashboard restarting, or a fault of its own, in words of ours; a refusal in the Mac's.
+            a.error = a.error == nil && a.say != nil && !Wire.noDashboard(code, d) ? a.say : AppModel.say(APIError.reply(code, d))
+        }
+        a.code = code
+        a.error = a.error.map(APIError.plain); a.say = a.say.map(APIError.plain)
         return a
+    }
+    // The same, with a request that never got its answer put into words too, for a press that says what came of it.
+    func macTell(_ path: String, _ body: [String: Any], timeout: TimeInterval = 60) async -> MacActionResult {
+        do { return try await macDo(path, body, timeout: timeout) }
+        catch { return MacActionResult(ok: false, error: AppModel.say(error), unheard: MacFiles.unreachable(error)) }
     }
 }
 
@@ -216,6 +246,7 @@ final class FeedReader<T: Decodable & Equatable>: ObservableObject {
     @Published var unsupported = false
     let path: String
     private var misses = MissClock()
+    private var missed = false
     // The first reading lands as it is, with no fade over the waiting card (the Sound card's slider showed two thumbs
     // crossing, 12-21).
     private let firstStill: Bool
@@ -231,10 +262,16 @@ final class FeedReader<T: Decodable & Equatable>: ObservableObject {
         if MacConsole.pose.isEmpty || seedInPose, let d = FeedCache.load(path) { value = try? JSONDecoder().decode(T.self, from: d) }
     }
     func set(_ v: T) { value = v; lastRead = Date(); away = false }
+    // Each reading is numbered: one that lands after a newer one is dropped, so a slow answer never puts an old volume
+    // or output back.
+    private var seq = 0, applied = 0
     func read(_ api: API, query: String = "") async {
+        seq += 1; let mine = seq
         do {
             let v: T? = try await api.macFeed(path + query)
-            misses.hit(); away = false
+            guard mine > applied else { return }
+            applied = mine
+            misses.hit(); missed = false; away = false
             guard let v else { unsupported = true; return }
             unsupported = false
             if still || (value == nil && firstStill) { if v != value { value = v } } else if v != value { withAnimation(Motion.quick) { value = v } }
@@ -245,14 +282,16 @@ final class FeedReader<T: Decodable & Equatable>: ObservableObject {
             // An answer this build can't read is a bridge that doesn't have the feed in this shape: not shown.
             unsupported = value == nil
         } catch {
+            missed = true
             if misses.miss() { away = true }
         }
     }
-    func loop(_ model: AppModel, every: Double) async {
+    func loop(_ model: AppModel, every: Double, query: String = "") async {
         while !Task.isCancelled {
             // Not under the Mac's screen, which has the link to itself while it's open.
-            if !model.screenOpen { await read(model.api) }
-            try? await Task.sleep(nanoseconds: UInt64((away ? min(every, 4) : every) * 1e9))
+            if !model.screenOpen { await read(model.api, query: query) }
+            // One that didn't come is asked for again soon, not a whole turn later.
+            try? await Task.sleep(nanoseconds: UInt64((away || missed ? min(every, 3) : every) * 1e9))
         }
     }
 }
@@ -1081,7 +1120,7 @@ struct UpdatesView: View {
             Section { HStack { ProgressView(); Text("Reading what’s installed…").foregroundStyle(.secondary) } }
         } else if embedded {
             // Something always there on the merged page, to carry its reads (see body).
-            Section { Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary) } header: { Text("macOS updates") }
+            Section { AwayLabel().foregroundStyle(.secondary) } header: { Text("macOS updates") }
         }
     }
     func loop() async {

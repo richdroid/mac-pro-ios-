@@ -27,6 +27,21 @@ final class OTAInstaller: ObservableObject {
     @Published var wanted = false
     // Whether the app is in front, from the scene: iOS's "Install" question makes it inactive while it's up.
     var away = false
+    // Asked every second how a press is going, and which address it went to (OTAOffer hands it over).
+    weak var model: AppModel?
+    // How each press is going, from iOS's own fetches of the copy (the Mac sees them): starting, how far, sent, or why
+    // not. His press used to be taken for done the moment the link opened, whatever came of it (12-21).
+    @Published private(set) var ways: [String: InstallStand.Way] = [:]
+    // What the Mac said to a press it turned down (the Wi-Fi install, Try Again), under that app's row.
+    @Published private(set) var saying: [String: String] = [:]
+    func say(_ id: String, _ t: String?) { if saying[id] != t { withAnimation(Motion.quick) { saying[id] = t } } }
+    private var watches: [String: Task<Void, Never>] = [:]
+    private var backAt = Date.distantPast
+    func cameBack() { backAt = Date() }
+    // Gone from the app: what a finished press said goes too, and the Mac's own word stands when he's back.
+    func left() { saying = [:]; ways = ways.filter { switch $0.value { case .starting, .downloading: return true; default: return false } } }
+    // Apple's sign-in on the Mac, its sheet (MacInstalls.swift).
+    @Published var appleSignIn = false
     // Offered once each time the app comes to the front, never again while the installs come and go.
     var offeredThisVisit = false
 
@@ -37,7 +52,7 @@ final class OTAInstaller: ObservableObject {
     // at that build, is done whatever the Mac (which can't see the phone away from home) still says.
     static func ready(_ s: Status?) -> [Status.SeedApp] {
         (s?.iosApps?.apps ?? []).filter { a in
-            guard a.own, !(a.ota ?? "").isEmpty, ["waiting", "update"].contains(a.state) else { return false }
+            guard a.own, !(a.ota ?? "").isEmpty, ["waiting", "update"].contains(a.state), !a.firstCopy else { return false }
             return !(isThisApp(a) && thisBuild == a.build)
         }
     }
@@ -77,13 +92,18 @@ final class OTAInstaller: ObservableObject {
         let items = apps.sorted { !Self.isThisApp($0) && Self.isThisApp($1) }
             .compactMap { a in URL(string: a.ota ?? "").map { Item(file: a.id, name: a.name, build: a.build, link: $0) } }
         guard !items.isEmpty else { return }
+        for i in items { ways[i.file] = .starting; saying[i.file] = nil }
         queue = items; step = 0
         Task {
             for (i, item) in items.enumerated() {
                 step = i
-                Self.open(item.link)
-                markOpened(item)
-                if i < items.count - 1, !(await answered()) { break }
+                if await Self.open(item.link) { follow(item) }
+                else { ways[item.file] = .failed("This iPhone didn’t open the installer. Try again."); Haptic.fire(.fail); continue }
+                if i < items.count - 1, !(await answered()) {
+                    // He left for another app: the ones not asked for yet keep their own buttons.
+                    for rest in items[(i + 1)...] { ways[rest.file] = nil }
+                    break
+                }
             }
             // The last question stays marked a moment, so the card doesn't snap back the instant it's asked.
             try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -103,10 +123,46 @@ final class OTAInstaller: ObservableObject {
         return !away
     }
 
-    private static func open(_ url: URL) {
+    // Whether iOS took the link. (-pretendInstaller YES, the build's films only: a simulator has no installer.)
+    private static func open(_ url: URL) async -> Bool {
+        if UserDefaults.standard.bool(forKey: "pretendInstaller") { return true }
         #if canImport(UIKit)
-        UIApplication.shared.open(url)
+        return await UIApplication.shared.open(url)
+        #else
+        return false
         #endif
+    }
+
+    // One press followed to its end: what the Mac has seen iOS fetch, asked every second, turned into the row's words
+    // (InstallStand.follow). An older Mac can't say: the press is remembered as before, and no more is claimed.
+    private func follow(_ item: Item) {
+        watches[item.file]?.cancel()
+        let began = Date()
+        watches[item.file] = Task { [weak self] in
+            while !Task.isCancelled, let self, let model = self.model, Date().timeIntervalSince(began) < 1800 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return }
+                let w: InstallWay
+                do { w = try await model.api.installWay(item.file) }
+                catch APIError.status(404) { self.markOpened(item); self.ways[item.file] = nil; return }
+                catch {
+                    // The Mac itself out of reach: said, once it has been for a while, rather than a spinner for good.
+                    if self.away || Date().timeIntervalSince(began) < 30 || model.problem == nil { continue }
+                    self.ways[item.file] = .failed(AppModel.say(error)); return
+                }
+                guard let next = InstallStand.follow(state: w.state, ago: w.ago / 1000, got: w.got, size: w.size, began: Date().timeIntervalSince(began),
+                                                     back: Date().timeIntervalSince(self.backAt), asking: self.away, byLink: model.route == "public link") else { continue }
+                if self.ways[item.file] != next { self.ways[item.file] = next }
+                switch next {
+                case .sent: self.markOpened(item); Haptic.fire(.done); await model.refresh(); return
+                case .failed: Haptic.fire(.fail); return
+                // Left unanswered: watched three minutes more, in case it was only slow, then let be.
+                case .quiet where Date().timeIntervalSince(began) > 180: return
+                default: break
+                }
+            }
+            if !Task.isCancelled { self?.ways[item.file] = nil }
+        }
     }
 }
 
@@ -136,14 +192,16 @@ struct OTAOffer: ViewModifier {
             }
             .onChange(of: phase) { _, p in
                 ota.away = p != .active
-                if p == .background { ota.offeredThisVisit = false }
+                if p == .active { ota.cameBack() }
+                if p == .background { ota.offeredThisVisit = false; ota.left() }
                 if p == .active { consider() }
             }
             .onReceive(model.statusStore.$status) { retrigger($0) }
             .onChange(of: model.gotFresh) { retrigger(model.status) }
             .onChange(of: trigger) { consider() }
             .onChange(of: ota.wanted) { consider() }
-            .onAppear { consider() }
+            .sheet(isPresented: $ota.appleSignIn) { AppleSignInSheet().environmentObject(model) }
+            .onAppear { ota.model = model; consider() }
     }
     private func consider() {
         guard phase == .active, !ota.running, model.gotFresh, model.problem == nil else { return }
@@ -235,17 +293,15 @@ struct UpdatesSection: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject private var ota = OTAInstaller.shared
     let seed: Status.SeedStatus
-    @State private var fails: [String: String] = [:]
-    // An install asked of the Mac and not answered yet: its button waits.
-    @State private var seedAsked: String?
-
     // Everything of his with a newer build than the phone's, whether it can go over the air now or only on home Wi-Fi.
     // One already sent to this iPhone over the air is done as far as he's concerned: away from home the Mac can't see the
     // phone to know, and "Update" on it all shift would ask him to do again what he did (designer HOLD, 2026-11-07).
     @MainActor static func updates(_ seed: Status.SeedStatus) -> [Status.SeedApp] {
         seed.apps.filter { a in
             guard a.own, ["waiting", "update", "installing"].contains(a.state) else { return false }
-            if a.state != "installing", link(a) != nil, OTAInstaller.shared.wasOpened(a) { return false }
+            if a.state == "waiting", link(a) != nil, OTAInstaller.shared.wasOpened(a) { return false }
+            // Never on this iPhone yet: it's under On this iPhone, with Install.
+            if a.firstCopy, a.state != "installing" { return false }
             return !(OTAInstaller.isThisApp(a) && a.build == OTAInstaller.thisBuild)
         }
     }
@@ -287,65 +343,37 @@ struct UpdatesSection: View {
             .place("update-\(a.id)")
     }
     func rowBody(_ a: Status.SeedApp) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let stand = a.stand(in: seed)
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
                 AppIcon(app: a, size: 58)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(a.name).font(.headline)
-                    // Folded, the column between the icon and the capsule is about 150 pt: each line fits whole, shrinking a
-                    // little rather than being cut off.
-                    Text(Self.when(a)).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                    // Why its capsule is dimmed, on a line of its own.
-                    if Self.link(a) == nil && !seed.reachable && a.state != "installing" {
-                        Text("On home Wi-Fi").font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                    // Folded, the column between the icon and the capsule is about 150 pt: the day goes first, and what's
+                    // left fits whole, shrinking a little rather than being cut off.
+                    ViewThatFits(in: .horizontal) {
+                        if let day = Self.day(a), stand.act != .busy || a.sign?.state == "working" { Text("\(stand.line) · \(day)").lineLimit(1) }
+                        Text(stand.line).lineLimit(1).minimumScaleFactor(0.8)
                     }
+                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                    .contentTransition(.numericText()).animation(Motion.fade, value: stand.line)
                 }
                 // As tall as its lines, so a third line never shrinks the others; only a narrow column scales them.
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                button(a)
+                InstallKey(app: a, stand: stand, seeding: !seed.seeding.isEmpty)
             }
-            if let f = fails[a.id] { Text(f).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+            InstallNote(app: a, stand: stand)
             if let notes = a.notes, !notes.isEmpty { WhatsNew(notes: notes) }
         }
         .padding(.vertical, 6)
     }
 
-    @ViewBuilder func button(_ a: Status.SeedApp) -> some View {
-        if a.state == "installing" || ota.current?.file == a.id {
-            ProgressView().controlSize(.regular).frame(width: 84)
-        } else if Self.link(a) != nil {
-            Button("Update") { ota.install([a]) }
-            .rowCapsule()
-            .disabled(ota.running)
-            .accessibilityLabel("Update \(a.name) to build \(a.build)")
-        } else if seed.reachable {
-            // At home, before the Mac has a copy signed ahead: the Mac installs it over Wi-Fi.
-            Button {
-                fails[a.id] = nil; seedAsked = a.id
-                Task { fails[a.id] = await model.run("ios-seed", ["file": a.file]); seedAsked = nil }
-            } label: { Text("Update") }
-            .rowCapsule()
-            .disabled(!seed.seeding.isEmpty || seedAsked != nil)
-            .opacity(seedAsked == a.id ? 0 : 1).overlay { if seedAsked == a.id { ProgressView() } }
-        } else {
-            // No copy signed ahead yet, away from home: the capsule is there, dimmed, and the row says when it goes.
-            Text("Update").font(.subheadline.weight(.bold))
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(.white.opacity(0.08), in: Capsule()).foregroundStyle(.secondary)
-                .accessibilityLabel("\(a.name) updates on home Wi-Fi")
-        }
-    }
-
-    // "Build 178 · Today", as the App Store dates each update.
-    static func when(_ a: Status.SeedApp) -> String {
-        var parts = ["Build \(a.build)"]
-        if let ms = a.builtAt, ms > 0 {
-            let d = Date(timeIntervalSince1970: ms / 1000), cal = Calendar.current
-            parts.append(cal.isDateInToday(d) ? "Today" : cal.isDateInYesterday(d) ? "Yesterday" : d.formatted(.dateTime.month(.abbreviated).day()))
-        }
-        return parts.joined(separator: " · ")
+    // "Today", as the App Store dates each update; nil when the Mac doesn't say when it came.
+    static func day(_ a: Status.SeedApp) -> String? {
+        guard let ms = a.builtAt, ms > 0 else { return nil }
+        let d = Date(timeIntervalSince1970: ms / 1000), cal = Calendar.current
+        return cal.isDateInToday(d) ? "Today" : cal.isDateInYesterday(d) ? "Yesterday" : d.formatted(.dateTime.month(.abbreviated).day())
     }
 }
 

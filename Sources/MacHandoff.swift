@@ -36,6 +36,8 @@ enum MacDeepLink {
         case "disk":
             model.tab = 0; model.history = .disk
         case "health", "everything":
+            // The part it names, open on the page.
+            MacHealthView.asked = parts.first
             model.tab = 5; model.macPage = .health
         case "control":
             // The Mac's pages are Control's (the Dashboard is the remote for the Mac's screen, 2026-11-21).
@@ -52,6 +54,8 @@ enum MacDeepLink {
             case "files", "downloads": model.macPage = .files
             case "desktop": model.macPage = .desktop
             case "documents": model.macPage = .documents
+            // The Console's Processes: a page of Status here (it landed on Control's own list).
+            case "processes": model.tab = 0; model.processes = .cpu
             default: model.macPage = nil
             }
         case "macos", "updates":

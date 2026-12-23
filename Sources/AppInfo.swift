@@ -77,6 +77,7 @@ struct AppInfoView: View {
         _answer = State(initialValue: Self.known[file])
     }
 
+    @ObservedObject private var ota = OTAInstaller.shared
     private var app: Status.SeedApp? { seeds.seed?.apps.first { $0.file == file } }
     private var info: IPADetails? { answer?.info }
     private var history: OutsideHistory? { answer?.history.flatMap { $0.entries.isEmpty ? nil : $0 } }
@@ -140,31 +141,34 @@ struct AppInfoView: View {
 
     // The app as its row shows it: icon, name, version, and how it stands on this iPhone; Update when a newer copy is ready.
     func header(_ app: Status.SeedApp) -> some View {
-        let line = Self.standing(app)
-        return HStack(spacing: 14) {
+        let stand = app.stand(in: seeds.seed)
+        return VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 14) {
             AppIcon(app: app, size: 58)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.name).font(.title3.weight(.bold)).lineLimit(2)
                 Text(Self.versionLine(app.version.isEmpty ? info?.version ?? "" : app.version, app.build.isEmpty ? info?.build ?? "" : app.build)).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                if let line { Text(line.0).font(.subheadline).foregroundStyle(line.1).monospacedDigit() }
+                if let line = Self.standing(app, stand) { Text(line.0).font(.subheadline).foregroundStyle(line.1).monospacedDigit() }
             }
             Spacer(minLength: 8)
-            if let seed = seeds.seed, UpdatesSection.updates(seed).contains(where: { $0.id == app.id }), UpdatesSection.link(app) != nil {
-                Button("Update") { OTAInstaller.shared.install([app]) }.rowCapsule()
-            }
+            // The row's own key; and with nothing newer waiting, the copy on the Mac put on again, for an install that didn't take.
+            if stand.act == .none, UpdatesSection.link(app) != nil { InstallKey(app: app, stand: InstallStand(line: stand.line, act: .install("Install Again", strong: false))) }
+            else { InstallKey(app: app, stand: stand, seeding: !(seeds.seed?.seeding ?? "").isEmpty) }
+        }
+        InstallNote(app: app, stand: stand)
         }
         .padding(.vertical, 4)
     }
     // How the app stands on this iPhone, in the On this iPhone row's own words. Nothing when the Mac can't tell (the
     // phone out of its sight before it ever installed it): "Not on this iPhone" there would be a guess.
-    static func standing(_ a: Status.SeedApp) -> (String, Color)? {
+    @MainActor static func standing(_ a: Status.SeedApp, _ stand: InstallStand) -> (String, Color)? {
+        // Under way, sent, or both builds when they differ, as the row says it.
+        if stand.act == .busy, a.sign?.state != "working" { return (stand.line, .secondary) }
         switch a.state {
-        case "installing": return ("Installing…", .secondary)
-        case "failed": return ("Install failed", .red)
         case "missing": return ("Not on this iPhone", .orange)
-        case "waiting", "update": return ("Build \(a.build) is ready", .secondary)
-        case "unknown": return nil
+        case "waiting", "update", "failed", "unknown", "installing": return a.phoneBuild.isEmpty ? nil : (stand.line, .secondary)
         default:
+            if a.sentAt != nil { return (stand.line, stand.tone.color) }
             guard let days = SeedSection.daysLeft(a), let l = SeedSection.left(days) else { return ("On this iPhone", .secondary) }
             return (days > 0 ? l.0 + " on this iPhone" : "Expired on this iPhone", l.1)
         }

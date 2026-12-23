@@ -191,7 +191,7 @@ extension API {
     private func report(_ r: URLRequest, accept: Set<Int> = [200]) async throws -> (MacReport, Int) {
         let (d, resp) = try await session.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard accept.contains(code) else { throw SendError.say(MacFiles.reason(code, d)) }
+        guard accept.contains(code) else { throw APIError.reply(code, d) }
         return (try JSONDecoder().decode(MacReport.self, from: d), code)
     }
     func macHealth(fresh: Bool = false) async throws -> MacReport { try await report(macRequest("/api/mac/health" + (fresh ? "?fresh" : ""), timeout: 30)).0 }
@@ -443,7 +443,12 @@ struct MacHealthView: View {
         self.model = model
         self.toRestart = toRestart
         _report = State(initialValue: Self.posed(model.pose)?.report ?? HealthSummary.shared.last)
+        if let p = Self.asked, let g = MacGroup.known.first(where: { $0.id == p || $0.parts.contains(p) }) {
+            _expanded = State(initialValue: [g.id]); _chosen = State(initialValue: g.id)
+        }
     }
+    // The part a link names (macproapp://health/tv): open as the page arrives; forgotten once it has.
+    static var asked: String?
     // A link's actions run here, in the part's own detail (flatten 12-22: they were on Connections, a page swapped over
     // this one): what's under way, what each said, and the question a restart asks.
     @State private var linkBusy: Set<String> = []
@@ -516,7 +521,12 @@ struct MacHealthView: View {
             }
             return Line(symbol: "power.circle", color: .secondary, title: "The Mac is restarting", detail: "Asked \(clock(since)) ago. It usually takes three to five minutes; each part below fills in as it comes back.")
         }
-        if away { return Line(symbol: "wifi.exclamationmark", color: .red, title: Phrase.macAwayShort, detail: "It may be restarting, or Tailscale may be off on this iPhone.") }
+        // Why, as the app knows it (Reach): out of reach only when it is.
+        if away {
+            let why = Reach.shared.why
+            let more = why == .away ? "It may be restarting, or Tailscale may be off on this iPhone." : why == .offline ? "It reconnects by itself." : why == .stranger ? why.words : "This page fills in by itself when it answers."
+            return Line(symbol: why.symbol, color: why == .away || why == .offline ? .red : .orange, title: why.short, detail: more)
+        }
         return nil
     }
 
@@ -951,6 +961,7 @@ struct MacHealthView: View {
         .pushedTitle(title)
         .animation(Motion.quick, value: report)
         .animation(Motion.quick, value: down)
+        .onAppear { Self.asked = nil }
         .taskInFront { await poll() }
         .taskInFront { await links.loop(model, every: 20) }
         .taskInFront { while !Task.isCancelled { try? await Task.sleep(nanoseconds: 1_000_000_000); now = Date() } }
@@ -1167,7 +1178,7 @@ struct RestartSection: View {
             do { let r = try await model.api.macChecks(); checks = r; Self.kept = (r, Date()); return }
             catch {
                 if MacFiles.unreachable(error), Date().timeIntervalSince(started) < 10 { try? await Task.sleep(nanoseconds: 2_000_000_000); continue }
-                failure = MacFiles.unreachable(error) ? Phrase.macAway : AppModel.say(error)
+                failure = AppModel.say(error)
                 return
             }
         }
@@ -1187,10 +1198,13 @@ struct RestartSection: View {
             // The Mac answers only once its restart script has run, so an answer that never arrived (a timeout, the link
             // dropping mid-request) doesn't mean nothing happened: it may be restarting, and the page watches for it.
             // Only a request that never left says "nothing was restarted".
-            if let u = error as? URLError, [.timedOut, .networkConnectionLost].contains(u.code) {
+            // (Its dashboard going down under the request is the same: a bare 502 is the restart cutting it off.)
+            var cut = false; if case APIError.status(let c) = error { cut = c == 502 || c == 504 }
+            if let u = error as? URLError, [.timedOut, .networkConnectionLost].contains(u.code) { cut = true }
+            if cut {
                 withAnimation(Motion.quick) { watch.asked(confirmed: false) }
             } else {
-                failure = MacFiles.unreachable(error) ? "Can’t reach the Mac. Nothing was restarted." : AppModel.say(error)
+                failure = MacFiles.unreachable(error) ? AppModel.say(error) + " Nothing was restarted." : AppModel.say(error)
             }
         }
     }

@@ -1,7 +1,7 @@
 name: Mac Pro Status frames (macpro-status-1223)
-# Branch only, removed before it merges: Status's frame times and its look at rest, this branch beside the one it was cut
-# from, with what has joined it since (51c85d5), and the build he has (344: 19a4401), in four postures side by side. ci/status-frames.sh has the films'
-# list. A commit tagged [hold] starts nothing; [only folded] (or side, portrait, open) films those alone.
+# Branch only, removed before it merges: Status's frame times and its look at rest, this branch beside the one it goes into
+# (ad66d5c) and the build he has (344: 19a4401), in four postures side by side. ci/status-frames.sh has the films' list.
+# A commit tagged [hold] starts nothing; [only folded] (or side, portrait, open) films those alone.
 on:
   push:
     branches: [macpro-status-1223]
@@ -39,7 +39,7 @@ jobs:
           brew install xcodegen
           mkdir -p dist apps
           here=$(pwd)
-          for b in new:$GITHUB_SHA now:51c85d5 b344:19a4401; do
+          for b in new:$GITHUB_SHA now:ad66d5c b344:19a4401; do
             n=${b%%:*}; t=$RUNNER_TEMP/$n
             git worktree add -q --detach "$t" "${b#*:}"
             cd "$t"

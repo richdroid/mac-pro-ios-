@@ -210,6 +210,8 @@ const macRoutes = (q, s, status, live) => { if (q.url.startsWith('/ios/icon/')) 
 http.createServer((q, s) => macRoutes(q, s, () => macStatus.replace('"healthBad":0', '"healthBad":0,"healthAt":' + (Date.now() - 240e3)))).listen(9001, '127.0.0.1').on('upgrade', (q, k) => mockScreen(q, k));
 // The same Mac with its display awake (round 3): Show on the Mac brings the app in front and says so.
 http.createServer((q, s) => macRoutes(q, s, () => macStatus.replace('"displayOn":false', '"displayOn":true'))).listen(9025, '127.0.0.1').on('upgrade', (q, k) => mockScreen(q, k));
+// The apps he added, a trouble a port (mock-installs.js, 9121 to 9126).
+require('./mock-installs.js')((q, s, status) => macRoutes(q, s, status), () => macStatus, (q, k) => mockScreen(q, k));
 // Round 5: the nightly install given up on (macOS page: "Start 26.7.3 again" takes him to the Upgrade section).
 http.createServer((q, s) => macRoutes(q, s, () => macStatus.replace('"status":"2026-11-13 03:32:47 HEALTHY: macOS 26.7.2 (25G332), OCLP 3.0.0-rc.5"', '"status":"2026-11-13 03:32:47 BLOCKED: macOS Tahoe 26.7.3-25G342 failed 4 times"'))).listen(9026, '127.0.0.1').on('upgrade', (q, k) => mockScreen(q, k));
 // The same Mac with its readings changing every second, as the real one's do, for the films of a page pulled past
@@ -311,6 +313,8 @@ http.createServer((q, s) => { if (q.url.startsWith('/ios/icon/')) return appIcon
 // A Mac with Apple Music's lyrics up (ci/mock-macpower.js reads the port): the Dashboard's Music section with its card aside.
 // 9061 also has nothing left on the Mac's screen, for Status without its notifications row.
 for (const p of [9061, 9062, 9063, 9064, 9065, 9066, 9067, 9068, 9069, 9070, 9071, 9072]) http.createServer((q, s) => macRoutes(q, s, () => p === 9061 ? macStatus.replace(/"macNotifications":\s*\d+/, '"macNotifications":0') : macStatus)).listen(p, '127.0.0.1');
+// The Mac's troubles, a port each (mock-link.js): restarting, busy, a dead connection, one slow page, music that stops answering.
+require('./mock-link.js')((q, s) => macRoutes(q, s, liveMacStatus, liveMacLive), (q, k) => mockScreen(q, k));
 // 12-12, Claude's sign-in (claude-auth.js on the bridge): 9081 signed in, 9082 ending in two days, 9083 needing sign-in
 // (with its Status banner row), 9084 the sheet's sign-in going through (signed in after the code), 9085 a code that didn't work.
 const authSignedAt = {};

@@ -118,7 +118,7 @@ struct ProcessesView: View {
     }
     @ViewBuilder func rowsBody(_ by: ProcessSort) -> some View {
         if report == nil {
-            if failed { Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary) }
+            if failed { AwayLabel().foregroundStyle(.secondary) }
             else { HStack { ProgressView(); Text("Connecting…").foregroundStyle(.secondary) } }
         }
         ForEach(rows(by)) { row($0, by: by).opacity(stale ? staleDim : 1).place($0.pid) }
@@ -242,7 +242,7 @@ struct ProcessesCard: View {
             .padding(.bottom, 6).id("procs.said")
             if let note { FailText(note).padding(.bottom, 4) }
             if report == nil {
-                if failed { Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary).padding(.vertical, 8) }
+                if failed { AwayLabel().foregroundStyle(.secondary).padding(.vertical, 8) }
                 // Eight rows' shapes at their real height, full width: the card arrived as a small pill in the middle and
                 // then grew (gate A 12-23 #8).
                 else {

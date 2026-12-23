@@ -63,6 +63,13 @@ struct Status: Decodable {
         var icon: String?
         // His three apps come from TestFlight now (state "testflight"): the build waiting there, when there is one.
         var tfBuild: String? = nil
+        // Getting it ready for this iPhone (12-23): "ready", "working", "signin", "waiting" (until nextAt, ms) or "failed",
+        // in words, and what had to be left out of it. Missing from an older Mac.
+        struct Ready: Decodable, Equatable { let state: String; var say: String?; var nextAt: Double?; var left: [String]? }
+        var sign: Ready? = nil
+        // Sent to this iPhone (ms) and not seen on it since; and one he added himself, last, whatever its build.
+        var sentAt: Double? = nil
+        var picked: Bool? = nil
         var id: String { file.isEmpty ? name : file }
         var testFlight: Bool { state == "testflight" }
         // A TestFlight build newer than the one on the phone, if any.
@@ -74,17 +81,22 @@ struct Status: Decodable {
         }
     }
     struct SeedStatus: Decodable {
-        let reachable: Bool; let via: String; let checkedAt: Double; let seeding: String; let fetch: Fetch?; let apps: [SeedApp]
-        init(reachable: Bool, via: String, checkedAt: Double, seeding: String, fetch: Fetch?, apps: [SeedApp]) {
+        // Apple's sign-in on the Mac, which new apps are signed with: "ok", "expired" or "out"; the apps waiting on it, by
+        // name; and how far a sign-in under way has got ("idle", "working", "code", "failed"). Nil from an older Mac.
+        struct Apple: Decodable, Equatable { let state: String; var blocks: String?; var step: String?; var say: String?; var needed: Bool { state != "ok" } }
+        let reachable: Bool; let via: String; let checkedAt: Double; let seeding: String; let fetch: Fetch?; let apps: [SeedApp]; let apple: Apple?
+        init(reachable: Bool, via: String, checkedAt: Double, seeding: String, fetch: Fetch?, apps: [SeedApp], apple: Apple? = nil) {
+            self.apple = apple
             self.reachable = reachable; self.via = via; self.checkedAt = checkedAt; self.seeding = seeding; self.fetch = fetch
             self.apps = Self.merged(apps)
         }
-        private enum CodingKeys: String, CodingKey { case reachable, via, checkedAt, seeding, fetch, apps }
+        private enum CodingKeys: String, CodingKey { case reachable, via, checkedAt, seeding, fetch, apps, apple }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             self.init(reachable: try c.decode(Bool.self, forKey: .reachable), via: try c.decode(String.self, forKey: .via),
                       checkedAt: try c.decode(Double.self, forKey: .checkedAt), seeding: try c.decode(String.self, forKey: .seeding),
-                      fetch: try c.decodeIfPresent(Fetch.self, forKey: .fetch), apps: try c.decode([SeedApp].self, forKey: .apps))
+                      fetch: try c.decodeIfPresent(Fetch.self, forKey: .fetch), apps: try c.decode([SeedApp].self, forKey: .apps),
+                      apple: (try? c.decodeIfPresent(Apple.self, forKey: .apple)) ?? nil)
         }
         // One row per app, whatever put it on the phone (Richard, 2026-11-25: Rotation listed twice, "Build 45" from a
         // sideloaded copy and "Build 39 is ready · Update" for an older one). The Mac reports a copy under another bundle
@@ -110,7 +122,7 @@ struct Status: Decodable {
                     out[j].phoneBuild = newest(out[j].phoneBuild, a.build)
                 } else { otherAt[key(a)] = out.count; out.append(a) }
             }
-            for i in out.indices where out[i].own && ["update", "waiting"].contains(out[i].state) {
+            for i in out.indices where out[i].own && out[i].picked != true && ["update", "waiting"].contains(out[i].state) {
                 // Waiting with nothing known of the phone stays waiting; a known build at or above the Mac's is current.
                 if let mac = num(out[i].build), let phone = num(out[i].phoneBuild), mac <= phone { out[i].state = "current" }
             }
@@ -254,6 +266,23 @@ enum APIError: LocalizedError {
         case .status(let code): return Self.say(code)
         }
     }
+    static let unsure = "No answer from the Mac, so it may have been done. Look before doing it again."
+    // A refusal as an error: the Mac's own reason when it gave one, else what the code means.
+    static func reply(_ code: Int, _ d: Data) -> APIError {
+        let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+        guard code != 401, code != 403, !Wire.noDashboard(code, d), let why = (o?["error"] ?? o?["say"]) as? String, !why.isEmpty else { return code == 401 ? .signInNeeded : .status(code) }
+        // The dashboard's own fault, in its own words ("spawn EAGAIN"), is no use to him.
+        if o?["reason"] as? String == "bridge-error", !why.contains(" ") || why.range(of: "undefined|null|spawn|ENOENT|EAGAIN|JSON|token", options: .regularExpression) != nil { return .status(500) }
+        return .message(plain(why))
+    }
+    // The Mac's words, with none of its plumbing: what it calls the bridge is the Mac dashboard here.
+    static func plain(_ t: String) -> String {
+        if t == "not a running app" { return "It isn’t open any more." }
+        if t == "Only through Tailscale." { return "That only works through Tailscale." }
+        if t == "unknown action" { return say(404) }
+        return t.replacingOccurrences(of: "The Mac’s bridge", with: "The Mac dashboard").replacingOccurrences(of: "The bridge", with: "The Mac dashboard").replacingOccurrences(of: "the bridge", with: "the Mac dashboard")
+            .replacingOccurrences(of: "Serve still isn’t pointing at the Mac dashboard", with: "The phone link still isn’t set up").replacingOccurrences(of: "Serve points at the Mac dashboard again", with: "The phone link is set up again")
+    }
     static func say(_ code: Int) -> String {
         switch code {
         case 401: return "Sign in to the Mac Pro."
@@ -271,7 +300,7 @@ enum APIError: LocalizedError {
 // Talks to the dashboard. The Tailscale address needs no login; the public link uses the access code.
 struct API {
     let base: URL
-    var session: URLSession = .shared
+    var session: Wire = .shared
 
     private func request(_ path: String, method: String = "GET") -> URLRequest {
         var r = URLRequest(url: URL(string: path, relativeTo: base)!)
@@ -364,9 +393,7 @@ struct API {
         let (data, response) = try await session.data(for: r)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         if code == 200 { return data }
-        let err = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-        if code == 401 { throw APIError.signInNeeded }
-        throw err.map(APIError.message) ?? APIError.status(code)
+        throw APIError.reply(code, data)
     }
 
     // Hands an app package to the Mac's library, ready to seed.
@@ -378,7 +405,7 @@ struct API {
         r.timeoutInterval = 600
         let (data, response) = try await session.upload(for: r, fromFile: file)
         if (response as? HTTPURLResponse)?.statusCode == 200 { return }
-        throw APIError.message((try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? "The Mac refused that file.")
+        throw APIError.reply((response as? HTTPURLResponse)?.statusCode ?? 0, data)
     }
 
     // A small file from the Mac, such as an app's icon.
@@ -475,14 +502,20 @@ struct API {
 
     // Secrets are encrypted here, to a one-time offer from the Mac, before they leave the phone.
     func sendSealed(_ name: String, secret: String, extra: [String: Any] = [:]) async throws {
-        let (data, _) = try await session.data(for: request("/api/seal"))
+        let (data, resp) = try await session.data(for: request("/api/seal"))
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw APIError.reply(code, data) }
         guard let offer = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let nonce = offer["nonce"] as? String, let jwk = offer["jwk"] as? [String: Any],
               let n = jwk["n"] as? String, let e = jwk["e"] as? String else { throw APIError.badResponse }
         let plain = try JSONSerialization.data(withJSONObject: ["secret": secret, "nonce": nonce])
         var body = extra
         body["sealed"] = try Sealer.encrypt(plain, modulus: n, exponent: e).base64EncodedString()
-        try await action(name, body)
+        do { try await action(name, body) }
+        // Sent, and no word back: it may well have been done, and a password typed twice goes wherever the Mac's typing
+        // then goes. Never "not typed", never "try again".
+        catch let e as URLError where [.timedOut, .networkConnectionLost].contains(e.code) { throw APIError.message(APIError.unsure) }
+        catch APIError.status(let c) where [502, 504].contains(c) { throw APIError.message(APIError.unsure) }
     }
 }
 
