@@ -658,5 +658,37 @@ do {
     check(!ScrobbleRules.form(["artist": long, "album": ""]).isEmpty && ScrobbleRules.signatureBase(["artist": long], secret: "s").hasSuffix("s"), "stops: a 131-character name goes through")
 }
 
+// A list made as it is needed (Rows).
+do {
+    typealias R = RowsRule
+    // Room: ten rows of 60 with three made, none, all, none at all, one; with spacing the last row has none after it.
+    check(R.height(total: 10, made: 3, extent: 180, spacing: 0, nominal: 60, width: 400, seen: nil) == 600, "rows: the ones to come have their room")
+    check(R.height(total: 10, made: 3, extent: 200, spacing: 10, nominal: 60, width: 400, seen: nil) == 690, "rows: room with spacing")
+    check(R.height(total: 4, made: 0, extent: 0, spacing: 10, nominal: 60, width: 400, seen: nil) == 270, "rows: room before any is made")
+    check(R.height(total: 0, made: 0, extent: 0, spacing: 10, nominal: 60, width: 400, seen: nil) == 0 && R.height(total: 1, made: 1, extent: 72, spacing: 10, nominal: 60, width: nil, seen: nil) == 72, "rows: none and one")
+    let was = R.Seen(rows: 7, made: 10, extent: 655, width: 400)
+    check(R.height(total: 10, made: 3, extent: 180, spacing: 0, nominal: 60, width: 400, seen: was) == 655, "rows: the same list has the room it had")
+    check(R.height(total: 10, made: 3, extent: 180, spacing: 0, nominal: 60, width: 300, seen: was) == 600 && R.height(total: 8, made: 3, extent: 180, spacing: 0, nominal: 60, width: 400, seen: was) == 480, "rows: not at another width, nor a shorter list")
+    check(R.keeps(nil, was) && !R.keeps(was, R.Seen(rows: 7, made: 4, extent: 240, width: 400)) && R.keeps(was, R.Seen(rows: 8, made: 4, extent: 240, width: 400)) && R.keeps(was, R.Seen(rows: 7, made: 4, extent: 300, width: 300)), "rows: the fullest of the same list is kept")
+    // Every pass at rest ends with the screen and half of one more made, whatever the first row's height said.
+    for heights in [[60.0], [20, 90, 60], [140, 40]] {
+        var made = 1, passes = 0
+        func tall(_ n: Int) -> CGFloat { (0..<n).reduce(CGFloat(0)) { $0 + CGFloat(heights[$1 % heights.count]) } }
+        while passes < 30 {
+            let e = tall(made), a = R.add(need: R.need(screen: 700, top: 120, aside: false, moving: false), extent: e, pitch: e / CGFloat(made), screen: 700, top: 120, moving: false, piece: 3).rows
+            if a == 0 { break }
+            made += a; passes += 1
+        }
+        check(tall(made) >= 930 && passes <= 5, "rows: at rest a screen and a half is made", "\(made) rows, \(passes) passes")
+    }
+    let slow = R.add(need: 1400, extent: 1000, pitch: 60, screen: 700, top: 0, moving: true, piece: 3), fast = R.add(need: 2400, extent: 1000, pitch: 60, screen: 700, top: -1000, moving: true, piece: 3)
+    check(slow.rows == 3 && !slow.late && fast.rows == 13 && fast.late, "rows: a piece ahead of a scroll, all of it where the scroll outran them", "\(slow) \(fast)")
+    check(R.add(need: -200, extent: 60, pitch: 60, screen: 700, top: 1300, moving: false, piece: 3).rows == 0 && R.add(need: 100, extent: 0, pitch: 0, screen: 700, top: 0, moving: false, piece: 3).rows == 0, "rows: nothing for a list far down, nothing without a height")
+    check(R.first(need: 930, screen: 700, pitch: 60) == 16 && R.first(need: -400, screen: 700, pitch: 60) == 1 && R.first(need: 5000, screen: 700, pitch: 60) == 18 && R.first(need: 900, screen: 700, pitch: 0) == 1, "rows: the first frame's rows, however far down it was read")
+    check(R.piece(was: 3, rows: 3, took: 0.060, aim: 0.040) == 3 && R.piece(was: 3, rows: 3, took: 0.400, aim: 0.040) == 2 && R.piece(was: 1, rows: 1, took: 1, aim: 0.040) == 1 && R.piece(was: 8, rows: 8, took: 0.001, aim: 0.040) == 8, "rows: a piece is one to eight")
+    // Beside Back's box or not: a row far down made while the page is scrolled isn't taken for one at its top.
+    check(R.rest(209, scrolled: 0) == 209 && R.rest(209, scrolled: 230) == 209 && R.rest(-500, scrolled: 1500) == 1000 && R.rest(40, scrolled: 900) == 940, "rows: where a row rests, read with its page scrolled")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

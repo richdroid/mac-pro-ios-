@@ -239,6 +239,10 @@ films_folded() {
   STEPS="shot:6 fling:1 shot:2 tap=0.5,0.62:1 shot:2 shot:2" film date-pick 1 18 -tab 0 -pose date
   # The song on this phone: pause, then next (#70).
   STEPS="shot:6 aim=pause,0.45,0.8:1 shot:2 aim=pause,0.45,0.8:1 shot:2" film transport 1 16 -tab 0 -panel 1 -mockHere YES
+  # Rows folded, its place far down kept over a fold (LFMParts.swift; no other film scrolls a list down before the fold):
+  # Discover flung down twice, opened and closed again. The rows made at the kept place run as wide as they did before
+  # it; only one that rests beside Back at the top of the page is short of the strip (ClearOfBox).
+  STEPS="ready=hub-discover:1 fling:1 fling:1 shot:2 open:2 shot:2 closed:8 shot:2 flingback:1 flingback:2 shot:2" film rows-fold 1 36 -hub discover
   # Reduce Motion (#31): a page opened and Start at rest, everything faded or still.
   xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
   STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:2" film reduce-tap 1 16 -tab 1 -kind 0

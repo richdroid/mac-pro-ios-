@@ -810,11 +810,13 @@ enum PageSpace { static let name = "lfm.page.content" }
 // read outside the padding, so the padding never moves what it's decided from.
 struct ClearOfBox: ViewModifier {
     @Environment(\.stripInset) private var strip
+    @Environment(\.scrolledDown) private var down
     @State private var top = RestTop()
     func body(content: Content) -> some View {
         content
             .padding(.trailing, strip > 0 && top.y < StripBox.bottom ? strip + 8 + ClearOfStrip.backOverhang : 0)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top.read($0) }
+            // (A row made while its page is scrolled, Rows below, stands where the scroll has put it, not where it rests.)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top.read(RowsRule.rest($0, scrolled: down?.y ?? 0)) }
     }
 }
 
@@ -828,6 +830,13 @@ struct BelowStripBox: ViewModifier {
             .padding(.top, strip > 0 && top.y.isFinite ? max(0, StripBox.bottom - top.y) : 0)
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top.read($0) }
     }
+}
+
+// How far its page is scrolled down, for a row that is made while it is (WPScroll writes it, ClearOfBox reads it; never observed).
+@MainActor final class ScrolledDown { var y: CGFloat = 0 }
+private struct ScrolledDownKey: EnvironmentKey { static let defaultValue: ScrolledDown? = nil }
+extension EnvironmentValues {
+    var scrolledDown: ScrolledDown? { get { self[ScrolledDownKey.self] } set { self[ScrolledDownKey.self] = newValue } }
 }
 
 // Where a row sits in the window as its page first lays it out (a page opens at its top), kept from then on so scrolling
@@ -940,7 +949,7 @@ extension View {
                 pending = false; last = now
                 longest = max(longest, dt); pieces += 1
                 guard rows > 0, dt > 0.002, fixed == nil else { return }
-                piece = max(1, min(8, Int(((Double(piece) + Double(rows) * aim / dt) / 2).rounded())))
+                piece = RowsRule.piece(was: piece, rows: rows, took: dt, aim: aim)
             }
         }
     }
@@ -956,20 +965,28 @@ extension View {
 }
 
 // What a list was the last time it was laid out, by its name and the window's size: how many rows its first frame needed,
-// and how many of which rows were made and how tall they stood (the room a list has is then the room it had).
-@MainActor enum RowsMemo {
-    static var first: [String: Int] = [:]
-    static var seen: [String: (rows: Int, made: Int, extent: CGFloat)] = [:]
+// and how many of which rows were made, at what width, and how tall they stood (the room a list has is then the room it had).
+// Under a lock: SwiftUI may ask a Layout from another thread than the main one (Apple, WWDC25, "Explore concurrency in SwiftUI").
+enum RowsMemo {
+    @MainActor static var first: [String: Int] = [:]
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var kept: [String: RowsRule.Seen] = [:]
+    static func seen(_ key: String, rows: Int) -> RowsRule.Seen? { lock.withLock { kept[key].flatMap { $0.rows == rows ? $0 : nil } } }
+    static func saw(_ key: String, _ now: RowsRule.Seen) { lock.withLock { if RowsRule.keeps(kept[key], now) { kept[key] = now } } }
 }
 
 // A list's made rows as laid out; read by Rows, never observed.
-final class RowsBox {
-    var extent: CGFloat = 0     // how tall the made rows stand, spacing included
-    var pitch: CGFloat = 0      // a row and its spacing, from the made ones
+final class RowsBox: @unchecked Sendable {
+    // How tall the made rows stand, spacing included, and a row and its spacing (written where the layout is asked).
+    private let lock = NSLock()
+    private var laid: (extent: CGFloat, pitch: CGFloat) = (0, 0)
+    var extent: CGFloat { lock.withLock { laid.extent } }
+    var pitch: CGFloat { lock.withLock { laid.pitch } }
+    func lay(_ extent: CGFloat, _ pitch: CGFloat) { lock.withLock { laid = (extent, pitch) } }
+    // The rest on the main thread only.
     var want = -1               // how many rows its first frame asks for (kept for the list's life)
+    var had = 0                 // the most rows it has shown: a made row stays made
     var learned = false         // what the first frame needs has been kept for the next time
-    var key = ""
-    var rows = 0                // the rows' identities, as one number
     var top: CGFloat = 0        // where the list's top stood against the window's when it was last read
 }
 
@@ -982,8 +999,11 @@ struct RowsLayout: Layout {
     // A row and its spacing where none is made yet.
     let nominal: CGFloat
     // The most of these same rows that was ever made, and how tall that stood.
-    let seen: (made: Int, extent: CGFloat)?
+    let seen: RowsRule.Seen?
     let box: RowsBox
+    // What it is kept under for the next time (none: not kept), and the rows' identities as one number.
+    var key = ""
+    var rows = 0
     struct Cache { var width: CGFloat?; var sizes: [CGSize] = [] }
     func makeCache(subviews: Subviews) -> Cache { Cache() }
     // Nothing is kept across an update: a size kept from before a row changed is the wrong size.
@@ -996,35 +1016,25 @@ struct RowsLayout: Layout {
     }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         let s = sizes(proposal.width, subviews, &cache)
-        var height = s.reduce(CGFloat(0)) { $0 + $1.height } + spacing * CGFloat(max(0, s.count - 1))
-        // The rows to come: each as tall as the made ones are on average. Where more of these rows were made before, what
-        // they stood then and the same average for the rest: the list's room is what it was when he left it.
-        var have = s.count, extent = height
-        if let seen, seen.made > have, seen.made <= total { have = seen.made; extent = seen.extent }
-        if total > have {
-            let each = have > 0 ? (extent + spacing) / CGFloat(have) : nominal + spacing
-            height = extent + each * CGFloat(total - have)
-        } else { height = extent }
+        let laid = s.reduce(CGFloat(0)) { $0 + $1.height } + spacing * CGFloat(max(0, s.count - 1))
+        let height = RowsRule.height(total: total, made: s.count, extent: laid, spacing: spacing, nominal: nominal, width: proposal.width, seen: seen)
         let width = s.map(\.width).max() ?? (proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 0)
         return CGSize(width: width, height: max(0, height))
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
-        let s = sizes(proposal.width ?? bounds.width, subviews, &cache)
+        let w = proposal.width ?? bounds.width
+        let s = sizes(w, subviews, &cache)
         var y = bounds.minY
         for (i, v) in subviews.enumerated() {
             let x: CGFloat = alignment == .leading ? bounds.minX : alignment == .trailing ? bounds.maxX - s[i].width : bounds.midX - s[i].width / 2
-            v.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(s[i]))
+            // Offered what it was measured with, as a VStack does: offered its own size back, a row could choose another shape.
+            v.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(width: w, height: nil))
             y += s[i].height + spacing
         }
         let made = subviews.isEmpty ? 0 : max(0, y - spacing - bounds.minY)
-        box.extent = made
-        box.pitch = shown > 0 && made > 0 ? (made + spacing) / CGFloat(shown) : 0
-        let key = box.key, rows = box.rows, count = subviews.count
-        guard !key.isEmpty, count > 0, made > 0 else { return }
-        MainActor.assumeIsolated {
-            if let m = RowsMemo.seen[key], m.rows == rows, m.made > count { return }
-            RowsMemo.seen[key] = (rows, count, made)
-        }
+        box.lay(made, shown > 0 && made > 0 ? (made + spacing) / CGFloat(shown) : 0)
+        guard !key.isEmpty, !subviews.isEmpty, made > 0 else { return }
+        RowsMemo.saw(key, RowsRule.Seen(rows: rows, made: subviews.count, extent: made, width: w))
     }
 }
 
@@ -1045,7 +1055,7 @@ struct Rows<Data: RandomAccessCollection, ID: Hashable, Row: View>: View {
     init(_ data: Data, id: KeyPath<Data.Element, ID>, name: String, spacing: CGFloat = 0, alignment: HorizontalAlignment = .center, nominal: CGFloat = 60, @ViewBuilder row: @escaping (Data.Element) -> Row) {
         self.data = data; self.id = id; self.name = name; self.spacing = spacing; self.alignment = alignment; self.nominal = nominal; self.row = row
     }
-    private struct Spot: Equatable { var step = 0; var aside = false; var count = 0; var made = 0 }
+    private struct Spot: Equatable { var step = 0; var wide = 0; var aside = false; var count = 0; var made = 0 }
     var body: some View {
         let count = data.count
         let win = Win.bounds.size
@@ -1054,10 +1064,9 @@ struct Rows<Data: RandomAccessCollection, ID: Hashable, Row: View>: View {
         let whole = !RowsTurn.later || count <= 3 || RowsTurn.voiceOver
         // The first frame: what it needed the last time. Never laid out before, one row: in its first pass the list learns
         // where it stands on its page and which rows that shows, and they are made in that same pass, before anything is drawn.
-        let _ = prepare(key)
-        let n = whole ? count : min(count, max(box.want, made))
-        let seen = RowsMemo.seen[key].flatMap { $0.rows == box.rows ? (made: $0.made, extent: $0.extent) : nil }
-        RowsLayout(total: count, shown: n, spacing: spacing, alignment: alignment, nominal: nominal, seen: seen, box: box) {
+        let rows = identities
+        let n = shown(count, whole, key)
+        RowsLayout(total: count, shown: n, spacing: spacing, alignment: alignment, nominal: nominal, seen: RowsMemo.seen(key, rows: rows), box: box, key: key, rows: rows) {
             ForEach(data.prefix(n), id: id) { x in row(x) }
         }
         // Where the list stands: its top against the window's, read in steps of 32 pt, and whether it is off the side of the
@@ -1067,39 +1076,36 @@ struct Rows<Data: RandomAccessCollection, ID: Hashable, Row: View>: View {
         .onGeometryChange(for: Spot.self) { g in
             if n >= count { return Spot(count: count, made: n) }
             let f = g.frame(in: .global)
-            return Spot(step: Int((f.minY / 32).rounded(.down)), aside: f.minX >= win.width - 1 || f.maxX <= 1, count: count, made: n)
+            return Spot(step: Int((f.minY / 32).rounded(.down)), wide: Int(f.width.rounded()), aside: f.minX >= win.width - 1 || f.maxX <= 1, count: count, made: n)
         } action: { spot in
             let top = CGFloat(spot.step) * 32
             box.top = top
             guard n < count, !whole else { return }
             let moving = Store.shared.scrolling
+            // (Read now: a fold can lay the list out at another size before its body is asked again.)
+            let tall = Win.bounds.height
             let pitch = box.pitch > 0 ? box.pitch : nominal + spacing
             // What is wanted: the screen and half of one more; under a scroll a whole one more; off to the side the screen alone.
-            let need = win.height * (spot.aside ? 1 : moving ? 2 : 1.5) - top
+            let need = RowsRule.need(screen: tall, top: top, aside: spot.aside, moving: moving)
             // What its first frame needs, kept for the next time it is made (read before anything has scrolled it).
-            if !box.learned, !moving { box.learned = true; RowsMemo.first[key] = max(1, Int((max(0, need) / pitch).rounded(.up))) }
+            if !box.learned, !moving { box.learned = true; RowsMemo.first[key] = RowsRule.first(need: need, screen: tall, pitch: pitch) }
             // How tall the made rows stand; if this is read before the rows just asked for are laid out, what they will come to.
             let extent = max(box.extent, CGFloat(n) * pitch - spacing)
-            guard extent < need else { return }
-            let more = max(1, Int(((need - extent) / pitch).rounded(.up)))
             // At rest (the first pass, a kept place put back, a jump): all of it now, before it is drawn. Under a scroll a
             // piece at a time, a screen ahead; all that the scroll is about to show at once only where it has outrun the
             // pieces (a flick faster than rows can be made), and that is logged.
-            var add = more
-            if moving {
-                let short = win.height * 1.1 - top - extent
-                add = short > 0 ? max(1, Int((short / pitch).rounded(.up))) : min(more, max(2, RowsTurn.piece))
-                #if canImport(UIKit)
-                if short > 0, add > RowsTurn.piece { HitchLog.shared.note("rows \(name): \(add) made at once under a scroll") }
-                #endif
-            }
-            made = min(count, n + add)
+            let add = RowsRule.add(need: need, extent: extent, pitch: pitch, screen: tall, top: top, moving: moving, piece: RowsTurn.piece)
+            guard add.rows > 0 else { return }
+            #if canImport(UIKit)
+            if add.late, add.rows > RowsTurn.piece { HitchLog.shared.note("rows \(name): \(add.rows) made at once under a scroll") }
+            #endif
+            made = min(count, n + add.rows)
         }
         // At rest: a piece a turn, once the page has landed and its first rows have come in.
         .task(id: count) {
             guard !whole, !offscreen else { return }
             while !Task.isCancelled {
-                let cur = min(count, max(box.want, made))
+                let cur = min(count, max(box.want, box.had, made))
                 if cur >= count { break }
                 try? await Task.sleep(nanoseconds: 16_000_000)
                 let t = TurnState.shared
@@ -1108,7 +1114,7 @@ struct Rows<Data: RandomAccessCollection, ID: Hashable, Row: View>: View {
                 let short = box.extent < Win.bounds.height * 1.5 - box.top
                 if short { RowsTurn.short() } else if !RowsTurn.noneShort { continue }
                 guard RowsTurn.free else { continue }
-                let now = min(count, max(box.want, made))
+                let now = min(count, max(box.want, box.had, made))
                 guard now < count else { break }
                 let k = max(1, RowsTurn.piece)
                 made = min(count, now + k)
@@ -1116,12 +1122,18 @@ struct Rows<Data: RandomAccessCollection, ID: Hashable, Row: View>: View {
             }
         }
     }
-    private func prepare(_ key: String) {
-        box.key = key
+    // How many rows are made now. Never fewer than there have been: a list of three that a refresh makes four, or VoiceOver
+    // turned off, would throw away rows he is looking at and make them again from nothing.
+    private func shown(_ count: Int, _ whole: Bool, _ key: String) -> Int {
         if box.want < 0 { box.want = RowsMemo.first[key] ?? 1 }
+        let n = whole ? count : min(count, max(box.want, box.had, made))
+        box.had = max(box.had, n)
+        return n
+    }
+    private var identities: Int {
         var h = Hasher()
         for x in data { h.combine(x[keyPath: id]) }
-        box.rows = h.finalize()
+        return h.finalize()
     }
 }
 extension Rows where Data.Element: Identifiable, ID == Data.Element.ID {
