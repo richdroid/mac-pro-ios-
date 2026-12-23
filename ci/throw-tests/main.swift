@@ -125,7 +125,7 @@ do {
     check(says(.reading) == .land, "a reading that names it lands it")
     check(says(.again(stepped: true)) == .land, "joined a start still running: its word is this throw's")
     check(says(.again(stepped: false)) == .readFirst, "an old answer said again: the TV is asked before anything is felt")
-    check(says(.lastStart(token: "s0", at: thrown + 3200, startingNow: false)) == .land, "the Mac's status: this start, ended well after the throw")
+    check(says(.lastStart(token: "s0", at: thrown + 3200, startingNow: false)) == .readFirst, "the Mac's status: this start did play, some time in the last half minute; whether it does now is the TV's to say")
     check(says(.lastStart(token: "s0", at: thrown - 5000, startingNow: false)) == .ignore, "the film before it, under the same token, is not this one")
     check(says(.lastStart(token: "s0", at: thrown - 5000, startingNow: true)) == .ignore, "nor while this one is starting")
     check(says(.lastStart(token: "s0", at: thrown + 1, startingNow: true)) == .ignore, "nothing has landed while the Mac says it is starting")
@@ -148,9 +148,23 @@ do {
     check(!AgainRule.maySend(age: 100.5, startingThere: false) && !AgainRule.maySend(age: 3 * 3600, startingThere: false), "an old one never starts anything")
     check(AgainRule.maySend(age: 3 * 3600, startingThere: true), "unless the Mac is starting that very thing now: it is joined")
     check(!AgainRule.maySend(age: -5, startingThere: false), "a clock set back is no proof of youth")
-    check(AgainRule.oldYes(playsNow: true, byHand: false) == .land, "an old yes over a film that plays: it landed")
-    check(AgainRule.oldYes(playsNow: false, byHand: true) == .sendAsNew, "he left the film and throws it again: a new start")
-    check(AgainRule.oldYes(playsNow: false, byHand: false) == .end, "the phone's own retry: over, and nothing felt")
+    check(AgainRule.oldYes(playsNow: true, endedBeforeAct: false, switching: false) == .land, "an old yes over a film that plays: it landed")
+    check(AgainRule.oldYes(playsNow: false, endedBeforeAct: true, switching: false) == .sendAsNew, "an earlier start's answer: this throw is a start of its own")
+    check(AgainRule.oldYes(playsNow: false, endedBeforeAct: false, switching: false) == .end, "this throw's own start, and he has left it: over, and nothing felt")
+    check(AgainRule.oldYes(playsNow: true, endedBeforeAct: true, switching: true) == .sendAsNew, "another stream asked for, an earlier start's answer: the film playing is the old stream")
+    // Which start an old answer is of, by the Mac's word for when, its status, or nothing.
+    func before(ago: Double? = nil, at: Double? = nil, act: Double, pressed: Bool = false) -> Bool { AgainRule.endedBeforeAct(ago: ago, endedAt: at, act: 1000 - act, now: 1000, pressed: pressed) }
+    check(!before(ago: 37, act: 40) && before(ago: 60, act: 5), "by the Mac's own word for how long ago")
+    check(!before(at: 970, act: 40) && before(at: 950, act: 5), "by its status")
+    check(before(act: 5) && !before(act: 40) && before(act: 40, pressed: true), "by neither: over 30 s ago, so before a young act; a press is never refused")
+}
+// The episode the TV has on, and a start's line.
+do {
+    check(EpisodeRule.isOn(said: (1, 3), asked: (1, 3), listed: false), "the reading's own number decides")
+    check(!EpisodeRule.isOn(said: (1, 3), asked: (1, 2), listed: true), "over the looked-up series")
+    check(EpisodeRule.isOn(said: nil, asked: (1, 2), listed: true) && !EpisodeRule.isOn(said: nil, asked: (1, 2), listed: nil), "which is all there is without one")
+    check(EpisodeRule.line("S1 E12", is: (1, 12)) && !EpisodeRule.line("S1 E12", is: (1, 1)) && EpisodeRule.line("S1 E2 · Pilot", is: (1, 2)), "a start's line is the whole of its number")
+    check(EpisodeRule.number("tt1:2:15").map { $0 == (2, 15) } == true && EpisodeRule.number("tt1") == nil, "S2 E15 out of its id")
 }
 // The prepare: none from the release until the start has ended.
 do {

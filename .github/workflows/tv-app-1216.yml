@@ -37,6 +37,8 @@ jobs:
           swiftc TVApp/Sources/TVThrow.swift TVApp/Sources/TVLanding.swift ci/throw-tests/main.swift -o /tmp/throw-tests > dist/throw-tests.txt 2>&1 && /tmp/throw-tests >> dist/throw-tests.txt 2>&1 \
             || echo "throw arithmetic tests FAILED (throw-tests.txt)" | tee -a dist/PROBLEMS.txt
           tail -8 dist/throw-tests.txt
+          ci/start-tests/run.sh > dist/start-tests.txt 2>&1 || echo "start tests FAILED (start-tests.txt)" | tee -a dist/PROBLEMS.txt
+          tail -8 dist/start-tests.txt
       - name: Generate Xcode project
         run: |
           brew install xcodegen
@@ -195,7 +197,7 @@ jobs:
             # the stand-in Mac must have logged for this film (H2: a paused film thrown is sent; H3: one start, whatever
             # "Try again" did). Anything else goes into PROBLEMS.txt beside the films.
             SPOTAT="${SPOTAT:-}" python3 - "$1" "${STARTS:-}" <<'PY' | tee -a dist/PROBLEMS.txt
-          import json, os, sys
+          import json, os, re, sys
           name, want = sys.argv[1], sys.argv[2]
           rows = []
           try:
@@ -215,7 +217,12 @@ jobs:
           if late: print('%s: %d prepare(s) sent while the throw was out' % (name, late))
           # Round 34: the landing is on the word that it plays: within 150 ms of it, and never before the stand-in's
           # start is playing (both off this machine's one clock).
-          import re
+          # Round 35: a film that throws must have sent something (throw-medium-sideways let go 2 pt short and nobody said).
+          throws = re.match(r'(flick|throw|stream-throw|switch|pagerow|shelf|away|episode)-', name) and not re.match(r'(shelf-already|flick-already)-', name)
+          sent_real = ''
+          try: sent_real = open('/tmp/tv-real-sends.log').read()
+          except Exception: pass
+          if throws and not any(r.get('what') in ('play-stream', 'unanswered play-stream') for r in rows) and not ('"play-stream"' in sent_real and re.match(r'(pagerow|episode)-', name)): print('%s: nothing was thrown' % name)
           hand = ''
           try: hand = open('dist/tv-%s-hand.log' % name).read()
           except Exception: pass
@@ -225,6 +232,13 @@ jobs:
           if word and land and float(land[-1][0]) - word[-1] > 0.15: print('%s: landed %.0f ms after the word that it plays' % (name, (float(land[-1][0]) - word[-1]) * 1000))
           if word and plays and not land: print('%s: it played and no landing was felt' % name)
           if land and plays and float(land[0][1]) < plays[0] - 0.02: print('%s: landed %.0f ms before the TV played it' % (name, (plays[0] - float(land[0][1])) * 1000))
+          # And after a landing the card's chip stays on the TV's side, and the lip's last word is the time left (gates on r34).
+          if land:
+              after = hand[hand.index(' haptic landing'):]
+              if re.search(r'chip on the TV -> (card|starting)', after): print('%s: the card let go of "Playing on the TV" after the landing' % name)
+              lip = re.findall(r'lip says "(.*)"', hand)
+              if lip and not re.search(r'left$', lip[-1]) and not re.match(r'(shelf-nogot|pagerow|episode|calloff)', name): print('%s: the lip ends on "%s", not the time left' % (name, lip[-1]))
+          if re.match(r'away-', name) and land: print('%s: a landing was felt for a film he had left' % name)
           if len(land) > 1: print('%s: %d landings felt, one wanted' % (name, len(land)))
           spot = os.environ.get('SPOTAT')
           sent = next((r['body'].get('resume') for r in rows if r.get('what') == 'play-stream'), None)
@@ -260,7 +274,7 @@ jobs:
               sleep 0.5
             done
             # Two seconds more once it's known, for the page to settle under the finger.
-            sleep 2
+            sleep ${SETTLE:-2}
             at=$(grep -o "what=$spot&x=[0-9.]*&y=[0-9.]*" /tmp/tv-home-applied.log 2>/dev/null | tail -1)
             if [ -n "$at" ]; then
               x=${at#*x=}; x=${x%%&*}; y=${at##*y=}
@@ -277,6 +291,12 @@ jobs:
                 $D "$DEVICE" path $x $y ${DWELL:-0.3} $pts || echo "path failed"
               fi
             else echo "no card position for $name" | tee -a dist/PROBLEMS.txt; fi
+            # AWAY: the phone put away a second after the throw (another app in front), the app opened again that many seconds on.
+            if [ -n "${AWAY:-}" ]; then
+              sleep 1; xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null || true
+              sleep $AWAY; curl -s $M/$scene/back > /dev/null
+              xcrun simctl launch "$DEVICE" local.macpro.TV > /dev/null || true
+            fi
             sleep ${AFTER:-14}
             cp /tmp/tv-home-applied.log dist/tv-$name-applied.log 2>/dev/null || true
             xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name-end.png
@@ -465,7 +485,7 @@ jobs:
               flickfilm flick-nogot-$p fnogot $d 0 -0.25 0.10 0
               STARTS=1 SCENE=fpick SHELF_EXTRA="-coldThrow YES" AFTER=16 shelffilm shelf-nogot-pick-$p $d
               STARTS=1 SPOTAT=0.176 CARD=tt7654320 SCENE=fpaused shelffilm shelf-paused-$p $d
-              STARTS=1 CARD=tt7654320 SCENE=flost AGAIN=3 AFTER=16 shelffilm shelf-lost-again-$p $d
+              STARTS=1 CARD=tt7654320 SCENE=flostlong AGAIN=3 AFTER=18 shelffilm shelf-lost-again-$p $d
               STARTS=1 AFTER=26 flickfilm flick-lost-$p flost $d 0 -0.25 0.10 0
               if [ "$p" = upright ]; then
                 STARTS=1 CARD=tt7654320 SCENE=fpausedfront shelffilm shelf-pausedfront-$p $d
@@ -480,7 +500,19 @@ jobs:
               # Round 34: another film playing on the TV, the Mac's status still saying the start before this one went well
               # under the very token this throw has (s0): nothing may land until the Mac says this one plays, and the TV
               # names it 1.2 s after that word.
-              if [ "$p" = folded ]; then STARTS=1 flickfilm flick-other-$p fother $d 0 -0.25 0.10 0; fi
+              if [ "$p" = folded ]; then
+                STARTS=1 flickfilm flick-other-$p fother $d 0 -0.25 0.10 0
+                # Round 35 (gate B on r34). H1: thrown, the phone put away, the film stopped (paused) at the TV, the app opened
+                # 40 s after the throw: one start, nothing felt. H3: the Mac restarted 1.8 s in: one start, and it lands. H5:
+                # another stream of the film that is on, by its row; and the card of the very stream that is on, put back with
+                # "Already on the TV". H2: an episode chosen on the show's page and thrown over the one playing.
+                AWAY=38 STARTS=1 AFTER=12 flickfilm away-stopped-$p fawaystop $d 0 -0.25 0.10 0
+                AWAY=38 STARTS=1 AFTER=12 flickfilm away-paused-$p fawaypause $d 0 -0.25 0.10 0
+                STARTS=1 flickfilm flick-restart-$p frestart $d 0 -0.25 0.10 0
+                STARTS=1 SPOT=stream flickfilm switch-stream-$p falready $d 0 -0.25 0.10 0
+                STARTS=0 AFTER=6 flickfilm flick-already-$p falready $d 0 -0.25 0.10 0
+                FLICK_EXTRA="-openEpisodes YES -chooseEpisode 4" POSE=realseries SETTLE=4 AFTER=20 flickfilm episode-over-$p real $d 0 -0.25 0.10 0
+              fi
               # The Remote's next-episode key, then the system's Back from the page it opened.
               D_=$d SECS=24 pressfilm next-back-$p repisode -tab 0 -pressFrom reading -press nextep@5,back@11
               # Round 34, folded: the TV going on to another episode by itself with a page open. S1 E3 by the next key: the page
