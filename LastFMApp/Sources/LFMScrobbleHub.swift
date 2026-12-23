@@ -253,6 +253,20 @@ struct ScrobbleSettingsPage: View {
                 }
             }
             .padding(.horizontal, S.margin)
+            // One name per artist, as Last.fm lists them (LFMNames.swift), and the way back: off, every play is under the
+            // name it was sent with again, and stays so.
+            VStack(alignment: .leading, spacing: S.head) {
+                SectionHead(text: "history")
+                Toggle(isOn: Binding(get: { HistorySync.shared.namesOn }, set: { HistorySync.shared.setNames(on: $0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Last.fm's artist names").font(.zune(.body)).foregroundStyle(.white)
+                        Text(HistorySync.shared.namesOn ? "One name for each artist, as Last.fm lists them" : "Every play under the name it was sent with")
+                            .font(.zune(.subheadline)).foregroundStyle(Z.subtle)
+                    }
+                }
+                .toggleStyle(WPToggle())
+            }
+            .padding(.horizontal, S.margin)
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "how it works")
                 // Folded a few lines and the rest behind "more" (run 157 early review: six paragraphs read as a wall); upright

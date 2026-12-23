@@ -199,8 +199,8 @@ enum Period: Hashable, Sendable {
             // 0 plays, 0 artists, 0 albums, 0 songs" for a whole launch beside 822 plays on the artists' page; the history's
             // file had refused the question, and the empty answer was kept as the chart). A question that got no answer is
             // asked again, the page still showing the chart as being worked out; nothing is kept until one comes.
-            // All time, as last counted, at once (KeptCharts): on a history of some 226,000 plays it was counted afresh at every launch, 1.2 to
-            // 3.8 s behind a bare header. It is counted again behind what is shown only when something it is made of has changed
+            // All time, as last counted, at once (KeptCharts): on a long history it was counted afresh at every launch, seconds
+            // behind a bare header. It is counted again behind what is shown only when something it is made of has changed
             // (the plays, the lengths known, the day its arrows look back from); the mark is read before the count, so a play
             // that lands between the two is counted again next time rather than missed.
             var mark: String?
@@ -330,7 +330,7 @@ struct ChartsTab: View {
     @State private var all = false
     // The kinds and "any time" on two rows (folded, no room beside Back for both): the pivot gives the accessory both rows.
     @State private var kindStacked = false
-    // The width the figures have: folded, the plays are set smaller so the largest count he has ("33,022") fits beside
+    // The width the figures have: folded, the plays are set smaller so the largest count he has (five figures) fits beside
     // the change unshrunk.
     @Environment(\.pageWidth) private var figuresWidth
     // The stretch it opens on, from the start: set in onAppear it came after the pager had fixed where it begins, and a

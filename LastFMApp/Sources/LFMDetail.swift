@@ -927,7 +927,9 @@ struct TrackPage: View {
         VStack(alignment: .leading, spacing: S.pair) {
             // Love the song from its own page (fable-audit-1209 fix 7).
             // The same ringed app-bar heart as now playing (run 157 early review: three hearts).
-            LoveHeart(artist: s.artist, title: s.title, initial: info?.loved ?? s.loved, ringed: true)
+            // (Last.fm's answer for the song is asked under the row's name; for an artist with more than one name the love
+            // may be under another, which the loved list knows: Loves.name.)
+            LoveHeart(artist: s.artist, title: s.title, initial: Loves.told(s.artist, s.title, info?.loved ?? s.loved), ringed: true)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Opens(route: .artist(s.artist)) {
                     HStack(spacing: 6) {

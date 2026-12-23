@@ -137,11 +137,39 @@ enum Names {
         number(db, "SELECT COUNT(*) FROM plays a JOIN plays b ON b.uts = a.uts AND b.track = a.track AND b.artist = ?2 WHERE a.artist = ?1", [was, now])
     }
 
-    // The plays under each `was` renamed to its `now`, all of them or none: one transaction, each play's first name kept
-    // beside it, their covers, lengths and filled albums following, and at the end every name they went to must hold
-    // exactly Last.fm's count for it (`expect`) and the file exactly as many plays as before. false: nothing changed.
-    static func rename(_ db: OpaquePointer?, _ pairs: [(was: String, now: String)], expect: [String: Int], at: Int = Int(Date().timeIntervalSince1970)) -> Bool {
-        let pairs = pairs.filter { $0.was != $0.now }
+    // The plays under each `was` renamed to its `now`. Each group (the names going to one name) is looked at in the file
+    // first: its plays must add up to Last.fm's count for the name it goes to (`expect`) as SQLite counts them, and none of
+    // its plays may land on a play already kept. A group that does not hold is left exactly as it is and said, and does
+    // not stand in the way of the others (a name with an accent composed in one play and not in another is one name to
+    // Swift and two to SQLite: its counts never hold). The rest are renamed in one transaction, all of them or none: each
+    // play's first name kept beside it, covers, lengths and filled albums following, and at the end every name they went
+    // to holds exactly Last.fm's count and the file exactly as many plays as before.
+    // Returns how many names were renamed (0: none held); nil: the file refused, and nothing changed.
+    static func rename(_ db: OpaquePointer?, _ pairs: [(was: String, now: String)], expect: [String: Int], at: Int = Int(Date().timeIntervalSince1970)) -> Int? {
+        guard db != nil else { return nil }
+        var groups: [(now: String, names: [String])] = []
+        for p in pairs where p.was != p.now {
+            // (Grouped by the name as SQLite will compare it, byte for byte.)
+            if let i = groups.firstIndex(where: { Array($0.now.utf8) == Array(p.now.utf8) }) { groups[i].names.append(p.was) } else { groups.append((p.now, [p.was])) }
+        }
+        var go: [(was: String, now: String)] = [], want: [String: Int] = [:], apart = 0
+        for g in groups {
+            guard let theirs = expect.first(where: { Array($0.key.utf8) == Array(g.now.utf8) })?.value,
+                  var ours = number(db, "SELECT COUNT(*) FROM plays WHERE artist = ?1", [g.now]) else { apart += 1; continue }
+            var sound = true
+            for was in g.names {
+                guard let n = number(db, "SELECT COUNT(*) FROM plays WHERE artist = ?1", [was]), clashes(db, was: was, now: g.now) == 0 else { sound = false; break }
+                ours += n
+            }
+            guard sound, ours == theirs else { apart += 1; continue }
+            g.names.forEach { go.append(($0, g.now)) }
+            want[g.now] = theirs
+        }
+        if apart > 0 { HistoryFile.say("history: \(apart) names do not hold in the file as counted (or share a play's second); left as they are") }
+        if go.isEmpty { return 0 }
+        return renameAll(db, go, expect: want, at: at) ? go.count : nil
+    }
+    private static func renameAll(_ db: OpaquePointer?, _ pairs: [(was: String, now: String)], expect: [String: Int], at: Int) -> Bool {
         guard db != nil, !pairs.isEmpty, HistoryFile.exec(db, "BEGIN IMMEDIATE") else { return false }
         var why = ""
         func work() -> Bool {
@@ -187,14 +215,26 @@ enum Names {
         func work() -> Bool {
             guard let before = HistoryFile.number(db, "SELECT COUNT(*) FROM plays"),
                   let rows = texts(db, "SELECT uts, artist, track, was FROM spelled") else { return false }
+            var twice = 0
             for r in rows {
+                let key: [Any] = [Int(r[0]) ?? 0, r[1], r[2], r[3]]
+                // A play that is also there under the name it was sent with (kept a second time by a build that did not
+                // know better): the renamed copy goes, the original stays. Otherwise the play takes its first name back.
                 // (A first name whose play is no longer kept changes nothing, and goes with the rest below.)
-                guard run(db, "UPDATE plays SET artist = ?4 WHERE uts = ?1 AND artist = ?2 AND track = ?3", [Int(r[0]) ?? 0, r[1], r[2], r[3]]) else { return false }
+                guard let there = number(db, "SELECT COUNT(*) FROM plays WHERE uts = ?1 AND artist = ?4 AND track = ?3", key) else { return false }
+                if there > 0 {
+                    guard run(db, "DELETE FROM plays WHERE uts = ?1 AND artist = ?2 AND track = ?3 AND ?4 != ''", key) else { return false }
+                    twice += Int(sqlite3_changes(db))
+                } else {
+                    guard run(db, "UPDATE plays SET artist = ?4 WHERE uts = ?1 AND artist = ?2 AND track = ?3", key) else { return false }
+                }
             }
+            if twice > 0 { HistoryFile.say("history: \(twice) plays were kept under both names; each is kept once now") }
+            // (The day the names were last looked at is cleared with it: switched on again, they are looked at at once.)
             return run(db, "DELETE FROM spelled") && run(db, "UPDATE names SET applied = 0 WHERE applied != 0")
                 && run(db, "INSERT OR REPLACE INTO meta(k, v) VALUES('names', 'off')")
-                && run(db, "DELETE FROM meta WHERE k IN ('canon', 'discoveries')") && HistoryFile.changed(db)
-                && HistoryFile.number(db, "SELECT COUNT(*) FROM plays") == before
+                && run(db, "DELETE FROM meta WHERE k IN ('canon', 'discoveries', 'namesDay')") && HistoryFile.changed(db)
+                && HistoryFile.number(db, "SELECT COUNT(*) FROM plays") == before - twice
         }
         guard work(), HistoryFile.exec(db, "COMMIT") else {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
@@ -203,6 +243,16 @@ enum Names {
         }
         moved()
         return true
+    }
+
+    // Switched on again after Names.undo: looked at at the end of this launch's read, whatever the day.
+    @discardableResult static func on(_ db: OpaquePointer?) -> Bool {
+        run(db, "INSERT OR REPLACE INTO meta(k, v) VALUES('names', 'on')") && run(db, "DELETE FROM meta WHERE k = 'namesDay'")
+    }
+    // Whether it is switched off, and how many plays stand renamed.
+    static func state(_ db: OpaquePointer?) -> (off: Bool, renamed: Int)? {
+        guard let off = number(db, "SELECT COUNT(*) FROM meta WHERE k = 'names' AND v = 'off'", []), let n = HistoryFile.number(db, "SELECT COUNT(*) FROM spelled") else { return nil }
+        return (off > 0, n)
     }
 
     // For each song of a renamed artist, the name its latest play was sent under, when that is not the name it has now
@@ -224,6 +274,7 @@ enum Names {
     private static let lock = NSLock()
     private static var gen = 0
     private static var book: (now: [String: String], sent: [String: String])?
+    private static var concerned: Set<String> = []       // every name on either side of a rename
     private static var file: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("names.json")
     }
@@ -235,17 +286,35 @@ enum Names {
         var b: (now: [String: String], sent: [String: String]) = ([:], [:])
         if let d = try? Data(contentsOf: file), let o = try? JSONDecoder().decode([String: [String: String]].self, from: d) { b = (o["now"] ?? [:], o["sent"] ?? [:]) }
         book = b
+        concerned = Set(b.now.keys).union(b.now.values)
         return b
     }
     static func hold(now: [String: String], sent: [String: String]) {
         lock.lock()
         let same = book.map { $0.now == now && $0.sent == sent } ?? false
         book = (now, sent)
+        concerned = Set(now.keys).union(now.values)
+        if !same { handed += 1 }
         lock.unlock()
         guard !same else { return }
-        if now.isEmpty, sent.isEmpty { try? FileManager.default.removeItem(at: file); return }
-        if let d = try? JSONEncoder().encode(["now": now, "sent": sent]) { try? d.write(to: file, options: .atomic) }
+        // (The file off the caller's thread: it is the main one. One writer at a time, the latest last.)
+        let f = file
+        writes.async {
+            if now.isEmpty, sent.isEmpty { try? FileManager.default.removeItem(at: f); return }
+            if let d = try? JSONEncoder().encode(["now": now, "sent": sent]) { try? d.write(to: f, options: .atomic) }
+        }
     }
+    private static let writes = DispatchQueue(label: "names.file", qos: .utility)
+    // Whether a name is on either side of a rename (nearly none are: everything else is left at once).
+    static func concerns(_ artist: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        _ = held()
+        return concerned.contains(artist)
+    }
+    static var inHand: (now: [String: String], sent: [String: String]) { lock.lock(); defer { lock.unlock() }; return held() }
+    // How many times the names in hand have changed in this launch (what was worked out from them is worked out again).
+    private static var handed = 0
+    static var handedOver: Int { lock.lock(); defer { lock.unlock() }; return handed }
     // The name an artist's plays are kept under (itself, nearly always).
     static func now(_ artist: String) -> String {
         lock.lock(); defer { lock.unlock() }
@@ -272,10 +341,24 @@ extension HistoryFile {
         guard db != nil,
               check(sqlite3_prepare_v2(db, "INSERT OR IGNORE INTO plays(uts, artist, album, track, day, hour, month) VALUES(?,?,?,?,?,?,?)", -1, &p, nil), db, "keep plays"),
               check(sqlite3_prepare_v2(db, "INSERT OR IGNORE INTO art(artist, album, url) VALUES(?,?,?)", -1, &a, nil), db, "keep covers") else { return (0, 1) }
-        if !names.isEmpty, !check(sqlite3_prepare_v2(db, "INSERT OR IGNORE INTO spelled(uts, artist, track, was) VALUES(?,?,?,?)", -1, &w, nil), db, "keep a first name") { return (0, 1) }
+        let renamed = plays && (number(db, "SELECT EXISTS(SELECT 1 FROM spelled)") ?? 0) > 0
+        if !names.isEmpty || renamed, !check(sqlite3_prepare_v2(db, "INSERT OR IGNORE INTO spelled(uts, artist, track, was) VALUES(?,?,?,?)", -1, &w, nil), db, "keep a first name") { return (0, 1) }
+        // A play already kept under another name than it was sent with is that play, whatever the names in hand say now
+        // (a name Last.fm lists apart again renames no more plays, Names.stop; the ones renamed before it are still
+        // sent as they were, by the list of what he just played and the two weeks read again, and were kept a second time).
+        var k: OpaquePointer?
+        defer { sqlite3_finalize(k) }
+        if renamed,
+           !check(sqlite3_prepare_v2(db, "SELECT artist FROM spelled WHERE uts = ? AND track = ? AND was = ? LIMIT 1", -1, &k, nil), db, "look for a first name") { return (0, 1) }
         var added = 0, refused = 0
         for r in rs {
-            let artist = names[r.artist] ?? r.artist
+            var artist = names[r.artist] ?? r.artist
+            if artist == r.artist, k != nil {
+                sqlite3_reset(k)
+                sqlite3_bind_int64(k, 1, sqlite3_int64(r.uts)); sqlite3_bind_text(k, 2, r.track, -1, TRANSIENT); sqlite3_bind_text(k, 3, r.artist, -1, TRANSIENT)
+                if sqlite3_step(k) == SQLITE_ROW, let t = sqlite3_column_text(k, 0) { artist = String(cString: t) }
+                sqlite3_reset(k)
+            }
             if plays {
                 sqlite3_reset(p)
                 sqlite3_bind_int64(p, 1, sqlite3_int64(r.uts))
@@ -302,5 +385,56 @@ extension HistoryFile {
             }
         }
         return (added, refused)
+    }
+}
+
+// MARK: - Rules kept apart so they can be tested
+
+extension Names {
+    // The name a song is loved under: what a love of it is keyed by and sent with. If Last.fm's list of his loved songs has
+    // the song under any of the artist's names (the row's, the one the plays are kept under, another that was renamed to
+    // it), it is that love and that name: a heart filled from a history row is the heart Last.fm has, and an unlove goes to
+    // the love that exists. If not: the name the song was last scrobbled with (`sent`), as the row sent it before the plays
+    // were renamed; else the row's own.
+    static func loveName(_ artist: String, _ title: String, loved: [(artist: String, title: String)], now: [String: String], sent: [String: String]) -> String {
+        guard !now.isEmpty else { return artist }
+        let kept = now[artist] ?? artist
+        var same: Set<String> = [artist.lowercased(), kept.lowercased()]
+        for (was, to) in now where to == kept { same.insert(was.lowercased()) }
+        // (No name of the artist's is on either side of a rename: nothing to look up.)
+        guard same.count > 1 || now[artist] != nil else { return artist }
+        let t = title.lowercased(), own = artist.lowercased()
+        // (Loved under two of the artist's names: each row is its own love.)
+        if let hit = loved.first(where: { $0.title.lowercased() == t && $0.artist.lowercased() == own }) { return hit.artist }
+        if let hit = loved.first(where: { $0.title.lowercased() == t && same.contains($0.artist.lowercased()) }) { return hit.artist }
+        return sent[song(artist, title)] ?? artist
+    }
+    // Whether an error Last.fm gave to artist.getcorrection is an answer to be kept ("nothing for that name": 6, invalid
+    // parameters, which is what it says of an artist it does not know). A service that is offline, busy or failing (8,
+    // 11, 16, 29 and the rest) has said nothing about the name, and it is asked again.
+    static func isAnswer(apiError code: Int) -> Bool { code == 6 }
+    // An id for a new tile on Start that no tile has yet: the id itself, or with a number after it. (A pin's id follows
+    // the names in hand, so after names are put back a new pin can come to the id an older tile was stored under.)
+    static func free(_ id: String, taken: Set<String>) -> String {
+        guard taken.contains(id) else { return id }
+        var n = 2
+        while taken.contains("\(id)#\(n)") { n += 1 }
+        return "\(id)#\(n)"
+    }
+}
+
+// The renamed names as one connection to the history holds them: read once, and again when they have changed
+// (Names.generation). Inside a read that is under way (a chart being counted) the file is seen as it was when that read
+// began: names read there belong to that moment and are used for it, but are not taken as the latest, or a rename that
+// landed meanwhile would never be seen by this connection (his artist asked under the old name: 0 plays until relaunch).
+struct NameMap {
+    private(set) var map: [String: String] = [:]
+    private var gen = -1
+    mutating func current(gen g: Int, inRead: Bool, read: () -> [String: String]?) -> [String: String] {
+        guard g != gen else { return map }
+        guard let m = read() else { return map }
+        if inRead { return m }
+        map = m; gen = g
+        return map
     }
 }

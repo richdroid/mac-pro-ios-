@@ -96,6 +96,8 @@ enum LibShelf: Int, CaseIterable, Sendable {
             lists[k] = got
             stamp[k] = read
             edition[k] = names
+            // (The sorted copies were of the list this one replaces: same length and moment, other names.)
+            sortedCache = [:]
             loading.remove(k)
             keep()
         }

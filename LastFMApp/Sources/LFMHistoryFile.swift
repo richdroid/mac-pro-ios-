@@ -105,7 +105,7 @@ struct Row: Sendable { let uts: Int; let artist: String; let album: String; let 
 
 extension HistoryFile {
     // How many times the plays kept have changed (meta "changes"; 0 in a file from before it was counted). What is counted
-    // from all of his plays and kept across launches (the all-time chart: 1.2 to 3.8 s on some 226,000 plays, at every launch)
+    // from all of his plays and kept across launches (the all-time chart: seconds on a long history, at every launch)
     // is counted again only when this has moved. nil when the file refused.
     static func changes(_ db: OpaquePointer?) -> Int? { number(db, "SELECT COALESCE((SELECT CAST(v AS INTEGER) FROM meta WHERE k = 'changes'), 0)") }
     // Said by whoever changes the plays, inside its own transaction.
@@ -123,10 +123,13 @@ extension HistoryFile {
         func key(_ uts: Int, _ artist: String, _ album: String, _ track: String) -> String { "\(uts)\u{1}\(artist)\u{1}\(album)\u{1}\(track)" }
         func text(_ i: Int32) -> String { sqlite3_column_text(s, i).map { String(cString: $0) } ?? "" }
         var have = Set<String>()
+        var kept = 0
         var rc = sqlite3_step(s)
-        while rc == SQLITE_ROW { have.insert(key(Int(sqlite3_column_int64(s, 0)), text(1), text(2), text(3))); rc = sqlite3_step(s) }
+        while rc == SQLITE_ROW { kept += 1; have.insert(key(Int(sqlite3_column_int64(s, 0)), text(1), text(2), text(3))); rc = sqlite3_step(s) }
         guard check(rc, db, "holds a stretch") else { return nil }
-        return have == Set(rs.map { key($0.uts, $0.artist, $0.album, $0.track) })
+        // (Counted too: a play kept twice, under the name it was sent with and under the one it was renamed to, is one
+        // play to the comparison above and two in the file. Then the stretch is put right by being replaced.)
+        return kept == have.count && have == Set(rs.map { key($0.uts, $0.artist, $0.album, $0.track) })
     }
 }
 

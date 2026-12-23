@@ -331,8 +331,8 @@ extension HistoryDB {
         return out.map { (artist: $0.0, plays: $0.1, first: $0.2, last: $0.3) }
     }
     // The days that broke records: the most plays in a day, of one track in a day, of one artist in a day. Only plays
-    // that could have been listened to count: one at least a minute and a half after the play before it. His history
-    // holds an imported burst (October 2019, scrobbles seconds apart, 1,309 in one day) that was never a day's listening.
+    // that could have been listened to count: one at least a minute and a half after the play before it. A history
+    // can hold an imported burst (scrobbles seconds apart, a great many in one day) that was never a day's listening.
     private static let listened = "WITH g AS (SELECT day, artist, track, album, uts - LAG(uts) OVER (ORDER BY uts) AS gap FROM plays) "
     private static let heard = " WHERE gap IS NULL OR gap >= 90 "
     func recordDay() -> (day: Int, plays: Int)? { var r: (Int, Int)?; rows(Self.listened + "SELECT day, COUNT(*) c FROM g" + Self.heard + "GROUP BY day ORDER BY c DESC LIMIT 1") { r = (int($0, 0), int($0, 1)) }; return r }

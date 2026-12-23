@@ -402,7 +402,7 @@ struct NowHero: View {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(s.title).font(.zune(.largeTitle, .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
-                LoveHeart(artist: s.artist, title: s.title, initial: s.loved, ringed: true).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
+                LoveHeart(artist: s.artist, title: s.title, initial: Loves.told(s.artist, s.title, s.loved), ringed: true).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
             }
             // WP7's now playing: artist and album in Semilight, never bold (fidelity-audit-1214 F16: 25.333 px and 20 px subtle).
             Text(s.artist).font(.zune(.title2, .light)).foregroundStyle(.white).lineLimit(2)
@@ -660,7 +660,7 @@ struct TrackRow: View {
         // (fable-audit-1209 fix 7; 12-08 pinning from the thing's own menu).
         Opens(route: .track(s), zoom: "recent|\(s.id)") {
             PlayedRow(title: s.title, line: s.artist, mark: s.nowPlaying ? "now" : s.date?.formatted(date: .omitted, time: .shortened).plainSpaces,
-                      loved: Loves.shared.loved(s.artist, s.title, fallback: s.loved), high: high) {
+                      loved: Loves.shared.loved(s.artist, s.title, fallback: Loves.told(s.artist, s.title, s.loved)), high: high) {
                 ArtView(s.art, px: 156, corner: 6).zoomSource("recent|\(s.id)")
             }
         }

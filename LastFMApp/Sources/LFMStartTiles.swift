@@ -194,10 +194,13 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     func isPinned(_ p: PinRef) -> Bool { tiles.contains { $0.pin?.id == p.id } }
     func pin(_ p: PinRef) {
         guard !isPinned(p) else { return }
-        tiles.append(StartTile(id: "pin|" + p.id, kind: .pin, size: .medium, pin: p))
+        // (A pin's id follows the names in hand; after names are put back it can come to one an older tile was stored
+        // under. Two tiles never share an id: Names.free.)
+        let id = Names.free("pin|" + p.id, taken: Set(tiles.map(\.id)))
+        tiles.append(StartTile(id: id, kind: .pin, size: .medium, pin: p))
         save()
-        said("tile pinned pin|\(p.id)")
-        StartReveal.shared.pinned("pin|" + p.id, name: p.label)
+        said("tile pinned \(id)")
+        StartReveal.shared.pinned(id, name: p.label)
         // Pinned from a place that had no picture for it at hand (a row, a word): its cover found, so the tile is a picture
         // from the start, never an icon (Richard, 12-08: "the text only tiles look stupid").
         guard p.image == nil else { return }
