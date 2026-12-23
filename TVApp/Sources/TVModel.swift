@@ -365,6 +365,8 @@ final class TVModel {
         // so a later "Choose another" would grey out the wrong ones). The page carries its own set apart in its target.
         startingAvoid = []
         // Nor has it landed: the same token thrown again would read as the last one's landing.
+        // And the last one's letting go, held until its landing has been drawn (landStart), is not to end this one.
+        landWait = nil
         landedToken = nil; heardAs = nil; unheardEnd = nil; endedLost = false
         whenLanded { [self] in withAnimation(.easeOut(duration: 0.2)) { starting = s } }
     }

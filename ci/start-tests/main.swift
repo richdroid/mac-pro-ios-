@@ -266,11 +266,32 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
         m.startStream(item: heat, stream: s0, list: [s0, s1], receipt: ["id": "flick-1"], velocity: .zero, again: false, thrownAt: Date(), byHand: true)
         var landedFor = 0.0, seen: Date?
         for _ in 0..<150 {
-            if m.starting?.landed == true { if seen == nil { seen = Date() }; landedFor = Date().timeIntervalSince(min(seen!, max(m.landedAt, seen!.addingTimeInterval(-1)))) } else if seen != nil { break }
+            if m.starting?.landed == true { if seen == nil { seen = m.landedAt == .distantPast ? Date() : m.landedAt } }
+            else if let from = seen { landedFor = Date().timeIntervalSince(from); break }
             await m.load(); try? await Task.sleep(nanoseconds: 10_000_000)
         }
-        check(seen != nil && landedFor >= 0.33 && landedFor < 1.2, String(format: "the start is let go after the landing's animation, not inside it (%.2f s)", landedFor))
+        check(seen != nil && landedFor >= 0.39 && landedFor < 1.5, String(format: "the start is let go after the landing's animation, not inside it (%.2f s)", landedFor))
         check(m.starting == nil && HandFeel.felt == ["landed"], "and it is let go, one landing felt")
+    }
+    // A second throw just after a landing (gate B on r36, A1): the landed start is still held for its 0.4 s, and its letting go
+    // ended the new one. Two throws, two landings, and the second's steps on the lip.
+    for ms in [100, 600] as [UInt64] {
+        let m = world()
+        let polls = Task { @MainActor in while !Task.isCancelled { await m.load(); try? await Task.sleep(nanoseconds: 50_000_000) } }
+        TVBridge.answer = { s, say in say("got"); TVBridge.tv.session = film(playing: true); say("playing"); return ["ok": true, "token": "s0"] }
+        m.startStream(item: heat, stream: s0, list: [s0, s1], receipt: ["id": "flick-1"], velocity: .zero, again: false, thrownAt: Date(), byHand: true)
+        for _ in 0..<200 where HandFeel.felt.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
+        try? await Task.sleep(nanoseconds: ms * 1_000_000)
+        let alien = MediaItem(title: "Alien", id: "tt7654321")
+        TVBridge.answer = { s, say in
+            say("got"); try? await Task.sleep(nanoseconds: 1_200_000_000)
+            TVBridge.tv.session = .init(playing: true, description: ["Alien"], position: 0, duration: 7_000_000); say("playing"); return ["ok": true, "token": "s0"]
+        }
+        m.startStream(item: alien, stream: s0, list: [s0, s1], receipt: ["id": "flick-2"], velocity: .zero, again: false, thrownAt: Date(), byHand: true)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        check(m.starting?.title == "Alien" && m.starting?.landed == false, "A1: thrown \(ms) ms after a landing, the new start keeps its place on the lip (\(m.starting?.title ?? "none"))")
+        await m.shelfStart?.value; try? await Task.sleep(nanoseconds: 900_000_000); polls.cancel()
+        check(HandFeel.felt == ["landed", "landed"] && m.starting == nil, "A1: \(ms) ms after, two throws, two landings (\(HandFeel.felt))")
     }
     // A row of the show's page thrown, E2 over E3 (r35's pagerow-throw): the TV's reading says E3 for 2.6 s after the Mac's word.
     do {
