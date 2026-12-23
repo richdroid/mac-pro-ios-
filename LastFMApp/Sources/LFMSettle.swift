@@ -120,6 +120,8 @@ enum HomePictureRule {
     static let cover = 30.0, sign = 20.0
     // The last cover's own fade (250 ms, 500 at most) is over by then.
     static let still = 0.6
+    // How long an opening's picture stays over a Home that is not whole yet. No source: own.
+    static let stays = 3.0
     static func refusal(songKnown: Bool, covers: Int, signs: Int, sinceCover: Double) -> String? {
         if !songKnown { return "nothing he played is known yet" }
         if covers > 0 { return "\(covers) covers still coming" }
@@ -150,6 +152,23 @@ struct LiesRule: Equatable {
 enum TurnRule {
     static func quarter(_ a: CGSize, _ b: CGSize) -> Bool {
         (a.width > a.height) != (b.width > b.height) && abs(a.width - b.height) < 40 && abs(a.height - b.width) < 40
+    }
+    // When the app is let go to its new size under the ground, and why; nil: not yet. The turn over is the sign for it, but its word
+    // can come late (run 200, folded: up to 4.1 s, behind the new page's own layout), so the turn's own length says it as well.
+    // `ran`: since the turn's animation was begun, nil if none was. No source for the margins: own.
+    static let grace = 0.35, noTurn = 2.0
+    static func letGo(ended: Bool, sized: Bool, since: Double, ran: Double?, lasts: Double) -> String? {
+        if ended { return "turn done" }
+        if let ran { return ran > lasts + grace ? "turn's time over" : nil }
+        if sized, since > 0.05 { return "window at its size" }
+        return since > noTurn ? "no turn came" : nil
+    }
+    // When the new page comes in over the ground: it has been drawn (three frames on time, or 0.4 s of frames that are not), and
+    // the turn is over, by its word or by its length and as much again: never a moment more for a word that is late.
+    static func comesIn(freed: Double, frames: Double, onTime: Int, ended: Bool, sized: Bool, ran: Double?, lasts: Double) -> Bool {
+        let late = freed > 1.5
+        let over = ended || ran.map { $0 > lasts * 2 + grace } ?? true
+        return (onTime >= 3 || frames > 0.4 || late) && over && (sized || late)
     }
     // The page's own ground out of a small picture of it: in each cell of a grid the middle one of its colours by brightness, so
     // words, lines and small covers, a minority wherever they stand, leave nothing. Colours as packed r, g, b, a.

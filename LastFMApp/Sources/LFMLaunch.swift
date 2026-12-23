@@ -91,7 +91,7 @@ import ImageIO
         }
     }
     // What still keeps Home from being whole, or nil.
-    private static func lacking() -> String? {
+    static func lacking() -> String? {
         HomePictureRule.refusal(songKnown: Store.shared.shown != nil, covers: ArtWait.young(HomePictureRule.cover), signs: SignWait.young, sinceCover: ArtWait.sinceLast)
     }
     @discardableResult func take(_ why: String) -> Bool {
@@ -325,12 +325,19 @@ struct LaunchGate<C: View>: View {
         LaunchPicture.shared.settle()
         guard pictured else { withTransaction(t) { over = false }; return }
         FirstFrames.shared.after {
-            // Home has drawn; its covers too before the picture goes (1.2 s at most, and never once he has touched it): the
-            // picture showed them all, and the live Home's came in as flat squares for a moment under it (run 185).
+            // Home has drawn; its covers too before the picture goes (3 s at most, and never once he has touched it: the touch goes
+            // through to the live Home): the picture showed them all, and the live Home's came in as flat squares for a moment
+            // under it (run 185). Run 200, folded, still 0.8 s of them (launch-home 10.2-11.0): it waited for covers already asked
+            // for, 1.2 s at most, and not for the tiles still to learn which cover is theirs. It goes by the same rule as the
+            // picture is taken by now (HomePictureRule): Home whole, and no fade under way.
             Task { @MainActor in
                 let t0 = CACurrentMediaTime()
-                while ArtWait.count > 0, CACurrentMediaTime() - t0 < 1.2, TouchClock.shared.fingers == 0 { try? await Task.sleep(nanoseconds: 33_000_000) }
-                LaunchLog.mark("home drawn, picture fades" + (CACurrentMediaTime() - t0 > 0.05 ? String(format: " (its covers after %.0f ms)", (CACurrentMediaTime() - t0) * 1000) : ""))
+                var lacks = LaunchPicture.lacking()
+                while lacks != nil, CACurrentMediaTime() - t0 < HomePictureRule.stays, TouchClock.shared.fingers == 0 {
+                    try? await Task.sleep(nanoseconds: 33_000_000)
+                    lacks = LaunchPicture.lacking()
+                }
+                LaunchLog.mark(String(format: "home drawn, picture fades (%@ after %.0f ms)", lacks.map { "still " + $0 } ?? "whole", (CACurrentMediaTime() - t0) * 1000))
                 withAnimation(.linear(duration: W8.crossFade)) { over = false } completion: { LaunchPicture.shared.letGo() }
             }
         }

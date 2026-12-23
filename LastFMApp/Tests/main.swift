@@ -1064,5 +1064,35 @@ do {
     var z = LiesRule(); z.see(.zero, window: folded); check(!z.sideways, "lies: no size, no turn")
 }
 
+// When the new layout is made and when it comes in, the system's word on time, late or never (run 200, posture-now).
+do {
+    typealias T = TurnRule
+    // One turn, played: its animation begins at `setup`, its word comes at `word` (nil: never), the new page takes `layout` of the main thread
+    // (nothing is seen or heard meanwhile), a look every 1/60 s. When the page came in, and when the app was let go.
+    func play(setup: Double, word: Double?, layout: Double, lasts: Double = 0.4) -> (letGo: Double, comes: Double) {
+        var t = 0.0, freed: Double?, first: Double?, onTime = 0
+        while t < 20 {
+            t += 1.0 / 60
+            let ended = word.map { t >= $0 } ?? false, ran = t >= setup ? t - setup : nil
+            guard let f = freed else {
+                if T.letGo(ended: ended, sized: t >= setup, since: t, ran: ran, lasts: lasts) != nil { freed = t; t += layout }
+                continue
+            }
+            if first == nil { first = t } else { onTime += 1 }
+            if T.comesIn(freed: t - f, frames: t - first!, onTime: onTime, ended: ended, sized: true, ran: ran, lasts: lasts) { return (f, t) }
+        }
+        return (freed ?? 99, 99)
+    }
+    let good = play(setup: 0.04, word: 0.48, layout: 0.3), late = play(setup: 0.04, word: 4.1, layout: 0.3), never = play(setup: 0.04, word: nil, layout: 0.3)
+    check(good.comes < 0.9 && good.letGo >= 0.48, "turn: on time, the page is in 0.4 s after it", "\(good)")
+    check(late.comes == never.comes && late.comes - 0.04 <= 0.4 * 2 + 0.35 + 0.05, "turn: a late word, or none, holds nothing up", "\(late) \(never)")
+    let slow = play(setup: 1.227, word: 1.67, layout: 2.4)
+    check(slow.letGo >= 1.67 && slow.comes <= slow.letGo + 2.4 + 0.1, "turn: a slow set-up does not lay the page out in mid turn", "\(slow)")
+    check(T.letGo(ended: false, sized: true, since: 1.58, ran: 0.35, lasts: 0.4) == nil, "turn: the limit counts from the turn's beginning")
+    check(T.letGo(ended: false, sized: true, since: 0.06, ran: nil, lasts: 0) == "window at its size" && T.letGo(ended: false, sized: false, since: 2.1, ran: nil, lasts: 0) == "no turn came", "turn: a fold with no turn; one that never came")
+    // The window still in its old shape, or the turn still playing: no page yet, however well it draws.
+    check(!T.comesIn(freed: 0.5, frames: 0.2, onTime: 9, ended: true, sized: false, ran: 0.6, lasts: 0.4) && !T.comesIn(freed: 0.2, frames: 0.1, onTime: 5, ended: false, sized: true, ran: 0.5, lasts: 0.4), "turn: no page into a turn still going")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
