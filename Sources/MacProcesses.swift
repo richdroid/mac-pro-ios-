@@ -197,6 +197,7 @@ struct ProcessesCard: View {
     @State private var pending: Pending?
     @State private var working: Int?
     @State private var note: String?
+    @State private var gone: String?
     static let shown = 8
     var rows: [MacProcess] { sort == .cpu ? report?.cpu ?? [] : report?.mem ?? [] }
 
@@ -232,7 +233,13 @@ struct ProcessesCard: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(sort == .cpu ? "Using the processors" : "Using memory").font(.headline).padding(.bottom, 6)
+            // A quit that worked is said on the heading's own line, so nothing moves for it; one that didn't, under it.
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(sort == .cpu ? "Using the processors" : "Using memory").font(.headline)
+                Spacer(minLength: 0)
+                if let gone { Text(gone).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75).transition(.opacity) }
+            }
+            .padding(.bottom, 6).id("procs.said")
             if let note { FailText(note).padding(.bottom, 4) }
             if report == nil {
                 if failed { Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary).padding(.vertical, 8) }
@@ -293,7 +300,7 @@ struct ProcessesCard: View {
         }
     }
     func load() async {
-        do { let r = try await model.api.processes(); misses.hit(); failed = false; 
+        do { let r = try await model.api.processes(); misses.hit(); failed = false
             Self.kept = r
             // The first one is simply there; faded in, its lines were drawn over the waiting ones for a second.
             if report == nil { report = r; landed() } else if r.cpu != report?.cpu || r.mem != report?.mem { withAnimation(Motion.quick) { report = r } }
@@ -301,16 +308,31 @@ struct ProcessesCard: View {
         catch is CancellationError {}
         catch { if misses.miss() { failed = report == nil; landed() } }
     }
+    // What happened, on the Mac's word: gone, and out of the list read after it; or still there, said so. Force Quit ended
+    // in silence (gate B 12-23, second list: the row came back with no word).
     func quit(_ p: Pending) async {
-        working = p.process.pid; defer { working = nil }
-        note = nil
+        working = p.process.pid
+        note = nil; gone = nil
+        let name = p.process.plain
+        var went = false
         do {
-            let gone = try await model.api.quitProcess(p.process, force: p.force)
-            if gone { note = nil }
-            else if p.force { note = "\(p.process.plain) is still running." }
+            if try await model.api.quitProcess(p.process, force: p.force) { went = true }
+            else if p.force { note = "\(name) is still running. The Mac couldn’t end it." }
             else { pending = Pending(process: p.process, force: true) }
-        } catch { note = AppModel.say(error) }
+        } catch { note = "\(name) didn’t quit: " + (AppModel.brief(error) ?? "the Mac said no") + "." }
         await load()
+        working = nil
+        if went {
+            let there = ((report?.cpu ?? []) + (report?.mem ?? [])).contains { $0.pid == p.process.pid && $0.start == p.process.start }
+            if there { note = "The Mac says \(name) quit, but still lists it." }
+            else {
+                let words = "\(name) has quit"
+                withAnimation(Motion.quick) { gone = words }
+                Task { try? await Task.sleep(nanoseconds: 6_000_000_000); if gone == words { withAnimation(Motion.quick) { gone = nil } } }
+            }
+        }
+        // Said at the card's top; from a row far down the list it is brought into sight.
+        if went || note != nil { RowSeen.shared.show("procs.said", y: nil, after: 0.2) }
     }
 }
 

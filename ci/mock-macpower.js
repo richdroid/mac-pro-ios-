@@ -254,6 +254,9 @@ module.exports = (q, s) => {
   if (q.method === 'POST' && u.pathname.startsWith('/api/mac/') && u.pathname.endsWith('/action')) { s.end(JSON.stringify({ ok: true, say: 'Restarted (now process 51234)' })); return true; }
   const f = feeds[u.pathname];
   if (!f) return false;
-  s.end(JSON.stringify(f()));
+  const v = f();
+  // 9026's nightly install has given up (its status line says BLOCKED), so its upgrade says the same.
+  if (mp === 9026 && u.pathname === '/api/mac/upgrade') v.agent = { ...v.agent, attempts: 4, blocked: true };
+  s.end(JSON.stringify(v));
   return true;
 };

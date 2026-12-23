@@ -468,7 +468,7 @@ struct MacHealthView: View {
     // Folded and upright, the parts opened to say what they are; open flat, the one shown in the right pane.
     @State private var expanded: Set<String> = []
     @State private var chosen: String?
-    @StateObject private var links = FeedReader<LinksFeed>("/api/mac/links")
+    @StateObject private var links = FeedReader<LinksFeed>("/api/mac/links", still: true)
     @State private var macAction: MacAction?
     // Open upright there's room under the parts: the chosen part is said whole there, as in the right pane open flat,
     // rather than an empty half page (Richard, 2026-11-12: open "feels barren").
@@ -736,8 +736,10 @@ struct MacHealthView: View {
     func row(_ g: MacGroup, first: Bool, flat: Bool) -> some View {
         let open = flat ? picked?.id == g.id : expanded.contains(g.id)
         return Button {
+            // Open flat the part beside it is one List cell, swapped whole: under an animation it was laid out too tall (OpensInPlace).
+            if flat { chosen = g.id; return }
             withAnimation(Motion.quick) {
-                if flat { chosen = g.id } else if expanded.contains(g.id) { expanded.remove(g.id) } else { expanded.insert(g.id) }
+                if expanded.contains(g.id) { expanded.remove(g.id) } else { expanded.insert(g.id) }
             }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
@@ -833,12 +835,12 @@ struct MacHealthView: View {
                 LabeledContent("Patcher", value: st.upgrade.state["oclp_tag"] ?? st.oclp.version).padding(.vertical, 6)
                 if st.upgrade.installed {
                     Divider()
-                    Button { confirmCheck = true } label: { HStack { Text(checkRun.words).foregroundStyle(checkRun == .idle ? AnyShapeStyle(macBlue) : AnyShapeStyle(.secondary)).fixedSize(horizontal: false, vertical: true); if checkRun.waiting { Spacer(minLength: 8); ProgressView().controlSize(.small) } }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8).contentShape(Rectangle()) }
+                    Button { confirmCheck = true } label: { HStack { Text(checkRun.words).foregroundStyle(checkRun == .idle ? AnyShapeStyle(macBlue) : AnyShapeStyle(Color(white: 0.78))).fixedSize(horizontal: false, vertical: true); if checkRun.waiting { Spacer(minLength: 8); ProgressView().controlSize(.small) } }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8).contentShape(Rectangle()) }
                         .buttonStyle(.plain)
                         .confirmationDialog("Check for updates now?", isPresented: $confirmCheck, titleVisibility: .visible) {
                             Button("Check now") { checkFail = nil; Task { checkFail = await model.runUpdateCheck { s in withAnimation(Motion.quick) { checkRun = s } } } }
                         } message: { Text("This may restart the Mac.") }
-                        .disabled(checkRun != .idle)
+                        .allowsHitTesting(checkRun == .idle)
                         .accessibilityIdentifier("health.macos.check")
                     if let checkFail { FailText(checkFail) }
                 }
@@ -853,9 +855,22 @@ struct MacHealthView: View {
             let r: MacActionResult
             do { r = try await model.api.macDo("/api/mac/links/action", ["id": l.id, "action": a, "confirm": true], timeout: a == "bringup" ? 180 : 60) }
             catch { r = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer, so it’s not known whether that happened. This page checks again by itself." : AppModel.say(error)) }
+            // Done when the Mac says it is: a restarted link is watched until it is up with a new start, for up to 40 s, its
+            // key waiting meanwhile. (It was read once, at once, so "Starting" stood until the next 20 s look.)
+            var said = r
+            let asked = Date()
+            var up = false
+            if r.done {
+                while !up, Date().timeIntervalSince(asked) < 40, !Task.isCancelled {
+                    await links.read(model.api, query: "?fresh")
+                    if let now = links.value?.links.first(where: { $0.id == l.id }), now.up,
+                       a != "restart" || now.uptime.map({ $0 < Date().timeIntervalSince(asked) + 10 }) ?? true { up = true; break }
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+                if !up { said = MacActionResult(ok: false, error: "\(l.name) hasn’t come back yet. This page checks again by itself.") }
+            } else { await links.read(model.api, query: "?fresh") }
             linkBusy.remove(l.id)
-            withAnimation(Motion.quick) { linkOutcomes[l.id] = r }
-            await links.read(model.api, query: "?fresh")
+            linkOutcomes[l.id] = said
             await read()
         }
     }
@@ -886,7 +901,7 @@ struct MacHealthView: View {
                                 .listRowBackground(flat && picked?.id == g.id ? Color(white: 0.2) : nil)
                             // Folded and upright, an open part's links and actions under its line, in its own row.
                             if !flat, expanded.contains(g.id), hasExtras(g) {
-                                partExtras(g).padding(.leading, 38).padding(.bottom, 8).ownSeparatorRow()
+                                partExtras(g).padding(.leading, 38).padding(.bottom, 8).frame(maxHeight: .infinity, alignment: .top).ownSeparatorRow()
                             }
                         }
                     }
@@ -1086,14 +1101,15 @@ struct RestartSection: View {
     var body: some View {
         Section {
             // Its checks in a line, the red ones named under it, and every check a tap away.
-            Button { withAnimation(Motion.quick) { allShown.toggle() } } label: {
+            // The rows are simply there: faded in, seven of them were drawn over each other and the row below for a moment.
+            Button { allShown.toggle() } label: {
                 HStack(spacing: 12) {
                     Image(systemName: red.isEmpty ? (checks == nil ? "clock" : "checkmark.circle.fill") : "exclamationmark.triangle.fill")
                         .foregroundStyle(red.isEmpty ? (checks == nil ? Color.secondary : Color.green) : Color.red).frame(width: 26)
                     Text(summary).foregroundStyle(Color.primary)
                     Spacer(minLength: 8)
                     if checking { ProgressView().controlSize(.small) }
-                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).rotationEffect(.degrees(allShown ? 180 : 0))
+                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).animation(Motion.quick) { $0.rotationEffect(.degrees(allShown ? 180 : 0)) }
                 }
                 .contentShape(Rectangle())
             }

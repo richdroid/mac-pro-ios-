@@ -89,7 +89,11 @@ final class MacFilesStore: ObservableObject {
             if lists[k] != l { lists[k] = l }
             readAt[k] = Date()
             if f.path.isEmpty, let d = try? JSONEncoder().encode(l) { FeedCache.save(Self.diskKey(f.place), d) }
-            if ahead { readAhead(api, f) }
+            // A folder read ahead brings its first pictures too, so its rows open with them (one at a time, four at most).
+            if ahead { readAhead(api, f) } else {
+                let first = l.files.filter { !$0.dir && $0.thumb == true && !hasThumb(f, $0) }.prefix(4)
+                if !first.isEmpty { Task { for e in first { _ = await thumb(api, folder: f, entry: e) } } }
+            }
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {
         } catch APIError.status(400) {
@@ -257,8 +261,8 @@ private struct FileIcon: View {
     static let side: CGFloat = 34
     var body: some View {
         Group {
-            if let image, entry.pkg == true { image.resizable().scaledToFit() }   // an app's own icon keeps its shape
-            else if let image { image.resizable().scaledToFill().frame(width: Self.side, height: Self.side).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)) }
+            if let image = image ?? MacFilesStore.shared.cachedThumb(folder, entry), entry.pkg == true { image.resizable().scaledToFit() }   // an app's own icon keeps its shape
+            else if let image = image ?? MacFilesStore.shared.cachedThumb(folder, entry) { image.resizable().scaledToFill().frame(width: Self.side, height: Self.side).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)) }
             else { Image(systemName: entry.dir ? "folder.fill" : entry.pkg == true ? "app.fill" : MacFiles.symbol(entry.name)).font(.title3).foregroundStyle(macBlue) }
         }
         .frame(width: Self.side, height: Self.side)
@@ -532,7 +536,8 @@ struct MacFilesView: View {
                     // A down chevron that turns up when open: the one expand mark in the app (gate A 12-22 #9; a right
                     // chevron means a push). While its contents are being read, a spinner in its place.
                     Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(isOpen ? 180 : 0)).animation(Motion.quick, value: isOpen)
+                        // Only the turn is animated: animated whole, it slid back from where the row had been for a frame.
+                        .animation(Motion.quick) { $0.rotationEffect(.degrees(isOpen ? 180 : 0)) }
                         .opacity(waiting ? 0 : 1).overlay { if waiting { ProgressView().controlSize(.small) } }
                 }
                 .frame(maxHeight: .infinity).contentShape(Rectangle())
@@ -568,6 +573,7 @@ struct MacFilesView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("files.file.\(e.name)")
+            .modifier(AskOnMac(on: asks(e, f) && e.pkg == true, name: e.name, end: { askOpen = nil }) { openOnMac(e, in: f) })
             if progress == nil, e.pkg != true {
                 // Open on the Mac, seen on every file (flatten 12-22: only a long press had it). An app opens there anyway.
                 // The Mac's own glyph, as in the long-press menu; Screen's window glyph read as "see the Mac's screen"
@@ -578,6 +584,7 @@ struct MacFilesView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Open \(e.name) on the Mac")
                 .accessibilityIdentifier("files.onmac.\(e.name)")
+                .modifier(AskOnMac(on: asks(e, f), name: e.name, end: { askOpen = nil }) { openOnMac(e, in: f) })
             }
         }
         // The row alone lifts for its menu, not the whole card.
@@ -588,6 +595,7 @@ struct MacFilesView: View {
             Button { openOnMac(e, in: f) } label: { Label("Open on the Mac", systemImage: "desktopcomputer") }
         }
     }
+    func asks(_ e: MacFolderList.Entry, _ f: MacFolder) -> Bool { askOpen.map { $0.0.id == f.id && $0.1.name == e.name } ?? false }
     func openOnMac(_ e: MacFolderList.Entry, in f: MacFolder) {
         let api = model.api, k = MacFilesStore.key(f.place, MacFilesStore.join(f.path, e.name))
         withAnimation(Motion.quick) { said = (k, "Opening on the Mac…", true) }
@@ -603,10 +611,6 @@ struct MacFilesView: View {
         ConsolePage(title: folder.name, place: "macfiles:" + key, away: store.away.contains(key), lastRead: store.readAt[key]) { if panes { leftPane } } right: { filesPane }
             // Quick Look over the page, as Files does: its own Done, and Share to save to the iPhone.
             .modifier(LookCover(look: $look, thumb: lookThumb, onMac: lookEntry.map { le in { openOnMac(le.1, in: le.0) } }))
-            .confirmationDialog(askOpen.map { "Open “\($0.1.name)” on the Mac?" } ?? "", isPresented: .init(get: { askOpen != nil }, set: { if !$0 { askOpen = nil } }), titleVisibility: .visible) {
-                if let a = askOpen { Button("Open on the Mac") { openOnMac(a.1, in: a.0) } }
-                Button("Cancel", role: .cancel) {}
-            } message: { Text("It opens in its app on the Mac’s screen.") }
             .taskInFront(id: key) {
                 while !Task.isCancelled {
                     if !model.screenOpen, model.route != "public link" {
@@ -617,6 +621,20 @@ struct MacFilesView: View {
                     try? await Task.sleep(nanoseconds: 15_000_000_000)
                 }
             }
+    }
+}
+
+// The question before a file opens on the Mac, hung off the very key pressed (hung off the page, it pointed at another row).
+private struct AskOnMac: ViewModifier {
+    let on: Bool
+    let name: String
+    let end: () -> Void
+    let open: () -> Void
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Open “\(name)” on the Mac?", isPresented: .init(get: { on }, set: { if !$0 { end() } }), titleVisibility: .visible) {
+            Button("Open on the Mac", action: open)
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("It opens in its app on the Mac’s screen.") }
     }
 }
 
@@ -652,6 +670,41 @@ struct FolderReveal: View {
         }
         // The rows under a closing folder can't be pressed on its way out.
         .allowsHitTesting(motion?.to != 0)
+    }
+}
+
+// The same for a row that opens in place under its own line, anywhere in a List (gate B 12-23, second list: a link's row on
+// Everything opened as an empty hole). The cause was N1's: what is inside one List cell may not grow under a SwiftUI
+// animation. The cell was made too tall, its content half that much lower, and the new lines, still fading in, weren't
+// drawn until the next touch. Here the lines are whole from the first frame and a window opens onto them by the clock. Its
+// content brings its own room above (nothing is taken while it is shut).
+struct OpensInPlace<C: View>: View {
+    let open: Bool
+    let content: () -> C
+    @State private var mounted: Bool
+    @State private var motion: FolderMotion?
+    init(_ open: Bool, @ViewBuilder content: @escaping () -> C) {
+        self.open = open; self.content = content
+        _mounted = State(initialValue: open)
+    }
+    private func still(_ change: () -> Void) {
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t, change)
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if mounted { FolderReveal(motion: motion, rows: AnyView(VStack(alignment: .leading, spacing: 3) { content() }.frame(maxWidth: .infinity, alignment: .leading))) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: open) { _, o in
+            let m = FolderMotion(from: motion?.at(Date()) ?? (o ? 0 : 1), to: o ? 1 : 0, began: Date())
+            still { mounted = true; motion = m }
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64((FolderMotion.lasts + 0.05) * 1e9))
+                guard motion == m else { return }
+                still { if !o { mounted = false }; motion = nil }
+            }
+        }
     }
 }
 

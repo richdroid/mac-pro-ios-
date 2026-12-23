@@ -865,14 +865,18 @@ struct MacMusicSection: View {
     private var titles: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Group {
-                    Text(cardTitle).font(.title3.weight(.semibold)).lineLimit(2, reservesSpace: true)
-                    Text(cardSubtitle).font(.body).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
-                }
-                // A skip just pressed: the old song's name dims until the new one is read.
-                .opacity(store.skipping != nil ? 0.4 : 1)
-                .animation(Motion.fade, value: store.skipping)
                 let l = line
+                // The Mac's answer to a press takes the artist's line too while it is up, on two lines if it needs them, so it
+                // is whole and nothing under it moves (gate A 12-23, second list: "Try agai…").
+                let answer = store.say != nil
+                Text(cardTitle).font(.title3.weight(.semibold)).lineLimit(2, reservesSpace: true)
+                    // A skip just pressed: the old song's name dims until the new one is read.
+                    .opacity(store.skipping != nil ? 0.4 : 1)
+                    .animation(Motion.fade, value: store.skipping)
+                VStack(alignment: .leading, spacing: 2) {
+                Text(cardSubtitle).font(.body).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
+                    .opacity(store.skipping != nil ? 0.4 : 1)
+                    .animation(Motion.fade, value: store.skipping)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if l.warn { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange) }
                     // One line, always: a two-line answer pushed the bar, the keys, the capsule and the speaker row down 10 pt
@@ -882,6 +886,20 @@ struct MacMusicSection: View {
                 .font(.footnote)
                 .frame(minHeight: 18, alignment: .top)
                 .padding(.top, 2)
+                }
+                .opacity(answer ? 0 : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .topLeading) {
+                    if answer {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            if l.warn { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange) }
+                            Text(l.text).foregroundStyle(.white.opacity(0.92)).lineLimit(3).minimumScaleFactor(0.75)
+                        }
+                        .font(.footnote).padding(.top, 2)
+                        .transition(.opacity)
+                    }
+                }
+                .animation(Motion.fade, value: answer)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -1015,10 +1033,11 @@ struct MacMusicSection: View {
     // With nothing playing it is the Mac's own volume, live, at its real level (gate B 12-23 N6: a dead slider at 0 while the
     // Mac was at 62); until that is known the slot is empty.
     private var level: Double? { store.volumeDraft ?? (session ? s?.volume.map { Double($0.level) } : store.macVolume) }
+    private var phoneVolume: Bool { session && s?.airplay == true && PhoneRoute.toMac }
     private var volume: some View {
         HStack(spacing: 10) {
             Image(systemName: "speaker.fill")
-            if session, s?.airplay == true, PhoneRoute.toMac {
+            if phoneVolume {
                 SystemVolume(tint: .white).frame(height: 34)
             } else {
                 Slider(value: Binding(get: { level ?? 0 }, set: { store.volumeMoved(model, $0) }), in: 0...100) { store.volumeTouch(model, $0) }
@@ -1034,8 +1053,10 @@ struct MacMusicSection: View {
         .frame(height: 34)
         // A touch beside the thumb is the volume's, not the idle card's (which opens AirPlay).
         .contentShape(Rectangle()).onTapGesture {}
-        .opacity(session || level != nil ? 1 : 0)
-        .allowsHitTesting(session || level != nil)
+        // Nothing until the level is known, playing or not: a session just begun showed 0 for a moment. (The phone's own
+        // volume, while it AirPlays to the Mac, is always known.)
+        .opacity(level != nil || phoneVolume ? 1 : 0)
+        .allowsHitTesting(level != nil || phoneVolume)
         .animation(Motion.fade, value: level == nil)
     }
 

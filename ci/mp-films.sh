@@ -49,7 +49,8 @@ TREE=/tmp/mp-tree.txt
 # has NAME: NAME is on the last tree read, by its identifier or its whole label.
 has() { grep -q -- " id=$1\$" $TREE || grep -Fqi -- "\"$1\"" $TREE; }
 # onscreen: what the screen says now, in a line, for a miss.
-onscreen() { $D "$DEVICE" tree 2>/dev/null | sed -E 's/^[A-Za-z]+ "([^"]*)".*/\1/' | grep -v '^$' | awk '!seen[$0]++' | paste -sd '|' - | cut -c1-900; }
+# A field with no words of its own is given by its identifier.
+onscreen() { $D "$DEVICE" tree 2>/dev/null | sed -E 's/^[A-Za-z]+ "".* id=(.*)$/[\1]/; s/^[A-Za-z]+ "([^"]*)".*/\1/' | grep -v '^$' | awk '!seen[$0]++' | paste -sd '|' - | cut -c1-900; }
 # seek X ID [LABEL...]: scrolls down (drags at X, a fraction of the width) until ID or a LABEL is on the screen's tree, and
 # taps it. The tree is read once a step, not once a name with a 5 s wait each (round 5 ran out half way down macOS).
 # Y1 and Y2: where the drag runs, for a page with the keyboard up or a panel of its own.
@@ -65,6 +66,17 @@ seek() {
 }
 # again LABEL: a tap tried for up to 15 s (a menu's and a question's items reach the tree some seconds after they show).
 again() { local IFS=$' \t\n' k; for k in 1 2 3 4 5 6; do $D "$DEVICE" tap "$1" > /dev/null 2>&1 && { echo "tapped $1 at try $k"; return 0; }; sleep 1; done; echo "no $1 in 6 tries"; return 1; }
+# answer QUESTION BUTTON: waits for a question to be up, by its title, then presses its button: the row or card it hangs
+# off often has a key of the same name, and only the question's is on the tree while it is up (End Session, folded).
+answer() {
+  local IFS=$' \t\n' k
+  for k in 1 2 3 4 5 6 7 8; do
+    $D "$DEVICE" tree > $TREE 2>&1
+    has "$1" && $D "$DEVICE" tap "$2" 2>&1 && { echo "answered $1 with $2"; return 0; }
+    sleep 1
+  done
+  echo "no question $1, or no $2 in it"; return 1
+}
 # tapspot NAME [X Y]: a touch where the app laid NAME out (-findBack YES), waited for up to 12 s; X Y, where it is in this
 # posture, if the app never says.
 tapspot() {
@@ -168,11 +180,15 @@ posture() {
   # updates asked and run; then the dashboard's Bridge row opened and its Restart asked (the question left up).
   PRE=10 GAP=3 film everything-parts$x $d 16 "!seek 0.3 part.oclp;!seek 0.3 health.macos.check;!again 'Check now'" -tab 5 -openLink macproapp://health
   PRE=10 GAP=3 film everything-links$x $d 4 "!seek 0.3 part.bridge;!seek 0.3 link.bridge;!seek 0.3 link.bridge.details;!seek 0.3 link.bridge.restart" -tab 5 -openLink macproapp://health
+  # A link restarted for real: asked, its key waiting, "Starting", then up again with "Started just now".
+  PRE=10 GAP=3 film link-restart$x $d 24 "!seek 0.3 part.bridge;!seek 0.3 link.public;!seek 0.3 link.public.restart;!answer 'Restart Public link?' Restart" -tab 5 -openLink macproapp://health
   # The merged macOS & updates page: from Status's row, and with an upgrade waiting (it leads with Upgrade), scrolled.
   # Round 5: the log's Show all opens in place, once, and the page scrolls to its last line (no box inside it).
   PRE=9 GAP=3 film macos-merged$x $d 4 "!seek 0.3 upgrade.log.toggle 'Show all';drag 0.3 0.85 0.3 0.15 0.6;drag 0.7 0.85 0.7 0.15 0.6;drag 0.3 0.85 0.3 0.15 0.6;drag 0.7 0.85 0.7 0.15 0.6;drag 0.3 0.85 0.3 0.15 0.6;drag 0.7 0.85 0.7 0.15 0.6" -tab 5 -pose upgrade-room
   # The macOS page's one update check, asked (the question left up), and a given-up install started again (9026).
-  PRE=10 GAP=3 film macos-check$x $d 18 "!seek 0.3 macos.check 'Check for updates';!again 'Check now'" -tab 0 -pose macosrow -openLink macproapp://macos
+  PRE=10 GAP=3 film macos-check$x $d 18 "!seek 0.3 macos.check;!again 'Check now'" -tab 0 -pose macosrow -openLink macproapp://macos
+  # The same press when nothing new starts (9025): it says so after 20 s.
+  PORT=9025 PRE=10 GAP=3 film update-quiet$x $d 30 "!seek 0.3 macos.check;!again 'Check now'" -tab 0 -pose macosrow -openLink macproapp://macos
   PORT=9026 PRE=10 GAP=3 film start-again$x $d 4 "!seek 0.3 macos.startagain" -tab 0 -pose macosrow -openLink macproapp://macos
   PORT=9001
   # Back, a real touch where iOS put it: Everything, the macOS page, and History with its processes all shown.
@@ -180,12 +196,14 @@ posture() {
   PRE=10 GAP=3 film back-macos$x $d 4 "!tapback" -tab 0 -pose macosrow -openLink macproapp://macos -findBack YES
   PRE=9 GAP=3 film back-history$x $d 4 "!seek 0.4 procs.all;!tapback" -tab 0 -openHistory cpu -findBack YES
   # History's row → Quit? → Music holds on (the mock) → Force Quit.
-  PRE=9 GAP=4 film history-quit$x $d 4 "drag 0.5 0.85 0.5 0.2 0.8;tap procs.row.43;tap Quit;tap 'Force Quit'" -tab 0 -openHistory cpu
+  PRE=9 GAP=4 film history-quit$x $d 9 "drag 0.5 0.85 0.5 0.2 0.8;tap procs.row.43;!answer 'Quit Music?' Quit;!answer 'Music didn’t quit. Force it?' 'Force Quit'" -tab 0 -openHistory cpu
+  # Show all, then a program that stays even when forced (Finder): the last word is that it is still running.
+  PRE=9 GAP=4 film history-quit-stays$x $d 8 "!seek 0.4 procs.all;!seek 0.4 procs.row.50;!answer 'Quit Finder?' Quit;!answer 'Finder didn’t quit. Force it?' 'Force Quit'" -tab 0 -openHistory cpu
   # Passwords on Control with two made-up saved logins (-ciLogins, memory only): one filled, one deleted from its
   # red key (asked first), New sign-in opened in place, a password typed, Fill on Mac.
   PRE=9 GAP=3 film logins$x $d 4 "!seek 0.3 logins.fill.Apple;!seek 0.3 logins.delete.Google;!again Delete;!seek 0.3 logins.new;!seek 0.3 logins.password;!typing example;!Y1=0.4 Y2=0.15 seek 0.3 logins.fillnew" -tab 5 -ciLogins Apple,Google
   # Add from a link on Apps: opened in place, a link typed, Get, then the field (and the keyboard) gone.
-  PRE=9 GAP=3 film add-link$x $d 4 "!seek 0.3 add.link;!seek 0.3 add.link.field;!typing x.co/a.ipa;tap add.link.get" -tab 1
+  PRE=9 GAP=3 film add-link$x $d 12 "!seek 0.3 add.link;!seek 0.3 add.link.field;!typing x.co/a.ipa;tap add.link.get" -tab 1
   # Settings: the Custom budget field typed into and saved.
   PRE=9 GAP=3 film budget$x $d 4 "tap budget.field;!typing 75;tap budget.save" -tab 9 -pose budget-custom
   shot macos-page$x $d 10 -tab 0 -pose macosrow -openLink macproapp://macos
@@ -235,11 +253,11 @@ posture() {
   PRE=10 GAP=3 film music-card-tap$x $d 4 "!tapspot music.art $ax $ay" -tab 6 -pose consoleboard -findBack YES
   PRE=10 GAP=3 film music-choose$x $d 4 "tap music.choose" -tab 6 -pose consoleboard
   # A session (9061): the speaker capsule asked and let go, Continue on iPhone, End Session asked and ended.
-  # End Session#2 is the question's own button: the card's capsule has the same words (round 5 pressed that one again).
-  PORT=9061 PRE=10 GAP=4 film music-press$x $d 14 "tap switch.speaker;!again 'Let HK Invoke Go';tap music.end;!again 'End Session#2'" -tab 6 -pose consoleboard -openLink macproapp://music
+  # The question's own End Session, not the card's capsule of the same words (round 5 pressed that one again).
+  PORT=9061 PRE=10 GAP=4 film music-press$x $d 14 "tap switch.speaker;!again 'Let HK Invoke Go';tap music.end;!answer 'End the session?' 'End Session'" -tab 6 -pose consoleboard -openLink macproapp://music
   PORT=9061 PRE=10 GAP=3 film music-continue$x $d 4 "tap music.continue" -tab 6 -pose consoleboard -openLink macproapp://music
   # And refused, both (9065): the reason on the card, everything back as it was.
-  PORT=9065 PRE=10 GAP=5 film music-refused$x $d 4 "tap switch.speaker;!again 'Let HK Invoke Go';tap music.end;!again 'End Session#2'" -tab 6 -pose consoleboard -openLink macproapp://music
+  PORT=9065 PRE=10 GAP=5 film music-refused$x $d 4 "tap switch.speaker;!again 'Let HK Invoke Go';tap music.end;!answer 'End the session?' 'End Session'" -tab 6 -pose consoleboard -openLink macproapp://music
   # Idle 15 s, a session 15-40 s, idle again (9070): nothing under the card moves on the Dashboard.
   PORT=9070 PRE=6 film music-flow$x $d 44 "" -tab 6 -pose consoleboard
   PORT=9001

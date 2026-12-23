@@ -174,9 +174,11 @@ struct LoginRows: View {
     @State private var done: String?
 
     func send(_ key: String, _ u: String, _ p: String) async {
-        busy = key; defer { busy = nil }
-        if let e = await fill(u, p) { withAnimation(Motion.quick) { note = e }; return }
-        withAnimation(Motion.quick) { note = nil; done = key }
+        busy = key
+        let e = await fill(u, p)
+        // The wait ends with the Mac's answer: held on through the tick's own second and a half, the spinner hid the tick.
+        withAnimation(Motion.quick) { busy = nil; note = e; done = e == nil ? key : nil }
+        guard e == nil else { return }
         if key == "new" { username = ""; password = ""; name = ""; keep = false; withAnimation(Motion.quick) { open = false } }
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         withAnimation(Motion.quick) { if done == key { done = nil } }
@@ -195,7 +197,8 @@ struct LoginRows: View {
                 }
             } delete: { LoginVault.delete(s.name); withAnimation(Motion.quick) { saved = LoginVault.all() } }
         }
-        Button { withAnimation(Motion.quick) { open.toggle() } } label: {
+        // Its boxes are brought on screen as they open: folded, only the first showed at the foot and the password was below it.
+        Button { withAnimation(Motion.quick) { open.toggle() }; if open { RowSeen.shared.show("logins.row.fill", y: nil, after: 0.3) } } label: {
             HStack {
                 Label("New sign-in", systemImage: "person.badge.key")
                 Spacer(minLength: 8)
@@ -226,6 +229,7 @@ struct LoginRows: View {
             }
             .disabled(password.isEmpty || busy != nil || (keep && name.isEmpty))
             .accessibilityIdentifier("logins.fillnew")
+            .id("logins.row.fill")
         }
         if let note { FailText(note) }
     }

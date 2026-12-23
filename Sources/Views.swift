@@ -385,11 +385,12 @@ struct LogsHeight: ViewModifier {
 // Brings a row to where it can be seen: a text field clear of the keyboard, the answer to a press clear of the tab bar.
 @MainActor @Observable final class RowSeen {
     static let shared = RowSeen()
-    struct Ask: Equatable { var id: String; var y: CGFloat; var n: Int }
+    // `y` nil: only as far as it takes to have the row whole on screen, and not at all if it already is.
+    struct Ask: Equatable { var id: String; var y: CGFloat?; var n: Int }
     private(set) var ask: Ask?
     // How much of the window the keyboard covers.
     private(set) var keyboard: CGFloat = 0
-    func show(_ id: String, y: CGFloat, after: Double) {
+    func show(_ id: String, y: CGFloat?, after: Double) {
         Task {
             try? await Task.sleep(nanoseconds: UInt64(after * 1e9))
             ask = Ask(id: id, y: y, n: (ask?.n ?? 0) + 1)
@@ -422,7 +423,7 @@ struct ShowsRows: ViewModifier {
             .contentMargins(.bottom, panes && RowSeen.shared.keyboard > 0 ? RowSeen.shared.keyboard + 12 : nil, for: .scrollContent)
             .onChange(of: RowSeen.shared.ask) { _, a in
                 guard let a else { return }
-                withAnimation(Motion.quick) { proxy.scrollTo(a.id, anchor: UnitPoint(x: 0.5, y: a.y)) }
+                withAnimation(Motion.quick) { proxy.scrollTo(a.id, anchor: a.y.map { UnitPoint(x: 0.5, y: $0) }) }
             }
     }
 }
@@ -1978,14 +1979,13 @@ struct AppsTab: View {
             let said = failed.flatMap { $0.key == "\(a.pid)" ? $0 : nil }
             VStack(alignment: .leading) {
                 // Never cut (gate B 12-22 #3: "the cut off text is awful"): the name wraps. The figures are always one line,
-                // the CPU left out where it doesn't fit, so showing or hiding an app and a busy moment never change the
+                // drawn smaller where it is long, so showing or hiding an app and a busy moment never change the
                 // row's height (gate A 12-23 #5: Chrome's row grew as it was shown and pushed the list down).
                 Text(a.name).lineLimit(2).fixedSize(horizontal: false, vertical: true).foregroundStyle(.primary)
-                ViewThatFits(in: .horizontal) {
-                    Text(Self.figures(a, screenOn: s.displayOn != false)).lineLimit(1)
-                    Text(Self.figures(a, screenOn: s.displayOn != false, cpu: false)).lineLimit(1).minimumScaleFactor(0.8)
-                }
-                .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                // Whole, always: the CPU was left out of a long one, folded (gate A 12-23, second list: nothing is dropped); it
+                // is drawn a little smaller instead.
+                Text(Self.figures(a, screenOn: s.displayOn != false)).lineLimit(1).allowsTightening(true).minimumScaleFactor(0.7)
+                    .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
             }
             .opacity(said == nil ? 1 : 0)
             // What a press did, whole, under the name for a few seconds: grey when it worked, red when it didn't. Drawn over
@@ -2041,9 +2041,9 @@ struct AppsTab: View {
     // Hidden is the rule on his Mac (the Console hides what isn't in use), so a hidden app's row reads as any other; the one
     // he has shown says "On screen" (Richard, 12-21), or "Shown" while the Mac's display is off (nothing is on screen
     // then; it comes up in front on the wake). The Console and an older Mac's rows say neither.
-    static func figures(_ a: Status.App, screenOn: Bool = true, cpu shows: Bool = true) -> String {
+    static func figures(_ a: Status.App, screenOn: Bool = true) -> String {
         let mem = Format.memory(a.mem ?? 0), cpu = a.cpu ?? 0
-        let f = shows && cpu >= 1 ? "\(mem) · \(Int(cpu.rounded()))% CPU" : mem
+        let f = cpu >= 1 ? "\(mem) · \(Int(cpu.rounded()))% CPU" : mem
         return a.hideable && a.hidden == false ? (screenOn ? "On screen · " : "Shown · ") + f : f
     }
     var body: some View {
@@ -2123,7 +2123,8 @@ struct AppsTab: View {
                     // Its failure in the label's place for a few seconds, likewise.
                     if let f = failed, f.key == "launch" {
                         Label(f.text, systemImage: f.ok ? "checkmark" : "exclamationmark.circle")
-                            .foregroundStyle(f.ok ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.red))
+                            // A colour of its own: "secondary" in a menu's label is the link blue, dimmed (2.4 to 1).
+                            .foregroundStyle(f.ok ? Color(white: 0.78) : Color.red)
                             .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     }
                     else { Label("Launch another app", systemImage: "plus.square.on.square") }
@@ -2298,6 +2299,8 @@ struct LimitsSection: View {
     var budget: Double { savedBudget > 0 ? savedBudget : MacPrefs.apiBudget }
     // Whole dollars once it's big enough that cents would crowd the dial.
     static func money(_ v: Double) -> String { v.formatted(.currency(code: "USD").precision(.fractionLength(v >= 100 ? 0 : 2))) }
+    // A budget, whole dollars without cents: "$75.00" stood beside "$200".
+    static func dollars(_ v: Double) -> String { v == v.rounded() ? v.formatted(.currency(code: "USD").precision(.fractionLength(0))) : money(v) }
     // A Mac that has answered and still has nothing to say about the API (an older one) gets no dial for it, rather than
     // a grey placeholder that never fills in.
     var showsAPI: Bool { Self.showsAPI(s, model) }
@@ -2348,7 +2351,7 @@ struct LimitsSection: View {
             // when the numbers come.
             let a = api ?? .placeholder, spent = a.month?.cost ?? 0, v = spent / budget
             // Spent, by Anthropic's own word: the key has stopped working until the credit renews (2026-11-06).
-            let title = a.outOfCredit ? Text("Credit used up").foregroundStyle(.red) : Text("API of \(Self.money(budget))")
+            let title = a.outOfCredit ? Text("Credit used up").foregroundStyle(.red) : Text("API of \(Self.dollars(budget))")
             dial(min(v, 1), tint: Self.level(v), title: title, line: Text(renews)) {
                 Text(a.month.map { Self.money($0.cost) } ?? "–").font(.system(.title3, design: .rounded).weight(.semibold)).monospacedDigit()
                     .minimumScaleFactor(0.6).lineLimit(1).padding(.horizontal, 10)
@@ -2600,7 +2603,6 @@ struct UpgradeTab: View {
         Section { summary.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden) } header: { Text("This Mac") }
         if s.agentStale { Section { agent }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden) }
         Section { facts.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden) } header: { Text("Details") }
-            .accessibilityIdentifier("macos.details")
     }
     var onTahoe: Bool { (Int(s.macos.split(separator: ".").first ?? "") ?? 0) >= 26 }
     // The update service's status line comes as a log line: "2026-11-04 03:30:15 healthy: macos 26.7.2 (25g332), oclp …".
@@ -2792,7 +2794,7 @@ struct UpgradeTab: View {
                 Button { confirmRun = true } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
-                            Text(checkRun.words).foregroundStyle(checkRun == .idle ? AnyShapeStyle(macBlue) : AnyShapeStyle(.secondary)).fixedSize(horizontal: false, vertical: true)
+                            Text(checkRun.words).foregroundStyle(checkRun == .idle ? AnyShapeStyle(macBlue) : AnyShapeStyle(Color(white: 0.78))).fixedSize(horizontal: false, vertical: true)
                             if checkRun.waiting { Spacer(minLength: 8); ProgressView().controlSize(.small) }
                         }
                         Text("This may restart the Mac").font(.footnote).foregroundStyle(.secondary)
@@ -2802,7 +2804,8 @@ struct UpgradeTab: View {
                 }
                 .accessibilityIdentifier("macos.check")
                 .buttonStyle(.plain)
-                .disabled(checkRun != .idle)
+                // Takes no press while it answers, but isn't "disabled": that dimmed the answer itself.
+                .allowsHitTesting(checkRun == .idle)
                 .confirmationDialog("Check for updates now?", isPresented: $confirmRun, titleVisibility: .visible) {
                     Button("Check now") { fail = nil; Task { fail = await model.runUpdateCheck { s in withAnimation(Motion.quick) { checkRun = s } } } }
                 } message: { Text("This may restart the Mac.") }
@@ -3634,7 +3637,8 @@ struct SeedSection: View {
             }
             .place("add")
             .disabled(busy)
-            Button { withAnimation(Motion.quick) { linking.toggle() } } label: {
+            // What opens under the row is brought on screen: folded it opened below the edge, and only the chevron moved.
+            Button { withAnimation(Motion.quick) { linking.toggle() }; if linking { RowSeen.shared.show("add.row", y: nil, after: 0.3) } } label: {
                 HStack(spacing: 14) {
                     Image(systemName: "link.badge.plus").font(.title3.weight(.semibold)).frame(width: 58)
                     Text(seed.fetch?.state == "working" ? "Getting it on the Mac…" : "Add from a link")

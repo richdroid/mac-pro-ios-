@@ -219,11 +219,14 @@ final class FeedReader<T: Decodable & Equatable>: ObservableObject {
     // The first reading lands as it is, with no fade over the waiting card (the Sound card's slider showed two thumbs
     // crossing, 12-21).
     private let firstStill: Bool
+    // Every reading lands as it is: its rows are whole cards in one List cell, which may not grow under an animation.
+    private let still: Bool
     // What the Mac last said, at once: a page or tile drawn with a dash or "Reading…" and filled a second later read as
     // the app loading (designer gate, 2026-11-18; the 11-11 rule: the last reading at once, refreshed quietly).
     // seedInPose: the build's posed launches keep the last reading too (the Sound card, whose films came up empty).
-    init(_ path: String, seedInPose: Bool = false, firstStill: Bool = false) {
+    init(_ path: String, seedInPose: Bool = false, firstStill: Bool = false, still: Bool = false) {
         self.path = path
+        self.still = still
         self.firstStill = firstStill
         if MacConsole.pose.isEmpty || seedInPose, let d = FeedCache.load(path) { value = try? JSONDecoder().decode(T.self, from: d) }
     }
@@ -234,7 +237,7 @@ final class FeedReader<T: Decodable & Equatable>: ObservableObject {
             misses.hit(); away = false
             guard let v else { unsupported = true; return }
             unsupported = false
-            if value == nil, firstStill { value = v } else if v != value { withAnimation(Motion.quick) { value = v } }
+            if still || (value == nil && firstStill) { if v != value { value = v } } else if v != value { withAnimation(Motion.quick) { value = v } }
             lastRead = Date()
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {
@@ -318,12 +321,12 @@ extension MacPage {
 @MainActor
 final class ConsoleSummary: ObservableObject {
     static let shared = ConsoleSummary()
-    let links = FeedReader<LinksFeed>("/api/mac/links")
+    let links = FeedReader<LinksFeed>("/api/mac/links", still: true)
     let fans = FeedReader<FansFeed>("/api/mac/fans")
     let temps = FeedReader<TempsFeed>("/api/mac/temps")
     let updates = FeedReader<UpdatesFeed>("/api/mac/updates")
     let storage = FeedReader<StorageFeed>("/api/mac/storage")
-    let startup = FeedReader<StartupFeed>("/api/mac/startup")
+    let startup = FeedReader<StartupFeed>("/api/mac/startup", still: true)
     // The TV, for the Dashboard's tile (Richard, 2026-11-13: "integrate all work into it including chumby and google tv status").
     let tv = FeedReader<TVGlance>("/api/tv/status")
     // The macOS upgrade as steps, for the Dashboard's card and the Updates tile (MacUpgrade.swift).
@@ -480,30 +483,31 @@ struct LinkRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: Self.symbol(link.id)).foregroundStyle(.secondary).frame(width: 26).padding(.top, 1)
-            VStack(alignment: .leading, spacing: 3) {
+            // No spacing of its own: what opens brings its room with it, so a shut row is as tall as it was.
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline) {
                     // The separator starts under the name, on every row (CI d9c229c: Chumby proxy's ran full width).
                     Text(link.name).accessibilityIdentifier("link.\(link.id)")
                     Spacer(minLength: 8)
                     HStack(spacing: 6) { Circle().fill(color).frame(width: 8, height: 8); Text(stateWord) }.font(.footnote).foregroundStyle(.secondary)
-                    if more { Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3)).rotationEffect(.degrees(open ? 180 : 0)) }
+                    if more { Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3)).animation(Motion.quick) { $0.rotationEffect(.degrees(open ? 180 : 0)) } }
                 }
-                if let d = link.plainDetail, d != stateWord { Text(d).font(.footnote).foregroundStyle(link.down ? Color.red : Color.secondary).fixedSize(horizontal: false, vertical: true) }
-                if open {
-                    if let since { Text(since).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
-                    if let r = link.reason { Text(r).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-                    if let n = link.note { Text(n).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                if let d = link.plainDetail, d != stateWord { Text(d).font(.footnote).foregroundStyle(link.down ? Color.red : Color.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 3) }
+                OpensInPlace(open) {
+                    if let since { Text(since).font(.footnote).foregroundStyle(.secondary).monospacedDigit().padding(.top, 3) }
+                    if let r = link.reason { Text(r).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, since == nil ? 3 : 0) }
+                    if let n = link.note { Text(n).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, since == nil && link.reason == nil ? 3 : 0) }
                     if !facts.isEmpty {
-                        Button { withAnimation(.snappy(duration: 0.25)) { factsOpen.toggle() } } label: {
+                        Button { factsOpen.toggle() } label: {
                             HStack(spacing: 6) {
                                 Text("Details")
-                                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).rotationEffect(.degrees(factsOpen ? 180 : 0))
+                                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).animation(Motion.quick) { $0.rotationEffect(.degrees(factsOpen ? 180 : 0)) }
                             }
                             .font(.footnote.weight(.medium)).foregroundStyle(macBlue).frame(minHeight: 36).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("link.\(link.id).details")
-                        if factsOpen {
+                        OpensInPlace(factsOpen) {
                             ForEach(facts, id: \.0) { f in
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(f.0).font(.caption).foregroundStyle(.secondary)
@@ -516,9 +520,9 @@ struct LinkRow: View {
                 }
                 // Only what went wrong: a success shows in the row's own state and line, so saying it again was noise
                 // (designer, CI d9c229c), and a failure the row's line already says isn't repeated.
-                if let outcome, !outcome.done, outcome.error != link.detail { OutcomeLine(result: outcome) }
+                if let outcome, !outcome.done, outcome.error != link.detail { OutcomeLine(result: outcome).padding(.top, 3) }
                 // A link that is up keeps its Restart behind the row's tap; one that isn't shows its action at once.
-                if !actions.isEmpty, open || !link.up || busy || asked != nil {
+                OpensInPlace(!actions.isEmpty && (open || !link.up || busy || asked != nil)) {
                     let can = actions
                     HStack(spacing: 8) {
                         ForEach(can, id: \.self) { a in
@@ -532,7 +536,7 @@ struct LinkRow: View {
                         }
                         if busy { ProgressView().controlSize(.small) }
                     }
-                    .padding(.top, 4)
+                    .padding(.top, 7)
                 }
             }
         }
@@ -541,8 +545,8 @@ struct LinkRow: View {
         .onAppear { if asked != nil || (MacConsole.pose == "linkrestartfilm" && link.id == "public") { open = true } }
         .onChange(of: asked) { _, a in if a != nil { open = true } }
         // The build's film of a row opening: the bridge's, a few seconds after the page is up.
-        .task { if MacConsole.pose == "linkopenfilm", link.id == "bridge" { try? await Task.sleep(nanoseconds: 3_000_000_000); withAnimation(.snappy(duration: 0.25)) { open = true } } }
-        .onTapGesture { if more { withAnimation(.snappy(duration: 0.25)) { open.toggle() } } }
+        .task { if MacConsole.pose == "linkopenfilm", link.id == "bridge" { try? await Task.sleep(nanoseconds: 3_000_000_000); open = true } }
+        .onTapGesture { if more { open.toggle() } }
         .accessibilityAction(named: open ? "Fewer details" : "More details") { open.toggle() }
         .modifier(OwnSeparator(first: first))
     }
@@ -576,7 +580,7 @@ struct FilmTarget: ViewModifier {
 
 struct LinksView: View {
     let model: AppModel
-    @StateObject private var feed = FeedReader<LinksFeed>("/api/mac/links")
+    @StateObject private var feed = FeedReader<LinksFeed>("/api/mac/links", still: true)
     @State private var busy: Set<String> = []
     @State private var outcomes: [String: MacActionResult] = [:]
     @State private var asking: (link: MacLink, action: String)?
@@ -606,6 +610,7 @@ struct LinksView: View {
                    confirm: { a in asking = nil; run(l, a) },
                    dismiss: { asking = nil },
                    question: { Self.question(l, $0) })
+                .frame(maxHeight: .infinity, alignment: .top)
                 .place(l.id)
                 .ownSeparatorRow()
             }
@@ -730,7 +735,7 @@ struct LinksView: View {
                 bridgeRestartAt = nil
                 shown = back ? MacActionResult(ok: true, say: "The Mac dashboard restarted and is answering") : MacActionResult(ok: false, error: "The Mac dashboard hasn’t come back within a minute. Check Everything.")
             }
-            withAnimation(Motion.quick) { outcomes[l.id] = shown }
+            outcomes[l.id] = shown
             await feed.read(model.api, query: "?fresh")
         }
     }
@@ -1108,8 +1113,9 @@ struct UpdatesView: View {
     // The Mac's own nightly update service installs, whatever macOS's switch says: "No" sat under "The 3:30 AM install
     // failed, 2 of 4 tries" (gate A 12-23 #10).
     func byItself(_ macOS: Bool) -> String {
-        guard embedded, model.status?.upgrade.installed == true else { return macOS ? "Yes" : "No" }
-        return ConsoleSummary.shared.upgrade.value?.agent?.blocked == true ? "Not until you start it" : "Each night, 3:30 AM"
+        guard embedded, let up = model.status?.upgrade, up.installed else { return macOS ? "Yes" : "No" }
+        // Given up, by the service's own status line or the upgrade's: the card above says "Not tried again until you start it".
+        return up.status.uppercased().contains("BLOCKED") || ConsoleSummary.shared.upgrade.value?.agent?.blocked == true ? "Not until you start it" : "Each night, 3:30 AM"
     }
     @ViewBuilder var brewSection: some View {
         if feed.value == nil, !feed.away, embedded {
@@ -1348,7 +1354,7 @@ struct StartupRow: View {
     }
     static func word(_ a: String) -> String { ["start": "Start", "stop": "Stop", "restart": "Restart", "enable": "Enable", "disable": "Disable"][a] ?? a }
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 Text(Self.name(item)).lineLimit(2)
                 Spacer(minLength: 8)
@@ -1361,21 +1367,22 @@ struct StartupRow: View {
             // A second line only for what "Running" doesn't say: a running item's "Kept running · starts at login" repeated it
             // (designer gate, 2026-11-14), so a running one has none here and the facts come on its tap.
             let plain = item.running ? "" : [item.keepAlive == true ? "Meant to keep running" : nil, item.runAtLoad == true ? "starts at login" : nil, item.lastExit.flatMap { $0 != 0 ? "last \(MacConsole.exitText($0))" : nil }].compactMap { $0 }.joined(separator: " · ")
-            if !plain.isEmpty { Text(plain.prefix(1).uppercased() + plain.dropFirst()).font(.footnote).foregroundStyle(.secondary) }
+            if !plain.isEmpty { Text(plain.prefix(1).uppercased() + plain.dropFirst()).font(.footnote).foregroundStyle(.secondary).padding(.top, 3) }
             // The Mac's own label, its command line and process number only on a tap.
-            if open {
+            OpensInPlace(open) {
+                Color.clear.frame(height: 0)
                 if item.running { let w = [item.keepAlive == true ? "Kept running" : nil, item.runAtLoad == true ? "starts at login" : nil].compactMap { $0 }.joined(separator: " · "); if !w.isEmpty { Text(w.prefix(1).uppercased() + w.dropFirst()).font(.footnote).foregroundStyle(.secondary) } }
                 Text(item.label).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 if let p = item.program, !p.isEmpty { Text(p).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(3) }
                 if let pid = item.pid { Text("Process \(pid)").font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
             }
-            if let outcome { OutcomeLine(result: outcome) }
-            if open, !item.mine, let c = item.command {
-                Text("Changing it needs the Mac’s password, at the Mac.").font(.footnote).foregroundStyle(.secondary)
-                CommandRow(command: c)
+            if let outcome { OutcomeLine(result: outcome).padding(.top, 3) }
+            OpensInPlace(open && !item.mine && item.command != nil) {
+                Text("Changing it needs the Mac’s password, at the Mac.").font(.footnote).foregroundStyle(.secondary).padding(.top, 3)
+                if let c = item.command { CommandRow(command: c) }
             }
             // The actions come with the tap, not thirteen capsules at once.
-            if !actions.isEmpty, open || busy || asked != nil || askedAgain != nil {
+            OpensInPlace(!actions.isEmpty && (open || busy || asked != nil || askedAgain != nil)) {
                 HStack(spacing: 8) {
                     ForEach(actions, id: \.self) { a in
                         Button(Self.word(a)) { ask(a) }.buttonStyle(.bordered).controlSize(.small).disabled(busy)
@@ -1390,12 +1397,12 @@ struct StartupRow: View {
                     }
                     if busy { ProgressView().controlSize(.small) }
                 }
-                .padding(.top, 3)
+                .padding(.top, 6)
             }
         }
         .padding(.vertical, 3)
         .contentShape(Rectangle())
-        .onTapGesture { withAnimation(.snappy(duration: 0.25)) { open.toggle() } }
+        .onTapGesture { open.toggle() }
         .onChange(of: asked) { _, a in if a != nil { open = true } }
         .onAppear { if asked != nil { open = true } }
         .accessibilityAction(named: open ? "Fewer details" : "More details") { open.toggle() }
@@ -1404,7 +1411,7 @@ struct StartupRow: View {
 
 struct StartupView: View {
     let model: AppModel
-    @StateObject private var feed = FeedReader<StartupFeed>("/api/mac/startup")
+    @StateObject private var feed = FeedReader<StartupFeed>("/api/mac/startup", still: true)
     @State private var busy: Set<String> = []
     @State private var outcomes: [String: MacActionResult] = [:]
     @State private var asking: (item: StartupItem, action: String)?
@@ -1472,7 +1479,7 @@ struct StartupView: View {
             do { r = try await model.api.macDo("/api/mac/startup/action", ["label": i.label, "action": a, "confirm": true, "confirmProtected": protectedOK]) }
             catch { r = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer, so it’s not known whether that happened. This page checks again by itself." : AppModel.say(error)) }
             busy.remove(i.label)
-            withAnimation(Motion.quick) { outcomes[i.label] = r }
+            outcomes[i.label] = r
             await feed.read(model.api, query: "?fresh")
         }
     }

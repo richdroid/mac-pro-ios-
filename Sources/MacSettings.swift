@@ -83,11 +83,11 @@ struct MacSettings: View {
             // (flatten 12-22: it was an alert over the picker's menu).
             Picker("Monthly API budget", selection: Binding(get: { customBudget ? -1 : apiBudget }, set: { v in
                 withAnimation(Motion.quick) {
-                    if v < 0 { budgetDraft = ""; customBudget = true } else { apiBudget = v; customBudget = false }
+                    if v < 0 { budgetDraft = ""; customBudget = true; RowSeen.shared.show("budget", y: nil, after: 0.3) } else { apiBudget = v; customBudget = false }
                 }
             })) {
-                ForEach(Self.budgets, id: \.self) { Text(LimitsSection.money($0)).tag($0) }
-                if !Self.budgets.contains(apiBudget) { Text(LimitsSection.money(apiBudget)).tag(apiBudget) }
+                ForEach(Self.budgets, id: \.self) { Text(LimitsSection.dollars($0)).tag($0) }
+                if !Self.budgets.contains(apiBudget) { Text(LimitsSection.dollars(apiBudget)).tag(apiBudget) }
                 Text("Custom…").tag(-1.0)
             }
             .id("claude")

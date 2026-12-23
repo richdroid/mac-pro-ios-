@@ -504,7 +504,7 @@ struct UpgradeView: View {
                     // Every part of the Mac by name, in place (it swapped this page for Everything).
                     Button { withAnimation(Motion.quick) { partsOpen.toggle() } } label: {
                         HStack { Text("Everything on the Mac").foregroundStyle(macBlue); Spacer(minLength: 8)
-                            Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).rotationEffect(.degrees(partsOpen ? 180 : 0)) }.contentShape(Rectangle())
+                            Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).animation(Motion.quick) { $0.rotationEffect(.degrees(partsOpen ? 180 : 0)) } }.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("upgrade.parts")
@@ -692,7 +692,10 @@ struct UpgradeLog: View {
                 Text("Log")
                 Spacer()
                 if !log.isEmpty, !inPlace || allLines.count > Self.shown {
-                    Button(inPlace && full ? "Show less" : "Show all") { withAnimation(Motion.quick) { full = inPlace ? !full : true } }
+                    Button(inPlace && full ? "Show less" : "Show all") {
+                        // Plainly: the first block of lines is one List cell, which may not grow under an animation (OpensInPlace).
+                        full = inPlace ? !full : true
+                    }
                         .textCase(nil).foregroundStyle(macBlue).accessibilityIdentifier("upgrade.log.toggle")
                 }
             }
@@ -744,7 +747,7 @@ struct EverythingParts: View {
     func fix(_ id: String) {
         fixing = id; fail = nil
         Task {
-            do { let rep = try await model.api.macBringUp(); withAnimation(Motion.quick) { fresh = rep } }
+            do { let rep = try await model.api.macBringUp(); fresh = rep }
             catch { fail = MacFiles.unreachable(error) ? "The Mac stopped answering while fixing. It may still be working." : AppModel.say(error) }
             fixing = nil
         }
