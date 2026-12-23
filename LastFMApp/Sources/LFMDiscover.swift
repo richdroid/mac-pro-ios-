@@ -241,7 +241,7 @@ struct ArtistRec: View {
     @State private var found: ArtRef?
     private var art: ArtRef { r.image != nil ? ArtRef(artist: r.name, album: r.album, url: r.image) : found ?? ArtistArt.known(r.name) ?? ArtRef(artist: r.name, album: r.album, url: nil) }
     var body: some View {
-        RowEnd(spacing: 4) {
+        HStack(spacing: 4) {
             Opens(route: .artist(r.name), zoom: "rec|\(r.id)", seed: art) {
                 HStack(spacing: S.inner) {
                     ArtView(art, px: 300, corner: 10).frame(width: 84).zoomSource("rec|\(r.id)")
@@ -257,7 +257,6 @@ struct ArtistRec: View {
                     Spacer(minLength: 0)
                 }
             }
-        } button: {
             PlayRing(what: .artist, artist: r.name)
         }
         .modifier(FilmAim(name: aim))
@@ -275,7 +274,7 @@ struct TrackRec: View {
     let r: Rec
     var body: some View {
         let s = Scrobble.song(artist: r.name, title: r.track ?? "", album: r.album, image: r.image)
-        RowEnd(spacing: S.gap) {
+        HStack(spacing: S.gap) {
             Opens(route: .track(s), zoom: "try|\(s.id)") {
                 HStack(spacing: S.gap) {
                     ArtView(s.art, px: 156, corner: 0).frame(width: ListItem.art(w8)).zoomSource("try|\(s.id)")
@@ -286,7 +285,6 @@ struct TrackRec: View {
                     Spacer(minLength: 0)
                 }
             }
-        } button: {
             PlayRing(what: .song, artist: s.artist, title: s.title)
         }
         .padding(.vertical, S.row / 2)

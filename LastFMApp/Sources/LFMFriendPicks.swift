@@ -247,7 +247,7 @@ struct MusicRow: View {
     var song = ""
     var aim = ""
     var body: some View {
-        RowEnd(spacing: 4) {
+        HStack(spacing: 4) {
             Opens(route: route, zoom: zoom, seed: ref) {
                 HStack(spacing: S.gap) {
                     ArtView(ref, px: 300, corner: 0).frame(width: side, height: side).zoomSource(zoom)
@@ -257,13 +257,13 @@ struct MusicRow: View {
                         if let tail {
                             let who = second ?? line
                             if second != nil { Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
-                            AskedOnce { ViewThatFits(in: .horizontal) {
+                            ViewThatFits(in: .horizontal) {
                                 Text(who + " · " + tail).lineLimit(1)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(who).lineLimit(2).multilineTextAlignment(.leading)
                                     Text(tail).lineLimit(1)
                                 }
-                            } }
+                            }
                             .font(ListItem.line(w8)).foregroundStyle(Z.subtle)
                         } else {
                             Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(second == nil ? 2 : 1).multilineTextAlignment(.leading)
@@ -273,7 +273,6 @@ struct MusicRow: View {
                     Spacer(minLength: 0)
                 }
             }
-        } button: {
             PlayRing(what: what, artist: artist, title: song).modifier(FilmAim(name: aim))
         }
         .padding(.vertical, S.row / 2)
