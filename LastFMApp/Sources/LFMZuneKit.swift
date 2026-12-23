@@ -422,27 +422,7 @@ enum TopBar {
     @MainActor static func across() -> CGRect? {
         let clock = BarClock.shared
         _ = clock.tick
-        let size = Win.bounds.size
-        if let k = clock.kept, k.size == size { return k.rect }
-        let live = liveBar()
-        // A hidden bar (home has none) is no reading: where the bar was last seen at this size, or where it must be (BarClock).
-        guard live.known else { return clock.expected(size) }
-        if !NavTransit.shared.inFlight { clock.keep(size, live.rect) }
-        return live.rect
-    }
-    @MainActor static func liveAcross() -> CGRect? { liveBar().rect }
-    // The bar's place now, and whether it can be read at all: only from a bar that is shown.
-    @MainActor static func liveBar() -> (rect: CGRect?, known: Bool) {
-        #if canImport(UIKit)
-        guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
-              let n = nav(w.rootViewController) else { return (nil, false) }
-        let b = n.navigationBar
-        guard !n.isNavigationBarHidden, !b.isHidden, b.window != nil else { return (nil, false) }
-        let f = b.convert(b.bounds, to: nil)
-        return (f.width > f.height * 3 && f.height > 20 && f.minY < 140 ? f : nil, true)
-        #else
-        return (nil, true)
-        #endif
+        return clock.place()
     }
     #if canImport(UIKit)
     // The app's navigation stack.
@@ -898,7 +878,7 @@ struct LiveTile<Front: View, Back: View>: View {
                     } else if f.picture {
                         front()
                     } else {
-                        logo(f.icon, 60 * s)
+                        logo(f.icon, 60 * s).modifier(OnItsSign())
                     }
                 }
                 .frame(width: size.width, height: size.height, alignment: .topLeading).clipped()
