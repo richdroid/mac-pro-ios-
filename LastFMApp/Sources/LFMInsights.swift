@@ -86,8 +86,8 @@ struct RiverCard: View {
                     let thick = (0..<n).map { CGFloat(l.values[$0]) * k }
                     // White on a dark edge, readable on any band's colour, and only where the band is tall enough for
                     // it (dark words on bright bands ran together; review 2026-11-14, item 12).
-                    let label = ctx.resolve(Text(l.artist).font(.zune(.caption, .semibold)).foregroundStyle(.white))
-                    let edge = ctx.resolve(Text(l.artist).font(.zune(.caption, .semibold)).foregroundStyle(.black.opacity(0.55)))
+                    let label = ctx.resolve(Text(l.artist).font(.zune(.caption)).foregroundStyle(.white))
+                    let edge = ctx.resolve(Text(l.artist).font(.zune(.caption)).foregroundStyle(.black.opacity(0.55)))
                     let sz = label.measure(in: CGSize(width: 300, height: 40))
                     let order = thick.indices.sorted { thick[$0] > thick[$1] }.prefix(12)
                     let halfW: CGFloat = sz.width / 2, halfH: CGFloat = sz.height / 2
@@ -506,7 +506,7 @@ struct CarryCard: View {
                             BarMark(x: .value("Year", String(c.year)), y: .value("New", c.of - c.carried)).foregroundStyle(.white.opacity(0.14)).cornerRadius(3)
                                 .annotation(position: .top, spacing: 4) {
                                     Text(c.id == shift?.id ? "biggest change" : "\(Int((Double(c.carried) / Double(c.of) * 100).rounded()))%")
-                                        .font(.zune(.caption2, c.id == shift?.id ? .bold : .medium)).foregroundStyle(c.id == shift?.id ? .white : S.soft).fixedSize()
+                                        .font(.zune(.caption2, c.id == shift?.id ? .regular : .medium)).foregroundStyle(c.id == shift?.id ? .white : S.soft).fixedSize()
                                 }
                         }
                     }

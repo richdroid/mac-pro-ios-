@@ -93,6 +93,12 @@ films_upright() {
   STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-portrait 3 16 -hub charts
   STEPS="shot:3 shot:2 shot:4" film collage-pick-portrait 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
   STEPS="shot:7 aim=range-chart,0.10,0.90:1 shot:3 shot:2 tap=0.06,0.04:2 shot:2 aim=range-report,0.27,0.90:2 shot:3 shot:3" film range-custom-portrait 3 30 -tab 1 -pose weeks
+  # Charts' "report": the 12 months he stands on, as a report, and Back to them (12-23). Then an album's song opened from now
+  # playing's own album page, its name flying as on the album's page.
+  STEPS="shot:7 aimpress=chart-report,0.88,0.19:1 shot:1 shot:3 slow:1 shot:2 tap=0.06,0.04:2 shot:2" film chart-report-portrait 3 26 -tab 1 -period 5
+  # The loved shelf keeps up with the heart: its first song unloved from its hold menu leaves it, the count one less.
+  STEPS="shot:7 aimhold=loved1,0.4,0.3:1 shot:1 aim=menu-love,0.3,0.4:1 shot:1 shot:2" film loved-shelf-portrait 3 16 -tab 2 -shelf 3
+  STEPS="shot:7 slow:1 shot:2 aimpress=now-song2,0.3,0.6:1 shot:1 shot:2 tap=0.06,0.04:2 shot:2" film now-album-song-portrait 3 22 -hub nowPlaying -panel 3
   # Start's edit state upright: a tile held, dragged, made another size, done (#62).
   # The tile taken by its name; it and the others are where the app says they are after each step.
   STEPS="shot:6 aimhold=tile-week,0.8,0.72:1 shot:2 aimmove=tile-week,tile-profile:1 shot:1 shot:2 aim=badge-size,0.9,0.6:1 shot:2 aim=badge-size,0.9,0.6:1 shot:2 tap=0.02,0.62:2 shot:3" film start-edit-portrait 3 32 -hub home -startReset YES
@@ -142,6 +148,8 @@ films_upright() {
   # "show all" under his eras, on the story.
   STEPS="shot:9 aim=eras-all,0.5,0.8:1 shot:1 shot:2 slow:1 shot:2" film eras-all-portrait 3 18 -tab 0 -panel 3 -poseAt eras
   # An album played through, in history: opened to its songs and closed.
+  # "all plays" past its first two hundred, from the phone's own history: the list runs on, no dots and no end.
+  STEPS="shot:6 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 shot:2 fling:1 shot:2" film history-more-portrait 3 30 -hub history -panel 1
   STEPS="shot:6 aim=run1,0.5,0.16:1 shot:1 shot:2 aim=run1,0.5,0.16:1 shot:1 shot:2" film run-open-portrait 3 16 -hub history -panel 1
   # A page left waiting (a biography whose answer is held 25 s), the app left and come back to: its dots run again, and the
   # words fade in when they come.
@@ -179,6 +187,8 @@ films_folded() {
   films_warm 1
   STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-artist 1 18 -tab 1 -kind 0
   STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-album 1 18 -tab 1 -kind 1
+  STEPS="shot:7 aimpress=chart-report,0.5,0.29:1 shot:1 shot:3 slow:1 shot:2 tap=0.895,0.29:2 shot:2" film chart-report 1 26 -tab 1 -period 5
+  STEPS="shot:7 slow:1 shot:2 aimpress=now-song2,0.3,0.6:1 shot:1 shot:2 tap=0.895,0.29:2 shot:2" film now-album-song 1 22 -hub nowPlaying -panel 3
   STEPS="shot:4 aim=tile-profile,0.25,0.70:2 shot:1 shot:2 tap=0.895,0.29:2 shot:1 shot:2" film home-tap 1 18 -hub home
   STEPS="aim=row1,0.4,0.75:7 shot:3 edgeslow:1 shot:1 shot:3" film back-swipe-slow 1 20 -tab 1 -kind 0
   STEPS="aimpress=row1,0.4,0.75:7 shot:3" film press-artist 1 13 -tab 1 -kind 0
@@ -281,6 +291,8 @@ films_open() {
   # A late stretch on show (12 months), its drop-down opened: every stretch in the list whole, and the first one chosen.
   STEPS="ready=charts-list:4 aim=stretch,0.2,0.265:1 shot:2 aim=stretch-first,0.2,0.27:2 shot:3" film stretch-pick-open 3 16 -tab 1 -period 5 -kind 2
   STEPS="shot:7 aim=range-chart,0.45,0.564:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2 aim=range-report,0.56,0.564:2 shot:3 shot:3" film range-custom-open 3 30 -tab 1 -pose weeks
+  STEPS="shot:7 aimpress=chart-report,0.36,0.27:1 shot:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2" film chart-report-open 3 24 -tab 1 -period 5
+  STEPS="shot:7 aimpress=now-song2,0.5,0.5:1 shot:1 shot:2 tap=0.948,0.22:2 shot:2" film now-album-song-open 3 20 -hub nowPlaying -panel 3
   STEPS="ready=charts-list:4 aimhold=row1,0.70,0.45:1 shot:2 aim=menu-pin,0.72,0.5:1 shot:1 shot:2 tap=0.948,0.22:2 shot:2 shot:2" film pin-open 3 24 -hub charts
   # A pin made from nothing, open flat (run 185 #9): Start and its far end with no such tile; Charts by its tile, the first
   # row held and pinned, the line at the foot; Back, and Start goes to the new tile; the app closed and opened (without the

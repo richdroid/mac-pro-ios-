@@ -415,21 +415,24 @@ struct TagPage: View {
     @State private var albums: [Entry] = []
     @State private var tracks: [Entry] = []
     @State private var loaded = false
+    // Which of its three questions Last.fm didn't answer (never "nothing under this tag" of one that wasn't asked).
+    @State private var away: Set<Int> = []
     var body: some View {
         HubPivot(title: tag, page: $page, panels: [
-            Panel(0, "artists") { list(artists) },
-            Panel(1, "albums") { list(albums) },
-            Panel(2, "songs") { list(tracks) },
+            Panel(0, "artists") { list(artists, 0) },
+            Panel(1, "albums") { list(albums, 1) },
+            Panel(2, "songs") { list(tracks, 2) },
         ])
         .environment(\.hubName, tag)
         .background { Backdrop(ref: Ground.hubs.pick?.ref) }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: tag) { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: PullRefresh.name)) { _ in Task { await load() } }
     }
-    @ViewBuilder private func list(_ items: [Entry]) -> some View {
+    @ViewBuilder private func list(_ items: [Entry], _ i: Int) -> some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            if items.isEmpty { if loaded { Text("Last.fm has nothing under this tag yet.").font(.zune(.body)).foregroundStyle(S.soft) } else { WPDots() } }
+            if items.isEmpty { if loaded { Text(!away.contains(i) ? "Last.fm has nothing under this tag yet." : Net.shared.online ? "Last.fm isn't answering. Pull down to ask again." : "You're offline.").font(.zune(.body)).foregroundStyle(S.soft) } else { WPDots() } }
             ForEach(items) { e in EntryRow(e: e, context: "tag", peak: items.first?.plays) }
         }
         .padding(.horizontal, S.margin)
@@ -454,6 +457,7 @@ struct TagPage: View {
             artists = parse(ja, "topartists", "artist", .artists)
             albums = parse(jb, "albums", "album", .albums)
             tracks = parse(jc, "tracks", "track", .tracks)
+            away = Set([ja, jb, jc].enumerated().filter { $0.element == nil }.map(\.offset))
             loaded = true
         }
     }
@@ -807,7 +811,7 @@ struct AlbumPage: View {
                                 }
                                 Spacer(minLength: 8)
                                 VStack(alignment: .trailing, spacing: S.pair / 2) {
-                                    Text(n > 0 ? number(n) : "–").font(.zune(.body, .medium)).monospacedDigit().foregroundStyle(.white)
+                                    Text(n > 0 ? number(n) : " ").font(.zune(.body, .medium)).monospacedDigit().foregroundStyle(.white)
                                     if let s = t.secs { Text(String(format: "%d:%02d", s / 60, s % 60)).font(.zune(.caption)).monospacedDigit().foregroundStyle(S.soft) }
                                 }
                             }
@@ -912,7 +916,7 @@ struct TrackPage: View {
             if !similar.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "like this")
-                    VStack(spacing: 0) { ForEach(similar) { e in EntryRow(e: e, showRank: false, context: "like", trailing: e.plays > 0 ? nil : "–") } }
+                    VStack(spacing: 0) { ForEach(similar) { e in EntryRow(e: e, showRank: false, context: "like", trailing: e.plays > 0 ? nil : "new") } }
                 }
                 .padding(.horizontal, S.margin)
             }

@@ -86,6 +86,18 @@ struct AnyDays: View {
         let lo = min(fromDay, toDay), hi = max(fromDay, toDay)
         return lo == hi ? Self.say(lo) : Self.say(lo) + " – " + Self.say(hi, year: LocalDay.parts(lo).year != LocalDay.parts(hi).year)
     }
+    // Charts' "report" word: the same look first, for the stretch Charts stands on.
+    static func report(on p: Period, _ open: OpenRoute) {
+        let w = ChartsModel.shared.window(p)
+        var whole = false
+        if case .all = p { whole = true }
+        let st = Stretch(from: w.from, to: w.to, prevFrom: whole ? 0 : w.prevFrom, prevTo: whole ? 0 : w.prevTo, name: p.name.lowercased(), before: p.before)
+        Task {
+            if HistorySync.shared.complete, await HistoryDB.pages.between(st.from, st.to) == 0 {
+                PressNote.show("You played nothing then. Try another stretch.")
+            } else { open.stretch(st) }
+        }
+    }
     // The calendar month before this one by its name ("november"), never "last month" beside the pivot's "30 days".
     static var lastMonthName: String {
         Date(timeIntervalSince1970: TimeInterval(LocalDay.lastMonth(now: Int(Clock.now.timeIntervalSince1970)).from + 86400))

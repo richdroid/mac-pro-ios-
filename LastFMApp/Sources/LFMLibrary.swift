@@ -50,15 +50,27 @@ enum LibShelf: Int, CaseIterable, Sendable {
     // The shelf has been worked out from the history in this launch (an empty one then really is empty).
     func known(_ k: Kind) -> Bool { lists[k] != nil }
     @ObservationIgnored private var loading: Set<Kind> = []
+    @ObservationIgnored private var worked: [Kind: Date] = [:]
     @ObservationIgnored private var lovedAsked = false
+    @ObservationIgnored private var lovedTaken = 0
+    // Hearts pressed since the list was read: in it, or out of it, now (it was read once a launch, so a song loved on its page
+    // was missing from the loved shelf until the app was next closed and opened).
+    func takeLoved() {
+        let e = LovedEdits.shared.list
+        guard lovedTaken < e.count else { return }
+        for x in e[lovedTaken...] { loved = Loved.edited(loved, x) }
+        lovedTaken = e.count
+        Task { lovedPlays = await HistoryDB.reader.lovedPlays(loved.map { ($0.artist, $0.title) }) }
+    }
 
     func appear() {
         for k in Kind.allCases { load(k) }
+        takeLoved()
         if !lovedAsked {
             lovedAsked = true
             Task {
                 // Asked again on the next visit when Last.fm didn't answer (it was asked once a launch, however it went).
-                if let l = await Loved.load() { withAnimation(loved.isEmpty ? .linear(duration: W8.fadeIn) : nil) { loved = l } } else { lovedAsked = false }
+                if let l = await Loved.load() { withAnimation(loved.isEmpty ? .linear(duration: W8.fadeIn) : nil) { loved = l }; lovedTaken = 0; takeLoved() } else { lovedAsked = false }
                 lovedPlays = await HistoryDB.reader.lovedPlays(loved.map { ($0.artist, $0.title) })
             }
         }
@@ -68,7 +80,10 @@ enum LibShelf: Int, CaseIterable, Sendable {
     // Worked out when first shown, and again when the history has grown since.
     func load(_ k: Kind) {
         let read = HistorySync.shared.read
-        guard !loading.contains(k), lists[k] == nil || abs((stamp[k] ?? 0) - read) > 50 else { return }
+        // Fifty plays on, or five minutes with any new play: an artist first heard this morning was "nothing you've played
+        // matches" in the search until the fiftieth play after.
+        guard !loading.contains(k), lists[k] == nil || abs((stamp[k] ?? 0) - read) > 50 || (stamp[k] != read && Date().timeIntervalSince(worked[k] ?? .distantPast) > 300) else { return }
+        worked[k] = Date()
         loading.insert(k)
         Task {
             let db = HistoryDB.reader
@@ -185,6 +200,8 @@ struct LibraryTab: View {
         .scrollDismissesKeyboard(.immediately)
         .sensoryFeedback(.tick, trigger: m.sort)
         .onAppear { m.appear() }
+        // A heart pressed from a row's own menu while the shelf is up.
+        .onChange(of: LovedEdits.shared.list.count) { _, _ in m.takeLoved() }
         // Leaving for a page puts the keyboard away; it never outlives the search it served.
         .onDisappear { typing = nil }
         .task {
@@ -305,7 +322,7 @@ struct LibraryTab: View {
         .padding(.horizontal, S.margin).padding(.bottom, pane ? max(0, 44 * W8.unit - 34) : S.head).clearOfStrip()
         .zIndex(2)
         if isLoved {
-            ForEach(m.loved) { l in lovedRow(l).padding(.horizontal, S.margin) }
+            ForEach(m.loved) { l in lovedRow(l).padding(.horizontal, S.margin).modifier(FilmAim(name: l.id == m.loved.first?.id ? "loved1" : "")) }
             if m.loved.isEmpty { Text("Songs you love on Last.fm show here.").font(.zune(size: 19)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).padding(.top, S.head) }
         } else {
             // His plays as a bar on every row against the shelf's most played, so a wide row isn't a name, a gulf and a
