@@ -97,7 +97,7 @@ films_upright() {
   STEPS="shot:6 aim=tile-now,0.45,0.5:2 shot:3 tap=0.06,0.04:2 shot:2 aim=tile-friends,0.5,0.7:2 shot:3 tap=0.06,0.04:2 shot:2 aim=tile-week,0.8,0.7:2 shot:3 tap=0.06,0.04:2 shot:3" film walk-start-portrait 3 44 -hub home
   STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-portrait 3 16 -hub charts
   STEPS="shot:3 shot:2 shot:4" film collage-pick-portrait 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
-  STEPS="shot:7 tap=0.10,0.92:1 shot:3 shot:2 tap=0.06,0.04:2 shot:2 tap=0.27,0.92:2 shot:3 shot:3" film range-custom-portrait 3 30 -tab 1 -pose weeks
+  STEPS="shot:7 aim=range-chart,0.10,0.90:1 shot:3 shot:2 tap=0.06,0.04:2 shot:2 aim=range-report,0.27,0.90:2 shot:3 shot:3" film range-custom-portrait 3 30 -tab 1 -pose weeks
   # Start's edit state upright: a tile held, dragged, made another size, done (#62).
   # The tile taken by its name; it and the others are where the app says they are after each step.
   STEPS="shot:6 aimhold=tile-week,0.8,0.72:1 shot:2 aimmove=tile-week,tile-profile:1 shot:1 shot:2 aim=badge-size,0.9,0.6:1 shot:2 aim=badge-size,0.9,0.6:1 shot:2 tap=0.02,0.62:2 shot:3" film start-edit-portrait 3 32 -hub home -startReset YES
@@ -222,6 +222,8 @@ films_folded() {
   STEPS="shot:1 shot:2 shot:6 away:1 relaunch:3 shot:1 shot:1 shot:3 shot:10 shot:10" film launch-home 1 44 -hub home
   STEPS="shot:8 relaunch:2 shot:1 shot:2 shot:4" film launch-warm 1 30 -tab 0
   STEPS="shot:3 shot:2 shot:4" film collage-pick 1 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
+  # The library's order by the phone's own ListPicker (it was iOS's menu): opened, the second (by name) chosen, the list in it.
+  STEPS="shot:7 tap=0.55,0.355:1 shot:2 tap=0.55,0.42:2 shot:3" film sort-pick 1 14 -tab 2
   STEPS="shot:6 aimhold=tile-today,0.7,0.8:1 shot:2 aim=badge-size,0.84,0.9:1 shot:2 aim=badge-size,0.84,0.9:1 shot:2 tap=0.02,0.62:2 shot:3" film start-edit 1 26 -hub home -startReset YES
   STEPS="shot:6 aimhold=tile-today,0.7,0.8:1 shot:2 aimmove=tile-today,tile-profile:1 shot:1 shot:2 tap=0.02,0.62:2 shot:3" film start-move 1 24 -hub home -startReset YES
   STEPS="shot:6 slow:1 shot:2 shot:4 slow:1 shot:2 shot:4" film start-down 1 26 -hub home
@@ -281,7 +283,9 @@ films_open() {
   X=0.72 STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-now-open 3 18 -tab 0
   X=0.72 STEPS="slow:7 shot:2 fling:2 shot:2 edge:2 shot:2" film artist-scroll-open 3 20 -tab 0 -pose artist
   STEPS="shot:4 aim=picker,0.13,0.89:2 shot:2 aim=picker-last,0.13,0.80:2 shot:3" film collage-pick-open 3 16 -tab 1 -kind 0 -pose collage
-  STEPS="shot:7 tap=0.507,0.564:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2 tap=0.621,0.564:2 shot:3 shot:3" film range-custom-open 3 30 -tab 1 -pose weeks
+  # A late stretch on show (12 months), its drop-down opened: every stretch in the list whole, and the first one chosen.
+  STEPS="ready=charts-list:4 aim=stretch,0.2,0.265:1 shot:2 aim=stretch-first,0.2,0.27:2 shot:3" film stretch-pick-open 3 16 -tab 1 -period 5 -kind 2
+  STEPS="shot:7 aim=range-chart,0.45,0.564:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2 aim=range-report,0.56,0.564:2 shot:3 shot:3" film range-custom-open 3 30 -tab 1 -pose weeks
   STEPS="ready=charts-list:4 aimhold=row1,0.70,0.45:1 shot:2 aim=menu-pin,0.72,0.5:1 shot:1 shot:2 tap=0.948,0.22:2 shot:2 shot:2" film pin-open 3 24 -hub charts
   # A pin made from nothing, open flat (run 185 #9): Start and its far end with no such tile; Charts by its tile, the first
   # row held and pinned, the line at the foot; Back, and Start goes to the new tile; the app closed and opened (without the

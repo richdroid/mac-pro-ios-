@@ -164,7 +164,10 @@ enum LFMSigned {
             token = nil
             state = .signedIn(name)
             shareSigner()
-            Scrobbler.shared.connected()
+            // Last.fm had ended the connection by itself: what he played until he connected again is his, and goes. Connected
+            // for the first time, or after he disconnected: nothing from before is sent.
+            if UserDefaults.standard.string(forKey: Self.endedKey) == name { UserDefaults.standard.removeObject(forKey: Self.endedKey); Scrobbler.shared.start() }
+            else { Scrobbler.shared.connected() }
         } catch LFMError.api(14, _) {
             problem = "Not approved yet. Tap Connect and choose Yes, allow access."
             state = .signedOut
@@ -174,12 +177,17 @@ enum LFMSigned {
         }
     }
     @ObservationIgnored private var finishing = false
-    func signOut() {
+    // `byHim`: his own press on "disconnect". Otherwise Last.fm said the session is over (9), and whose it was is kept, so
+    // connecting again carries on where it stopped.
+    func signOut(byHim: Bool = false) {
+        if byHim { UserDefaults.standard.removeObject(forKey: Self.endedKey) }
+        else if let s = SessionKeychain.read() { UserDefaults.standard.set(s.name, forKey: Self.endedKey) }
         SessionKeychain.clear()
         Loves.shared.signedOut()
         LastFMSigner.clear()
         state = .signedOut
     }
+    static let endedKey = "scrobble.ended"
     nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         MainActor.assumeIsolated {
             UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor()
@@ -267,12 +275,14 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshID, using: nil) { task in
             guard let task = task as? BGAppRefreshTask else { task.setTaskCompleted(success: false); return }
             let work = Task { @MainActor in
+                // The next one asked for first: iOS ending this one half way must not be the last there ever is.
+                Scrobbler.shared.schedule()
                 await Scrobbler.shared.catchUp()
                 await Scrobbler.shared.flush()
+                Scrobbler.shared.glance()
                 Scrobbler.shared.lane.drain()
                 // What was just sent shows on the Home Screen now, not at the widgets' next half-hourly reload (12-09).
                 WidgetCenter.shared.reloadAllTimelines()
-                Scrobbler.shared.schedule()
                 task.setTaskCompleted(success: true)
             }
             task.expirationHandler = { work.cancel() }
@@ -293,6 +303,8 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
             if s != library { library = s }
             // Gone to the back while iOS answered: stop() has already closed the watch, so none is begun.
             guard fronted, ready, s == .authorized else { return }
+            // Waiting only because the phone had no network last time (no failure of Last.fm's is counted then): tried at once.
+            if failures == 0 { retryAt = nil; UserDefaults.standard.removeObject(forKey: "scrobble.retryAt") }
             watch()
             await catchUp()
             await flush()
@@ -307,13 +319,12 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         observers = []
         player?.endGeneratingPlaybackNotifications()
         player = nil
-        // The songs the live watch saw are in the library's counts already; the next catch-up starts after them.
-        markCaughtUp(Date())
         schedule()
         // The app may be closed from here on: what the lane still holds is written before it is.
         lane.drain()
     }
     func connected() {
+        UserDefaults.standard.removeObject(forKey: LFMAccount.endedKey)
         // Nothing from before he connected is sent: the library's counts as they stand now are the starting point.
         Task {
             await snapshotCounts()
@@ -349,6 +360,8 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 self?.tick()
+                // What waits goes when the hub says it will ("trying again at 9:41"), not with the next song that counts.
+                if let self, ScrobbleRules.due(self.queue, retryAt: self.retryAt, now: Date()) { await self.flush() }
             }
         }
     }
@@ -367,11 +380,14 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
                 note(ScrobbleNote(at: Date().timeIntervalSince1970, played: l.started.timeIntervalSince1970, artist: l.artist, title: l.title, album: l.album,
                                   kind: .tooShort, how: "live", detail: why))
             }
+            // It went on in the back for a part the app never heard, and has ended with the app in front: if it finished, the
+            // library knows it in a moment, and it is sent now rather than the next time he opens the app.
+            else if l.lapsed { Task { try? await Task.sleep(nanoseconds: 5_000_000_000); if fronted { await catchUp(); await flush() } } }
         }
         guard let it = p.nowPlayingItem, let title = it.title, let artist = it.artist ?? it.albumArtist else { live = nil; handOff(); Store.shared.clearLocal(); return }
         let playing = p.playbackState == .playing
         live = Live(item: it.persistentID, artist: artist, title: title, album: it.albumTitle ?? "", albumArtist: it.albumArtist ?? "",
-                    duration: it.playbackDuration, started: Date().addingTimeInterval(-max(0, p.currentPlaybackTime)),
+                    duration: ScrobbleRules.seconds(it.playbackDuration), started: Date().addingTimeInterval(-ScrobbleRules.seconds(p.currentPlaybackTime)),
                     since: playing ? Date() : nil, position: p.currentPlaybackTime, base: it.playCount)
         if playing { nowPlaying() }
         handOff(item: it)
@@ -442,7 +458,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         (MPMediaQuery.songs().items ?? []).compactMap { it in
             guard it.playCount > 0, let t = it.title, let a = it.artist ?? it.albumArtist else { return nil }
             return LibraryPlay(id: it.persistentID, plays: it.playCount, last: it.lastPlayedDate, artist: a, title: t,
-                               album: it.albumTitle ?? "", albumArtist: it.albumArtist ?? "", duration: it.playbackDuration)
+                               album: it.albumTitle ?? "", albumArtist: it.albumArtist ?? "", duration: ScrobbleRules.seconds(it.playbackDuration))
         }
     }
     private func snapshotCounts() async {
@@ -462,12 +478,15 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         let before = await lane.value { PlayCounts.read(url) }
         guard !before.isEmpty else { await snapshotCounts(); markCaughtUp(Date()); return }
         let items = await Task.detached(priority: .utility) { Self.readLibrary() }.value
+        // iOS hasn't opened the library yet (just after a restart): not an answer. Kept as one, it emptied the counts, and the
+        // next look took a fresh start: everything played since the last was never sent.
+        guard !items.isEmpty else { return }
         // Not twice what the live watch already queued or sent.
         let sent = log.filter { $0.kind == .scrobbled || $0.kind == .duplicate }.map { (artist: $0.artist, title: $0.title, started: Int($0.played)) }
         let found = ScrobbleRules.caughtUp(items, before: before, now: Date(), queue: queue, sent: sent)
         queue.append(contentsOf: found)
         saveQueue()
-        saveCounts(Dictionary(items.map { ($0.id, $0.plays) }) { a, _ in a })
+        saveCounts(ScrobbleRules.counts(kept: before, read: items))
         markCaughtUp(Date())
     }
 
@@ -516,9 +535,14 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         return true
     }
     @ObservationIgnored private var failures = UserDefaults.standard.integer(forKey: "scrobble.failures")
-    private func failed() {
-        failures += 1
-        retryAt = Date().addingTimeInterval(ScrobbleRules.backoff(attempt: failures))
+    private func failed(_ e: Error) {
+        if let u = e as? URLError, ScrobbleRules.phoneSide(u.code.rawValue) {
+            // No network: a minute, however many times (and at once when the app is next opened).
+            retryAt = Date().addingTimeInterval(ScrobbleRules.phoneWait)
+        } else {
+            failures += 1
+            retryAt = Date().addingTimeInterval(ScrobbleRules.backoff(attempt: failures))
+        }
         UserDefaults.standard.set(failures, forKey: "scrobble.failures"); UserDefaults.standard.set(retryAt, forKey: "scrobble.retryAt")
     }
     private func succeeded() {
@@ -531,12 +555,23 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     // One call's worth, checked against Last.fm's own list around those moments first. True when the queue moved on.
     private func send(_ batch: [PendingScrobble], _ sk: String) async -> Bool {
         let lo = (batch.map(\.started).min() ?? 0) - 900, hi = (batch.map(\.started).max() ?? 0) + 900
-        // What Last.fm already has then (another scrobbler, a second device): never counted twice.
+        // What Last.fm already has then (another scrobbler, a second device): never counted twice. All of it: fifty plays caught
+        // up can span days, and only the newest two hundred of those days were looked at, so the oldest went out unseen.
         var there: [(artist: String, title: String, uts: Int)] = []
-        if let j = try? await LastFM.shared.call("user.getrecenttracks", ["from": "\(lo)", "to": "\(hi)", "limit": "200"], keep: false) {
-            there = j["recenttracks"]["track"].array.compactMap { t in
-                guard let u = t["date"]["uts"].int else { return nil }
-                return (t["artist"]["#text"].string ?? t["artist"].text, t["name"].text, u)
+        var page = 1, pages = 1
+        while page <= pages, page <= 20 {
+            do {
+                let j = try await LastFM.shared.call("user.getrecenttracks", ["from": "\(lo)", "to": "\(hi)", "limit": "200", "page": "\(page)"], keep: false)
+                there += j["recenttracks"]["track"].array.compactMap { t in
+                    guard let u = t["date"]["uts"].int else { return nil }
+                    return (t["artist"]["#text"].string ?? t["artist"].text, t["name"].text, u)
+                }
+                pages = j["recenttracks"]["@attr"]["totalPages"].int ?? 1
+                page += 1
+            } catch {
+                let code: Int? = { if case LFMError.api(let c, _) = error { return c }; return nil }()
+                guard !ScrobbleRules.waitsForTheLook(apiCode: code) else { failed(error); return false }
+                break
             }
         }
         var out: [PendingScrobble] = []
@@ -560,7 +595,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
                     return false
                 case .retry:
                     // Offline, Last.fm away or busy, rate-limited: kept, tried again after a growing wait.
-                    failed()
+                    failed(error)
                     return false
                 case .isolate:
                     // One bad scrobble fails the whole call: each alone, and only the one Last.fm refuses is let go.
@@ -573,7 +608,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
                             } else {
                                 // Last.fm away again: this one and the rest stay queued.
                                 for q in out[i...] { done.remove(Self.key(q)) }
-                                if c == 9 { LFMAccount.shared.signOut() } else { failed() }
+                                if c == 9 { LFMAccount.shared.signOut() } else { failed(error) }
                                 break
                             }
                         }
@@ -648,7 +683,9 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         guard let l = live else {
             PlayingFacts.clear(); WidgetCenter.shared.reloadTimelines(ofKind: "now"); return
         }
-        let playing = player?.playbackState == .playing
+        handOff(l, item: item, playing: player?.playbackState == .playing)
+    }
+    private func handOff(_ l: Live, item: MPMediaItem?, playing: Bool) {
         var f = PlayingFacts(at: Date().timeIntervalSince1970, title: l.title, artist: l.artist, album: l.album, started: l.started.timeIntervalSince1970,
                              duration: l.duration, playing: playing)
         // The widget's own heart first, so its newer word is never written over with an older one.
@@ -677,6 +714,19 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
             g.yours = j["track"]["userplaycount"].int
             if g.write() { WidgetCenter.shared.reloadTimelines(ofKind: "now") }
         }
+    }
+
+    // A background refresh: the song on at this moment, for the now-playing widget, which otherwise shows the last song the
+    // app itself saw until he opens it. Nothing on: what was on is over.
+    func glance() {
+        guard !fronted, library == .authorized else { return }
+        let p = MPMusicPlayerController.systemMusicPlayer
+        guard p.playbackState == .playing, let it = p.nowPlayingItem, let title = it.title, let artist = it.artist ?? it.albumArtist else {
+            if PlayingFacts.read() != nil { PlayingFacts.clear() }
+            return
+        }
+        handOff(Live(item: it.persistentID, artist: artist, title: title, album: it.albumTitle ?? "", albumArtist: it.albumArtist ?? "",
+                     duration: ScrobbleRules.seconds(it.playbackDuration), started: Date().addingTimeInterval(-ScrobbleRules.seconds(p.currentPlaybackTime)), since: Date()), item: it, playing: true)
     }
 
     // MARK: The build's log

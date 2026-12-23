@@ -513,7 +513,7 @@ struct PaceBody: View {
         case .accessoryRectangular:
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("this week").font(.zune(size: 12)).lineLimit(1)
+                    Text(WeekSoFar.name(now: entry.date)).font(.zune(size: 12)).lineLimit(1).minimumScaleFactor(0.8)
                     if entry.seen == nil { WWait() }
                     else { Text(plays.map { $0.formatted() } ?? " ").font(.zune(size: 22, .medium)).monospacedDigit().widgetAccentable() }
                     // One whole line, as the Home Screen's says it ("↑ 15%"); the dashed band beside it is his usual. It was
@@ -531,7 +531,7 @@ struct PaceBody: View {
         default:
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("this week").font(.zune(size: 17)).lineLimit(1).fixedSize().widgetAccentable()
+                    Text(WeekSoFar.name(now: entry.date)).font(.zune(size: 17)).lineLimit(1).fixedSize().widgetAccentable()
                     Spacer(minLength: 6)
                     if family == .systemMedium, entry.stale, let s = entry.seen { Text(lastSeen(s, now: entry.date)).font(.zune(.caption2)).foregroundStyle(WS.soft).lineLimit(1) }
                 }

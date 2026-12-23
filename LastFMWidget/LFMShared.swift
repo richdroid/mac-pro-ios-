@@ -5,6 +5,9 @@ import CoreText
 import AppIntents
 import CryptoKit
 import WidgetKit
+#if canImport(MediaPlayer) && !os(macOS)
+import MediaPlayer
+#endif
 
 // Shared by the app and its widgets (and the CI gallery): the links a widget opens, and the few figures only his whole
 // history can give (the streak, his usual week), which the app hands the widgets.
@@ -25,6 +28,15 @@ enum LinkScheme {
     static func album(_ artist: String, _ album: String) -> URL { url("album", ["artist": artist, "album": album]) }
     static func track(_ artist: String, _ title: String, album: String, image: String?) -> URL {
         url("track", ["artist": artist, "title": title, "album": album, "image": image])
+    }
+}
+
+// The name of the week that is set against his usual (the widget, the profile's card): it runs from the first day of the
+// calendar's week, where "this week" everywhere else is his last seven days (the week rule, 12-23), so on a Monday the two
+// stood side by side as "this week 790" and "this week 35". "since sunday"; on that day itself, "today".
+enum WeekSoFar {
+    static func name(now: Date = Date(), _ cal: Calendar = .current) -> String {
+        cal.component(.weekday, from: now) == cal.firstWeekday ? "today" : "since " + cal.weekdaySymbols[cal.firstWeekday - 1].lowercased()
     }
 }
 
@@ -415,18 +427,38 @@ struct LoveSongIntent: AppIntent {
     }
 }
 
-// "Love this song" from Shortcuts, Siri, the Action button or a Control: the song Apple Music has on, as the app last saw it.
+// What Apple Music has on this moment, asked of the player itself. nil where it can't be: in the widget's own process, before
+// he has allowed it, or with nothing playing.
+enum PlayerNow {
+    static func song() -> (artist: String, title: String)? {
+        #if canImport(MediaPlayer) && !os(macOS)
+        guard Bundle.main.bundleURL.pathExtension != "appex", MPMediaLibrary.authorizationStatus() == .authorized else { return nil }
+        let p = MPMusicPlayerController.systemMusicPlayer
+        guard p.playbackState == .playing, let it = p.nowPlayingItem, let t = it.title, let a = it.artist ?? it.albumArtist else { return nil }
+        return (a, t)
+        #else
+        return nil
+        #endif
+    }
+}
+
+// "Love this song" from Shortcuts, Siri, the Action button or a Control: the song Apple Music has on now, else as the app last
+// saw it. (It went by the app's last sight alone: two songs after he had left the app it said "Nothing's playing" over music.)
 struct LoveNowPlayingIntent: AppIntent {
     static let title: LocalizedStringResource = "Love This Song"
     static let description = IntentDescription("Loves the song that's playing on your music profile.")
     init() {}
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let at = Date().timeIntervalSince1970
-        guard let f = PlayingFacts.read(), f.current() else { return .result(dialog: "Nothing's playing.") }
+        let seen = PlayingFacts.read().flatMap { $0.current() ? (artist: $0.artist, title: $0.title) : nil }
+        guard let on = await MainActor.run(body: { PlayerNow.song() }) ?? seen else { return .result(dialog: "Nothing's playing.") }
         guard let s = LastFMSigner.read() else { return .result(dialog: "Open the app and connect your profile first.") }
-        guard await s.love(true, artist: f.loveAs, title: f.title) else { return .result(dialog: "That didn't go through. Try again in a moment.") }
-        WidgetLoves.confirmed(artist: f.artist, title: f.title, loved: true, at: at)
+        // Sent under the name the love is under, when the app handed this song over with one (PlayingFacts.loveArtist); a song
+        // it has not seen yet goes under the player's name. Kept for the app under the player's name either way.
+        let under = PlayingFacts.sends(artist: on.artist, title: on.title, given: nil, facts: PlayingFacts.read())
+        guard await s.love(true, artist: under, title: on.title) else { return .result(dialog: "That didn't go through. Try again in a moment.") }
+        WidgetLoves.confirmed(artist: on.artist, title: on.title, loved: true, at: at)
         WidgetCenter.shared.reloadTimelines(ofKind: "now")
-        return .result(dialog: "Loved \(f.title) by \(f.artist).")
+        return .result(dialog: "Loved \(on.title) by \(on.artist).")
     }
 }

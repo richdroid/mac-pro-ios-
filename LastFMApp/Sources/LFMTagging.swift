@@ -127,7 +127,7 @@ struct TagEditPage: View {
         while i < max(1, tags.count) {
             let c: [String] = Array(tags.dropFirst(i).prefix(per))
             let n = out.count
-            out.append(Panel(n, n == 1 ? "add" : "") { section(nil, c, empty: nil) })
+            out.append(Panel(n, n == 1 ? "add" : " ") { section(nil, c, empty: nil) })
             i += per
         }
         return out
@@ -183,6 +183,8 @@ struct TagEditPage: View {
                     AppTitle(text: name, besideBack: true)
                     HubTitle(text: "tags", size: 72)
                 }
+                // (S.head from a title to what follows, on every pushed page: BioPage.)
+                .padding(.bottom, S.head - S.section)
                 newRow
                 section("yours", ed.yours, empty: none)
                 if !ed.suggested.isEmpty { section("suggested", ed.suggested, empty: nil) }
@@ -219,7 +221,7 @@ struct TagEditPage: View {
                     if on { Image(systemName: "checkmark").font(.system(size: 16, weight: .bold)).foregroundStyle(.white) }
                 }
                 .frame(width: 32, height: 32)
-                Text(t).font(.zune(size: 32, .light)).foregroundStyle(.white).lineLimit(1)
+                Text(t).font(.zune(size: S.large, .light)).foregroundStyle(.white).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.vertical, 6)

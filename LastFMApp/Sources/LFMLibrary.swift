@@ -161,7 +161,9 @@ struct LibraryTab: View {
                             overview
                         }
                     },
-                    Panel(1, m.query.isEmpty ? m.shelf.name.lowercased() : "results") {
+                    // One header a section (F13): the shelf's own line heads it ("1,085 artists", with the order beside it), and what
+                    // search found is headed group by group ("artists" stood over "1,085 artists", "results" over "artists").
+                    Panel(1, "") {
                         LazyVStack(alignment: .leading, spacing: 0) { if m.query.isEmpty { shelf(m.shelf) } else { results } }
                     },
                 ], width: { $0 == 0 ? 440 : 520 })
@@ -215,7 +217,7 @@ struct LibraryTab: View {
     // Open flat, the left pane's room: how big his library is, and the shelf's nine most played, each opening its page.
     @ViewBuilder private var overview: some View {
         let kind = Kind(rawValue: m.shelf.rawValue) ?? .artists
-        let top = m.shelf == .loved ? [] : Array((m.lists[kind] ?? []).prefix(9))
+        let top = m.shelf == .loved ? lovedTop : Array((m.lists[kind] ?? []).prefix(9))
         VStack(alignment: .leading, spacing: S.section) {
             // Each count once it's known, never a zero while it's being worked out (gate 1, item 3).
             // Four places from the first frame, a dash in one still being counted (run 185 open flat, Opus O5: "1,122 albums"
@@ -242,24 +244,43 @@ struct LibraryTab: View {
         .padding(.horizontal, S.margin)
     }
 
+    // His most played loved songs, one for each cover, so "loved" has its picture as the other shelves have (its half of the
+    // page stopped at four figures).
+    private var lovedTop: [Entry] {
+        var seen = Set<String>(), out: [Entry] = []
+        let plays = { (l: Loved) in m.lovedPlays["\(l.artist)|\(l.title)"] ?? 0 }
+        for l in m.loved.sorted(by: { plays($0) > plays($1) }) where out.count < 9 {
+            guard let url = l.image, seen.insert(url).inserted else { continue }
+            out.append(Entry(kind: .tracks, artist: l.artist, album: "", track: l.title, plays: plays(l), image: url, rank: out.count + 1))
+        }
+        return out
+    }
+
+    // The search page's own box (PhoneTextBox: light, black words, the accent round it while he types), as the tag's box and the
+    // drop-downs open flat are light too. It was a black box with an iOS glyph and iOS's own typeface in it, the one place in the
+    // app that wasn't in the app's.
     private func search(_ sh: LibShelf) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(S.soft)
-            TextField("artists, albums and songs", text: Binding(get: { m.query }, set: { m.query = $0 }))
+        let on = typing == sh
+        return HStack(spacing: 10) {
+            TextField("", text: Binding(get: { m.query }, set: { m.query = $0 }), prompt: Text("artists, albums and songs").foregroundStyle(.black.opacity(0.45)))
+                .font(.zune(size: 20))
+                .foregroundStyle(.black)
+                .tint(S.accent)
                 .focused($typing, equals: sh)
                 .submitLabel(.search)
                 .onSubmit { typing = nil }
                 .autocorrectionDisabled()
-                .foregroundStyle(.white)
             if !m.query.isEmpty {
-                Button { m.query = "" } label: { Text("clear").font(.zune(size: 18)).foregroundStyle(Z.subtle).frame(minWidth: 44, minHeight: 44) }
+                Button { m.query = "" } label: { Text("clear").font(.zune(size: 18)).foregroundStyle(.black.opacity(0.6)).frame(minWidth: 44, minHeight: 44) }
                     .buttonStyle(Tilt())
                     .accessibilityLabel("Clear")
             }
         }
         // "clear" 12 pt from the box's edge (it touched it open flat; stills of 9747637, search).
-        .padding(.leading, 16).padding(.trailing, 12).frame(height: 48)
-        .wpButton()
+        .padding(.leading, 10).padding(.trailing, m.query.isEmpty ? 10 : 12).frame(height: 48)
+        .background(Rectangle().fill(.white.opacity(on ? 1 : 0.75)))
+        .overlay { Rectangle().strokeBorder(on ? S.accent : .white.opacity(0.75), lineWidth: 2.5) }
+        .contentShape(Rectangle())
         // The films tap the box by name, open flat.
         .modifier(FilmAim(name: "lib-field"))
     }
@@ -270,26 +291,28 @@ struct LibraryTab: View {
         let kind = Kind(rawValue: sh.rawValue) ?? .artists
         let limit = self.shown[sh, default: 200]
         let list = isLoved ? [] : m.sorted(kind)
-        HStack(alignment: .firstTextBaseline) {
+        let order = Binding(get: { m.sort }, set: { m.sort = $0; self.shown = [:] })
+        HStack(alignment: .top, spacing: S.gap) {
             // The count once it's known: never "0 artists" while the shelf is still being worked out (gate 2a, item 3).
-            Text(isLoved ? "\(number(m.loved.count)) loved" : m.count(kind).map { "\(number($0)) \(kind.noun)" } ?? " ").font(.zune(.title2, .light)).foregroundStyle(.white)
-            Spacer(minLength: 8)
+            // Open flat it is the section's header, in the header's size (and says at least what the shelf is).
+            Text(isLoved ? "\(number(m.loved.count)) loved" : m.count(kind).map { "\(number($0)) \(kind.noun)" } ?? (pane ? kind.noun : " "))
+                .font(pane ? .zuneLower(size: 27 * W8.unit) : .zune(.title2, .light)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+                .frame(height: pane ? 34 : isLoved ? nil : 44)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            // The order by each system's own picker, as the collage's size has (WP7's ListPicker, growing in place over the list
+            // it orders; Windows 8's drop-down): a tap here opened iOS's glass menu over the page.
             if !isLoved {
-                Menu {
-                    Picker("Sort by", selection: Binding(get: { m.sort }, set: { m.sort = $0; self.shown = [:] })) {
-                        ForEach(LibSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                } label: {
-                    Text(m.sort.rawValue.lowercased()).font(.zune(.subheadline)).foregroundStyle(.white)
-                        .padding(.horizontal, 14).frame(height: 36)
-                        .wpButton()
-                }
+                if pane { W8DropDown(header: "", items: LibSort.allCases, selection: order, label: { $0.rawValue.lowercased() }, aim: "sort", width: 132) }
+                else { WPListPicker(header: "", items: LibSort.allCases, selection: order, label: { $0.rawValue.lowercased() }).frame(width: 176).accessibilityElement(children: .contain).accessibilityLabel("Sort by") }
             }
         }
-        .padding(.horizontal, S.margin).padding(.bottom, S.head).clearOfStrip()
+        // (Open flat the list starts where the other section's content does: 44 u under the header's line.)
+        .padding(.horizontal, S.margin).padding(.bottom, pane ? max(0, 44 * W8.unit - 34) : S.head).clearOfStrip()
+        .zIndex(2)
         if isLoved {
             ForEach(m.loved) { l in lovedRow(l).padding(.horizontal, S.margin) }
-            if m.loved.isEmpty { Text("Songs you love on Last.fm show here.").font(.zune(.body)).foregroundStyle(S.soft).padding(.horizontal, S.margin).padding(.top, S.head) }
+            if m.loved.isEmpty { Text("Songs you love on Last.fm show here.").font(.zune(size: 19)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).padding(.top, S.head) }
         } else {
             // His plays as a bar on every row against the shelf's most played, so a wide row isn't a name, a gulf and a
             // number (review 2026-11-14, item 17).
@@ -302,7 +325,7 @@ struct LibraryTab: View {
             if m.count(kind) == nil || (list.isEmpty && !m.known(kind)) { WPDots().padding(.top, S.head) }
             // Nothing yet (the first read hasn't reached any plays): said, not a blank shelf; and only once the shelf has
             // been worked out, never of one still being asked for.
-            else if list.isEmpty { Text(HistorySync.shared.complete ? "Nothing here yet." : "Your \(kind.noun) show here as your history is read.").font(.zune(.body)).foregroundStyle(S.soft).padding(.horizontal, S.margin).padding(.top, S.head) }
+            else if list.isEmpty { Text(HistorySync.shared.complete ? "Nothing here yet." : "Your \(kind.noun) show here as your history is read.").font(.zune(size: 19)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).padding(.top, S.head) }
         }
     }
     private func trailing(_ e: Entry) -> String? {
@@ -382,7 +405,7 @@ struct SearchRow: View {
                 Image(systemName: "magnifyingglass").font(.system(size: 19, weight: .regular)).foregroundStyle(.white)
                     .frame(width: 44, height: 44)
                     .overlay { Circle().strokeBorder(.white, lineWidth: 2.25) }
-                Text("search").font(.zune(size: 28, .light)).foregroundStyle(.white)
+                Text("search").font(.zune(size: S.large, .light)).foregroundStyle(.white)
                 Spacer(minLength: 0)
             }
             .frame(minHeight: 56).contentShape(Rectangle())
@@ -403,7 +426,7 @@ struct LibrarySearchPage: View {
         // On the same title line as every detail page (capsRow; run 150 review B5: 140 px lower upright).
         Page(capsRow: true) {
             VStack(alignment: .leading, spacing: S.head) {
-                VStack(alignment: .leading, spacing: 0) { AppTitle(text: "library", besideBack: true); HubTitle(text: "search", size: 58) }
+                VStack(alignment: .leading, spacing: 0) { AppTitle(text: "library", besideBack: true); HubTitle(text: "search", size: 72) }
                 TextField("", text: Binding(get: { m.query }, set: { m.query = $0 }), prompt: Text("artists, albums and songs").foregroundStyle(.black.opacity(0.45)))
                     .font(.zune(size: 20))
                     .foregroundStyle(.black)
@@ -449,16 +472,21 @@ struct LibrarySearchPage: View {
 struct OnLastFM: View {
     let query: String
     @State private var found: [Entry] = []
+    @State private var away = false
     var body: some View {
         VStack(alignment: .leading, spacing: S.head) {
             if !found.isEmpty {
                 SectionHead(text: "on last.fm")
                 VStack(spacing: 0) { ForEach(found) { e in EntryRow(e: e, showRank: false, context: "lastfm") } }
+            } else if away {
+                // Said, so an artist he has never played isn't taken for one that doesn't exist.
+                Text(Net.shared.online ? "Last.fm isn't answering, so only what you've played is searched." : "You're offline, so only what you've played is searched.")
+                    .font(.zune(size: 19)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
             }
         }
         .task(id: query) {
             let q = query.trimmingCharacters(in: .whitespaces)
-            guard q.count >= 2 else { found = []; return }
+            guard q.count >= 2 else { found = []; away = false; return }
             try? await Task.sleep(nanoseconds: 500_000_000)
             guard !Task.isCancelled else { return }
             async let a = try? LastFM.shared.call("artist.search", ["artist": q, "limit": "4"], fresh: 3600)
@@ -476,7 +504,7 @@ struct OnLastFM: View {
                 out.append(Entry(kind: .tracks, artist: x["artist"].text, album: "", track: x["name"].text, plays: 0, image: Scrobble.bestImage(x["image"])))
             }
             guard !Task.isCancelled else { return }
-            withAnimation(.linear(duration: W8.fadeIn)) { found = out }
+            withAnimation(.linear(duration: W8.fadeIn)) { found = out; away = ja == nil && jb == nil && jc == nil }
         }
     }
 }

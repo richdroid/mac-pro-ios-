@@ -836,7 +836,7 @@ struct Insights: Sendable, Codable {
             let start = Int(ws.timeIntervalSince1970)
             let elapsed = now - start
             let wsDay = LocalDay.key(start)
-            let daysIn = min(7, today - wsDay + 1)
+            let daysIn = max(1, min(7, today - wsDay + 1))
             var weeksBefore: [(Int, [Int])] = []
             for k in 1...8 {
                 guard let b = cal.date(byAdding: .weekOfYear, value: -k, to: ws) else { continue }

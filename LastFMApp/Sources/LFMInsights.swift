@@ -137,7 +137,7 @@ struct YearAxis: View {
         let step = max(1, Int((count * 34.0 / Double(max(width, 1))).rounded(.up)))
         let span = CGFloat(max(months - 1, 1))
         var out: [Mark] = []
-        for y in first...last where (y - first) % step == 0 {
+        for y in LocalDay.through(first, last) where (y - first) % step == 0 {
             let i = CGFloat(max(0, y * 12 - from))
             let x: CGFloat = min(max(12, i / span * width + 12), width - 12)
             // A year that began a few months before the first gives way to the next rather than sit on it.
@@ -278,7 +278,7 @@ struct TimeCard: View {
                 VStack(alignment: .leading, spacing: S.inner) {
                     VStack(alignment: .leading, spacing: S.pair) {
                         Text(number(t.all / 3600)).font(.zune(size: 64, .thin)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
-                        Text("hours, about \(number(t.all / 86400)) days").font(.zune(.title3, .light)).foregroundStyle(S.soft)
+                        Text("hours, about \(number(t.all / 86400)) days").font(.zune(size: 20)).foregroundStyle(Z.subtle)
                     }
                     .accessibilityElement(children: .combine)
                     FigureGrid(items: [
@@ -457,7 +457,7 @@ struct VolumeCard: View {
         let d = store.deep
         if d.months.count >= 6, d.median > 0, let first = d.months.keys.min() {
             let last = LocalDay.month(LocalDay.today)
-            let all = (first...last).map { (m: $0, n: d.months[$0] ?? 0) }
+            let all = LocalDay.through(first, last).map { (m: $0, n: d.months[$0] ?? 0) }
             let busiest = all.max { $0.n < $1.n }
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "month by month")
@@ -543,7 +543,7 @@ struct YearStories: View {
         VStack(alignment: .leading, spacing: S.section) {
             if let first = years.last?.year {
                 Text(verbatim: "Your listening since \(first), a year at a time, newest first. Tap anyone to open them.")
-                    .font(.zune(size: 17)).foregroundStyle(S.soft).fixedSize(horizontal: false, vertical: true)
+                    .font(.zune(size: 19)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
                     // Ends short of the strip's Back folded (run 164 review, #52: "newest first" under Back).
                     .clearOfBox()
             }
@@ -557,9 +557,13 @@ private struct YearBlock: View {
     let year: YearStory
     let found: DiscoveryYear?
     let current: Bool
+    // The lines under a name, PhoneTextSmallStyle's 18.667 px as elsewhere on the phone (15 in every posture); open flat 15.
+    @Environment(\.w8Section) private var w8
+    private var small: CGFloat { w8 ? 15 : 18 }
     var body: some View {
         VStack(alignment: .leading, spacing: S.gap) {
-            Text(verbatim: String(year.year)).font(.zuneLower(size: 44)).tracking(-1).foregroundStyle(.white)
+            // PhoneTextExtraLargeStyle, 42.667 px (it was 44).
+            Text(verbatim: String(year.year)).font(.zuneLower(size: 42.667)).foregroundStyle(.white)
                 .accessibilityAddTraits(.isHeader)
             if let lead = year.top.first {
                 Opens(route: .artist(lead.name), zoom: "year|\(year.year)") {
@@ -567,9 +571,9 @@ private struct YearBlock: View {
                         ArtView(ArtRef(artist: lead.name, album: lead.album, url: lead.image), px: 300, corner: 0)
                             .frame(width: 96, height: 96).zoomSource("year|\(year.year)")
                         VStack(alignment: .leading, spacing: S.pair) {
-                            Text(current ? "so far, the year of" : "the year of").font(.zune(size: 15)).foregroundStyle(S.soft)
+                            Text(current ? "so far, the year of" : "the year of").font(.zune(size: small)).foregroundStyle(S.soft)
                             Text(lead.name).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
-                            Text("\(plays(lead.plays)) of \(number(year.plays))").font(.zune(size: 15)).monospacedDigit().foregroundStyle(S.soft)
+                            Text("\(plays(lead.plays)) of \(number(year.plays))").font(.zune(size: small)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
                         }
                         Spacer(minLength: 0)
                     }
@@ -579,16 +583,16 @@ private struct YearBlock: View {
             }
             if let f = found, f.found > 0 {
                 Text(verbatim: "\(number(f.found)) artists were new to you that year; you still play \(number(f.stuck)) of them.")
-                    .font(.zune(size: 15)).foregroundStyle(S.soft).fixedSize(horizontal: false, vertical: true)
+                    .font(.zune(size: small)).foregroundStyle(S.soft).fixedSize(horizontal: false, vertical: true)
             }
             VStack(spacing: 0) {
                 ForEach(Array(year.top.dropFirst().enumerated()), id: \.element.id) { i, a in
                     Opens(route: .artist(a.name)) {
                         HStack(alignment: .firstTextBaseline, spacing: S.gap) {
-                            Text("\(i + 2)").font(.zune(size: 17, .light)).monospacedDigit().foregroundStyle(S.soft).frame(width: 20, alignment: .leading)
+                            Text("\(i + 2)").font(.zune(size: 18, .light)).monospacedDigit().foregroundStyle(S.soft).frame(width: 20, alignment: .leading)
                             Text(a.name).font(.zune(size: 20)).foregroundStyle(.white).lineLimit(1)
                             Spacer(minLength: S.gap)
-                            Text(number(a.plays)).font(.zune(size: 17)).monospacedDigit().foregroundStyle(S.soft)
+                            Text(number(a.plays)).font(.zune(size: 18)).monospacedDigit().foregroundStyle(S.soft)
                         }
                         .frame(minHeight: 40)
                         .contentShape(Rectangle())

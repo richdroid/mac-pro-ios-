@@ -73,6 +73,9 @@ struct PinRef: Codable, Hashable, Sendable {
     var id: String { "\(kind.rawValue)|\(Names.now(artist).lowercased())|\(album.lowercased())|\(title.lowercased())" }
     var ref: ArtRef { ArtRef(artist: artist, album: kind == .artist ? (album.isEmpty ? "" : album) : album, url: image) }
     var label: String { kind == .artist ? artist : kind == .album ? album : title }
+    // What it is, whatever record it was shown with: an artist's pin carries the album of the cover it had in that row and a
+    // song's the album named there, so the same artist held in another list was "pin to start" again, and got a second tile.
+    var thing: String { var p = self; if kind != .album { p.album = "" }; return p.id }
 }
 
 struct StartTile: Codable, Identifiable, Hashable, Sendable {
@@ -191,7 +194,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         tileNote("tile moved \(id) \(from) to \(to)")
     }
     func replace(_ t: [StartTile]) { withAnimation(W8.decelerate(StartGrid.reposition)) { tiles = t }; save() }
-    func isPinned(_ p: PinRef) -> Bool { tiles.contains { $0.pin?.id == p.id } }
+    func isPinned(_ p: PinRef) -> Bool { tiles.contains { $0.pin?.thing == p.thing } }
     func pin(_ p: PinRef) {
         guard !isPinned(p) else { return }
         // (A pin's id follows the names in hand; after names are put back it can come to one an older tile was stored
@@ -215,7 +218,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
             save()
         }
     }
-    func unpin(_ p: PinRef) { tiles.removeAll { $0.pin?.id == p.id }; save(); said("tile unpinned pin|\(p.id)") }
+    func unpin(_ p: PinRef) { tiles.removeAll { $0.pin?.thing == p.thing }; save(); said("tile unpinned pin|\(p.id)") }
     var selectedSize: TileSize? { selected.flatMap { id in tiles.first { $0.id == id }?.size } }
     // The next size a resize steps to: small, medium, wide, large, round again.
     func nextSize() -> TileSize {
@@ -787,6 +790,16 @@ extension LovedLiveTile {
         let k = Kept(at: Clock.now.timeIntervalSince1970, heard: heard), f = file
         Task.detached(priority: .utility) { if let d = try? JSONEncoder().encode(k) { try? d.write(to: f, options: .atomic) } }
     }
+    // Back in the app: "listening now" is only said of the last quarter of an hour (the tile's own task runs once, so an app
+    // left in the morning and opened at night still had the morning's friends listening now); then they are asked again.
+    func returned() {
+        guard asked != .distantPast, Date().timeIntervalSince(asked) > 900 else { return }
+        let then = Int(asked.timeIntervalSince1970)
+        if heard.contains(where: \.now) {
+            heard = heard.map { h in h.now ? Heard(name: h.name, track: h.track, artist: h.artist, image: h.image, now: false, when: then, avatar: h.avatar) : h }
+        }
+        Task { try? await Task.sleep(nanoseconds: 4_000_000_000); await load() }
+    }
     func load() async {
         guard Date().timeIntervalSince(asked) > 900 else { return }
         asked = Date()
@@ -846,7 +859,7 @@ struct FriendsLiveTile: View {
     }
     var body: some View {
         CycleTile(id: "friends", name: "friends", icon: "person.2", cards: Self.cards(friends.heard))
-            .task { try? await Task.sleep(nanoseconds: 4_000_000_000); await friends.load() }
+            .task { while !Task.isCancelled { try? await Task.sleep(nanoseconds: 4_000_000_000); await friends.load(); try? await Task.sleep(nanoseconds: 300_000_000_000) } }
     }
 }
 

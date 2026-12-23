@@ -104,6 +104,38 @@ do {
     check(ScrobbleRules.window(600) == 300 && ScrobbleRules.window(60) == 90, "window: half the length, at least 90 s")
 }
 
+// 12-23, the week as he lives it (~/.local/share/rotfix/asks-audit-1223.md).
+do {
+    // The phone restarted: iOS hands the library over in part. The songs left out keep their counts, so when they are back
+    // their new plays are found, all of them, and nothing old is taken for new.
+    let kept: [UInt64: Int] = [1: 4, 2: 9, 3: 2]
+    let part = ScrobbleRules.counts(kept: kept, read: [song(1, plays: 5, lastAgo: 900)])
+    check(part == [1: 5, 2: 9, 3: 2], "library: a look cut short keeps the counts it left out", "\(part)")
+    let back = [song(1, plays: 5, lastAgo: 900), song(2, plays: 11, lastAgo: 300), song(3, plays: 2, lastAgo: 7200)]
+    let found = ScrobbleRules.caughtUp(back, before: part, now: now, queue: [], sent: [])
+    check(found.map(\.item) == [2, 2], "library: and their two new plays are both found", "\(found.map(\.item))")
+    let lost = ScrobbleRules.caughtUp(back, before: [1: 5], now: now, queue: [], sent: [])
+    check(lost.map(\.item).sorted() == [2, 3], "library control: counts taken from the short look lose a play and invent one", "\(lost.map(\.item))")
+
+    // An evening with no network, eight songs: the wait stays a minute; Last.fm's own failures still double.
+    for c in [-1009, -1005, -1020, -999] { check(ScrobbleRules.phoneSide(c), "offline: \(c) is the phone's side") }
+    check(!ScrobbleRules.phoneSide(-1001) && !ScrobbleRules.phoneSide(-1011), "offline: a timeout or a bad answer is Last.fm's")
+    check(ScrobbleRules.phoneWait == 60, "offline: a minute, not a doubling wait")
+
+    // What waits goes when its time comes, not with the next song that counts.
+    let t = Int(now.timeIntervalSince1970)
+    let one = PendingScrobble(artist: "a", title: "t", album: "", albumArtist: "", started: t - 900, duration: 200, how: "live", item: 1)
+    var held = one; held.notBefore = t + 600
+    check(ScrobbleRules.due([one], retryAt: nil, now: now), "due: something waits and nothing holds it")
+    check(!ScrobbleRules.due([one], retryAt: now.addingTimeInterval(30), now: now), "due: not before the time it was said to go")
+    check(ScrobbleRules.due([one], retryAt: now, now: now), "due: at that time")
+    check(!ScrobbleRules.due([], retryAt: nil, now: now) && !ScrobbleRules.due([held], retryAt: nil, now: now), "due: never for an empty queue, or one held for tomorrow")
+
+    // The look before a send: never blind while Last.fm or the network is away; not stopped for ever by a private profile.
+    check(ScrobbleRules.waitsForTheLook(apiCode: nil) && ScrobbleRules.waitsForTheLook(apiCode: 11) && ScrobbleRules.waitsForTheLook(apiCode: 29), "look: no answer, nothing sent blind")
+    check(!ScrobbleRules.waitsForTheLook(apiCode: 17), "look: a private profile doesn't stop the send")
+}
+
 // The live watch (LivePlay): one reading a second, as the scrobbler's ticker gives them.
 func live(_ length: Double, at t0: Date = now) -> LivePlay {
     LivePlay(item: 7, artist: "Charli xcx", title: "360", album: "Brat", albumArtist: "Charli xcx", duration: length,
@@ -876,6 +908,21 @@ do {
     let many = (0..<60).map { "k\($0 % 40)" }.firstOfEach(18, by: { $0 })
     check(many.count == 18 && many.first == "k0" && many.last == "k17", "covers: no more than the tile holds", "\(many.count)")
     check([String]().firstOfEach(18, by: { $0 }).isEmpty, "covers: none of none")
+}
+
+// What stops an app outright (12-23): each of these ended it before.
+do {
+    check(ScrobbleRules.seconds(.infinity) == 0 && ScrobbleRules.seconds(.nan) == 0 && ScrobbleRules.seconds(-3) == 0, "stops: an endless station or no length is 0")
+    check(ScrobbleRules.seconds(212.4) == 212.4 && Int(ScrobbleRules.seconds(1e300)) == 7 * 86400, "stops: a real length stays, a mad one fits an Int")
+    // The clock set back behind the newest play: a chart of one month, never a range that runs backwards.
+    check(LocalDay.through(24_300, 24_290) == 24_300...24_300 && LocalDay.through(2018, 2026).count == 9, "stops: a stretch never runs backwards")
+    // An empty library, no counts, an empty queue, a library song with no length and no date.
+    let blank = LibraryPlay(id: 1, plays: 3, last: nil, artist: "", title: "", album: "", albumArtist: "", duration: ScrobbleRules.seconds(.nan))
+    check(ScrobbleRules.caughtUp([], before: [:], now: now, queue: [], sent: []).isEmpty && ScrobbleRules.caughtUp([blank], before: [:], now: now, queue: [], sent: []).isEmpty, "stops: nothing in, nothing out")
+    check(TasteMatch.shared([], []).isEmpty && TasteMatch.score([], [("a", 1)]) == 0, "stops: nobody's listening against somebody's")
+    // A name of 131 characters, and one of none, through the form and the signature.
+    let long = String(repeating: "ß é — ", count: 22).prefix(131).description
+    check(!ScrobbleRules.form(["artist": long, "album": ""]).isEmpty && ScrobbleRules.signatureBase(["artist": long], secret: "s").hasSuffix("s"), "stops: a 131-character name goes through")
 }
 
 print("\(passed) passed, \(failed) failed")
