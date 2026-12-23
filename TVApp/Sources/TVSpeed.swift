@@ -296,6 +296,7 @@ extension TVBridge {
                 // Asked `again` about a send the Mac never saw (lost on the way out) while something else is its own: the
                 // flick may send it once as itself.
                 else if j["error"] as? String == "Stopped", j["unseen"] as? Bool == true { said = Unseen() }
+                else if j["error"] as? String == "Stopped", j["over"] as? Bool == true { said = Over() }
                 else if j["error"] as? String == "Stopped", j["covered"] != nil { said = Covered() }
                 else if j["failed"] as? String == "none" { said = NoStreams() }
                 else if j["error"] as? String == "Stopped" { said = CancellationError() }

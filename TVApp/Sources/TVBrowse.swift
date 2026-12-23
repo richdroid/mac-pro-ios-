@@ -549,6 +549,9 @@ final class FrameBox { var rect: CGRect?; var atSwell: CGRect? }
     private static var first: String?
     static func claim(_ id: String) -> Bool {
         guard UserDefaults.standard.string(forKey: "pose") == "shelf" else { return false }
+        // "-shelfCard <id>": that title's card, for a film that must throw the very thing the TV has (r33: shelf-already and
+        // shelf-paused threw another title's, whichever shelf had come first).
+        if let want = UserDefaults.standard.string(forKey: "shelfCard"), id != want { return false }
         if first == nil { first = id }
         return first == id
     }

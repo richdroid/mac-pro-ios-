@@ -235,7 +235,9 @@ enum FlickReceipt {
 // Whether the Mac had begun to answer a send, kept by the send itself: it runs on after the flick screen has closed.
 // `unheard`: this try was given up on by the watch (no word from the Mac in time), not lost by the line itself.
 // `noMac`: the Mac, asked on the side, did not answer either. `asked`: how many sends of this throw have gone.
-@MainActor final class HeardBox { var yes = false; var unheard = false; var noMac = false; var asked = 0 }
+// `ever`: an earlier send of this throw had a word from the Mac, so the Mac has had it.
+// `stepped`: a step of the start has come on this send's line, so a "playing" after it is that start's (LandRule).
+@MainActor final class HeardBox { var yes = false; var stepped = false; var unheard = false; var noMac = false; var asked = 0; var ever = false }
 
 // The finger by the screen's own clock: every touch's timestamp and place (each coalesced sample too), from its
 // touch-down, read off the window's own event delivery before any gesture sees it. Nothing is added to the gesture
@@ -577,8 +579,11 @@ struct ShelfFlick: ViewModifier {
     }
     // Where he is in it: the card's own, else Stremio's Continue watching (as the page's savedProgress).
     static func progress(_ item: MediaItem) -> Double? {
+        guard let r = item.stremioRef else { return item.progress }
+        // Left paused on the TV: where the TV says it is, to the second, before any list's older word (gate B on r33, E2: a
+        // paused film thrown went without the spot the phone had in its hand, and began again).
+        if let m = TVModel.current, m.isOnTV(item, .stremio), let s = m.status?.session, let at = s.position, let whole = s.duration, whole > 0 { return min(1, max(0, at / whole)) }
         if let p = item.progress { return p }
-        guard let r = item.stremioRef else { return nil }
         let row = BrowseStore.shared(.stremio).rows.first { $0.title == "Continue watching" }
         for i in row?.items ?? [] {
             guard let ir = i.stremioRef, ir.imdb == r.imdb, let p = i.progress else { continue }
@@ -587,7 +592,15 @@ struct ShelfFlick: ViewModifier {
         return nil
     }
     // The page's order for the same pick: token, what it is, where he was, and the two nearest stand-ins.
-    static func body(_ item: MediaItem, _ stream: StremioStream, _ list: [StremioStream], avoid: Set<String>) -> [String: Any] {
+    // `fromStart`: Start over, as he had it when he let go, for every send of the throw (gate B on r33, N3: cleared as the
+    // first send was built, it was gone from the second, and a throw whose first send was lost began at his old spot).
+    static func takeRestart(_ item: MediaItem) -> Bool {
+        guard let r = item.stremioRef, let want = restart else { return false }
+        guard want == r.imdb + "/" + (r.video ?? "") else { return false }
+        restart = nil
+        return true
+    }
+    static func body(_ item: MediaItem, _ stream: StremioStream, _ list: [StremioStream], avoid: Set<String>, fromStart: Bool, spot: Double?) -> [String: Any] {
         guard let r = item.stremioRef else { return ["token": stream.token] }
         var b: [String: Any] = ["token": stream.token, "imdb": r.imdb]
         if stream.isPick {
@@ -596,10 +609,10 @@ struct ShelfFlick: ViewModifier {
         }
         if r.type == "series", let v = r.video { b["video"] = v }
         // Start over chosen on the title page's card: from the top, whatever Continue watching says.
-        if restart == r.imdb + "/" + (r.video ?? "") { restart = nil; b["restart"] = true }
+        if fromStart { b["restart"] = true }
         else
         // Near the end, it starts over (the page's default there); otherwise it carries on where he was.
-        if let p = progress(item) {
+        if let p = spot {
             // The same line as the page's "Resumes at…" (TitlePage.resumeWanted): up to 97 % it carries on where he was,
             // and what the page says is what is sent (gate 12-23: the page said "Resumes at" to 97 % and this sent a
             // restart past 90 %).
@@ -616,8 +629,11 @@ extension TVModel {
     // it with "Choose another", which opens the page at its streams. The request goes now.
     // `again`: "Try again" after an ending that was never the Mac's own answer (never reached, touch lost): the send asks
     // how the earlier one went before anything is started, so the film can't be started twice (gate B on r32, H3).
-    func startStream(item: MediaItem, stream first: StremioStream, list: [StremioStream], receipt: [String: Any]?, velocity: CGSize, avoid given: Set<String> = [], again askAgain: Bool = false) {
+    func startStream(item: MediaItem, stream first: StremioStream, list: [StremioStream], receipt: [String: Any]?, velocity: CGSize, avoid given: Set<String> = [], again askAgain: Bool = false,
+                     thrownAt: Date = Date(), byHand: Bool = true) {
         guard let r = item.stremioRef else { return }
+        // Where it starts, settled as he lets go and the same in every send of this throw.
+        let fromStart = ShelfSend.takeRestart(item), spot = ShelfSend.progress(item)
         let target = FlickTarget(item: item, source: .stremio)
         let lineage = target.lineage
         beginStart(.init(title: item.title, art: item.art, line: ShelfSend.episodeLine(item), token: first.token), target: target)
@@ -648,8 +664,23 @@ extension TVModel {
             clock.mark("request")
             while true {
                 if Task.isCancelled { return }
+                // Every send but the first is the phone's own doing, and only while the throw is young (AgainRule): the app
+                // back from his pocket never puts on again a film he has watched and stopped (gate B on r33, N2).
+                let age = Date().timeIntervalSince(thrownAt)
+                if heard.asked > 0 || askAgain, !AgainRule.maySend(age: age, startingThere: false) {
+                    await load()
+                    if Task.isCancelled { return }
+                    let there = (status?.starting).map { $0.imdb == r.imdb && ((r.video ?? "").isEmpty || ($0.video ?? "").isEmpty || $0.video == r.video) } ?? false
+                    guard AgainRule.maySend(age: age, startingThere: there) else {
+                        HandLog.note(String(format: "%.0f s since the throw: nothing more is sent for it", age))
+                        clock.mark("too-old"); clock.finished()
+                        // The Mac had it: it has run its course, and the reading says what is on. It never did: said.
+                        if owns() { if heard.ever || heard.yes || isPlayingOnTV(item, .stremio) { endQuietly() } else { startLost() } }
+                        return
+                    }
+                }
                 let built = CACurrentMediaTime()
-                var body = ShelfSend.body(item, stream, list, avoid: avoid)
+                var body = ShelfSend.body(item, stream, list, avoid: avoid, fromStart: fromStart, spot: spot)
                 // Stamped with the throw's lean and speed once already when it was taken (FlickAttempt.takeReceipt).
                 if let receipt { body["receipt"] = FlickReceipt.stamped(receipt["vy"] != nil ? receipt : FlickReceipt.thrown(receipt, velocity: velocity)) }
                 // Every send after a dropped line, and "Try again" after an answer never heard, asks how the first went
@@ -657,8 +688,11 @@ extension TVModel {
                 // never saw it. Whether or not a byte came back first, nothing starts twice.
                 let plain = plainNext
                 plainNext = false
-                if dropped > 0 || askAgain, !plain { body["again"] = true }
+                if dropped > 0 || askAgain, !plain { body["again"] = true; body["againAge"] = Int(max(0, age) * 1000) }
                 heard.asked += 1
+                heard.stepped = false
+                heard.ever = heard.ever || heard.yes
+                let asksAgain = body["again"] != nil
                 do {
                     HandLog.note(String(format: "request built on the main thread in %.1f ms", (CACurrentMediaTime() - built) * 1000) + (body["again"] != nil ? " (again)" : ""))
                     // Started off the main thread, so nothing of the request's setup lands in the flight's frames.
@@ -667,7 +701,8 @@ extension TVModel {
                         clock.mark("phase-" + p)
                         guard owns() else { return }
                         self.startPhase(p)
-                        if p == "playing" { clock.mark("playing"); self.startPlayed() }
+                        // An old yes said once more is settled by its answer, which follows it (AgainRule.oldYes).
+                        if p != "playing" { heard.stepped = true } else if !asksAgain || heard.stepped { clock.mark("playing"); self.startPlayed(asksAgain ? .again(stepped: true) : .line) }
                     }) }
                     // No word from the Mac within 3 s of the send. A Mac that says "got" (TVBridge.saysGot, from its own
                     // status) would have said it in one trip's time: the send or its answer is lost, the line is dropped
@@ -717,6 +752,25 @@ extension TVModel {
                         if j["joined"] as? Bool == true { clock.mark("joined") }
                         if let t = j["token"] as? String, t != stream.token, let played = list.first(where: { $0.token == t }) { stream = played }
                     }
+                    // An old yes: the start it speaks of ended up to two minutes ago (AgainRule).
+                    let said = try? JSONSerialization.jsonObject(with: answer) as? [String: Any]
+                    if asksAgain, !heard.stepped, said?["joined"] as? Bool != true, said?["again"] as? Bool == true {
+                        let on = await playsNow(item)
+                        if Task.isCancelled { return }
+                        switch AgainRule.oldYes(playsNow: on, byHand: byHand && !plainUsed) {
+                        case .land: break
+                        case .sendAsNew where owns():
+                            HandLog.note("the Mac's yes is old and the TV isn't playing it: sent as a new throw")
+                            plainUsed = true; plainNext = true
+                            if receipt != nil { receipt?["id"] = UUID().uuidString }
+                            continue
+                        default:
+                            HandLog.note("the Mac's yes is old and the TV isn't playing it: over, no landing felt")
+                            if owns() { endQuietly() }
+                            clock.mark("old-yes"); clock.finished()
+                            return
+                        }
+                    }
                     // A stream the Mac picked says which file it was.
                     let file = stream.isPick ? ((try? JSONSerialization.jsonObject(with: answer) as? [String: Any])?["description"] as? String ?? "") : stream.description
                     if !file.isEmpty { PlayedStream.set(r.imdb + "/" + (r.type == "series" ? r.video ?? "" : ""), file) }
@@ -724,7 +778,7 @@ extension TVModel {
                                                         episode: ShelfSend.episodeLine(item), at: Date()))
                     NextUp.shared.forget()
                     UserDefaults.standard.set(UserDefaults.standard.integer(forKey: "flicksDone") + 1, forKey: "flicksDone")
-                    if owns() || startingTarget == nil { startPlayed() }
+                    if owns() || startingTarget == nil { startPlayed(.line) }
                     clock.mark("answer"); clock.finished()
                     return
                 } catch let caught {
@@ -745,7 +799,16 @@ extension TVModel {
                     }
                     // Asked `again` and told the Mac never saw it (the line dropped on the way out): it goes once as
                     // itself, while it's still the newest. Never on the Mac's say-so about a send it did see.
-                    if error is TVBridge.Unseen, !plainUsed, owns() { plainUsed = true; plainNext = true; continue }
+                    if error is TVBridge.Unseen, !plainUsed, byHand, owns() { plainUsed = true; plainNext = true; continue }
+                    // The Mac says it is over and starts nothing (too long ago, or a Mac that was never told how long). Known
+                    // to it, it has run its course; never known, it didn't go through, and that is said (the lead, 12-23).
+                    if error is TVBridge.Over {
+                        clock.mark("over"); clock.finished()
+                        let on = await playsNow(item)
+                        if Task.isCancelled { return }
+                        if owns() { if heard.ever || on { endQuietly() } else { startLost() } }
+                        return
+                    }
                     if error is CancellationError || error is TVBridge.Unseen {
                         if owns() { clearStart() }; clock.mark("called-off"); clock.finished(); return
                     }

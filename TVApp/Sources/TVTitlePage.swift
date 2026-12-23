@@ -215,15 +215,13 @@ struct TitlePage: View {
                         // The card's side ends at the fold, the words begin after it: nothing sits across the hinge.
                         .frame(width: g.size.width * 0.5)
                         .zIndex(1)
-                        ScrollView {
+                        words {
                             VStack(alignment: .leading, spacing: 0) {
                                 header.padding(.bottom, 20)
                                 details
                             }
                             .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
                         }
-                        .scrollIndicators(.hidden)
-                        .scrollBounceBehavior(.basedOnSize)
                     }
                 } else {
                     VStack(spacing: 0) {
@@ -231,11 +229,7 @@ struct TitlePage: View {
                         card(maxH: g.size.height * (g.size.height < 560 ? 0.42 : 0.46), maxW: g.size.width * 0.55)
                             .padding(.vertical, 12)
                             .zIndex(1)
-                        ScrollView {
-                            details.padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24)
-                        }
-                        .scrollIndicators(.hidden)
-                        .scrollBounceBehavior(.basedOnSize)
+                        words { details.padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
                     }
                 }
             }
@@ -274,6 +268,16 @@ struct TitlePage: View {
         .onChange(of: model.status?.session?.description ?? []) { _, _ in st.followTV(model) }
         .onReceive(NextUp.shared.$series.removeDuplicates()) { _ in st.followTV(model) }
         // Called off while it was still starting (the lip pulled down, or Stop held): the card comes back out of the lip.
+        // A start of this very title that this page isn't following: the Mac had the throw after all and the app has taken the
+        // start up again, "Try again" on the lip, or it was thrown from its shelf. The page takes it as its own, and what it
+        // said of the failure goes in the same step (gates A and B on r33: "Can’t reach the TV right now. Flick again" stood
+        // 4.5 s over a film that was starting, then beside "Playing on the TV").
+        .onChange(of: model.starting, initial: true) { _, now in
+            guard let n = now, !n.failed, st.sentToken != (n.token ?? ""), st.ref != nil, n.title == st.cardItem.title, n.line == ShelfSend.episodeLine(st.cardItem) else { return }
+            HandLog.note("the page follows this start (\(n.token ?? "")): what it said of a failure goes")
+            st.sentToken = n.token ?? ""; st.sentAt = n.since; st.playedAt = nil
+            st.note = nil; st.failedAt = .distantPast
+        }
         .onChange(of: model.starting) { was, now in
             guard now == nil, let w = was, !w.played, !w.failed, let tok = st.sentToken, w.token == tok, w.title == st.cardItem.title,
                   model.landedToken != tok else { return }
@@ -290,17 +294,17 @@ struct TitlePage: View {
                 st.sentToken = nil
                 if carry.phase != .rest { carry.dropBack() }
                 let covered = why == TVModel.coveredWord, unreached = why == TVModel.unreachedWord
-                st.failWord = covered ? "Didn’t start" : "Can’t reach the TV"
-                st.say(covered ? "Something else came up on the TV. Clear it there, then flick again."
-                       // Tailscale is named only when it is the reason: the Mac's address is on the tailnet and this
-                       // phone has no way onto it now. At home with the Mac down it was wrong advice (warden, 12-23).
-                       : unreached ? (Tailnet.missing ? "Can’t reach the TV right now. Check Tailscale is on, then flick again." : "Can’t reach the TV right now. Flick again in a moment.")
-                       : "\(why). Flick again in a moment.")
+                st.failWord = Self.failWord(model.starting)
+                // The reason stands on the lip, above this page, with its key ("Try again"), for as long as it is true; the
+                // page adds only what he can do about it, once. The reason said in both places was a line too long to
+                // read whole (gate A on r33: "…then flick aga…").
+                // Tailscale is named only when it is the reason: the Mac's address is on the tailnet and this phone has no
+                // way onto it now. At home with the Mac down it was wrong advice (warden, 12-23).
+                st.say(covered ? "Clear it on the TV, then flick again." : unreached && Tailnet.missing ? "Check Tailscale is on, then flick again." : "Flick again in a moment.")
                 st.failedAt = Date()
-                model.clearStart()
                 return
             }
-            st.failWord = "Didn’t start"
+            st.failWord = Self.failWord(model.starting)
             st.failed.formUnion(model.startingAvoid.union([tok]))
             st.chosen = TitleState.preferred(st.streams, key: "", avoid: st.failed)?.token
             st.sentToken = nil
@@ -311,6 +315,33 @@ struct TitlePage: View {
             st.say(st.stream.map { "Didn’t start. Flick again for \(StreamWords.chip($0))." } ?? "Didn’t start. Choose another stream.")
             st.failedAt = Date()
             model.clearStart()
+        }
+    }
+    // The page's words, under the card or beside it.
+    func words<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        ScrollViewReader { sp in
+            ScrollView { content() }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                // The build's film of an episode's row thrown from this page ("-openEpisodes YES", under a pose): the episodes
+                // opened as his tap opens them, and the second one brought where a finger can take it. The list is closed
+                // when the page opens, so the row was never there to throw (r33: "no card position for pagerow-throw").
+                .task(id: st.meta == nil) {
+                    guard HandLog.on, UserDefaults.standard.bool(forKey: "openEpisodes"), st.meta != nil, !choosingEpisode else { return }
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    withAnimation(.snappy(duration: 0.28)) { choosingEpisode = true }
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    if let e = st.seasonEpisodes.first(where: { $0.episode == 2 }) { sp.scrollTo(e.id, anchor: .center) }
+                }
+        }
+    }
+    // What the card's pill says for a start that failed, read off the start itself: kept by the page a step later, the pill
+    // showed the last failure's word first ("Didn’t start" for 0.15 s before "Can’t reach the TV": gate A on r33).
+    static func failWord(_ s: TVModel.Starting?) -> String {
+        switch s?.againWhy {
+        case nil, TVModel.coveredWord: return "Didn’t start"
+        case TVModel.lostWord: return "Didn’t reach the TV"
+        default: return "Can’t reach the TV"
         }
     }
     // MARK: the card
@@ -389,9 +420,15 @@ struct TitlePage: View {
         .frame(maxWidth: .infinity)
     }
     var ringOn: Bool {
-        guard st.sentToken != nil, let s = model.starting, s.token == st.sentToken, s.title == st.cardItem.title, !s.failed else { return false }
+        guard st.sentToken != nil, let s = model.starting, s.token == st.sentToken, s.title == st.cardItem.title, !s.failed, !s.landed else { return false }
         return !model.isOnTV(st.cardItem, st.target.source)
     }
+    // The start going on now, unless it is the one before this page's last throw: that one's failure stays on the lip until the
+    // new throw has landed there, and is not this throw's.
+    var startNow: TVModel.Starting? { model.starting.flatMap { $0.since >= st.sentAt ? $0 : nil } }
+    // On the TV and said to be. The Mac's word on this card's own throw counts from the moment it comes, with the haptic
+    // (LandRule); the TV's reading says it from then on.
+    var playsHere: Bool { model.isOnTV(st.cardItem, st.target.source) || (st.sentToken != nil && model.hasLanded(token: st.sentToken, title: st.cardItem.title)) }
     @GestureState private var touching = false
     @State private var nudge = false
     @State private var choosingEpisode = false
@@ -399,17 +436,19 @@ struct TitlePage: View {
     @State private var downAt = CGPoint.zero
     // What the card wears: the stream it carries, and where it starts.
     @ViewBuilder var chip: some View {
-        let onTV = model.isOnTV(st.cardItem, st.target.source)
+        let onTV = playsHere
         // Held from the throw until the TV shows it or it fails: not dropped back to the stream's chip in the moment between
         // the player answering and the TV's own word (gate on b97a5e7).
         // And through the moment after the start is over and before the TV's status names it (gate on 654ff00: the
         // stream's chip showed for a frame between "Starting…" and "Playing on the TV").
-        let mine = st.sentToken != nil && (model.starting.map { !$0.failed && $0.token == st.sentToken && $0.title == st.cardItem.title } ?? (Date().timeIntervalSince(st.sentAt) < 20))
+        // Once it has landed and that start is over, the TV's reading alone says what is on.
+        let over = model.starting == nil && st.sentToken != nil && model.landedToken == st.sentToken
+        let mine = !over && st.sentToken != nil && (startNow.map { !$0.failed && $0.token == st.sentToken && $0.title == st.cardItem.title } ?? (Date().timeIntervalSince(st.sentAt) < 20))
         // And once the TV has said this card's start plays, "Loading…" holds until the TV's reading names it (onTV), for up
         // to 2.5 s after the start has ended, whatever else reads differently meanwhile: the chip went from "Loading…" to
         // nothing, the poster bare for 0.1 s, before "Playing on the TV" (gate A on r26: flick folded 25.635-25.765 s, upright
         // 26.065-26.200 s). Failed or called off, the page lets go of its token (sentToken), and the hold with it.
-        let landing = st.sentToken != nil && st.playedAt != nil && model.starting == nil && Date().timeIntervalSince(model.startEndedAt) < 2.5
+        let landing = !over && st.sentToken != nil && st.playedAt != nil && model.starting == nil && Date().timeIntervalSince(model.startEndedAt) < 2.5
         let starting = mine || (landing && !onTV)
         // One chip at a time, the going one and the coming one laid over each other in its place while they change. In a
         // ViewThatFits of a row and a column, the two side by side (each fixed at its own width) no longer fitted the row, so
@@ -422,6 +461,7 @@ struct TitlePage: View {
         // update with its animations turned off included: keyed to onTV alone, "Loading…" went in one frame when the start
         // ended and the poster stood bare until the TV's word came (gate A on r26, flick folded 25.635-25.765 s).
         .transaction(value: face) { t in t.disablesAnimations = false; t.animation = PictureTurn.curve }
+        .modifier(QuietForRow(saysHow: face == "card", card: carry))
         // For the build's films: which chip, and why, with the wall clock, in the hand log.
         .onChange(of: face, initial: true) { was, now in
             // The chip turning to "Playing on the TV" from this card's start is the landing he sees: felt with it.
@@ -475,8 +515,10 @@ struct TitlePage: View {
         // failed), then from when the page took it (failedAt).
         // Two words: "Didn't start · flick another" was wider than the folded card (r30 CI flick-fail folded 39.80 s), and the
         // line over the streams already says what the next flick sends.
-        let failWord = st.failWord
-        let failing = !onTV && !starting && (model.starting.map { $0.failed && $0.title == st.cardItem.title } ?? false)
+        // Failing until the page has taken it (its token let go), then from failedAt: the lip goes on saying why for longer than
+        // the card needs to.
+        let failing = !onTV && !starting && st.sentToken != nil && (startNow.map { $0.failed && $0.title == st.cardItem.title } ?? false)
+        let failWord = failing ? Self.failWord(startNow) : st.failWord
         let failedNow = failing || (!onTV && !starting && Date().timeIntervalSince(st.failedAt) < 1.5)
         let failedSince = Date().timeIntervalSince(st.failedAt) < 1.5 ? st.failedAt : Date()
         HeldWord(word: onTV ? "Playing on the TV" : starting ? startWord : failedNow ? failWord : card?.word ?? "", key: "card \(st.sentToken ?? "") \(st.cardItem.title)",
@@ -499,7 +541,7 @@ struct TitlePage: View {
     // pill on the card looked like Play and, tapped on the card's foot, silently switched to Start over).
     var resumeWanted: Bool {
         guard let p = st.progress, p > 0.01, p < 0.97, !(st.isSeries && st.meta == nil) else { return false }
-        return !model.isOnTV(st.cardItem, st.target.source)
+        return !playsHere
     }
     // The line going: faded where it is, its room kept until the chip has said "Playing on the TV", then closed on a
     // spring (gate A on r7, blocker D: the line vanished, the streams jumped up 20 pt, the light stopped and the chip
@@ -669,7 +711,7 @@ struct TitlePage: View {
                 try? await Task.sleep(nanoseconds: UInt64(off * 1_000_000_000))
                 guard m.starting != nil else { HandLog.note("call off (build): nothing starting"); return }
                 HandLog.note(String(format: "start called off (build, as the lip pulled down) at %.3f", Date().timeIntervalSince1970))
-                m.post("stop-playing", ["pkg": "com.stremio.one"]); m.clearStart()
+                m.post("stop-playing", ["pkg": "com.stremio.one"]); m.callOff()
             }
         }
         // The flight is drawn by the window's own layer (HandOverlay): inside the navigation stack the card was cut off at
@@ -722,7 +764,8 @@ struct TitlePage: View {
             Text(st.item.title).font(.system(size: 28, weight: .bold)).lineLimit(2).minimumScaleFactor(0.8)
             // A note (a start that failed, nothing to play) takes this line's own place for a while, over it, so nothing on
             // the page moves (12-16 reviews: the note under the card pushed "Streams" down 17 pt and back up 6 s later).
-            let n = st.note.flatMap { Date().timeIntervalSince($0.at) < Self.noteFor ? $0 : nil }
+            // Never beside a film that is starting or on: what it says is of a throw that is over.
+            let n = playsHere || (st.sentToken != nil && model.starting?.failed != true) ? nil : st.note.flatMap { Date().timeIntervalSince($0.at) < Self.noteFor ? $0 : nil }
             Group {
                 if let e = st.episode, st.isSeries {
                     Text("S\(e.season) E\(e.episode)" + (Wording.episodeName(e.name, number: e.episode).map { " · " + $0 } ?? ""))
@@ -817,17 +860,22 @@ struct TitlePage: View {
                         var t = Transaction(); t.disablesAnimations = true
                         withTransaction(t) { st.chosen = s.token }
                     }
-                    StreamRow(stream: s, chosen: s.token == st.chosen, failed: st.failed.contains(s.token), usedLast: usedLast, twin: twin) {
-                        // The tap iOS reports with the release of a held row is that release.
-                        guard Date().timeIntervalSince(ShelfHand.shared.handledAt) >= 0.35 else { return }
-                        tick()
+                    OneTick(key: "stream:" + s.token, chosen: s.token == st.chosen) { on in
+                        StreamRow(stream: s, chosen: on, failed: st.failed.contains(s.token), usedLast: usedLast, twin: twin) {
+                            // The tap iOS reports with the release of a held row is that release.
+                            guard Date().timeIntervalSince(ShelfHand.shared.handledAt) >= 0.35 else { return }
+                            tick()
+                        }
                     }
                     // The row itself can be thrown (his 12-03 flow: "press a show and a stream if prompted and flick it to my
                     // tv"; gate 12-23, fix 8): held 0.2 s it lifts as it is, and a throw sends this stream, ticked. Held and
                     // let go where it was is a tap on it.
                     .liftable(st.cardItem, .stremio, wide: true, quickUp: false, key: "stream:" + s.token,
                               face: AnyView(StreamRow(stream: s, chosen: true, failed: false, usedLast: usedLast, twin: twin) {}), radius: 14,
-                              tvWide: wideArt, tvArt: art, onTap: tick) { v in
+                              tvWide: wideArt, tvArt: art,
+                              becomes: { .init(art: art, size: carry.rest.size, radius: Self.cardRadius) }, onTap: tick) { v in
+                        // The row goes up as the card: the card's place on the page is empty until it has gone.
+                        carry.lend(for: FlickAttempt.lastFlight)
                         var t = Transaction(); t.disablesAnimations = true
                         withTransaction(t) { st.chosen = s.token }
                         st.sentToken = s.token; st.sentAt = Date(); st.playedAt = nil
@@ -965,6 +1013,29 @@ struct Carried: ViewModifier {
             .offset(carry.homeIn == nil ? carry.offset : .zero)
             // Drawn by the window's layer while it's there (TitlePage.touchDown): here it waits unseen.
             .opacity(carry.homeIn ?? (Hand.shared.lifted?.carry === carry ? 0 : carry.opacity))
+    }
+}
+
+// One tick on the page: in his hand a row is the choice, so while it is held or in the air the row chosen before it has
+// none; put back, the tick is where it was. Read here, so a lift redraws these few rows and not the page.
+struct OneTick<Row: View>: View {
+    let key: String
+    let chosen: Bool
+    @ViewBuilder let row: (Bool) -> Row
+    var body: some View {
+        let held = Hand.shared.row
+        row(chosen && (held == nil || held == key))
+    }
+}
+// "Flick up to play" gone from the card at the lift of a row under it, and back only if the row is put back: thrown, the
+// card leaves with the row (Carry.lend) and has the start's words when it is back. What the TV is doing (a start's words,
+// "Playing on the TV") stays: it is as true with a row in the hand.
+private struct QuietForRow: ViewModifier {
+    let saysHow: Bool
+    let card: Carry
+    func body(content: Content) -> some View {
+        let quiet = Hand.shared.row != nil && (saysHow || card.phase == .gone)
+        content.opacity(quiet ? 0 : 1).animation(.easeOut(duration: 0.12), value: quiet)
     }
 }
 

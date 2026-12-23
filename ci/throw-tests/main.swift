@@ -1,8 +1,8 @@
 import Foundation
 import CoreGraphics
 
-// The throw's arithmetic, run on its own (warden, 12-23, call 5b): TVApp/Sources/TVThrow.swift compiled with this file
-// alone, on the Mac that builds the app.   swiftc TVApp/Sources/TVThrow.swift ci/throw-tests/main.swift -o /tmp/throw-tests
+// The throw's arithmetic, run on its own (warden, 12-23, call 5b): TVApp/Sources/TVThrow.swift and TVLanding.swift compiled with this
+// file alone, on the Mac that builds the app.   swiftc TVApp/Sources/TVThrow.swift TVApp/Sources/TVLanding.swift ci/throw-tests/main.swift -o /tmp/throw-tests
 // What it proves: the flight's length over 400 to 4,000 pt/s (never longer when he throws faster, held to 0.16 and
 // 0.45 s, the whole card past the top edge, worked out the same every time it is asked), and the finger's speed as the
 // sampler reads it at 2,000 pt/s. What it cannot: his own thumb, and how the flight is drawn.
@@ -115,6 +115,58 @@ do {
     check(ThrowRules.forced(CGSize(width: 0, height: 200), to: 2400) == CGSize(width: 0, height: 200), "a release going down is left alone")
     check(ThrowRules.forced(.zero, to: 2400) == .zero, "a tap is left alone")
     check(ThrowRules.forcedSpeed == 0, "never forced outside the build's films")
+}
+// The landing (round 34): on the Mac's word when that word is about this throw, never on one that isn't. Times in ms.
+do {
+    let thrown = 1_000_000.0
+    func says(_ w: LandRule.Word, _ t: String? = "s0") -> LandRule.Verdict { LandRule.judge(w, token: t, since: thrown, now: thrown + 4000) }
+    check(says(.line) == .land, "the throw's own line: it lands on the word")
+    check(says(.line, "") == .land, "and when the Mac picked the stream")
+    check(says(.reading) == .land, "a reading that names it lands it")
+    check(says(.again(stepped: true)) == .land, "joined a start still running: its word is this throw's")
+    check(says(.again(stepped: false)) == .readFirst, "an old answer said again: the TV is asked before anything is felt")
+    check(says(.lastStart(token: "s0", at: thrown + 3200, startingNow: false)) == .land, "the Mac's status: this start, ended well after the throw")
+    check(says(.lastStart(token: "s0", at: thrown - 5000, startingNow: false)) == .ignore, "the film before it, under the same token, is not this one")
+    check(says(.lastStart(token: "s0", at: thrown - 5000, startingNow: true)) == .ignore, "nor while this one is starting")
+    check(says(.lastStart(token: "s0", at: thrown + 1, startingNow: true)) == .ignore, "nothing has landed while the Mac says it is starting")
+    check(says(.lastStart(token: "s1", at: thrown + 3200, startingNow: false)) == .ignore, "another stream's ending is not this one's")
+    check(says(.lastStart(token: "s0", at: nil, startingNow: false)) == .ignore, "an ending with no time says nothing about when")
+    check(says(.lastStart(token: nil, at: thrown + 3200, startingNow: false)) == .readFirst, "an ending with no token: the TV is asked")
+    check(says(.lastStart(token: "s4", at: thrown + 3200, startingNow: false), "") == .readFirst, "a pick's ending names a token this phone never had: the TV is asked")
+}
+// Heard long after the throw (the phone back out of his pocket): never a landing.
+do {
+    let thrown = 1_000_000.0, hours = thrown + 3 * 3_600_000
+    let words: [LandRule.Word] = [.line, .reading, .again(stepped: true), .again(stepped: false), .lastStart(token: "s0", at: thrown + 3200, startingNow: false)]
+    for w in words { check(LandRule.judge(w, token: "s0", since: thrown, now: hours) == .old, "three hours on, \(w) is old news") }
+    check(LandRule.judge(.line, token: "s0", since: thrown, now: thrown + 95_000) == .land, "the slowest start there is still lands")
+    check(LandRule.judge(.lastStart(token: "s1", at: thrown + 3200, startingNow: false), token: "s0", since: thrown, now: hours) == .ignore, "another's ending stays another's")
+}
+// What the phone may send for a throw after its first send.
+do {
+    check(AgainRule.maySend(age: 0, startingThere: false) && AgainRule.maySend(age: 100, startingThere: false), "a young throw is asked about, and sent again if it was lost")
+    check(!AgainRule.maySend(age: 100.5, startingThere: false) && !AgainRule.maySend(age: 3 * 3600, startingThere: false), "an old one never starts anything")
+    check(AgainRule.maySend(age: 3 * 3600, startingThere: true), "unless the Mac is starting that very thing now: it is joined")
+    check(!AgainRule.maySend(age: -5, startingThere: false), "a clock set back is no proof of youth")
+    check(AgainRule.oldYes(playsNow: true, byHand: false) == .land, "an old yes over a film that plays: it landed")
+    check(AgainRule.oldYes(playsNow: false, byHand: true) == .sendAsNew, "he left the film and throws it again: a new start")
+    check(AgainRule.oldYes(playsNow: false, byHand: false) == .end, "the phone's own retry: over, and nothing felt")
+}
+// The prepare: none from the release until the start has ended.
+do {
+    func may(out: Bool, failed: Bool = false, unheard: Bool = false, clear: Bool = false) -> Bool { PrepareRule.mayLeave(out: out, failed: failed, unheard: unheard, clearSince: clear) }
+    check(may(out: false), "nothing thrown: a card under his finger is readied")
+    check(!may(out: true), "a throw is out: none leaves")
+    check(may(out: true, failed: true), "the start has failed by the Mac's word: the next stream is readied")
+    check(may(out: false, failed: false), "it has landed or was called off: the next may go")
+    check(!may(out: true, failed: true, unheard: true), "the phone gave up without the Mac's word: the start may be running")
+    check(!may(out: false, unheard: true), "and still when the page has put the failed start away")
+    check(may(out: false, unheard: true, clear: true), "a reading since says nothing is starting: the next may go")
+}
+// A thrown row turns into the film's card early in the flight, whatever the flight is.
+for d in [ThrowRules.flightMin, 0.25, 0.35, ThrowRules.flightMax] {
+    let t = ThrowRules.turnTime(flight: d)
+    check(t <= d * 0.5 && t >= 0.06, "a \(d) s flight: the row is the card by half way (\(t) s)")
 }
 print("\(passed) checks passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
