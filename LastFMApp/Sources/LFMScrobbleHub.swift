@@ -60,7 +60,8 @@ struct ScrobbleLogPage: View {
                     if let c = sc.lastCatchUp {
                         Text("library checked at " + c.formatted(date: .omitted, time: .shortened).plainSpaces).font(.zune(size: 18.667)).monospacedDigit().foregroundStyle(Z.subtle)
                     }
-                    LazyVStack(spacing: 0) { ForEach(sc.log.prefix(150)) { n in LogRow(n: n) } }
+                    LazyVStack(spacing: 0) { // By when each was played, newest first: what "send now" sends was played before what already stands here.
+                        ForEach(sc.log.sorted { $0.played > $1.played }.prefix(150)) { n in LogRow(n: n) } }
                 }
                 .padding(.horizontal, S.margin)
             }

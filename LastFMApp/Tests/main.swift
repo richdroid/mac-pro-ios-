@@ -980,5 +980,22 @@ do {
     check(R.rest(209, scrolled: 0) == 209 && R.rest(209, scrolled: 230) == 209 && R.rest(-500, scrolled: 1500) == 1000 && R.rest(40, scrolled: 900) == 940, "rows: where a row rests, read with its page scrolled")
 }
 
+// Figures side by side, time said short, the songs' two lists and the ask above the keys (LFMFigures.swift; run 198).
+do {
+    let even = LeadRule.widths(301, gap: 16, count: 4, lead: 50), day = LeadRule.widths(301, gap: 16, count: 4, lead: 70), huge = LeadRule.widths(301, gap: 16, count: 4, lead: 400)
+    check(even == Array(repeating: 63.25, count: 4), "figures: equal columns where each fits", "\(even)")
+    check(day[0] == 70 && day[1] == day[3] && day[1] == 61 && day.reduce(0, +) + 48 == 301, "figures: the first has what it needs", "\(day)")
+    check(huge[0] == 126.5 && huge.reduce(0, +) + 48 == 301, "figures: never more than half the row", "\(huge)")
+    check(LeadRule.widths(301, gap: 16, count: 1, lead: 400) == [301] && LeadRule.widths(301, gap: 16, count: 0, lead: 9).isEmpty && LeadRule.widths(0, gap: 16, count: 4, lead: 70).allSatisfy { $0 == 0 }, "figures: one, none, no room")
+    check(LeadRule.widths(301, gap: 16, count: 2, lead: 200) == [142.5, 142.5], "figures: two are halves")
+    check(Spell.short(4 * 3600 + 51 * 60) == "4 h 51" && Spell.short(9 * 3600 + 59 * 60 + 59) == "9 h 59" && Spell.short(8 * 3600 + 60) == "8 h 01", "time said short")
+    check(Spell.short(23 * 3600 + 59 * 60) == nil && Spell.short(48 * 60) == nil && Spell.short(2 * 3600 + 59) == nil && Spell.short(0) == nil, "time already short is left")
+    let before = SongsRule(his: 10, theirs: 0, picked: 0, asked: false, heard: false), after = SongsRule(his: 10, theirs: 10, picked: 0, asked: true, heard: true), never = SongsRule(his: 10, theirs: 0, picked: 0, asked: true, heard: false)
+    check(before == after && after == never && before.choice && before.shows == .his, "songs: his list and the choice over it stand the same before the answer, after it and without one")
+    check(SongsRule(his: 10, theirs: 0, picked: 1, asked: false, heard: false).shows == .waiting && SongsRule(his: 10, theirs: 0, picked: 1, asked: true, heard: false).shows == .away && SongsRule(his: 10, theirs: 0, picked: 1, asked: true, heard: true).shows == .none && SongsRule(his: 10, theirs: 3, picked: 1, asked: true, heard: true).shows == .theirs, "songs: Last.fm's list says what it waits for")
+    check(SongsRule(his: 0, theirs: 5, picked: 0, asked: true, heard: true) == SongsRule(his: 0, theirs: 5, picked: 1, asked: true, heard: true) && !SongsRule(his: 0, theirs: 5, picked: 0, asked: true, heard: true).choice, "songs: none of his, no choice")
+    check(AskRule.lift(foot: 620, keys: 600) == 36 && AskRule.lift(foot: 584, keys: 600) == 0 && AskRule.lift(foot: 300, keys: 600) == 0, "ask: whole above the keys, and left alone where it is")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

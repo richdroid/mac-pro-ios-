@@ -256,7 +256,7 @@ struct MusicRow: View {
                         RowName(title, w8: w8)
                         if let tail {
                             let who = second ?? line
-                            if second != nil { Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
+                            if second != nil { Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading) }
                             ViewThatFits(in: .horizontal) {
                                 Text(who + " · " + tail).lineLimit(1)
                                 VStack(alignment: .leading, spacing: 1) {
@@ -266,8 +266,9 @@ struct MusicRow: View {
                             }
                             .font(ListItem.line(w8)).foregroundStyle(Z.subtle)
                         } else {
-                            Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(second == nil ? 2 : 1).multilineTextAlignment(.leading)
-                            if let second { Text(second).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1).minimumScaleFactor(0.85) }
+                            Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading)
+                            // (Whole, on two lines where it is long: "kestrelbloom is on it…" beside Back folded, run 198.)
+                            if let second { Text(second).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading) }
                         }
                     }
                     Spacer(minLength: 0)

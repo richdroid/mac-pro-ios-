@@ -247,6 +247,12 @@ struct EntryRow: View {
     var trailing: String? = nil       // replaces the plays on the right (a date, when sorted by one)
     var peak: Int? = nil              // the list's most played: with it, each row draws its plays as a bar against that
     var music = false                 // the way to Apple Music at its end (Discover's rows)
+    var under: String? = nil          // the line under the name, in place of the artist or the time ("" for none)
+    var counted = false               // `trailing` already says his plays: they aren't said again under it
+    private var second: String? {
+        if let under { return under.isEmpty ? nil : under }
+        return e.kind != .artists ? e.artist : nil
+    }
     var body: some View {
         if music {
             HStack(spacing: 4) {
@@ -280,17 +286,17 @@ struct EntryRow: View {
                     if inLine, let trailing {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 8) {
-                                if e.kind != .artists { Text(e.artist).lineLimit(1) }
+                                if let second { Text(second).lineLimit(1) }
                                 Text(trailing).lineLimit(1).fixedSize()
                             }
                             VStack(alignment: .leading, spacing: 0) {
-                                if e.kind != .artists { Text(e.artist).lineLimit(2).multilineTextAlignment(.leading) }
+                                if let second { Text(second).lineLimit(2).multilineTextAlignment(.leading) }
                                 Text(trailing).lineLimit(1)
                             }
                         }
                         .font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle)
                     }
-                    else if e.kind != .artists { Text(e.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
+                    else if let second { Text(second).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
                     else if let s = e.secs { Text(duration(s)).font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle).lineLimit(1) }
                     if let peak, peak > 0, e.plays > 0 {
                         // His plays as a bar in the cover's colour against the list's most played: the row's width shows
@@ -308,10 +314,10 @@ struct EntryRow: View {
                 // His plays, the number alone (the list says what it counts); sorted by a date, the date leads.
                 if !inLine { VStack(alignment: .trailing, spacing: S.pair / 2) {
                     Text(trailing ?? number(e.plays)).font(.zune(.title3, .light)).monospacedDigit().foregroundStyle(.white)
-                    if trailing != nil, e.plays > 0 { Text(plays(e.plays)).font(.zune(.caption)).monospacedDigit().foregroundStyle(S.soft) }
+                    if trailing != nil, !counted, e.plays > 0 { Text(plays(e.plays)).font(.zune(.caption)).monospacedDigit().foregroundStyle(S.soft) }
                 }
                 .fixedSize()
-                .accessibilityLabel(trailing.map { "\($0), \(plays(e.plays))" } ?? plays(e.plays)) }
+                .accessibilityLabel(trailing.map { counted ? $0 : "\($0), \(plays(e.plays))" } ?? plays(e.plays)) }
             }
             .padding(.vertical, S.row / 2)
         }
