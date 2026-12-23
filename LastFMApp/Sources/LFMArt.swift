@@ -405,7 +405,15 @@ struct TreatedArt: View {
             if let img { Image(decorative: img, scale: 1).resizable().interpolation(.medium).aspectRatio(contentMode: .fill).transition(.opacity) }
             // Not baked yet (a launch straight into a hub): the cover with the look as a filter for those first frames, so
             // the page never opens on black; the baked one takes over as soon as it's made.
-            else { fallback.transition(.opacity) }
+            // Filling its place as the baked one will (run 185, open flat: the hero stood black with the soft cover as a
+            // half-height square across its middle, then jumped to the full-height picture).
+            else {
+                GeometryReader { g in
+                    let side = max(g.size.width, g.size.height)
+                    fallback.frame(width: side, height: side).frame(width: g.size.width, height: g.size.height).clipped()
+                }
+                .transition(.opacity)
+            }
         }
         .task(id: "\(ref.key)|\(treat.tag)") {
             if let c = ArtStore.shared.treatedCached(ref, treat) { if c !== img { img = c }; return }
@@ -461,7 +469,12 @@ struct ArtView: View {
                 return
             }
             // The old picture stays until the new one is here (never blanked to the stand-in on a new ref).
-            if let i = await ArtStore.shared.image(ref, px: px) { swap(to: i, from: had) }
+            // (Counted while it is on its way: the launch's kept picture of Home stays until Home's own covers are in, and
+            // the warm-ups wait for them. LFMLaunch.swift, ArtWait.)
+            ArtWait.begin()
+            let got = await ArtStore.shared.image(ref, px: px)
+            ArtWait.end()
+            if let i = got { swap(to: i, from: had) }
             else if had != nil { withAnimation(.easeOut(duration: 0.25)) { image = nil } }
         }
     }

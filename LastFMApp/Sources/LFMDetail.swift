@@ -62,6 +62,9 @@ struct PageLayout<Head: View, Rest: View>: View {
     @ViewBuilder let head: (_ wide: Bool) -> Head
     @ViewBuilder let rest: () -> Rest
     @Environment(\.paneLayout) private var pane
+    // His place on the page, kept through a fold or a turn (run 185, both reviews: scrolled to an artist's songs, folded and
+    // opened again, the page was back at its top; no `keep` reached the page's scroll, so nothing was kept).
+    @Environment(\.pageKeep) private var keep
     @State private var scrolled = false
     // The ground the page opened on, kept while it's open (WP7: one picture per visit; run 108, upright: the visit's ground
     // then the cover half a second after the turn, two grounds in one settle).
@@ -92,12 +95,12 @@ struct PageLayout<Head: View, Rest: View>: View {
                 } right: {
                     // The first sections in the turn's first flat frame; the pages put only what's below the fold in AfterTurn
                     // (fable-audit-1209 fix 1: the page arrived with holes, then filled by popping 0.7-0.8 s later).
-                    Page(scrolled: $scrolled) { VStack(alignment: .leading, spacing: S.section) { rest() }.padding(.top, S.section) }
+                    Page(scrolled: $scrolled, keep: keep) { VStack(alignment: .leading, spacing: S.section) { rest() }.padding(.top, S.section) }
                 }
             } else {
                 // Open upright the small capitals start on Back's row, as a hub's (capsRow); else 8 pt higher than a plain
                 // page: the scroll's own top margin put the small capitals lower than every hub's (gate 2a, item 10).
-                Page(capsRow: true, scrolled: $scrolled) {
+                Page(capsRow: true, scrolled: $scrolled, keep: keep) {
                     // Lazy: what's below the first screen is laid out as he scrolls, not in the push's first frames.
                     // Less the 8 pt the scroll's stack puts after its top marker: the small capitals sat 8 pt lower than on every
                     // hub (caption top 70 px on hubs, 93 px here; audit item 16).

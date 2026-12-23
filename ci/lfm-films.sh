@@ -24,6 +24,19 @@ films_warm() {
   shot films-ready-discover $1 20 -tab 3
 }
 
+# A pin made from nothing and kept through the app closing (run 185 #9), read from the film's launch log, which both
+# launches write to: Start said it had nothing pinned, a tile was pinned, and Start opened again with it. One line in
+# films-POSTURE.txt, proven or not.
+pin_proof() {
+  local f=dist/launch-$1.txt first last made
+  first=$(grep -m1 ' start: ' "$f" 2>/dev/null); last=$(grep ' start: ' "$f" 2>/dev/null | tail -1); made=$(grep -m1 ' tile pinned ' "$f" 2>/dev/null)
+  if [ "$(grep -c ' start: ' "$f" 2>/dev/null)" -ge 2 ] && echo "$first" | grep -q 'nothing pinned' && [ -n "$made" ] && echo "$last" | grep -q ', pinned '; then
+    echo "PIN PROVEN $1: ${first#* s } | ${made#* s } | reopened, ${last#* s }" >> dist/lands.txt
+  else
+    echo "PIN NOT PROVEN $1: first [${first#* s }] made [${made#* s }] reopened [${last#* s }]" >> dist/lands.txt; echo "::warning::PIN NOT PROVEN $1"
+  fi
+}
+
 # Open upright, the posture he holds: judged first.
 films_upright() {
   upright
@@ -87,6 +100,11 @@ films_upright() {
   # there (#58). Then from a page: the line at the top, and Start at the tile on the way back.
   Y=0.6 STEPS="shot:5 sideback:2 aimhold=repeat1,0.27,0.5:2 shot:1 aim=menu-pin,0.3,0.3:1 shot:1 shot:2 relaunch:2 shot:6 fling:1 fling:1 fling:1 shot:2" film pin-portrait 3 34 -hub home
   STEPS="aimhold=row1,0.4,0.75:7 shot:1 aim=menu-pin,0.3,0.3:1 shot:1 shot:1 tap=0.06,0.04:3 shot:2 shot:2" film pin-page-portrait 3 24 -tab 1 -kind 0
+  # A pin made from nothing (run 185 #9): Start as first seen, down to its foot with no such tile on it; the first of "on
+  # repeat" held and pinned; home back on Start with the new tile at its foot; the app closed and opened (without the reset),
+  # Start down to its foot again, the tile still there. pin_proof reads the same from the launch log.
+  Y=0.6 STEPS="shot:5 fling:1 fling:1 fling:1 fling:1 shot:2 sideback:2 aimhold=repeat1,0.27,0.5:2 shot:1 aim=menu-pin,0.3,0.3:1 shot:1 shot:2 shot:2 reopen:1 shot:6 fling:1 fling:1 fling:1 fling:1 shot:2" film pin-made-portrait 3 46 -hub home -startReset YES
+  pin_proof pin-made-portrait
   # Start's lower rows, at rest after each scroll (#63, #65); the panorama under a slow finger, its layers' rates (#13, #111).
   STEPS="shot:6 slow:1 shot:2 shot:4 slow:1 shot:2 shot:4" film start-down-portrait 3 26 -hub home
   Y=0.6 STEPS="sideslow:6 shot:2 sideslow:2 shot:2 sideshort:2 shot:2" film home-pan-portrait 3 20 -hub home
@@ -185,6 +203,9 @@ films_folded() {
   STEPS="shot:6 aimhold=tile-today,0.7,0.8:1 shot:2 aimmove=tile-today,tile-profile:1 shot:1 shot:2 tap=0.02,0.62:2 shot:3" film start-move 1 24 -hub home -startReset YES
   STEPS="shot:6 slow:1 shot:2 shot:4 slow:1 shot:2 shot:4" film start-down 1 26 -hub home
   Y=0.6 STEPS="shot:5 sideback:2 aimhold=repeat1,0.27,0.47:2 shot:1 aim=menu-pin,0.3,0.2:1 shot:1 shot:2 relaunch:2 shot:6 fling:1 fling:1 fling:1 fling:1 shot:2" film pin-cover 1 36 -hub home
+  # A pin made from nothing, folded (run 185 #9; as pin-made-portrait).
+  Y=0.6 STEPS="shot:5 fling:1 fling:1 fling:1 fling:1 fling:1 shot:2 sideback:2 aimhold=repeat1,0.27,0.47:2 shot:1 aim=menu-pin,0.3,0.2:1 shot:1 shot:2 shot:2 reopen:1 shot:6 fling:1 fling:1 fling:1 fling:1 fling:1 shot:2" film pin-made 1 48 -hub home -startReset YES
+  pin_proof pin-made
   STEPS="shot:6 aim=tile-now,0.45,0.48:2 shot:3 tap=0.895,0.29:2 shot:2 aim=tile-profile,0.25,0.78:2 shot:3 tap=0.895,0.29:2 shot:2 aim=tile-today,0.66,0.78:2 shot:3 tap=0.895,0.29:2 shot:2 fling:2 shot:2 aim=tile-charts,0.25,0.7:2 shot:3 tap=0.895,0.29:2 shot:2 aim=tile-library,0.7,0.7:2 shot:3 tap=0.895,0.29:2 shot:3" film walk-start 1 70 -hub home
   STEPS="shot:6 hold=0.4,0.42:1 shot:1 shot:2 tap=0.2,0.577:2 shot:2 hold=0.4,0.42:1 shot:2 tap=0.5,0.12:1 shot:2 pulllong:2 shot:1 shot:1 shot:2" film hold-song 1 32 -hub history -panel 1 -mockSyncSlow YES
   STEPS="shot:6 hold=0.4,0.42:1 shot:1 shot:1 tap=0.2,0.765:2 shot:2 shot:2 tap=0.1,0.69:2 shot:1 tap=0.1,0.69:2 shot:2" film hold-tag 1 26 -hub history -panel 1
@@ -207,6 +228,10 @@ films_folded() {
 films_open() {
   flat
   films_warm 3
+  # Opened as he opens it, open flat (run 185 O4: none of 26 launches here had a kept picture, one stood black 12 to 18 s):
+  # first with whatever is kept, then again after it has been in the back, on the picture of the Windows 8 home as last
+  # seen ("first frame: home as last seen" and "picture kept 951x669" in launch-launch-home-open.txt).
+  STEPS="shot:1 shot:2 shot:6 away:1 relaunch:3 shot:1 shot:1 shot:3 shot:10" film launch-home-open 3 36 -hub home
   # The press, the hub's exit and the page's entrance (#33, #34, #37, #38).
   STEPS="aim=row1,0.72,0.62:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-open 3 20 -tab 1 -kind 0
   # The press held long enough to be seen (#37), on a row and on a Start tile, and Back by the bar's button from each (#39).
@@ -230,6 +255,11 @@ films_open() {
   STEPS="shot:4 aim=picker,0.13,0.89:2 shot:2 aim=picker-last,0.13,0.80:2 shot:3" film collage-pick-open 3 16 -tab 1 -kind 0 -pose collage
   STEPS="shot:7 tap=0.507,0.564:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2 tap=0.621,0.564:2 shot:3 shot:3" film range-custom-open 3 30 -tab 1 -pose weeks
   STEPS="ready=charts-list:4 aimhold=row1,0.70,0.45:1 shot:2 aim=menu-pin,0.72,0.5:1 shot:1 shot:2 tap=0.948,0.22:2 shot:2 shot:2" film pin-open 3 24 -hub charts
+  # A pin made from nothing, open flat (run 185 #9): Start and its far end with no such tile; Charts by its tile, the first
+  # row held and pinned, the line at the foot; Back, and Start goes to the new tile; the app closed and opened (without the
+  # reset), Start's far end again, the tile still there.
+  Y=0.55 STEPS="shot:5 side:2 shot:2 sideback:2 aim=tile-charts,0.56,0.55:2 ready=charts-list:3 aimhold=row1,0.70,0.45:2 shot:2 aim=menu-pin,0.72,0.5:1 shot:1 tap=0.948,0.22:2 shot:2 shot:2 reopen:1 shot:6 side:2 shot:2" film pin-made-open 3 46 -hub home -startReset YES
+  pin_proof pin-made-open
   STEPS="shot:5 aimhold=tile-today,0.8,0.35:1 shot:2 aim=bar-resize,0.14,0.92:1 shot:1 aim=size-wide,0.16,0.72:1 shot:2 aimmove=tile-today,tile-profile:1 shot:2 aim=bar-done,0.93,0.92:1 shot:3" film start-edit-open 3 28 -hub home -startReset YES
   STEPS="shot:6 shot:8" film now-open-drift 3 18 -hub nowPlaying
   X=0.72 STEPS="fling:7 fling:1 shot:2 tap=0.15,0.13:2 shot:2" film top-tap-open 3 18 -tab 1
@@ -283,7 +313,7 @@ films_publish() {
   (echo "$GITHUB_SHA films run $GITHUB_RUN_NUMBER $P$UPFAIL"; cat dist/lands.txt 2>/dev/null; cd small && ls -la *.mp4 2>/dev/null) > films-$P.txt
   { echo "$GITHUB_SHA hitches run $GITHUB_RUN_NUMBER $P"; for f in dist/hitches-*.txt; do [ -f "$f" ] && echo "$(basename "$f" .txt | sed 's/^hitches-//') $(head -1 "$f")"; done; } > hitches-$P.txt
   # Tap to first motion and to the page, film by film, where they can be read at a glance.
-  { echo "$GITHUB_SHA motion run $GITHUB_RUN_NUMBER $P"; grep -H -E 'turn .*(answers|moves|lands)|posture (fade|still up|still in|turn begun|window at|no turn|turn done)|types |warm |memory |tile flip|love ' dist/hitches-*.txt 2>/dev/null | sed 's#^dist/hitches-##'; } > motion-$P.txt
+  { echo "$GITHUB_SHA motion run $GITHUB_RUN_NUMBER $P"; grep -H -E 'turn .*(answers|moves|lands)|posture (fade|still up|still in|turn begun|window at|no turn|turn done)|warm |memory |tile flip|love ' dist/hitches-*.txt 2>/dev/null | sed 's#^dist/hitches-##'; } > motion-$P.txt
   python3 -m pip install --quiet --break-system-packages pillow numpy 2>/dev/null || python3 -m pip install --quiet pillow numpy 2>/dev/null || true
   [ $P = upright ] && { python3 ci/home-offset.py dist posture-home-inner posture-unfold-home || true; }
   export SIM_ROOT=$(xcrun simctl list runtimes -j 2>/dev/null | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; print(r[-1]["bundlePath"]+"/Contents/Resources/RuntimeRoot" if r else "")' 2>/dev/null)

@@ -579,6 +579,8 @@ struct Page<C: View>: View {
     // it says when anything has scrolled up under the bar (BarFade shows the tray only then).
     var capsRow = false
     var scrolled: Binding<Bool>? = nil
+    // The name its scroll place is kept under through a fold or a turn (WPScroll's `keep`; #41).
+    var keep: String? = nil
     @ViewBuilder let content: () -> C
     @Environment(\.paneLayout) private var paned
     @Environment(\.restSide) private var restSide
@@ -608,7 +610,7 @@ struct Page<C: View>: View {
                 ? TopBar.caps(top: g.safeAreaInsets.top, height: PageCaps.height, pushed: true).y
                 : TopBar.across().map { $0.maxY - 4 } ?? (TopBar.caps(top: g.safeAreaInsets.top, height: 0, pushed: true).y - 4)
             ScrollViewReader { proxy in
-                WPScroll {
+                WPScroll(keep: keep) {
                     // A capsRow page's top marker lies over its content, not above it: as a row of its own the stack's
                     // spacing after it (8 pt or more, by what comes first) put the small capitals under Back's foot on the
                     // plain pages (run 164 review, #52: "CHOOSE DATE", "LIBRARY", "REPORT" tucked against Back's lower right
@@ -688,6 +690,10 @@ func ago(_ uts: Int) -> String {
         return v
     }
     static let folded: CGFloat = 229
+    // On Home there is no Back in the strip: only the clock and Wi-Fi, whose foot (the dots under Wi-Fi) is at 150 pt of the
+    // folded window's 678 (run 185, lfm-launch-home-end). Home's box ended at Back's place, 229, and cut the next section's
+    // header, on the row under the title, down to its feet.
+    static let status: CGFloat = 158
     private static var said: CGFloat = 0
     static var measured: CGFloat? {
         #if canImport(UIKit)

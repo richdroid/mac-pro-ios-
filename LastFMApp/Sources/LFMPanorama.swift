@@ -141,6 +141,13 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         // At launch too (run 173 review, #32: the launch's first commit spent ~200 ms of main CPU in layAll making all four
         // sections, two of them out of sight, before the first frame).
         let fresh = geo == nil && sections.count > 2
+        // Ground first (#32, run 185: black until Home's whole first frame was made, 0.65 s of it on the build's machine, at
+        // every opening with no kept picture: the first of a build, the first in a posture). The first Home of a launch that
+        // has no picture to open on (LFMLaunch.swift) puts its own ground on the screen in its first frame, and nothing else;
+        // the title and the two sections in sight are made in the next turn of the main thread and turn in over it, together,
+        // as they did. Windows Phone's order: the panorama's picture, then its title and items.
+        let groundFirst = fresh && bgHost == nil && !Self.opened && FirstFrames.launching && !Home.launchedWhole
+        Self.opened = true
         let resized = geo.map { $0 != g } ?? true
         if let old = geo, old.sec != g.sec { p = CGFloat(page) * g.sec }
         if geo == nil { p = CGFloat(page) * g.sec }
@@ -148,22 +155,28 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         if bgHost == nil {
             HomeRest.page = page
             bgHost = newHost(background, in: view)
-            titleHost = newHost(title, in: clip)
+            titleHost = newHost(groundFirst ? AnyView(Color.clear) : title, in: clip)
             // The background, then the title, then the sections (as home's ZStack was); the two behind take no touches.
             clip.sendSubviewToBack(titleHost!.view); view.sendSubviewToBack(bgHost!.view)
             bgHost?.view.isUserInteractionEnabled = false
             titleHost?.view.isUserInteractionEnabled = false
         } else {
             bgHost?.rootView = background
-            titleHost?.rootView = title
+            if owedTitle != nil { owedTitle = title } else { titleHost?.rootView = title }
         }
         let near: Set<Int> = [page, (page + 1) % max(1, sections.count)]
         while hosts.count < sections.count {
             let i = hosts.count
-            if fresh && !near.contains(i) { staged[i] = sections[i]; hosts.append(newHost(AnyView(Color.clear), in: strip)) }
+            if fresh && (groundFirst || !near.contains(i)) { staged[i] = sections[i]; hosts.append(newHost(AnyView(Color.clear), in: strip)) }
             else { hosts.append(newHost(sections[i], in: strip)) }
         }
         if fresh { stageLate = true }
+        if groundFirst {
+            owedTitle = title
+            LaunchLog.mark("home's ground first")
+            // After this turn's frame (the ground) has gone to the screen.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in self?.fillOverGround() }
+        }
         // A fold or a turn (run 134: posture-home 2.3 s, posture-unfold-home 2.4 s with every section made again in one
         // main-thread turn): the section at rest and the one peeking in beside it are made at the new size now; the others,
         // out of sight, keep their old view and size and are made again one per turn after it (drainStaged).
@@ -177,6 +190,27 @@ struct PanoramaStrip: UIViewControllerRepresentable {
             layAll(g, "update")
             if !staged.isEmpty, view.window != nil { drainStaged() }
         }
+    }
+    // The title and the sections in sight, made over the ground (see `groundFirst`).
+    private static var opened = false
+    private var owedTitle: AnyView?
+    private func fillOverGround() {
+        guard let t = owedTitle else { return }
+        owedTitle = nil
+        titleHost?.rootView = t
+        var made: [UIView] = [titleHost?.view].compactMap { $0 }
+        for i in [page, (page + 1) % max(1, hosts.count)] where i < hosts.count {
+            guard let v = staged.removeValue(forKey: i) else { continue }
+            let h = hosts[i]
+            h.rootView = v
+            h.view.layer.anchorPoint = .zero
+            if let g = geo { h.view.bounds = CGRect(x: 0, y: 0, width: g.sec, height: max(1, g.H - g.sectionsTop)) }
+            made.append(h.view)
+        }
+        activate()
+        apply(p, span: (p, p))
+        if view.window != nil { for v in made { v.setNeedsLayout(); v.layoutIfNeeded() } }
+        LaunchLog.mark("home made over its ground")
     }
     // Made after launch: the first staged section waits until the new home is on screen and the posture's still has gone.
     private var stageLate = false
@@ -199,7 +233,9 @@ struct PanoramaStrip: UIViewControllerRepresentable {
                 let ps = PostureStill.shared
                 if ps.isUp || CACurrentMediaTime() < ps.downAt + 0.05 { wait = 0.1; next(); return }
                 #endif
-                guard let i = self.staged.keys.sorted(by: { self.ringDistance($0) < self.ringDistance($1) }).first, let v = self.staged.removeValue(forKey: i) else { return }
+                // (Should the ground's fill not have come yet, it comes now: the sections in sight before any other.)
+                self.fillOverGround()
+                guard let i = self.staged.keys.sorted(by: { self.ringDistance($0) < self.ringDistance($1) }).first, let v = self.staged.removeValue(forKey: i) else { HitchLog.shared.note("pano staged done"); return }
                 let h = self.hosts[i]
                 h.rootView = v
                 h.view.layer.anchorPoint = .zero
