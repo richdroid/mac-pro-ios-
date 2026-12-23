@@ -559,6 +559,13 @@ private struct W8SectionKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     var w8Section: Bool { get { self[W8SectionKey.self] } set { self[W8SectionKey.self] = newValue } }
 }
+// Which of the hub's sections this is (0 the first; -1 outside a hub): a section enters whole, one step after the one before
+// it (WinJS enterPage; run 185 open flat, Opus O5: Charts' figures, then its second row of figures, then its list, each
+// part by its own count, 0.65 s for a page that was all there).
+private struct W8SectionOrderKey: EnvironmentKey { static let defaultValue = -1 }
+extension EnvironmentValues {
+    var w8SectionOrder: Int { get { self[W8SectionOrderKey.self] } set { self[W8SectionOrderKey.self] = newValue } }
+}
 extension EnvironmentValues {
     // The Duo's side strip's width at the page's far edge (folded and open flat; 0 upright). Pages run under it; only type
     // at the top, beside its clock and Back, stops short of it.
@@ -576,7 +583,13 @@ struct Page<C: View>: View {
     @Environment(\.paneLayout) private var paned
     @Environment(\.restSide) private var restSide
     @State private var restBox = RestInsets()
+    // A plain page of its own (search, a report, tags, the date picker, a biography) cuts what scrolls under Back's row
+    // itself; a page that says `scrolled` is cut by whoever holds it (PageLayout, the any-time page), over both its panes.
+    @State private var beneath = false
     var body: some View {
+        if capsRow && scrolled == nil { page.modifier(BarFade(on: beneath)) } else { page }
+    }
+    private var page: some View {
         GeometryReader { g in
             // As a pivot's page does: the scroll runs on under the side bars (the rail open flat, the side tabs folded),
             // the content padded clear of them, and the bleed said, so a strip reaches the screen's edge. Inside the safe
@@ -621,6 +634,7 @@ struct Page<C: View>: View {
                 .onScrollPhaseChange { _, new in Store.shared.scrolling = new != .idle }
                 .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 2 } action: { _, v in
                     if let scrolled, scrolled.wrappedValue != v { scrolled.wrappedValue = v }
+                    if scrolled == nil, capsRow, beneath != v { beneath = v }
                 }
                 .onChange(of: top) { _, _ in withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } }
                 .environment(\.pageToTop, { withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } })

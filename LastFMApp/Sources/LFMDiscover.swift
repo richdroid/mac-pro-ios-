@@ -106,7 +106,7 @@ enum DiscoverParts {
                     VStack(spacing: S.figures) {
                         ForEach(picks, id: \.self) { p in
                             let r = m.recs.first { $0.id == p.artist.lowercased() }
-                            ArtistRec(r: Rec(name: p.artist, because: [p.like], score: 0, plays: 0, album: r?.album ?? "", image: r?.image), say: false, why: p.why)
+                            ArtistRec(r: Rec(name: p.artist, because: [p.like], score: 0, plays: 0, album: r?.album ?? "", image: r?.image), say: false, why: p.why, aim: p == picks.first ? "rec1" : "")
                         }
                     }
                     // Five picks were the whole page, its lower half empty upright (run 179 review, #4): Last.fm's own
@@ -140,7 +140,7 @@ enum DiscoverParts {
                     Away()
                     SectionHead(text: "artists for you", restatesHub: true)
                     let mixed = m.recs.contains { $0.plays > 0 }
-                    VStack(spacing: S.figures) { ForEach(m.recs) { r in ArtistRec(r: r, say: mixed) } }
+                    VStack(spacing: S.figures) { ForEach(m.recs) { r in ArtistRec(r: r, say: mixed, aim: r.id == m.recs.first?.id ? "rec1" : "") } }
                     FriendsPart()
                 }
                 .padding(.horizontal, S.margin)
@@ -236,6 +236,8 @@ struct ArtistRec: View {
     var say = true
     // How it sounds beside his artist, in a few words (Claude's picks).
     var why: String? = nil
+    // The films open the first of the list by name ("rec1").
+    var aim = ""
     // Its cover when the list came without one (Claude's picks that Last.fm's list doesn't hold had none, ever).
     @State private var found: ArtRef?
     private var art: ArtRef { r.image != nil ? ArtRef(artist: r.name, album: r.album, url: r.image) : found ?? ArtistArt.known(r.name) ?? ArtRef(artist: r.name, album: r.album, url: nil) }
@@ -247,17 +249,23 @@ struct ArtistRec: View {
                     // WP's two-line item (fidelity-audit-1214 F2/F26): the name light and large, one subtle line under it,
                     // no bold, never four lines; Claude's few words when there are some, else why it's here.
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(r.name).font(.zune(size: 30, .light)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8).fliesName(r.name)
+                        // The name is never cut short (run 185, O5: "Saltwater Hym…" open flat): at its size when it fits, a
+                        // step smaller when long, then two lines (RowName, as every list's names).
+                        RowName(r.name, w8: false)
                         Text(why.flatMap { $0.isEmpty ? nil : $0 } ?? "because you play \(r.because.joined(separator: " and "))")
-                            .font(.zune(size: 19)).foregroundStyle(Z.subtle).lineLimit(2)
+                            .font(.zune(size: 19)).foregroundStyle(Z.subtle).lineLimit(3).multilineTextAlignment(.leading)
                     }
                     Spacer(minLength: 0)
                 }
             }
             PlayRing(what: .artist, artist: r.name)
         }
+        .modifier(FilmAim(name: aim))
         .task(id: r.image) { if r.image == nil, found == nil { let a = await ArtistArt.ref(r.name); if a.url != nil { found = a } } }
         .card()
+        // A row that starts beside Back's box ends short of it (run 185, Opus 11: folded, the first row's play button stood
+        // under Back); the rows below it run to the page's edge as before.
+        .clearOfBox()
         .accessibilityElement(children: .contain)
     }
 }

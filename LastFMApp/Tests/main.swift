@@ -388,5 +388,29 @@ do {
     check(s.confirmed && s.settled && s.press(true) == nil, "settle: the widget's word is confirmed already")
 }
 
+// The one rule for a week and for N days (LocalDay.last, 12-23): his days, today so far and the N - 1 before it.
+do {
+    setenv("TZ", "America/New_York", 1); tzset(); NSTimeZone.resetSystemTimeZone()
+    func at(_ y: Int, _ mo: Int, _ d: Int, _ h: Int, _ mi: Int = 0) -> Int {
+        var c = DateComponents(); c.year = y; c.month = mo; c.day = d; c.hour = h; c.minute = mi
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/New_York")!
+        return Int(cal.date(from: c)!.timeIntervalSince1970)
+    }
+    let now = at(2026, 12, 23, 21, 40)
+    let w = LocalDay.last(days: 7, now: now)
+    check(w.from == at(2026, 12, 17, 0), "week: 7 days on the 23rd begin at the 17th's midnight", "\(w.from)")
+    check(w.to == now + 1, "week: and run to now")
+    let byDate = LocalDay.span(LocalDay.key(year: 2026, month: 12, day: 17), LocalDay.key(year: 2026, month: 12, day: 23), now: now)
+    check(byDate.from == w.from && byDate.to == w.to, "week: dec 17 to dec 23 by date is the same stretch as 7 days")
+    check(LocalDay.last(days: 7, now: at(2026, 12, 23, 0, 5)).from == w.from, "week: the same seven days at five past midnight as at night")
+    check(LocalDay.last(days: 1, now: now).from == at(2026, 12, 23, 0), "week: one day is today")
+    let b = LocalDay.before(days: 7, now: now)
+    check(b.from == at(2026, 12, 10, 0) && b.to == at(2026, 12, 16, 21, 40) + 1, "week: the week before is the seven days before those, to the same time of day", "\(b)")
+    // Across the clocks going back (Nov 1, a 25-hour day): still his days, from a midnight.
+    let fall = LocalDay.last(days: 7, now: at(2026, 11, 4, 12))
+    check(fall.from == at(2026, 10, 29, 0), "week: seven of his days across the clock change", "\(fall.from)")
+    check(LocalDay.last(days: 30, now: now).from == at(2026, 11, 24, 0), "30 days: today and the 29 before")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

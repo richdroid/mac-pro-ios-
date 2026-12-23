@@ -472,25 +472,30 @@ private struct DriftHost: UIViewRepresentable {
 }
 #endif
 
-// Page content fades out under the clock at the top, so no word reads through it: the ground's colour drawn over the
-// content there, not a mask (two full-page masks were an off-screen pass each, every frame; run 39 review, fault 8).
-// At the foot the system's own glass tab bar floats over the page, as in every iOS 26 app.
+// What scrolls up a page passes out of sight at the foot of the bar's row, behind Back and the clock, and the page's own
+// ground shows there (run 185, finding 11 and Opus 7: a solid black band stood across a scrolled artist page, over a blue
+// ground; "why is there a black bar"). The band was WP7's tray drawn over the content; these pages have a ground of their own
+// now, so the content is cut instead, at a hard line as a pivot's pages are cut under its names, and whatever the ground is
+// (a photo, a cover's colours) runs to the top untouched: it is drawn behind this, never under the cut.
+// Cut by a box's own bounds, not a mask (a mask on a page's scroll is an off-screen pass in every frame, run 39 review,
+// fault 8): the content is set in a box whose top edge is the bar's foot and whose other edges are far off, and the box
+// clips. Its size and place never change for the content, which is laid out exactly as without it.
+// Only once something has scrolled under the bar: at rest the page's picture runs to the top as a hub's does, the small
+// capitals on Back's row (run 63 gate: a black bar holding Back, the page "artificially lowered").
 struct BarFade: ViewModifier {
-    // WP7's system tray is solid: what scrolls up passes under a flat black band as tall as the bars, no fade or blur.
-    // Only once something has scrolled under it: at rest the page's picture runs to the top as a hub's does, the small
-    // capitals on Back's row (run 63 gate: a black bar holding Back, the page "artificially lowered").
     var on = true
+    private static let far: CGFloat = 4000
     func body(content: Content) -> some View {
-        content.overlay(alignment: .top) {
-            GeometryReader { g in
-                let top = max(g.safeAreaInsets.top, g.frame(in: .global).minY)
-                if top > 30 {
-                    Color.black.frame(height: TopBar.across()?.maxY ?? top).offset(y: -g.frame(in: .global).minY)
-                        .opacity(on ? 1 : 0)
-                        .animation(.easeOut(duration: 0.15), value: on)
-                }
-            }
-            .allowsHitTesting(false)
+        GeometryReader { g in
+            let minY = g.frame(in: .global).minY
+            let top = max(g.safeAreaInsets.top, minY)
+            // The bar's foot in the page's own space; no bar across the top (folded: the clock is on the side strip), no cut.
+            let cut: CGFloat = on && top > 30 ? (TopBar.across()?.maxY ?? top) - minY : -Self.far
+            content
+                .frame(width: g.size.width, height: g.size.height)
+                .padding(EdgeInsets(top: -cut, leading: Self.far, bottom: Self.far, trailing: Self.far))
+                .clipped()
+                .padding(EdgeInsets(top: cut, leading: -Self.far, bottom: -Self.far, trailing: -Self.far))
         }
     }
 }

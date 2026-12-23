@@ -80,6 +80,21 @@ extension HistoryDB {
     }
 }
 
+// Worked out ahead (run 185 open flat, Opus O5: opened from Home, Charts stood as its header alone for 1.1 s, and the
+// library as two of its four counts): the chart he will land on and his shelves, asked for once the launch is at rest and
+// only of plays already on the phone, so each page's first frame has them. Nothing on screen changes when they come.
+@MainActor enum PagesWarm {
+    static func start() {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            for _ in 0..<40 where Store.shared.scrolling || !TurnState.shared.quiet { try? await Task.sleep(nanoseconds: 250_000_000) }
+            ChartsModel.shared.warm()
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            LibraryModel.shared.warm()
+        }
+    }
+}
+
 @MainActor @Observable final class ChartsModel {
     static let shared = ChartsModel()
     // (-period N, -kind N, -grid N: the build's poses for a stretch, a kind and a collage other than the first.)
@@ -113,6 +128,20 @@ extension HistoryDB {
     func entering(_ p: Period) -> Date { arrived[key(p, kind)].map { $0.addingTimeInterval(0.5) } ?? .distantPast }
 
     func key(_ p: Period, _ k: Kind) -> String { "\(p)|\(k.rawValue)" }
+    // Whether a stretch's chart will come with its figures (worked out from the plays on the phone) or bare (Last.fm's own
+    // list, while the first read hasn't reached that far back): known before it is asked for, so the page holds the
+    // figures' place only when figures are coming (run 185, finding 4: the place was held, a bare chart came, and
+    // "top artists" jumped up 47 px into it).
+    func figured(_ p: Period) -> Bool { HistorySync.shared.knows(from: window(p).from) }
+
+    // The chart he will land on, worked out before his first visit (PagesWarm): dated as appear() dates it, so the visit
+    // keeps it.
+    func warm() {
+        guard figured(period) else { return }
+        let read = HistorySync.shared.read
+        if abs(read - stamp) > 3 { cache = [:]; bumpCache = [:]; stamp = read; generation += 1 }
+        ensure(period)
+    }
 
     func appear() {
         // Kept for a while: worked out again only when the history has grown by a song or two.
@@ -128,7 +157,11 @@ extension HistoryDB {
     func window(_ p: Period) -> (from: Int, to: Int, prevFrom: Int, prevTo: Int) {
         let now = Int(Clock.now.timeIntervalSince1970) + 1
         switch p {
-        case .days(let n): return (now - n * 86400, now, now - 2 * n * 86400, now - n * 86400)
+        // "past day" is the last 24 hours; every other stretch is his days (LocalDay.last, the one rule: LFMCalendar.swift).
+        case .days(1): return (now - 86400, now, now - 2 * 86400, now - 86400)
+        case .days(let n):
+            let a = LocalDay.last(days: n, now: now - 1), b = LocalDay.before(days: n, now: now - 1)
+            return (a.from, now, b.from, b.to)
         case .all: return (0, now, 0, now - 7 * 86400)
         case .week(let w): return (w.from, w.to, w.from - (w.to - w.from), w.from)
         }
@@ -171,14 +204,29 @@ extension HistoryDB {
         let db = p == period ? HistoryDB.pages : HistoryDB.reader
         var list: [Entry] = []
         var sum: ChartSummary?
-        if sync.complete || sync.coveredFrom <= w.from {
+        if figured(p) {
             // One trip to the database, not seven (run 165 review, #90: Charts opened as a bare header ~2.5 s upright): each
             // await came back to the main actor between queries, and at launch the main thread is busy building the first
             // screens (twelve stalls of 100-620 ms in its first 6 s, collage-pick-portrait), so every hop waited behind one.
-            let withPrev = sync.complete || sync.coveredFrom <= w.prevFrom
+            let withPrev = sync.knows(from: w.prevFrom)
             var isAll = false
             if case .all = p { isAll = true }
-            let r = await db.chartWhole(k, w, withPrev: withPrev, change: withPrev && !isAll)
+            // Not known is not none (run 185, finding 8a and Opus 1: the week's albums read "Nothing played in this stretch.
+            // 0 plays, 0 artists, 0 albums, 0 songs" for a whole launch beside 822 plays on the artists' page; the history's
+            // file had refused the question, and the empty answer was kept as the chart). A question that got no answer is
+            // asked again, the page still showing the chart as being worked out; nothing is kept until one comes.
+            var r: ([Entry], ChartSummary)?
+            var tries = 0
+            while r == nil {
+                r = await db.known { $0.chartWhole(k, w, withPrev: withPrev, change: withPrev && !isAll) }
+                if r != nil || Task.isCancelled { break }
+                tries += 1
+                #if canImport(UIKit)
+                if tries == 1 { HitchLog.shared.note("chart \(ck) not known yet, asking again") }
+                #endif
+                try? await Task.sleep(nanoseconds: tries < 10 ? 300_000_000 : 2_000_000_000)
+            }
+            guard let r else { return }
             list = r.0; sum = r.1
         } else {
             var week: ChartWeek?
@@ -283,6 +331,7 @@ struct ChartsTab: View {
         _page = State(initialValue: Self.pages(ChartsModel.shared).firstIndex(of: ChartsModel.shared.period) ?? 0)
     }
     private var m: ChartsModel { ChartsModel.shared }
+    @MainActor private static var posedWeeks = false
     private var pages: [Period] { Self.pages(m) }
     private static func pages(_ m: ChartsModel) -> [Period] { Period.rolling + (m.chosen.map { [.week($0)] } ?? []) }
     // The pivot's page as the stretch says, read as the pager is made: a stretch chosen on the any-time page while Charts was
@@ -404,7 +453,10 @@ struct ChartsTab: View {
                 m.period = .week(ChartWeek(from: r.from, to: r.to, name: AnyDays.say(min(lo, hi)) + " – " + AnyDays.say(hi)))
                 return
             }
-            guard Pose.name == "weeks" else { return }
+            // Once a launch: this task begins again each time Charts comes back in front, so the pose opened "any time" again
+            // 2 s after every choice made on it, and no film ever showed the chosen stretch's chart at rest (run 185, Opus).
+            guard Pose.name == "weeks", !Self.posedWeeks else { return }
+            Self.posedWeeks = true
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             for _ in 0..<20 where PushTurn.shared.busy { try? await Task.sleep(nanoseconds: 300_000_000) }
             open.weeks()
@@ -431,7 +483,8 @@ struct ChartsTab: View {
                     .padding(.horizontal, S.margin).padding(.vertical, S.section)
             }
         }
-        figures(hit.1, p).modifier(ArrivesLate(until: p == m.period ? m.entering(p) : .distantPast, index: 0))
+        // (A stretch with nothing in it says so once, in words: no row of zeros under them.)
+        figures(hit.1.flatMap { $0.plays == 0 && hit.0.isEmpty ? nil : $0 }, p).modifier(ArrivesLate(until: p == m.period ? m.entering(p) : .distantPast, index: 0))
         if withCollage { collage(hit.0, current: p == m.period).id("collage") }
     }
 
@@ -485,7 +538,7 @@ struct ChartsTab: View {
 
     @ViewBuilder private func figures(_ s: ChartSummary?, _ p: Period) -> some View {
         if let s { figuresRow(s, p) }
-        else if m.cache[m.key(p, m.kind)] == nil {
+        else if m.cache[m.key(p, m.kind)] == nil, m.figured(p) {
             // Its room kept while the chart is worked out (run 174 review, #90: the figures row had no place, so the heading
             // and the ghost ranks under it jumped down when it came): the same row, unseen, at its own height.
             figuresRow(ChartSummary(plays: 8888, secs: 360000, artists: 888, albums: 888, tracks: 888, change: 0.88), p)
@@ -674,13 +727,13 @@ private struct CollageShare: View {
             }
         } else if current, let img = m.shareImage {
             ShareLink(item: img, preview: SharePreview("Your \(m.period.name.lowercased()) in \(m.kind.noun)", image: img)) {
-                Text("Share").font(.zune(.subheadline)).foregroundStyle(.white)
+                Text("share").font(.zune(.subheadline)).foregroundStyle(.white)
                     .padding(.horizontal, 16).frame(height: 44)
                     .wpButton()
             }
             .buttonStyle(Press())
         } else {
-            Text("Share").font(.zune(.subheadline))
+            Text("share").font(.zune(.subheadline))
                 .padding(.horizontal, 16).frame(height: 44).foregroundStyle(S.soft)
                 .wpButton()
                 .accessibilityLabel("Share, getting the picture ready")

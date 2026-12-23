@@ -18,15 +18,20 @@ struct FriendPick: Codable, Hashable, Identifiable, Sendable {
     var art: ArtRef { ArtRef(artist: artist, album: album, url: image) }
     // "northwindow, tinmarlowe and 2 more · 41 plays this week".
     var line: String { Self.line(friends, plays) }
-    static func line(_ f: [String], _ plays: Int) -> String {
-        let n = plays == 1 ? "1 play" : "\(plays.formatted(.number)) plays"
+    static func line(_ f: [String], _ plays: Int) -> String { f.isEmpty ? "" : who(f) + " · " + count(plays) }
+    // The two halves of it, for a row that sets the count on a line of its own when both don't fit on one (run 185: upright
+    // the line broke after "plays" and a row's third line was the lone words "this week").
+    var who: String { Self.who(friends) }
+    var count: String { Self.count(plays) }
+    static func who(_ f: [String]) -> String {
         switch f.count {
         case 0: return ""
-        case 1: return "\(f[0]) · \(n) this week"
-        case 2: return "\(f[0]) and \(f[1]) · \(n) this week"
-        default: return "\(f[0]), \(f[1]) and \(f.count - 2) more · \(n) this week"
+        case 1: return f[0]
+        case 2: return "\(f[0]) and \(f[1])"
+        default: return "\(f[0]), \(f[1]) and \(f.count - 2) more"
         }
     }
+    static func count(_ plays: Int) -> String { (plays == 1 ? "1 play" : "\(plays.formatted(.number)) plays") + " this week" }
     // Friends' weeks put together: one row for each thing, whoever played it, the plays added up. Pure, so the rules test it.
     static func gather(_ weeks: [(friend: String, items: [(artist: String, title: String, plays: Int)])]) -> [FriendPick] {
         var by: [String: (artist: String, title: String, who: [(String, Int)])] = [:]
@@ -230,6 +235,9 @@ struct MusicRow: View {
     let title: String
     let line: String
     var second: String? = nil
+    // What ends the last line when there is room for it there ("· 41 plays this week"), else a line of its own, whole: a
+    // row's words are never broken in the middle of it.
+    var tail: String? = nil
     let zoom: String
     let what: AppleMusic.What
     let artist: String
@@ -241,9 +249,23 @@ struct MusicRow: View {
                 HStack(spacing: S.gap) {
                     ArtView(ref, px: 300, corner: 0).frame(width: side, height: side).zoomSource(zoom)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.85).fliesName(title, size: w8 ? 22 : 30)
-                        Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(second == nil ? 2 : 1).multilineTextAlignment(.leading)
-                        if let second { Text(second).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1).minimumScaleFactor(0.85) }
+                        // Never cut short: a step smaller when long, then two lines (RowName, as every list's names).
+                        RowName(title, w8: w8)
+                        if let tail {
+                            let who = second ?? line
+                            if second != nil { Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
+                            ViewThatFits(in: .horizontal) {
+                                Text(who + " · " + tail).lineLimit(1)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(who).lineLimit(2).multilineTextAlignment(.leading)
+                                    Text(tail).lineLimit(1)
+                                }
+                            }
+                            .font(ListItem.line(w8)).foregroundStyle(Z.subtle)
+                        } else {
+                            Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(second == nil ? 2 : 1).multilineTextAlignment(.leading)
+                            if let second { Text(second).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1).minimumScaleFactor(0.85) }
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -260,7 +282,7 @@ struct FriendArtistRow: View {
     let p: FriendPick
     var aim = ""
     var body: some View {
-        MusicRow(route: .artist(p.artist), ref: p.art, title: p.artist, line: p.line, zoom: "fpick|\(p.id)", what: .artist, artist: p.artist, aim: aim)
+        MusicRow(route: .artist(p.artist), ref: p.art, title: p.artist, line: p.who, tail: p.count, zoom: "fpick|\(p.id)", what: .artist, artist: p.artist, aim: aim)
     }
 }
 
@@ -288,7 +310,7 @@ struct FriendsListening: View {
                 if !m.songs.isEmpty {
                     section("songs new to you") {
                         ForEach(m.songs.prefix(12)) { p in
-                            MusicRow(route: .track(Scrobble.song(artist: p.artist, title: p.title, album: p.album, image: p.image)), ref: p.art, title: p.title, line: p.artist, second: p.line,
+                            MusicRow(route: .track(Scrobble.song(artist: p.artist, title: p.title, album: p.album, image: p.image)), ref: p.art, title: p.title, line: p.artist, second: p.who, tail: p.count,
                                      zoom: "fsong|\(p.id)", what: .song, artist: p.artist, song: p.title)
                         }
                     }

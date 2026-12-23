@@ -31,7 +31,8 @@ enum LibShelf: Int, CaseIterable, Sendable {
     init() {
         guard !UserDefaults.standard.bool(forKey: "fresh"), let d = try? Data(contentsOf: keptFile), let k = try? JSONDecoder().decode(Kept.self, from: d) else { return }
         for kind in Kind.allCases {
-            previewCount[kind] = k.counts[kind.rawValue]
+            // A kept "0" is never shown (it may be a launch's refused question, written down before 12-23): not known.
+            previewCount[kind] = k.counts[kind.rawValue].flatMap { $0 == 0 ? nil : $0 }
             preview[kind] = (k.rows[kind.rawValue] ?? []).map { Entry(kind: kind, artist: $0.artist, album: $0.album, track: $0.track, plays: $0.plays, image: $0.image, rank: $0.rank) }
         }
     }
@@ -46,6 +47,8 @@ enum LibShelf: Int, CaseIterable, Sendable {
     }
     // How many are on a shelf: the worked-out list's count, else the kept one; nil only on the very first open.
     func count(_ k: Kind) -> Int? { lists[k]?.count ?? previewCount[k] }
+    // The shelf has been worked out from the history in this launch (an empty one then really is empty).
+    func known(_ k: Kind) -> Bool { lists[k] != nil }
     @ObservationIgnored private var loading: Set<Kind> = []
     @ObservationIgnored private var lovedAsked = false
 
@@ -60,6 +63,8 @@ enum LibShelf: Int, CaseIterable, Sendable {
             }
         }
     }
+    // His shelves worked out ahead of the first visit (PagesWarm), once his history is all read.
+    func warm() { if HistorySync.shared.complete { for k in Kind.allCases { load(k) } } }
     // Worked out when first shown, and again when the history has grown since.
     func load(_ k: Kind) {
         let read = HistorySync.shared.read
@@ -67,12 +72,25 @@ enum LibShelf: Int, CaseIterable, Sendable {
         loading.insert(k)
         Task {
             let db = HistoryDB.reader
-            var list = await db.library(k)
-            if k == .artists {
-                let covers = await db.artistCovers()
-                for i in list.indices { if let c = covers[list[i].artist] { list[i] = list[i].with(album: c.0, image: c.1) } }
+            // Not known is not none (run 185, Opus 1: "0 artists, 0 albums, 0 songs. Nothing here yet." for a whole launch,
+            // and the zeros written over the kept shelves): a question the history's file didn't answer is asked again;
+            // until one comes the shelves stay as they were kept, and nothing is written.
+            var got: [Entry]?
+            var tries = 0
+            while got == nil {
+                got = await db.known { d -> [Entry] in
+                    var list = d.library(k)
+                    if k == .artists {
+                        let covers = d.artistCovers()
+                        for i in list.indices { if let c = covers[list[i].artist] { list[i] = list[i].with(album: c.0, image: c.1) } }
+                    }
+                    return list
+                }
+                if got != nil { break }
+                tries += 1
+                try? await Task.sleep(nanoseconds: tries < 10 ? 300_000_000 : 2_000_000_000)
             }
-            lists[k] = list
+            lists[k] = got
             stamp[k] = read
             loading.remove(k)
             keep()
@@ -194,12 +212,14 @@ struct LibraryTab: View {
         let top = m.shelf == .loved ? [] : Array((m.lists[kind] ?? []).prefix(9))
         VStack(alignment: .leading, spacing: S.section) {
             // Each count once it's known, never a zero while it's being worked out (gate 1, item 3).
+            // Four places from the first frame, a dash in one still being counted (run 185 open flat, Opus O5: "1,122 albums"
+            // and "59 loved" stood alone, then artists and songs came in ahead of them and moved them).
             FigureGrid(items: [
-                m.count(.artists).map { (number($0), "artists") },
-                m.count(.albums).map { (number($0), "albums") },
-                m.count(.tracks).map { (number($0), "songs") },
+                (m.count(.artists).map { number($0) } ?? "–", "artists"),
+                (m.count(.albums).map { number($0) } ?? "–", "albums"),
+                (m.count(.tracks).map { number($0) } ?? "–", "songs"),
                 (number(m.loved.count), "loved"),
-            ].compactMap { $0 })
+            ])
             if top.count == 9 {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "most played")
@@ -233,6 +253,8 @@ struct LibraryTab: View {
         }
         .padding(.leading, 16).frame(height: 48)
         .wpButton()
+        // The films tap the box by name, open flat.
+        .modifier(FilmAim(name: "lib-field"))
     }
 
     // One shelf, sorted as chosen, with how many there are and the sort beside it.
@@ -270,8 +292,9 @@ struct LibraryTab: View {
                     .padding(.horizontal, S.margin)
                     .onAppear { if e.id == list.prefix(limit).last?.id, limit < list.count { self.shown[sh] = limit + 300 } }
             }
-            if m.count(kind) == nil { WPDots().padding(.top, S.head) }
-            // Nothing yet (the first read hasn't reached any plays): said, not a blank shelf.
+            if m.count(kind) == nil || (list.isEmpty && !m.known(kind)) { WPDots().padding(.top, S.head) }
+            // Nothing yet (the first read hasn't reached any plays): said, not a blank shelf; and only once the shelf has
+            // been worked out, never of one still being asked for.
             else if list.isEmpty { Text(HistorySync.shared.complete ? "Nothing here yet." : "Your \(kind.noun) show here as your history is read.").font(.zune(.body)).foregroundStyle(S.soft).padding(.horizontal, S.margin).padding(.top, S.head) }
         }
     }
@@ -303,7 +326,10 @@ struct LibraryResults: View {
     private var m: LibraryModel { LibraryModel.shared }
     @ViewBuilder var body: some View {
         let groups = Kind.allCases.map { ($0, m.search($0)) }.filter { !$0.1.isEmpty }
-        if groups.isEmpty {
+        if groups.isEmpty, !Kind.allCases.allSatisfy({ m.known($0) }) {
+            // His shelves are still being worked out: nothing is said of what they hold until they are.
+            WPDots().padding(.horizontal, S.margin).padding(.top, S.head)
+        } else if groups.isEmpty {
             // Words only, as WP said it (F18: no SF glyph on the page).
             Text("nothing you've played matches").font(.zune(.title3, .light)).foregroundStyle(Z.subtle)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, S.margin).padding(.top, S.head)
@@ -313,7 +339,11 @@ struct LibraryResults: View {
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: k.noun, trailing: number(list.count))
                 VStack(spacing: 0) {
-                    ForEach(list.prefix(open ? 200 : (k == .tracks ? 8 : 4))) { e in EntryRow(e: e, showRank: false, context: "find") }
+                    ForEach(list.prefix(open ? 200 : (k == .tracks ? 8 : 4))) { e in
+                        EntryRow(e: e, showRank: false, context: "find")
+                            // The films open the first thing found by name.
+                            .modifier(FilmAim(name: k == groups.first?.0 && e.id == list.first?.id ? "find1" : ""))
+                    }
                 }
                 if list.count > (k == .tracks ? 8 : 4) {
                     Button { withAnimation(.smooth) { if open { grown.remove(k) } else { grown.insert(k) } } } label: {
@@ -349,6 +379,7 @@ struct SearchRow: View {
         }
         .buttonStyle(Tilt())
         .accessibilityLabel("Search your library")
+        .modifier(FilmAim(name: "lib-search"))
     }
 }
 

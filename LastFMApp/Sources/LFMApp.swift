@@ -18,6 +18,12 @@ struct LastFMApp: App {
         _ = FirstFrames.launching
         // The build's mock lives in an evening, so its day is full whatever hour the build runs.
         if LastFM.mockMode { Clock.pinEvening() }
+        // The films' typing (-typeDemo, LFMFilmType.swift).
+        #if canImport(UIKit)
+        FilmType.start()
+        #endif
+        // The chart and the shelves worked out ahead of the first visit (PagesWarm, LFMCharts.swift).
+        PagesWarm.start()
         // What the last launch kept, read for the store.
         Store.preload()
         // The scrobbler's catch-up on background refresh: registered before launch ends, as BGTaskScheduler asks.

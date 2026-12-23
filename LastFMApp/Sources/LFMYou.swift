@@ -58,7 +58,20 @@ struct Totals: View {
     // Last.fm's a little apart from them (review 2026-11-14, item 23).
     // Kept across the views that show it, so a page built afresh opens on the same figures and never re-counts from
     // Last.fm's (gate on build 71: tracks 5,108 then 5,056 after a wrap).
-    @MainActor private static var kept: (artists: Int, albums: Int, tracks: Int)?
+    // Kept across launches too (run 185, O6 and finding 4: the three figures were missing from the profile's first frame and
+    // came 2.5 s later, one after another folded): the first visit of a launch opens on the counts as last worked out, and
+    // a count that has changed since changes in its place. Let go with the history itself (signed out, read afresh).
+    @MainActor private static var kept: (artists: Int, albums: Int, tracks: Int)? = {
+        guard !UserDefaults.standard.bool(forKey: "fresh"), HistorySync.shared.complete,
+              let a = UserDefaults.standard.array(forKey: keptKey) as? [Int], a.count == 3, a[0] > 0 else { return nil }
+        return (a[0], a[1], a[2])
+    }() {
+        didSet {
+            if let k = kept { UserDefaults.standard.set([k.artists, k.albums, k.tracks], forKey: keptKey) }
+            else { UserDefaults.standard.removeObject(forKey: keptKey) }
+        }
+    }
+    @MainActor private static var keptKey: String { LastFM.shared.mock ? "totals.kept.mock" : "totals.kept" }
     @State private var own: (artists: Int, albums: Int, tracks: Int)? = Totals.kept
     @State private var waited = false
     // Worked out before the profile is first opened (home at rest), so it opens on these figures.

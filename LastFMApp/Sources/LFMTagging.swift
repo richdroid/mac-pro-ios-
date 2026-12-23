@@ -132,8 +132,14 @@ struct TagEditPage: View {
         }
         return out
     }
+    // What "yours" says while its list is empty. Never "No tags of yours on it yet." beside a tick (run 185, finding 8b: it
+    // stood there while "late night" was ticked under "suggested"; the rows keep their places, so the line says it instead).
     private var none: String? {
-        !ed.loaded ? nil : ed.failed ? "Last.fm isn't answering, so your tags on it can't be read. A new one is still sent." : "No tags of yours on it yet."
+        if !ed.loaded { return nil }
+        if ed.failed { return "Last.fm isn't answering, so your tags on it can't be read. A new one is still sent." }
+        let ticked = ed.suggested.filter { ed.has($0) }
+        // One name fits the line; more than one is counted (the line is one line long and never cut short).
+        return ticked.isEmpty ? "No tags of yours on it yet." : ticked.count == 1 ? ticked[0] + ", ticked below." : "\(ticked.count) tags, ticked below."
     }
     private var yours: some View {
         VStack(alignment: .leading, spacing: S.section) {
@@ -160,10 +166,12 @@ struct TagEditPage: View {
                 .padding(.horizontal, 10).frame(height: 48)
                 .background(Rectangle().fill(.white.opacity(typing ? 1 : 0.75)))
                 .overlay { Rectangle().strokeBorder(typing ? S.accent : .white.opacity(0.75), lineWidth: 2.5) }
+                .modifier(FilmAim(name: "tag-field"))
             Button(action: add) {
                 Text("add").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 20).frame(height: 48).wpButton()
             }
             .buttonStyle(Press())
+            .modifier(FilmAim(name: "tag-add"))
             .disabled(TagEditor.clean(new).isEmpty)
         }
         .padding(.horizontal, S.margin).clearOfStrip()
@@ -193,7 +201,8 @@ struct TagEditPage: View {
         VStack(alignment: .leading, spacing: S.head) {
             if let head { SectionHead(text: head) }
             if tags.isEmpty {
-                if let empty { Text(empty).font(.zune(size: 20)).foregroundStyle(S.soft) } else { WPDots() }
+                // One line of it while nothing failed, so a tick never changes its height and moves the rows under his finger.
+                if let empty { Text(empty).font(.zune(size: 20)).foregroundStyle(S.soft).lineLimit(ed.failed ? nil : 1) } else { WPDots() }
             }
             ForEach(tags, id: \.self) { t in row(t).modifier(FilmAim(name: t == ed.suggested.first ? "tag1" : "")) }
         }

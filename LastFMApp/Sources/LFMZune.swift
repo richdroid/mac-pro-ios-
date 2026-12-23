@@ -156,7 +156,8 @@ struct RotationMosaic: View {
         .task(id: "\(store.recent.first?.id ?? "")|\(sync.complete)|\(sync.coveredFrom / 3600)|\(store.insights.week.count)") { await load() }
     }
     private func load() async {
-        let to = Int(Clock.now.timeIntervalSince1970) + 1, from = to - 7 * 86400
+        // His seven days (LocalDay.last, the one rule).
+        let to = Int(Clock.now.timeIntervalSince1970) + 1, from = LocalDay.last(days: 7, now: to - 1).from
         guard sync.complete || sync.coveredFrom <= from else {
             // Nothing kept and his week not read yet (a first launch): his last plays counted by album meanwhile, so the
             // profile's first screen is never a mosaic's hole (run 173 review, #4: the upright profile half empty).
@@ -292,6 +293,9 @@ struct MosaicLayout: Layout {
 struct MixView: View {
     let artist: String
     let center: ArtRef
+    // Told once it is known whether there is a mix to draw (drawn, or none coming): the page keeps what is under it back
+    // until then, so the mix never arrives over it and pushes it down (Arrival, LFMDetail.swift).
+    var settled: Binding<Bool>? = nil
     @State private var ring: [Node] = []
     @State private var shown = false
     // The room it has, from the page's width (it sits inside the page's margins): known as it's laid out, where it
@@ -439,6 +443,7 @@ struct MixView: View {
         return Layout(center: c, points: pts, core: core, small: small, large: large)
     }
     private func load() async {
+        defer { if !Task.isCancelled, settled?.wrappedValue == false { settled?.wrappedValue = true } }
         let opened = Date()
         shown = false
         ring = []
@@ -456,6 +461,7 @@ struct MixView: View {
         await afterPush(opened)
         guard !Task.isCancelled else { return }
         ring = list
+        if settled?.wrappedValue == false { settled?.wrappedValue = true }
         try? await Task.sleep(nanoseconds: 120_000_000)
         withAnimation(still ? nil : .easeOut(duration: 0.3)) { shown = true }
     }
