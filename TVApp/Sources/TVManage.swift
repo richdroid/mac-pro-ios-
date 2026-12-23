@@ -411,7 +411,7 @@ struct ManageSettingsView: View {
         }
     }
     var openOnTV: some View {
-        GlassSection(header: "Open on the TV", footer: "These open the TV’s own settings screens, to use with the remote.") {
+        GlassSection(header: "Open on the TV") {
             ForEach(Self.pages, id: \.1) { page in
                 Button { store.send("settings-page", ["page": page.1]) } label: { GlassRow(title: page.0, icon: page.2, acts: true) }
                     .buttonStyle(GlassRowPress())

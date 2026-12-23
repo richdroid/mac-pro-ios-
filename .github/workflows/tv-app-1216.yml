@@ -476,6 +476,9 @@ jobs:
           }
           flows() {
             local d=$1 p=$2
+            # The Episodes panel alone, opened and closed by its own close, where the flows (which film it) aren't run: its
+            # glass to the display's foot and under the side bar folded, and nothing of it left at the foot once it's shut.
+            if has panel && ! has flows; then film episodes-$p $d 16 $M/repisode -tab 0 -pose episodesclose; fi
             has presses && presses $d $p
             if has flick; then
               flickfilm flick-$p fnormal $d

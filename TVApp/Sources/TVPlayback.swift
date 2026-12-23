@@ -1418,10 +1418,17 @@ struct EpisodesPanelHost: View {
     @ObservedObject private var nextUp = NextUp.shared
     var body: some View {
         GeometryReader { g in
+            // The panel's glass runs on past the Remote's own area to the display's foot and under the side bar, as a sheet's
+            // does (Richard, 2026-11-10: "i dont like thats its not edge to edge"; folded it ended in a flat line above the
+            // foot with a band of the wall under it and beside it). Only the glass: the name, the seasons and the rows keep
+            // the page's width and the safe area, where they were.
+            let reach = EdgeInsets(top: 0, leading: g.safeAreaInsets.leading, bottom: g.safeAreaInsets.bottom, trailing: g.safeAreaInsets.trailing)
+            ZStack(alignment: .topLeading) {
             if panel.built {
-                EpisodePanel(opens: panel.opens)
+                EpisodePanel(opens: panel.opens, reach: reach)
                     .frame(width: g.size.width, height: g.size.height)
-                    .offset(y: panel.open || !panel.warmed ? 0 : g.size.height + 24)
+                    // Waiting, its glass too is under the foot.
+                    .offset(y: panel.open || !panel.warmed ? 0 : g.size.height + reach.bottom + 24)
                     // Warming, it is laid out and drawn whole at its full size (its glass, material, rows and stills all
                     // rendered, so the first slide draws nothing for the first time), but shrunk by a render transform into
                     // a speck in the area's bottom corner at 2 %: drawn at 2 % across the Remote, its list showed through as a
@@ -1433,8 +1440,10 @@ struct EpisodesPanelHost: View {
                     .allowsHitTesting(panel.open)
                     .accessibilityHidden(!panel.open)
             }
+            }
+            .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+            .clipShape(PanelReach(reach: reach))
         }
-        .clipped()
         .allowsHitTesting(panel.open)
         // The build's films: the panel opened ("-pose episodes"), and opened then closed by its own close ("-pose
         // episodesclose"), 3 s after the key is lit. Here rather than on the key, which rides in the system's top bar open
@@ -1467,6 +1476,13 @@ struct EpisodesPanelHost: View {
         }
     }
 }
+// The host's own area and, past it, the room the panel's glass takes: sideways under the side bar, down to the display's foot.
+private struct PanelReach: Shape {
+    var reach: EdgeInsets
+    func path(in r: CGRect) -> Path {
+        Path(CGRect(x: r.minX - reach.leading, y: r.minY, width: r.width + reach.leading + reach.trailing, height: r.height + reach.bottom))
+    }
+}
 struct EpisodePanel: View {
     @Environment(TVModel.self) var model
     @ObservedObject private var nextUp = NextUp.shared
@@ -1474,13 +1490,18 @@ struct EpisodePanel: View {
     // slide starts.
     private var panel: EpisodesPanel { EpisodesPanel.shared }
     let opens: Int
+    // How far the glass goes past the panel's own frame: to the display's foot and under the side bar (EpisodesPanelHost).
+    var reach = EdgeInsets()
     var body: some View {
         ShowEpisodes(titled: true, pinsHeader: true, picked: { panel.close() }, revealed: opens)
             .frame(maxWidth: 640).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.top, 18)
             // Edge to edge over the Remote, on the app's glass, not a grey card inset 12 pt (12-16 designer review; the
             // 11-10 rule against inset floating cards folded).
-            .background(.regularMaterial)
+            .background {
+                Rectangle().fill(.regularMaterial)
+                    .padding(.leading, -reach.leading).padding(.trailing, -reach.trailing).padding(.bottom, -reach.bottom)
+            }
             .overlay(alignment: .topTrailing) {
                 // The system's own close key (its glyph, its glass, its size), as on a sheet: not one drawn by hand.
                 // The close glyph itself, in the system's glass circle (gate B on r2: with no label the role drew the word

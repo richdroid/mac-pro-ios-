@@ -216,8 +216,15 @@ struct MusicTab: View {
             TurnInPlace(id: title + "\u{1}" + more.joined(separator: "\u{1}")) {
             VStack(alignment: .leading, spacing: 3) {
             Text(title).font(.title2.weight(.bold)).lineLimit(2)
-            // Two lines rather than cut ("Sample Albu…" beside Up next's thumbnail, gate B on r2).
-            Text(more.filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            // Two lines rather than cut ("Sample Albu…" beside Up next's thumbnail, gate B on r2). On one line where they
+            // fit, the dot between them; where they don't, each on its own line, with no dot left hanging at the end of the
+            // first ("Sample Artist ·" over "Sample Album", folded, r35).
+            let by = more.filter { !$0.isEmpty }
+            ViewThatFits(in: .horizontal) {
+                Text(by.joined(separator: " · ")).lineLimit(1)
+                Text(by.joined(separator: "\n")).lineLimit(2)
+            }
+            .font(.subheadline).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             }
