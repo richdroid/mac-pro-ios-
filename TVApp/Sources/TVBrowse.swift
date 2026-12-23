@@ -493,8 +493,8 @@ struct FlickCardButton: View {
     // A film or show from Stremio's catalogue has its details a tap away, on the "i" at the picture's corner.
     // No badge on the art (2026-11-20: it covered the poster's own lettering): the title's page is the details.
     var hasInfo: Bool { false }
-    // What a tap on a card does; the build's real-data flows tap through here too.
-    @MainActor static func tap(_ model: TVModel, _ item: MediaItem, _ source: MediaSource, ready: Bool = false, origin: CGRect? = nil, held: Bool = false) {
+    // What a tap on a card does (`chosen`: the card is one episode he picked out, not a show); the build's real-data flows tap through here too.
+    @MainActor static func tap(_ model: TVModel, _ item: MediaItem, _ source: MediaSource, ready: Bool = false, origin: CGRect? = nil, held: Bool = false, chosen: Bool = false) {
         // A card picked from anywhere (a search result, Return on the field) takes the keyboard down with it (gate of 0472bce).
         SearchStore.shared.putKeyboardAway()
         // The tap iOS reports with the release of a card that was held (thrown, put back, or let go as a tap) is that.
@@ -509,7 +509,7 @@ struct FlickCardButton: View {
             model.flick(FlickTarget(item: item, source: source, send: ("send", ["text": link]), lands: "com.google.android.youtube.tv", origin: origin))
             return
         }
-        model.flick(FlickTarget(item: item, source: source, ready: ready, origin: origin))
+        model.flick(FlickTarget(item: item, source: source, ready: ready, chosen: chosen, origin: origin))
     }
     var body: some View {
         Button { Self.tap(model, item, source, ready: ready, origin: place.rect) } label: { MediaCard(item: item, source: source, width: width) }

@@ -212,6 +212,7 @@ final class TVModel {
         // Anything else he tapped opens as its page on the tab he is on: the poster a card for his hand (brief 3.4). The
         // page is pushed by the tab's own stack, so the system's Back returns to the exact place he came from.
         SpeedMark.begin("title")
+        PicLog.note("title asked: \(ShelfSend.episodeLine(target.item) ?? target.item.title)\(target.chosen ? ", chosen" : "")")
         titleAsk = target
         titleAsks += 1
     }
@@ -582,6 +583,7 @@ final class TVModel {
     func chooseAnother() {
         guard var t = startingTarget else { clearStart(); return }
         clearStart()
+        t.chosen = true
         t.streamsFirst = true
         t.avoid = startingAvoid
         t.ready = false; t.autoplay = false

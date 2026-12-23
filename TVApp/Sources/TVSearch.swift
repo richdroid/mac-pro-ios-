@@ -111,6 +111,8 @@ struct SearchHit: Identifiable, Hashable {
     // A show asked for at an episode ("the bear s2e5").
     var season: Int?
     var episode: Int?
+    // It names one episode: what a tap opens is that one, whatever the TV has on (FlickTarget.chosen).
+    var asksEpisode: Bool { kind == .show && season != nil && episode != nil }
     var id: String { kind.rawValue + ":" + (item.stremioRef?.imdb ?? item.id) }
     var source: MediaSource { kind == .music ? .mint : .stremio }
     // Exact first, then strong matches with his own first, then how well the match reads, then the closest title.
@@ -482,7 +484,7 @@ final class SearchStore: ObservableObject {
             model.tab = 0
             return
         }
-        FlickCardButton.tap(model, Self.target(h), h.source, origin: origin)
+        FlickCardButton.tap(model, Self.target(h), h.source, origin: origin, chosen: h.asksEpisode)
     }
     // MARK: recent searches
     func remember(_ words: String? = nil) {
@@ -769,6 +771,7 @@ private struct ResultList: View {
 // poster comes up out of the row and goes to the TV; a show throws as itself, so it opens on its episodes at the one he's
 // up to. An app has nothing to throw. The tap stays as it was.
 struct HitFlick: ViewModifier {
+    @Environment(TVModel.self) private var model
     let hit: SearchHit
     let place: FrameBox
     let width: CGFloat
@@ -776,7 +779,9 @@ struct HitFlick: ViewModifier {
     var item: MediaItem?
     @ViewBuilder func body(content: Content) -> some View {
         if hit.kind == .app { content }
-        else { content.modifier(ShelfFlick(item: item ?? SearchStore.target(hit), source: hit.source, width: width, rect: { [place] in place.rect ?? .zero })) }
+        else { content.modifier(ShelfFlick(item: item ?? SearchStore.target(hit), source: hit.source, width: width, rect: { [place] in place.rect ?? .zero },
+                                          // Held and let go still, it is the row's tap: an episode asked for by number opens as that one.
+                                          onTap: hit.asksEpisode ? { FlickCardButton.tap(model, SearchStore.target(hit), hit.source, held: true, chosen: true) } : nil)) }
     }
 }
 

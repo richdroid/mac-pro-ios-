@@ -67,7 +67,7 @@ struct TVApp: App {
                             await model.load()
                             NextUp.shared.forgetAll(); NextUp.shared.follow(model.status)
                             for _ in 0..<30 where NextUp.shared.next == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
-                            if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true)) }
+                            if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true, chosen: true)) }
                             else { model.say("Couldn’t find the next episode") }
                         }
                     }
@@ -1492,6 +1492,13 @@ enum PicLog {
     static func note(_ s: String) {
         guard SwipeLog.on else { return }
         SwipeLog.note(String(format: "pic %.3f ", Date().timeIntervalSince1970) + s)
+    }
+    // From a view's body, only when what it says there has changed.
+    @MainActor private static var said: [String: String] = [:]
+    @MainActor static func once(_ key: String, _ s: String) {
+        guard SwipeLog.on, said[key] != s else { return }
+        said[key] = s
+        note(s)
     }
     @MainActor static func state(_ m: TVModel) -> String {
         guard SwipeLog.on else { return "" }
@@ -3328,7 +3335,7 @@ struct Transport: View {
     // For the build's recording: ⏭ pressed while the next episode isn't known yet.
     // Whichever ⏭ is up: the next episode's own key when it's known, otherwise the one still working it out.
     @MainActor static func pressNext(_ model: TVModel) {
-        if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true)) }
+        if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true, chosen: true)) }
         else { NotificationCenter.default.post(name: NextEpisodeKey.press, object: nil) }
     }
     @Environment(TVModel.self) var model
@@ -3525,7 +3532,7 @@ struct NextEpisodeKey: View {
     }
     func press() {
         guard !nothing else { return }
-        if let next { model.flick(FlickTarget(item: next, source: .stremio, ready: true)) } else { go() }
+        if let next { model.flick(FlickTarget(item: next, source: .stremio, ready: true, chosen: true)) } else { go() }
     }
     func go() {
             guard !busy, !model.resolvingNext else { return }
@@ -3535,7 +3542,7 @@ struct NextEpisodeKey: View {
                 for _ in 0..<20 where NextUp.shared.next == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
                 // Stremio ignores the TV's own skip keys, so with no next episode found there's nothing to send: said so,
                 // never a key that does nothing (real-TV test, 2026-11-05).
-                if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true)) } else { model.say("Couldn’t find the next episode") }
+                if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true, chosen: true)) } else { model.say("Couldn’t find the next episode") }
                 busy = false
             }
     }
