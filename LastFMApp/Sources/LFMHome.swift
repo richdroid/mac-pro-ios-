@@ -1551,6 +1551,7 @@ struct W8Hub: View {
                                     .frame(width: w, height: max(1, H - top - hsub))
                                     .environment(\.pageWidth, w + S.margin * 2)
                                     .environment(\.w8Section, true)
+                                    .environment(\.w8SectionOrder, sections.firstIndex { $0.id == p.id } ?? 0)
                                 }
                                 .frame(width: w, alignment: .topLeading)
                                 .id("w8s\(p.id)")

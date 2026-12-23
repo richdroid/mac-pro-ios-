@@ -315,6 +315,7 @@ struct TasteAsk: View {
                         .background(Rectangle().fill(.white.opacity(0.08)))
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { AskKeyboard.shared.field = $0 }
                         .onChange(of: focused) { _, f in AskKeyboard.shared.up = f }
+                        .modifier(FilmAim(name: "ask-field"))
                     if t.asking { ProgressView().tint(.white).frame(width: 44, height: 44) }
                     else {
                         // Dimmed until there's a question to send.

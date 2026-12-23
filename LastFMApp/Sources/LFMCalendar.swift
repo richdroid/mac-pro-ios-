@@ -61,3 +61,21 @@ extension LocalDay {
         return (c.year!, c.month!, c.day!)
     }
 }
+
+// THE RULE for "this week", "7 days", "30 days" and every "N months" (Richard's apps count as he lives; run 185, Opus 10: the
+// week tile said 817 and the report it opens 849, because one counted his days and the other rolled 7 x 24 hours back from
+// the second it was asked). Everywhere the app says a week or a number of days it means HIS DAYS: today so far and the
+// N - 1 whole days before it, from that first day's midnight on his own calendar. "dec 17 - dec 23" chosen by date and
+// "7 days" on the 23rd are the same plays. Only "past day" is the last 24 hours to the second (pastDay, his 11-11 words).
+// The stretch it is set against is the same days one stretch earlier, up to the same time of day, so a morning is never
+// measured against whole days.
+extension LocalDay {
+    static func last(days n: Int, now: Int) -> (from: Int, to: Int) {
+        (Int(date(key(now) - (max(n, 1) - 1)).timeIntervalSince1970), now + 1)
+    }
+    static func before(days n: Int, now: Int) -> (from: Int, to: Int) {
+        let n = max(n, 1), today = key(now)
+        let into = now - Int(date(today).timeIntervalSince1970)
+        return (Int(date(today - (2 * n - 1)).timeIntervalSince1970), Int(date(today - n).timeIntervalSince1970) + into + 1)
+    }
+}

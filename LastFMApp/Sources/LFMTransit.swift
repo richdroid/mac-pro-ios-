@@ -342,6 +342,8 @@ struct Enters: ViewModifier {
     @State private var w8 = W8.on
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.offscreen) private var offscreen
+    // In a hub's section open flat: the section's place, so its parts come in together (pages, run 185 O5).
+    @Environment(\.w8SectionOrder) private var section
     init(index: Int, ready: Bool) {
         self.index = index; self.ready = ready
         let t = TurnState.shared
@@ -387,7 +389,7 @@ struct Enters: ViewModifier {
         let now = CACurrentMediaTime()
         // 40 ms apart, whatever the part (figures, the tide, the songs), as the feathered list; open flat enterPage's 83 ms.
         let i = max(0, index)
-        let stagger = w8 ? W8.stagger(i) : Double(min(i, 16)) * FeatherIn.step
+        let stagger = w8 ? W8.stagger(section >= 0 ? section : i) : Double(min(i, 16)) * FeatherIn.step
         if !t.quietNow {
             // Coming in now: with the turn-in, from its first frame.
             delay = max(0, t.arrivingAt - now) + 0.02 + stagger

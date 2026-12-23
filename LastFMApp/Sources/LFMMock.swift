@@ -324,6 +324,29 @@ final class MockLastFM: @unchecked Sendable {
             if pg == 1, playing, !gap, params["to"] == nil, let c = current { list.insert(trackJSON(c, now: true, extended: ext), at: 0) }
             let total = range.count
             return ["recenttracks": ["track": list, "@attr": ["user": profileName, "page": "\(pg)", "perPage": "\(limit)", "total": "\(total)", "totalPages": "\(max(1, (total + limit - 1) / limit))"]]]
+        case "chart.gettopartists", "chart.gettoptracks":
+            // The world's chart (run 185 open flat: the mock had no reply for it, so Charts' "world" section said "isn't
+            // answering", which said nothing about the app): the catalog in an order of its own, a few of his staples among
+            // names he hardly plays.
+            let limit = min(Int(params["limit"] ?? "") ?? 40, 50)
+            var order: [Int] = []
+            var used = Set<Int>()
+            for k in 0..<artists.count * 2 where order.count < min(limit, artists.count) {
+                let idx = k % 3 == 0 ? (k * 5 + 3) % max(core, 1) : core + (k * 37 + 11) % max(artists.count - core, 1)
+                if idx < artists.count, used.insert(idx).inserted { order.append(idx) }
+            }
+            if method == "chart.gettopartists" {
+                let list: [[String: Any]] = order.enumerated().map { k, i in
+                    ["name": artists[i].name, "playcount": "\(9_800_000 - k * 190_000)", "listeners": "\(1_400_000 - k * 26_000)", "image": image(artists[i].albums[0].art), "url": ""]
+                }
+                return ["artists": ["artist": list, "@attr": ["page": "1", "total": "\(list.count)"]]]
+            }
+            let list: [[String: Any]] = order.enumerated().map { k, i in
+                let al = artists[i].albums[0]
+                let title: String = al.tracks.isEmpty ? al.name : al.tracks[k % al.tracks.count]
+                return ["name": title, "playcount": "\(4_200_000 - k * 80_000)", "listeners": "\(900_000 - k * 15_000)", "artist": ["name": artists[i].name], "image": image(al.art), "url": ""]
+            }
+            return ["tracks": ["track": list, "@attr": ["page": "1", "total": "\(list.count)"]]]
         case "user.gettopartists" where params["user"] != nil && params["user"] != profileName:
             // A friend's month: mostly artists from the catalog he has barely heard, a few of his own, by the name.
             let n = params["user"] ?? ""

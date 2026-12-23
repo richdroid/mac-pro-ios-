@@ -129,7 +129,8 @@ struct ReportPage: View {
     private func load() async {
         let now = Int(Clock.now.timeIntervalSince1970) + 1
         let to = span?.to ?? now
-        let from = span?.from ?? now - days * 86400, prev = from - (to - from)
+        // His days (LocalDay.last, the one rule): "this week" here is the week tile's seven days and Charts' "7 days".
+        let from = span?.from ?? LocalDay.last(days: days, now: now - 1).from, prev = from - (to - from)
         let dayCount = max(1, Int((Double(to - from) / 86400).rounded(.up)))
         let db = HistoryDB.reader
         let median = await db.medianLength()

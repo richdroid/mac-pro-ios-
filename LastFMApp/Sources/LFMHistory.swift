@@ -481,7 +481,7 @@ struct Insights: Sendable, Codable {
         // His clock: all of it, and the last seven days. His day starts at its quietest hour (a night owl's midnight is
         // the middle of his evening), once there's enough to know.
         s.hours = await db.hourCounts()
-        s.hoursWeek = await db.hourCounts(since: now - 7 * 86400)
+        s.hoursWeek = await db.hourCounts(since: LocalDay.last(days: 7, now: now).from)
         if s.hours.reduce(0, +) > 2000, let q = s.hours.indices.min(by: { s.hours[$0] < s.hours[$1] }) { s.dayStart = q }
         let today = LocalDay.today
         let coveredDay = complete ? Int.min : LocalDay.key(coveredFrom) + 1
@@ -530,7 +530,7 @@ struct Insights: Sendable, Codable {
 
         // This week's artists, the last seven days rolling, and the one taking over: a much bigger share of the week
         // than of the year before it.
-        let weekFrom = now - 7 * 86400
+        let weekFrom = LocalDay.last(days: 7, now: now).from
         if complete || coveredFrom <= weekFrom {
             let top = await db.artists(from: weekFrom, to: now + 1, limit: 20)
             let weekTotal = await db.between(weekFrom, now + 1)

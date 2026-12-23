@@ -46,6 +46,18 @@ films_upright() {
   STEPS="fling:7 fling:1 shot:2 tap=0.3,0.085:2 shot:2" film top-tap-portrait 3 18 -tab 1
   # A tag added and taken off (#69).
   STEPS="shot:7 aim=tag1,0.2,0.4:1 shot:2 aim=tag1,0.2,0.4:1 shot:2" film tag-portrait 3 16 -tab 0 -pose tags
+  # Typing with the phone open upright (run 185, findings 8c and 12; no film in any posture had shown a word typed). The
+  # app puts the letters in through the field's own insertText (-typeDemo, LFMFilmType.swift) once a field has the keyboard;
+  # hitches.txt says "type demo: typed N of M letters, field kept and holds ..." or "FIELD LOST". Search: the row tapped,
+  # the page and its keyboard, "glass" a letter at a time with results under it, the first thing found opened, Back to the
+  # results as left. Then a new tag typed and added, and a question typed into the ask box at the foot of his page.
+  films_typing_ready
+  STEPS="aim=lib-search,0.3,0.19:7 shot:4 shot:5 aim=find1,0.4,0.4:1 shot:3 tap=0.06,0.04:2 shot:1 shot:3" film_typed type-search-portrait 3 34 -tab 2 -typeDemo glass
+  STEPS="aim=tag-field,0.35,0.3:7 shot:4 shot:6 aim=tag-add,0.9,0.3:1 shot:1 shot:3" film_typed type-tag-portrait 3 30 -tab 0 -pose tags -typeDemo "night drive"
+  STEPS="aim=ask-field,0.4,0.6:9 shot:4 shot:6 shot:3" film_typed type-ask-portrait 3 30 -tab 0 -panel 0 -pose ask -typeDemo "my top song"
+  # An artist he has never played, opened from Discover's first "for you" row (run 185, Opus 14: it opened on "yours" with
+  # nothing under it): the page leads with Last.fm's songs, and nothing on it moves after it lands.
+  STEPS="aim=rec1,0.3,0.3:8 shot:1 shot:2 shot:3 tap=0.06,0.04:2 shot:2" film new-artist-portrait 3 22 -hub discover
   # Last.fm gone (12-23 ship bar A9): Discover's pages from the phone's own copy, each saying so; a pull that brings nothing and
   # a love that can't be sent, each with its note.
   Y=0.6 STEPS="shot:12 fling:1 shot:2 flingback:1 side:2 shot:2 sideback:2 sideback:2 shot:3 pulllong:2 shot:2 shot:4" film down-walk-portrait 3 40 -hub discover -mockDown YES
@@ -102,6 +114,28 @@ films_upright() {
   STEPS="shot:6 aim=preset-the-past-3-days,0.3,0.34:1 shot:1 shot:3" film range-preset-portrait 3 16 -tab 1 -pose weeks
 }
 
+# The keyboard's first-use card ("Speed up your typing by sliding your finger across the letters", seen over the keys in run
+# 185's folded search-push) marked as seen before a typing film, in each place a simulator has kept that mark.
+films_typing_ready() {
+  local d k
+  for d in com.apple.keyboard.preferences com.apple.Preferences com.apple.keyboard.ContinuousPath; do
+    for k in DidShowContinuousPathIntroduction DidShowGestureKeyboardIntroduction; do
+      xcrun simctl spawn "$DEVICE" defaults write $d $k -bool true > /dev/null 2>&1 || true
+    done
+  done
+}
+
+# A typing film, then what the app said of it, into lands.txt beside the taps: the letters it put in and what the field
+# held at the end, or that the field was lost under the keyboard (an error: that is the fault the film is for).
+film_typed() {
+  film "$@"
+  local said; said=$(grep -hE "type demo: (typed|FIELD LOST|no field)" dist/hitches-$1.txt 2>/dev/null | tail -1)
+  case "$said" in
+    *"field kept"*) echo "TYPED $1: ${said#*type demo: }" >> dist/lands.txt;;
+    *) echo "::error::TYPING FILM $1: ${said:-the app said nothing of the typing}"; echo "TYPED WRONG $1: ${said:-nothing said}" >> dist/lands.txt;;
+  esac
+}
+
 # Folded, Windows Phone 7 and 8.
 films_folded() {
   folded
@@ -134,6 +168,10 @@ films_folded() {
   Y=0.6 STEPS="side2:6 shot:2 side2:2 shot:2 sideback2:2 shot:2 sideback2:2 shot:2" film pivot-quick 1 24 -tab 1
   Y=0.6 STEPS="side:6 shot:2 edgeslow:2 shot:1 shot:3" film edge-back-pivot 1 18 -hub discover
   STEPS="tap=0.15,0.19:6 shot:2 shot:3 edgeslow:3 shot:2" film search-push 1 20 -tab 2
+  # Typed, folded (run 185, 8c): "glass" into search with its results, the first opened, Back to the results; a new tag.
+  films_typing_ready
+  STEPS="aim=lib-search,0.15,0.19:7 shot:4 shot:5 aim=find1,0.4,0.45:1 shot:3 tap=0.895,0.29:2 shot:1 shot:3" film_typed type-search 1 34 -tab 2 -typeDemo glass
+  STEPS="aim=tag-field,0.35,0.35:7 shot:4 shot:6 aim=tag-add,0.85,0.35:1 shot:1 shot:3" film_typed type-tag 1 30 -tab 0 -pose tags -typeDemo "night drive"
   STEPS="slow:10 shot:2 fling:2 shot:2 fling:2 shot:2 pull:2 flingback:2 flingback:2" film scroll-now 1 26 -tab 0 -panel 1
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2 flingback:2 flingback:2" film scroll-you 1 30 -tab 0
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2 flingback:2 flingback:2" film scroll-story 1 34 -tab 0 -panel 3
@@ -174,7 +212,7 @@ films_open() {
   # The press held long enough to be seen (#37), on a row and on a Start tile, and Back by the bar's button from each (#39).
   STEPS="aimpress=row1,0.72,0.62:7 shot:2 tap=0.948,0.22:2 shot:1 shot:2" film press-artist-open 3 18 -tab 1 -kind 0
   STEPS="shot:5 press=0.72,0.6:2 shot:2 tap=0.948,0.22:2 shot:1 shot:2" film press-tile-open 3 18 -hub home
-  STEPS="shot:5 tap=0.3,0.5:2 shot:1 shot:2 edgeslow:3 shot:1 shot:3" film home-open-back 3 24 -hub home
+  STEPS="shot:5 aim=tile-today,0.8,0.35:2 shot:1 shot:2 edgeslow:3 shot:1 shot:3" film home-open-back 3 24 -hub home
   Y=0.55 STEPS="shot:5 tap=0.2,0.5:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.73,0.33:2 shot:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.9,0.6:2 shot:3 tap=0.948,0.22:2 shot:3" film walk-hub-open 3 44 -hub home
   # W8.1's live tiles for a minute (#110, #28).
   Y=0.55 STEPS="shot:3 side:2 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-open-tiles 3 66 -hub home -startReset YES
@@ -195,6 +233,9 @@ films_open() {
   STEPS="shot:5 aimhold=tile-today,0.8,0.35:1 shot:2 aim=bar-resize,0.14,0.92:1 shot:1 aim=size-wide,0.16,0.72:1 shot:2 aimmove=tile-today,tile-profile:1 shot:2 aim=bar-done,0.93,0.92:1 shot:3" film start-edit-open 3 28 -hub home -startReset YES
   STEPS="shot:6 shot:8" film now-open-drift 3 18 -hub nowPlaying
   X=0.72 STEPS="fling:7 fling:1 shot:2 tap=0.15,0.13:2 shot:2" film top-tap-open 3 18 -tab 1
+  # Typed, open flat (run 185, 8c): the library's own box, results in the list beside it, the first opened, Back.
+  films_typing_ready
+  STEPS="aim=lib-field,0.15,0.3:7 shot:4 shot:5 aim=find1,0.7,0.35:1 shot:3 tap=0.948,0.22:2 shot:1 shot:3" film_typed type-search-open 3 34 -tab 2 -typeDemo glass
   STEPS="shot:6 fling:1 shot:2 tap=0.5,0.62:1 shot:2 shot:2" film date-pick-open 3 18 -tab 0 -pose date
   STEPS="shot:5 aim=send-now,0.17,0.86:1 shot:1 shot:2 shot:2" film send-now-open 3 14 -hub scrobbling -scrobbleState connected -mockQueue YES
   STEPS="shot:6 aim=preset-the-past-3-days,0.2,0.34:1 shot:1 shot:3" film range-preset-open 3 16 -tab 1 -pose weeks
