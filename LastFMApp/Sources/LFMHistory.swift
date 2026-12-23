@@ -500,8 +500,8 @@ actor HistoryDB {
         // Looked at for today. With more names to ask, or a rename the file refused (a play that landed meanwhile), the next
         // launch goes on.
         if !more, settled, asking.whole, namesOn { await db.setMeta("namesDay", "\(LocalDay.today)") }
-        // What was asked for in settings is done (as far as Last.fm answered).
-        if settled, namesOn { namesAwaited = false }
+        // What was asked for in settings is done (as far as Last.fm answered; not when it stopped answering).
+        if settled, namesOn, !asking.stopped { namesAwaited = false }
     }
 
     // Whether the history has been read back to a moment (all of it: from 0), for anything that shows a figure of his:

@@ -778,6 +778,14 @@ do {
         g.loveArtist = ""
         check(g.loveAs == "Old", "widget love: (control) an empty name is no name")
     }
+    // "Love this song" for a song the app has not handed over (it was in the back when the song came on): the app's own rule.
+    MainActor.assumeIsolated {
+        check(PlayingFacts.under("Old", "Unseen") == "Old", "widget love: (control) in the widget's process, a song not handed over goes under the player's name")
+        PlayingFacts.inApp = { a, t in Names.loveName(a, t, loved: [(artist: "New", title: "Unseen")], now: ["Old": "New"], sent: [:]) }
+        check(PlayingFacts.under("Old", "Unseen") == "New", "widget love: \"Love this song\" for a song not handed over yet finds the love there is", PlayingFacts.under("Old", "Unseen"))
+        check(PlayingFacts.under("Old", "Neither") == "Old", "widget love: (control) and one not loved goes under the player's name")
+        PlayingFacts.inApp = nil
+    }
     // (The record for the app stays under the player's name: that is what the app looks its presses up by.)
     let list = WidgetLoves.adding(.init(artist: "Old", title: "Song", loved: false, at: 10), to: [.init(artist: "old", title: "song", loved: true, at: 5)], now: 20)
     check(list.count == 1 && list.first?.artist == "Old" && list.first?.loved == false, "widget love: (control) the press is kept for the app under the player's name, the newest for the song")
@@ -799,7 +807,8 @@ do {
     check(ask.took(true) && ask.whole, "names: (control) an answer, and the asking goes on whole")
     check(ask.took(false) && !ask.whole, "names: one name that fails is passed over, and the day is not marked")
     check(ask.took(true) && ask.took(false) && ask.took(false) && !ask.whole, "names: failures that are not three in a row do not stop the asking")
-    check(!ask.took(false), "names: three failures in a row stop the asking")
+    check(!ask.stopped, "names: (control) and it is not said to have stopped")
+    check(!ask.took(false) && ask.stopped, "names: three failures in a row stop the asking")
     var one = Names.Asking()
     _ = one.took(false); _ = one.took(false); _ = one.took(true)
     check(one.took(false) && one.took(false) && !one.took(false), "names: (control) an answer between starts the count again")

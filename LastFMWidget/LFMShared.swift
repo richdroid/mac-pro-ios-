@@ -149,6 +149,13 @@ struct PlayingFacts: Codable, Equatable {
         if let f = facts, f.artist == artist, f.title == title { return f.loveAs }
         return given.flatMap { $0.isEmpty ? nil : $0 } ?? artist
     }
+    // For "Love this song" (Siri, Shortcuts, the Action button), which asks the player and can name a song the app has not
+    // handed over: the app's own rule (Loves.name), set as the app starts, since the intent runs in its process. nil in the
+    // widget's process, where only the song handed over is known.
+    @MainActor static var inApp: ((_ artist: String, _ title: String) -> String)?
+    @MainActor static func under(_ artist: String, _ title: String) -> String {
+        sends(artist: artist, title: title, given: inApp?(artist, title), facts: read())
+    }
 
     // Still on: playing, and not past its end (with a minute's grace for a pause the app didn't see).
     func current(now: Date = Date()) -> Bool {
@@ -453,9 +460,9 @@ struct LoveNowPlayingIntent: AppIntent {
         let seen = PlayingFacts.read().flatMap { $0.current() ? (artist: $0.artist, title: $0.title) : nil }
         guard let on = await MainActor.run(body: { PlayerNow.song() }) ?? seen else { return .result(dialog: "Nothing's playing.") }
         guard let s = LastFMSigner.read() else { return .result(dialog: "Open the app and connect your profile first.") }
-        // Sent under the name the love is under, when the app handed this song over with one (PlayingFacts.loveArtist); a song
-        // it has not seen yet goes under the player's name. Kept for the app under the player's name either way.
-        let under = PlayingFacts.sends(artist: on.artist, title: on.title, given: nil, facts: PlayingFacts.read())
+        // Sent under the name the love is under, for a song the app has handed over and for one it has not (PlayingFacts.under).
+        // Kept for the app under the player's name either way.
+        let under = await PlayingFacts.under(on.artist, on.title)
         guard await s.love(true, artist: under, title: on.title) else { return .result(dialog: "That didn't go through. Try again in a moment.") }
         WidgetLoves.confirmed(artist: on.artist, title: on.title, loved: true, at: at)
         WidgetCenter.shared.reloadTimelines(ofKind: "now")

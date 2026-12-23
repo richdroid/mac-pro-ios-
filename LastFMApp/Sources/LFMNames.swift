@@ -430,10 +430,11 @@ extension Names {
     struct Asking {
         private(set) var whole = true
         private var row = 0
+        var stopped: Bool { row >= 3 }
         mutating func took(_ answered: Bool) -> Bool {
             if answered { row = 0; return true }
             whole = false; row += 1
-            return row < 3
+            return !stopped
         }
     }
     // What the row in settings says, for the rename itself: switched off while the names were being asked about (the

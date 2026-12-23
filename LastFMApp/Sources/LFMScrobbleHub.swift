@@ -310,7 +310,7 @@ struct ScrobbleSettingsPage: View {
     private var namesLine: String {
         let h = HistorySync.shared
         if h.namesWorking { return h.namesOn ? "Combining spellings…" : "Separating spellings…" }
-        if h.namesOn, h.namesAwaited { return "Not combined yet. It will be at the next refresh." }
+        if h.namesOn, h.namesAwaited { return "Not combined yet. It will be the next time you open the app." }
         return h.namesOn ? "Different spellings of an artist count as one, as on Last.fm" : "Each spelling counts as its own artist"
     }
     private var libraryOK: Bool { LastFM.shared.mock ? account.signedIn : Scrobbler.shared.library == .authorized }
