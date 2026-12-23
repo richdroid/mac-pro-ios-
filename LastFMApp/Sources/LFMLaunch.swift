@@ -128,13 +128,15 @@ import ImageIO
         settling = true
         Task { @MainActor in
             defer { settling = false }
-            for _ in 0..<6 {
+            for n in 0..<6 {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 guard UIApplication.shared.applicationState == .active,
                       let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
                 if FileManager.default.fileExists(atPath: Self.file(win.bounds.size).path) { return }
-                // Not under his finger, nor in the first moments after one.
-                if TouchClock.shared.fingers == 0, Date().timeIntervalSince(TouchClock.shared.lastTouch) > 2, take("home at rest") { return }
+                // Not under his finger, nor in the first moments after one; and with its covers in (the first two looks wait
+                // for them: a picture of flat squares would be the next opening's first frame).
+                if TouchClock.shared.fingers == 0, Date().timeIntervalSince(TouchClock.shared.lastTouch) > 2,
+                   ArtWait.count == 0 || n >= 2, take("home at rest") { return }
             }
         }
     }
