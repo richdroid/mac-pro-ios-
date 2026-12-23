@@ -516,10 +516,18 @@ struct PaceBody: View {
                     Text("this week").font(.zune(size: 12)).lineLimit(1)
                     if entry.seen == nil { WWait() }
                     else { Text(plays.map { $0.formatted() } ?? " ").font(.zune(size: 22, .medium)).monospacedDigit().widgetAccentable() }
-                    if let p { Text(change(p)).font(.zune(size: 12)).monospacedDigit() }
+                    // One whole line, as the Home Screen's says it ("↑ 15%"); the dashed band beside it is his usual. It was
+                    // "15% above usual", which broke after "above" and filled the widget to both edges (the finish pass's
+                    // drawing, 12-23: nothing is cut short or broken mid-phrase).
+                    if let p {
+                        Text("\(p.delta >= 0 ? "↑" : "↓") \(Int((abs(p.delta) * 100).rounded()))%").font(.zune(size: 12)).monospacedDigit().lineLimit(1).fixedSize()
+                            .accessibilityLabel(change(p))
+                    }
                 }
                 if let p { PaceChart(pace: p, line: .white).frame(maxWidth: .infinity) }
             }
+            // From the leading edge with or without the chart (with none, the two lines stood in the widget's middle).
+            .frame(maxWidth: .infinity, alignment: .leading)
         default:
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
