@@ -3073,6 +3073,7 @@ struct TinkerTab: View {
     @EnvironmentObject var model: ChumbyModel
     @Environment(\.colorScheme) private var scheme
     @State private var newAccount = ""
+    @FocusState private var accountFocused: Bool
     @State private var confirm: String?
     @State private var address = ""
     @State private var connection = false
@@ -3142,6 +3143,16 @@ struct TinkerTab: View {
                 TextField("", text: $newAccount, prompt: Text("Add an account").font(.body.weight(.semibold)).foregroundColor(ChumbyPalette.acc(dark)))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .submitLabel(.done).onSubmit(addAccount)
+                    .focused($accountFocused)
+                    // For the build's film (12-23): the keyboard up in this field, words typed, and down again; open upright it used to
+                    // throw the page to its top (PaneReader read the shorter window as turned sideways).
+                    .task {
+                        guard ChumbyModel.pose == "typing" else { return }
+                        try? await Task.sleep(nanoseconds: 5_000_000_000); accountFocused = true
+                        try? await Task.sleep(nanoseconds: 3_500_000_000)
+                        for c in "sample" { newAccount.append(c); try? await Task.sleep(nanoseconds: 180_000_000) }
+                        try? await Task.sleep(nanoseconds: 3_500_000_000); accountFocused = false; newAccount = ""
+                    }
             } icon: { Image(systemName: "plus.circle.fill").font(.body.weight(.semibold)).foregroundStyle(ChumbyPalette.acc(dark)) }
                 .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
             if let f = model.failed("twset") { FailNote(text: f) }

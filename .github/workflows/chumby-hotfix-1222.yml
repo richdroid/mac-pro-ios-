@@ -110,6 +110,12 @@ jobs:
               stoprec
               T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
             done
+            # Typing in a field (the X widget's account), in this posture.
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/typing-$P.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 4 -pose typing || true
+            sleep 26; stoprec
+            T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
           done
           # Dark, upright (his main posture): his usual case, and the note.
           xcrun simctl ui "$DEVICE" appearance dark
