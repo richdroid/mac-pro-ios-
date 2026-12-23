@@ -73,16 +73,25 @@ struct StremioStream: Decodable, Identifiable, Hashable {
     // From the Mac: a file named as a dub of a title made in English, and one that was sent lately and never played.
     var dubbed: Bool?
     var stalled: Bool?
+    // From the Mac: a file so big it may stutter on this TV, and the row's place among those the TV may be given without his
+    // choosing (0 is the first). A Mac from before 12-23 sends neither.
+    var huge: Bool?
+    var place: Int?
     var id: String { token }
     // Not a stream yet: the Mac picks it from the title (play-stream `pick`), for a throw whose list wasn't in hand.
     static let pick: StremioStream = try! JSONDecoder().decode(StremioStream.self, from: Data(#"{"token":"","addon":"","name":"","description":""}"#.utf8))
     var isPick: Bool { token.isEmpty }
-    // Where it stands among those the TV may be given without his choosing (ShelfSend.best): the size by the Mac's word for its
-    // quality, else by its name; a dub after every original.
+    // Where it stands among those the TV may be given without his choosing (ShelfSend.best), when the Mac hasn't said: the size
+    // by the Mac's word for its quality, else by its name; a dub after every original.
     var tvStep: Int {
         let q = ((quality ?? "").isEmpty ? name : quality!).lowercased()
-        let size = ["2160", "4k", "uhd", "1440"].contains { q.contains($0) } ? 2 : q.contains("1080") ? 0 : q.contains("720") ? 1 : 3
-        return size + (dubbed == true ? 4 : 0)
+        let size = ["2160", "4k", "uhd", "1440"].contains { q.contains($0) } ? 2 : q.contains("1080") ? (huge == true ? 3 : 0) : q.contains("720") ? 1 : 4
+        return size + (dubbed == true ? 5 : 0)
+    }
+    // Marked huge by the Mac's own limit where it hasn't said so itself: over 25 GB a film, 7.5 GB an episode.
+    func sized(for type: String) -> StremioStream {
+        guard huge == nil, let gb, gb > (type == "series" ? 7.5 : 25) else { return self }
+        var s = self; s.huge = true; return s
     }
     // "2.1 GB · Ready now". Where it came from is added only to tell apart two rows that would otherwise read the same.
     var size: String? { gb.flatMap { $0 > 0 ? ($0 < 1 ? "\(Int($0 * 1024)) MB" : String(format: "%.1f GB", $0)) : nil } }
@@ -568,12 +577,15 @@ struct ShelfFlick: ViewModifier {
 @MainActor enum ShelfSend {
     // The one title (imdb/video) the next send starts over rather than resuming.
     static var restart: String?
-    // Best, for the TV: in the original language first, 1080p ("1080p for tv", Richard, 11-13), then 720p, 4K, and below 720p;
+    // Best, for the TV: the first by the Mac's own order, where it sent each row's place: it knows an add-on that is out of
+    // reach, which nothing here does. From a Mac that doesn't send it, the same order by the rows' own words:
+    // in the original language first, 1080p ("1080p for tv", Richard, 11-13), then 720p, 4K, a huge 1080p, and below 720p;
     // then a dub, by the same sizes. Within each, the list's own order. One that failed lately only when nothing else is left.
     // (A dub at any size came before the original in 4K for an hour: a Russian 480p was offered beside it, gate B on r35, D1.)
     // The Mac chooses by the same table (ci/start-tests/pick-cases.json). A row he picks himself never comes through here.
     static func best(_ found: [StremioStream], avoid: Set<String> = []) -> StremioStream? {
         let left = found.filter { !avoid.contains($0.token) }
+        if left.allSatisfy({ $0.place != nil }) { return left.min { $0.place! < $1.place! } }
         let fresh = left.filter { $0.stalled != true }
         // `min` keeps the first of equals.
         return (fresh.isEmpty ? left : fresh).enumerated().min { ($0.element.tvStep, $0.offset) < ($1.element.tvStep, $1.offset) }?.element
@@ -642,7 +654,7 @@ struct ShelfFlick: ViewModifier {
             if p >= 0.97, p < 0.99 { b["restart"] = true } else if p > 0.01, p < 0.97 { b["resume"] = (p * 1000).rounded() / 1000 }
         }
         let spare = list.filter { $0.token != stream.token && !avoid.contains($0.token) && $0.quality == stream.quality && $0.stalled != true
-            && (stream.dubbed == true || $0.dubbed != true) }.prefix(2).map(\.token)
+            && (stream.dubbed == true || $0.dubbed != true) && (stream.huge == true || $0.huge != true) }.prefix(2).map(\.token)
         if !spare.isEmpty { b["fallbacks"] = Array(spare) }
         return b
     }

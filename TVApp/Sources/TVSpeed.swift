@@ -34,7 +34,7 @@ final class StreamCache {
         let task = Task<[StremioStream]?, Never> {
             struct Answer: Decodable { let streams: [StremioStream] }
             guard let d = await TVBridge.data(address, timeout: 25) else { return nil }
-            return (try? JSONDecoder().decode(Answer.self, from: d))?.streams
+            return (try? JSONDecoder().decode(Answer.self, from: d))?.streams.map { $0.sized(for: type) }
         }
         entries[k] = Entry(at: Date(), task: task)
         let s = await task.value

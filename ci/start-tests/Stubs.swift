@@ -18,7 +18,7 @@ struct MediaItem: Hashable {
     }
 }
 struct StremioStream: Hashable {
-    var token: String, name = "", description = "", quality: String? = "1080p", dubbed: Bool? = nil, stalled: Bool? = nil
+    var token: String, name = "", description = "", quality: String? = "1080p", dubbed: Bool? = nil, stalled: Bool? = nil, gb: Double? = nil, huge: Bool? = nil, place: Int? = nil
     var isPick: Bool { token.isEmpty }
 }
 struct StremioEpisode: Hashable { let id: String, season: Int, episode: Int, name: String, thumb: String }
