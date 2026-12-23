@@ -167,7 +167,7 @@ struct DatePickPage: View {
                         if from { RangeChoice.shared.fromDay = day } else { RangeChoice.shared.toDay = day }
                         dismiss()
                     } label: {
-                        Text("Done").font(.w8UI(15)).foregroundStyle(.white)
+                        Text("done").font(.w8UI(15)).foregroundStyle(.white)
                             .frame(minWidth: 120, minHeight: 34)
                             .overlay(Rectangle().strokeBorder(.white, lineWidth: 2))
                             .contentShape(Rectangle())

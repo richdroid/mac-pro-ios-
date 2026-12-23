@@ -183,6 +183,8 @@ struct PlayedRow<Lead: View>: View {
     @Environment(\.stripInset) private var strip
     let title: String
     let line: String
+    // What the line says where the whole of it won't fit (the first row beside Back, folded): never cut with dots.
+    var lineShort: String? = nil
     var mark: String? = nil
     var markTint: Color = Z.subtle
     var loved = false
@@ -200,7 +202,15 @@ struct PlayedRow<Lead: View>: View {
             VStack(alignment: .leading, spacing: 0) {
                 RowName(title, w8: w8)
                 HStack(spacing: 0) {
-                    Text(line.isEmpty ? " " : line).foregroundStyle(Z.subtle).lineLimit(1)
+                    if let lineShort {
+                        ViewThatFits(in: .horizontal) {
+                            Text(line).lineLimit(1)
+                            Text(lineShort).lineLimit(1)
+                        }
+                        .foregroundStyle(Z.subtle)
+                    } else {
+                        Text(line.isEmpty ? " " : line).foregroundStyle(Z.subtle).lineLimit(1)
+                    }
                     if beside, foldsMark, let mark { Text("  " + mark).foregroundStyle(markTint).lineLimit(1).fixedSize() }
                 }
                 .font(ListItem.line(w8)).monospacedDigit()
@@ -564,6 +574,20 @@ private struct W8SectionKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     var w8Section: Bool { get { self[W8SectionKey.self] } set { self[W8SectionKey.self] = newValue } }
 }
+// How far a page with its small capitals on Back's row has scrolled, up to 12 pt (nil elsewhere): the small capitals fade
+// out over those points, by the scroll itself, and only then is what scrolls up cut at the bar's foot (BarFade). They were
+// cut off whole in the frame the scroll began (run 186 hand-back; the black tray used to fade over them).
+@MainActor @Observable final class CapsTravel { var y: CGFloat = 0 }
+private struct CapsTravelKey: EnvironmentKey { static let defaultValue: CapsTravel? = nil }
+extension EnvironmentValues {
+    var capsTravel: CapsTravel? { get { self[CapsTravelKey.self] } set { self[CapsTravelKey.self] = newValue } }
+}
+struct CapsFade: ViewModifier {
+    @Environment(\.capsTravel) private var travel
+    func body(content: Content) -> some View {
+        content.opacity(travel.map { Double(1 - min(1, max(0, ($0.y - 2) / 8))) } ?? 1)
+    }
+}
 // Which of the hub's sections this is (0 the first; -1 outside a hub): a section enters whole, one step after the one before
 // it (WinJS enterPage; run 185 open flat, Opus O5: Charts' figures, then its second row of figures, then its list, each
 // part by its own count, 0.65 s for a page that was all there).
@@ -593,6 +617,7 @@ struct Page<C: View>: View {
     // A plain page of its own (search, a report, tags, the date picker, a biography) cuts what scrolls under Back's row
     // itself; a page that says `scrolled` is cut by whoever holds it (PageLayout, the any-time page), over both its panes.
     @State private var beneath = false
+    @State private var caps = CapsTravel()
     var body: some View {
         if capsRow && scrolled == nil { page.modifier(BarFade(on: beneath)) } else { page }
     }
@@ -639,9 +664,13 @@ struct Page<C: View>: View {
                 // Only at a real edge of the screen: open flat a page is a pane and its edge the seam (Richard, 11-26).
                 .scrollIndicators(paned || side.trailing > 0 ? .hidden : .automatic)
                 .onScrollPhaseChange { _, new in Store.shared.scrolling = new != .idle }
-                .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 2 } action: { _, v in
+                // (A capsRow page is cut once its small capitals have faded, 10 pt in; see CapsTravel.)
+                .onScrollGeometryChange(for: Bool.self) { [capsRow] in $0.contentOffset.y + $0.contentInsets.top > (capsRow ? 10 : 2) } action: { _, v in
                     if let scrolled, scrolled.wrappedValue != v { scrolled.wrappedValue = v }
                     if scrolled == nil, capsRow, beneath != v { beneath = v }
+                }
+                .onScrollGeometryChange(for: CGFloat.self) { min(12, max(0, $0.contentOffset.y + $0.contentInsets.top)) } action: { _, v in
+                    if capsRow { caps.y = v }
                 }
                 .onChange(of: top) { _, _ in withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } }
                 .environment(\.pageToTop, { withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } })
@@ -656,6 +685,7 @@ struct Page<C: View>: View {
             .environment(\.pageWidth, g.size.width + under)
             .environment(\.pageBleed, EdgeInsets(top: 0, leading: side.leading, bottom: 0, trailing: side.trailing - under))
             .environment(\.stripInset, under)
+            .environment(\.capsTravel, capsRow && TopBar.across() != nil ? caps : nil)
         }
     }
 }

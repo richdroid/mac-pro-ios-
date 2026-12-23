@@ -316,15 +316,31 @@ struct WeekHub: View {
     let title: String
     let list: [ArtistCount]
     @Environment(\.pageBleed) private var bleed
+    // A tile comes with its cover, never as a flat colour first (run 185, O6: three "on repeat" tiles stood as blank colour
+    // for a second on the profile hub): its place is kept, and it fades in when its picture is here, or after 2.5 s
+    // whatever it has. One already pictured (home has just shown the same covers) is there in the first frame.
+    @State private var pictured: Set<String> = []
+    @State private var late = false
     var body: some View {
         if !list.isEmpty {
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: title).padding(.horizontal, S.margin)
                 TileGrid(items: list) { k, a, w in tile(k, a, w) }
             }
+            .task { try? await Task.sleep(nanoseconds: Arrival.patience); if !late { Arrival.fade { late = true } } }
         }
     }
     private func tile(_ k: Int, _ a: ArtistCount, _ side: CGFloat) -> some View {
+        let ref = ArtRef(artist: a.name, album: a.album, url: a.image)
+        let here: Bool = late || pictured.contains(a.name) || ArtStore.shared.cached(ref, px: 400) != nil || ArtStore.shared.cachedNear(ref, px: 400) != nil
+        return tileBody(k, a, side)
+            .waits(for: here)
+            .task(id: a.image) {
+                if ArtStore.shared.cached(ref, px: 400) == nil { _ = await ArtStore.shared.image(ref, px: 400) }
+                if !pictured.contains(a.name) { Arrival.fade { pictured.insert(a.name) } }
+            }
+    }
+    private func tileBody(_ k: Int, _ a: ArtistCount, _ side: CGFloat) -> some View {
         Opens(route: .artist(a.name), zoom: "\(title)|\(a.name)") {
         VStack(alignment: .leading, spacing: S.pair) {
             ZStack(alignment: .bottomLeading) {

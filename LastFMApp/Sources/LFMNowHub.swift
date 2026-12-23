@@ -86,8 +86,21 @@ import SwiftUI
 // A page's worth of big numbers, Zune's way: the figure large and light, what it counts in small capitals under it.
 struct BigFigures: View {
     let items: [(String, String)]
+    // A grid that always stands below Back's box (under the cover, or under a page's first grid) runs the page's width
+    // folded, not short of the strip: "Mar 18, 2019" needs 162 pt a column, two of them 348, and short of the strip there
+    // were 322, so rank, first played, last played and listening ran down one column with the right half of the page empty
+    // (run 185, Opus 11). The page's width is 418: two across. In the other postures nothing changes.
+    var below = false
+    @Environment(\.stripInset) private var strip
+    @Environment(\.pageBleed) private var bleed
     var body: some View {
-        if !items.isEmpty { FigureGrid(items: items, size: 40).clearOfStrip() }
+        if !items.isEmpty {
+            if below {
+                FigureGrid(items: items, size: 40).padding(.trailing, strip > 0 ? 0 : (bleed.trailing > 0 ? ClearOfStrip.backOverhang : 0))
+            } else {
+                FigureGrid(items: items, size: 40).clearOfStrip()
+            }
+        }
     }
 }
 
@@ -142,7 +155,8 @@ struct NowPlayingHub: View {
         if store.trouble { TroubleNote().padding(.horizontal, S.margin).clearOfStrip() }
         if store.shown != nil {
             NowHero(layout: layout, titled: false).clearOfStrip()
-            NowFigures().padding(.horizontal, S.margin).clearOfStrip()
+            // Under the cover, so below Back's box: the page's width (BigFigures, below).
+            NowFigures().padding(.horizontal, S.margin)
             if let s = store.shown {
                 // Zune HD's now playing: the artist's name huge, faint and lowercase, drifting while the song plays, in a band
                 // of its own over the artists like them, so nothing is ever written across it.
@@ -165,7 +179,7 @@ struct NowFigures: View {
             // His plays of it and of the artist are the hero's own line; here his place and his first time with it.
             stats.trackStory.flatMap { st in st.rank.map { ("#\(number($0))", "of your \(number(st.of)) songs") } },
             stats.trackStory?.last.map { (ago($0), "last played") },
-        ].compactMap { $0 })
+        ].compactMap { $0 }, below: true)
         .animation(.easeOut(duration: 0.2), value: stats.key)
     }
 }
@@ -224,7 +238,7 @@ struct SongStats: View {
                     stats.track?.duration.map { (String(format: "%d:%02d", $0 / 60, $0 % 60), "length") },
                 ].compactMap { $0 }).padding(.horizontal, S.margin)
                 let when = WhenFigures.items(stats.trackStory, noun: "songs")
-                if !when.isEmpty { BigFigures(items: when).padding(.horizontal, S.margin) }
+                if !when.isEmpty { BigFigures(items: when, below: true).padding(.horizontal, S.margin) }
                 if let t = stats.track, t.listeners.map({ $0 > 0 }) == true, let mine = t.userPlays, mine > 0, let all = t.plays, all > 0 {
                     // How much of the world's listening to it is his.
                     let per = Double(all) / Double(max(t.listeners ?? 1, 1))
@@ -259,7 +273,7 @@ struct ArtistStats: View {
                     mine.flatMap { m in share(m, of: store.profile?.playcount ?? 0).map { ($0, "of your scrobbles") } },
                 ].compactMap { $0 }).padding(.horizontal, S.margin)
                 let when = WhenFigures.items(stats.artistStory, noun: "artists")
-                if !when.isEmpty { BigFigures(items: when).padding(.horizontal, S.margin) }
+                if !when.isEmpty { BigFigures(items: when, below: true).padding(.horizontal, S.margin) }
                 if let st = stats.artistStory, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? Z.magenta, known: ArtStore.shared.palette(s.art) != nil) }
                 if let st = stats.artistStory, !st.top.isEmpty {
                     VStack(alignment: .leading, spacing: S.head) {
@@ -291,7 +305,7 @@ struct AlbumStats: View {
                     mine.flatMap { m in share(m, of: store.profile?.playcount ?? 0).map { ($0, "of your scrobbles") } },
                 ].compactMap { $0 }).padding(.horizontal, S.margin)
                 let when = WhenFigures.items(stats.albumStory, noun: "albums")
-                if !when.isEmpty { BigFigures(items: when).padding(.horizontal, S.margin) }
+                if !when.isEmpty { BigFigures(items: when, below: true).padding(.horizontal, S.margin) }
                 if let tracks = stats.album?.tracks, !tracks.isEmpty {
                     let counts = Dictionary((stats.albumStory?.top ?? []).map { ($0.track.lowercased(), $0.plays) }) { a, _ in a }
                     let peak = max(counts.values.max() ?? 1, 1)
