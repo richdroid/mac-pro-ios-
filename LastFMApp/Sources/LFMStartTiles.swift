@@ -604,10 +604,22 @@ private extension Store {
         return (now, before)
     }
 }
+// The change on the stretch before, in Charts' and the report's own form and words (one wording for one thing):
+// "↑ 15%", set against it as "↑ 15% vs the week before"; a change that rounds to nothing is "level with the week before".
 private func change(_ now: Int, _ before: Int) -> String {
     guard before > 0 else { return "" }
     let p = Int((Double(now - before) / Double(before) * 100).rounded())
-    return p == 0 ? "level with before" : "\(p > 0 ? "↑" : "↓") \(abs(p)) %"
+    return p == 0 ? "level" : "\(p > 0 ? "↑" : "↓") \(abs(p))%"
+}
+// With the stretch named: "↑ 15% vs the week before", "level with the week before".
+private func changeVs(_ now: Int, _ before: Int, _ span: String) -> String {
+    let c = change(now, before)
+    return c.isEmpty ? "" : c == "level" ? "level with the \(span) before" : c + " vs the \(span) before"
+}
+// Beside words that already say which stretch ("this week · ↑ 15%"): the figure alone, or the level line whole.
+private func changeBeside(_ now: Int, _ before: Int, _ span: String) -> String {
+    let c = change(now, before)
+    return c == "level" ? "level with the \(span) before" : c
 }
 
 // His top artist this week, their photo (or their cover) full-bleed; on the back, the next two.
@@ -661,7 +673,7 @@ struct ReportLiveTile: View {
         LiveTile(id: "report\(days)", name: name, fill: backdrop.map { tileColor($0) } ?? (days == 7 ? Z.magenta : Color(red: 0.36, green: 0.16, blue: 0.62)),
                  w8Face: W8Face(icon: days == 7 ? "chart.bar.xaxis" : "calendar",
                                 header: known ? number(s.now) + " plays" : nil,
-                                body: !known ? name : (s.before > 0 ? change(s.now, s.before) + " on the " + (days == 7 ? "week" : "month") + " before" : "")
+                                body: !known ? name : (s.before > 0 ? changeVs(s.now, s.before, days == 7 ? "week" : "month") : "")
                                     + (days == 7 ? store.insights.week.first.map { "\nled by \($0.name)" } ?? "" : ""),
                                 picture: known || backdrop != nil, backdrop: backdrop)) {
             // The bars over the week's artist, darkened, never a big number on flat colour (Richard 12-04 "knockoff
@@ -678,7 +690,8 @@ struct ReportLiveTile: View {
             } else if days == 7, let a = store.insights.week.first {
                 TileWords(big: a.name, line: "led the week, \(number(a.plays)) plays", small: "week")
             } else {
-                TileWords(big: s.before > 0 ? change(s.now, s.before) : compact(s.now / max(days, 1)), line: s.before > 0 ? "on the month before" : "plays a day", small: "month")
+                TileWords(big: s.before > 0 ? change(s.now, s.before) : compact(s.now / max(days, 1)),
+                          line: s.before > 0 ? (change(s.now, s.before) == "level" ? "with the month before" : "vs the month before") : "plays a day", small: "month")
             }
         }
     }
@@ -694,13 +707,13 @@ struct TrendLiveTile: View {
         let known = store.insights.knows(days: 7)
         LiveTile(id: "trend", name: "scrobbles", fill: Color(red: 0.0, green: 0.45, blue: 0.47),
                  w8Face: W8Face(icon: "chart.line.uptrend.xyaxis", header: known ? number(s.now) : store.profile.map { compact($0.playcount) },
-                                body: known ? "this week" + (s.before > 0 ? "\n" + change(s.now, s.before) : "") : "scrobbles", picture: true,
+                                body: known ? "this week" + (s.before > 0 ? "\n" + changeBeside(s.now, s.before, "week") : "") : "scrobbles", picture: true,
                                 backdrop: store.recent.first?.art ?? store.insights.week.first.map { ArtRef(artist: $0.name, album: $0.album, url: $0.image) })) {
             TileBars(values: weeks, figure: store.profile.map { compact($0.playcount) } ?? "–")
         } back: {
             // The week's count only once the week is read; before, his total again (never a number it doesn't know).
             if known {
-                TileWords(big: number(s.now), line: "this week" + (s.before > 0 ? " · " + change(s.now, s.before) : ""))
+                TileWords(big: number(s.now), line: "this week" + (s.before > 0 ? " · " + changeBeside(s.now, s.before, "week") : ""))
             } else {
                 TileWords(big: store.profile.map { compact($0.playcount) } ?? "–", line: "scrobbles")
             }
