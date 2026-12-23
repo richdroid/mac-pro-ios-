@@ -140,8 +140,79 @@ enum ListItem {
     static func art(_ w8: Bool) -> CGFloat { w8 ? S.art : 60 }
 }
 
+// A name in a list: one line at the list's size, a step smaller (WP's 25.333 px) when it is long, and only then two lines, so
+// rows keep one height and a name is never cut (12-23, #116: "Winter Mirrors" wrapped at 32 px and every such row stood a
+// line taller than the ones round it).
+struct RowName: View {
+    let text: String
+    let w8: Bool
+    init(_ text: String, w8: Bool) { self.text = text; self.w8 = w8 }
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(text).font(ListItem.title(w8)).lineLimit(1)
+            Text(text).font(small).lineLimit(1)
+            Text(text).font(small).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
+        }
+        .foregroundStyle(.white)
+    }
+    private var small: Font { w8 ? .zune(size: 19, .light) : .zune(size: 25.333, .light) }
+}
+
+// A play in a list, the same everywhere one is listed: History's day and all plays, a friend's lately, the scrobble log and
+// what waits, his loved songs (Richard, 11-13: "spacin in what played … horrific"; #116: run 181 had rows of 72, 67.4, 67.2
+// and 64 pt with covers of 60 and 52 and names of 30, 25 and 20). One measure, WP's two-line list item (F2, animation and
+// type notes): the cover (or the time) 60 pt from the page's margin, 12 pt to the name, the name 30 over one line of 19 in
+// the subtle grey, 6 pt above and below, so rows stand 72 pt apart.
+// The time or state ends the row at the right margin; folded, where the side strip stands at the right, it follows the artist on
+// the line under the name instead, so a list never has a column of times running under Back.
+struct PlayedRow<Lead: View>: View {
+    @Environment(\.w8Section) private var w8
+    @Environment(\.stripInset) private var strip
+    let title: String
+    let line: String
+    var mark: String? = nil
+    var markTint: Color = Z.subtle
+    var loved = false
+    // "more" / "less": an album's run, opening in place.
+    var more: String? = nil
+    // Among a page's first rows, which may stand beside the strip's clock and Back.
+    var high = false
+    // Folded, whether the time or state goes on the line at all (a loved song's date gives way to his plays there).
+    var foldsMark = true
+    @ViewBuilder let lead: () -> Lead
+    var body: some View {
+        let beside = strip > 0
+        HStack(spacing: S.gap) {
+            lead().frame(width: ListItem.art(w8), alignment: .leading)
+            VStack(alignment: .leading, spacing: 0) {
+                RowName(title, w8: w8)
+                HStack(spacing: 0) {
+                    Text(line.isEmpty ? " " : line).foregroundStyle(Z.subtle).lineLimit(1)
+                    if beside, foldsMark, let mark { Text("  " + mark).foregroundStyle(markTint).lineLimit(1).fixedSize() }
+                }
+                .font(ListItem.line(w8)).monospacedDigit()
+            }
+            .layoutPriority(1)
+            Spacer(minLength: 0)
+            if loved { Image(systemName: "heart.fill").font(.system(size: 12)).foregroundStyle(S.accent).accessibilityLabel("Loved") }
+            if !beside, let mark { Text(mark).font(ListItem.line(w8)).monospacedDigit().foregroundStyle(markTint).lineLimit(1).fixedSize() }
+            if let more { Text(more).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1).fixedSize() }
+        }
+        .frame(maxWidth: .infinity, minHeight: ListItem.art(w8), alignment: .leading)
+        .modifier(HighRow(on: high && beside))
+        .padding(.vertical, S.row / 2)
+        .contentShape(Rectangle())
+    }
+}
+private struct HighRow: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View { if on { content.clearOfBox() } else { content } }
+}
+
 struct EntryRow: View {
     @Environment(\.w8Section) private var w8
+    @Environment(\.stripInset) private var strip
+    private var inLine: Bool { strip > 0 && trailing != nil && trailing != "new" }
     let e: Entry
     var showRank = true
     var context = "row"
@@ -161,8 +232,17 @@ struct EntryRow: View {
                 ArtView(e.art, px: 156, corner: 6).frame(width: ListItem.art(w8)).zoomSource("\(context)|\(e.id)")
                 VStack(alignment: .leading, spacing: 0) {
                     // Two lines before a name is ever cut short (review 2026-11-14, item 6: run 144 cut "Glass Har…" at WP's 32 px).
-                    Text(e.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.leading)
-                    if e.kind != .artists { Text(e.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
+                    RowName(e.title, w8: w8)
+                    // Folded, what a list says instead of plays ("last 2019", a date) follows the artist on this line, as the
+                    // played lists' times do (PlayedRow): at the right it left the names too little room beside the strip.
+                    if inLine, let trailing {
+                        HStack(spacing: 0) {
+                            if e.kind != .artists { Text(e.artist + "  ").lineLimit(1) }
+                            Text(trailing).lineLimit(1).fixedSize()
+                        }
+                        .font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle)
+                    }
+                    else if e.kind != .artists { Text(e.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
                     else if let s = e.secs { Text(duration(s)).font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle).lineLimit(1) }
                     if let peak, peak > 0, e.plays > 0 {
                         // His plays as a bar in the cover's colour against the list's most played: the row's width shows
@@ -178,12 +258,12 @@ struct EntryRow: View {
                 .layoutPriority(1)
                 Spacer(minLength: 8)
                 // His plays, the number alone (the list says what it counts); sorted by a date, the date leads.
-                VStack(alignment: .trailing, spacing: S.pair / 2) {
+                if !inLine { VStack(alignment: .trailing, spacing: S.pair / 2) {
                     Text(trailing ?? number(e.plays)).font(.zune(.title3, .light)).monospacedDigit().foregroundStyle(.white)
                     if trailing != nil, e.plays > 0 { Text(plays(e.plays)).font(.zune(.caption)).monospacedDigit().foregroundStyle(S.soft) }
                 }
                 .fixedSize()
-                .accessibilityLabel(trailing.map { "\($0), \(plays(e.plays))" } ?? plays(e.plays))
+                .accessibilityLabel(trailing.map { "\($0), \(plays(e.plays))" } ?? plays(e.plays)) }
             }
             .padding(.vertical, S.row / 2)
         }

@@ -242,6 +242,8 @@ struct RootView: View {
         .overlay { PinMenuLayer() }
         // WP's progress dots across the top edge while a refresh he asked for takes over half a second (Store.asking).
         .overlay(alignment: .top) { RefreshDots() }
+        // The short note when something he pressed didn't go through (LFMNote.swift).
+        .overlay(alignment: .top) { PressNoteBar() }
         .onOpenURL { links.open($0) }
         #if canImport(UIKit)
         .background { TouchHook().frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true) }

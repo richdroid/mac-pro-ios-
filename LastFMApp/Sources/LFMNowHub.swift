@@ -1,8 +1,8 @@
 import SwiftUI
 
 // Now playing, as its own hub (Richard, 2026-11-24: "I really want stats from, like, for example, how many listeners and
-// stuff … the song I'm listening to and everything"). Zune HD's Now Playing is the first page: the cover over his own
-// covers' wall, the artist's name drifting, the song in light type, and the numbers. Then the song, its artist and its
+// stuff … the song I'm listening to and everything"). Zune HD's Now Playing is the first page: the cover with
+// his history beside it, the artist's name drifting, the song in light type, and the numbers. Then the song, its artist and its
 // album, each a page of big numbers with labels: everyone's listeners and scrobbles, his plays, his first and last
 // scrobble, his rank among everything he plays and his share of his whole history, then the tags and what's like it.
 // Everything worked out on the phone from his plays where it can be; Last.fm's numbers asked once an hour.
@@ -116,18 +116,6 @@ struct NowPlayingHub: View {
                 if pane {
                     // Open flat, a Windows 8.1 hub: the song and its pages as sections (fable-audit-1209 fix 3).
                     W8Hub(title: playing ? "now playing" : "last played", sections: panels(.column, playing: playing), width: { $0 == 0 ? 420 : 480 })
-                } else if pane {
-                    FoldSplit {
-                        Page {
-                            VStack(alignment: .leading, spacing: S.section) {
-                                AppTitle(text: playing ? "now playing" : "last played").turnstile(0)
-                                hero(.column).turnstile(1)
-                            }.padding(.top, S.head)
-                        }
-                        .background(alignment: .top) { wall }
-                    } right: {
-                        Pager(.pivot, title: " ", page: Binding(get: { max(page, 1) }, set: { page = $0 }), top: 0, panels: Array(panels(.column, playing: playing).dropFirst()))
-                    }
                 } else {
                     Pager(.pivot, title: playing ? "now playing" : "last played", page: $page, top: 0,
                           panels: panels(sideways ? .short : size == .regular ? .wide : .column, playing: playing))
@@ -139,8 +127,7 @@ struct NowPlayingHub: View {
 
     private func panels(_ layout: NowHero.Layout, playing: Bool) -> [Panel] {
         var out = [Panel(0, playing ? "playing" : "played") {
-            VStack(alignment: .leading, spacing: S.section) { hero(layout) }
-                .background(alignment: .top) { wall }
+            VStack(alignment: .leading, spacing: S.section) { hero(layout, playing: playing) }
         }]
         out.append(Panel(1, "song") { SongStats() })
         out.append(Panel(2, "artist") { ArtistStats() })
@@ -148,22 +135,22 @@ struct NowPlayingHub: View {
         return out
     }
 
-    @ViewBuilder private func hero(_ layout: NowHero.Layout) -> some View {
+    // Playing looks as the idle page does (12-23, thing 3: the figures stood on a bright wall of covers and couldn't be read):
+    // the song's own ground, the cover, its name and artist under it on the page's left line, then the numbers. The wall of
+    // his covers is gone from here; Start's tiles have his covers.
+    @ViewBuilder private func hero(_ layout: NowHero.Layout, playing: Bool) -> some View {
         if store.trouble { TroubleNote().padding(.horizontal, S.margin).clearOfStrip() }
         if store.shown != nil {
             NowHero(layout: layout, titled: false).clearOfStrip()
             NowFigures().padding(.horizontal, S.margin).clearOfStrip()
-            if let s = store.shown { Later { MixView(artist: s.artist, center: s.art).padding(.horizontal, S.margin) } }
+            if let s = store.shown {
+                // Zune HD's now playing: the artist's name huge, faint and lowercase, drifting while the song plays, in a band
+                // of its own over the artists like them, so nothing is ever written across it.
+                if playing { MixName(text: s.artist, size: layout == .wide ? 88 : 72, moving: true).id(s.artist).padding(.bottom, -S.inner) }
+                Later { MixView(artist: s.artist, center: s.art).padding(.horizontal, S.margin) }
+            }
         } else {
             Text("Nothing played yet").font(.zune(.title3, .light)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin)
-        }
-    }
-
-    // Zune's Now Playing wall: his own covers behind what's on, in the playing cover's colour.
-    @ViewBuilder private var wall: some View {
-        if let s = store.shown, s.nowPlaying {
-            // Half a second after the page: the cover, the song and the head are the first frame, the wall comes behind.
-            Later { ArtWall(tint: (ArtStore.shared.palette(s.art) ?? Palette.from(name: s.artist + s.album)).vivid.color).transition(.opacity) }
         }
     }
 }
@@ -195,12 +182,12 @@ private struct StatsPage<C: View>: View {
                 if let open {
                     Opens(route: open) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(title).font(.zune(.title, .medium)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
+                            Text(title).font(.zune(.title, .light)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
                         }
                     }
                     .accessibilityHint("Opens its page")
                 } else {
-                    Text(title).font(.zune(.title, .medium)).foregroundStyle(.white).lineLimit(2)
+                    Text(title).font(.zune(.title, .light)).foregroundStyle(.white).lineLimit(2)
                 }
                 if let byline { Text(byline).font(.zune(.body)).foregroundStyle(Z.subtle).lineLimit(1) }
             }
