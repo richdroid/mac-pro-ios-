@@ -445,6 +445,8 @@ jobs:
               has flows || film search-typing-$p $D_ 14 $M -tab 6 -pose searchtype-sponge
               curl -s "$M/rawaystuck/reset?unknown=1" > /dev/null; film power-away-unknown-$p $D_ 26 $M/rawaystuck -tab 0 -press switch@9
             fi
+            # Round 35: Search typed open upright, where he holds it most.
+            if [ "$p" = upright ]; then has flows || film search-typing-$p $D_ 14 $M -tab 6 -pose searchtype-sponge; fi
             # Power on last night's "Asleep" with the TV really on, before the first reading (4 s late): held, then "Turning off…".
             curl -s $M/rpowerslow/reset > /dev/null; keptfilm power-kept-$p $D_ rasleep recent $M/rpowerslow -tab 0 -press power@1
             # The Sony coming on for 28 s: "Waking the TV…" throughout and no "still asleep" at 25 s.
@@ -522,13 +524,17 @@ jobs:
               # Round 35 (gate A on r34): a title's page opened from the Remote has the lip: the next episode's page, its card
               # thrown at a Mac that answers nothing from then on. The lip takes the card, says why it failed and has "Try again".
               FLICK_EXTRA="-pressFrom reading -press nextep@3" TAB=0 POSE=remotepage AFTER=20 flickfilm remote-page-$p rgodead $d 0 -0.25 0.10 0
-              # Round 34, folded: the TV going on to another episode by itself with a page open. S1 E3 by the next key: the page
+              # Round 34 (and open upright from round 35): the TV going on to another episode by itself with a page open. S1 E3 by the next key: the page
               # stays on it while the TV goes to S1 E4. The show's own card: its page goes with the TV, S1 E2 to S1 E3.
-              if [ "$p" = folded ]; then
-                curl -s "$M/rgoeson/reset?after=9&to=4" > /dev/null
-                EPISODES="S1 E3" TVGOESTO=1:4 film next-stays-$p $d 26 $M/rgoeson -tab 0 -pressFrom reading -press nextep@4
-                curl -s "$M/rgoeson/reset?after=9&to=3" > /dev/null
-                EPISODES="S1 E2,S1 E3" TVGOESTO=1:3 film show-follows-$p $d 24 $M/rgoeson -tab 3 -pose realseries
+              curl -s "$M/rgoeson/reset?after=9&to=4" > /dev/null
+              EPISODES="S1 E3" TVGOESTO=1:4 film next-stays-$p $d 26 $M/rgoeson -tab 0 -pressFrom reading -press nextep@4
+              curl -s "$M/rgoeson/reset?after=9&to=3" > /dev/null
+              EPISODES="S1 E2,S1 E3" TVGOESTO=1:3 film show-follows-$p $d 24 $M/rgoeson -tab 3 -pose realseries
+              # Round 35: the largest of the ordinary text sizes open upright, on the longest failure line.
+              if [ "$p" = upright ]; then
+                xcrun simctl ui "$DEVICE" content_size extra-extra-extra-large
+                AFTER=12 flickfilm flick-covered-big-$p fcovered $d 0 -0.25 0.10 0
+                xcrun simctl ui "$DEVICE" content_size large
               fi
             fi
             if has flows; then
@@ -572,6 +578,11 @@ jobs:
               turn_to 3 landscape
               has sweep && sweep 3 flat
               if has flick; then flickfilm flick-flat fnormal 3; throws 3 flat; SPOT=stream flickfilm stream-throw-flat fnormal 3 0 -0.25 0.10 0; fi
+              # Round 35: a failure and an episode chosen in the Remote's list, open flat.
+              if has flick; then
+                flickfilm flick-unreach-flat funreach 3 0 -0.25 0.10 0
+                SPOT=eprow POSE=episodes TAB=0 DWELL=0.05 flickfilm eprow-tap-flat repisode 3 0 0 0.03 1
+              fi
               if has flows; then film open-show-flat 3 14 $M -tab 3 -pose details; film music-flat 3 16 $M/rmint -tab 2; fi
               # Round 32: the notes' places and Power's turn beside the pad.
               if has presses; then D_=3; SECS=30 pressfilm press-fail-flat rpressfail -tab 0 -pressFrom reading -press next@5,play@10,power@15; SECS=26 pressfilm power-flat rpower -tab 0 -press power@9,power@17; SECS=30 pressfilm power-away-stuck-flat rawaystuck -tab 0 -press switch@9; fi
