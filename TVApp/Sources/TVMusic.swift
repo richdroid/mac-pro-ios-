@@ -40,7 +40,15 @@ struct MusicNowControls: View {
         VStack(spacing: 10) {
             // The bar keeps its place before there's anything true to show on it. From a recent kept reading it stands where
             // the song was, as the Remote's does, so the first reading moves only the times (gate A on r20, blocker 2).
-            if music.duration > 0 && (!model.staleStatus || model.keptFresh) { MusicProgress(music: model.barMusic(music)) } else { ProgressPlaceholder() }
+            // From an old kept reading the bar's place is empty until the first fresh one, and the bar then comes in over it
+            // on the turn's curve, as the cover does over the old one (pictureSwap): cut in, the new song's bar and time stood
+            // under last night's name and cover for the turn's first 0.25 s (gate A on r32, low: skip-music-upright
+            // 20.485-20.72 s).
+            let barUp = music.duration > 0 && (!model.staleStatus || model.keptFresh)
+            ZStack {
+                if barUp { MusicProgress(music: model.barMusic(music)).transition(.pictureSwap) } else { ProgressPlaceholder().transition(.pictureSwap) }
+            }
+            .settledAnimation(PictureTurn.curve, value: barUp, evenQuiet: true)
             // At the song's end with the TV still saying playing: an old word, shown stopped there.
             // Before the TV's first answer, what the kept reading said (⏸ for a song that was playing), as the Remote's ⏯ does,
             // never ▶ swapping to ⏸ a moment later (gate A on r7).
