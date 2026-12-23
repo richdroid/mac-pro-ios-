@@ -301,5 +301,39 @@ do {
     check(TasteMatch.score([], me) == 0, "taste: an empty list scores zero")
 }
 
+// The files behind the scrobbler (LFMKeep.swift, 12-23): written off the main thread, in the order asked for, the newest
+// contents last, all of it on disk after a drain, and a live play in the counts before the next catch-up reads them.
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lane-\(getpid())")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let log = dir.appendingPathComponent("log.json"), counts = dir.appendingPathComponent("counts.json")
+    let lane = FileLane("test")
+    for i in 0..<200 { lane.write(log) { Data("\(i)".utf8) } }
+    lane.drain()
+    check((try? String(contentsOf: log, encoding: .utf8)) == "199", "files: the newest contents are the ones kept")
+    // Counts taken, a play counted live, then read: the read is after both, whatever thread asked.
+    let taken: [UInt64: Int] = [1: 4, 2: 9]
+    lane.step { PlayCounts.write(taken, counts) }
+    lane.step { PlayCounts.countLive(1, base: 4, counts) }
+    let got = DispatchSemaphore(value: 0)
+    nonisolated(unsafe) var before: [UInt64: Int] = [:]
+    Task { before = await lane.value { PlayCounts.read(counts) }; got.signal() }
+    got.wait()
+    check(before == [1: 5, 2: 9], "files: catch-up reads the counts after a live play is in them", "\(before)")
+    // So the same play, its library count now risen, is not found a second time; without the step it would be.
+    let lib = [song(1, plays: 5, lastAgo: 60), song(2, plays: 9, lastAgo: 9000)]
+    check(ScrobbleRules.caughtUp(lib, before: before, now: now, queue: [], sent: []).isEmpty, "files: a play counted live is not caught up again")
+    check(ScrobbleRules.caughtUp(lib, before: taken, now: now, queue: [], sent: []).count == 1, "files: control, the counts before it would send it twice")
+    // Closed after the queue was written and before the counts were: the play is in the queue, and catch-up sees it there.
+    let started = Int(now.timeIntervalSince1970) - 60 - 210
+    let held = [PendingScrobble(artist: "Charli xcx", title: "Club classics 1", album: "Brat", albumArtist: "Charli xcx", started: started, duration: 210, how: "live", item: 1)]
+    check(ScrobbleRules.caughtUp(lib, before: taken, now: now, queue: held, sent: []).isEmpty, "files: closed between the queue and the counts, the play is still sent once")
+    // Counts never taken: a live play doesn't begin them (the first look must take every song's).
+    let none = dir.appendingPathComponent("none.json")
+    PlayCounts.countLive(3, base: 0, none)
+    check(PlayCounts.read(none).isEmpty, "files: a live play never begins the counts by itself")
+    try? FileManager.default.removeItem(at: dir)
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

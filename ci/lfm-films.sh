@@ -28,6 +28,10 @@ films_warm() {
 films_upright() {
   upright
   films_warm 3
+  # Opened as he opens it (A1, #32): first with nothing kept (the entrance), then again after it has been in the back, on the
+  # picture of home as last seen; and the first 25 s of it untouched, so everything the launch still does shows in the frame
+  # times (#42). Before any other film, on a simulator that has just been warmed.
+  STEPS="shot:1 shot:2 shot:6 away:1 relaunch:3 shot:1 shot:1 shot:3 shot:10 shot:10" film launch-home-portrait 3 44 -hub home
   # The first tap (#35, #25, #26, #34, #33): the artist's name flies from its row to the title's place; Back by a slow drag.
   STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-portrait 3 20 -tab 1 -kind 0
   # First and second visit in one launch: row 1's artist, Back by the bar's button, row 2's artist.
@@ -60,6 +64,10 @@ films_upright() {
   STEPS="shot:4 landscape:6 shot:2 partial:6 shot:2 open:6 shot:2 portrait:6 shot:2" film posture-home-inner 3 44 -hub home
   upright
   STEPS="shot:4 closed:6 shot:2 open:8 shot:2 portrait:6 shot:3" film posture-unfold-home 3 36 -hub home
+  # Folded shut and opened again on a page scrolled down (A6, #41: the same page and row after; #40: how long each takes).
+  # The outer display is filmed by posture-fold-page in films_folded; this one is the inner.
+  upright
+  STEPS="aim=row1,0.4,0.75:7 shot:2 slow:2 shot:2 closed:2 open:7 shot:1 shot:2 portrait:5 shot:3" film posture-unfold-page 3 40 -tab 1 -kind 0
 }
 
 # Folded, Windows Phone 7 and 8.
@@ -74,7 +82,10 @@ films_folded() {
   STEPS="shot:4 landscape:6 shot:2 portrait:6 shot:2" film posture-home 1 24 -hub home
   STEPS="landscape:6 shot:2 portrait:6 shot:2" film posture-now 1 22 -tab 0 -panel 1
   STEPS="landscape:8 shot:2 portrait:6 shot:2" film posture-artist 1 24 -tab 0 -pose artist
+  # Opened and shut on a page scrolled down, the outer display filmed (A6, #40, #41).
+  STEPS="aim=row1,0.4,0.75:7 shot:2 slow:2 shot:2 open:2 closed:8 shot:1 shot:2 shot:3" film posture-fold-page 1 34 -tab 1 -kind 0
   folded
+  STEPS="shot:1 shot:2 shot:6 away:1 relaunch:3 shot:1 shot:1 shot:3 shot:10 shot:10" film launch-home 1 44 -hub home
   STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-tiles 1 64 -hub home
   Y=0.6 STEPS="shot:8 sideback:1 shot:3 slow:1 shot:2 fling:1 shot:2 aim=apple1,0.8,0.4:2 shot:3" film friends-walk 1 30 -hub discover
   STEPS="aim=heart,0.5,0.4:6 aim=heart,0.5,0.4:1 aim=heart,0.5,0.4:1 shot:1 shot:3" film love 1 18 -tab 0 -pose track
@@ -189,13 +200,13 @@ films_publish() {
   (echo "$GITHUB_SHA films run $GITHUB_RUN_NUMBER $P$UPFAIL"; cat dist/lands.txt 2>/dev/null; cd small && ls -la *.mp4 2>/dev/null) > films-$P.txt
   { echo "$GITHUB_SHA hitches run $GITHUB_RUN_NUMBER $P"; for f in dist/hitches-*.txt; do [ -f "$f" ] && echo "$(basename "$f" .txt | sed 's/^hitches-//') $(head -1 "$f")"; done; } > hitches-$P.txt
   # Tap to first motion and to the page, film by film, where they can be read at a glance.
-  { echo "$GITHUB_SHA motion run $GITHUB_RUN_NUMBER $P"; grep -H -E 'turn .*(answers|moves|lands)|posture (fade|still up|turn done)|tile flip|love ' dist/hitches-*.txt 2>/dev/null | sed 's#^dist/hitches-##'; } > motion-$P.txt
+  { echo "$GITHUB_SHA motion run $GITHUB_RUN_NUMBER $P"; grep -H -E 'turn .*(answers|moves|lands)|posture (fade|still up|still in|turn begun|window at|no turn|turn done)|types |warm |memory |tile flip|love ' dist/hitches-*.txt 2>/dev/null | sed 's#^dist/hitches-##'; } > motion-$P.txt
   python3 -m pip install --quiet --break-system-packages pillow numpy 2>/dev/null || python3 -m pip install --quiet pillow numpy 2>/dev/null || true
   [ $P = upright ] && { python3 ci/home-offset.py dist posture-home-inner posture-unfold-home || true; }
   export SIM_ROOT=$(xcrun simctl list runtimes -j 2>/dev/null | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; print(r[-1]["bundlePath"]+"/Contents/Resources/RuntimeRoot" if r else "")' 2>/dev/null)
   ls dist/stalls-*.txt >/dev/null 2>&1 && python3 ci/lfm-stall-stacks.py sim-app/LastFM.app dist/stalls-*.txt > dist/stalls-read.txt 2>&1 || true
   for f in dist/stalls-*.txt; do [ -f "$f" ] || continue; n=$(basename "$f" .txt | sed 's/^stalls-//'); [ "$n" = read ] && continue; perl -e 'alarm shift; exec @ARGV' 300 python3 ci/lfm-stall-stacks.py sim-app/LastFM.app "$f" > dist/stacks-$n.txt 2>&1 || true; done
-  (cd dist && zip -q ../films-logs-$P.zip films.log publish.log lands.txt hitches-*.txt home-offset.txt stalls-*.txt stalls-read.txt stacks-*.txt 2>/dev/null || zip -q ../films-logs-$P.zip /dev/null)
+  (cd dist && zip -q ../films-logs-$P.zip films.log publish.log lands.txt launch-*.txt hitches-*.txt home-offset.txt stalls-*.txt stalls-read.txt stacks-*.txt 2>/dev/null || zip -q ../films-logs-$P.zip /dev/null)
   upload hitches-$P.txt motion-$P.txt films-logs-$P.zip films-$P.txt
   films_merge films; films_merge hitches; films_merge crashes
 }

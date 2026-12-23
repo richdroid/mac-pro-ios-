@@ -3,5 +3,5 @@
 set -e
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)
-swiftc -O -o "$T/rules" LastFMApp/Sources/LFMScrobbleRules.swift LastFMApp/Sources/LFMCalendar.swift LastFMApp/Sources/LFMTaste.swift LastFMApp/Tests/main.swift -module-name RulesTest
+swiftc -O -o "$T/rules" LastFMApp/Sources/LFMScrobbleRules.swift LastFMApp/Sources/LFMCalendar.swift LastFMApp/Sources/LFMTaste.swift LastFMApp/Sources/LFMKeep.swift LastFMApp/Tests/main.swift -module-name RulesTest
 "$T/rules"

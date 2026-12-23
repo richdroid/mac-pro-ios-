@@ -1590,11 +1590,17 @@ struct TitleMark: View { var body: some View { Color.clear } }
     static let shared = PostureHold()
     // The size the app is laid out at while the window turns (nil: the window's own).
     var frozen: CGSize?
+    // The size the app is given at rest (the window's less its safe area): what it is held at, so held it is offered the very
+    // size it has and lays nothing out again.
+    @ObservationIgnored var natural: CGSize?
+    nonisolated static let ended = Notification.Name("posture.hold.ended")
+    func hold() { if frozen == nil { frozen = natural } }
 }
 struct PostureFreeze: ViewModifier {
     func body(content: Content) -> some View {
         let f = PostureHold.shared.frozen
         content.frame(width: f?.width, height: f?.height)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { if PostureHold.shared.frozen == nil, $0.width > 100 { PostureHold.shared.natural = $0 } }
     }
 }
 #if canImport(UIKit)
@@ -1602,20 +1608,16 @@ struct PostureFreeze: ViewModifier {
     static let shared = PostureStill()
     private var cover: UIView?
     private var link: CADisplayLink?
-    private var releasedAt: CFTimeInterval = 0
     private var lastTick: CFTimeInterval = 0
     private var onTime = 0
     private var began: CFTimeInterval = 0
     private var beganCPU: Double = 0
-    private var gen = 0
     // The still fades into the new layout over 0.2 s, linear (run 176 review, #40: on the ease-out most of the fade fell
     // inside its first 0.1 s and the film showed one mixed frame, a cut; the review's ask, a true 0.2 s cross-fade).
     nonisolated static let fade = 0.2
-    // The still's one scale for this fold, chosen the first time it is fitted to the turned window and kept (run 176 review,
-    // #40: the still stepped through three or four sizes in half a second, posture-home 21.3-21.8, posture-inner 106.2-107.3:
-    // each later notice and each tick that found the cover off the window's size fitted it again at another scale).
-    private var scale: CGFloat?
-    private var fillK: CGFloat = 1
+    // When the turn's own animation was handed to the system, and when the app was let go to its new size (12-23, below).
+    private var turnAt: CFTimeInterval = 0
+    private var freed: CFTimeInterval = 0
     private var lastFit = ""
     // The size the still is actually drawn at on screen (its presentation, the system's own turn of the window included),
     // logged at each change (run 179 review: the "fit" lines logged two sizes, the films showed three or four).
@@ -1648,93 +1650,98 @@ struct PostureFreeze: ViewModifier {
     // pass, when the window has its new bounds, it is scaled to fill the new window (cropped, one scale, never shrunk,
     // never black), then cross-fades once the new layout has drawn. The libraries the first fold loaded (TextInputUI,
     // AutoFillUI, AutoFillCore) were loaded at idle on run 176 (it did not shorten the first fold; removed).
+    //
+    // 12-23 (#40, #105; run 180: 0.8-2.75 s from the notice to the fade, three sizes on film, a zoom before the turn). Two
+    // things changed.
+    // One: the order. The system lays the app out at its new size inside the turn's own set-up (prof-posture-home, stall at
+    // 55.85 s: 250 of 262 samples in _UIHostingView.layoutSubviews under _rotateWindowToOrientation), so nothing could move
+    // until the whole new page was made, and then the turn's 0.3-0.4 s still had to play: the two times added up. Now the app
+    // keeps its old size through that set-up (PostureHold, run 173's), so the turn starts at once over the still, and the
+    // moment its animation has been handed to the render server the app is laid out at the new size, beneath the still, while
+    // the turn plays. The two times overlap. (Run 173 held it until the turn reported done, 0.6-2.6 s; that was the fault.)
+    // Two: the size. The still is the screen as it was, life size and centred, from the first frame to the last: a window
+    // that turns takes it round with it, so there is no step at all, and what the old shape leaves uncovered in the new one
+    // is the page's own ground (Windows Phone's black, Windows 8's colour), not a picture zoomed to cover it.
     func begin(to size: CGSize, _ coordinator: UIViewControllerTransitionCoordinator) {
         guard let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
         let old = win.bounds.size
         // A small change (a keyboard, a bar) is no turn.
         guard abs(old.width - size.width) > 40 || abs(old.height - size.height) > 40 else { return }
-        gen += 1
         target = size
+        turnAt = 0; freed = 0
         if cover == nil {
             // The render server's own picture of the screen (no drawing on the main thread).
             guard let snap = win.snapshotView(afterScreenUpdates: false) else { return }
             let c = UIView(frame: win.bounds)
-            c.backgroundColor = .black
+            c.backgroundColor = W8.on ? UIColor(W8Theme.shared.pair.background) : .black
             c.isUserInteractionEnabled = true
-            // The cover follows the window's bounds; the tick keeps the still centred in it (at its one scale).
+            // The cover follows the window's bounds; the tick keeps the still centred in it.
             c.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             snap.bounds = CGRect(origin: .zero, size: old)
             snap.center = CGPoint(x: old.width / 2, y: old.height / 2)
             snap.isUserInteractionEnabled = false
-            // One size for the whole fold, from its first frame (run 179 review #40: life size until the window turned, then
-            // the fill scale, and the films showed two to four sizes): the scale that fills the window it is going to, set
-            // now and kept to the fade.
-            // Run 180 (posture-home 18.95-19.10): set at once it showed as a jump, the old screen cropped and zoomed before the
-            // window had begun to turn. Now life size until the turn, then grown to the fill scale inside the system's own
-            // turn animation: one continuous size change, never a step.
-            fillK = max(size.width / max(1, old.width), size.height / max(1, old.height)); scale = nil; lastFit = ""; lastDrawn = ""
+            lastFit = ""; lastDrawn = ""
             c.addSubview(snap)
             win.addSubview(c)
             cover = c
             began = CACurrentMediaTime(); beganCPU = ThreadCPU.ms()
             HitchLog.shared.note(String(format: "posture still up %.0fx%.0f to %.0fx%.0f", old.width, old.height, size.width, size.height))
         } else {
+            // A second notice for the same fold (the Duo's size, then its quarter turn): the same still, whole again.
             cover?.layer.removeAllAnimations(); cover?.alpha = 1
             if let c = cover { win.bringSubviewToFront(c) }
-            // A second notice for the same fold (the Duo's size, then its quarter turn): the one scale kept unless it no longer
-            // fills the window now coming, and then raised once.
-            if let o = cover?.subviews.first?.bounds.size, o.width > 0, o.height > 0 {
-                let need = max(size.width / o.width, size.height / o.height)
-                if need > fillK + 0.01 { fillK = need }
-                if let k = scale, k < need - 0.01 { scale = need }
-            }
         }
+        PostureHold.shared.hold()
         // Until the window turns: the screen exactly as it is.
         fit(win.bounds.size)
         CATransaction.flush()
-        PostureHold.shared.frozen = nil
         coordinator.animate(alongsideTransition: { [weak self] _ in
             // The turn's own pass: the window has its new bounds now.
             guard let self, let w = self.cover?.window else { return }
-            if self.scale == nil { self.scale = self.fillK }
             self.fit(w.bounds.size, animated: true)
+            self.turnAt = CACurrentMediaTime()
+            // The next turn of the main thread, once this one's animations are with the render server.
+            DispatchQueue.main.async { [weak self] in CATransaction.flush(); self?.free("turn begun") }
         }, completion: { [weak self] _ in self?.turned() })
-        release()
+        watch()
     }
-    // The still filling the window at its present shape: scaled to fill (cropped, one scale for both sides), centred.
+    // The app laid out at the window's own size, under the still.
+    private func free(_ why: String) {
+        guard cover != nil, freed == 0 else { return }
+        freed = CACurrentMediaTime(); onTime = 0
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) { PostureHold.shared.frozen = nil }
+        NotificationCenter.default.post(name: PostureHold.ended, object: nil)
+        HitchLog.shared.note(String(format: "posture %@, app let go at %.0f ms", why, (freed - began) * 1000))
+    }
+    // The still life size in the middle of the window at its present shape.
     private func fit(_ size: CGSize, animated: Bool = false) {
         guard let c = cover, let snap = c.subviews.first else { return }
-        // Life size until the window turns; then one scale, kept for the rest of the fold.
-        let k = scale ?? 1
-        // Each change of the still's scale or window logged (run 178 review, #40: the film shows the still at two to four
-        // sizes per fold while the log shows one still, so what resizes it is named next run: this fit, or the window).
-        let said = String(format: "%.3f %.0fx%.0f", k, size.width, size.height)
+        // Each change of the window under it logged (the films' check that the still has one size: "drawn" below never changes
+        // but by the turn itself).
+        let said = String(format: "%.0fx%.0f", size.width, size.height)
         if said != lastFit {
             lastFit = said
-            HitchLog.shared.note(String(format: "posture still fit k %@ at %.0f ms", said, (CACurrentMediaTime() - began) * 1000))
+            HitchLog.shared.note(String(format: "posture still in %@ at %.0f ms", said, (CACurrentMediaTime() - began) * 1000))
         }
-        if animated {
-            // Inside the turn's animation block: the size change rides the system's own turn.
+        let place = {
             c.frame = CGRect(origin: .zero, size: size)
-            snap.transform = CGAffineTransform(scaleX: k, y: k)
             snap.center = CGPoint(x: size.width / 2, y: size.height / 2)
-            return
         }
+        // Inside the turn's animation block the still's place rides the system's own turn.
+        if animated { place(); return }
         UIView.performWithoutAnimation {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             c.layer.removeAllAnimations(); snap.layer.removeAllAnimations()
-            c.frame = CGRect(origin: .zero, size: size)
-            snap.transform = CGAffineTransform(scaleX: k, y: k)
-            snap.center = CGPoint(x: size.width / 2, y: size.height / 2)
+            place()
             CATransaction.commit()
         }
     }
     private func turned() {
         HitchLog.shared.note(String(format: "posture turn done after %.0f ms", (CACurrentMediaTime() - began) * 1000))
     }
-    private func release() {
+    private func watch() {
         guard cover != nil else { return }
-        releasedAt = CACurrentMediaTime()
         lastTick = 0; onTime = 0
         link?.invalidate()
         let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
@@ -1746,8 +1753,6 @@ struct PostureFreeze: ViewModifier {
         let period = max(l.targetTimestamp - l.timestamp, 1.0 / 120)
         if lastTick > 0 { onTime = now - lastTick < period * 1.6 ? onTime + 1 : 0 }
         lastTick = now
-        // Laid out at the new size (the window has it), then two frames on time (its first frame drawn, the main thread
-        // free again), 0.1 s at least, or 1.5 s at most.
         let win = cover?.window
         let sized = win.map { abs($0.bounds.width - target.width) < 2 && abs($0.bounds.height - target.height) < 2 } ?? true
         if let c = cover, let snap = c.subviews.first, let ps = snap.layer.presentation(), let wl = c.window?.layer.presentation() {
@@ -1760,15 +1765,17 @@ struct PostureFreeze: ViewModifier {
         if let c = cover, let w = win, let snap = c.subviews.first,
            abs(c.bounds.width - w.bounds.width) > 0.5 || abs(c.bounds.height - w.bounds.height) > 0.5
             || abs(snap.center.x - c.bounds.midX) > 0.5 || abs(snap.center.y - c.bounds.midY) > 0.5 { fit(w.bounds.size) }
-        // Six frames on time (0.1 s) after the new layout is in: the layout's own late passes (the hub's tiles placed for a
-        // passing size, then for the real one) are over before the fade, so the fade shows the page at rest, never a
-        // partial one that then jumps (run 176 review: Start stood with its tiles in another arrangement, then cut).
-        guard (sized && onTime >= 6 && now - releasedAt > 0.1) || now - releasedAt > 1.5 else { return }
+        // The window at its new size with no turn announced (a change of display brings no animation), or a turn never begun:
+        // the app let go now, so it can never be left at its old size.
+        if freed == 0, (sized && turnAt == 0 && now - began > 0.05) || now - began > 0.8 { free(sized ? "window at its size" : "no turn came"); return }
+        // The fade as soon as the new layout is on screen: three frames on time after the app was let go (the first made, the
+        // hub's late second pass, and one more), or a second and a half from then at most.
+        guard freed > 0, (sized && onTime >= 3) || now - freed > 1.5 else { return }
         l.invalidate(); link = nil
         guard let c = cover else { return }
         cover = nil
         downAt = now + Self.fade
-        HitchLog.shared.note(String(format: "posture fade after %.0f ms (%.0f ms from the turn) cpu %.0f ms", (now - releasedAt) * 1000, (now - began) * 1000, ThreadCPU.ms() - beganCPU))
+        HitchLog.shared.note(String(format: "posture fade after %.0f ms (%.0f ms from the app let go) cpu %.0f ms", (now - began) * 1000, (now - freed) * 1000, ThreadCPU.ms() - beganCPU))
         UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { c.alpha = 0 } completion: { _ in c.removeFromSuperview() }
     }
 }

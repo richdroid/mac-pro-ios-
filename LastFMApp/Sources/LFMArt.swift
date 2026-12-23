@@ -75,6 +75,9 @@ final class ArtStore: @unchecked Sendable {
         }
     }
 
+    // How much of it to keep decoded (MemoryBudget): lowered, what is over goes at once.
+    func keep(megabytes: Int) { images.totalCostLimit = megabytes * 1024 * 1024 }
+
     // Only what's in memory: for a view's first frame, so a cover seen before is there at once, never faded in again.
     func cached(_ ref: ArtRef, px: Int) -> CGImage? { images.object(forKey: "\(ref.key)@\(px)" as NSString)?.image }
     // The largest other size of it already decoded (the sizes the app draws covers at), for a first frame.
@@ -166,10 +169,24 @@ final class ArtStore: @unchecked Sendable {
             tries.append(u)
         }
         for u in tries { if let d = await fetch(u) { return d } }
-        if let u = await storeArt(ref) { return await fetch(px <= 300 ? u.replacingOccurrences(of: "1000x1000bb", with: "300x300bb") : u) }
-        return nil
+        if let u = await storeArt(ref), let d = await fetch(px <= 300 ? u.replacingOccurrences(of: "1000x1000bb", with: "300x300bb") : u) { return d }
+        // Nothing came (Last.fm or the network gone): this picture as kept at any other size, sharper or softer, before a
+        // stand-in (the warden's ten, 7: grey discs with Last.fm down for covers the phone already had).
+        return kept(ref)
     }
 
+    // Any copy of a picture on the disk: the other sizes of Last.fm's address, Apple's, then the one kept under the album.
+    private func kept(_ ref: ArtRef) -> Data? {
+        var tries: [String] = []
+        if let u = ref.url {
+            if let r = u.range(of: #"/i/u/[^/]+/"#, options: .regularExpression) { for s in ["770x0", "300x300", "ar0"] { tries.append(u.replacingCharacters(in: r, with: "/i/u/\(s)/")) } }
+            tries.append(u)
+        }
+        if let u = lock.withLock({ itunes[ref.key] }), !u.isEmpty { tries += [u, u.replacingOccurrences(of: "1000x1000bb", with: "300x300bb")] }
+        tries.append("album:" + ref.key)
+        for u in tries { if let d = try? Data(contentsOf: file(u)) { return d } }
+        return nil
+    }
     private func file(_ url: String) -> URL { dir.appendingPathComponent(SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined().prefix(40).description) }
     private func fetch(_ url: String) async -> Data? {
         let f = file(url)

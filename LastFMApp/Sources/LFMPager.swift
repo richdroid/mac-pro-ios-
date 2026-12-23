@@ -13,6 +13,8 @@ struct Panel: Identifiable {
     let content: AnyView
     init<V: View>(_ id: Int, _ header: String, @ViewBuilder _ content: () -> V) {
         self.id = id; self.header = header; self.content = AnyView(content())
+        // Its types, hidden behind the AnyView from the launch's walk of them, resolved off the main thread (LFMTypeWarm.swift).
+        if Thread.isMainThread { MainActor.assumeIsolated { TypeWarm.also(V.self) } }
     }
 }
 
