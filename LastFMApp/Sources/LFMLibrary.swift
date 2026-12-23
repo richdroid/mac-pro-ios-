@@ -443,16 +443,21 @@ struct LibrarySearchPage: View {
 struct OnLastFM: View {
     let query: String
     @State private var found: [Entry] = []
+    @State private var away = false
     var body: some View {
         VStack(alignment: .leading, spacing: S.head) {
             if !found.isEmpty {
                 SectionHead(text: "on last.fm")
                 VStack(spacing: 0) { ForEach(found) { e in EntryRow(e: e, showRank: false, context: "lastfm") } }
+            } else if away {
+                // Said, so an artist he has never played isn't taken for one that doesn't exist.
+                Text(Net.shared.online ? "Last.fm isn't answering, so only what you've played is searched." : "You're offline, so only what you've played is searched.")
+                    .font(.zune(size: 19)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
             }
         }
         .task(id: query) {
             let q = query.trimmingCharacters(in: .whitespaces)
-            guard q.count >= 2 else { found = []; return }
+            guard q.count >= 2 else { found = []; away = false; return }
             try? await Task.sleep(nanoseconds: 500_000_000)
             guard !Task.isCancelled else { return }
             async let a = try? LastFM.shared.call("artist.search", ["artist": q, "limit": "4"], fresh: 3600)
@@ -470,7 +475,7 @@ struct OnLastFM: View {
                 out.append(Entry(kind: .tracks, artist: x["artist"].text, album: "", track: x["name"].text, plays: 0, image: Scrobble.bestImage(x["image"])))
             }
             guard !Task.isCancelled else { return }
-            withAnimation(.linear(duration: W8.fadeIn)) { found = out }
+            withAnimation(.linear(duration: W8.fadeIn)) { found = out; away = ja == nil && jb == nil && jc == nil }
         }
     }
 }

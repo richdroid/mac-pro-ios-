@@ -113,7 +113,7 @@ struct TroubleNote: View {
             // (stills of 9747637, down / charts-down / now-down: the band with "hide" is not Windows Phone).
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 // Words only, wrapping inside its column (run 150 review B2: "and ther…" cut; F18: no SF glyphs).
-                Text(nothing ? "Last.fm isn't answering, and there's nothing saved for this yet." : "Last.fm isn't answering. Showing what it last said.")
+                Text((Net.shared.online ? "Last.fm isn't answering" : "You're offline") + (nothing ? ", and there's nothing saved for this yet." : ". Showing what it last said."))
                     .font(.zune(size: 19)).foregroundStyle(Z.subtle)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)

@@ -11,6 +11,9 @@ struct FriendPage: View {
     @State private var score: Double?
     @State private var both: [String] = []
     @State private var loaded = false
+    // Which of its questions Last.fm didn't answer: that is said, never "nothing played" of a friend who may be playing.
+    @State private var away: (lately: Bool, week: Bool, two: Bool) = (false, false, false)
+    private var gone: String { Net.shared.online ? "Last.fm isn't answering. Pull down to ask again." : "You're offline." }
     var body: some View {
         HubPivot(title: user.lowercased(), page: $page, panels: [
             Panel(0, "lately") { lately },
@@ -24,10 +27,11 @@ struct FriendPage: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: user) { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: PullRefresh.name)) { _ in Task { await load() } }
     }
     @ViewBuilder private var lately: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            if recent.isEmpty { if loaded { note("Nothing played lately.") } else { WPDots() } }
+            if recent.isEmpty { if loaded { note(away.lately ? gone : "Nothing played lately.") } else { WPDots() } }
             ForEach(Array(recent.enumerated()), id: \.element.id) { i, s in
                 Opens(route: .track(s), seed: s.art) {
                     // When, as his own history says it: the time today, the day before that.
@@ -41,7 +45,7 @@ struct FriendPage: View {
     }
     @ViewBuilder private func list(_ items: [Entry]) -> some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            if items.isEmpty { if loaded { note("No plays this week.") } else { WPDots() } }
+            if items.isEmpty { if loaded { note(away.week ? gone : "No plays this week.") } else { WPDots() } }
             ForEach(items) { e in EntryRow(e: e, context: "friend", peak: items.first?.plays) }
         }
         .padding(.horizontal, S.margin)
@@ -64,7 +68,7 @@ struct FriendPage: View {
                         }
                     }
                 }
-            } else if loaded { note("Not enough plays to compare yet.") } else { WPDots() }
+            } else if loaded { note(away.two ? gone : "Not enough plays to compare yet.") } else { WPDots() }
         }
         .padding(.horizontal, S.margin)
     }
@@ -80,6 +84,7 @@ struct FriendPage: View {
         async let theirs = try? LastFM.shared.call("user.gettopartists", ["user": user, "period": "overall", "limit": "100"], fresh: 86400)
         async let mine = try? LastFM.shared.call("user.gettopartists", ["period": "overall", "limit": "100"], fresh: 86400)
         let (jr, jw, jt, jm) = await (r, w, theirs, mine)
+        away = (jr == nil, jw == nil, jt == nil || jm == nil)
         let songs: [Scrobble] = (jr?["recenttracks"]["track"].array ?? []).compactMap { t in
             let title = t["name"].text, artist = t["artist"]["#text"].string ?? t["artist"]["name"].text
             guard !title.isEmpty else { return nil }

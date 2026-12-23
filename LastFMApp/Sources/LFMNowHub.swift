@@ -39,6 +39,7 @@ import SwiftUI
                 let (t0, t1) = await (ts, ti)
                 guard !Task.isCancelled else { return }
                 trackStory = t0; track = t1
+                if t1 == nil { key = "" }
             }
             return
         }
@@ -55,6 +56,9 @@ import SwiftUI
             guard !Task.isCancelled else { return }
             trackStory = t0; artistStory = a0; albumStory = s.album.isEmpty ? nil : l0
             track = t1; artist = a1; album = s.album.isEmpty ? nil : l1
+            // Last.fm didn't answer: this song isn't done with, so the next look (the page opened again) asks again. It was
+            // taken as answered, and a song begun underground kept its empty figures until another came on.
+            if t1 == nil { full = false; key = "" }
             // Then what's like it, and the leading tag's reach.
             var sims = await TrackInfo.similar(s)
             for k in sims.indices {
