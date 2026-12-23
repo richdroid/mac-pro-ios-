@@ -80,6 +80,14 @@ enum HistoryFile {
         return h
     }
 
+    // Whether a stretch read again from Last.fm may take the place of what is kept for it (HistorySync.recheck): only an
+    // answer that says how many plays the stretch holds and brought every one of them, and never nothing at all in place
+    // of plays that are kept. Anything less is added to what is kept, and takes nothing out.
+    static func whole(total: Int?, got: Int, kept: Int) -> Bool {
+        guard let total, total >= 0, got >= total else { return false }
+        return got > 0 || kept == 0
+    }
+
     // One question with one number for its answer; nil when it was refused. (The tests' and the standing's small asks.)
     static func number(_ db: OpaquePointer?, _ sql: String) -> Int? {
         var s: OpaquePointer?
@@ -89,4 +97,42 @@ enum HistoryFile {
         guard rc == SQLITE_ROW else { check(rc, db, String(sql.prefix(48))); return nil }
         return Int(sqlite3_column_int64(s, 0))
     }
+}
+
+// One catch-up (HistorySync.catchUp), its rules on their own so they can be tested: what has been played since the mark,
+// the newest play up to which every play is known to be kept.
+// The mark used to be "the newest play in the file", and the pages come newest first: with pages 1 and 2 kept and page 3
+// failed, the newest play had moved past everything on pages 3 to 8, and no later catch-up asked for them (the two
+// weeks read again at every launch healed only a hole younger than that). It also stopped after 49 pages and called
+// itself done, and took an answer with nothing in it for "nothing new". Now the mark is kept in the file and moves only
+// when a catch-up was whole: Last.fm said how many plays there are, every page came, and that many arrived.
+struct CatchUpRun {
+    // Asked from here (the mark, and one second).
+    let from: Int
+    private(set) var page = 1
+    private(set) var got = 0
+    private(set) var total: Int?
+    private(set) var newest: Int?
+    private(set) var whole = false
+    // Far more than any stretch away (400,000 plays); a run that reaches it is not whole.
+    static let most = 2000
+    init(mark: Int) { from = mark + 1 }
+    // A page's answer (nil: the request failed): its plays' times, and what Last.fm said of the stretch. Returns the next
+    // page to ask for, or nil when the run is over (`whole` then says how).
+    mutating func took(_ a: (uts: [Int], total: Int?, pages: Int?)?) -> Int? {
+        guard let a else { return nil }
+        if page == 1 { total = a.total }
+        got += a.uts.count
+        if let m = a.uts.max() { newest = max(newest ?? m, m) }
+        // The pages as Last.fm counts them now: plays that arrive while it is read push the oldest onto a further page.
+        if a.uts.isEmpty || page >= (a.pages ?? 1) {
+            if let total, total >= 0, got >= total { whole = true }
+            return nil
+        }
+        guard page < Self.most else { return nil }
+        page += 1
+        return page
+    }
+    // Where the mark stands after this run: moved to the newest play it brought only if it was whole.
+    var mark: Int { whole ? max(from - 1, newest ?? 0) : from - 1 }
 }
