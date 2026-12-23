@@ -463,6 +463,6 @@ struct MixView: View {
         ring = list
         if settled?.wrappedValue == false { settled?.wrappedValue = true }
         try? await Task.sleep(nanoseconds: 120_000_000)
-        withAnimation(still ? nil : .easeOut(duration: 0.3)) { shown = true }
+        withAnimation(still ? nil : .linear(duration: W8.fadeIn)) { shown = true }
     }
 }

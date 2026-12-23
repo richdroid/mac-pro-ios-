@@ -15,7 +15,7 @@ struct PaletteLoader: ViewModifier {
         content.task(id: refs.map(\.key).joined()) {
             var changed = false
             for r in refs where ArtStore.shared.palette(r) == nil { if await ArtStore.shared.palette(loading: r) != nil { changed = true } }
-            if changed { withAnimation(.easeOut(duration: 0.35)) { tick += 1 } }
+            if changed { withAnimation(.linear(duration: W8.fadeIn)) { tick += 1 } }
         }
     }
 }

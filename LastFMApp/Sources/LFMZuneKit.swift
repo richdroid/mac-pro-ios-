@@ -963,7 +963,7 @@ struct LiveTile<Front: View, Back: View>: View {
                 withAnimation(.timingCurve(0.1, 0.9, 0.2, 1, duration: W8.peek)) { face += 1 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek) { turned?(0) }
                 // The name back once the words have gone below the foot.
-                DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek * 0.8) { withAnimation(.easeOut(duration: 0.2)) { peeking = false } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek * 0.8) { withAnimation(.linear(duration: W8.fadeIn)) { peeking = false } }
             }
             return
         }

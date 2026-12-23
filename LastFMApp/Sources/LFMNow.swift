@@ -265,7 +265,7 @@ struct NowHero: View {
                             HStack(alignment: .top, spacing: S.figures) {
                                 art(s, playing).frame(width: 300)
                                 Group {
-                                    if let d = depth, let ds = depthSong { FigureGrid(items: figures(ds, d, ds.nowPlaying)).contentTransition(.opacity) }
+                                    if let d = depth, let ds = depthSong { FigureGrid(items: figures(ds, d, ds.nowPlaying)).contentTransition(.identity) }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .topLeading)
                             }
@@ -304,15 +304,18 @@ struct NowHero: View {
             // songs' names melting through each other: the 12-23 rule, which is newer than lastfm.md:128's "crossfades the
             // hero"). The ground behind still changes colour in its own time.
             .animation(nil, value: s.id)
-            .animation(.easeOut(duration: 0.3), value: depth)
             .task(id: "\(s.id)|\(HistorySync.shared.complete)") {
                 // Only from the whole of his history: a count from part of it would be a guess.
                 guard HistorySync.shared.complete else { depth = nil; depthSong = nil; return }
                 let median = LengthFill.shared.median
                 let t = await HistoryDB.reader.story(artist: s.artist, track: s.title, median: median)
                 let a = await HistoryDB.reader.story(artist: s.artist, median: median)
-                depth = Depth(id: s.id, track: t.plays, artist: a.plays, first: t.first)
-                depthSong = s
+                // The figures fade in where there were none (a late value: 250 ms, linear; animation-sources A38). A new
+                // song's take the last one's place in one frame: they were cross-faded, one song's counts through the other's.
+                withAnimation(depth == nil ? .linear(duration: W8.fadeIn) : nil) {
+                    depth = Depth(id: s.id, track: t.plays, artist: a.plays, first: t.first)
+                    depthSong = s
+                }
             }
         } else {
             VStack(alignment: .leading, spacing: S.head) {
@@ -486,7 +489,7 @@ struct DaySection: View {
             for ref in Set(plays.map(\.art)) where ArtStore.shared.palette(ref) == nil {
                 if await ArtStore.shared.palette(loading: ref) != nil { changed = true }
             }
-            if changed { withAnimation(.easeOut(duration: 0.35)) { colours += 1 } }
+            if changed { withAnimation(.linear(duration: W8.fadeIn)) { colours += 1 } }
         }
         .task {
             // The build's pose: an hour held, its songs showing.
