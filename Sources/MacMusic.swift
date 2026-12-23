@@ -40,6 +40,8 @@ struct MacSession: Decodable, Equatable {
     struct Takeover: Decodable, Equatable { var title: String?; var artist: String?; var storeId: String?; var since: Double? }
     var takeover: Takeover?
     var canTakeover: Bool?
+    // The speaker's link dropped, or the Mac's sound went elsewhere, while the music plays (a bridge from 12-23 on says).
+    var speakerLost: Bool?
 }
 // The older bridge's answer (before 11-28).
 struct MacMusicNow: Decodable, Equatable {
@@ -68,7 +70,9 @@ extension API {
         r.setValue("1", forHTTPHeaderField: "x-dash")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (d, _) = try await session.data(for: r)
+        let (d, resp) = try await session.data(for: r)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if Wire.noDashboard(code, d) || code == 401 || code == 403 { throw APIError.reply(code, d) }
         return try? JSONDecoder().decode(T.self, from: d)
     }
 }
@@ -185,6 +189,11 @@ final class MacMusicStore: ObservableObject {
         if let id = d.string(forKey: "macMusic.speakerID"), let name = d.string(forKey: "macMusic.speakerName") { speaker = .init(id: id, name: name, connected: nil) }
     }
     var on: Bool { s?.on == true }
+    // The Mac hasn't been heard on this for some seconds: the card is its last word, so the song's place stands still and
+    // the line says it waits, until the next reading (12-23: the bar ran on by the phone's clock with the Mac gone).
+    @Published private(set) var quiet = false
+    private var heardAt = Date.distantPast
+    static let quietAfter: TimeInterval = 6
     var phase: String { s?.phase ?? (on ? "playing" : "idle") }
     /** The card's live state: a session, or one that is ending or just ended. */
     var live: Bool { on || phase == "ending" || phase == "ended" }
@@ -204,12 +213,15 @@ final class MacMusicStore: ObservableObject {
         seq += 1; let mine = seq
         // The session with the Mac's volume (an AppleScript on the Mac) every 6 s; the light read, without it, between.
         // The first read is the light one, so the card comes up without waiting on that script (gate on 4021970).
-        let full = s != nil && (Date().timeIntervalSince(fullAt) > 6 || (s?.on == true && s?.volume == nil))
+        let full = s?.on == true && (Date().timeIntervalSince(fullAt) > 4 || s?.volume == nil)
         let began = Date()
         if full { fullAt = began }
-        var got: MacSession? = try? await model.api.macFeed(full ? "/api/mac/music/session" : "/api/mac/music/session?lite=1", timeout: 12)
+        var got: MacSession?, unknown = false
+        // The older route only for a Mac that doesn't know this one, never for one that was slow: asked in turn, a miss
+        // cost two time limits before the next reading.
+        do { got = try await model.api.macFeed(full ? "/api/mac/music/session" : "/api/mac/music/session?lite=1", timeout: 10); unknown = got == nil } catch {}
         var old = false
-        if got == nil, let o: MacMusicNow = try? await model.api.macFeed("/api/mac/music/now", timeout: 12), let ss = o.session {
+        if unknown, let o: MacMusicNow = try? await model.api.macFeed("/api/mac/music/now", timeout: 12), let ss = o.session {
             old = true
             got = MacSession(on: ss.on, phase: ss.on ? (o.state == "playing" ? "lyrics" : "playing") : "idle", speaker: ss.speaker, speakerConnected: ss.speakerConnected, speakerSay: ss.speakerSay,
                              speakerState: ss.speakerConnected == true ? "connected" : "off", song: o.title.map { .init(title: $0, artist: o.artist, playing: o.state == "playing") })
@@ -218,6 +230,7 @@ final class MacMusicStore: ObservableObject {
         if applied == 0 { MusicLog.note("first read back (\(full ? "full" : "light"), session \(got?.on == true))") }
         if let got {
             applied = mine
+            heardAt = Date(); if quiet { quiet = false }
             var g = got
             // The volume as the Mac read it only from a full read begun after the phone's last send; otherwise as last known.
             let trust = full && began > volSentAt
@@ -227,13 +240,21 @@ final class MacMusicStore: ObservableObject {
         }
         // The Mac's speakers: their own slower read (Bluetooth and Core Audio on the Mac), off the session's path. Every
         // session read used to wait for it, so the card moved only as often as the slowest probe answered.
-        if Date().timeIntervalSince(audioAt) > (on ? 30 : 15) { Task { await readAudio(model) } }
+        if Date().timeIntervalSince(audioAt) > (on ? 15 : 5) { Task { await readAudio(model) } }
     }
-    func readAudio(_ model: AppModel) async {
-        guard !audioReading else { return }
+    // The Mac answers the plain ask with what it read last, up to ten minutes ago, and reads again behind it: right for
+    // the first look, and followed at once by a fresh one (12-23: a speaker let go still read "Connected" after).
+    private var audioRead = false
+    func readAudio(_ model: AppModel, fresh: Bool = false) async {
+        if audioReading {
+            guard fresh else { return }
+            for _ in 0..<60 where audioReading { try? await Task.sleep(nanoseconds: 100_000_000) }
+        }
         audioReading = true; audioAt = Date(); defer { audioReading = false }
-        let began = Date()
-        guard let a: MacAudioList = try? await model.api.macFeed("/api/mac/audio", timeout: 25) else { return }
+        let began = Date(), first = !audioRead && !fresh
+        guard let a: MacAudioList = try? await model.api.macFeed("/api/mac/audio" + (first ? "" : "?fresh"), timeout: 15) else { return }
+        audioRead = true
+        if first { audioAt = .distantPast }
         // As he hears it: muted is 0. Never one read before his own last change.
         if let v = a.volume, began > volSentAt, !volSending, volPending == nil {
             let l = v.muted == true ? 0 : v.level
@@ -318,11 +339,24 @@ final class MacMusicStore: ObservableObject {
     }
     #endif
     func loop(_ model: AppModel) async {
+        // Arriving on a reading from before, the first new one has a moment to come before anything is said.
+        let from = Date().addingTimeInterval(2.5 - Self.quietAfter)
+        let watch = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                // Under the Mac's screen nothing is read, and nothing is late.
+                if model.screenOpen { heardAt = Date(); continue }
+                let q = on && Date().timeIntervalSince(max(heardAt, from)) > Self.quietAfter
+                if q != quiet, !Task.isCancelled { quiet = q }
+            }
+        }
+        defer { watch.cancel() }
         while !Task.isCancelled {
-            await read(model)
-            // Every 2 s while a session runs (the song's place, the phases), every 10 s otherwise.
-            let fast = live || phase == "connecting"
-            try? await Task.sleep(for: .seconds(fast ? 2 : 10))
+            let began = Date()
+            if !model.screenOpen { await read(model) }
+            // Every 2 s, a session or none: the light reading is what the Mac already knows, and music starting (his
+            // AirPlay from any app) took up to 10 s to show here.
+            try? await Task.sleep(nanoseconds: AppModel.rest(2, since: began))
         }
     }
     // Reads soon after a press, so what the Mac did lands in about half a second rather than at the next 2 s read.
@@ -338,16 +372,31 @@ final class MacMusicStore: ObservableObject {
             }
         }
     }
-    private func act(_ model: AppModel, _ key: String, _ path: String, _ body: [String: Any], want: Bool? = nil) async {
+    // `isSo`: whether a reading says the press happened, for one whose answer never came.
+    private func act(_ model: AppModel, _ key: String, _ path: String, _ body: [String: Any], want: Bool? = nil, isSo: (MacSession) -> Bool) async {
         guard !pending.contains(key) else { return }
         pending.insert(key); if let want { asked[key] = want }
         if sayFor == key { say = nil }
-        let a = try? await model.api.macDo(path, body, timeout: 45)
+        // Read while the Mac is at it: letting a speaker go or ending takes it several seconds, and its steps show.
+        kick(model)
+        let a = await model.api.macTell(path, body, timeout: 45)
+        take(a.session, model)
+        // The outputs as they are now, before the key stops waiting: with no session the speaker's state is theirs.
+        if key == "speaker", !on { await readAudio(model, fresh: true) }
+        if a.session == nil { await read(model) }
         pending.remove(key)
-        if a?.done == true { answered += 1; if sayFor == key { say = nil } } else { tell(key, a?.say ?? a?.error ?? "Couldn’t reach the Mac.", ok: false) }
-        await read(model)
+        let so = a.done || (a.unheard && !quiet && s.map(isSo) == true)
+        if so { answered += 1; if sayFor == key { say = nil } }
+        else { tell(key, a.unheard ? "No answer from the Mac yet. This card shows what it does." : a.say ?? a.error ?? LinkState.waiting.words, ok: false) }
         asked[key] = nil
         kick(model)
+    }
+    // The session as the Mac sent it with its answer: on the card in the same turn, no second trip for it.
+    private func take(_ g: MacSession?, _ model: AppModel) {
+        guard var g, !legacy, !g.on || g.song != nil || s?.song == nil else { return }
+        seq += 1; applied = seq; heardAt = Date()
+        if g.on { g.volume = s?.volume ?? g.volume }
+        apply(g, model, trustVolume: false)
     }
     private func tell(_ key: String, _ words: String, ok: Bool) {
         sayFor = key; say = words; sayOK = ok
@@ -362,22 +411,22 @@ final class MacMusicStore: ObservableObject {
         // During a session Lyrics only shows or hides them; with none it starts one (the older bridge: always that).
         let path = self.on && !legacy ? "/api/mac/music/lyrics" : "/api/mac/music/session"
         pending.insert("lyrics")
-        let a = try? await model.api.macDo(path, ["on": on], timeout: 45)
+        let a = await model.api.macTell(path, ["on": on], timeout: 45)
         pending.remove("lyrics")
-        if a?.done == true { answered += 1 } else { lyricsWish = nil; tell("lyrics", a?.say ?? a?.error ?? "Couldn’t reach the Mac.", ok: false) }
+        if a.done { answered += 1; lyricsWishAt = Date(); take(a.session, model) } else { lyricsWish = nil; tell("lyrics", a.unheard ? "No answer from the Mac yet. This card shows what it does." : a.say ?? a.error ?? LinkState.waiting.words, ok: false) }
         kick(model)
     }
     func speaker(_ model: AppModel, _ on: Bool) async {
-        if !legacy { await act(model, "speaker", "/api/mac/music/speaker", ["on": on], want: on); return }
+        if !legacy { await act(model, "speaker", "/api/mac/music/speaker", ["on": on], want: on) { ($0.speakerConnected == true) == on }; return }
         guard let sp = speaker else { return }
-        if !on, self.on { await act(model, "speaker", "/api/mac/music/session", ["on": false], want: false); return }
-        await act(model, "speaker", on ? "/api/mac/audio/select" : "/api/mac/audio/disconnect", ["id": sp.id], want: on)
-        Task { await readAudio(model) }
+        if !on, self.on { await act(model, "speaker", "/api/mac/music/session", ["on": false], want: false) { !$0.on }; return }
+        await act(model, "speaker", on ? "/api/mac/audio/select" : "/api/mac/audio/disconnect", ["id": sp.id], want: on) { ($0.speakerConnected == true) == on }
+        Task { await readAudio(model, fresh: true) }
     }
     func end(_ model: AppModel) async {
         // The phone's own Music AirPlaying this song is paused too: End is the end, not silence streamed to the Mac.
         if phoneHasSong { PhoneMusic.pause() }
-        await act(model, "end", "/api/mac/music/session", ["on": false])
+        await act(model, "end", "/api/mac/music/session", ["on": false]) { !$0.on }
     }
 
     // MARK: Volume
@@ -406,10 +455,10 @@ final class MacMusicStore: ObservableObject {
             volSentAt = Date(); volLastSent = level
             // With nothing playing there is no session to turn: the Mac's own volume, as Control's Sound does (moving it unmutes).
             let session = on
-            let a = session ? try? await model.api.macDo("/api/mac/music/volume", ["level": level], timeout: 10)
-                : try? await model.api.macDo("/api/mac/audio/volume", ["level": level, "muted": false], timeout: 10)
-            if a?.done == true { if session { s?.volume?.level = level } else { macVolume = Double(level) } }
-            else { volPending = nil; volLastSent = -1; volumeDraft = nil; tell("volume", a?.say ?? a?.error ?? "Couldn’t reach the Mac.", ok: false); break }
+            let a = session ? await model.api.macTell("/api/mac/music/volume", ["level": level], timeout: 10)
+                : await model.api.macTell("/api/mac/audio/volume", ["level": level, "muted": false], timeout: 10)
+            if a.done { if session { s?.volume?.level = level } else { macVolume = Double(level) } }
+            else { volPending = nil; volLastSent = -1; volumeDraft = nil; tell("volume", a.say ?? a.error ?? LinkState.waiting.words, ok: false); break }
         }
         volSending = false
         volHoldUntil = Date().addingTimeInterval(2.5)
@@ -465,15 +514,15 @@ final class MacMusicStore: ObservableObject {
             }
             unforesee(); tell(cmd, "Play it on your iPhone, or Keep Playing on Mac.", ok: false); return
         }
-        let a = try? await model.api.macDo("/api/mac/music/control", ["cmd": cmd], timeout: 10)
-        if a?.done == true { if sayFor == cmd { say = nil }; kick(model); return }
+        let a = await model.api.macTell("/api/mac/music/control", ["cmd": cmd], timeout: 10)
+        if a.done { if sayFor == cmd { say = nil }; kick(model); return }
         // The sender's remote didn't take it, and this iPhone is the one AirPlaying: its own Music does it instead.
         if s?.airplay == true, s?.remote == true, PhoneRoute.toMac, await PhoneMusic.authorize(), phoneHasSong {
             switch cmd { case "next": PhoneMusic.next(); case "previous": PhoneMusic.previous(); default: PhoneMusic.playPause() }
             kick(model); return
         }
         unforesee()
-        tell(cmd, a?.say ?? a?.error ?? "Couldn’t reach the Mac.", ok: false)
+        tell(cmd, a.say ?? a.error ?? LinkState.waiting.words, ok: false)
         kick(model)
     }
 
@@ -488,20 +537,23 @@ final class MacMusicStore: ObservableObject {
         defer { pending.remove("continue") }
         guard await PhoneMusic.authorize() else { tell("continue", "Allow Apple Music for Mac Pro in Settings first.", ok: false); return }
         let prepAt = Date()
-        guard let prep: MacContinue = try? await model.api.macPost("/api/mac/music/continue", ["step": "prepare"], timeout: 30), prep.ok == true else {
-            tell("continue", "The Mac couldn’t say what’s playing.", ok: false); return
+        let (asked, why): (MacContinue?, String?) = await ask(model, "/api/mac/music/continue", ["step": "prepare"], 30)
+        guard let prep = asked, prep.ok == true else {
+            // The Mac's own reason ("Nothing is playing on the Mac.", a song Apple Music doesn't have), or why it gave none.
+            tell("continue", asked?.say ?? why ?? "The Mac couldn’t say what’s playing.", ok: false); return
         }
         if prep.mode == "sender" || phoneHasSong {
             pickRoute += 1
-            tell("continue", "Choose iPhone; the Mac then lets the speaker go.", ok: true); return
+            // The Mac keeps the speaker five minutes after AirPlay leaves it, in case it comes back (macsession.js, 12-11).
+            tell("continue", "Choose iPhone. End Session then lets \(MacMusicSection.plain(s?.speaker ?? speaker?.name)) go at once.", ok: true); return
         }
         guard let id = prep.storeId else { tell("continue", prep.say ?? "That song isn’t in Apple Music.", ok: false); return }
         do { try await PhoneMusic.load(id) }
         catch { tell("continue", "Couldn’t play it here. The Mac plays on.", ok: false); return }
-        let stop: MacActionResult? = try? await model.api.macDo("/api/mac/music/continue", ["step": "stop"], timeout: 15)
+        let stop = await model.api.macTell("/api/mac/music/continue", ["step": "stop"], timeout: 15)
         let at = (prep.position ?? 0) + (prep.playing == true ? Date().timeIntervalSince(prepAt) : 0)
         PhoneMusic.play(from: at)
-        tell("continue", stop?.done == true ? "Playing on your iPhone." : "On your iPhone; the Mac didn’t say it stopped.", ok: true)
+        tell("continue", stop.done ? "Playing on your iPhone." : "On your iPhone; the Mac didn’t say it stopped.", ok: true)
         try? await Task.sleep(for: .seconds(1.5)); await read(model)
     }
 
@@ -518,6 +570,11 @@ final class MacMusicStore: ObservableObject {
         pressed += 1
         return true
     }
+    // A question whose answer is more than ok and say: the answer, or why there is none.
+    private func ask<T: Decodable>(_ model: AppModel, _ path: String, _ body: [String: Any], _ timeout: TimeInterval) async -> (T?, String?) {
+        do { let v: T? = try await model.api.macPost(path, body, timeout: timeout); return (v, v == nil ? APIError.badResponse.localizedDescription : nil) }
+        catch { return (nil, AppModel.say(error)) }
+    }
     // Reads until the Mac's own reading agrees (about 8 s at most), so a pending press never gives way to the state before
     // it: the POST's answer alone came 0.6 s before the reading, and the card fell back to "Paused on your iPhone" between
     // "Starting it on the Mac…" and "Playing on the Mac" (CI 529b347 takeover-press 20.675-21.30).
@@ -530,11 +587,13 @@ final class MacMusicStore: ObservableObject {
     }
     func keepOnMac(_ model: AppModel, begun: Bool = false) async {
         if !begun { guard begin("takeover") else { return } }
-        let a: MacTakeoverAnswer? = try? await model.api.macPost("/api/mac/music/takeover", [:], timeout: 60)
-        if a?.ok == true {
+        let (a, why): (MacTakeoverAnswer?, String?) = await ask(model, "/api/mac/music/takeover", [:], 60)
+        // No answer, but the Mac's reading says it plays there: it happened.
+        if a == nil { await read(model) }
+        if a?.ok == true || (a == nil && s?.takeover != nil && !quiet) {
             await confirm(model) { $0?.takeover != nil }
             answered += 1
-        } else { tell("takeover", a?.say ?? "Couldn’t reach the Mac.", ok: false); await read(model) }
+        } else { tell("takeover", a?.say ?? why ?? LinkState.waiting.words, ok: false); await read(model) }
         // Let go in the same turn as the reading that says it plays on the Mac: one change on the card, never two.
         pending.remove("takeover")
         kick(model)
@@ -552,8 +611,9 @@ final class MacMusicStore: ObservableObject {
             do { try await PhoneMusic.load(id) } catch { tell("handback", "Couldn’t play it here. The Mac plays on.", ok: false); return }
         }
         let asked = Date()
-        guard let a: MacTakeoverAnswer = try? await model.api.macPost("/api/mac/music/handback", [:], timeout: 30), a.ok == true else {
-            tell("handback", "The Mac didn’t stop. Try again in a moment.", ok: false); await read(model); return
+        let (answer, why): (MacTakeoverAnswer?, String?) = await ask(model, "/api/mac/music/handback", [:], 30)
+        guard let a = answer, a.ok == true else {
+            tell("handback", answer?.say ?? why ?? "The Mac didn’t stop. Try again in a moment.", ok: false); await read(model); return
         }
         // The Mac had moved on to another song since: that one, if Apple Music has it.
         if let t = a.title, !Self.same(t, title) {
@@ -710,8 +770,10 @@ struct MacMusicSection: View {
         if store.busy("takeover") { return ("Starting it on the Mac…", false) }
         if store.busy("handback") { return ("Handing it back to your iPhone…", false) }
         if store.onMac { return ("Playing on the Mac · \(speakerName)", false) }
-        if store.busy("end") { return ("Ending…", false) }
+        if store.busy("end"), session { return ("Ending…", false) }
         if store.s == nil { return ("Checking…", false) }
+        // Nothing heard of it for some seconds: what's here is the Mac's last word, and why no newer one comes.
+        if store.quiet { return (Reach.shared.why.short + "…", false) }
         let ran = s?.elapsed.map { " · " + Self.ran($0 + Int(Date().timeIntervalSince(store.readAt))) } ?? ""
         switch store.phase {
         case "connecting": return ((s?.speakerState == "retrying" ? "Trying \(speakerName) again…" : "Connecting \(speakerName)…"), false)
@@ -729,7 +791,8 @@ struct MacMusicSection: View {
             // their own state, so at rest the line is empty.
             var t: [String] = []
             if s?.airplay == true, s?.remote != true, !store.phoneHasSong, let who = s?.sender { t.append("Skip on \(who)") }
-            if s?.speakerState == "off" || s?.speakerState == "released" { t.append("On the Mac’s speakers") }
+            if s?.speakerLost == true { t.append("\(speakerName) lost its link") }
+            else if s?.speakerState == "off" || s?.speakerState == "released" { t.append("On the Mac’s speakers") }
             _ = ran
             return (t.joined(separator: " · "), false)
         }
@@ -750,6 +813,7 @@ struct MacMusicSection: View {
         switch s?.speakerState {
         case "connecting": return "Connecting…"
         case "retrying": return "Trying again…"
+        case _ where s?.speakerLost == true: return "Not connected"
         case "released": return "Let go"
         case "off": return "Not connected"
         default: return s?.speakerConnected == false ? "Not connected" : "Connected"
@@ -939,7 +1003,7 @@ struct MacMusicSection: View {
 
     // Moved by the phone's own clock between the Mac's reads, ten times a second while playing.
     private var progress: some View {
-        TimelineView(.animation(minimumInterval: 0.1, paused: !store.anchor.playing)) { c in
+        TimelineView(.animation(minimumInterval: 0.1, paused: !store.anchor.playing || store.quiet)) { c in
             let a = store.anchor
             let d = a.duration
             let p = a.at(c.date)
@@ -1094,7 +1158,7 @@ struct MacMusicSection: View {
     // Its name, the same in every state, with the state under it (gate 12-22: the title changed between "Let HK Invoke
     // Go", "Connect HK Invoke" and the bare name, and the capsule's width with it). A tap connects it, or asks before
     // letting it go.
-    private var speakerConnected: Bool { session ? s?.speakerConnected == true : store.speaker?.connected == true }
+    private var speakerConnected: Bool { session ? s?.speakerConnected == true && s?.speakerLost != true : store.speaker?.connected == true }
     private var speakerKey: some View {
         let connected = speakerConnected
         let moving = store.busy("speaker") || ["connecting", "retrying"].contains(s?.speakerState ?? "")

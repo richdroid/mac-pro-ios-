@@ -141,7 +141,7 @@ struct MPActionRow: View {
                     // Nothing to ask about ("Nothing to clean."), or a refusal: that answer is the outcome.
                     if e.ok == false || n == nil || !Self.wouldDo(e.say) { withAnimation(Motion.quick) { answer = e }; return }
                     asking = (e.say ?? "go ahead", n!)
-                } catch { failure = MacFiles.unreachable(error) ? Phrase.macAway : AppModel.say(error) }
+                } catch { failure = AppModel.say(error) }
             }
         } else { run(nonce: nil) }
     }

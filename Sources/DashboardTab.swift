@@ -79,11 +79,12 @@ struct DashboardTab: View {
         if remote.busy != nil { return ("Asking the Mac…", .secondary, true) }
         if let f = remote.fail { return (f.text, .red, false) }
         if let d = remote.said { return (d, .green, false) }
+        if remote.quiet, ![.looking, .unsupported, .away].contains(seen) { return (Reach.shared.why.short + "…", .secondary, false) }
         switch seen {
         case .looking: return ("Looking at the Mac…", .secondary, false)
         case .unsupported: return ("This Mac has no dashboard to drive yet", .secondary, false)
         // With the banner above already saying the Mac can't be reached, the card doesn't say it again (later list 11-24).
-        case .away: return (Notice.shows(model) ? "Where it was last seen" : "Can’t reach the Mac", .secondary, false)
+        case .away: return (Notice.shows(model) ? "Where it was last seen" : Reach.shared.why.short, .secondary, false)
         case .off: return ("Not running on the Mac", .secondary, false)
         case .asleep: return ("The Mac’s display is off", .secondary, false)
         case .aside: return ("Out of the way while Screen is open", .secondary, false)

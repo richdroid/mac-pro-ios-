@@ -10,6 +10,7 @@ import UIKit.UIGestureRecognizerSubclass
 struct MacProApp: App {
     @StateObject private var model = AppModel()
     @Environment(\.scenePhase) private var phase
+    @State private var awaySince: Date?
     #if canImport(UIKit)
     // Only for the notification token iOS hands to an app delegate.
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
@@ -21,6 +22,10 @@ struct MacProApp: App {
                 .otaOffer(model)
                 .preferredColorScheme(.dark)   // black, like the machine and the web dashboard
                 .onChange(of: phase) { _, p in
+                    // Back from being away: on new connections, the old ones may be dead and a request on one waits out its
+                    // whole limit. (A glance at Control Center only makes it inactive, and changes nothing.)
+                    if p == .background { awaySince = Date() }
+                    if p == .active, let a = awaySince { awaySince = nil; if Date().timeIntervalSince(a) > 5 { Wire.shared.renew() } }
                     if p == .active { Reach.shared.cameForward(); model.start(); PushToken.share(model.api) } else { model.stop(); UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: AppModel.leftAtKey) }
                     #if os(iOS)
                     if p == .background { AlertWatch.shared.scheduleRefresh(); WidgetCenter.shared.reloadAllTimelines() }
@@ -69,7 +74,7 @@ struct MacProApp: App {
         // Usage near its limit: the Claude tab, scrolled to the usage.
         // Claude needs signing in (claude-auth.js): the Claude tab, with the sign-in sheet over it.
         if id.hasPrefix("claude:") { model.tab = 2; model.claudeSignIn = true; return }
-        if id.hasPrefix("session:") { model.openSession(key: String(id.dropFirst(8))) } else if id.hasPrefix("usage:") { model.show(tab: 3) } else if id == "ios:waiting" { model.tab = 1 } else { model.tab = 0 }
+        if id.hasPrefix("session:") { model.openSession(key: String(id.dropFirst(8))) } else if id.hasPrefix("usage:") || id.hasPrefix("credits:") { model.show(tab: 3) } else if id == "ios:waiting" { model.tab = 1 } else { model.tab = 0 }
     }
     // The build's tour of the five tabs (-pose tour), once the Mac has first answered, so each first visit draws the tab
     // whole and its cost is read off the log: Status first, then the Dashboard, the rest, and all of them again.
@@ -558,7 +563,13 @@ struct FailText: View {
     }
 }
 
-// A pushed page reads from the Mac on its own. When the Mac stops answering (8 s of misses, MissClock), the page says so
+// Why something hasn't come, where it would be (Reach.why): the Mac out of reach, restarting, or only slow with this.
+struct AwayLabel: View {
+    @ObservedObject private var reach = Reach.shared
+    var body: some View { Label(reach.why.words, systemImage: reach.why.symbol) }
+}
+
+// A pushed page reads from the Mac on its own. When its readings stop (25 s of misses, MissClock), the page says so
 // in one line with how old what it shows is, dims it, and takes nothing that would act on it: a session could be answered
 // or a process quit against a screen that was minutes old and looked live (audit, 2026-11-10).
 struct StaleLine: View {
@@ -569,7 +580,9 @@ struct StaleLine: View {
     }
     var body: some View {
         TimelineView(.periodic(from: .now, by: 5)) { c in
-            Label(lastRead.map { "Last read \(Self.ago($0, now: c.date)) · \(Phrase.macAwayShort)" } ?? Phrase.macAway, systemImage: "wifi.exclamationmark")
+            // Why, as it stands now: the Mac gone, its dashboard restarting, or only slow with this page.
+            let why = Reach.shared.why
+            Label(lastRead.map { "Last read \(Self.ago($0, now: c.date)) · \(why.short)" } ?? why.words, systemImage: why.symbol)
                 .font(.footnote.weight(.medium)).foregroundStyle(.orange).monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -822,7 +835,7 @@ struct Notice: View {
         } else if let p = model.problem, !model.problemPutAway {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 8) {
-                    Label(p, systemImage: "wifi.exclamationmark").foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
+                    Label(p, systemImage: noticeState.why.symbol).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
                     // One ✕, full strength, a 44 pt target: put away, the card comes back with the next run of misses.
                     Button { withAnimation(Motion.quick) { model.problemPutAway = true } } label: {
                         Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(.primary).frame(width: 44, height: 30).contentShape(Rectangle())
@@ -830,7 +843,7 @@ struct Notice: View {
                     .buttonStyle(.plain).accessibilityLabel("Dismiss")
                 }
                 HStack(spacing: 10) {
-                    Button("Open Tailscale") { if let u = URL(string: "tailscale://") { openURL(u) } }.buttonStyle(.bordered)
+                    if noticeState.why.checkTailscale { Button("Open Tailscale") { if let u = URL(string: "tailscale://") { openURL(u) } }.buttonStyle(.bordered) }
                     Button {
                         Task { retrying = true; await model.refresh(); retrying = false }
                     } label: {
@@ -1696,7 +1709,8 @@ struct QuickActions: View {
                 busy.insert("copy")
                 Task {
                     defer { busy.remove("copy") }
-                    guard let t = try? await model.api.clipboard() else { fail("copy", Phrase.macAway); return }
+                    let t: String
+                    do { t = try await model.api.clipboard() } catch { fail("copy", AppModel.say(error)); return }
                     // The Mac only hands over text: a copied picture or file reads as nothing, so "empty" would be wrong.
                     if t.isEmpty { fail("copy", "No text on the Mac’s clipboard"); return }
                     #if canImport(UIKit)
@@ -1718,7 +1732,7 @@ struct QuickActions: View {
                 busy.insert("send")
                 Task {
                     defer { busy.remove("send") }
-                    do { try await model.api.setClipboard(t); succeed("send") } catch { fail("send", Phrase.macAway) }
+                    do { try await model.api.setClipboard(t); succeed("send") } catch { fail("send", AppModel.say(error)) }
                 }
             }
         }
@@ -3113,7 +3127,9 @@ struct ControlTab: View {
             let e = await work()
             busy.remove(key)
             // Said with what it was that didn't happen: a bare "Can’t reach the Mac" under a red row read as another row.
-            if let e { withAnimation(Motion.quick) { fails[key] = Self.undone(key) + e }; return }
+            // With no answer it isn't known, and "Not typed" would be a guess.
+            let unsure = e == APIError.unsure || e?.hasPrefix("The Mac didn’t answer") == true
+            if let e { withAnimation(Motion.quick) { fails[key] = unsure ? e : Self.undone(key) + e }; return }
             withAnimation(Motion.quick) { _ = ticked.insert(key) }
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             withAnimation(Motion.quick) { _ = ticked.remove(key) }

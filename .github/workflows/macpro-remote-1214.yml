@@ -60,6 +60,14 @@ jobs:
           xcrun swiftc -swift-version 5 Sources/HistoryAxis.swift ci/history-axis/main.swift -o /tmp/history-axis-test > dist/history-axis-test.log 2>&1 \
             && /tmp/history-axis-test >> dist/history-axis-test.log 2>&1 || echo "history axis test failed" >> dist/PROBLEMS.txt
           cat dist/history-axis-test.log
+      # What the app says of the Mac, and what it does with a press, through every kind of trouble (12-23).
+      - name: Reachability tests
+        continue-on-error: true
+        run: |
+          mkdir -p dist
+          xcrun swiftc -swift-version 5 -parse-as-library Shared/Phrases.swift Sources/MacReach.swift ci/link-tests.swift -o /tmp/link-tests > dist/link-tests.log 2>&1 \
+            && /tmp/link-tests >> dist/link-tests.log 2>&1 || echo "reachability tests failed" >> dist/PROBLEMS.txt
+          cat dist/link-tests.log
       - uses: actions/upload-artifact@v4
         with:
           name: macpro-sim
@@ -100,15 +108,20 @@ jobs:
       - name: Shots and films
         continue-on-error: true
         timeout-minutes: 105
+        env:
+          MSG: ${{ github.event.head_commit.message }}
         run: |
           mkdir -p sim-app dist
           ditto -x -k MacPro-sim.zip sim-app
-          APP=sim-app/MacPro.app bash ci/mp-films.sh ${{ matrix.posture }}
+          # A commit tagged [link films] films only the Mac in trouble (linkfilms), whatever the posture.
+          case "$MSG" in *"[link films]"*) SET=link ;; *) SET=all ;; esac
+          APP=sim-app/MacPro.app bash ci/mp-films.sh ${{ matrix.posture }} $SET
       - name: Publish
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           POSTURE: ${{ matrix.posture }}
+          MSG: ${{ github.event.head_commit.message }}
         run: |
           (cd dist && zip -qr ../shots-$POSTURE.zip . -i '*.png' || zip -q ../shots-$POSTURE.zip /dev/null)
           (cd dist && zip -qr0 ../films-$POSTURE.zip . -i '*.mp4' || zip -q ../films-$POSTURE.zip /dev/null)
@@ -117,7 +130,7 @@ jobs:
           # Any touch that failed, or the grant, fails the posture, with what was on screen instead under each one; and a
           # posture with no pictures is never a success.
           state=${{ job.status }}; [ -s dist/PROBLEMS.txt ] && state=failure
-          n=$(ls dist/*.png 2>/dev/null | wc -l | tr -d ' '); [ "$n" -lt 40 ] && state=failure
+          n=$(ls dist/*.png 2>/dev/null | wc -l | tr -d ' '); least=40; case "$MSG" in *"[link films]"*) least=12 ;; esac; [ "$n" -lt $least ] && state=failure
           { echo "$GITHUB_SHA $state $POSTURE ($n shots, $(ls dist/*.mp4 2>/dev/null | wc -l | tr -d ' ') films)"; cat dist/PROBLEMS.txt 2>/dev/null; } > status-$POSTURE.txt
           for f in shots-$POSTURE.zip films-$POSTURE.zip logs-$POSTURE.zip status-$POSTURE.txt; do
             for i in 1 2 3; do gh release upload macpro-remote-1214 "$f" --clobber && break; sleep 15; done

@@ -29,7 +29,7 @@ extension API {
         r.timeoutInterval = 8; r.cachePolicy = .reloadIgnoringLocalCacheData
         let (d, resp) = try await session.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 200 else { throw SendError.say(MacFiles.reason(code, d)) }
+        guard code == 200 else { throw APIError.reply(code, d) }
         let c = try JSONDecoder().decode(MacCycle.self, from: d)
         FeedCache.save(Self.cycleKey(base), d)
         return c
@@ -44,7 +44,7 @@ extension API {
         r.httpBody = Data("{}".utf8)
         let (d, resp) = try await session.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 200 else { throw SendError.say(MacFiles.reason(code, d)) }
+        guard code == 200 else { throw APIError.reply(code, d) }
     }
 }
 

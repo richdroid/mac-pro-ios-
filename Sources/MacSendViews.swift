@@ -177,7 +177,7 @@ struct SendSection: View {
         if !sends.recent.isEmpty || sends.recentFailed {
             Section {
                 if sends.recentFailed && sends.recent.isEmpty {
-                    Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary)
+                    AwayLabel().foregroundStyle(.secondary)
                 }
                 ForEach(showAll ? sends.recent : Array(sends.recent.prefix(4))) { f in recentRow(f) }
                 if sends.recent.count > 4 {
