@@ -35,9 +35,8 @@ struct SoundListPage: View {
     }
     @ViewBuilder private var content: some View {
         PageTitle(name)
-        if let f = model.failed("test") {
-            FailNote(text: f).listRowBackground(Color.clear)
-        }
+        // A try that didn't play, or a Stop that didn't stop it: its row opens, then its words come in (FailRow).
+        FailRow(id: "test").listRowBackground(Color.clear)
         ForEach(sections) { s in
             // A section with no title (Silent, alone) has no header, so no empty band sits over its row.
             if let t = s.title {
@@ -64,17 +63,62 @@ struct SoundListPage: View {
             .buttonStyle(.borderless).foregroundStyle(.primary)
             if let tone = o.tone {
                 // The try answers on the Chumby and leaves the page where it is.
-                Button {
-                    Task { do { try await model.api?.post("test", extra: "&tone=" + ChumbyAPI.enc(tone)) } catch { model.fail("test", "Couldn’t play it. \(AlarmWriter.explain(error))") } }
-                } label: {
-                    Image(systemName: "play.fill").font(.body).foregroundStyle(.tint).frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless).disabled(model.unreachable)
-                .accessibilityLabel("Try \(o.label) on the Chumby")
+                ToneTryButton(tone: tone, name: o.label)
                 // The 44 pt target reaches past the row's edge, so the glyph, the checkmark and the divider share one edge.
                 .padding(.vertical, -5).padding(.trailing, -11)
             }
         }
         .accessibilityElement(children: .contain)
+    }
+}
+
+// A tone's try, in its row (12-23). ▶︎ answers at the press with a wheel; once the Chumby says the tone has begun it is
+// Stop, which answers the same way and is ▶︎ again when the Chumby says it is quiet. The tone is 6 s long, so Stop goes
+// back to ▶︎ by itself then. One box, 44 pt, and never two of the three drawn at once (as the Now card's Stop).
+struct ToneTryButton: View {
+    @EnvironmentObject var model: ChumbyModel
+    let tone: String
+    let name: String
+    var body: some View {
+        let t = model.toneTry, mine = t?.tone == tone
+        let playing = mine && t == .playing(tone), waiting = mine && !playing
+        ZStack {
+            if waiting {
+                ProgressView().accessibilityLabel(t == .stopping(tone) ? "Stopping \(name)" : "Starting \(name)").transition(NowPlaying.swap)
+            } else if playing {
+                Button { model.stopTone() } label: {
+                    Image(systemName: "stop.fill").font(.body).foregroundStyle(.tint).frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless).accessibilityLabel("Stop \(name) on the Chumby").transition(NowPlaying.swap)
+            } else {
+                Button { model.tryTone(tone) } label: {
+                    Image(systemName: "play.fill").font(.body).foregroundStyle(.tint).frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless).disabled(model.unreachable)
+                .accessibilityLabel("Try \(name) on the Chumby").transition(NowPlaying.swap)
+            }
+        }
+        .frame(width: 44, height: 44)
+    }
+}
+// The same try as the alarm editor's row: "Play on the Chumby", then "Stop" while it sounds, a wheel at the row's end
+// while the Chumby is being asked.
+struct ToneTryRow: View {
+    @EnvironmentObject var model: ChumbyModel
+    let tone: String
+    var body: some View {
+        let t = model.toneTry, mine = t?.tone == tone
+        let playing = mine && t == .playing(tone), stopping = mine && t == .stopping(tone), waiting = mine && !playing
+        Button { if playing { model.stopTone() } else { model.tryTone(tone) } } label: {
+            HStack(spacing: 12) {
+                Label(playing || stopping ? "Stop" : "Play on the Chumby", systemImage: playing || stopping ? "stop.fill" : "play.fill")
+                    .contentTransition(.identity)   // one cut at the press, never both words drawn
+                Spacer(minLength: 8)
+                if waiting { ProgressView().accessibilityLabel(stopping ? "Stopping" : "Starting") }
+            }
+            .contentShape(Rectangle())
+        }
+        .foregroundStyle(.tint)
+        .disabled(waiting || (!playing && model.unreachable))
     }
 }

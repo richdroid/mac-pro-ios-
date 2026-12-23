@@ -2605,9 +2605,8 @@ struct NowPlaying: View {
                 } label: { Image(systemName: shown > 0 ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(width: 26) }
                 .buttonStyle(.borderless).accessibilityLabel(shown > 0 ? "Mute" : "Unmute")
             }
-            // Its own note (a Stop not confirmed, a volume turned down) is a row of its own under the card (FailRow), so nothing here can move for it.
-            // About the Mac's song (it couldn't start, or didn't stop): kept until put away.
-            if let f = model.failed("macmusic") { FailNote(text: f, dismiss: model.dismissal("macmusic")) }
+            // Its own note (a Stop not confirmed, a volume turned down) and the Mac song's (it couldn't start, or didn't stop)
+            // are rows of their own under the card (FailRow), so nothing here can move for them.
         }
         .padding(.vertical, 6)
         .animation(.snappy, value: playing)
@@ -2643,7 +2642,8 @@ struct FailRow: View {
     @EnvironmentObject private var model: ChumbyModel
     var body: some View {
         if let f = model.failed(id) {
-            FailNote(text: f)
+            // A kept note (the Mac song's) has its ✕, and stays until it is put away.
+            FailNote(text: f, dismiss: model.dismissal(id))
                 .opacity(model.arriving.contains("row:" + id) || model.fading.contains("row:" + id) ? 0 : 1)
                 .listRowSeparator(.hidden, edges: .top)
         }
@@ -2693,6 +2693,7 @@ struct PandoraRow: View {
         .accessibilityLabel(playing ? "\(station.name), playing" : starting ? "\(station.name), starting" : "Play \(station.name)")
     }
 }
+@MainActor enum TonePose { static var posed = false }
 // The build's films of it (soundsplay scene, never on his phone): a station tapped 3 s in, then another while it plays
 // (pandoraswitch), or Stop on the Now card once it plays (pandorastop).
 @MainActor enum PandoraPose {
@@ -2962,6 +2963,21 @@ struct SoundsTab: View {
                         try? await Task.sleep(nanoseconds: 6_000_000_000); choosing = SoundChooser(id: "fade", title: "Fade in")
                         try? await Task.sleep(nanoseconds: 4_000_000_000); choosing = nil
                     }
+                    // For the build's film (-pose tonetry, 12-23): the first alarm's sound page pushed, its first tone tried
+                    // (a wheel, then Stop), and Stop pressed 4 s later (a wheel, then ▶︎; on the mock's tonefail scene Stop
+                    // comes back with its note, and goes by itself when the tone is over). In a task of its own: the
+                    // push takes this row off screen.
+                    .task {
+                        guard ChumbyModel.pose == "tonetry", !TonePose.posed else { return }
+                        TonePose.posed = true
+                        Task { @MainActor in
+                            for _ in 0..<80 where mine.isEmpty || model.state.tones.isEmpty { try? await Task.sleep(nanoseconds: 100_000_000) }
+                            guard let a = mine.first, let tone = model.state.tones.first else { return }
+                            try? await Task.sleep(nanoseconds: 4_000_000_000); choosing = SoundChooser(id: a.key, title: "\(a.clock) \(a.meridiem)")
+                            try? await Task.sleep(nanoseconds: 3_500_000_000); model.tryTone(tone)
+                            try? await Task.sleep(nanoseconds: 4_000_000_000); model.stopTone()
+                        }
+                    }
                     .task {
                         guard ChumbyModel.pose == "soundsfail" else { return }
                         for _ in 0..<60 where mine.isEmpty || model.state.volume < 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
@@ -2977,6 +2993,7 @@ struct SoundsTab: View {
                         model.change(.fade(model.state.fade == 30 ? 15 : 30))
                     }
                 FailRow(id: "sounds")
+                FailRow(id: "macmusic")
                 Toggle(isOn: Binding(get: { model.sys.airplayOn }, set: { on in model.sys.airplayOn = on; model.cmd("airplay", on ? "1" : "0", id: "airplay") })) {
                     Label("Accept AirPlay", systemImage: "airplayaudio")
                 }

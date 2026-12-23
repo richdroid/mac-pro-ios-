@@ -657,7 +657,7 @@ function chumbyScene(q, s) {
     return false;
   }
   if (a === 'shot' && !/^\/slow\//.test(q.url)) return shot();
-  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|stopsong|airplaying)\//);
+  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|stopsong|airplaying|toneslow|tonefail)\//);
   if (!m) return false;
   const scene = m[1];
   // failonce…: a live copy of the sample whose first save is turned down after 3 s ("can't write") and whose next is
@@ -669,6 +669,15 @@ function chumbyScene(q, s) {
   if ((scene === 'livenap' || scene === 'livenapfail') && !chumbyLive[scene]) { const st = JSON.parse(JSON.stringify(data.state)); st.alarms = [...st.alarms, alarm({ name: 'Nap', when: 'once', time: String(Math.floor(Date.now() / 60000) + 21), duration: '5' })]; chumbyLive[scene] = { sys: { ...data.sys, ring: '' }, state: st, ...(scene === 'livenapfail' ? { failsLeft: 1 } : {}) }; }
   if (scene === 'livenap' && q.method === 'POST') { const end = s.end.bind(s); s.end = (...x) => { setTimeout(() => end(...x), 4000); return s; }; }
   const json = v => { s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(v)); return true; };
+  // A tone tried from a sound's list (12-23): both scenes answer the try 1.5 s late, so the wheel is seen before Stop.
+  // toneslow takes the Stop 1.5 s late too (the wheel, then the try again); tonefail never answers it as done ("No
+  // answer"), so Stop comes back with its note and goes by itself when the tone's 6 s are up.
+  if ((scene === 'toneslow' || scene === 'tonefail') && a === 'test' && q.method === 'POST') {
+    const stop = new URL(q.url, 'http://x').searchParams.has('stop');
+    q.resume();
+    setTimeout(() => json(stop && scene === 'tonefail' ? { ok: false, error: 'No answer' } : { ok: true }), 1500);
+    return true;
+  }
   if (scene.startsWith('sounds')) {
     if (a === 'hist') return json(soundsHist(scene));
     // soundsfail: every save is turned down after 3 s, for the film of a pick that doesn't reach the Chumby.

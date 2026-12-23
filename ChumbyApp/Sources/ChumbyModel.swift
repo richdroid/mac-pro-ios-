@@ -600,25 +600,54 @@ final class ChumbyModel: ObservableObject {
     // one that cleared itself after six seconds was gone before a locked phone was looked at again.
     static let keptNotes: Set<String> = ["skip", "pandora", "macmusic", "calsound", "pplay"]
     @Published private(set) var kept: [String: String] = [:]
+    // The kept notes that have a row of their own (FailRow): the Mac song's, under the Now card (12-23: inside the card it
+    // made the card's cover and words jump as it arrived, as the Stop note's did before it had its row).
+    static let keptRows: Set<String> = ["macmusic"]
     func letGo(_ id: String) {
-        if kept[id] != nil { withAnimation(.snappy) { kept[id] = nil } }
+        if let was = kept[id] {
+            if Self.keptRows.contains(id) { closeKeptRow(id, was) } else { withAnimation(.snappy) { kept[id] = nil } }
+        }
         if id == "skip" { ChumbyNotify.shared.skipSettled() }
     }
+    // Its words go, then its row closes (as clearFail does).
+    private func closeKeptRow(_ id: String, _ was: String) {
+        let row = "row:" + id
+        guard !fading.contains(row) else { return }
+        withAnimation(.easeOut(duration: 0.15)) { _ = fading.insert(row) }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.fadeWait)
+            // A newer note for the same thing took its place: fail() has put its words back.
+            guard let self, self.fading.contains(row) else { return }
+            if self.kept[id] == was { withAnimation(.snappy) { self.kept[id] = nil } }
+            self.fading.remove(row); self.arriving.remove(row)
+        }
+    }
+    // A note's row opens with its words unseen; they come in once it has opened.
+    private func rowArrives(_ row: String) {
+        fading.remove(row); arriving.insert(row)
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 520_000_000)
+            withAnimation(.easeIn(duration: 0.18)) { _ = self?.arriving.remove(row) }
+        }
+    }
+    // How long a row waits for its words' 150 ms fade before it closes. 160 ms left one late frame for the row to close
+    // over words still faint (gate A round 6, stopnever-openup 43.473: their feet nicked for a frame).
+    static let fadeWait: UInt64 = 220_000_000
     // The ✕ for a note that stays; nil for one that clears itself.
     func dismissal(_ id: String) -> (() -> Void)? { kept[id] == nil ? nil : { [weak self] in self?.tick(); self?.letGo(id) } }
     func fail(_ id: String, _ text: String) {
         Haptic.fire(.warn)
-        if Self.keptNotes.contains(id) { withAnimation(.snappy) { kept[id] = text }; return }
         // The note's row comes and goes in one spring, never in one frame.
         // Where the note has a row of its own (FailRow), its words wait for the row to open and go before it closes, as an
         // alarm's note does (failnote gate 11-13; the Now card's dropped and was cut in half, gate A 12-23).
-        let row = "row:" + id, standing = failure?.id == id && !fading.contains(row)
-        if !standing { fading.remove(row); arriving.insert(row) }
+        let row = "row:" + id
+        if Self.keptNotes.contains(id) {
+            if Self.keptRows.contains(id), kept[id] == nil || fading.contains(row) { rowArrives(row) }
+            withAnimation(.snappy) { kept[id] = text }; return
+        }
+        let standing = failure?.id == id && !fading.contains(row)
+        if !standing { rowArrives(row) }
         withAnimation(.snappy) { failure = Failure(id: id, text: text, at: Date()) }
-        if !standing { Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 520_000_000)
-            withAnimation(.easeIn(duration: 0.18)) { _ = self?.arriving.remove(row) }
-        } }
         failureClear?.cancel()
         failureClear = Task { [weak self] in try? await Task.sleep(nanoseconds: 6_000_000_000); if !Task.isCancelled { self?.clearFail(id) } }
     }
@@ -628,7 +657,7 @@ final class ChumbyModel: ObservableObject {
         guard let was = failure, was.id == id, !fading.contains(row) else { return }
         withAnimation(.easeOut(duration: 0.15)) { _ = fading.insert(row) }
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 160_000_000)
+            try? await Task.sleep(nanoseconds: Self.fadeWait)
             // A newer failure for the same thing took its place: fail() has put its words back.
             guard let self, self.fading.contains(row), self.failure?.at == was.at else { return }
             withAnimation(.snappy) { self.failure = nil }
@@ -1326,6 +1355,16 @@ final class ChumbyModel: ObservableObject {
     // then .stopped for a moment.
     enum MusicStop { case stopping, stopped }
     @Published var musicStop: MusicStop?
+    // A tone tried on the Chumby, from a sound's list or the alarm editor (12-23: the try had no Stop on the phone, and
+    // its ▶︎ never changed). .starting from the press until the Chumby says it has begun, .playing (with Stop) while it
+    // sounds, .stopping from Stop's press until the Chumby says it is quiet.
+    enum ToneTry: Equatable {
+        case starting(String), playing(String), stopping(String)
+        var tone: String { switch self { case .starting(let t), .playing(let t), .stopping(let t): return t } }
+    }
+    @Published var toneTry: ToneTry?
+    // Which try an answer belongs to: only the newest one's counts.
+    var toneAsk = 0
     @Published var pandoraStarting: NamedID?
     // The station the last play was asked for, so its note (refused, didn't start) shows under that row.
     @Published var pplayStation: String?

@@ -1809,10 +1809,8 @@ struct SoundRows: View {
         }
         if kind == "beep" {
             Picker("Tone", selection: $choice.tone.ticking()) { ForEach(model.state.tones, id: \.self) { Text($0).tag($0) } }
-            Button {
-                Task { do { try await model.api?.post("test", extra: "&tone=" + ChumbyAPI.enc(choice.tone)) } catch { model.fail("test", "Couldn’t play it. \(AlarmWriter.explain(error))") } }
-            } label: { Label("Play on the Chumby", systemImage: "play.fill") }
-            .foregroundStyle(.tint)
+            // Stop while it sounds, and a wheel while the Chumby is asked (12-23).
+            ToneTryRow(tone: choice.tone)
             if let f = model.failed("test") { FailNote(text: f) }
         }
         if kind == "stream" {

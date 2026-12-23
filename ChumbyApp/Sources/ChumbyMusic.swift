@@ -145,6 +145,53 @@ extension ChumbyModel {
     }
 }
 
+// A tone tried on the Chumby (12-23, after Richard on 12-22: "the button doesn't change … Just do more polish like that").
+// The Chumby plays a tried tone for 6 s (its a=test) and is then quiet by itself; a=test&stop=1 ends it sooner.
+extension ChumbyModel {
+    static let toneLength: Double = 6
+    func tryTone(_ tone: String) {
+        // Not under a ring: a tone handed to the Chumby's player would take the ring's place there.
+        if let why = alarmBusy { fail("test", "Not while \(why)."); return }
+        guard let api else { fail("test", "Couldn’t play it. \(ChumbyWords.notAnswering)."); return }
+        tick(); clearFail("test")
+        toneAsk += 1; let ask = toneAsk
+        withAnimation(.snappy) { toneTry = .starting(tone) }
+        Task {
+            do { try await api.post("test", extra: "&tone=" + ChumbyAPI.enc(tone)) } catch {
+                guard toneAsk == ask else { return }
+                withAnimation(.snappy) { toneTry = nil }
+                fail("test", "Couldn’t play it. \(AlarmWriter.explain(error))")
+                return
+            }
+            guard toneAsk == ask else { return }
+            withAnimation(.snappy) { toneTry = .playing(tone) }
+            try? await Task.sleep(nanoseconds: UInt64(Self.toneLength * 1_000_000_000))
+            // Over by itself (a Stop that landed has already put ▶︎ back, and made this try an old one).
+            if toneAsk == ask, toneTry != nil { withAnimation(.snappy) { toneTry = nil } }
+        }
+    }
+    func stopTone() {
+        guard case .playing(let tone)? = toneTry else { return }
+        if let why = alarmBusy { fail("test", "Not while \(why). The tone ends by itself."); return }
+        guard let api else { return }
+        tick(); clearFail("test")
+        let ask = toneAsk
+        withAnimation(.snappy) { toneTry = .stopping(tone) }
+        Task {
+            do {
+                try await api.post("test", extra: "&stop=1")
+                // The Chumby says it is quiet: ▶︎ again, unless the tone was already over or another was tried meanwhile.
+                if toneAsk == ask, toneTry == .stopping(tone) { toneAsk += 1; withAnimation(.snappy) { toneTry = nil } }
+            } catch {
+                guard toneAsk == ask, toneTry == .stopping(tone) else { return }
+                // Not stopped: Stop is back, and the tone ends by itself when its 6 s are up.
+                withAnimation(.snappy) { toneTry = .playing(tone) }
+                fail("test", "Couldn’t stop it. \(AlarmWriter.explain(error)) It ends by itself in a few seconds.")
+            }
+        }
+    }
+}
+
 // A Pandora station played now (Richard, 11-25: "see what u can do abt pandora stations from app"). The Chumby plays it
 // through its station player's own start, at the listening volume, and its Music screen and the app's Stop end it. It
 // keeps clear of his alarms: it won't start within 20 minutes of a ring, it ends 2 minutes before one, and a ring takes
