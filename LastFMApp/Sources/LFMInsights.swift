@@ -192,6 +192,7 @@ struct ErasSection: View {
                                 .frame(maxWidth: .infinity).frame(height: 44).wpButton()
                         }
                         .buttonStyle(Press())
+                        .modifier(FilmAim(name: "eras-all"))
                     }
                 }
                 .card()

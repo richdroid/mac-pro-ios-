@@ -587,6 +587,8 @@ struct RecentSection: View {
         let days = groups.keys.sorted(by: >)
         let lastID = store.recent.last?.id
         let high = Set(days.first.map { items(groups[$0] ?? []).prefix(3).map(\.id) } ?? [])
+        // The films open the newest album played through by name (worked out for them alone).
+        let aim = LaunchLog.on ? days.first.flatMap { d in items(groups[d] ?? []).first { $0.id.hasPrefix("run|") }?.id } : nil
         LazyVStack(alignment: .leading, spacing: 0) {
             // ("recent" stood here under "all plays" and over "today": three heads for one list.)
             if skipFirst { SectionHead(text: "earlier", restatesHub: true).padding(.bottom, S.head) }
@@ -601,6 +603,7 @@ struct RecentSection: View {
                         let on = open.contains(item.id)
                         RunRow(run: r, open: on, high: high.contains(item.id)) { withAnimation(Ease.room) { if on { open.remove(item.id) } else { open.insert(item.id) } } }
                             .onAppear { if r.contains(where: { $0.id == lastID }) { Task { await store.loadMore() } } }
+                            .modifier(FilmAim(name: item.id == aim ? "run1" : ""))
                         if on { ForEach(r) { s in TrackRow(s: s).padding(.leading, S.gap).transition(.opensInPlace) } }
                     }
                 }

@@ -355,6 +355,7 @@ struct LibraryResults: View {
                             .wpButton()
                     }
                     .buttonStyle(Press())
+                    .modifier(FilmAim(name: k == groups.first?.0 ? "find-all" : ""))
                 }
             }
             .padding(.horizontal, S.margin)

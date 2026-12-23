@@ -308,6 +308,9 @@ film() {
       # Gone to the back, as he leaves it: another app in front for two seconds (the app keeps its picture of home for the
       # next launch, LFMLaunch.swift; a terminate alone never puts it in the back), then the Home Screen.
       away) xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null 2>&1; sleep 3; xcrun simctl terminate "$DEVICE" com.apple.Preferences > /dev/null 2>&1;;
+      # Come back to, after away: the app as it was left is brought to the front again, never closed (a page still waiting
+      # shows its dots running again; a launch of an app that is running only fronts it).
+      comeback) xcrun simctl launch "$DEVICE" $APP > /dev/null 2>&1 || echo "comeback failed";;
       fling) $D "$DEVICE" drag ${X:-0.5} 0.8 ${X:-0.5} 0.25 0.12 || echo "drag failed";;
       flingback) $D "$DEVICE" drag ${X:-0.5} 0.25 ${X:-0.5} 0.8 0.12 || echo "drag failed";;
       pull) $D "$DEVICE" drag ${X:-0.5} 0.3 ${X:-0.5} 0.85 0.9 || echo "drag failed";;

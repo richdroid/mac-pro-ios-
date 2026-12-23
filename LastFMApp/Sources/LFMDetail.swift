@@ -1031,7 +1031,7 @@ struct MoreText: View {
                     .transaction { $0.animation = nil }
                     .frame(height: more ? full : (whole ? short : nil), alignment: .top)
                     .clipped()
-                if cut || more { Text(more ? "less" : "more").font(.zune(.subheadline)).foregroundStyle(.white).contentTransition(.identity) }
+                if cut || more { Text(more ? "less" : "more").font(.zune(.subheadline)).foregroundStyle(.white).contentTransition(.identity).modifier(FilmAim(name: "more")) }
             }
         }
         .buttonStyle(Tilt())
