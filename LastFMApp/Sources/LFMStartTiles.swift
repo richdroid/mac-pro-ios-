@@ -121,6 +121,14 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     }
     private init() {
         tiles = Self.kept() ?? Self.defaults
+        said("start")
+    }
+    // What Start holds, in the build's films' launch log (one file through a relaunch, where the hitch log is each launch's
+    // own: run 185 had no "tile pinned" line anywhere because the relaunch that proves a pin wrote over the line).
+    private func said(_ what: String) {
+        guard LaunchLog.on else { return }
+        let pins = tiles.compactMap { $0.pin?.id }
+        LaunchLog.mark("\(what): \(tiles.count) tiles, " + (pins.isEmpty ? "nothing pinned" : "pinned " + pins.joined(separator: ", ")))
     }
     private func save() { if let d = try? JSONEncoder().encode(tiles) { UserDefaults.standard.set(d, forKey: Self.key) } }
 
@@ -170,6 +178,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         guard let id = selected else { return }
         withAnimation(W8.decelerate(StartGrid.reposition)) { tiles.removeAll { $0.id == id }; selected = nil }
         save()
+        said("tile unpinned \(id)")
     }
     func move(_ id: String, to index: Int) {
         guard let from = tiles.firstIndex(where: { $0.id == id }) else { return }
@@ -185,6 +194,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         guard !isPinned(p) else { return }
         tiles.append(StartTile(id: "pin|" + p.id, kind: .pin, size: .medium, pin: p))
         save()
+        said("tile pinned pin|\(p.id)")
         StartReveal.shared.pinned("pin|" + p.id, name: p.label)
         // Pinned from a place that had no picture for it at hand (a row, a word): its cover found, so the tile is a picture
         // from the start, never an icon (Richard, 12-08: "the text only tiles look stupid").
@@ -200,7 +210,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
             save()
         }
     }
-    func unpin(_ p: PinRef) { tiles.removeAll { $0.pin?.id == p.id }; save() }
+    func unpin(_ p: PinRef) { tiles.removeAll { $0.pin?.id == p.id }; save(); said("tile unpinned pin|\(p.id)") }
     var selectedSize: TileSize? { selected.flatMap { id in tiles.first { $0.id == id }?.size } }
     // The next size a resize steps to: small, medium, wide, large, round again.
     func nextSize() -> TileSize {
@@ -415,9 +425,11 @@ struct StartGrid: View {
             if TouchClock.shared.held() { layout.begin(p); return }
         }
         if layout.swallowNextTap { layout.swallowNextTap = false; return }
-        // A hold let go before its confirmation (0.12 s after the long press) set it pending: the edit state follows from
-        // the hold's own timer; the lift opens nothing. A pan's lift opens nothing either (run 140 blocker 2).
-        if !layout.editing, TouchClock.shared.held() || TouchClock.shared.swiped { return }
+        // A hold let go after its mark was due but before it came (the main thread behind): the edit state follows from the
+        // hold's own timer; the lift opens nothing. Let go sooner, the lift is the tap and the hold is dropped (run 185,
+        // press-tile-open 62.0 s: no page and no edit state; TouchClock.liftIsHolds). A pan's lift opens nothing either
+        // (run 140 blocker 2).
+        if !layout.editing, TouchClock.shared.swiped || TouchClock.shared.liftIsHolds() { return }
         if layout.editing { layout.choose(t.id); return }
         if t.kind == .pin, let p = t.pin { open.go(Go(route: p.route, zoom: nil)); return }
         // The week's and month's tiles open their report (fable-audit-1209 §2 item 5).
@@ -612,6 +624,14 @@ struct TopArtistLiveTile: View {
             } back: {
                 DropWords(title: a.name, line: "\(number(a.plays)) plays this week" + (w.count > 1 ? " · then \(w[1].name)" : ""))
             }
+        } else if let r = store.recent.first?.art {
+            // The week not worked out yet (the first opening, his history still being read): the record he last played, as
+            // a picture and nothing claimed about it. Never a glyph on flat colour while there is a cover to show (#63).
+            LiveTile(id: "topArtist", name: "top artist", fill: tileColor(r), w8Face: W8Face(icon: "star", picture: true, backdrop: r)) {
+                TileCover(ref: r, px: 600)
+            } back: {
+                TileCover(ref: r, px: 600)
+            }
         } else {
             LiveTile(id: "topArtist", name: "top artist", w8Face: W8Face(icon: "star")) { TileIcon(name: "star") } back: { TileIcon(name: "star") }
         }
@@ -631,21 +651,29 @@ struct ReportLiveTile: View {
         // Behind the live words, the week's leader (the month: the week's second, so the two tiles side by side differ).
         let w = store.insights.week
         let lead = days == 7 ? w.first : (w.count > 1 ? w[1] : w.first)
-        let backdrop = lead.map { ArtistPhotos.shared.plain($0.name) ?? ArtRef(artist: $0.name, album: $0.album, url: $0.image) }
-        LiveTile(id: "report\(days)", name: name, fill: days == 7 ? Z.magenta : Color(red: 0.36, green: 0.16, blue: 0.62),
+        // A figure only once every day of the span is read (run 185: "0" on flat magenta at the open; on a phone still reading
+        // his history it would be a small wrong number). Until then the tile is its picture: the record he last played.
+        let known = store.insights.knows(days: days)
+        let last = store.recent.dropFirst(days == 7 ? 0 : 1).first?.art ?? store.recent.first?.art
+        let backdrop = lead.map { ArtistPhotos.shared.plain($0.name) ?? ArtRef(artist: $0.name, album: $0.album, url: $0.image) } ?? (known ? nil : last)
+        LiveTile(id: "report\(days)", name: name, fill: backdrop.map { tileColor($0) } ?? (days == 7 ? Z.magenta : Color(red: 0.36, green: 0.16, blue: 0.62)),
                  w8Face: W8Face(icon: days == 7 ? "chart.bar.xaxis" : "calendar",
-                                header: number(s.now) + " plays",
-                                body: (s.before > 0 ? change(s.now, s.before) + " on the " + (days == 7 ? "week" : "month") + " before" : "")
+                                header: known ? number(s.now) + " plays" : nil,
+                                body: !known ? name : (s.before > 0 ? change(s.now, s.before) + " on the " + (days == 7 ? "week" : "month") + " before" : "")
                                     + (days == 7 ? store.insights.week.first.map { "\nled by \($0.name)" } ?? "" : ""),
-                                picture: true, backdrop: backdrop)) {
+                                picture: known || backdrop != nil, backdrop: backdrop)) {
             // The bars over the week's artist, darkened, never a big number on flat colour (Richard 12-04 "knockoff
             // territory"; fidelity-audit-1214 F28, run 144 home-open: "769" on flat magenta).
             ZStack {
-                if let backdrop { BackCover(ref: backdrop).overlay(Color.black.opacity(0.5)) }
-                TileBars(values: bars, figure: number(s.now))
+                if let backdrop { BackCover(ref: backdrop).overlay(Color.black.opacity(known ? 0.5 : 0.25)) }
+                if known { TileBars(values: bars, figure: number(s.now)) }
+                // Nothing known and nothing played to picture it by (a new account): its sign, as the other tiles have.
+                else if backdrop == nil { TileIcon(name: days == 7 ? "chart.bar.xaxis" : "calendar") }
             }
         } back: {
-            if days == 7, let a = store.insights.week.first {
+            if !known {
+                if let backdrop { BackCover(ref: backdrop).overlay(Color.black.opacity(0.25)) } else { TileIcon(name: days == 7 ? "chart.bar.xaxis" : "calendar") }
+            } else if days == 7, let a = store.insights.week.first {
                 TileWords(big: a.name, line: "led the week, \(number(a.plays)) plays", small: "week")
             } else {
                 TileWords(big: s.before > 0 ? change(s.now, s.before) : compact(s.now / max(days, 1)), line: s.before > 0 ? "on the month before" : "plays a day", small: "month")
@@ -661,12 +689,19 @@ struct TrendLiveTile: View {
         let s = store.span(7)
         let today = LocalDay.today
         let weeks = (0..<12).reversed().map { w in (0..<7).reduce(0) { $0 + (store.insights.days[today - w * 7 - $1] ?? 0) } }
+        let known = store.insights.knows(days: 7)
         LiveTile(id: "trend", name: "scrobbles", fill: Color(red: 0.0, green: 0.45, blue: 0.47),
-                 w8Face: W8Face(icon: "chart.line.uptrend.xyaxis", header: number(s.now), body: "this week" + (s.before > 0 ? "\n" + change(s.now, s.before) : ""), picture: true,
+                 w8Face: W8Face(icon: "chart.line.uptrend.xyaxis", header: known ? number(s.now) : store.profile.map { compact($0.playcount) },
+                                body: known ? "this week" + (s.before > 0 ? "\n" + change(s.now, s.before) : "") : "scrobbles", picture: true,
                                 backdrop: store.recent.first?.art ?? store.insights.week.first.map { ArtRef(artist: $0.name, album: $0.album, url: $0.image) })) {
             TileBars(values: weeks, figure: store.profile.map { compact($0.playcount) } ?? "–")
         } back: {
-            TileWords(big: number(s.now), line: "this week" + (s.before > 0 ? " · " + change(s.now, s.before) : ""))
+            // The week's count only once the week is read; before, his total again (never a number it doesn't know).
+            if known {
+                TileWords(big: number(s.now), line: "this week" + (s.before > 0 ? " · " + change(s.now, s.before) : ""))
+            } else {
+                TileWords(big: store.profile.map { compact($0.playcount) } ?? "–", line: "scrobbles")
+            }
         }
     }
 }

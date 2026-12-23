@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 // Scrobbling's rules (LastFMApp/Sources/LFMScrobbleRules.swift), tested on their own: ci/lfm-rules-test.sh.
 // One case per fault the 12-14 function audit found (~/.local/share/rotfix/function-audit-1214.md, S1-S4).
@@ -410,6 +411,78 @@ do {
     let fall = LocalDay.last(days: 7, now: at(2026, 11, 4, 12))
     check(fall.from == at(2026, 10, 29, 0), "week: seven of his days across the clock change", "\(fall.from)")
     check(LocalDay.last(days: 30, now: now).from == at(2026, 11, 24, 0), "30 days: today and the 29 before")
+}
+
+// The history file (LFMHistoryFile.swift), run 185's false zeros: Home's week "0", Charts "Nothing played in this stretch".
+// A file left as iOS leaves it when it ends the app (the journal not folded in, nobody holding it), then the writer and the
+// two readers arriving together, each on its own thread, as a launch does. With no wait (how it was) questions are refused
+// and were read as "no rows"; with the app's wait, and with the writer first, every one is answered.
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lfm-history-\(getpid())")
+    try? FileManager.default.removeItem(at: dir)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var said: [String] = []
+    let saidLock = NSLock()
+    HistoryFile.listen { s in saidLock.lock(); said.append(s); saidLock.unlock() }
+    // A history of 30,000 plays, read in full, still in its journal.
+    let seed = dir.appendingPathComponent("seed.sqlite").path
+    let w = HistoryFile.openWriter(seed)
+    HistoryFile.exec(w, "PRAGMA wal_autocheckpoint=0")
+    HistoryFile.exec(w, "BEGIN")
+    var ins: OpaquePointer?
+    sqlite3_prepare_v2(w, "INSERT INTO plays(uts, artist, album, track, day, hour, month) VALUES(?, 'a' || (? % 400), 'b', 't' || ?, ? / 86400, 0, 0)", -1, &ins, nil)
+    for i in 0..<30_000 {
+        sqlite3_reset(ins)
+        for k in 1...4 { sqlite3_bind_int64(ins, Int32(k), sqlite3_int64(1_700_000_000 + i * 240)) }
+        sqlite3_step(ins)
+    }
+    sqlite3_finalize(ins)
+    HistoryFile.exec(w, "INSERT OR REPLACE INTO meta(k, v) VALUES('complete', '1')")
+    HistoryFile.exec(w, "COMMIT")
+    check(HistoryFile.number(w, "SELECT COUNT(*) FROM plays") == 30_000, "history file: the seed holds its plays")
+
+    // One launch after the app was ended: the file and its journal as they lay, no index beside them.
+    final class Tally: @unchecked Sendable { let lock = NSLock(); var refused = 0, wrong = 0
+        func add(_ n: Int?, _ want: Int) { lock.lock(); if n == nil { refused += 1 } else if n != want { wrong += 1 }; lock.unlock() } }
+    func launch(_ round: Int, patience: Int32, writerFirst: Bool, _ t: Tally) {
+        let path = dir.appendingPathComponent("r\(round).sqlite").path
+        for s in ["", "-wal"] { try? FileManager.default.removeItem(atPath: path + s); try? FileManager.default.copyItem(atPath: seed + s, toPath: path + s) }
+        try? FileManager.default.removeItem(atPath: path + "-shm")
+        let go = DispatchSemaphore(value: 0), done = DispatchGroup()
+        var first: OpaquePointer?
+        if writerFirst { first = HistoryFile.openWriter(path, patience: patience) }
+        // The writer asks what the read had reached (HistoryDB.standing); each reader asks for a count (a chart, a tile).
+        for who in 0..<3 {
+            done.enter()
+            Thread.detachNewThread {
+                go.wait()
+                let db = who == 0 ? (first ?? HistoryFile.openWriter(path, patience: patience)) : HistoryFile.openReader(path, patience: patience)
+                if who == 0 { t.add(HistoryFile.number(db, "SELECT COUNT(*) FROM meta WHERE k = 'complete' AND v = '1'"), 1) }
+                t.add(HistoryFile.number(db, "SELECT COUNT(*) FROM plays"), 30_000)
+                sqlite3_close(db)
+                done.leave()
+            }
+        }
+        for _ in 0..<3 { go.signal() }
+        done.wait()
+        for s in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + s) }
+    }
+    let rounds = 30
+    let old = Tally(), waits = Tally(), app = Tally()
+    for r in 0..<rounds { launch(r, patience: 0, writerFirst: false, old) }
+    let saidOld = said.count
+    for r in 0..<rounds { launch(r, patience: HistoryFile.patience, writerFirst: false, waits) }
+    for r in 0..<rounds { launch(r, patience: HistoryFile.patience, writerFirst: true, app) }
+    check(old.refused > 0, "history file: control, with no wait the three arriving together are refused", "\(old.refused) of \(rounds * 4) questions")
+    check(old.wrong == 0, "history file: control, a refused question is the only fault (none answered wrong)", "\(old.wrong)")
+    check(saidOld >= old.refused, "history file: every refusal is said in the log", "\(saidOld) lines for \(old.refused)")
+    check(waits.refused == 0 && waits.wrong == 0, "history file: each waiting its turn, all are answered", "\(waits.refused) refused, \(waits.wrong) wrong")
+    check(app.refused == 0 && app.wrong == 0, "history file: the app's way (the writer first, then the readers), all are answered", "\(app.refused) refused, \(app.wrong) wrong")
+    check(said.count == saidOld, "history file: and nothing is refused on the way", "\(said.dropFirst(saidOld).prefix(3))")
+    print("     history file: no wait \(old.refused) refused of \(rounds * 4); waiting \(waits.refused); the app's way \(app.refused)")
+    sqlite3_close(w)
+    HistoryFile.listen { _ in }
 }
 
 print("\(passed) passed, \(failed) failed")
