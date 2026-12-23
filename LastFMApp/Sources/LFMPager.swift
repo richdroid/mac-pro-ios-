@@ -499,6 +499,7 @@ struct Pager: View {
                 p.content
                     .padding(.top, S.head)
                     .padding(.bottom, S.section)
+                    .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id("foot") }
                     .frame(width: pw, alignment: .topLeading)
                     .padding(.leading, side.leading)
                     // Held to the scroll's leading edge: narrower than the scroll by the strip's width folded, the content
@@ -523,8 +524,11 @@ struct Pager: View {
             .onChange(of: top &+ toTop) { _, _ in if page == p.id { withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } } }
             .task {
                 guard let a = Pose.anchor, page == p.id else { return }
-                for _ in 0..<3 {
+                for i in 0..<3 {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    // The ask box is the last thing on a page built as it is reached: down to the foot first, so it is
+                    // there to scroll to (the pose had never pictured it).
+                    if i == 0, a == "ask" { proxy.scrollTo("foot", anchor: .bottom) }
                     withAnimation(.smooth) { proxy.scrollTo(a, anchor: .top) }
                 }
             }

@@ -175,21 +175,31 @@ struct Figure: View {
     let value: String
     let label: String
     var size: CGFloat = 30
+    // In a grid of equal columns, how far a label may run into the gap after its column before it is drawn smaller: "vs the
+    // week before" stood about 5 % smaller than the labels beside it in the report's 137 pt columns upright (run 185).
+    var labelSpill: CGFloat = 0
     @Environment(\.entranceIndex) private var entrance
+    // A change against the span before, "↑ 12%": the arrow two thirds of the figure's size beside it, as Charts draws it
+    // (title3 beside 30 pt), so the report and Charts say and draw it one way.
+    private var arrow: String? { value.hasPrefix("↑ ") ? "↑" : value.hasPrefix("↓ ") ? "↓" : nil }
     var body: some View {
         // Not known yet ("–"): its place held but empty and its label faint, then the value fades in (WinJS fadeIn), never a
         // row of dashes for seconds that cut to figures (run 140 whole-app review: the album page's "–" for ~4 s).
         let pending = value == "–"
         VStack(alignment: .leading, spacing: S.pair) {
             // A value that lands later cross-fades in its place (run 107 gate: figures popped in one frame after a push).
-            Text(value).font(.zune(size: size, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
-                .contentTransition(.opacity)
+            HStack(spacing: 4) {
+                if let arrow { Text(arrow).font(.zune(size: size * 0.67)).foregroundStyle(.white) }
+                Text(arrow == nil ? value : String(value.dropFirst(2))).font(.zune(size: size, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+                    .contentTransition(.opacity)
+            }
                 .opacity(pending ? 0 : 1)
                 // One height whatever the shrink, so labels in a row of figures share a line.
                 .frame(height: ceil(size * 1.2), alignment: .bottom)
             // What it counts, as WP labels a value: PhoneTextSmallStyle, 18.667 px, lowercase, in the subtle colour; never
             // tracked bold capitals (fidelity-audit-1214 F3: two label systems side by side, "plays" beside "LISTENING").
             Text(label.lowercased()).font(.zune(size: 18)).foregroundStyle(Z.subtle).lineLimit(1).minimumScaleFactor(0.75)
+                .padding(.trailing, -labelSpill)
                 .opacity(pending ? 0.45 : 1)
         }
         .animation(.linear(duration: 0.25), value: pending)

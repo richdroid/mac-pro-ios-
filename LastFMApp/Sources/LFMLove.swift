@@ -278,7 +278,8 @@ extension Store {
 // WP's progress indicator: the dots across the top edge, only while a refresh he asked for has run past half a second.
 struct RefreshDots: View {
     var body: some View {
-        Group { if Store.shared.asking { WPDots().padding(.top, 4).transition(.opacity) } }
+        // Shown only once the asking has gone on half a second (Store.asking): the dots' own wait is off here.
+        Group { if Store.shared.asking { WPDots(wait: 0).padding(.top, 4).transition(.opacity) } }
             .allowsHitTesting(false)
     }
 }
@@ -289,7 +290,10 @@ struct RefreshDots: View {
 struct WPToggle: ToggleStyle {
     func makeBody(configuration c: Configuration) -> some View {
         let on = c.isOn
-        return Button { withAnimation(.timingCurve(0.17, 1, 0.42, 1, duration: 0.2)) { c.isOn.toggle() } } label: {
+        // The thumb goes over in 0.05 s on ExponentialEase out, exponent 15 (animation-sources D3: Silverlight Toolkit
+        // WindowsPhone71 Themes/Generic.xaml, the ToggleSwitchButton template): all but a cut, never an iOS glide. The curve
+        // is a cubic with that ease's first slope (15); at 50 ms it is within a frame of it. Not built: following a drag.
+        return Button { withAnimation(.timingCurve(0.0667, 1, 0.3, 1, duration: 0.05)) { c.isOn.toggle() } } label: {
             HStack(alignment: .center, spacing: 14) {
                 c.label.frame(maxWidth: .infinity, alignment: .leading)
                 Text(on ? "On" : "Off").font(.zune(size: 20, .light)).foregroundStyle(.white).frame(width: 36, alignment: .trailing)

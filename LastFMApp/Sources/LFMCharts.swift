@@ -167,6 +167,9 @@ extension HistoryDB {
         }
     }
 
+    // Asked again by hand ("try again" under a chart Last.fm didn't send): what was kept for it is dropped first.
+    func again() { cache[key(period, kind)] = nil; reload() }
+
     func reload() {
         let p = period, k = kind, ck = key(p, k)
         if let hit = cache[ck] { entries = hit.0; summary = hit.1; render(); return }
@@ -174,7 +177,11 @@ extension HistoryDB {
         task = Task {
             await compute(p, k)
             guard !Task.isCancelled, period == p, kind == k, let hit = cache[ck] else { return }
-            withAnimation(.smooth(duration: 0.3)) { entries = hit.0; summary = hit.1 }
+            // A list that comes where there was none fades into its place (WinJS fadeIn, 250 ms linear: animation-sources A38,
+            // B17); one that takes another's place is a cut, as the phone's was. It was iOS's spring, 0.3 s, which showed the
+            // old names through the new (12-23 rule: words are never cross-faded over other words).
+            if entries.isEmpty { withAnimation(.linear(duration: W8.fadeIn)) { entries = hit.0; summary = hit.1 } }
+            else { var tr = Transaction(); tr.disablesAnimations = true; withTransaction(tr) { entries = hit.0; summary = hit.1 } }
             render()
         }
     }
@@ -476,7 +483,15 @@ struct ChartsTab: View {
         if hit.0.isEmpty, m.cache[m.key(p, m.kind)] != nil {
             if Store.shared.trouble {
                 // The same card as on his page and Now, not bare grey words (run 35); here nothing was kept.
-                TroubleNote(nothing: true).padding(.horizontal, S.margin).clearOfStrip().padding(.vertical, S.head)
+                // And a way to ask again, as Discover has under the same words (stills of 9747637, charts-down folded).
+                VStack(alignment: .leading, spacing: S.head) {
+                    TroubleNote(nothing: true)
+                    Button { m.again() } label: {
+                        Text("try again").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 20).frame(height: 44).wpButton()
+                    }
+                    .buttonStyle(Press())
+                }
+                .padding(.horizontal, S.margin).clearOfStrip().padding(.vertical, S.head)
             } else {
                 Text("Nothing played in this stretch.")
                     .font(.zune(.body)).foregroundStyle(S.soft).frame(maxWidth: .infinity, alignment: .leading)
@@ -892,7 +907,8 @@ struct WeekPicker: View {
             // Upright the tray only once something has scrolled under it (run 164 review, #52: lfm-weeks-portrait had a hard
             // black band behind Back over the page's small capitals at rest).
             .modifier(BarFade(on: pane || scrolled))
-            .background { Backdrop(ref: Ground.hubs.pick?.ref, dim: 0.2) }
+            // No dim over the hubs' wash: "any time" stood flat black (stills of 9747637).
+            .background { Backdrop(ref: Ground.hubs.pick?.ref) }
             .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
         }

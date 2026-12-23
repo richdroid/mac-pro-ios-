@@ -72,7 +72,9 @@ struct Rec: Codable, Hashable, Identifiable, Sendable {
         // Covers and songs already found stay with their artists while they are asked again.
         let old = Dictionary(recs.map { ($0.id, $0) }) { a, _ in a }
         for i in list.indices { if let o = old[list[i].id] { list[i].album = o.album; list[i].image = o.image; list[i].track = o.track; list[i].trackListeners = o.trackListeners } }
-        withAnimation(.smooth) { recs = list }
+        // Late data: WinJS's fadeIn when it fills an empty page, in one frame when it replaces a list (it was iOS's spring,
+        // `.smooth`, alone among the lists; animation-sources A38/B17, the finisher's note after run 185).
+        if recs.isEmpty { withAnimation(.linear(duration: W8.fadeIn)) { recs = list } } else { recs = list }
         // Then their covers and a song of each to try, as they come.
         for i in list.indices {
             let r = await ArtistArt.ref(list[i].name)
@@ -289,5 +291,8 @@ struct TrackRec: View {
             PlayRing(what: .song, artist: s.artist, title: s.title)
         }
         .padding(.vertical, S.row / 2)
+        // A row that starts beside Back's box ends short of it: the first play button stood under Back and couldn't be
+        // pressed (stills of 9747637, discover-songs folded).
+        .clearOfBox()
     }
 }

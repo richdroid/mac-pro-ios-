@@ -128,6 +128,8 @@ struct AppTitle: View {
             // pages had it 24 pt nearer, touching Back's disc).
             .padding(.leading, S.margin + (across ? 64 : 0))
             .accessibilityAddTraits(.isHeader)
+            // On a pushed page's Back row: faded out by the first points of its scroll (CapsFade, LFMParts.swift).
+            .modifier(CapsFade())
     }
 }
 

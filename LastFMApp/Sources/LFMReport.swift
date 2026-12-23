@@ -93,7 +93,9 @@ struct ReportPage: View {
         var out: [(String, String)] = [(number(r.plays), "plays")]
         if r.before > 0 {
             let p = Int((Double(r.plays - r.before) / Double(r.before) * 100).rounded())
-            out.append(((p >= 0 ? "+" : "−") + "\(abs(p))%", "on the " + (r.days == 1 ? "day" : spanWord) + " before"))
+            // Charts' wording and form, one for one thing: "↑ 12%" over "vs the week before" (it read "+15%" over "on the
+            // week before" here; run 185, walk-start-portrait 29 s). The arrow is drawn as Charts draws it (Figure).
+            out.append(((p >= 0 ? "↑ " : "↓ ") + "\(abs(p))%", "vs the " + (r.days == 1 ? "day" : spanWord) + " before"))
         }
         if let s = r.secs { out.append((s >= 3600 ? "\(number(s / 3600)) h" : "\(max(1, s / 60)) min", "listening")) }
         if let b = r.busiest { out.append((b.day.formatted(.dateTime.weekday(.wide)).lowercased(), b.plays < 1000 ? "busiest, \(plays(b.plays))" : "busiest, \(number(b.plays))")) }
