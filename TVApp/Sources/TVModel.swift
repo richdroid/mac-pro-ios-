@@ -238,12 +238,15 @@ final class TVModel {
     // own season and episode and show name (r19: a race offered to resume what was on). `episode` is Stremio's "tt…:s:e".
     func isOn(imdb: String, title: String, episode: String?) -> Bool {
         guard !staleStatus, videoIsCurrent, let s = status?.session, s.pkg == "com.stremio.one" else { return false }
-        if let h = heardAs, h.imdb == imdb, h.video == episode, h.mark == Self.mark(s) { return true }
+        // One thing is on, and one thing only is marked as on: what the Mac said this session is, while the TV names it
+        // otherwise, is that and no other (gate A on r34: Episodes 2 and 3 both marked).
+        // A reading with a season and episode of its own decides alone.
+        if let h = heardAs, h.mark == Self.mark(s), h.video == nil || s.seasonEpisode == nil { return h.imdb == imdb && h.video == episode }
         if let episode {
-            if let on = NextUp.shared.series, on.imdb == imdb { return episode == on.current }
-            let parts = episode.split(separator: ":")
-            guard parts.count == 3, let se = s.seasonEpisode, s.isShow(title) else { return false }
-            return Int(parts[1]) == se.season && Int(parts[2]) == se.episode
+            // The reading's own season and episode first (EpisodeRule): the show's looked-up episode follows it by a moment.
+            let listed = NextUp.shared.series.flatMap { $0.imdb == imdb ? $0.current == episode : nil }
+            guard listed != nil || s.isShow(title) else { return false }
+            return EpisodeRule.isOn(said: s.seasonEpisode, asked: NextUp.number(episode, of: imdb), listed: listed)
         }
         guard let now = s.description.first, !now.isEmpty else { return false }
         return TVStatus.Session.sameName(now, title)
@@ -253,6 +256,15 @@ final class TVModel {
     // (gate B on r32, H2: such a throw was swallowed as "Already on the TV" and a bare play key went to whichever app
     // held the media keys).
     func isPlayingOnTV(_ item: MediaItem, _ source: MediaSource) -> Bool { isOnTV(item, source) && status?.session?.playing == true }
+    // Another stream of the film the TV has on, which he chose himself (its row thrown, or its tick set by his hand): that is
+    // a throw like any other, never "Already on the TV" (gate B on r34, H5). The Mac names the file it started
+    // (`streamFile`); when it can't (the film was put on at the TV), his choice is taken at its word.
+    func isOtherStream(_ item: MediaItem, _ stream: StremioStream, picked: Bool, among list: [StremioStream]) -> Bool {
+        guard picked, !stream.isPick, isOnTV(item, .stremio), let s = status?.session else { return false }
+        guard let file = s.streamFile, !file.isEmpty else { return true }
+        // Two rows of the same file name (one release from two add-ons) can't be told apart by it: his choice stands.
+        return file != stream.description || list.filter { $0.description == file }.count > 1
+    }
     // What a tap asks: it is what the TV is showing (playing, or paused with its player in front), so the Remote is the
     // place for it. Paused behind something else, it opens as its page, as any other card.
     func isShowingOnTV(_ item: MediaItem, _ source: MediaSource) -> Bool {
@@ -298,6 +310,9 @@ final class TVModel {
         // The Mac has said, on this throw's own line, that the TV plays it (LandRule): the landing has been felt, and the
         // lip and the title page say it plays, by this start's own name until the TV's reading has the name too.
         var landed = false
+        // Another stream of the film that is on (or paused) on the TV: until it has landed on the Mac's word, a reading that
+        // names the film is of the stream playing before it, and says nothing (gate B on r34, H5).
+        var switching = false
         var token: String?
         // When the step it's on arrived, so "Still…" counts from that step and not from the send; and what a later try
         // is (the next stream, the same one again, or after something covered it), kept until that try's player is up
@@ -376,11 +391,13 @@ final class TVModel {
         // Already waiting for a reading to name it: only a word that is this throw's own adds anything.
         guard verdict == .land || (verdict == .readFirst && !st.played) else { return }
         // And the words it failed with go too ("Can't reach the TV right now" beside the film playing; warden, 12-23).
+        // This start has had its film on the TV: whatever its line does from here, nothing more is sent for it (hasPlayed).
+        playedLineage = startingTarget?.lineage
         if st.failed { starting?.failed = false; starting?.note = nil; starting?.againWhy = nil; HandLog.note("the TV plays it after all: the failure's words go") }
         unheardEnd = nil
         // ⏯ said pause all through the start; it goes on saying so until a reading taken after this agrees, so the first
         // status after the start (which can still say not playing) can't flip it to ▶ for a moment (r21).
-        holdPlay(true)
+        if verdict == .land { holdPlay(true) }
         // The light finishes its lap and the picture becomes the TV's own (the Remote reads `played`).
         withAnimation(.easeOut(duration: 0.3)) { starting?.played = true }
         // The landing is felt when the TV shows it, with the chip's and the lip's change to it (feelLanding), not at the
@@ -424,19 +441,25 @@ final class TVModel {
             // It plays by the Mac's word, under a name of the TV's own: that session is this film, for the card's chip and a
             // tap on it, while it stays what is on.
             if st.landed, !staleStatus, let p = status?.session, p.pkg == "com.stremio.one", p.playing, let ref = startingTarget?.item.stremioRef,
+               // Never against a season and episode the TV itself gives: that reading decides.
+               ref.type != "series" || p.seasonEpisode == nil,
                p.sampledAt.map({ $0 / 1000 > st.since.timeIntervalSince1970 }) == true { heardAs = (ref.imdb, ref.type == "series" ? ref.video : nil, Self.mark(p)) }
             HandLog.note(st.landed ? "landed, and the TV names it otherwise: the start is over" : "played by the Mac's old word, and no reading names it: over, no landing felt")
             if !st.landed { landingDue = nil }
             landStart("the start is over")
         }
     }
+    @ObservationIgnored private var playedLineage: UUID?
+    func hasPlayed(_ lineage: UUID) -> Bool { playedLineage == lineage }
+    // Whether the app has been put away and come back since.
+    func wasAway(since d: Date) -> Bool { foregroundAt > d }
     // What the TV calls something this phone started, when that isn't its own name for it (startPlayedNow).
     @ObservationIgnored private var heardAs: (imdb: String, video: String?, mark: String)?
     // The Mac's word is that this very throw plays, and the TV's reading hasn't got to it yet: what the title page's card
     // and the lip go by for that moment.
-    func hasLanded(token: String?, title: String) -> Bool {
+    func hasLanded(token: String?, title: String, line: String?) -> Bool {
         guard let st = starting, st.landed, !st.failed else { return false }
-        return st.token == token && st.title == title
+        return st.token == token && st.title == title && st.line == line
     }
     // A plain send (a YouTube video, a link) the Mac has passed on. Nothing has said it plays yet: the lip says "Sent to
     // the TV" and the TV is read each second until a reading taken since shows it playing (10 s at most). That reading is
@@ -492,6 +515,7 @@ final class TVModel {
     @ObservationIgnored private var landWait: UUID?
     // Whether a reading names this start: the same title (or show and episode) as the start's, read after it began. The
     // title page's chip turns on the same reading (isOnTV), so the two and the haptic are one beat.
+    static func onWords(_ s: TVStatus.Session) -> String { mark(s) + "|" + (s.seasonEpisode.map { "\($0.season).\($0.episode)" } ?? "") }
     static func mark(_ s: TVStatus.Session) -> String { s.pkg + "|" + s.description.joined(separator: "|") }
     private func names(_ s: TVStatus, _ st: Starting) -> Bool {
         if let pkg = st.lands {
@@ -504,13 +528,13 @@ final class TVModel {
         }
         // Playing, until it has landed on the Mac's word: the same film left paused is named by every reading too, and a
         // throw of it was felt landed a second after it left, while the TV was still starting (gate B on r33, N5).
-        guard s == status, videoIsCurrent, let sess = s.session, sess.pkg == "com.stremio.one", st.landed || sess.playing,
+        guard s == status, videoIsCurrent, let sess = s.session, sess.pkg == "com.stremio.one", st.landed || (sess.playing && !st.switching),
               sess.sampledAt.map({ $0 / 1000 > st.since.timeIntervalSince1970 }) ?? true else { return false }
         let sameTitle = TVStatus.Session.sameName(sess.showName, st.title) || sess.description.first.map { TVStatus.Session.sameName($0, st.title) } == true
         guard sameTitle else { return false }
         guard let line = st.line, line.hasPrefix("S") else { return true }
         guard let se = sess.seasonEpisode else { return false }
-        return line.hasPrefix("S\(se.season) E\(se.episode)")
+        return EpisodeRule.line(line, is: se)
     }
     // Called at the end of each reading put in place, after everything else it set: the reading that names a played start
     // ends it there, so the chip's turn (isOnTV on this reading), the lip's change to the title and the landing haptic are
@@ -551,6 +575,7 @@ final class TVModel {
         landingDue = nil; landWait = nil; unheardEnd = nil
         HandFeel.failed("nothing would start")
         withAnimation(.easeOut(duration: 0.25)) { starting?.failed = true }
+        failureStands()
     }
     // A throw that never reached the TV (no stream, no episode): said on the lip, where the card went, not in a toast.
     func failStart(_ reason: String) {
@@ -559,19 +584,20 @@ final class TVModel {
             landingDue = nil; landWait = nil
             HandFeel.failed(reason)
             withAnimation(.easeOut(duration: 0.25)) { starting?.note = reason; starting?.failed = true }
+            failureStands()
         }
     }
     // The send never reached the Mac (startStream: no word from it, twice): said as that, on the lip where the card
     // went, with the error's haptic. Nothing is set apart: the stream is as good as it was.
     func startUnreached() { startStopped(Self.unreachedWord, unheard: true) }
-    static let unreachedWord = "Can’t reach the TV right now"
+    // Short enough to stand whole beside its key on the folded lip (gate B on r34, H6: "Can’t reach the TV right n…").
+    static let unreachedWord = "Can’t reach the TV"
     // The Mac was reached and the TV was not, or the line was lost after the start began: the Mac's own reason in his
     // terms. No stream is at fault; the same throw is the way on.
     func startTVDown(_ reason: String?) { startStopped(Self.downWord(reason), unheard: reason == nil) }
     static func downWord(_ reason: String?) -> String {
         switch reason {
-        case "tv-link", "tv-link-starting": return "The Mac can’t reach the TV"
-        case "tv-slow": return "The TV was too slow to answer"
+        case "tv-slow": return "The TV was too slow"
         case "tv-refused": return "The TV didn’t take that"
         case nil: return "Lost touch with the TV"
         default: return "The TV isn’t answering"
@@ -580,10 +606,13 @@ final class TVModel {
     // And a start the TV gave up because another app came up over it twice (a store's update sheet, a prompt): the Mac
     // says so (`covered`, bridge patch 1223) where it used to end silently, as if he had called it off.
     func startCovered() { startStopped(Self.coveredWord) }
-    static let coveredWord = "Something else is on the TV"
+    static let coveredWord = "Something else is on"
     // The Mac never had the throw, or says it is long over (`over`, bridge patch F13), and the TV isn't playing it: said, with
     // the way on. Never a "Sending…" that goes out without a word.
     func startLost() { endedLost = true; startStopped(Self.lostWord) }
+    // The Mac had it and knows nothing of it now (restarted part way through), and the TV isn't playing it: whether it will
+    // is not known, so nothing more is sent without his press, and the press is a new throw.
+    func startForgotten() { endedLost = true; startStopped(Self.downWord(nil)) }
     // The last start ended that way: "Try again" is then a new throw, with nothing left to ask about the old one.
     @ObservationIgnored private(set) var endedLost = false
     static let lostWord = "That didn’t reach the TV"
@@ -594,6 +623,7 @@ final class TVModel {
             HandFeel.failed(why)
             HandLog.note("start ended: \(why)")
             withAnimation(.easeOut(duration: 0.25)) { starting?.note = why; starting?.againWhy = why; starting?.unheard = unheard; starting?.failed = true }
+            failureStands()
             if unheard, let ref = startingTarget?.item.stremioRef, let again = resend { unheardEnd = (ref.imdb, ref.type == "series" ? ref.video : nil, st.token, Date(), startingTarget?.item, { again(.join) }) }
             else { unheardEnd = nil }
             // The build's films only (under a pose): "Try again" pressed that long after its words came, by what the
@@ -607,6 +637,36 @@ final class TVModel {
                 }
             }
         }
+    }
+    // The words of a failure and their key, wherever they are shown (the lip, the Remote's picture, the title page), stand 20 s
+    // from the failure and go together. Timed here: in the lip, the Remote, which has none, kept them until the next throw
+    // (gate B on r34, H6).
+    @ObservationIgnored private var failure: (id: UUID, at: Date)?
+    private func failureStands() {
+        let id = UUID()
+        failure = (id, Date())
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(FailureRule.standsFor * 1_000_000_000))
+            guard let self, self.failure?.id == id, self.starting?.failed == true else { return }
+            HandLog.note("the failure's words have stood their time")
+            self.clearStart()
+        }
+    }
+    // The TV answers again, and isn't playing it: "Can’t reach the TV" is no longer so. What became of the throw is said in
+    // its place, with the same key, at the first reading that shows it (gate B on r34, H6).
+    private func settleFailure(_ s: TVStatus) {
+        guard let st = starting, st.failed, !st.played, let f = failure, s.online else { return }
+        let ended = (s.lastStart?.at).map { $0 / 1000 >= st.since.timeIntervalSince1970 } ?? false
+        let word: String
+        switch FailureRule.words(reach: st.againWhy == Self.unreachedWord, readSince: tvReadAt > f.at, startingThere: s.starting != nil, endedThere: ended) {
+        case .same: return
+        case .neverArrived: word = Self.lostWord
+        case .didNotStart: word = "Didn’t start"
+        }
+        // The Mac has said how things stand: "Try again" is a throw of its own from here, with nothing left to ask.
+        endedLost = true
+        HandLog.note("the TV answers again: \(word)")
+        withAnimation(.easeOut(duration: 0.25)) { starting?.note = word; starting?.againWhy = word }
     }
     // The last throw that ended without the Mac's own answer (never reached, or touch lost part way), kept past the
     // start itself (a title's page clears the start as it takes the failure): what it was, when, and the same send asked
@@ -645,9 +705,10 @@ final class TVModel {
     // Over, with nothing to feel and nothing to say: what the TV shows says the rest.
     func endQuietly() { unheardEnd = nil; clearStart() }
     // Whether the TV is playing this now, asked of it now (a second at most): for an answer that may be old news.
-    func playsNow(_ item: MediaItem) async -> Bool {
-        for i in 0..<3 {
+    func playsNow(_ item: MediaItem, tries: Int = 3) async -> Bool {
+        for i in 0..<tries {
             if i > 0 { try? await Task.sleep(nanoseconds: 350_000_000) }
+            if Task.isCancelled { return false }
             await load()
             if isPlayingOnTV(item, .stremio) { return true }
         }
@@ -1679,13 +1740,15 @@ final class TVModel {
             }
             // And the TV's own session: the thing being started is what's playing, read after the start began (the same
             // show's episode, or the film by name), so a start whose news never came still ends when the TV has it.
-            if let st = starting, !st.played, let sess = s.session, sess.pkg == "com.stremio.one", sess.playing,
+            // Not while the Mac says it is still starting something: it has the last word, and may be holding the film until
+            // the television has lit (gate B on r34, H4).
+            if let st = starting, !st.played, !st.switching, s.starting == nil, let sess = s.session, sess.pkg == "com.stremio.one", sess.playing,
                (sess.sampledAt ?? 0) / 1000 > st.since.timeIntervalSince1970 + 1 {
                 let sameTitle = TVStatus.Session.sameName(sess.showName, st.title) || sess.description.first.map { TVStatus.Session.sameName($0, st.title) } == true
                 let sameEpisode: Bool = {
                     guard let line = st.line else { return sess.seasonEpisode == nil }
                     guard let se = sess.seasonEpisode else { return false }
-                    return line.hasPrefix("S\(se.season) E\(se.episode)")
+                    return EpisodeRule.line(line, is: se)
                 }()
                 if sameTitle && sameEpisode { startPlayed(.reading) }
             }
@@ -1710,6 +1773,7 @@ final class TVModel {
         }
         NextUp.shared.follow(s)
         rejoinIfStarting(s)
+        settleFailure(s)
         landIfNamed()
     }
     // His choice, kept from one visit and one launch to the next.

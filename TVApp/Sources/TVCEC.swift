@@ -26,7 +26,7 @@ struct TelevisionKey: View {
     private func face(_ asked: Bool, lines: Int) -> some View {
         ZStack {
             words(Self.ask, lines: lines).hidden()
-            words(asked ? "Switching…" : Self.ask, lines: lines).contentTransition(.opacity)
+            WordsInTurn(text: asked ? "Switching…" : Self.ask, alignment: .center) { words($0, lines: lines) }
         }
         .padding(.horizontal, 20).padding(.vertical, 8)
     }
@@ -68,7 +68,7 @@ struct TelevisionRow: View {
                 HStack {
                     Text(status?.cec?.brand.map { "\($0) TV" } ?? "Television")
                     Spacer()
-                    Text(value).foregroundStyle(.secondary).contentTransition(.opacity)
+                    WordsInTurn(text: value, alignment: .trailing) { Text($0).foregroundStyle(.secondary) }
                 }
                 .padding(14)
                 .transition(.opacity)

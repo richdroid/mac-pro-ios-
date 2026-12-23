@@ -196,6 +196,10 @@ final class NextUp: ObservableObject {
     // Shows the Mac answered for with no episodes at all, at the last ask.
     private(set) static var answeredEmpty: Set<String> = []
     static func cached(_ imdb: String) -> StremioMeta? { metas[imdb] }
+    // An episode's season and number, as the show's list has it, else as its id says.
+    static func number(_ id: String, of imdb: String) -> EpisodeRule.Number? {
+        metas[imdb]?.episodes.first { $0.id == id }.map { ($0.season, $0.episode) } ?? EpisodeRule.number(id)
+    }
     // A show's Continue watching tile on screen: its episodes asked for now, so the show's page (and the Remote's and
     // Playing's lists, if it's put on) find them waiting rather than grey for a few seconds (review of dfd490e, speed 4).
     static func prefetch(_ item: MediaItem) {
@@ -452,8 +456,8 @@ struct ProgressPlaceholder: View {
     var body: some View {
         VStack(spacing: 0) {
             ProgressTrack(fraction: nil).frame(height: 28)
-            Text(note ?? "0:00").font(.caption.monospacedDigit().weight(.medium)).foregroundStyle(TVLook.accent).opacity(note == nil ? 0 : 1)
-                .contentTransition(.opacity)
+            WordsInTurn(text: note ?? "0:00", alignment: .center) { Text($0).font(.caption.monospacedDigit().weight(.medium)).foregroundStyle(TVLook.accent) }
+                .opacity(note == nil ? 0 : 1)
                 .padding(.top, -5)
         }
         .accessibilityHidden(note == nil)
@@ -1136,17 +1140,22 @@ struct HeldWord<Content: View>: View {
     // Off once its words are settled (the title page's "Playing on the TV"): its clock no longer wakes the chip four times a
     // second for nothing (gate B on r28, code review 2).
     var live = true
+    // Another place's word for the same start (its key), and from when it counts: said here as it stands there. Each held its
+    // own words from when it was first drawn, so the card and the lip said two things for up to 1.4 s (gate A on r34).
+    var follows: (key: String, since: Date)? = nil
     @ViewBuilder let content: (String) -> Content
     var body: some View {
         TimelineView(.periodic(from: .now, by: live ? 0.25 : 3600)) { ctx in
             let w = later.map { ctx.date.timeIntervalSince($0.since) >= $0.after ? $0.word : word } ?? word
-            content(WordHolds.shared.word(w, key: key, hold: hold, now: ctx.date))
+            if w == word, let f = follows, let there = WordHolds.shared.showing(f.key, since: f.since) { content(WordHolds.shared.word(there, key: key, hold: 0, now: ctx.date)) }
+            else { content(WordHolds.shared.word(w, key: key, hold: hold, now: ctx.date)) }
         }
     }
 }
 @MainActor final class WordHolds {
     static let shared = WordHolds()
     private var shown: [String: (word: String, since: Date)] = [:]
+    func showing(_ key: String, since d: Date) -> String? { shown[key].flatMap { $0.since >= d ? $0.word : nil } }
     func word(_ w: String, key: String, hold: TimeInterval, now: Date) -> String {
         if let s = shown[key] {
             if s.word == w { return w }
@@ -1559,13 +1568,12 @@ struct PlayingVideo: View {
                 // The show above, the episode as the title; a film is its own title. A video is its own title too, its
                 // channel under it (r35: the channel was the title and the video's name the small line over it).
                 if let over { Text(over).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1) }
-                Text(title).font(.title2.weight(.bold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                WordsInTurn(text: title) { Text($0).font(.title2.weight(.bold)).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
                 if let channel = session.channel { Text(channel).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
                 // A tap opens the rest of the words in place, and closes them again.
                 if let about { ExpandingText(text: about, lines: panes ? 4 : 3, font: .footnote).padding(.top, 4) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentTransition(.opacity)
             if session.position != nil || session.pkg == "com.stremio.one" { VideoProgress(session: session, live: !stale, alone: .leading) }
             Transport(ended: ended).padding(.top, 2)
         }

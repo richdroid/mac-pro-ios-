@@ -249,7 +249,8 @@ struct RootView: View {
             }
             return
         }
-        guard pose != "browse", pose != "stremiorow" else { return }
+        // "remotepage": nothing opened by itself; the page is opened by "-press nextep@…" and the finger does the rest.
+        guard pose != "browse", pose != "stremiorow", pose != "remotepage" else { return }
         Task {
             // Stremio's rows asked for here (no page of its own loads them now), then the first film or show opened as
             // its page, through the card's own tap, as a finger would.
@@ -444,10 +445,10 @@ struct NoteBubble: View {
                     .padding(.horizontal, 18).padding(.vertical, 11)
                     // Dark enough to be read on any picture, not see-through glass.
                     .background(.black.opacity(0.78), in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.14)) }
-                    .id(t).transition(.opacity)
+                    .id(t).transition(.barTurn)
             }
         }
-        .animation(.easeOut(duration: 0.18), value: model.toast)
+        .animation(.easeInOut(duration: 0.26), value: model.toast)
         .allowsHitTesting(false)
         // Read out as it is said (TVModel.say).
         .accessibilityHidden(true)
@@ -466,9 +467,11 @@ private struct RemoteCoveredNote: View {
     @ObservedObject private var panel = EpisodesPanel.shared
     var body: some View {
         let typing = model.typingIn != nil
+        // A title's page has the lip, which says it.
+        let lip = model.titleGrounds.contains { $0.tab == 0 }
         ZStack {
-            NoteBubble(on: pushed && !typing).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 12)
-            NoteBubble(on: pushed ? typing : panel.open).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(.top, 4)
+            NoteBubble(on: pushed && !typing && !lip).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 12)
+            NoteBubble(on: pushed ? typing && !lip : panel.open).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(.top, 4)
         }
         .padding(.horizontal, 20)
     }
@@ -485,6 +488,17 @@ private struct UnderNote: ViewModifier {
 
 // What stands for a song, or any one thing, changed for the next in its place on the turn's curve: the old out over the first
 // half, the new in over the second, as the words on the Remote's picture are.
+// Words that change where they stand (a key's, a row's value, a step of a start): the old gone before the new come, never
+// one printed through the other. A crossfade of the two (contentTransition(.opacity)) did that for a tenth of a second
+// wherever it stood (gate A on r34, 6).
+struct WordsInTurn<Words: View>: View {
+    let text: String
+    var alignment: Alignment = .leading
+    @ViewBuilder let words: (String) -> Words
+    var body: some View {
+        ZStack(alignment: alignment) { words(text).id(text).transition(.barTurn) }.animation(PictureTurn.curve, value: text)
+    }
+}
 struct TurnInPlace<Content: View>: View {
     let id: String
     var alignment: Alignment = .topLeading
@@ -638,6 +652,11 @@ struct Page<C: View>: View {
                 // down as one (RiseAsOne): the page's own layout changes at once, and the whole page is moved from where it
                 // was to where it now is.
                 .transaction(value: searchTyping) { $0.animation = nil }
+                // Nor by the keyboard's own animation, whichever update the new layout comes in: iOS hands the page its new
+                // room a moment after the lip and the name have given theirs up, and in that update the field slid to its
+                // new place by itself while the page was already drawn back for the whole move. It stood 60 pt low, on the
+                // list's first heading (gate A on r34, 4: search-typing-folded 14.627-14.80 s).
+                .transaction { if tab == 6, KeyboardMove.on { $0.animation = nil } }
                 .modifier(RiseAsOne(p: searchTyping ? 1 : 0, up: searchTyping ? 1 : 0, from: tab == 6 ? (searchTyping ? restTop : typingTop) : nil))
                 .animation(.easeOut(duration: 0.25), value: searchTyping)
                 // Where the page's top is laid out on the screen in each state, for the other state's move to start from.
@@ -715,7 +734,12 @@ struct Page<C: View>: View {
                 .navigationDestination(for: TitleRoute.self) { r in
                     if let t = TitleRoutes.target(r) {
                         #if os(iOS)
-                        TitlePage(target: t).holdsWhileMoving("title")
+                        TitlePage(target: t)
+                            // Opened from the Remote, which has no lip of its own, the page brings one: where a thrown card
+                            // goes, what became of it, and the way on when it failed ("Try again"), as on every other tab's
+                            // pages. Without it a failure there left ten seconds of advice and nothing to press (gate A on r34).
+                            .safeAreaInset(edge: .top, spacing: 0) { if tab == 0 { Lip(tab: 0, page: true).environment(\.pagePush, pagePush) } }
+                            .holdsWhileMoving("title")
                             .containerBackground(for: .navigation) { TitleGround(art: t.item.art) }
                         #else
                         TitlePage(target: t).holdsWhileMoving("title")
@@ -967,6 +991,13 @@ private struct RiseAsOne: ViewModifier, Animatable {
         .opacity(fades ? max(0, 1 - p * 2.2) : 1)
     }
 }
+// Search's keyboard on its way up or down: nothing in the page is moved by anything but the page's own move (RiseAsOne).
+// From the tap on the field, before iOS says anything, until a moment after the keyboard has begun to move.
+enum KeyboardMove {
+    nonisolated(unsafe) private static var until = Date.distantPast
+    static var on: Bool { Date() < until }
+    static func began(for t: TimeInterval) { until = max(until, Date().addingTimeInterval(t)) }
+}
 // The lip and Search's name, out of the page's way while the keyboard is up: they give up their room at once, as the page
 // takes it, and are carried up ahead of the field and off by the number that moves the field and the list, faded before
 // anything could be drawn over anything. All four are one piece. They were taken off the page in the first frame, a transition of
@@ -980,6 +1011,7 @@ private struct StepAside: ViewModifier {
     @State private var away: CGFloat?
     func body(content: Content) -> some View {
         content
+            .transaction { if KeyboardMove.on { $0.animation = nil } }
             .modifier(RiseAsOne(p: on ? 1 : 0, up: on ? 1 : 0, from: on ? rest : away, fades: true))
             .animation(.easeOut(duration: 0.25), value: on)
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
@@ -1446,7 +1478,7 @@ private struct SwapIn: ViewModifier, Animatable {
     func body(content: Content) -> some View { content.opacity(min(1, max(0, p))) }
 }
 // Seen only over the half of the turn nearest its own end: coming in, the second half; going, the first.
-private struct HalfFade: ViewModifier, Animatable {
+struct HalfFade: ViewModifier, Animatable {
     var p: Double
     var animatableData: Double { get { p } set { p = newValue } }
     func body(content: Content) -> some View { content.opacity(min(1, max(0, 2 * p - 1))) }
@@ -2018,9 +2050,10 @@ struct RemoteTab: View {
                             // (TVStatus.away is nil whenever the input isn't known), so nothing here is a guess. A glyph alone
                             // over a live bar said neither where the TV was nor what the bar was of (gate A on r32, M6).
                             if !unreachable, let a = away, a != .off {
-                                Text(reaching ?? a.line).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
-                                    .lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 12)
-                                    .contentTransition(.opacity).animation(.easeOut(duration: 0.15), value: reaching)
+                                WordsInTurn(text: reaching ?? a.line, alignment: .center) {
+                                    Text($0).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.7)).lineLimit(1).minimumScaleFactor(0.8)
+                                }
+                                    .padding(.horizontal, 12)
                                     .modifier(AfterBlack())
                             }
                             // Out of reach, said in words where he is looking (whole-app review 12-11: a black box with a
@@ -2081,10 +2114,10 @@ struct RemoteTab: View {
                         let d = min(g.size.width, g.size.height)
                         VStack(spacing: d * 0.04) {
                             Image(systemName: "power").font(.system(size: max(16, d * 0.16), weight: .semibold))
-                            Text(waking ? "Waking the TV…" : "Wake the TV")
-                                .font(.system(size: max(12, min(20, d * 0.12)), weight: .semibold))
-                                .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
-                                .contentTransition(.opacity)
+                            WordsInTurn(text: waking ? "Waking the TV…" : "Wake the TV", alignment: .center) {
+                                Text($0).font(.system(size: max(12, min(20, d * 0.12)), weight: .semibold))
+                                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
+                            }
                         }
                         .padding(d * 0.12)
                         .frame(width: d, height: d)
@@ -3198,7 +3231,7 @@ struct StartingNote: View {
                         .padding(.horizontal, 18).frame(height: 44)
                 }
                 .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())
-                .transition(.opacity)
+                .transition(.barTurn)
             } else {
                 // What the TV is doing, from the first moment, in the Mac's own steps: a start takes 4 to 20 s, and a poster
                 // with a light round it and no word read as nothing happening (Richard, 2026-11-10: "tv app is still slow").
@@ -3206,10 +3239,9 @@ struct StartingNote: View {
                     let words = StartingWords.line(s, now: ctx.date)
                     // Each step held 1.5 s so it can be read (HeldWord, 12-16).
                     HeldWord(word: words, key: "remote \(s.token ?? "") \(s.title)") { w in
-                        Text(w).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
-                            .lineLimit(1).minimumScaleFactor(0.75)
-                            .contentTransition(.opacity)
-                            .animation(.easeOut(duration: 0.25), value: w)
+                        WordsInTurn(text: w, alignment: .center) {
+                            Text($0).font(.footnote.weight(.medium)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
+                        }
                     }
                 }
                 .frame(height: 18)
@@ -3902,9 +3934,9 @@ struct SeekButton: View {
                 if mine {
                     Text((net > 0 ? "+" : "−") + "\(abs(net))").font(.system(size: size * 0.3, weight: .semibold).monospacedDigit())
                         .foregroundStyle(TVLook.accent).contentTransition(.numericText(value: Double(net)))
-                        .transition(.opacity)
+                        .transition(.barTurn)
                 } else {
-                    Image(systemName: icon).font(.system(size: size * 0.39, weight: .medium)).transition(.opacity)
+                    Image(systemName: icon).font(.system(size: size * 0.39, weight: .medium)).transition(.barTurn)
                 }
             }
             .frame(width: size, height: size).contentShape(Circle())
@@ -4469,8 +4501,7 @@ struct VideoProgress: View {
                 ZStack {
                     HStack {
                         Spacer()
-                        if seeking { Text("Moving there on the TV…").foregroundStyle(TVLook.accent) }
-                        else if let note { Text(note).foregroundStyle(TVLook.accent).contentTransition(.opacity) }
+                        if let said = seeking ? "Moving there on the TV…" : note { WordsInTurn(text: said, alignment: .center) { Text($0).foregroundStyle(TVLook.accent) } }
                         Spacer()
                         Text("-" + clock(duration - shown)).opacity(known && duration > 0 ? (locked ? 0.4 : 1) : 0)
                     }

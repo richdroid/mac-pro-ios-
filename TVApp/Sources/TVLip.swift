@@ -94,8 +94,9 @@ struct Lip: View {
     let tab: Int
     // Out of sight above the page while Search is typed in (StepAside): where it rests stays where it was last seen.
     var aside = false
+    // The Remote's own: on a title's page opened from it. Everything a lip does on any page, and a tap on it goes back to the Remote.
+    var page = false
     static let height: CGFloat = 56
-    static let failureFor: TimeInterval = 20
     @State private var pull: CGFloat = 0
     @State private var place = FrameBox()
     var body: some View {
@@ -106,7 +107,7 @@ struct Lip: View {
         let landed = heard ? nil : Hand.shared.landed
         HStack(spacing: 12) {
             // Music on goes to Music's player, anything else to the Remote (12-16: the Music tab is back).
-            Button { let to = now.kind == .music ? 2 : 0; if model.tab != to { model.tick(); model.tab = to } } label: {
+            Button { let to = now.kind == .music ? 2 : 0; if model.tab != to { model.tick(); model.tab = to } else if page { model.tick(); pagePush.pop() } } label: {
                 HStack(spacing: 12) {
                     picture(landed?.art ?? now.art, kind: now.kind)
                     // One set of words at a time, changed in place: crossfaded, "Heat" was drawn over "Home" and
@@ -138,27 +139,27 @@ struct Lip: View {
                         // over the page's title, never cut in (gate on 339958b).
                         if Hand.shared.already != nil, landed == nil, !starting {
                             Text("Already on the TV").font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.accent).lineLimit(1)
-                                .transition(.opacity)
+                                .transition(.barTurn)
                         }
                         else if !model.reachable, landed == nil, !starting {
                             Text("Can’t reach the TV").font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.away).lineLimit(1)
-                                .transition(.opacity)
+                                .transition(.barTurn)
                         }
-                        // On the Remote the time is under its picture: the lip says only the episode, by name, as Mint's says
-                        // the artist (the line under the picture that named it went to the key beside "Remote", tv-remote-1129).
-                        else if now.kind == .video, tab == 0, landed == nil, !heard {
-                            if let e = model.status?.session?.episodeLine {
-                                Text(e).font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
-                            }
-                        }
-                        else if now.kind == .video, landed == nil, !heard, let s = model.status?.session { LipClock(session: s, line: now.line) }
-                        else if let l = (landed != nil && !starting ? "Sending…" : now.line) {
-                            // A start's steps held 1.5 s each so each can be read (HeldWord); a failure, never.
-                            HeldWord(word: l, key: "lip \(model.starting?.token ?? "") \(model.starting?.title ?? "")", hold: (starting || landed != nil) && model.starting?.failed != true ? 1.5 : 0) { w in
-                                Text(w).font(.system(size: 14, weight: .medium)).foregroundStyle(model.starting?.failed == true ? TVLook.away : starting || landed != nil ? TVLook.accent : .white.opacity(0.7))
-                                    // Beside its key the reason is made to fit, never cut (folded it has about 180 pt).
-                                    .lineLimit(1).minimumScaleFactor(model.starting?.failed == true ? 0.75 : 1)
-                            }
+                        // One view for every one of these words, whose words alone change: a start's steps, "Playing" as it lands,
+                        // the time left. As three views in turn, the lip stayed on "Playing" for good after 4 landings of 14, the
+                        // start long let go and the TV read every few seconds (gate A on r34).
+                        else if now.kind == .video || landed != nil || now.line?.isEmpty == false {
+                            let failed = model.starting?.failed == true
+                            let clock = now.kind == .video && landed == nil && !heard
+                            LipLine(said: clock ? nil : landed != nil && !starting ? "Sending…" : now.line ?? "",
+                                    key: "lip \(model.starting?.token ?? "") \(model.starting?.title ?? "")",
+                                    // A start's steps held 1.5 s each so each can be read (HeldWord); a failure, never.
+                                    hold: (starting || landed != nil) && !failed ? 1.5 : 0,
+                                    session: clock ? model.status?.session : nil, line: now.line, showing: model.tab == tab)
+                                .foregroundStyle(failed ? TVLook.away : starting || landed != nil ? TVLook.accent : .white.opacity(0.7))
+                                // Beside its key the reason is made to fit, never cut.
+                                .lineLimit(1).minimumScaleFactor(failed ? 0.75 : 1)
+                                .transition(.barTurn)
                         }
                     }
                     // And for a moment after the start is let go, so the clock replaces "Loading…" as a cut, never drawn
@@ -207,13 +208,6 @@ struct Lip: View {
             pull = 0
             if t == tab, let r = place.rect, r.width > 40 { Hand.shared.lipFrame = r }
         }
-        // A start that failed: said long enough to read, reach for and press its key (it went after 6 s, as he got to it: gate B
-        // on r33, N8), then the lip is the TV's again. The words and the key come and go as one.
-        .task(id: model.starting?.failed == true) {
-            guard model.starting?.failed == true, model.tab == tab else { return }
-            try? await Task.sleep(nanoseconds: UInt64(Self.failureFor * 1_000_000_000))
-            if !Task.isCancelled, model.starting?.failed == true { model.clearStart() }
-        }
     }
     @ViewBuilder func picture(_ art: String?, kind: TVNow.Kind) -> some View {
         let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -238,7 +232,7 @@ struct Lip: View {
         // stood with nothing to press, the key being the Remote's alone (gate B on r33, N8). The Remote has its own, under
         // its picture.
         if let st = model.starting, st.failed {
-            if tab != 0 {
+            if tab != 0 || page {
                 Button { model.tick(); if st.againWhy != nil { model.tryAgain() } else { model.chooseAnother() } } label: {
                     Text(st.againWhy != nil ? "Try again" : "Choose another").font(.system(size: 15, weight: .semibold)).foregroundStyle(.black).lineLimit(1).fixedSize()
                         .padding(.horizontal, 12).frame(height: 34).background(TVLook.accent, in: Capsule())
@@ -249,7 +243,7 @@ struct Lip: View {
                 .shotSpot("again", pose: UserDefaults.standard.string(forKey: "pose") ?? "-")
             }
         } else if now.kind == .asleep {
-            if tab != 0, model.reachable { LipKey(icon: "power", label: "Wake the TV") { model.pressPower(.on, felt: true) } }
+            if tab != 0 || page, model.reachable { LipKey(icon: "power", label: "Wake the TV") { model.pressPower(.on, felt: true) } }
         // On Music with a song, the player under it has the one pause (gate B on r2: two pause keys 300 pt apart).
         } else if now.playing != nil, model.reachable, !(tab == 2 && now.kind == .music) {
             let shown = model.shownPlaying(now.playing)
@@ -274,24 +268,32 @@ private struct LipKey: View {
     }
 }
 
-// "S9 E12 · 4:12": the episode and where the TV is, counted on between readings while it plays. Its own small view, so
-// the second's tick redraws these few letters and nothing else.
-private struct LipClock: View {
+// The lip's second line. `said`: what a start or a landing says, each step held long enough to be read; nil, the TV's own
+// line: the episode and where it is, counted on between readings while it plays ("S9 E12 · 41 min left"). Its own small view,
+// so a tick redraws these few letters and nothing else.
+private struct LipLine: View {
     @Environment(TVModel.self) private var model
-    let session: TVStatus.Session
+    let said: String?
+    let key: String
+    let hold: TimeInterval
+    let session: TVStatus.Session?
     let line: String?
+    let showing: Bool
     var body: some View {
-        // The time whole, always: the episode's line gives way first (gate 5, item 11: folded it read "1:…").
-        TimelineView(.periodic(from: .now, by: 1)) { t in
+        TimelineView(.periodic(from: .now, by: 0.5)) { t in
+            // The time whole, always: the episode's line gives way first (gate 5, item 11: folded it read "1:…").
+            let time = said == nil ? clock(at: t.date) : nil
+            let word = said.map { $0.isEmpty ? "" : WordHolds.shared.word($0, key: key, hold: hold, now: t.date) } ?? [line].compactMap { $0?.isEmpty == false ? $0 : nil }.joined()
+            let _ = showing ? LipSays.note(word + (time.map { (word.isEmpty ? "" : " · ") + $0 } ?? "")) : ()
             HStack(spacing: 0) {
-                if let line, !line.isEmpty { Text(line + (clock(at: t.date) == nil ? "" : " · ")).lineLimit(1).truncationMode(.tail) }
-                if let c = clock(at: t.date) { Text(c).lineLimit(1).fixedSize() }
+                if !word.isEmpty { Text(word + (time == nil ? "" : " · ")).truncationMode(.tail) }
+                if let time { Text(time).fixedSize() }
             }
-            .font(.system(size: 14, weight: .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.7))
+            .font(.system(size: 14, weight: .medium)).monospacedDigit()
         }
     }
     func clock(at date: Date) -> String? {
-        guard var ms = session.position else { return nil }
+        guard let session, var ms = session.position else { return nil }
         let running = model.shownPlaying(session.playing) == true && session.playing
         if running, !model.staleStatus, let at = session.sampledAt { ms += max(0, min(120_000, date.timeIntervalSince1970 * 1000 - at)) }
         // With a length known, what's left, in the cards' own words ("41 min left"; 12-16 designer review: a bare "1:25:09"
@@ -305,6 +307,16 @@ private struct LipClock: View {
         if session.duration == nil || session.duration == 0 { return nil }
         let s = Int(max(0, ms) / 1000)
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+// What the lip says, for the build's films: each change of it, in the hand log.
+@MainActor private enum LipSays {
+    private static var last = ""
+    static func note(_ s: String) {
+        guard HandLog.on, s != last else { return }
+        last = s
+        HandLog.note("lip says \"\(s)\"")
     }
 }
 

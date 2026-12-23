@@ -80,20 +80,32 @@ struct TitleRoute: Hashable { let id: UUID }
     // S2 E3, and a flick would have thrown the first episode over the one he was watching; G-TV-09, F-TV-06).
     static func episodeOnTV(item: MediaItem, meta m: StremioMeta, model: TVModel) -> StremioEpisode? {
         guard let ref = item.stremioRef, model.videoIsCurrent, let p = model.status?.session, p.pkg == "com.stremio.one" else { return nil }
-        if let s = NextUp.shared.series, s.imdb == ref.imdb, let cur = m.episodes.first(where: { $0.id == s.current }) { return cur }
-        if TVStatus.Session.sameName(p.showName, item.title), let se = p.seasonEpisode,
-           let e = m.episodes.first(where: { $0.season == se.season && $0.episode == se.episode }) { return e }
-        return nil
+        let listed = NextUp.shared.series.flatMap { $0.imdb == ref.imdb ? $0 : nil }
+        guard listed != nil || TVStatus.Session.sameName(p.showName, item.title) else { return nil }
+        // The reading's own season and episode, also when the show's list hasn't got it: never the one before it, which is
+        // what the looked-up series still names for a moment after each change (EpisodeRule).
+        if let se = p.seasonEpisode { return m.episodes.first { $0.season == se.season && $0.episode == se.episode } ?? unlisted("\(ref.imdb):\(se.season):\(se.episode)") }
+        return listed.flatMap { s in m.episodes.first { $0.id == s.current } }
+    }
+    // An episode by its id: the list's own entry, by its id or its number, else what the id says of it (its streams are
+    // asked for by the id, so it plays all the same). Never another one in its place.
+    static func episode(_ id: String, in m: StremioMeta) -> StremioEpisode? {
+        if let e = m.episodes.first(where: { $0.id == id }) { return e }
+        guard let n = EpisodeRule.number(id) else { return nil }
+        return m.episodes.first { $0.season == n.season && $0.episode == n.episode } ?? unlisted(id)
+    }
+    private static func unlisted(_ id: String) -> StremioEpisode? {
+        EpisodeRule.number(id).map { StremioEpisode(id: id, season: $0.season, episode: $0.episode, name: "", thumb: "") }
     }
     // The episode he's on: what the TV has on when it's this show, then the card's own, then Continue watching, then what
     // the TV last had on, else the first. `chosen`: the card is an episode he chose, so it comes before the TV's.
     static func resumeEpisode(item: MediaItem, meta m: StremioMeta, model: TVModel, chosen: Bool = false) -> StremioEpisode? {
         guard let ref = item.stremioRef else { return nil }
-        if chosen, let v = ref.video, let e = m.episodes.first(where: { $0.id == v }) { return e }
+        if chosen, let v = ref.video, let e = episode(v, in: m) { return e }
         if let e = episodeOnTV(item: item, meta: m, model: model) { return e }
-        if let v = ref.video, let e = m.episodes.first(where: { $0.id == v }) { return e }
+        if let v = ref.video, let e = episode(v, in: m) { return e }
         let row = BrowseStore.shared(.stremio).rows.first { $0.title == "Continue watching" }?.items.first { $0.stremioRef?.imdb == ref.imdb }
-        if let v = row?.stremioRef?.video, let e = m.episodes.first(where: { $0.id == v }) { return e }
+        if let v = row?.stremioRef?.video, let e = episode(v, in: m) { return e }
         if let s = NextUp.shared.series, s.imdb == ref.imdb, let cur = m.episodes.first(where: { $0.id == s.current }) { return NextUp.after(cur, in: m.episodes) ?? cur }
         if let r = RecentFlicks.shared.list.first(where: { $0.imdb == ref.imdb }), let v = r.video, let e = m.episodes.first(where: { $0.id == v }) { return e }
         return m.episodes.filter { $0.season > 0 }.min { ($0.season, $0.episode) < ($1.season, $1.episode) } ?? m.episodes.first
@@ -166,6 +178,7 @@ struct TitleRoute: Hashable { let id: UUID }
     @ObservationIgnored private(set) var picked = false
     // The stream the page ticked by itself: another one ticked is his choice of this episode too.
     @ObservationIgnored private var ownTick: String?
+    var tickedByHand: Bool { chosen != nil && chosen != ownTick }
     func followTV(_ model: TVModel) {
         guard !picked, chosen == nil || chosen == ownTick, let m = meta, sentToken == nil, let e = Self.episodeOnTV(item: item, meta: m, model: model), e.id != episode?.id else { return }
         move(to: e)
@@ -275,8 +288,11 @@ struct TitlePage: View {
         // follows it (12-16 reviews).
         // Read without redrawing the page on every change of NextUp (pre-gate on r1: an observed NextUp on this page came
         // with 50-66 ms of the card standing still after the release).
-        .onChange(of: model.status?.session?.description ?? []) { _, _ in follow() }
-        .onReceive(NextUp.shared.$series.removeDuplicates()) { _ in follow() }
+        // On the reading's own words for it, its season and episode among them (episodeOnTV reads those), and on the looked-up
+        // series for a reading without them: that one is published before it is set, so it is read a turn later (gate B on
+        // r34, H2: read at once, the page ran one episode behind the TV).
+        .onChange(of: model.status?.session.map(TVModel.onWords) ?? "") { _, _ in follow() }
+        .onReceive(NextUp.shared.$series.removeDuplicates().receive(on: RunLoop.main)) { s in listedNow = s?.current ?? ""; follow() }
         // Put off while he has the card or the episodes open (follow), and done once he has let go of both.
         .onChange(of: following) { _, free in if free { follow() } }
         // Called off while it was still starting (the lip pulled down, or Stop held): the card comes back out of the lip.
@@ -344,6 +360,9 @@ struct TitlePage: View {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                     withAnimation(.snappy(duration: 0.28)) { choosingEpisode = true }
                     try? await Task.sleep(nanoseconds: 700_000_000)
+                    // ("-chooseEpisode 4": that one chosen, as a tap on its row does, for the card to be thrown.)
+                    let pick = UserDefaults.standard.integer(forKey: "chooseEpisode")
+                    if pick > 0 { if let e = st.seasonEpisodes.first(where: { $0.episode == pick }) { HandLog.note("the build chooses S\(e.season) E\(e.episode)"); st.choose(e) }; return }
                     if let e = st.seasonEpisodes.first(where: { $0.episode == 2 }) { sp.scrollTo(e.id, anchor: .center) }
                 }
         }
@@ -354,7 +373,9 @@ struct TitlePage: View {
         switch s?.againWhy {
         case nil, TVModel.coveredWord: return "Didn’t start"
         case TVModel.lostWord: return "Didn’t reach the TV"
-        default: return "Can’t reach the TV"
+        case TVModel.unreachedWord: return "Can’t reach the TV"
+        // The lip's own reason: "The TV isn’t answering" there and "Can’t reach the TV" here was two answers to one throw.
+        case let why?: return why
         }
     }
     // MARK: the card
@@ -441,7 +462,15 @@ struct TitlePage: View {
     var startNow: TVModel.Starting? { model.starting.flatMap { $0.since >= st.sentAt ? $0 : nil } }
     // On the TV and said to be. The Mac's word on this card's own throw counts from the moment it comes, with the haptic
     // (LandRule); the TV's reading says it from then on.
-    var playsHere: Bool { model.isOnTV(st.cardItem, st.target.source) || (st.sentToken != nil && model.hasLanded(token: st.sentToken, title: st.cardItem.title)) }
+    // Not while another stream of the film that is on is on its way there from here: that start's words come first.
+    var playsHere: Bool {
+        // A reading without a season and episode is told by the looked-up series: the page is drawn again as that comes.
+        if model.status?.session?.seasonEpisode == nil { _ = listedNow }
+        if st.sentToken != nil, model.hasLanded(token: st.sentToken, title: st.cardItem.title, line: ShelfSend.episodeLine(st.cardItem)) { return true }
+        if let s = startNow, s.switching, !s.failed, !s.landed, s.title == st.cardItem.title { return false }
+        return model.isOnTV(st.cardItem, st.target.source)
+    }
+    @State private var listedNow = ""
     @GestureState private var touching = false
     @State private var nudge = false
     @State private var choosingEpisode = false
@@ -537,7 +566,8 @@ struct TitlePage: View {
         HeldWord(word: onTV ? "Playing on the TV" : starting ? startWord : failedNow ? failWord : card?.word ?? "", key: "card \(st.sentToken ?? "") \(st.cardItem.title)",
                  hold: starting && !onTV ? 1.5 : 0,
                  later: starting && !onTV ? s.map { ($0.phaseAt, 8, "Still loading…") } : failedNow && !failing ? (failedSince, 1.5, card?.word ?? "") : nil,
-                 live: (starting && !onTV) || failedNow) { w in
+                 live: (starting && !onTV) || failedNow,
+                 follows: starting && !onTV ? st.sentToken.map { ("lip \($0) \(st.cardItem.title)", st.sentAt) } : nil) { w in
             StartChip(word: w.isEmpty ? nil : w, icon: onTV ? "play.tv.fill" : starting ? "tv" : w == failWord ? "exclamationmark.circle" : card?.icon, lit: lit)
                 .accessibilityElement(children: .ignore).accessibilityLabel(w).accessibilityHidden(w.isEmpty)
         }
@@ -572,17 +602,18 @@ struct TitlePage: View {
                 let words = wanted ? (st.startOver ? "Plays from the start" : "Resumes" + (st.progress.flatMap(resumeClock).map { " at " + $0 } ?? " where you left off")) : resumeWords
                 HStack(spacing: 8) {
                     // Two lines where one is too short for it (folded on its side, "Plays from the start" beside "Resume instead").
-                    Text(words).lineLimit(2).minimumScaleFactor(0.85)
+                    WordsInTurn(text: words) { Text($0).lineLimit(2).minimumScaleFactor(0.85) }
                     Spacer(minLength: 8)
                     Button { model.tick(); withAnimation(.easeOut(duration: 0.2)) { st.startOver.toggle() } } label: {
-                        Text(st.startOver ? "Resume instead" : "Start over").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
-                            .lineLimit(2).multilineTextAlignment(.trailing).minimumScaleFactor(0.85)
+                        WordsInTurn(text: st.startOver ? "Resume instead" : "Start over", alignment: .trailing) {
+                            Text($0).font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
+                                .lineLimit(2).multilineTextAlignment(.trailing).minimumScaleFactor(0.85)
+                        }
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
                 .font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.75))
-                .contentTransition(.opacity)
                 .padding(.bottom, 6)
                 .opacity(wanted ? 1 : 0)
                 .allowsHitTesting(wanted)
@@ -685,10 +716,21 @@ struct TitlePage: View {
         let m = model
         var send: (@MainActor () -> Void)?
         if st.ref != nil {
+            // On the TV already, and no other stream chosen: put back with a tick and the lip's word for it, as a shelf's card
+            // is. It flew, the release was felt, the lip said "Sending…", and nothing was sent (gate B on r34, H5).
+            if model.isPlayingOnTV(st.cardItem, .stremio), !(st.stream.map { model.isOtherStream(st.cardItem, $0, picked: st.tickedByHand, among: st.streams) } ?? false) {
+                HandLog.note("thrown, already on the TV: put back, nothing sent")
+                FlickMeter.shared.released("already", speed: Double(hypot(v.width, v.height)), hand: carry.rest)
+                FlickAttempt.released("already", v: v)
+                carry.springHome(v)
+                Haptic.fire(.tick)
+                Hand.shared.sayAlready()
+                return
+            }
             if let s = st.stream {
                 st.sentToken = s.token; st.sentAt = Date(); st.playedAt = nil
-                let item = st.cardItem, list = st.streams, avoid = st.failed, over = st.startOver
-                send = { Thrower.sendStream(m, item: item, stream: s, list: list, velocity: v, avoid: avoid, startOver: over) }
+                let item = st.cardItem, list = st.streams, avoid = st.failed, over = st.startOver, picked = st.tickedByHand
+                send = { Thrower.sendStream(m, item: item, stream: s, list: list, velocity: v, avoid: avoid, startOver: over, picked: picked) }
             } else if st.noStreams || (st.isSeries && st.meta == nil && st.episodesFailed) {
                 FlickAttempt.released("refused", v: v)
                 carry.springHome(v)
@@ -790,21 +832,27 @@ struct TitlePage: View {
                     Text(facts.isEmpty ? " " : facts).font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                 }
             }
-            .opacity(n == nil ? 1 : 0)
+            // The line is gone before the note comes, and the note before the line is back, all off one number: faded through each
+            // other they were printed over one another for a tenth of a second (gate A on r34, 6: flick-lost-folded 42.368 s).
+            .modifier(HalfFade(p: n == nil ? 1 : 0))
             // The header's whole width for the note (pre-gate on r1: overlaid on "85 min left" alone it was cut to "That one di…"),
             // and two lines' height, always: cut to one, the words lost were the ones that say what to do ("…then flick
             // aga…", gate A on r33). Kept under one line of words too, so nothing moves as a note comes or goes.
             .modifier(NoteRoom())
             .overlay(alignment: .topLeading) {
-                if let n {
-                    Text(n.text).font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.away)
-                        .lineLimit(3).minimumScaleFactor(0.7)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .transition(.opacity)
-                        .task(id: n.at) { try? await Task.sleep(nanoseconds: UInt64(Self.noteFor * 1_000_000_000)); withAnimation(.easeOut(duration: 0.25)) { st.note = nil } }
-                }
+                Text(n?.text ?? lastNote).font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.away)
+                    .lineLimit(3).minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .modifier(HalfFade(p: n == nil ? 0 : 1))
+                    .accessibilityHidden(n == nil)
             }
-            .animation(.easeOut(duration: 0.25), value: n?.at)
+            .animation(PictureTurn.curve, value: n == nil)
+            .onChange(of: n?.text) { _, t in if let t { lastNote = t } }
+            .task(id: st.note?.at) {
+                guard let at = st.note?.at else { return }
+                try? await Task.sleep(nanoseconds: UInt64(max(0, Self.noteFor - Date().timeIntervalSince(at)) * 1_000_000_000))
+                if !Task.isCancelled, st.note?.at == at { st.note = nil }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // The note follows his text size up to the largest of the ordinary ones; the page's own words are fixed sizes, and
@@ -812,6 +860,8 @@ struct TitlePage: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
     static let noteFor: TimeInterval = 10
+    // The note's words while it goes.
+    @State private var lastNote = ""
     // The place under the title: never less than two lines of the note at his text size.
     private struct NoteRoom: ViewModifier {
         @ScaledMetric(relativeTo: .subheadline) private var room: CGFloat = 40
@@ -908,13 +958,14 @@ struct TitlePage: View {
                     .liftable(st.cardItem, .stremio, wide: true, quickUp: false, key: "stream:" + s.token,
                               face: AnyView(StreamRow(stream: s, chosen: true, failed: false, usedLast: usedLast, twin: twin) {}), radius: 14,
                               tvWide: wideArt, tvArt: art,
-                              becomes: { .init(art: art, size: carry.rest.size, radius: Self.cardRadius) }, onTap: tick) { v in
+                              becomes: { .init(art: art, size: carry.rest.size, radius: Self.cardRadius) },
+                              alreadyOn: { model.isPlayingOnTV(st.cardItem, .stremio) && !model.isOtherStream(st.cardItem, s, picked: true, among: st.streams) }, onTap: tick) { v in
                         // The row goes up as the card: the card's place on the page is empty until it has gone.
                         carry.lend(for: FlickAttempt.lastFlight)
                         var t = Transaction(); t.disablesAnimations = true
                         withTransaction(t) { st.chosen = s.token }
                         st.sentToken = s.token; st.sentAt = Date(); st.playedAt = nil
-                        Thrower.sendStream(model, item: st.cardItem, stream: s, list: st.streams, velocity: v, avoid: st.failed.subtracting([s.token]), startOver: st.startOver)
+                        Thrower.sendStream(model, item: st.cardItem, stream: s, list: st.streams, velocity: v, avoid: st.failed.subtracting([s.token]), startOver: st.startOver, picked: true)
                     }
                     // For the build's page films: where the second stream is, so a finger can pick it, then flick the card.
                     .shotSpot(s == shown.dropFirst().first ? "stream" : "", pose: UserDefaults.standard.string(forKey: "pose") ?? "-")

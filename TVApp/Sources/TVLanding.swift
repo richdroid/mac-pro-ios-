@@ -46,10 +46,11 @@ enum LandRule {
         case .again(let stepped): return stepped ? .land : .readFirst
         case .lastStart(let t, let at, let startingNow):
             guard !startingNow, let at, at >= since else { return .ignore }
-            // A status that names no token, or a throw whose stream the Mac picked: it ended after this throw and nothing
-            // is starting, but which film it was isn't said, so the TV is asked.
+            // It did play, some time in the last half minute; whether it plays now is the TV's to say. The phone out of his
+            // pocket 40 s on, over a film he had already stopped, felt it land (gate B on r34, H1). Also for a status that
+            // names no token, or a stream the Mac picked, where which film it was isn't said.
             guard let t, let token, !token.isEmpty else { return .readFirst }
-            return t == token ? .land : .ignore
+            return t == token ? .readFirst : .ignore
         }
     }
 }
@@ -62,11 +63,63 @@ enum AgainRule {
     static let limit = 100.0
     // `age`: seconds since he let go. `startingThere`: the Mac says it is starting this very thing now: asking joins that.
     static func maySend(age: Double, startingThere: Bool) -> Bool { startingThere || (age >= 0 && age <= limit) }
-    // The Mac's answer to `again` is an old yes: that start did play, up to two minutes ago. It counts only if the TV shows
-    // it playing now. If not, he has left it since: a throw or a press of his is a new start; a retry of the phone's own
-    // ends there, with nothing felt.
+    // The Mac's answer to `again` is about a start that ended up to two minutes ago. Which one, his last act tells (he let
+    // go, or pressed "Try again"): one that ended after it is that act's own, and has had its turn; one that ended before
+    // it is an earlier throw of the same film, and this one never got there. A throw of his is never lost to an old
+    // answer, and a film he has stopped is never put on again by one (gate B on r34, H1: every throw counted as "by hand",
+    // and a film he had stopped started again when he opened the app).
+    // `ago`: seconds since that start ended, as the Mac says (nil from a Mac before r35: `endedAt` from its status, which
+    // has it for 30 s, then nothing). `sinceAct`: seconds since his act. `pressed`: the act was a press of "Try again".
+    static func endedBeforeAct(ago: Double?, endedAt: Double?, act: Double, now: Double, pressed: Bool) -> Bool {
+        if let ago { return ago > now - act }
+        if let endedAt { return endedAt < act }
+        // Over 30 s ago, then: before an act younger than that. Older, it can't be told, and only a press decides it.
+        return now - act < 30 || pressed
+    }
     enum OldYes: Equatable { case land, sendAsNew, end }
-    static func oldYes(playsNow: Bool, byHand: Bool) -> OldYes { playsNow ? .land : byHand ? .sendAsNew : .end }
+    // An old yes. Playing now, it landed (`switching`: he asked for another stream of the film that is on, so the film
+    // playing says nothing unless the answer is this act's own).
+    static func oldYes(playsNow: Bool, endedBeforeAct: Bool, switching: Bool) -> OldYes {
+        if playsNow, !(switching && endedBeforeAct) { return .land }
+        return endedBeforeAct ? .sendAsNew : .end
+    }
+}
+
+// Which episode the TV has on. The reading's own season and episode, when it has them, and nothing else: the show's list is
+// looked up a moment after each reading, so it still names the episode before (gate B on r34, H2: the page said "S1 E2 ·
+// Playing on the TV" over S1 E3, and a flick there threw the first over the second).
+enum EpisodeRule {
+    typealias Number = (season: Int, episode: Int)
+    // `said`: the reading's. `asked`: the episode in question, by the show's list or its own id. `listed`: whether the
+    // looked-up episode is that one, nil when the show hasn't been looked up.
+    static func isOn(said: Number?, asked: Number?, listed: Bool?) -> Bool {
+        if let said, let asked { return said == asked }
+        return listed ?? false
+    }
+    // "tt1234567:2:15" is S2 E15.
+    static func number(_ id: String) -> Number? {
+        let p = id.split(separator: ":")
+        guard p.count == 3, let s = Int(p[1]), let e = Int(p[2]) else { return nil }
+        return (s, e)
+    }
+    // Whether a start's line ("S1 E12") is this episode: the whole of it, never "S1 E1" inside "S1 E12".
+    static func line(_ line: String, is n: Number) -> Bool {
+        let own = line.prefix { $0 != "·" }.trimmingCharacters(in: .whitespaces)
+        return own == "S\(n.season) E\(n.episode)"
+    }
+}
+
+// What is said of a throw that got no answer, once the TV answers again.
+enum FailureRule {
+    // How long the words and their key stand.
+    static let standsFor: TimeInterval = 20
+    enum Words: Equatable { case same, neverArrived, didNotStart }
+    // `reach`: the words are "Can’t reach the TV". `readSince`: a reading has come in since. `startingThere`: the Mac is
+    // starting something (it may be this: followed, not judged). `endedThere`: its last start ended after this throw.
+    static func words(reach: Bool, readSince: Bool, startingThere: Bool, endedThere: Bool) -> Words {
+        guard reach, readSince, !startingThere else { return .same }
+        return endedThere ? .didNotStart : .neverArrived
+    }
 }
 
 // A prepare readies the TV for a throw to come (its player cleared, a link resolved). Under a start that is running it
