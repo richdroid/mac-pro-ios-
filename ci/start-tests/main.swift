@@ -277,7 +277,7 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
         // The table the Mac's own choice is held to as well (pick-cases.json, beside this file).
         let table = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments.last!)))) as? [String: Any]
         let cases = table?["cases"] as? [[String: Any]] ?? []
-        check(cases.count >= 34, "the table of cases is there (\(cases.count))")
+        check(cases.count >= 39, "the table of cases is there (\(cases.count))")
         for c in cases {
             let order = c["order"] as? [String]
             // By the app's own rule (a Mac that sends no places), then by the Mac's places.
@@ -296,6 +296,13 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
                 let got = TitleState.preferred(rows, key: "tt9000001/", avoid: Set(c["avoid"] as? [String] ?? []))?.token
                 check(got == c["pick"] as? String, "the TV's stream\(placed ? " by the Mac's places" : ""), \(c["what"] ?? ""): \(got ?? "none")")
             }
+        }
+        // Passed over, but still his to pick: the row he puts his finger on goes as he picked it, failed lately or not.
+        do {
+            let hd = StremioStream(token: "s0", description: "A.1080p"), bad = StremioStream(token: "s1", description: "B.720p", quality: "720p", stalled: true)
+            let m = world(); TVBridge.answer = { s, say in say("got"); say("playing"); return ["ok": true, "token": "s1"] }
+            Thrower.sendStream(m, item: heat, stream: bad, list: [hd, bad], velocity: .zero, picked: true); await m.shelfStart?.value
+            check(TVBridge.sends.first?.body["token"] as? String == "s1", "a row that failed lately goes when he picks it himself")
         }
         // The Mac's places win over the app's own rule, and what is set apart on the page is still passed over.
         PlayedStream.files = [:]

@@ -34,6 +34,11 @@
     { "what": "every size, originals and dubs", "list": ["d3 480p d", "d1 1080p d", "low 480p", "remux 1080p h", "uhd 4K", "bad 1080p s", "sd 720p", "hd 1080p", "hd2 1080p"], "order": ["hd", "hd2", "sd", "uhd", "remux", "low", "d1", "d3", "bad"], "pick": "hd" },
     { "what": "the 1080p's add-on out of reach: 720p", "list": ["hd 1080p x", "sd 720p"], "order": ["sd", "hd"], "pick": "sd" },
     { "what": "out of reach, beside one that failed lately: that one may play now", "list": ["hd 1080p x", "sd 720p s"], "order": ["sd", "hd"], "pick": "sd" },
-    { "what": "nothing but an add-on out of reach: still tried", "list": ["uhd 4K x", "hd 1080p x"], "order": ["hd", "uhd"], "pick": "hd" }
+    { "what": "nothing but an add-on out of reach: still tried", "list": ["uhd 4K x", "hd 1080p x"], "order": ["hd", "uhd"], "pick": "hd" },
+    { "what": "the file he used last failed lately, another didn't: the other", "list": ["hd 1080p", "sd 720p s"], "last": "sd", "order": ["hd", "sd"], "pick": "hd" },
+    { "what": "the file he used last, in 1080p, failed lately: 4K, which didn't", "list": ["hd 1080p s", "uhd 4K"], "last": "hd", "order": ["uhd", "hd"], "pick": "uhd" },
+    { "what": "the file he used last failed lately, only a dub didn't: the dub", "list": ["hd 1080p s", "ita 1080p d"], "last": "hd", "order": ["ita", "hd"], "pick": "ita" },
+    { "what": "the file he used last failed lately, and so did all that is left untried: it", "list": ["hd 1080p", "sd 720p s", "low 480p s"], "last": "low", "avoid": ["hd"], "order": ["hd", "sd", "low"], "pick": "low" },
+    { "what": "every file failed lately, by the Mac's places too: the one he used last", "list": ["hd 1080p s", "uhd 4K s"], "last": "uhd", "order": ["hd", "uhd"], "pick": "uhd" }
   ]
 }

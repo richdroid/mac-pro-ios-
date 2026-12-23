@@ -71,9 +71,11 @@ struct TitleRoute: Hashable { let id: UUID }
     var seasons: [Int] { Array(Set((meta?.episodes ?? []).map(\.season))).sorted { a, b in (a == 0 ? 1000 : a) < (b == 0 ? 1000 : b) } }
     var seasonEpisodes: [StremioEpisode] { (meta?.episodes ?? []).filter { $0.season == season }.sorted { $0.episode < $1.episode } }
 
-    // The stream he used last for this, else the best one.
+    // The stream he used last for this, else the best one. One that failed lately is passed over while any left hasn't, as the
+    // Mac's own pick does (12-23): it would cost him the wait again. Its row stays in the list, his to pick.
     static func preferred(_ list: [StremioStream], key: String, avoid: Set<String> = []) -> StremioStream? {
-        if let f = PlayedStream.file(key), let s = list.first(where: { $0.description == f && !avoid.contains($0.token) }) { return s }
+        if let f = PlayedStream.file(key), let s = list.first(where: { $0.description == f && !avoid.contains($0.token) }),
+           s.stalled != true || list.allSatisfy({ $0.stalled == true || avoid.contains($0.token) }) { return s }
         return ShelfSend.best(list, avoid: avoid)
     }
     // The episode the TV has on, when it is this show (12-16 reviews, all three: the page opened on S1 E1 under a lip saying
