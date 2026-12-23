@@ -2440,7 +2440,7 @@ struct NowPlaying: View {
     // The song playing, when the Chumby says its player is going and Pandora's history has a song from the last few
     // minutes; otherwise nothing is named rather than an old song.
     var nowSong: Song? {
-        guard model.state.musicPlaying, let s = model.songs.max(by: { $0.t < $1.t }), Date().timeIntervalSince1970 - s.t < 8 * 60 else { return nil }
+        guard model.state.musicPlaying, model.state.music?.source != "airplay", let s = model.songs.max(by: { $0.t < $1.t }), Date().timeIntervalSince1970 - s.t < 8 * 60 else { return nil }
         return s
     }
     var body: some View {
@@ -2971,8 +2971,10 @@ struct SoundsTab: View {
                 // Pandora's stations come from the Chumby itself, once Pandora has been opened there.
                 Button {
                     Task {
-                        do { try await model.api?.post("pscan"); model.state.pandoraScan = "waiting" }
-                        catch { model.fail("pscan", "Couldn’t start listening. \(AlarmWriter.explain(error))") }
+                        let was = model.state.pandoraScan
+                        model.state.pandoraScan = "waiting"   // at the press (12-22), put back if it didn't get there
+                        do { try await model.api?.post("pscan") }
+                        catch { model.state.pandoraScan = was; model.fail("pscan", "Couldn’t start listening. \(AlarmWriter.explain(error))") }
                     }
                 } label: {
                     HStack(spacing: 10) {

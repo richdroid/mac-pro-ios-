@@ -619,14 +619,16 @@ final class ChumbyModel: ObservableObject {
         sys.night = v == "off" ? 0 : 1
         hold(5)
         Task {
+            var took = false
             do {
-                try await api?.cmd("night", v)
+                try await api?.cmd("night", v); took = true
                 // Ending night mode also brings the screen back up, one after the other so neither gets lost.
                 if v == "off" { try await api?.cmd("screen", "bright") }
                 widgetsFollowNight()
             } catch {
-                fail("remote", "The Chumby didn’t get that. \(AlarmWriter.explain(error))")
-                sys.night = v == "off" ? 1 : 0
+                // Night did end and only the brightening failed: the button stays on Day (12-22).
+                fail("remote", took ? "Night is off, but the screen didn’t brighten. \(AlarmWriter.explain(error))" : "The Chumby didn’t get that. \(AlarmWriter.explain(error))")
+                if took { widgetsFollowNight() } else { sys.night = v == "off" ? 1 : 0 }
             }
         }
     }
@@ -714,22 +716,33 @@ final class ChumbyModel: ObservableObject {
         chosenChannel = choice
         // Readings wait only a second, not five: the name shown is his choice until the Chumby says so (channelName), so
         // an early reading can't flip it back, and the quick reads below need to get through.
-        cmd("channel", name, id: id, holdFor: 1)
+        let sent = cmd("channel", name, id: id, holdFor: 1)
         // Read the Chumby's status every half second until it says it's on the channel (or 8 s pass), rather than at the
         // next 4 s poll, so the switcher settles as soon as the Chumby has switched.
         Task { [weak self] in
-            for _ in 0..<16 {
-                try? await Task.sleep(nanoseconds: 500_000_000)
+            // It never got there: the Chumby's own channel is shown again beside the note, not his choice for 20 s (12-22).
+            guard await sent.value else { self?.channelStays(choice); return }
+            for i in 0..<28 {
+                try? await Task.sleep(nanoseconds: i < 16 ? 500_000_000 : 1_000_000_000)
                 guard let self, self.chosenChannel == choice else { return }
                 await self.loadSys()
                 if self.sys.chan == name { return }
             }
+            guard let self, self.chosenChannel == choice else { return }
+            self.channelStays(choice)
+            self.fail(id, "The Chumby hasn’t switched to \(name).")
         }
+    }
+    private func channelStays(_ choice: ChannelChoice) {
+        guard chosenChannel == choice else { return }
+        withAnimation(.snappy) { chosenChannel = nil; state.channel = deviceState.channel }
     }
     // Restarting and rebooting take minutes, so the device itself says so until it's back.
     func restart(_ reboot: Bool) {
         busy = (reboot ? "Rebooting… back in a few minutes" : "Restarting… back in about 2 minutes", Date().addingTimeInterval(reboot ? 300 : 180))
-        cmd(reboot ? "reboot" : "restart", id: reboot ? "reboot" : "restart")
+        let sent = cmd(reboot ? "reboot" : "restart", id: reboot ? "reboot" : "restart")
+        // It didn't get there, so nothing is restarting (12-22: Home said "Restarting…" for minutes beside the note)
+        Task { if await sent.value == false { withAnimation(.snappy) { busy = nil } } }
     }
 
     // MARK: Ringing

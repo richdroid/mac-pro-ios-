@@ -208,7 +208,18 @@ struct ChumbyMorningIntent: AppIntent {
 struct ChumbyStopMusicIntent: AppIntent {
     static var title: LocalizedStringResource = "Stop Chumby Music"
     static var description = IntentDescription("Stops whatever the Chumby is playing.")
-    func perform() async throws -> some IntentResult & ProvidesDialog { try await chumbyTry { try await $0.cmd("stopmusic") }; return .result(dialog: "The Chumby is stopping the music.") }
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        try await chumbyTry { try await $0.cmd("stopmusic") }
+        // Done when the Chumby itself plays nothing (10 s at most): the Home Screen's Stop keeps its pending look until then,
+        // and the redraw that follows no longer catches the old "playing" and leaves Stop up (12-22).
+        let began = Date()
+        while Date().timeIntervalSince(began) < 10 {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            if let r = try? await chumbyTry({ try await $0.raw("state") }), r.age < 30,
+               let s = try? JSONDecoder().decode(ChumbyState.self, from: r.data), !s.musicPlaying { return .result(dialog: "Music stopped.") }
+        }
+        return .result(dialog: "The Chumby is still playing. Try Stop again.")
+    }
 }
 struct ChumbyVolumeIntent: AppIntent {
     static var title: LocalizedStringResource = "Set Chumby Volume"

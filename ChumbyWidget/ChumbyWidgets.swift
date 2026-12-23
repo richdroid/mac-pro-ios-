@@ -438,7 +438,7 @@ struct RemoteBody: View {
                     Button(intent: ChumbyPress("prev")) { face("backward.fill") }.buttonStyle(.plain).accessibilityLabel("Previous widget")
                     // Stop while something plays; otherwise the app, a tap away.
                     if entry.playing {
-                        Button(intent: ChumbyStopMusicIntent()) { face("stop.fill") }.buttonStyle(.plain).accessibilityLabel("Stop music")
+                        Button(intent: ChumbyStopMusicIntent()) { face("stop.fill") }.buttonStyle(.plain).invalidatableContent().accessibilityLabel("Stop music")
                     } else {
                         Link(destination: URL(string: "chumbyapp://tab/0")!) { face("arrow.up.forward.app") }.accessibilityLabel("Open Chumby")
                     }

@@ -224,7 +224,7 @@ extension ChumbyModel {
         letGo("pplay"); clearFail(id)
         pandoraAsk += 1
         withAnimation(.snappy) { musicStop = .stopping }
-        let sent = cmd("stopmusic", id: id)
+        let sent = cmd("stopmusic", id: id, holdFor: 1)   // readings wait a second, not five: the answer is looked for at once
         Task {
             guard await sent.value else { withAnimation(.snappy) { musicStop = nil }; return }   // cmd has said why
             let began = Date()
