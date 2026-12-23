@@ -1613,6 +1613,11 @@ struct PostureFreeze: ViewModifier {
     // When the turn's own animation was handed to the system, and when the app was let go to its new size (12-23, below).
     private var turnAt: CFTimeInterval = 0
     private var freed: CFTimeInterval = 0
+    // How long the turn lasts, by the system's own word; when it said the turn was over; the first frame after the app was let go;
+    // and when the page went out of the still (from then to the new page's fade he sees ground alone).
+    private var lasts: Double = 0.4, endedAt: CFTimeInterval = 0, firstFrame: CFTimeInterval = 0, bareAt: CFTimeInterval = 0
+    // Counts the turns: a word from one before is not this one's.
+    private var serial = 0
     private var lastFit = ""
     // The size the still is actually drawn at on screen (its presentation, the system's own turn of the window included),
     // logged at each change (run 179 review: the "fit" lines logged two sizes, the films showed three or four).
@@ -1677,7 +1682,10 @@ struct PostureFreeze: ViewModifier {
         // A small change (a keyboard, a bar) is no turn.
         guard abs(old.width - size.width) > 40 || abs(old.height - size.height) > 40 else { return }
         target = size
-        turnAt = 0; freed = 0
+        turnAt = 0; freed = 0; endedAt = 0; firstFrame = 0
+        serial += 1
+        let id = serial
+        lasts = min(1, max(0, coordinator.transitionDuration))
         if cover == nil {
             // The render server's own picture of the screen (no drawing on the main thread).
             guard let snap = win.snapshotView(afterScreenUpdates: false) else { return }
@@ -1729,13 +1737,13 @@ struct PostureFreeze: ViewModifier {
             if TurnRule.quarter(old, w.bounds.size) { self.pageLeaves() }
             self.fit(w.bounds.size, animated: true)
             self.turnAt = CACurrentMediaTime()
-        }, completion: { [weak self] _ in self?.turned() })
+        }, completion: { [weak self] _ in self?.turned(id) })
         watch()
     }
     // Its own animation, begun with the window's: neither its length nor its curve is the turn's.
     private func pageLeaves() {
         guard !bare, let snap = still else { return }
-        bare = true
+        bare = true; bareAt = CACurrentMediaTime()
         let a = CABasicAnimation(keyPath: "opacity")
         a.fromValue = 1; a.toValue = 0; a.duration = Self.leave; a.timingFunction = CAMediaTimingFunction(name: .linear)
         UIView.performWithoutAnimation { snap.alpha = 0 }
@@ -1807,10 +1815,12 @@ struct PostureFreeze: ViewModifier {
             CATransaction.commit()
         }
     }
-    private func turned() {
+    private func turned(_ id: Int) {
+        guard id == serial, cover != nil else { return }
+        endedAt = CACurrentMediaTime()
         HitchLog.shared.note(String(format: "posture turn done after %.0f ms", (CACurrentMediaTime() - began) * 1000))
         // In the next turn of the main thread, so the turn's own end is on screen before the layout takes the thread.
-        DispatchQueue.main.async { [weak self] in self?.free("turn done") }
+        DispatchQueue.main.async { [weak self] in if self?.serial == id { self?.free("turn done") } }
     }
     private func watch() {
         guard cover != nil else { return }
@@ -1839,15 +1849,26 @@ struct PostureFreeze: ViewModifier {
             || abs(snap.center.x - c.bounds.midX) > 0.5 || abs(snap.center.y - c.bounds.midY) > 0.5 { fit(w.bounds.size) }
         // The window at its new size with no turn announced (a change of display brings no animation), or a turn never begun:
         // the app let go now, so it can never be left at its old size.
-        // (A turn that was begun is let go by its own completion; 1.2 s is only for one that never reports.)
-        if freed == 0, (sized && turnAt == 0 && now - began > 0.05) || now - began > 1.2 { free(sized && turnAt == 0 ? "window at its size" : "no turn end came"); return }
-        // The fade as soon as the new layout is on screen: three frames on time after the app was let go (the first made, the
-        // hub's late second pass, and one more), or a second and a half from then at most.
-        guard freed > 0, (sized && onTime >= 3) || now - freed > 1.5 else { return }
+        // (A turn that was begun is let go by its own completion, or by its length should that be late. Run 200, folded: the limit
+        // was 1.2 s from the notice, and on now playing the system's set-up alone took 0.8 to 1.2 of them, so the app was laid
+        // out in the middle of the turn, and the turn's word waited behind that. It counts from the turn's beginning now.)
+        let ran = turnAt > 0 ? now - turnAt : nil
+        if freed == 0 {
+            if let why = TurnRule.letGo(ended: false, sized: sized, since: now - began, ran: ran, lasts: lasts), endedAt == 0 { free(why) }
+            return
+        }
+        // The fade as soon as the new layout is on screen (the first frame made, the hub's late second pass, and one more) and the
+        // turn is over: TurnRule.comesIn. A late word from the system holds nothing up.
+        if firstFrame == 0 { firstFrame = now }
+        guard TurnRule.comesIn(freed: now - freed, frames: now - firstFrame, onTime: onTime, ended: endedAt > 0, sized: sized, ran: ran, lasts: lasts) else { return }
         l.invalidate(); link = nil
         guard let c = cover else { return }
         cover = nil
         downAt = now + Self.fade
+        if bare {
+            HitchLog.shared.note(String(format: "posture empty ground %.0f ms: the turn %.0f, our layout %.0f, then %.0f to its fade", (now - bareAt - Self.leave) * 1000,
+                                        (freed - bareAt - Self.leave) * 1000, (firstFrame - freed) * 1000, (now - firstFrame) * 1000) + (endedAt == 0 ? "; the turn's word still not in" : ""))
+        }
         HitchLog.shared.note(String(format: "posture fade after %.0f ms (%.0f ms from the app let go) cpu %.0f ms", (now - began) * 1000, (now - freed) * 1000, ThreadCPU.ms() - beganCPU))
         UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { c.alpha = 0 } completion: { _ in c.removeFromSuperview() }
         // The posture he is in now gets its picture of Home for the next opening, if it has none (LFMLaunch.swift).
