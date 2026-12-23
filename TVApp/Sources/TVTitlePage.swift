@@ -455,7 +455,7 @@ struct TitlePage: View {
     }
     var ringOn: Bool {
         guard st.sentToken != nil, let s = model.starting, s.token == st.sentToken, s.title == st.cardItem.title, !s.failed, !s.landed else { return false }
-        return !model.isOnTV(st.cardItem, st.target.source)
+        return !playsHere
     }
     // The start going on now, unless it is the one before this page's last throw: that one's failure stays on the lip until the
     // new throw has landed there, and is not this throw's.
@@ -755,9 +755,10 @@ struct TitlePage: View {
         // froze mid-air).
         FlickMeter.shared.released("thrown", speed: Double(hypot(v.width, v.height)), hand: carry.rest)
         FlickAttempt.lastV = v
-        FlickAttempt.lastFlight = carry.flightPlan(v).dur
+        let plan = carry.flightPlan(v)
+        FlickAttempt.lastFlight = plan.off
         FlickAttempt.released("thrown", v: v)
-        m.takeOff(flight: carry.flightPlan(v).dur)
+        m.takeOff(flight: plan.dur)
         send?()
         FlickClock.current.mark("sent-in-release")
         // The build's called-off start ("-callOffAfter <s>", under a pose only): what pulling the lip down does, that long

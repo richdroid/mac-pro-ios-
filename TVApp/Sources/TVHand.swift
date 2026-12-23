@@ -401,8 +401,7 @@ import CoreHaptics
     // one leaves. `fly` flies exactly this.
     typealias Flight = ThrowFlight
     func flightPlan(_ v: CGSize) -> Flight {
-        ThrowRules.flight(v: v, center: CGPoint(x: restCenter.x + offset.width, y: restCenter.y + offset.height), offset: offset, card: becomes ?? rest.size, scale: scale, tilt: tilt,
-                          top: Hand.shared.screen.height > 0 ? Hand.shared.screen.minY : 0)
+        ThrowRules.flight(v: v, center: CGPoint(x: restCenter.x + offset.width, y: restCenter.y + offset.height), offset: offset, card: becomes ?? rest.size, scale: scale, tilt: tilt)
     }
     // His release as the hand takes it: his own, except in the build's fast-throw films (ThrowRules.forcedSpeed), where
     // the simulator's finger can't leave fast enough and the speed is set, said as "forced" in the hand log.
@@ -421,21 +420,21 @@ import CoreHaptics
         let wasOver = over
         over = false
         let sp = plan.speed, center = plan.center, lean = plan.lean, to = plan.to, dist = plan.dist, dur = plan.dur, spin = plan.spin
-        let end = scale * 0.9
+        let end = scale * ThrowRules.endScale
         // And told anyway if the landing never comes (the card's view gone mid-flight).
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64((dur + 0.25) * 1_000_000_000))
             if Hand.shared.carrying, Hand.shared.lifted == nil || self.phase != .held { Hand.shared.carrying = false; if wasOver { Hand.shared.committed = false } }
         }
         HandFeel.release(speed: sp, flight: dur)
-        // As the thrown card goes off the top edge (the flight's end, on the clock, not waiting for the animation's own
+        // As the thrown card's last edge goes off the top (on the clock, not waiting for the animation's own
         // callback): the page's card starts coming back in its place then, and not before. From the middle of the flight
         // (r30 to r32) there were two cards at once, the page's half back under "Sending…" while the thrown one was still
         // leaving (gate A on r32, M1; the warden's C1: one object, never a second copy); waiting for the landing's
         // callback and a pause left the place empty 300 ms (gate A on r29).
-        if let leaving { Task { @MainActor in try? await Task.sleep(nanoseconds: UInt64(dur * 1_000_000_000)); leaving() } }
-        HandLog.note(String(format: "release thrown v=%.0f,%.0f y=%.0f projectedY=%.0f commitY=%.0f speed=%.0f lean=%.2f spin=%.1f flight=%.0fpt %.3fs off the top at %.3f",
-                            v.width, v.height, center.y, projectedY, commitY, sp, lean, spin, dist, dur, Date().timeIntervalSince1970))
+        if let leaving { Task { @MainActor in try? await Task.sleep(nanoseconds: UInt64(plan.off * 1_000_000_000)); leaving() } }
+        HandLog.note(String(format: "release thrown v=%.0f,%.0f y=%.0f projectedY=%.0f commitY=%.0f speed=%.0f lean=%.2f spin=%.1f flight=%.0fpt %.3fs, off the top after %.3fs, its bottom edge at %.0f in the end, at %.3f",
+                            v.width, v.height, center.y, projectedY, commitY, sp, lean, spin, dist, dur, plan.off, plan.bottom, Date().timeIntervalSince1970))
         // A row turns into the film's card as it leaves his hand, and only then: under his finger it is the row he picked.
         // One object goes up, the one the TV catches (r33: a grey bar left the phone and a poster came up on the TV).
         if becomes != nil {
@@ -443,10 +442,11 @@ import CoreHaptics
             HandLog.note(String(format: "row turns into the card over %.3fs of the %.3fs flight", t, dur))
             withAnimation(.easeOut(duration: t)) { turn = 1 }
         }
-        withAnimation(.timingCurve(0.25, 0.325, 0.7, 0.88, duration: dur)) {
+        withAnimation(.timingCurve(ThrowRules.curve.x1, ThrowRules.curve.y1, ThrowRules.curve.x2, ThrowRules.curve.y2, duration: dur)) {
             offset = to; scale = end; tilt = spin
         } completion: { [weak self] in
             guard let self else { return }
+            FlickMeter.shared.gone()
             Hand.shared.carrying = false
             if wasOver { Hand.shared.committed = false }
             self.phase = .gone
@@ -801,7 +801,7 @@ import CoreHaptics
         return t
     }
     static var lastV: CGSize = .zero
-    // How long the card thrown in this release takes to leave the phone (Carry.flightPlan), set beside lastV before the
+    // When the card thrown in this release has left the phone, its last edge off the top (Carry.flightPlan: `off`), set beside lastV before the
     // send; 0 for a send with no flight (a key, an accessibility action).
     static var lastFlight: Double = 0
     // The receipt the TV is told for an item: what it is and its shape.
@@ -933,6 +933,7 @@ struct Liftable: ViewModifier {
         HandLog.note("touch owner=lift \(item.title)")
         FlickAttempt.lifted(receipt: FlickAttempt.receiptFor(item, source, wide: tvWide ?? (wide || item.isYouTube), art: tvArt ?? art), lands: source == .mint ? "mint" : nil)
         FlickMeter.shared.lifted(wide ? "row" : "shelf", hold: FlickAttempt.sinceTouch)
+        FlickMeter.shared.tall = card.map { $0.size.height / max(1, r.height) } ?? 1
         // The proof the card starts under the finger: both in the window's space, the overlay's (HandOverlay ignores the
         // safe area and draws in the window's frame).
         HandLog.note(String(format: "pickup finger=%.1f,%.1f card=%.1f,%.1f", finger.x, finger.y, r.midX, r.midY))
@@ -979,9 +980,10 @@ struct Liftable: ViewModifier {
             func step(_ n: String) { let t = CACurrentMediaTime(); steps.append(String(format: "%@ %.1f", n, (t - t0) * 1000)); t0 = t }
             FlickMeter.shared.released("thrown", speed: Double(hypot(v.width, v.height)), hand: c.rest); step("meter")
             FlickAttempt.lastV = v
-            FlickAttempt.lastFlight = c.flightPlan(v).dur
+            let plan = c.flightPlan(v)
+            FlickAttempt.lastFlight = plan.off
             FlickAttempt.released("thrown", v: v); step("attempt")
-            model.takeOff(flight: FlickAttempt.lastFlight); step("takeoff")
+            model.takeOff(flight: plan.dur); step("takeoff")
             send(v); step("send")
             FlickClock.current.mark("sent-in-release")
             let tint = ImageStore.shared.cachedBand(URL(string: item.art)); step("tint")
