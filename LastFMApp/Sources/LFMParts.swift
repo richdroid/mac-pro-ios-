@@ -70,13 +70,16 @@ struct Opens<C: View>: View {
             }
             #endif
             open(Go(route: route, zoom: zoom))
-        } label: { label().environment(\.nameSpot, name_).coordinateSpace(.named(opensSpace)).contentShape(Rectangle()).background(FrameProbe(box: where_).allowsHitTesting(false).accessibilityHidden(true)) }
+        } label: { label().environment(\.nameSpot, name_).environment(\.rowBox, nil).coordinateSpace(.named(opensSpace)).contentShape(Rectangle()).background(FrameProbe(box: where_).allowsHitTesting(false).accessibilityHidden(true)) }
             .buttonStyle(Press())
+            // The row's one probe: open flat the press (W8TiltBody) and the hold (PinsToStart) read it too, where each had
+            // a probe of its own on the same frame (three platform views a row, 1.3 ms each as a row is made).
+            .environment(\.rowBox, where_)
             // Known to the touch watcher by its place, so what it opens is read as the finger comes down (Ahead, LFMTap.swift).
             .onAppear { Ahead.add(where_, route) }
             .onChange(of: route) { _, r in Ahead.add(where_, r) }
             // Press and hold: its menu, "pin to start" (WP7's ContextMenu; Richard, 12-08).
-            .pinsToStart(.page(route.pin(seed: seed))) { label() }
+            .pinsToStart(.page(route.pin(seed: seed)), box: where_) { label() }
     }
 }
 
@@ -884,4 +887,238 @@ struct StripKeepOut: ViewModifier {
 }
 extension View {
     func stripKeepOut(_ strip: CGFloat) -> some View { modifier(StripKeepOut(strip: strip)) }
+}
+
+// MARK: - A long list, made as it is needed (Rows)
+
+// A list made whole costs what its rows cost, and most of a long list is below the screen when its page opens. Measured
+// 12-23 on the Mac, built as the shipped app is: a row that opens a page is 11 to 14 ms of main thread, one with a play
+// button about 21; Discover's four sections held 2 to 5 screens of rows each, 210 to 825 ms a section, and open flat the
+// hub took 2.4 to 2.9 s before its first frame.
+// Rows makes the rows that are on screen and half a screen more with its page, and the rest a few at a time: at rest one
+// small piece a turn of the main thread for the whole app (RowsTurn), and ahead of a scroll the moment it moves, a screen
+// before they come into sight. The rows still to come have their room from the first frame (RowsLayout: each as tall as
+// the ones already made, and the list as tall as it stood the last time for the same rows), so the list's height and the
+// scroll's bar stand where they will. Rows are made from the first on and never out of order: every row above a place
+// that is scrolled to (a kept place found again on Back or after a fold, a jump) is made, at its own height, before that
+// place is drawn, so the place is the same place. A made row stays made.
+// VoiceOver has the list whole (a row that isn't made can't be found by touch). `-rowsLater NO` makes every list whole,
+// as before (the films' and the bench's comparison).
+
+// One piece a turn, whatever lists are waiting, and how many rows a piece holds: as many as took about 40 ms the last times.
+@MainActor enum RowsTurn {
+    static var later = UserDefaults.standard.string(forKey: "rowsLater") != "NO"
+    // No source: own. From the landing: a page's first rows have come in by then (as a hub's far sections, W8Hub.farWait).
+    static var wait = 0.6
+    // No source: own. The time a piece should hold the main thread, and the least time between two pieces.
+    static let aim = 0.040, gap = 0.030
+    static var piece = 3
+    // Set to hold the piece at one size (the bench).
+    static var fixed: Int? { didSet { if let fixed { piece = fixed } } }
+    private static var pending = false
+    private static var last: CFTimeInterval = 0
+    private static var shortAt: CFTimeInterval = 0
+    static var free: Bool { !pending && CACurrentMediaTime() - last >= gap }
+    // A list with less made than its own screen shows (a hub's section still off to the side) goes before the lists that
+    // only have rows further down to make.
+    static func short() { shortAt = CACurrentMediaTime() }
+    static var noneShort: Bool { CACurrentMediaTime() - shortAt > 0.1 }
+    // Called as a piece is asked for: the time until the main thread is free again is what the piece cost.
+    static func took(_ rows: Int) {
+        pending = true
+        let t0 = CACurrentMediaTime()
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                let now = CACurrentMediaTime(), dt = now - t0
+                pending = false; last = now
+                longest = max(longest, dt); pieces += 1
+                guard rows > 0, dt > 0.002, fixed == nil else { return }
+                piece = max(1, min(8, Int(((Double(piece) + Double(rows) * aim / dt) / 2).rounded())))
+            }
+        }
+    }
+    // For the bench: the longest piece and how many there were.
+    static var longest = 0.0, pieces = 0
+    static var voiceOver: Bool {
+        #if canImport(UIKit)
+        UIAccessibility.isVoiceOverRunning
+        #else
+        false
+        #endif
+    }
+}
+
+// What a list was the last time it was laid out, by its name and the window's size: how many rows its first frame needed,
+// and how many of which rows were made and how tall they stood (the room a list has is then the room it had).
+@MainActor enum RowsMemo {
+    static var first: [String: Int] = [:]
+    static var seen: [String: (rows: Int, made: Int, extent: CGFloat)] = [:]
+}
+
+// A list's made rows as laid out; read by Rows, never observed.
+final class RowsBox {
+    var extent: CGFloat = 0     // how tall the made rows stand, spacing included
+    var pitch: CGFloat = 0      // a row and its spacing, from the made ones
+    var want = -1               // how many rows its first frame asks for (kept for the list's life)
+    var learned = false         // what the first frame needs has been kept for the next time
+    var key = ""
+    var rows = 0                // the rows' identities, as one number
+    var top: CGFloat = 0        // where the list's top stood against the window's when it was last read
+}
+
+// The made rows one under another as a VStack lays them, then room for the rows still to come.
+struct RowsLayout: Layout {
+    let total: Int
+    let shown: Int
+    let spacing: CGFloat
+    let alignment: HorizontalAlignment
+    // A row and its spacing where none is made yet.
+    let nominal: CGFloat
+    // The most of these same rows that was ever made, and how tall that stood.
+    let seen: (made: Int, extent: CGFloat)?
+    let box: RowsBox
+    struct Cache { var width: CGFloat?; var sizes: [CGSize] = [] }
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+    // Nothing is kept across an update: a size kept from before a row changed is the wrong size.
+    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache = Cache() }
+    private func sizes(_ w: CGFloat?, _ subviews: Subviews, _ cache: inout Cache) -> [CGSize] {
+        if cache.width == w, cache.sizes.count == subviews.count, !subviews.isEmpty { return cache.sizes }
+        let s = subviews.map { $0.sizeThatFits(ProposedViewSize(width: w, height: nil)) }
+        cache.width = w; cache.sizes = s
+        return s
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let s = sizes(proposal.width, subviews, &cache)
+        var height = s.reduce(CGFloat(0)) { $0 + $1.height } + spacing * CGFloat(max(0, s.count - 1))
+        // The rows to come: each as tall as the made ones are on average. Where more of these rows were made before, what
+        // they stood then and the same average for the rest: the list's room is what it was when he left it.
+        var have = s.count, extent = height
+        if let seen, seen.made > have, seen.made <= total { have = seen.made; extent = seen.extent }
+        if total > have {
+            let each = have > 0 ? (extent + spacing) / CGFloat(have) : nominal + spacing
+            height = extent + each * CGFloat(total - have)
+        } else { height = extent }
+        let width = s.map(\.width).max() ?? (proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 0)
+        return CGSize(width: width, height: max(0, height))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let s = sizes(proposal.width ?? bounds.width, subviews, &cache)
+        var y = bounds.minY
+        for (i, v) in subviews.enumerated() {
+            let x: CGFloat = alignment == .leading ? bounds.minX : alignment == .trailing ? bounds.maxX - s[i].width : bounds.midX - s[i].width / 2
+            v.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(s[i]))
+            y += s[i].height + spacing
+        }
+        let made = subviews.isEmpty ? 0 : max(0, y - spacing - bounds.minY)
+        box.extent = made
+        box.pitch = shown > 0 && made > 0 ? (made + spacing) / CGFloat(shown) : 0
+        let key = box.key, rows = box.rows, count = subviews.count
+        guard !key.isEmpty, count > 0, made > 0 else { return }
+        MainActor.assumeIsolated {
+            if let m = RowsMemo.seen[key], m.rows == rows, m.made > count { return }
+            RowsMemo.seen[key] = (rows, count, made)
+        }
+    }
+}
+
+struct Rows<Data: RandomAccessCollection, ID: Hashable, Row: View>: View {
+    let data: Data
+    let id: KeyPath<Data.Element, ID>
+    // The list's name, for what it was the last time (RowsMemo); one name a list.
+    let name: String
+    var spacing: CGFloat = 0
+    var alignment: HorizontalAlignment = .center
+    // About how tall a row stands, for a list none of whose rows is made yet.
+    var nominal: CGFloat = 60
+    @ViewBuilder let row: (Data.Element) -> Row
+    // How many rows are made, once more than the first frame's are.
+    @State private var made = 0
+    @State private var box = RowsBox()
+    @Environment(\.offscreen) private var offscreen
+    init(_ data: Data, id: KeyPath<Data.Element, ID>, name: String, spacing: CGFloat = 0, alignment: HorizontalAlignment = .center, nominal: CGFloat = 60, @ViewBuilder row: @escaping (Data.Element) -> Row) {
+        self.data = data; self.id = id; self.name = name; self.spacing = spacing; self.alignment = alignment; self.nominal = nominal; self.row = row
+    }
+    private struct Spot: Equatable { var step = 0; var aside = false; var count = 0; var made = 0 }
+    var body: some View {
+        let count = data.count
+        let win = Win.bounds.size
+        let key = "\(name)|\(Int(win.width.rounded()))x\(Int(win.height.rounded()))"
+        // A few rows are simply made (nothing to read, nothing to wait for).
+        let whole = !RowsTurn.later || count <= 3 || RowsTurn.voiceOver
+        // The first frame: what it needed the last time. Never laid out before, one row: in its first pass the list learns
+        // where it stands on its page and which rows that shows, and they are made in that same pass, before anything is drawn.
+        let _ = prepare(key)
+        let n = whole ? count : min(count, max(box.want, made))
+        let seen = RowsMemo.seen[key].flatMap { $0.rows == box.rows ? (made: $0.made, extent: $0.extent) : nil }
+        RowsLayout(total: count, shown: n, spacing: spacing, alignment: alignment, nominal: nominal, seen: seen, box: box) {
+            ForEach(data.prefix(n), id: id) { x in row(x) }
+        }
+        // Where the list stands: its top against the window's, read in steps of 32 pt, and whether it is off the side of the
+        // screen (a hub's section still to be panned to: the rows its screen would show are made with the hub, so a pan
+        // finds them there, and its half screen more comes with the pieces at rest). One reading a list, never one a row,
+        // and none once every row is made.
+        .onGeometryChange(for: Spot.self) { g in
+            if n >= count { return Spot(count: count, made: n) }
+            let f = g.frame(in: .global)
+            return Spot(step: Int((f.minY / 32).rounded(.down)), aside: f.minX >= win.width - 1 || f.maxX <= 1, count: count, made: n)
+        } action: { spot in
+            let top = CGFloat(spot.step) * 32
+            box.top = top
+            guard n < count, !whole else { return }
+            let moving = Store.shared.scrolling
+            let pitch = box.pitch > 0 ? box.pitch : nominal + spacing
+            // What is wanted: the screen and half of one more; under a scroll a whole one more; off to the side the screen alone.
+            let need = win.height * (spot.aside ? 1 : moving ? 2 : 1.5) - top
+            // What its first frame needs, kept for the next time it is made (read before anything has scrolled it).
+            if !box.learned, !moving { box.learned = true; RowsMemo.first[key] = max(1, Int((max(0, need) / pitch).rounded(.up))) }
+            // How tall the made rows stand; if this is read before the rows just asked for are laid out, what they will come to.
+            let extent = max(box.extent, CGFloat(n) * pitch - spacing)
+            guard extent < need else { return }
+            let more = max(1, Int(((need - extent) / pitch).rounded(.up)))
+            // At rest (the first pass, a kept place put back, a jump): all of it now, before it is drawn. Under a scroll a
+            // piece at a time, a screen ahead; all that the scroll is about to show at once only where it has outrun the
+            // pieces (a flick faster than rows can be made), and that is logged.
+            var add = more
+            if moving {
+                let short = win.height * 1.1 - top - extent
+                add = short > 0 ? max(1, Int((short / pitch).rounded(.up))) : min(more, max(2, RowsTurn.piece))
+                #if canImport(UIKit)
+                if short > 0, add > RowsTurn.piece { HitchLog.shared.note("rows \(name): \(add) made at once under a scroll") }
+                #endif
+            }
+            made = min(count, n + add)
+        }
+        // At rest: a piece a turn, once the page has landed and its first rows have come in.
+        .task(id: count) {
+            guard !whole, !offscreen else { return }
+            while !Task.isCancelled {
+                let cur = min(count, max(box.want, made))
+                if cur >= count { break }
+                try? await Task.sleep(nanoseconds: 16_000_000)
+                let t = TurnState.shared
+                guard t.quietNow, CACurrentMediaTime() - t.quietAt >= RowsTurn.wait, !Store.shared.scrolling else { continue }
+                // Less made than its screen and half of one more (a section off to the side): before any list's rows further down.
+                let short = box.extent < Win.bounds.height * 1.5 - box.top
+                if short { RowsTurn.short() } else if !RowsTurn.noneShort { continue }
+                guard RowsTurn.free else { continue }
+                let now = min(count, max(box.want, made))
+                guard now < count else { break }
+                let k = max(1, RowsTurn.piece)
+                made = min(count, now + k)
+                RowsTurn.took(min(k, count - now))
+            }
+        }
+    }
+    private func prepare(_ key: String) {
+        box.key = key
+        if box.want < 0 { box.want = RowsMemo.first[key] ?? 1 }
+        var h = Hasher()
+        for x in data { h.combine(x[keyPath: id]) }
+        box.rows = h.finalize()
+    }
+}
+extension Rows where Data.Element: Identifiable, ID == Data.Element.ID {
+    init(_ data: Data, name: String, spacing: CGFloat = 0, alignment: HorizontalAlignment = .center, nominal: CGFloat = 60, @ViewBuilder row: @escaping (Data.Element) -> Row) {
+        self.init(data, id: \.id, name: name, spacing: spacing, alignment: alignment, nominal: nominal, row: row)
+    }
 }

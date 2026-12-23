@@ -197,7 +197,8 @@ struct W8TiltPress: ButtonStyle {
 // recogniser per tile (run 118/121: one each cost the pans and crashed). 50 ms after the touch, as WinJS's list does
 // (_ItemEventsHandler.js), so a swipe begun on a tile never tips it; a pan lets go at once.
 @MainActor @Observable final class W8PressBox {
-    @ObservationIgnored let box = FrameBox()
+    // Its own, or the probe of the row it is the press of (W8TiltBody).
+    @ObservationIgnored var box = FrameBox()
     var on = false
 }
 @MainActor enum W8Pressed {
@@ -238,12 +239,14 @@ struct W8TiltBody<L: View>: View {
     let pressed: Bool
     @State private var press = W8PressBox()
     @Environment(\.accessibilityReduceMotion) private var still
+    // A row that opens a page has its probe on this same label, under this same scale (Opens): read here, not doubled.
+    @Environment(\.rowBox) private var given
     var body: some View {
         let down = pressed || press.on
         let on = down && !still
         label
-            .background(FrameProbe(box: press.box).allowsHitTesting(false).accessibilityHidden(true))
-            .onAppear { W8Pressed.add(press) }
+            .background { if given == nil { FrameProbe(box: press.box).allowsHitTesting(false).accessibilityHidden(true) } }
+            .onAppear { if let given { press.box = given }; W8Pressed.add(press) }
             // Only the scale, and only it animated (scoped: nothing else of the label rides this animation).
             .animation(W8.decelerate(W8.press)) { $0.scaleEffect(on ? W8.pressScale : 1) }
             // Reduce Motion: nothing sinks; it dims a little while it is held, so a press is still answered.

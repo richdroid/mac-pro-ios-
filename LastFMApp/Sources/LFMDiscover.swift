@@ -105,11 +105,10 @@ enum DiscoverParts {
                 VStack(alignment: .leading, spacing: S.head) {
                     Away()
                     SectionHead(text: "artists for you", restatesHub: true)
-                    VStack(spacing: S.figures) {
-                        ForEach(picks, id: \.self) { p in
-                            let r = m.recs.first { $0.id == p.artist.lowercased() }
-                            ArtistRec(r: Rec(name: p.artist, because: [p.like], score: 0, plays: 0, album: r?.album ?? "", image: r?.image), say: false, why: p.why, aim: p == picks.first ? "rec1" : "")
-                        }
+                    // (Rows, here and below: the rows in sight and half a screen more with the page, the rest as they are needed.)
+                    Rows(picks, id: \.self, name: "discover.picks", spacing: S.figures) { p in
+                        let r = m.recs.first { $0.id == p.artist.lowercased() }
+                        ArtistRec(r: Rec(name: p.artist, because: [p.like], score: 0, plays: 0, album: r?.album ?? "", image: r?.image), say: false, why: p.why, aim: p == picks.first ? "rec1" : "")
                     }
                     // Five picks were the whole page, its lower half empty upright (run 179 review, #4): Last.fm's own
                     // neighbours of his artists follow, each with its reason, then what his friends play.
@@ -117,7 +116,7 @@ enum DiscoverParts {
                     let more = m.recs.filter { !named.contains($0.id) }.prefix(6)
                     if !more.isEmpty {
                         SectionHead(text: "more like yours").padding(.top, S.inner)
-                        VStack(spacing: S.figures) { ForEach(Array(more)) { r in ArtistRec(r: r, say: false) } }
+                        Rows(Array(more), name: "discover.more", spacing: S.figures) { r in ArtistRec(r: r, say: false) }
                     }
                     FriendsPart()
                     if m.failed, m.recs.isEmpty { FromYourOwn().padding(.top, S.inner) }
@@ -142,7 +141,7 @@ enum DiscoverParts {
                     Away()
                     SectionHead(text: "artists for you", restatesHub: true)
                     let mixed = m.recs.contains { $0.plays > 0 }
-                    VStack(spacing: S.figures) { ForEach(m.recs) { r in ArtistRec(r: r, say: mixed, aim: r.id == m.recs.first?.id ? "rec1" : "") } }
+                    Rows(m.recs, name: "discover.recs", spacing: S.figures) { r in ArtistRec(r: r, say: mixed, aim: r.id == m.recs.first?.id ? "rec1" : "") }
                     FriendsPart()
                 }
                 .padding(.horizontal, S.margin)
@@ -158,7 +157,7 @@ enum DiscoverParts {
                 Color.clear.frame(height: 0)
                 if !m.artists.isEmpty {
                     SectionHead(text: "your friends, this week").padding(.top, S.inner)
-                    VStack(spacing: 0) { ForEach(m.artists.prefix(5)) { p in FriendArtistRow(p: p) } }
+                    Rows(Array(m.artists.prefix(5)), name: "discover.friends") { p in FriendArtistRow(p: p) }
                 }
             }
             .onAppear { m.appear() }
@@ -203,12 +202,10 @@ enum DiscoverParts {
                 if !re.likeFavourites.isEmpty {
                     VStack(alignment: .leading, spacing: S.head) {
                         SectionHead(text: "like your favourites")
-                        VStack(spacing: 0) {
-                            ForEach(re.likeFavourites) { e in
-                                VStack(alignment: .leading, spacing: 0) {
-                                    EntryRow(e: e, showRank: false, context: "likefav", trailing: "new", music: true)
-                                    if let b = e.because { Text("because you play \(b)").font(.zune(size: 17)).foregroundStyle(Z.subtle).lineLimit(1).padding(.leading, 60 + S.gap).padding(.bottom, 6) }
-                                }
+                        Rows(re.likeFavourites, name: "discover.likefav") { e in
+                            VStack(alignment: .leading, spacing: 0) {
+                                EntryRow(e: e, showRank: false, context: "likefav", trailing: "new", music: true)
+                                if let b = e.because { Text("because you play \(b)").font(.zune(size: 17)).foregroundStyle(Z.subtle).lineLimit(1).padding(.leading, 60 + S.gap).padding(.bottom, 6) }
                             }
                         }
                     }
@@ -224,7 +221,7 @@ enum DiscoverParts {
             if !list.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "songs to try", restatesHub: true)
-                    VStack(spacing: 0) { ForEach(list) { r in TrackRec(r: r) } }
+                    Rows(list, name: "discover.tries") { r in TrackRec(r: r) }
                 }
                 .padding(.horizontal, S.margin)
             }

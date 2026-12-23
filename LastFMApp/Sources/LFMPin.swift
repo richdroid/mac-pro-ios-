@@ -185,14 +185,26 @@ extension Route {
 struct PinsToStart<Owner: View>: ViewModifier {
     let item: PinItem
     let owner: () -> Owner
+    // A row that opens a page hands in the probe it already has (Opens): open flat that one reading serves the hold too.
+    var given: FrameBox? = nil
     @State private var box = FrameBox()
     @State private var me = UUID()
+    @Environment(\.w8Section) private var section
+    @Environment(\.w8Mode) private var tile
+    @Environment(\.paneLayout) private var pane
     func body(content: Content) -> some View {
+        // The hold wants the item's frame as it stands unpressed (the menu draws it again at full size). Open flat the press
+        // is one scale about the row's centre (W8TiltBody), so the row's own probe, which sits under that scale, gives the
+        // same rectangle once the scale is taken out again (FrameBox.rest): no probe of the modifier's own. Folded and
+        // upright the press is WP's tilt, a tip toward the finger in perspective: the pressed reading is the box round a
+        // tipped row, the unpressed rectangle can't be had back from it, and the modifier keeps its own probe outside the press.
+        let shared = given != nil && (section || tile || pane)
+        let frame: () -> CGRect = { shared ? (given?.rest ?? .zero) : box.frame }
         content
             // The toolkit hides the held element in the zoomed picture and draws it again over it at full size: here too, so
             // the word isn't drawn twice (run 130 gate: "library / library / discover" garbled).
             .modifier(HeldHidden(me: me))
-            .background(FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true))
+            .background { if !shared { FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true) } }
             // No .onChanged: a long press that reports its start is active from the touch-down, and in a scroll inside a scroll
             // it held every sideways pan begun on a row (runs 137-144: pivot and hub swipes on list rows never moved the page,
             // the panorama's wrap stopped after one; this .onChanged came in 0ea4ea0, the first commit after run 136, the
@@ -204,10 +216,10 @@ struct PinsToStart<Owner: View>: ViewModifier {
                 guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving, !TouchClock.shared.swiped else { return }
                 // Confirmed a beat later, once any queued lift or travel of this press has been read (run 140's slow host:
                 // a pan showed the menu 0.6 s).
-                let pressed = box.frame
+                let pressed = frame()
                 TouchClock.shared.confirmHold {
                     guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving else { return }
-                    let f = box.frame
+                    let f = frame()
                     guard abs(f.minX - pressed.minX) < 8, abs(f.minY - pressed.minY) < 8 else { return }
                     PinMenu.shared.show(item, frame: f, owner: AnyView(owner()), source: me)
                 }
@@ -234,10 +246,32 @@ private struct HeldHidden: ViewModifier {
     #if canImport(UIKit)
     weak var view: UIView?
     var frame: CGRect { view.map { $0.convert($0.bounds, to: nil) } ?? .zero }
+    // The frame it has unpressed, for a probe that sits under the open-flat press (one scale about the centre, down to
+    // W8.pressScale and back): the read frame with that scale taken out. Not pressed, or scaled by anything else, as read.
+    var rest: CGRect {
+        guard let v = view else { return .zero }
+        let f = v.convert(v.bounds, to: nil), w = v.bounds.width
+        guard w > 0, f.width > 0 else { return f }
+        let k = f.width / w
+        guard k >= W8.pressScale - 0.002, k < 0.9995 else { return f }
+        return CGRect(x: f.midX - f.width / k / 2, y: f.midY - f.height / k / 2, width: f.width / k, height: f.height / k)
+    }
     #else
     var frame: CGRect { .zero }
+    var rest: CGRect { .zero }
     #endif
 }
+private struct RowBoxKey: EnvironmentKey { static let defaultValue: FrameBox? = nil }
+extension EnvironmentValues {
+    // The probe of the row a press style is drawn for, when the row has one of its own (Opens): the style reads that one
+    // and adds none.
+    var rowBox: FrameBox? { get { self[RowBoxKey.self] } set { self[RowBoxKey.self] = newValue } }
+}
+// A probe is a platform view, about 1.3 ms of main thread for each as its row is made (measured 12-23, built as shipped), so
+// a row has as few as will do: open flat one (Opens' own; the press style and the hold read it too), folded and upright two.
+// Its box is kept by whoever owns it (@State, or an object in @State), never made in a body: a probe handed a new box is
+// updated on every pass of its list, and in a list that grows that was 0.3 ms for every probe already in it each time a
+// row was added (60 rows of three probes: 56 ms to add one row, against 10 ms with none).
 #if canImport(UIKit)
 struct FrameProbe: UIViewRepresentable {
     let box: FrameBox
@@ -287,8 +321,8 @@ extension PinItem {
     }
 }
 extension View {
-    func pinsToStart<O: View>(_ item: PinItem, @ViewBuilder owner: @escaping () -> O) -> some View {
-        modifier(PinsToStart(item: item, owner: owner))
+    func pinsToStart<O: View>(_ item: PinItem, box: FrameBox? = nil, @ViewBuilder owner: @escaping () -> O) -> some View {
+        modifier(PinsToStart(item: item, owner: owner, given: box))
     }
 }
 

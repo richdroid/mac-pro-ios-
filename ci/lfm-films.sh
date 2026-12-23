@@ -80,6 +80,10 @@ films_upright() {
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 sideback:2 shot:2" film pivot-charts-portrait 3 18 -tab 1
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-now-portrait 3 18 -hub nowPlaying
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-charts-portrait 3 26 -tab 1
+  # Rows upright (LFMParts.swift): Discover flung down the moment it is up and back, then a place far down kept over a
+  # row opened and Back by the bar's button. (Charts' own flings are scroll-charts-portrait, above.)
+  STEPS="ready=hub-discover:1 fling:0 fling:1 shot:1 flingback:1 flingback:1 shot:2" film rows-flick-portrait 3 18 -hub discover
+  STEPS="ready=hub-discover:1 fling:1 fling:1 shot:2 tap=0.4,0.5:1 shot:3 tap=0.06,0.04:1 shot:1 shot:2" film rows-back-portrait 3 24 -hub discover
   # A row pressed and let go (#37, #35): the tilt, then the name's flight. Then Back by the bar's button (#39).
   STEPS="aimpress=row1,0.4,0.75:7 shot:3 tap=0.06,0.04:1 shot:1 shot:2" film press-artist-portrait 3 18 -tab 1 -kind 0
   # A pivot's name tapped (#44): the names in 250 ms, the page in 350.
@@ -278,6 +282,15 @@ films_open() {
   # with every section made with the hub (-hubFar NO), to set the two "moves at" lines and the first frames side by side.
   Y=0.6 STEPS="shot:5 aim=tile-profile,0.25,0.70:1 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-far-open 3 24 -hub home
   Y=0.6 STEPS="shot:5 aim=tile-profile,0.25,0.70:1 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-far-off-open 3 24 -hub home -hubFar NO
+  # A long list makes its rows as they are needed (Rows, LFMParts.swift): the ones in sight and half a screen more with
+  # the page, the rest a piece a turn at rest or ahead of the scroll. Discover open flat, its first section flung down the
+  # moment the hub is up, twice, and back: no stretch of the section may ever be in sight without its rows, the scroll's bar
+  # may not jump, and the log's "rows …: N made at once under a scroll" says where a fling outran the pieces. Then the
+  # same with every list made whole (-rowsLater NO), for the two "moves at" lines and the frame times side by side. Then
+  # his place far down a list kept: flung down twice, a row opened, Back, and the same rows stand where they stood.
+  X=0.3 STEPS="ready=hub-discover:1 fling:0 fling:1 shot:1 flingback:1 flingback:1 shot:2 side:1 fling:1 shot:2" film rows-flick-open 3 24 -hub discover
+  X=0.3 STEPS="ready=hub-discover:1 fling:0 fling:1 shot:1 flingback:1 flingback:1 shot:2 side:1 fling:1 shot:2" film rows-flick-off-open 3 24 -hub discover -rowsLater NO
+  X=0.3 STEPS="ready=hub-discover:1 fling:1 fling:1 shot:2 tap=0.3,0.5:1 shot:3 tap=0.948,0.22:1 shot:1 shot:2" film rows-back-open 3 24 -hub discover
   STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-open 3 16 -hub discover
   X=0.72 STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-now-open 3 18 -tab 0
   X=0.72 STEPS="slow:7 shot:2 fling:2 shot:2 edge:2 shot:2" film artist-scroll-open 3 20 -tab 0 -pose artist

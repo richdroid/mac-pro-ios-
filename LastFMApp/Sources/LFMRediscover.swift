@@ -134,7 +134,7 @@ struct RediscoverPage: View {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "this week, years ago")
                     VStack(spacing: 0) {
-                        ForEach(r.years, id: \.year) { y in
+                        Rows(r.years, id: \.year, name: "rediscover.years") { y in
                             EntryRow(e: y.e, showRank: false, context: "years", trailing: String(y.year), music: true)
                         }
                     }
@@ -145,7 +145,7 @@ struct RediscoverPage: View {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "forgotten favourites")
                     VStack(spacing: 0) {
-                        ForEach(r.songs) { e in EntryRow(e: e, showRank: false, context: "forgot", trailing: e.last.map(lastYear), music: true) }
+                        Rows(r.songs, name: "rediscover.songs") { e in EntryRow(e: e, showRank: false, context: "forgot", trailing: e.last.map(lastYear), music: true) }
                     }
                 }
                 .padding(.horizontal, S.margin)
@@ -157,7 +157,7 @@ struct RediscoverPage: View {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "you used to love")
                     VStack(spacing: 0) {
-                        ForEach(r.loved) { e in EntryRow(e: e, showRank: false, context: "loved", trailing: e.last.map(lastYear), music: true) }
+                        Rows(r.loved, name: "rediscover.loved") { e in EntryRow(e: e, showRank: false, context: "loved", trailing: e.last.map(lastYear), music: true) }
                     }
                 }
                 .padding(.horizontal, S.margin)
