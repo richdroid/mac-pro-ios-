@@ -352,7 +352,7 @@ private struct WP7ContextMenu: View {
                             .frame(maxWidth: .infinity, minHeight: Self.itemH, alignment: .leading)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(Tilt())
                     .accessibilityLabel(c.w8)
                 }
             }

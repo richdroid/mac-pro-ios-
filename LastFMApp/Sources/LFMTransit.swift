@@ -140,54 +140,80 @@ enum W8 {
 
 // WinJS pointerDown / pointerUp: what's pressed sinks to 97.5 % and comes back, 167 ms each on the decelerate curve.
 struct W8Press: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? W8.pressScale : 1)
-            .animation(W8.decelerate(W8.press), value: configuration.isPressed)
-    }
+    func makeBody(configuration: Configuration) -> some View { W8TiltBody(label: configuration.label, pressed: configuration.isPressed, tips: false) }
 }
 
 // Windows 8 Start's press (F22, warden #37): the tile tips toward the finger, the side under it in, and sinks at the
-// centre to WinJS's 97.5 %. No recogniser per tile (run 118/121: one each cost the pans and crashed): where the finger came
-// down is the window's own touch clock, and the tile's frame is read once, at the press, from a plain UIView probe.
-// Angle up to ~10° at a corner [recalled from the Windows 8 shell; tune by eye].
+// centre to WinJS's 97.5 %. The sink and its 167 ms are WinJS's; the tip (up to ~10° at a corner) is the shell's, no source
+// found for its angle: own.
 struct W8TiltPress: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { W8TiltBody(label: configuration.label, pressed: configuration.isPressed) }
 }
-// Where Windows 8's pressable tiles are, for the press drawn in the render server at the tap (PushTurn): the probes of every
-// W8TiltPress on screen, weakly held; the smallest one under the finger.
+// What Windows 8 can press on screen, weakly held: the smallest one under the finger is the one pressed. Told by the window's
+// own touch watcher (TouchClock), so the press shows at the touch and not at the lift (a button in a scroll view learns it is
+// pressed late, on a quick tap only as the finger leaves: open flat nothing was ever seen to answer, warden #37), with no
+// recogniser per tile (run 118/121: one each cost the pans and crashed). 50 ms after the touch, as WinJS's list does
+// (_ItemEventsHandler.js), so a swipe begun on a tile never tips it; a pan lets go at once.
+@MainActor @Observable final class W8PressBox {
+    @ObservationIgnored let box = FrameBox()
+    var on = false
+}
 @MainActor enum W8Pressed {
-    private static let boxes = NSHashTable<FrameBox>.weakObjects()
-    static func add(_ b: FrameBox) { boxes.add(b) }
-    static func frame(at p: CGPoint) -> CGRect? {
+    private static let boxes = NSHashTable<W8PressBox>.weakObjects()
+    private static weak var down: W8PressBox?
+    private static var serial = 0
+    static func add(_ b: W8PressBox) { boxes.add(b) }
+    private static func under(_ p: CGPoint) -> W8PressBox? {
         #if canImport(UIKit)
-        guard Date().timeIntervalSince(TouchClock.shared.lastTouch) < 2 else { return nil }
-        return boxes.allObjects.compactMap { b -> CGRect? in let f = b.frame; return f.width > 0 && f.contains(p) ? f : nil }
-            .min { $0.width * $0.height < $1.width * $1.height }
+        return boxes.allObjects.compactMap { b -> (W8PressBox, CGFloat)? in
+            guard let v = b.box.view, v.window != nil else { return nil }
+            let f = b.box.frame; return f.width > 0 && f.contains(p) ? (b, f.width * f.height) : nil
+        }.min { $0.1 < $1.1 }?.0
         #else
         return nil
         #endif
     }
+    static func touch(_ p: CGPoint) {
+        serial += 1
+        let id = serial
+        guard W8.on else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            MainActor.assumeIsolated {
+                guard id == serial, !PushTurn.shared.busy, let b = under(p) else { return }
+                down = b; b.on = true
+            }
+        }
+    }
+    static func letGo() { serial += 1; if let d = down { d.on = false; down = nil } }
+    // The pressed thing's frame, for the press drawn in the render server at the tap (PushTurn).
+    static func frame(at p: CGPoint) -> CGRect? {
+        guard Date().timeIntervalSince(TouchClock.shared.lastTouch) < 2 else { return nil }
+        return under(p)?.box.frame
+    }
 }
-private struct W8TiltBody<L: View>: View {
+struct W8TiltBody<L: View>: View {
     let label: L
     let pressed: Bool
-    @State private var box = FrameBox()
+    var tips = true
+    @State private var press = W8PressBox()
     @State private var tip = CGVector.zero
     @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
-        let on = pressed && !still
-        let off = min(1, hypot(tip.dx, tip.dy) / sqrt(2) * 1.25)
+        let down = pressed || press.on
+        let on = down && !still
+        let off = tips ? min(1, hypot(tip.dx, tip.dy) / sqrt(2) * 1.25) : 0
         label
-            .background(FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true))
-            .onAppear { W8Pressed.add(box) }
+            .background(FrameProbe(box: press.box).allowsHitTesting(false).accessibilityHidden(true))
+            .onAppear { W8Pressed.add(press) }
             .scaleEffect(on ? 1 - (1 - off) * (1 - W8.pressScale) : 1)
-            .rotation3DEffect(.radians(on ? 0.17 * off : 0), axis: (x: -tip.dy, y: tip.dx, z: 0), perspective: on ? 0.5 : 0)
+            .rotation3DEffect(.radians(on ? 0.17 * off : 0), axis: (x: -tip.dy, y: tip.dx, z: 0), perspective: on && tips ? 0.5 : 0)
             .animation(W8.decelerate(W8.press), value: on)
-            .onChange(of: pressed) { _, p in
-                guard p else { return }
+            // Reduce Motion: nothing tips or sinks; it dims a little while it is held, so a press is still answered.
+            .opacity(down && still ? 0.6 : 1)
+            .onChange(of: down) { _, p in
+                guard p, tips else { return }
                 #if canImport(UIKit)
-                let f = box.frame, d = TouchClock.shared.downPoint
+                let f = press.box.frame, d = TouchClock.shared.downPoint
                 guard f.width > 0, f.height > 0, f.insetBy(dx: -8, dy: -8).contains(d) else { tip = .zero; return }
                 tip = CGVector(dx: max(-1, min(1, (d.x - f.midX) / (f.width / 2))), dy: max(-1, min(1, (d.y - f.midY) / (f.height / 2))))
                 #endif
@@ -251,44 +277,69 @@ struct AfterTurn<C: View>: View {
     }
 }
 
-// WP7's list entrance for what comes after its page is already on screen (run 172 review item 9 and P2: Charts stood as a
-// bare header 0.8 s, then its figures and ten rows cut in on one frame). Made while the thing that brought it is new
-// (`until`), each part rises 28 pt and fades in over 0.35 s on WP7's ExponentialEase out, 20 ms after the one above it;
-// made later (scrolled to, turned to) it is simply there. Decided once, when the part is first made.
-// A part taking a ghost's place (rise 0: Charts' rows over its ghost ranks, run 174 review #90) fades in where it stands,
-// quicker, so the ghost's fade-out and its fade-in cross and nothing moves.
+// Windows Phone 8's feathered turnstile in, one item of it (the toolkit's TurnstileFeatherEffect.cs, forward in): from -80
+// degrees to flat in 350 ms on ExponentialEase(6) out, each item 40 ms after the one before it, unseen until its own turn
+// begins, all about an axis a fifth of the item's width to the left of it (CenterOfRotationX -0.2). The page's ground stays
+// where it is. (Not carried over: the toolkit also turns every item about the screen's vertical centre; here each about its own.)
+struct FeatherIn: ViewModifier {
+    let on: Bool
+    var delay: Double = 0
+    @Environment(\.accessibilityReduceMotion) private var still
+    static let step = Z.featherIn
+    func body(content: Content) -> some View {
+        content
+            .animation(on && !still ? Z.easeOut(0.35).delay(delay) : nil) {
+                $0.rotation3DEffect(.degrees(on || still ? 0 : -80), axis: (x: 0, y: 1, z: 0), anchor: UnitPoint(x: -0.2, y: 0.5), perspective: on || still ? 0 : 0.55)
+            }
+            .animation(on ? .linear(duration: still ? W8.crossFade : 0.01).delay(still ? 0 : delay) : nil) { $0.opacity(on ? 1 : Enters.hiddenAlpha) }
+    }
+}
+
+// What comes after its page is already on screen (run 172 review item 9 and P2: Charts stood as a bare header 0.8 s, then its
+// figures and ten rows cut in on one frame). Made while the thing that brought it is new (`until`), each part comes in as the
+// feathered list does (FeatherIn, 40 ms apart); open flat as WinJS's enterContent (from 40 px right in 550 ms, faded in over
+// 170 ms, all together); made later (scrolled to, turned to) it is simply there. Decided once, when the part is first made.
+// A part taking a ghost's place (rise 0: Charts' rows over its ghost ranks, run 174 review #90) fades in where it stands
+// (WinJS fadeIn, 250 ms linear), so the ghost's fade-out and its fade-in cross and nothing moves.
 struct ArrivesLate: ViewModifier {
     let index: Int
     var rise: CGFloat = 28
     @State private var entering: Bool
     @State private var shown = false
+    // The posture it is made in, kept, so its structure never changes under it.
+    @State private var w8 = W8.on
     @Environment(\.accessibilityReduceMotion) private var still
     init(until: Date, index: Int, rise: CGFloat = 28) { self.index = index; self.rise = rise; _entering = State(initialValue: Date() < until) }
-    func body(content: Content) -> some View {
-        let hidden = entering && !shown && !still
-        content
-            .entranceLayer()
-            .opacity(hidden ? Enters.hiddenAlpha : 1)
-            .offset(y: hidden ? rise : 0)
-            .onAppear {
-                guard entering, !shown else { return }
-                let a: Animation = rise == 0 ? .linear(duration: 0.22).delay(Double(min(index, 12)) * 0.015)
-                                             : .timingCurve(0.17, 1, 0.42, 1, duration: 0.35).delay(Double(min(index, 12)) * 0.02)
-                withAnimation(a) { shown = true }
+    @ViewBuilder func body(content: Content) -> some View {
+        let on = !entering || shown
+        Group {
+            if rise == 0 || still {
+                content.entranceLayer().animation(on ? .linear(duration: still ? W8.crossFade : W8.fadeIn) : nil) { $0.opacity(on ? 1 : Enters.hiddenAlpha) }
+            } else if w8 {
+                content.entranceLayer()
+                    .animation(on ? W8.decelerate(W8.enterContentMove) : nil) { $0.offset(x: on ? 0 : W8.enterContentOffset) }
+                    .animation(on ? W8.decelerate(W8.enterContentFade) : nil) { $0.opacity(on ? 1 : Enters.hiddenAlpha) }
+            } else {
+                content.entranceLayer().modifier(FeatherIn(on: on, delay: Double(min(index, 12)) * FeatherIn.step))
             }
+        }
+        .onAppear { if entering, !shown { shown = true } }
     }
 }
 
 // One entrance for a page's figures (run 173 review, #34/#90: folded the artist page landed with its title and six faint
-// labels and no figures for 0.5 s, then every figure cut in; Charts stood as a bare header). WP7's list entrance: a figure
-// and its label are one part, hidden (its place kept) until both the page has landed and its value is known; then it rises
-// 24 pt and fades in over 0.35 s on ExponentialEase(6) out, 30 ms after the part before it. A value that comes later joins
-// the entrance from wherever it has got to (a short delay, the same rise), never cut in. A part made long after its page
+// labels and no figures for 0.5 s, then every figure cut in; Charts stood as a bare header). Windows Phone 8's feathered
+// turnstile (FeatherIn): a figure and its label are one part, hidden (its place kept) until both the page is coming in and its
+// value is known; then it turns in, 40 ms after the part before it. Open flat the page itself slides in (PushTurn, WinJS
+// enterPage), and its parts come up 83 ms apart, 333 ms at most, over 170 ms. A value that comes later joins the entrance from
+// wherever it has got to, never cut in. A part made long after its page
 // landed (scrolled to, a lazy row) is simply there; so is one drawn off screen (warm) or with Reduce Motion.
 struct Enters: ViewModifier {
     let index: Int
     let ready: Bool
     @State private var shown: Bool
+    @State private var delay: Double = 0
+    @State private var w8 = W8.on
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.offscreen) private var offscreen
     init(index: Int, ready: Bool) {
@@ -319,10 +370,13 @@ struct Enters: ViewModifier {
         // In once the page is coming in (its turn-in has begun) or has landed.
         let open = t.quiet || t.arriving
         let on = shown || offscreen || (still && ready && open)
-        content
-            .entranceLayer()
-            .opacity(on ? 1 : Self.hiddenAlpha)
-            .offset(y: on || still ? 0 : 24)
+        Group {
+            if w8 {
+                content.entranceLayer().animation(on ? W8.decelerate(W8.enterPageFade).delay(delay) : nil) { $0.opacity(on ? 1 : Self.hiddenAlpha) }
+            } else {
+                content.entranceLayer().modifier(FeatherIn(on: on, delay: delay))
+            }
+        }
             .onAppear { decide(open) }
             .onChange(of: ready) { _, _ in decide(open) }
             .onChange(of: open) { _, o in decide(o) }
@@ -331,20 +385,18 @@ struct Enters: ViewModifier {
         guard !shown, ready, open else { return }
         let t = TurnState.shared
         let now = CACurrentMediaTime()
-        // The figures 30 ms apart, then the tide and the songs 50 ms after them in turn (run 179 review #34 U: rank, dates,
-        // tide and songs arrived in one frame): a cascade figures -> tide -> songs.
+        // 40 ms apart, whatever the part (figures, the tide, the songs), as the feathered list; open flat enterPage's 83 ms.
         let i = max(0, index)
-        let stagger = i < 8 ? Double(i) * 0.03 : 0.21 + Double(min(i - 7, 4)) * 0.05
-        let delay: Double
+        let stagger = w8 ? W8.stagger(i) : Double(min(i, 16)) * FeatherIn.step
         if !t.quietNow {
-            // Coming in now: with the turn-in, from its first frame, each part 30 ms after the one before (WP7's feather).
+            // Coming in now: with the turn-in, from its first frame.
             delay = max(0, t.arrivingAt - now) + 0.02 + stagger
         } else {
             let since = now - t.quietAt
-            // Landed just now: the staggered entrance; later: a short one, so a late value still rises into its place.
-            delay = since < 0.4 ? stagger : min(0.09, Double(max(0, index % 4)) * 0.03)
+            // Landed just now: the staggered entrance; later: only among the parts that came with it.
+            delay = since < 0.4 ? stagger : Double(i % 4) * (w8 ? 0.083 : FeatherIn.step)
         }
-        withAnimation(.timingCurve(0.17, 1, 0.42, 1, duration: 0.35).delay(delay)) { shown = true }
+        shown = true
     }
 }
 extension View {
@@ -379,7 +431,7 @@ extension EnvironmentValues {
     static let shared = PushTurn()
     static var on: Bool {
         #if canImport(UIKit)
-        return !UIAccessibility.isReduceMotionEnabled && UserDefaults.standard.string(forKey: "pushTurn") != "NO"
+        return UserDefaults.standard.string(forKey: "pushTurn") != "NO"
         #else
         return false
         #endif
@@ -411,18 +463,15 @@ extension EnvironmentValues {
     private var outAngle: CGFloat = 50
     // This move is Windows 8's (exitPage, then enterPage), not WP7's turnstile.
     private var w8 = false
-    // Continuum (WinJS's phone set, fable-audit-1209 fix 9): a named thing tapped (an artist, album or song row) lifts out
-    // and the page grows in from half size. Set by Opens just before it opens; used once.
+    // The row tapped, set by Opens just before it opens and used once: what sinks open flat. And its name, where the row says
+    // it (fliesName): folded and upright it flies to the page's title (continuum, LFMFlight.swift). A cover with no name on it
+    // has none to fly: its page comes by the plain turnstile, as WP's tiles do.
+    var continuumName: NameFlight.Source?
     var continuumFrom: CGRect? { didSet { continuumAt = CACurrentMediaTime() } }
     private var continuumAt: CFTimeInterval = 0
-    private var continuum: CGRect?
-    private var itemShot: UIView?
+    private var flight: NameFlight?
     // When the turn-out began, if it began at the tap (WP7 folded and upright, not continuum).
     private var outAt: CFTimeInterval?
-    // Continuum's whole page-out was run at the tap (not a hold to finish later).
-    private var continuumOutAll = false
-    // Where the tapped name was flown at the tap (the new page's title as guessed), if it was.
-    private var flown: CGRect?
     // Where a page's title lies in the window, by window size: learnt from each page opened and from the pages drawn off
     // screen (OffscreenWarm), so continuum can fly the name to it at the tap, before the page is built.
     static var titleGuess: [String: CGRect] = [:]
@@ -443,6 +492,9 @@ extension EnvironmentValues {
 
     private func run(_ what: String, out: CGFloat, in angle: CGFloat, waits: Bool, _ move: @escaping () -> Void) {
         let enteredAt = CACurrentMediaTime(), enteredAtCPU = ThreadCPU.ms()
+        let name = enteredAt - continuumAt < 0.5 ? continuumName : nil
+        continuumName = nil
+        if UIAccessibility.isReduceMotionEnabled { crossFade(move); return }
         guard Self.on, !busy,
               let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
               let nav = TopBar.navigation() else { move(); return }
@@ -499,61 +551,39 @@ extension EnvironmentValues {
         outAngle = out; inFrom = angle; self.waits = false; readyAt = nil; found = nil
         w8 = W8.on
         let tapped = CACurrentMediaTime() - continuumAt < 0.5 ? continuumFrom : nil
-        continuum = (what == "page" && !w8) ? tapped : nil
         continuumFrom = nil
-        // The tapped row cut from the picture already taken, not a second render-server picture (run 176,
-        // tap-artist-portrait: the tap's two pictures were 79 of the 243 samples in its 785 ms stall, waiting on the render
-        // server, before the page was even begun).
-        if let f = continuum, let shot = Self.piece(of: snapshot, f, in: win) ?? win.resizableSnapshotView(from: f, afterScreenUpdates: false, withCapInsets: .zero) {
-            // The tapped row, over the leaving page, ready to lift away.
-            shot.frame = f
-            shot.isUserInteractionEnabled = false
-            win.addSubview(shot)
-            itemShot = shot
-            // Lifted OUT of the list (run 179 review #35, tap-artist-portrait 18.35-18.45: the row drawn twice, the copy flying
-            // while the original turned away with the page): the leaving picture has a hole where the row was from the frame
-            // the copy appears, so the row exists once.
-            // Run 180 (tap-artist 21.88-21.98): a hole showed black through the turning picture once the copy rose. The row's
-            // place is covered with the page's own ground instead, a column from just beside the row stretched across it, so the
-            // picture turns away with an empty slot in it, never a black box.
-            Self.groundOver(still, f, snapshot: snapshot, in: win)
-        } else { continuum = nil }
+        // The tapped name, over the leaving page: the row's own words, drawn where the row had them, with the ground closed
+        // over their place in the picture, so the name exists once from the first frame.
+        flight = nil
+        if what == "page", !w8, let name {
+            let f = NameFlight(name, in: win)
+            f.lift(from: still, in: win)
+            flight = f
+            TitleHold.shared.hold(name.text)
+        } else { TitleHold.shared.release() }
         if w8 {
-            // WinJS runs exitPage at pointer-up, not once the next page is built (run 116 gate: open flat the hub tap sat
-            // 1.17 s on the tapped screen). The still fades now over W8's ground colour, not black (two black frames
-            // between the pages, tap-artist-open); the page enters over the same colour once it's ready.
-            sh.backgroundColor = UIColor(W8Theme.shared.pair.background)
-            // Planned 0.2 s after the tap, as the WP7 out is (run 157 review: begun at once, a slow page left 0.35 s of bare
-            // violet then landed as a hole); a page ready sooner takes it at once (turn() drops the plan).
-            // Later open flat (0.45 s): WinJS's pointerDown has already sunk the tile at the touch, and a page built in that
-            // time enters right after its exit with no bare ground at all (run 157 walk-hub-open: 2.5 s of bare violet).
-            // Held, not faded, until the page is built (run 165 review A, #38/#34: open flat Start's hero to now playing
-            // faded at 0.3-0.45 s and left 3.4 s of bare indigo while the hub was made; the review's ask: keep the old hub
-            // on screen until the new one is built, then cross). The screen still answers at the tap: it dims slowly
-            // toward 80 % over the wait, a motion that keeps going rather than a dim that stands, and exitPage runs from
-            // wherever that is once the page is in (turn()); the page then enters as its exit ends.
-            // No dim that stands (run 173 review, #33: open flat a violet tint stood 0.55 s before anything turned): the old
-            // page stays whole until the new one is built, then the new one enters over it (turn()), so no bare ground shows.
+            // The screen he tapped stays whole until the page that comes is built, sinking where he pressed (pointerDown); then
+            // exitPage and enterPage follow one another (turn()). Behind both only black, never the Start screen's own colour
+            // (run 179 review #38: an indigo band down the left edge of the page as it slid in).
+            sh.backgroundColor = .black
             exitEnds = .greatestFiniteMagnitude
             outAt = nil
             firstMotion = nil
-            // WinJS's pointerDown on the item he tapped, at the tap (run 164 review, blocker 2: open flat nothing changed for
-            // ~0.5 s after the tap): the row sinks to 97.5 % over 167 ms on cubic-bezier(0.1, 0.9, 0.2, 1) and stays sunk
-            // until the exit fades it with the page.
-            // And tips toward the finger as Windows 8 Start's press does (run 176 review, #37/B: no tilt in any frame open flat;
-            // the SwiftUI tilt needs main-thread frames, and the main thread is building the page from the lift on). In the
-            // render server, so it plays through the build; a Start tile too (its frame from the press probes, W8Pressed).
+            // WinJS's pointerDown on what he tapped, at the tap: to 97.5 % over 167 ms on cubic-bezier(0.1, 0.9, 0.2, 1), tipped
+            // toward the finger as Windows 8 Start's tiles do, and held there until the exit fades it with the page. In the render
+            // server, so it plays through the page's build.
             let down = TouchClock.shared.downPoint
             if let f = tapped ?? W8Pressed.frame(at: down), let row = Self.piece(of: snapshot, f, in: win) ?? win.resizableSnapshotView(from: f, afterScreenUpdates: false, withCapInsets: .zero) {
                 row.frame = still.convert(f, from: win)
                 row.isUserInteractionEnabled = false
-                // The ground under the pressed thing (run 179 review #37: no press seen open flat; the sunk piece lay over the
-                // row still drawn in the picture, so the sink and tilt showed nothing): the original covered by the hub's ground,
-                // so the piece visibly sinks and tips away from its place.
-                let patch = UIView(frame: row.frame)
-                patch.backgroundColor = UIColor(W8Theme.shared.pair.background)
-                patch.isUserInteractionEnabled = false
-                still.addSubview(patch)
+                // What it sinks into: on Start its colour; on a page the page's own ground, read from a sliver beside the row and
+                // drawn across its place (a flat colour there was a slab on a picture ground).
+                if (TopBar.navigation()?.viewControllers.count ?? 1) > 1 { Self.groundOver(still, f, in: win) } else {
+                    let patch = UIView(frame: row.frame)
+                    patch.backgroundColor = UIColor(W8Theme.shared.pair.background)
+                    patch.isUserInteractionEnabled = false
+                    still.addSubview(patch)
+                }
                 still.addSubview(row)
                 still.bringSubviewToFront(row)
                 let a = CABasicAnimation(keyPath: "transform")
@@ -567,29 +597,20 @@ extension EnvironmentValues {
             }
         }
         if !w8 {
-            // The screen answers at the tap (run 150 review A1): WP7's turnstile out, or continuum's page out (the tapped
-            // row stays whole over it until the page is ready).
-            // Planned 0.2 s after the tap (run 157 review: begun at once, a slow page left 0.6-0.8 s of black after it); a page
-            // ready sooner takes the turn at once (turn() drops the plan). Either way the screen moves within WP7's 300 ms.
-            // Continuum answers at the tap (run 164 review, blocker 2: 0.5-0.6 s before anything moved): the page around the
-            // tapped row dims and waits under it, which is never black, so it needn't wait for the page. The turnstile's swing
-            // is planned 0.1 s on, so a page built quickly still meets it without a dark wait.
-            let at = CACurrentMediaTime() + (continuum == nil ? Self.outDelay : Self.holdDelay)
+            // The screen answers at the tap (run 150 review A1). A name tapped lifts off at once and flies to where the title of
+            // the page that opens will be; the page around it turns out 0.1 s on (STUDY, measured: on WP7's music hub the tapped
+            // word lifts for ~0.1 s, then the page goes), so a page built quickly meets the turn with no dark wait (one ready
+            // sooner takes it at once: turn() drops the plan).
+            let at = CACurrentMediaTime() + Self.outDelay
             outAt = at
-            if continuum == nil { turnOut(box, at: at) } else {
-                // Continuum runs whole from the touch-up (run 173 review, #33: a dimmed page stood 0.55-0.8 s under the row
-                // while the page was built): the page around the row goes (1 → 1.1 and gone, 120 ms), and the name flies to
-                // where the new page's title will be (known from the page drawn off screen, or the last one opened at this
-                // size) and rests there as the page's title until the page grows in around it.
-                Self.continuumOut(box, at: at)
-                continuumOutAll = true
-                if let item = itemShot, let tw = Self.titleGuess[Self.sizeKey(win.bounds.size)] {
-                    flyItem(item, to: tw, at: at + 0.08)
-                    flown = tw
-                }
+            turnOut(box, at: at)
+            if let f = flight {
+                if let mark = Self.titleGuess[Self.sizeKey(win.bounds.size)] { f.fly(to: NameFlight.letters(mark), at: CACurrentMediaTime() + 0.01) }
+                firstMotion = 0.01
+            } else {
+                firstMotion = at - CACurrentMediaTime()
             }
-            firstMotion = at - CACurrentMediaTime()
-            HitchLog.shared.note("turn \(what) out at tap")
+            HitchLog.shared.note("turn \(what) out at tap" + (flight == nil ? "" : flight?.goal == nil ? ", name waits for its title" : ", name flies"))
         }
 
         // The first frame that changes after the tap, for the films' tap-to-motion (the "moves at" line below is when the
@@ -643,10 +664,7 @@ extension EnvironmentValues {
         // A detail page: its own figures first (0.25 s at most), so it turns in whole.
         // 0.35 s at most (open upright his figures came after 0.25 s and the picture showed dashes, run 113); with the
         // turn-out begun at the tap, no longer than WP7's dark moment past it (black ≤ 0.15 s, 12-02 ruling).
-        // Continuum waits dimmed under the tapped row, never on black: it takes the page's own figures (0.35 s at most past
-        // its first frame) whatever the time (run 164 review, blocker 1: upright the artist page turned in hollow, its plays,
-        // rank, tide and songs cut in after it landed).
-        let darkLeft = continuum != nil || (outAt.map { now < $0 + Self.outTime + 0.12 } ?? true)
+        let darkLeft = outAt.map { now < $0 + Self.outTime + 0.12 } ?? true
         if waits, readyAt == nil, now - foundAt < 0.35, darkLeft { return }
         // Its figures drawn before its picture is taken (run 110: the picture had the "–" slots, the figures a frame later).
         if waits, let r = readyAt, now - r < 0.05 { return }
@@ -677,21 +695,12 @@ extension EnvironmentValues {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if w8 {
-            // WinJS exitPage on the still (117 ms fade, linear), then enterPage on the page: from 100 pt right (left for a
-            // Back), the move 1.0 s and the fade 0.17 s on the decelerate curve.
-            // The still faded at the tap; the ground colour moves under the page, so the page's slide in from 100 pt never
-            // shows what lies behind the stack.
-            // The exit planned for later was dropped (the page came first): it runs now, the page enters as it ends.
-            // Exit and enter overlap (run 173 review, #38 and A: 0.2 s of bare indigo, the still was taken off the screen the
-            // moment its exit was planned, and the page entered only after the exit's time): the old page stays whole UNDER
-            // the entering page, which slides in and fades up over it, and fades out beneath it once the page is opaque. The
-            // ground colour lies under both, so the only ground ever seen is the slide's last few points at the left edge.
+            // WinJS exitPage on the old page (gone in 117 ms, linear), and at its end enterPage on the new one: from 100 pt right,
+            // on a Back too (WinJS's enterPage has the one offset, turned round only for right-to-left), the move 1.0 s and the fade
+            // 0.17 s, both on the decelerate curve. (Until run 182 the page entered 80 ms into the exit, a figure with no source.)
             outAt = nil
             let begin = t0
-            // The hub seen leaving first (run 179 review #38 O, tap-artist-open 22.55: gone in one frame under the page's 0.17 s
-            // fade): WinJS's exitPage plays 80 ms of its 117 ms before enterPage begins, as Windows 8.1's navigation sequenced
-            // them, the page then entering over the last of it.
-            let enterAt = begin + 0.08
+            let enterAt = begin + W8.exitPage
             var edge: UIView?
             if let v = vc?.view, let sup = v.superview {
                 if let sh {
@@ -704,12 +713,7 @@ extension EnvironmentValues {
                     box.removeFromSuperview()
                     box.frame = r
                     sup.insertSubview(box, belowSubview: v)
-                    // The hub leaves by its exit while the page enters over it (run 176 review, B: the hub cut to the artist
-                    // page with no exit): WinJS exitPage, 117 ms linear, from the tap's press state, beneath the page.
                     Self.exitPage(box, at: begin)
-                    // Not faded beneath the page any more (run 174 review: a 1-2 px violet line down the left edge 22.80-23.00,
-                    // the ground showing in the slide's last points once the old page had faded): it stays whole under the
-                    // entering page and goes when the slide is over, when nothing of it shows.
                 }
                 // The page's own ground carried past its leading edge (run 179 review #38 O: an indigo band ~6 % of the width down
                 // the left edge through the slide, 22.60-23.0): the page's leftmost column, stretched 120 pt to its left and
@@ -727,7 +731,7 @@ extension EnvironmentValues {
             }
             if let layer = vc?.view.layer {
                 let m = CABasicAnimation(keyPath: "transform.translation.x")
-                m.fromValue = (label == "back" ? -1 : 1) * W8.enterPageOffset; m.toValue = 0
+                m.fromValue = W8.enterPageOffset; m.toValue = 0
                 m.beginTime = enterAt; m.duration = W8.enterPageMove
                 m.timingFunction = W8.curve; m.fillMode = .backwards
                 m.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -736,11 +740,19 @@ extension EnvironmentValues {
                 o.beginTime = enterAt; o.duration = W8.enterPageFade
                 o.timingFunction = W8.curve; o.fillMode = .backwards
                 layer.add(m, forKey: "enterPageMove"); layer.add(o, forKey: "enterPageFade")
+                // Faded as one picture. A hosting view's layers each take the fade on their own (run 179 tap-artist-open, run 180
+                // tap-artist 22.18-22.30: the page's cover shone through its black wash half-way in, then went dark: the ground
+                // changed colour as the page came), so for the fade the page is drawn whole first, then blended.
+                let group = layer.allowsGroupOpacity
+                layer.allowsGroupOpacity = true
+                layer.rasterizationScale = vc?.view.window?.screen.scale ?? 3
+                layer.shouldRasterize = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, enterAt - CACurrentMediaTime()) + W8.enterPageFade + 0.03) {
+                    layer.shouldRasterize = false; layer.allowsGroupOpacity = group
+                }
                 if let e = edge {
-                    // Moves with the page, fades with it (Back slides from the left: the strip is only for a forward entry).
-                    if label == "back" { e.removeFromSuperview() } else {
-                        e.layer.add(m.copy() as! CAAnimation, forKey: "enterPageMove"); e.layer.add(o.copy() as! CAAnimation, forKey: "enterPageFade")
-                    }
+                    // Moves with the page, fades with it.
+                    e.layer.add(m.copy() as! CAAnimation, forKey: "enterPageMove"); e.layer.add(o.copy() as! CAAnimation, forKey: "enterPageFade")
                 }
             }
             TurnState.shared.arrive(at: enterAt)
@@ -755,152 +767,46 @@ extension EnvironmentValues {
             busy = false
             return
         }
-        if continuum != nil, let box = still, let v = vc?.view, let win = v.window {
-            // WinJS continuum (phone): the page out, scale 1 → 1.1 and faded, 120 ms; the tapped item lifts away (down and
-            // faded) over 152 ms; the new page in from half size, 350 ms on cubic-bezier(0.33, 0.18, 0.11, 1), its
-            // opacity up with it.
-            let ease = CAMediaTimingFunction(controlPoints: 0.33, 0.18, 0.11, 1)
-            func anim(_ key: String, _ from: Any, _ to: Any, _ begin: CFTimeInterval, _ d: Double, _ f: CAMediaTimingFunction) -> CABasicAnimation {
-                let a = CABasicAnimation(keyPath: key); a.fromValue = from; a.toValue = to
-                a.beginTime = begin; a.duration = d; a.timingFunction = f
-                a.fillMode = .both; a.isRemovedOnCompletion = false
-                a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-                return a
-            }
-            // The page around the item went at the tap (A1); else it goes now.
-            // Begun at the plan: it waits dimmed; it finishes now (80 ms). Else the whole out runs now (120 ms).
-            let itemAt: CFTimeInterval
-            let startedOut = outAt ?? t0
-            if continuumOutAll, let o = outAt { itemAt = max(t0, o + 0.12) }
-            else if outAt != nil { Self.continuumOutFinish(box, at: t0); itemAt = t0 + 0.08 }
-            else { Self.continuumOut(box, at: t0); itemAt = t0 + 0.12 }
+        if let f = flight, let box = still, let v = vc?.view, v.window != nil {
+            flight = nil
+            // The page around the name turns out (TurnstileForwardOut, 0 to 50 degrees in 250 ms), begun at the tap or now; WP7's
+            // dark moment; then the new page is simply there, its ground still and whole, and its parts turn in one after another
+            // (Enters: the toolkit's feathered turnstile) round the name, already in the title's place. The page itself never
+            // turns, fades or grows here: under a feathered turnstile only the items move, and any fade showed the cover through
+            // its wash.
+            if outAt == nil { turnOut(box, at: t0) }
+            let outStart = outAt ?? t0
             outAt = nil
-            continuumOutAll = false
-            // The tapped item stays whole while the page around it goes (fidelity-audit-1214 F25: it faded with the page, so
-            // the eye lost the name), then leaves on its own once the page has gone.
-            // Where the new page's title will be, in window points (TitleProbe), if it is on this page.
-            // Found in the page's own views (run 164 review, blocker 3: folded the one global probe pointed at another page's
-            // title, so the row faded where it was and the page only grew in, an iOS zoom).
-            let titleView = TitleMarkView.find(in: v)
-            let titleWin: CGRect? = titleView.map { $0.convert($0.bounds, to: nil) }
-            if let tw = titleWin { Self.titleGuess[Self.sizeKey(win.bounds.size)] = tw }
-            let guessed = flown
-            flown = nil
-            // Flown at the tap: the page grows in around the name as soon as the page is out, and the title takes over from
-            // the name where it rests (or as it arrives, if the page was quicker).
-            let flewEnds = flownEnds
-            if let item = itemShot, guessed != nil {
-                if let tw = titleWin, let g = guessed, abs(tw.minX - g.minX) > 1.5 || abs(tw.minY - g.minY) > 1.5 || abs(tw.height - g.height) > 1.5 {
-                    // The guess was off (a first page at this size): the name moves on to the real title from where it is.
-                    let f = item.frame
-                    let k = max(0.6, min(3.0, tw.height / max(1, f.height)))
-                    let pres = item.layer.presentation()
-                    let px = (pres?.value(forKeyPath: "transform.translation.x") as? CGFloat) ?? 0
-                    let py = (pres?.value(forKeyPath: "transform.translation.y") as? CGFloat) ?? 0
-                    let pk = (pres?.value(forKeyPath: "transform.scale") as? CGFloat) ?? 1
-                    let fly = CAMediaTimingFunction(controlPoints: 0.33, 0.18, 0.11, 1)
-                    item.layer.add(anim("transform.translation.x", px, tw.minX - f.minX, t0, 0.15, fly), forKey: "cItemX")
-                    item.layer.add(anim("transform.translation.y", py, tw.minY - f.minY, t0, 0.15, fly), forKey: "cItemY")
-                    item.layer.add(anim("transform.scale", pk, k, t0, 0.15, fly), forKey: "cItemK")
-                }
-            }
-            if let item = itemShot, guessed == nil {
-                if let tw = titleWin {
-                    // The name carried to the title (warden #35, "continuum carrying the name"): the tapped row flies from its
-                    // place to the title's, its top-left onto the title's, grown to the title's height, and gives way to the
-                    // title as it flips in.
-                    let f = item.frame
-                    let k = max(0.6, min(3.0, tw.height / max(1, f.height)))
-                    item.layer.anchorPoint = .zero; item.layer.position = f.origin
-                    let fly = CAMediaTimingFunction(controlPoints: 0.33, 0.18, 0.11, 1)
-                    item.layer.add(anim("transform.translation.x", 0, tw.minX - f.minX, itemAt, 0.3, fly), forKey: "cItemX")
-                    item.layer.add(anim("transform.translation.y", 0, tw.minY - f.minY, itemAt, 0.3, fly), forKey: "cItemY")
-                    item.layer.add(anim("transform.scale", 1, k, itemAt, 0.3, fly), forKey: "cItemK")
-                    // It rests there as the title until the page has landed, then gives way (below).
-                } else {
-                    item.layer.add(anim("transform.translation.y", 0, 40, itemAt, 0.152, CAMediaTimingFunction(name: .easeIn)), forKey: "cItem")
-                    item.layer.add(anim("opacity", 1, 0, itemAt, 0.152, CAMediaTimingFunction(name: .linear)), forKey: "cItemFade")
-                }
+            let begin = max(t0, outStart + Self.outTime + Self.dark)
+            // The title where the page really has it, found in the page's own views.
+            if let mark = TitleMarkView.find(in: v) {
+                let r = mark.convert(mark.bounds, to: nil)
+                Self.titleGuess[Self.sizeKey(win(of: v).bounds.size)] = r
+                f.aim(r, now: CACurrentMediaTime())
             }
             sh?.removeFromSuperview()
-            let begin = guessed != nil ? itemAt : itemAt + 0.152
-            // The name at the title's place until the page is at rest, then handed over to the page's own title,
-            // upright, fading in where it lay (run 179 review #35, 18.85-18.90: the title flipping in on a slant was drawn
-            // through the flown row; "never draw the title until it is upright and alone").
-            let reachesTitle = itemShot != nil && (guessed != nil || titleWin != nil)
-            // The copy out and the title in over the same 0.12 s from the landing, so the name is never absent (run 180
-            // warden: the copy was gone at landing + 0.06 s just as the title began from nothing, a blink of no title).
-            let landAt = begin + 0.35
-            let handAt = max(landAt, flewEnds)
-            let titleAt = reachesTitle ? handAt : begin
-            if let item = itemShot, reachesTitle {
-                item.layer.add(anim("opacity", 1, 0, handAt, 0.12, CAMediaTimingFunction(name: .linear)), forKey: "cItemFade")
-            }
-            // The live page grows in from half size (its first frame is already drawn), its figures rising inside it.
-            func grow(_ key: String, _ from: Any, _ to: Any) -> CABasicAnimation {
-                let a = CABasicAnimation(keyPath: key); a.fromValue = from; a.toValue = to
-                a.beginTime = begin; a.duration = 0.35; a.timingFunction = ease
-                a.fillMode = .backwards
-                a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-                return a
-            }
-            // Rising in at full size, never grown from half (run 175 review, #25 folded: the page came as a dim scaled-down
-            // rectangle with its edges showing, 16.53-16.67): WP8.1's continuum page-in lifts the page into place as it fades
-            // up, so its ground always fills the screen's width and no edge is ever seen.
-            v.layer.add(grow("transform.translation.y", 60, 0), forKey: "cIn")
-            // Its ground up quickly under the flown name (run 179 review #26 U: the row alone on black 0.35 s): opacity in
-            // 0.15 s linear while it rises over 0.35 s, so black between the pages stays under WP's 0.15 s.
-            let inFade = grow("opacity", 0, 1)
-            inFade.duration = 0.15; inFade.timingFunction = CAMediaTimingFunction(name: .linear)
-            v.layer.add(inFade, forKey: "cInFade")
+            let o = CABasicAnimation(keyPath: "opacity")
+            o.fromValue = 0; o.toValue = 0
+            let from = CACurrentMediaTime()
+            o.beginTime = from; o.duration = max(0.001, begin - from); o.fillMode = .backwards
+            v.layer.add(o, forKey: "cIn")
             TurnState.shared.arrive(at: begin)
-            // The new page's title as its own layer (fidelity-audit-1214 F25; WinJS phone continuum): it comes in from rotateX
-            // 80° to flat about its top edge over the same 350 ms while the page grows, so the eye follows the name from the
-            // row to the title. Cut out of the live page (a mask, taken off as it lands) so it isn't drawn twice.
-            // Run 178 review (#35, NEW b): efadfd5 hid the title through SwiftUI instead (a state change the busy main thread
-            // drew late) and faded the page layer by layer; a slanted title in a dark band with a word fragment under Back
-            // showed at every landing (tap-artist-portrait 28.25-28.30, tap-artist 18.20), and the rise still waited on the
-            // render server (178: 14.65-15.2 s, 120 of 134 samples in mach_msg). Back to run 176's mask and group fade.
-            // The page's own title held out of it (a hole in a mask) until its time, then shown through the hole as the hole
-            // fades shut: the title itself, upright, in place, nothing pictured and nothing turning (run 179: the snapshot
-            // flipped in on rotateX read as a slanted italic, with a cut of the cover's lettering, "…ons", under Back).
-            if let tv = titleView {
-                let tr = tv.convert(tv.bounds, to: v).intersection(v.bounds)
-                if tr.width > 20, tr.height > 10 {
-                    let mask = CALayer(); mask.frame = v.bounds
-                    let around = CAShapeLayer(); around.frame = v.bounds
-                    let path = UIBezierPath(rect: v.bounds); path.append(UIBezierPath(rect: tr)); path.usesEvenOddFillRule = true
-                    around.path = path.cgPath; around.fillRule = .evenOdd; around.fillColor = UIColor.black.cgColor
-                    let hole = CALayer(); hole.frame = tr; hole.backgroundColor = UIColor.black.cgColor; hole.opacity = 0
-                    mask.addSublayer(around); mask.addSublayer(hole)
-                    v.layer.mask = mask
-                    hole.add(anim("opacity", 0, 1, titleAt, 0.12, CAMediaTimingFunction(name: .linear)), forKey: "cTitleFade")
-                }
-            }
-            let land = (begin - CACurrentMediaTime()) + 0.35
-            let item = itemShot; itemShot = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) { TurnState.shared.quiet(after: 0) }
-            // The mask off once the title shows whole through it (the same pixels either way).
-            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, titleAt + 0.14 - CACurrentMediaTime())) {
-                CATransaction.begin(); CATransaction.setDisableActions(true)
-                v.layer.mask = nil
-                CATransaction.commit()
-            }
             CATransaction.commit()
             CATransaction.flush()
-            // Its turn-out played whole (0.25 s from the tap) before it goes.
-            let outGone = max(0.2, startedOut + Self.outTime + 0.03 - CACurrentMediaTime())
-            DispatchQueue.main.asyncAfter(deadline: .now() + outGone) { box.removeFromSuperview() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + max(0.2, max(itemAt + 0.32, flewEnds + 0.1, reachesTitle ? handAt + 0.14 : 0) - CACurrentMediaTime())) { item?.removeFromSuperview() }
-            TurnState.shared.quiet(after: 0.02 + 0.152 + 0.35 + 0.6)
+            // The title takes over once the page is there and the name has arrived.
+            f.land(at: max(begin + 0.02, f.goal == nil ? 0 : f.ends), page: v)
+            let land = (begin - CACurrentMediaTime()) + Self.inTime
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) { TurnState.shared.quiet(after: 0) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, outStart + Self.outTime - CACurrentMediaTime()) + 0.05) { box.removeFromSuperview() }
+            TurnState.shared.quiet(after: 0.02 + Self.outTime + Self.dark + Self.inTime + 0.6)
             let ms = (now - started) * 1000
             HitchLog.shared.note(String(format: "turn %@ continuum moves at %.0f ms (ready %@) %@", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-", costs()))
+            HitchLog.shared.note(String(format: "turn %@ page in at %.0f ms", label, (begin - started) * 1000))
             MotionProbe.shared.note(String(format: "turn %@ continuum moves %.0f", label, ms))
-            continuum = nil
             busy = false
             return
         }
-        itemShot?.removeFromSuperview(); itemShot = nil
+        flight?.drop(); flight = nil
         if let box = still, outAt == nil { turnOut(box, at: t0) }
         let outStart = outAt ?? t0
         outAt = nil
@@ -942,30 +848,27 @@ extension EnvironmentValues {
         busy = false
     }
 
-    // The tapped name flown to where the page's title will be: its top-left onto the title's, grown to the title's height,
-    // 0.3 s on continuum's curve, and held there (no fade) until the title takes over (turn()).
-    private var flownEnds: CFTimeInterval = 0
-    private func flyItem(_ item: UIView, to tw: CGRect, at t: CFTimeInterval) {
-        let f = item.frame
-        let k = max(0.6, min(3.0, tw.height / max(1, f.height)))
-        item.layer.anchorPoint = .zero; item.layer.position = f.origin
-        let fly = CAMediaTimingFunction(controlPoints: 0.33, 0.18, 0.11, 1)
-        for (key, path, to) in [("cItemX", "transform.translation.x", tw.minX - f.minX), ("cItemY", "transform.translation.y", tw.minY - f.minY), ("cItemK", "transform.scale", k)] {
-            let a = CABasicAnimation(keyPath: path); a.fromValue = path == "transform.scale" ? 1 : 0; a.toValue = to
-            a.beginTime = t; a.duration = 0.3; a.timingFunction = fly
-            a.fillMode = .both; a.isRemovedOnCompletion = false
-            a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-            item.layer.add(a, forKey: key)
-        }
-        flownEnds = t + 0.3
-    }
-    // Continuum's page out (WinJS phone): the screen around the tapped item scales 1 → 1.1 and fades, 120 ms.
+    // No source: own, from the study's measure of WP7's music hub (the tapped word lifts for about 0.1 s before the page goes).
     nonisolated static let outDelay = 0.1
-    nonisolated static let holdDelay = 0.02
-    nonisolated static let outDelayW8 = 0.3
-    // The W8 hold: begun 0.1 s after the tap (inside WinJS's pointerDown), down to 80 % on the decelerate curve over the
-    // continuum hold's time, then held there; the still stays until turn() runs exitPage from it.
-    nonisolated static let holdDelayW8 = 0.1
+    private func win(of v: UIView) -> UIWindow { v.window! }
+
+    // Reduce Motion (#31): nothing turns, flies or slides. The screen he tapped fades into the new page over WinJS's crossFade
+    // (167 ms, linear), once that page has been laid out.
+    private func crossFade(_ move: @escaping () -> Void) {
+        guard !busy, let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
+              let still = win.snapshotView(afterScreenUpdates: false) else { move(); return }
+        busy = true
+        still.frame = win.bounds
+        win.addSubview(still)
+        HitchLog.shared.note("turn fades (reduce motion)")
+        DispatchQueue.main.async {
+            move()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                UIView.animate(withDuration: W8.crossFade, delay: 0, options: [.curveLinear]) { still.alpha = 0 } completion: { _ in still.removeFromSuperview() }
+                self.busy = false
+            }
+        }
+    }
     // A part of a picture the render server has already made (a snapshot view), as a view of its own: the same contents,
     // cropped, so no second round trip. Only when the picture's contents are a plain image or surface; else nil and the
     // caller takes its own picture. The kind found is logged once (hitch log "turn piece").
@@ -977,26 +880,15 @@ extension EnvironmentValues {
     // whether the picture's metatype conforms to TextOutputStreamable and its kin, a scan of every image's conformances in
     // the simulator (run 178 stalls-tap-artist-portrait t 13.79: 14 of the tap stall's 50 samples in swift_dynamicCast >
     // swift_conformsToProtocol under the tap).
-    // A hole in a picture where a part of it has been lifted out as its own view (window rect f), so it is never drawn twice.
-    // The ground beside a row (a 2 pt column just left of it, else just right), stretched over the row's place in a still.
-    static func groundOver(_ still: UIView, _ f: CGRect, snapshot: UIView, in win: UIView) {
+    // The ground beside a row (a 2 pt column just left of it, else just right), drawn across the row's place in a still.
+    static func groundOver(_ still: UIView, _ f: CGRect, in win: UIView) {
         let W = win.bounds.width
-        let col: CGRect? = f.minX >= 4 ? CGRect(x: f.minX - 3, y: f.minY, width: 2, height: f.height)
-            : f.maxX <= W - 4 ? CGRect(x: f.maxX + 1, y: f.minY, width: 2, height: f.height) : nil
-        let r = still.convert(f, from: win).insetBy(dx: -1, dy: -1)
-        guard r.width > 2, r.height > 2 else { return }
-        guard let col, let patch = piece(of: snapshot, col, in: win) else { cutOut(still, f, from: win); return }
-        patch.frame = r
+        let x: CGFloat? = f.minX >= 4 ? f.minX - 3 : f.maxX <= W - 4 ? f.maxX + 1 : nil
+        guard let x, f.width > 2, f.height > 2,
+              let patch = win.resizableSnapshotView(from: CGRect(x: x, y: f.minY, width: 2, height: f.height), afterScreenUpdates: false, withCapInsets: .zero) else { return }
+        patch.frame = still.convert(f, from: win).insetBy(dx: -1, dy: -1)
         patch.isUserInteractionEnabled = false
         still.addSubview(patch)
-    }
-    static func cutOut(_ v: UIView, _ f: CGRect, from win: UIView) {
-        let r = v.convert(f, from: win).insetBy(dx: -1, dy: -1)
-        guard r.width > 2, r.height > 2 else { return }
-        let m = CAShapeLayer()
-        let p = UIBezierPath(rect: v.bounds); p.append(UIBezierPath(rect: r)); p.usesEvenOddFillRule = true
-        m.frame = v.bounds; m.path = p.cgPath; m.fillRule = .evenOdd
-        v.layer.mask = m
     }
     private static var pieceSaid = false
     static func piece(of shot: UIView, _ r: CGRect, in win: UIView) -> UIView? {
@@ -1034,79 +926,17 @@ extension EnvironmentValues {
         if off > 0.01 { t = CATransform3DRotate(t, 0.17 * off, -dy, dx, 0) }
         return CATransform3DScale(t, k, k, 1)
     }
-    private static func holdPage(_ v: UIView, at t0: CFTimeInterval) {
-        let o = CABasicAnimation(keyPath: "opacity")
-        o.fromValue = 1; o.toValue = 0.8
-        o.beginTime = t0; o.duration = holdTime
-        o.timingFunction = W8.curve
-        o.fillMode = .both; o.isRemovedOnCompletion = false
-        v.layer.add(o, forKey: "hold")
-    }
-    // From wherever the hold had brought it (holdPage), so the exit never jumps back to full strength first.
     private static func exitPage(_ v: UIView, at t0: CFTimeInterval) {
-        let from = v.layer.animation(forKey: "hold") != nil ? (v.layer.presentation()?.opacity ?? 1) : 1
-        v.layer.removeAnimation(forKey: "hold")
         let o = CABasicAnimation(keyPath: "opacity")
-        o.fromValue = from; o.toValue = 0
+        o.fromValue = 1; o.toValue = 0
         o.beginTime = t0; o.duration = W8.exitPage
         o.timingFunction = CAMediaTimingFunction(name: .linear)
         o.fillMode = .both; o.isRemovedOnCompletion = false
         v.layer.add(o, forKey: "out")
     }
-    // hold: begun before the page is ready, the page around the item only dims (1.04, 35 %) and waits there with the row
-    // whole over it; the rest of the out (to 1.1 and gone, 80 ms) once the page is ready (continuumOutFinish).
-    // The hold is one slow motion over the wait, not a 120 ms dim that then stands (run 165 review, #33: tapF-fine
-    // 30.05-30.70, tapU-fine 22.30-22.80, the dimmed page stood still 0.5-0.65 s and read as a hang). It eases on over
-    // holdTime, about as long as a page's first build takes on CI (tap-artist: its 564 ms stall from 18.23 s), so the
-    // screen is still moving when the page is ready; a page ready sooner finishes it from wherever it is.
-    nonisolated static let holdTime = 0.6
-    private static func continuumOut(_ box: UIView, at t0: CFTimeInterval, hold: Bool = false) {
-        if !hold {
-            // A real turn-out (run 175 review, #25 folded forward: the old page faded out in two frames, 1 → 1.1 in 120 ms):
-            // WP's forward turnstile out about the left edge, 0 to 50 degrees over 0.25 s on ExponentialEase(6) in, the fade
-            // only in its last frames, while the tapped name flies on its own above it.
-            for still in box.subviews {
-                let t = CABasicAnimation(keyPath: "transform.rotation.y")
-                t.fromValue = 0; t.toValue = 50 * CGFloat.pi / 180
-                t.timingFunction = CAMediaTimingFunction(controlPoints: 0.62, 0, 0.84, 0.04)
-                let o = CAKeyframeAnimation(keyPath: "opacity")
-                o.values = [1, 1, 0]; o.keyTimes = [0, 0.96, 1]
-                for a in [t, o] as [CAAnimation] {
-                    a.beginTime = t0; a.duration = outTime
-                    a.fillMode = .both; a.isRemovedOnCompletion = false
-                    a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-                }
-                still.layer.add(t, forKey: "outTurn"); still.layer.add(o, forKey: "outFade")
-            }
-            return
-        }
-        let ends: (Double, Double) = hold ? (1.04, 0.35) : (1.1, 0)
-        for (key, path, from, to, f) in [("cOut", "transform.scale", 1.0, ends.0, CAMediaTimingFunctionName.easeIn), ("cFade", "opacity", 1.0, ends.1, .linear)] {
-            let a = CABasicAnimation(keyPath: path); a.fromValue = from; a.toValue = to
-            a.beginTime = t0; a.duration = hold ? holdTime : 0.12
-            a.timingFunction = hold ? CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1) : CAMediaTimingFunction(name: f)
-            a.fillMode = .both; a.isRemovedOnCompletion = false
-            a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-            box.layer.add(a, forKey: key)
-        }
-    }
-    // 120 ms, linear (run 164 review: over 80 ms on the ease-in it read as a cut to black in one frame).
-    private static func continuumOutFinish(_ box: UIView, at t0: CFTimeInterval) {
-        // From where the hold has got to (it may still be easing on).
-        let p = box.layer.presentation()
-        let scale = (p?.value(forKeyPath: "transform.scale") as? Double) ?? 1.04
-        let fade = Double(p?.opacity ?? 0.35)
-        for (key, path, from, to) in [("cOut", "transform.scale", scale, 1.1), ("cFade", "opacity", fade, 0.0)] {
-            let a = CABasicAnimation(keyPath: path); a.fromValue = from; a.toValue = to
-            a.beginTime = t0; a.duration = 0.12; a.timingFunction = CAMediaTimingFunction(name: .linear)
-            a.fillMode = .both; a.isRemovedOnCompletion = false
-            box.layer.add(a, forKey: key)
-        }
-    }
     // A planned out not yet begun is dropped: the turn runs from now, as if no plan had been made.
     private func dropPlannedOut(_ box: UIView?, now: CFTimeInterval) {
         guard let at = outAt, now < at, let box else { return }
-        box.layer.removeAnimation(forKey: "cOut"); box.layer.removeAnimation(forKey: "cFade")
         for v in box.subviews { v.layer.removeAnimation(forKey: "outTurn"); v.layer.removeAnimation(forKey: "outFade"); v.layer.removeAnimation(forKey: "out") }
         outAt = nil
     }

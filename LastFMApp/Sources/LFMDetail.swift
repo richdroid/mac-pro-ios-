@@ -208,9 +208,9 @@ struct PageHead<Byline: View>: View {
                     // column of seven beside it left 300 pt of nothing under the cover; review 2026-11-14, item 10).
                     VStack(alignment: .leading, spacing: S.section) {
                         HStack(alignment: .top, spacing: S.figures) {
-                            BigCover(ref: ref, zoom: nil).frame(width: 280)
+                            BigCover(ref: ref, zoom: nil).frame(width: 280).enters(0)
                             VStack(alignment: .leading, spacing: S.inner) {
-                                byline()
+                                byline().enters(0)
                                 StoryFigures(story: story, noun: noun, extra: extra, part: .hero).clearOfStrip()
                             }
                         }
@@ -229,9 +229,9 @@ struct PageHead<Byline: View>: View {
                     let coverW = min(168, max(120, (width - S.margin * 2) * 0.4))
                     VStack(alignment: .leading, spacing: S.inner) {
                         HStack(alignment: .top, spacing: S.gap + 4) {
-                            BigCover(ref: ref, zoom: nil).frame(width: coverW, height: coverW)
+                            BigCover(ref: ref, zoom: nil).frame(width: coverW, height: coverW).enters(0)
                             VStack(alignment: .leading, spacing: S.inner) {
-                                byline()
+                                byline().enters(0)
                                 StoryFigures(story: story, noun: noun, extra: extra, part: .hero).clearOfStrip()
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -623,7 +623,7 @@ struct AlbumPage: View {
     private var by: some View {
         Opens(route: .artist(artist)) {
             HStack(spacing: 6) {
-                Text(artist).font(.zune(.title2, .medium)).foregroundStyle(.white).lineLimit(2)
+                Text(artist).font(.zune(.title2, .medium)).foregroundStyle(.white).lineLimit(2).fliesName(artist, size: 22, .medium)
             }
         }
         .accessibilityHint("Opens the artist")
@@ -645,7 +645,7 @@ struct AlbumPage: View {
                             HStack(spacing: S.gap) {
                                 Text("\(k + 1)").font(.zune(.body, .light)).monospacedDigit().foregroundStyle(S.soft).frame(width: 26, alignment: .trailing)
                                 VStack(alignment: .leading, spacing: S.pair) {
-                                    Text(t.title).font(.zune(.title3)).foregroundStyle(.white).lineLimit(2)
+                                    Text(t.title).font(.zune(.title3)).foregroundStyle(.white).lineLimit(2).fliesName(t.title, size: 20, .regular)
                                     GeometryReader { g in
                                         Rectangle().fill(n > 0 ? tint : .white.opacity(0.12)).frame(width: n > 0 ? max(4, g.size.width * CGFloat(n) / CGFloat(peak)) : 4, height: 4)
                                     }
@@ -746,7 +746,7 @@ struct TrackPage: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Opens(route: .artist(s.artist)) {
                     HStack(spacing: 6) {
-                        Text(s.artist).font(.zune(.title2, .medium)).foregroundStyle(.white).lineLimit(2)
+                        Text(s.artist).font(.zune(.title2, .medium)).foregroundStyle(.white).lineLimit(2).fliesName(s.artist, size: 22, .medium)
                     }
                 }
                 if info?.loved ?? s.loved { Image(systemName: "heart.fill").font(.zune(.title3)).foregroundStyle(S.accent).accessibilityLabel("Loved") }
@@ -755,7 +755,7 @@ struct TrackPage: View {
             if !s.album.isEmpty {
                 Opens(route: .album(s.artist, s.album)) {
                     HStack(spacing: 6) {
-                        Text(s.album).font(.zune(.body)).foregroundStyle(S.soft)
+                        Text(s.album).font(.zune(.body)).foregroundStyle(S.soft).fliesName(s.album, size: 17, .regular)
                     }
                 }
                 .accessibilityHint("Opens the album")
@@ -837,7 +837,7 @@ struct MoreText: View {
                 if cut || more { Text(more ? "less" : "more").font(.zune(.subheadline)).foregroundStyle(S.accent) }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Tilt())
         .allowsHitTesting(cut || more)
     }
 }

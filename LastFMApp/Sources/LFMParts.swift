@@ -49,6 +49,8 @@ struct Opens<C: View>: View {
     @ViewBuilder let label: () -> C
     @Environment(\.openRoute) private var open
     @State private var where_ = FrameBox()
+    // Where the label draws the name, if it says (fliesName, LFMFlight.swift).
+    @State private var name_ = NameSpot()
     var body: some View {
         Button {
             // The lift of a hold that opened its menu opens nothing (LFMPin.swift).
@@ -57,13 +59,16 @@ struct Opens<C: View>: View {
             // blocker 2: on a slow host a pan pushed an album).
             if TouchClock.shared.swiped || TouchClock.shared.held() { return }
             if case .artist(let a) = route, let seed { Seed.art[a] = seed }
-            // The row itself lifts out as the page grows in (continuum, LFMTransit.swift).
+            // The row's name flies to the page's title (continuum, LFMFlight.swift); open flat the row sinks under the finger.
             #if canImport(UIKit)
             let f = where_.frame
             if f.width > 0, f.height > 0, f.height < 240 { PushTurn.shared.continuumFrom = f }
+            if f.width > 0, name_.rect.width > 4, !name_.text.isEmpty {
+                PushTurn.shared.continuumName = NameFlight.Source(rect: name_.rect.offsetBy(dx: f.minX, dy: f.minY), text: name_.text, size: name_.size, weight: name_.weight)
+            }
             #endif
             open(Go(route: route, zoom: zoom))
-        } label: { label().contentShape(Rectangle()).background(FrameProbe(box: where_).allowsHitTesting(false).accessibilityHidden(true)) }
+        } label: { label().environment(\.nameSpot, name_).coordinateSpace(.named(opensSpace)).contentShape(Rectangle()).background(FrameProbe(box: where_).allowsHitTesting(false).accessibilityHidden(true)) }
             .buttonStyle(Press())
             // Press and hold: its menu, "pin to start" (WP7's ContextMenu; Richard, 12-08).
             .pinsToStart(.page(route.pin(seed: seed))) { label() }
@@ -162,6 +167,7 @@ struct EntryRow: View {
                 VStack(alignment: .leading, spacing: 0) {
                     // Two lines before a name is ever cut short (review 2026-11-14, item 6: run 144 cut "Glass Har…" at WP's 32 px).
                     Text(e.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.leading)
+                        .fliesName(e.title, size: w8 ? 22 : 30)
                     if e.kind != .artists { Text(e.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
                     else if let s = e.secs { Text(duration(s)).font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle).lineLimit(1) }
                     if let peak, peak > 0, e.plays > 0 {
@@ -228,7 +234,7 @@ struct Panorama: View {
                     }
                 }
                 .padding(.bottom, ranks ? S.gap : S.pair)
-                Text(e.title).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2, reservesSpace: true)
+                Text(e.title).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2, reservesSpace: true).fliesName(e.title, size: 15, .regular)
                 Text(caption(e)).font(.zune(.footnote)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1)
             }
             .frame(width: side, alignment: .leading)
@@ -274,7 +280,7 @@ struct Segments<T: Hashable>: View {
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Tilt())
                 .id(t)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }

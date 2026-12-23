@@ -173,7 +173,7 @@ struct WPToggle: ToggleStyle {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Tilt())
         .accessibilityValue(on ? "On" : "Off")
     }
 }

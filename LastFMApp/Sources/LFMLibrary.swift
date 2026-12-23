@@ -227,7 +227,7 @@ struct LibraryTab: View {
                 .foregroundStyle(.white)
             if !m.query.isEmpty {
                 Button { m.query = "" } label: { Text("clear").font(.zune(size: 18)).foregroundStyle(Z.subtle).frame(minWidth: 44, minHeight: 44) }
-                    .buttonStyle(.plain)
+                    .buttonStyle(Tilt())
                     .accessibilityLabel("Clear")
             }
         }
@@ -289,7 +289,7 @@ struct LibraryTab: View {
             HStack(spacing: S.gap) {
                 ArtView(s.art, px: 156, corner: 6).frame(width: S.art).zoomSource("loved|\(s.id)")
                 VStack(alignment: .leading, spacing: S.pair / 2) {
-                    Text(l.title).font(.zune(.title3)).foregroundStyle(.white).lineLimit(2)
+                    Text(l.title).font(.zune(.title3)).foregroundStyle(.white).lineLimit(2).fliesName(l.title, size: 20, .regular)
                     Text(l.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(2)
                 }
                 Spacer(minLength: 8)

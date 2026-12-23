@@ -296,7 +296,7 @@ struct ArtistRec: View {
                     // WP's two-line item (fidelity-audit-1214 F2/F26): the name light and large, one subtle line under it,
                     // no bold, never four lines; Claude's few words when there are some, else why it's here.
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(r.name).font(.zune(size: 30, .light)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(r.name).font(.zune(size: 30, .light)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8).fliesName(r.name)
                         Text(why.flatMap { $0.isEmpty ? nil : $0 } ?? r.via.flatMap { $0.isEmpty ? nil : $0 } ?? "because you play \(r.because.joined(separator: " and "))")
                             .font(.zune(size: 19)).foregroundStyle(Z.subtle).lineLimit(2)
                     }
@@ -319,7 +319,7 @@ struct TrackRec: View {
                 HStack(spacing: S.gap) {
                     ArtView(s.art, px: 156, corner: 0).frame(width: ListItem.art(w8)).zoomSource("try|\(s.id)")
                     VStack(alignment: .leading, spacing: S.pair / 2) {
-                        Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85)
+                        Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85).fliesName(s.title, size: w8 ? 22 : 30)
                         Text(s.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1)
                     }
                     Spacer(minLength: 0)

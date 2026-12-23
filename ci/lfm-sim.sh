@@ -316,11 +316,14 @@ film() {
       # A tap on a thing the app names where it is (Caches/aim.txt, FilmAim: "row1 x y" in fractions of the window),
       # waited for up to 10 s; aim=NAME,X,Y falls back to X,Y if it never says (run 172: the folded tap at (0.4, 0.62) fell
       # in the gap above "top artists" after a layout change, and four folded films never opened a page).
-      aim) c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null); n=0; xy=""; an=${arg%%,*}
+      # aimpress is the same with the finger held 0.35 s (short of a hold), so the press itself is seen: the tilt, W8's pointerDown.
+      aim|aimpress) c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null); n=0; xy=""; an=${arg%%,*}
         while [ $n -lt 20 ]; do xy=$(awk -v k="$an" '$1==k{p=$2" "$3} END{print p}' "$c/Library/Caches/aim.txt" 2>/dev/null); [ -n "$xy" ] && break; sleep 0.5; n=$((n + 1)); done
         if [ -z "$xy" ]; then xy=$(echo "${arg#*,}" | tr , ' '); [ "$xy" = "$an" ] && xy="0.4 0.75"; echo "::warning::AIM MISSING $name $an, tapped $xy"; echo "AIM MISSING $name $an" >> dist/lands.txt
         else echo "aim $name $an at $xy after $((n / 2)) s"; echo "AIM $name $an $xy" >> dist/lands.txt; fi
-        $D "$DEVICE" touch $xy 0.05 || echo "tap failed";;
+        $D "$DEVICE" touch $xy $([ $cmd = aimpress ] && echo 0.35 || echo 0.05) || echo "tap failed";;
+      # A place pressed 0.35 s and let go.
+      press) $D "$DEVICE" touch ${arg%,*} ${arg#*,} 0.35 || echo "press failed";;
       open|partial|closed) $D "$DEVICE" pose $cmd || echo "pose failed";;
       portrait) orient portrait $display;;
       landscape) orient landscape $display;;

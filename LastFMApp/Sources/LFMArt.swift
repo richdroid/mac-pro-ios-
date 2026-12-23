@@ -274,8 +274,8 @@ final class ArtStore: @unchecked Sendable {
         case tinted(Palette.RGB)         // now playing over the artist's photo: the photo in the cover's colour
         var tag: String {
             switch self {
-            case .muted: return "muted"
-            case .duotone: return "duo"
+            case .muted: return "muted3"
+            case .duotone: return "duo3"
             case .tinted(let c): return String(format: "duo-%02x%02x%02x", Int(c.r * 255), Int(c.g * 255), Int(c.b * 255))
             }
         }
@@ -291,6 +291,13 @@ final class ArtStore: @unchecked Sendable {
         }
         guard let big = await image(ref, px: 1000) else { return nil }
         var ci = CIImage(cgImage: big)
+        // A cover as the ground (it stands in for an artist with no photo): softened until its own lettering is only colour
+        // (warden 12-23, thing 2: "rizons" behind Back on every hub, "Tender Horizons" behind Home's title). A photo stays sharp,
+        // as WP7's hubs drew theirs.
+        if !ref.isPhoto {
+            let whole = ci.extent
+            ci = ci.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: whole.width * Self.soften]).cropped(to: whole)
+        }
         switch t {
         case .muted:
             ci = ci.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.6])
@@ -312,6 +319,8 @@ final class ArtStore: @unchecked Sendable {
         }
         return out
     }
+    // How far a cover used as a ground is softened, of its width: letters a tenth of it high are gone.
+    static let soften: CGFloat = 0.045
     static let backdropLuma = 0.12
     private static func capped(_ img: CIImage, context: CIContext) -> CIImage {
         let avg = img.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: img.extent)])
@@ -340,13 +349,13 @@ struct TreatedArt: View {
     }
     @ViewBuilder private var fallback: some View {
         switch treat {
-        case .muted: ArtView(ref, px: 1000, corner: 0).saturation(0.6)
+        case .muted: ArtView(ref, px: 1000, corner: 0).saturation(0.6).blur(radius: ref.isPhoto ? 0 : 36, opaque: true)
         case .duotone, .tinted:
             let v: Color = {
                 if case .tinted(let c) = treat { return c.color }
                 return (ArtStore.shared.palette(ref) ?? Palette.from(name: ref.artist + ref.album)).vivid.color
             }()
-            ArtView(ref, px: 1000, corner: 0).grayscale(1).colorMultiply(v.mix(with: .white, by: 0.15))
+            ArtView(ref, px: 1000, corner: 0).grayscale(1).colorMultiply(v.mix(with: .white, by: 0.15)).blur(radius: ref.isPhoto ? 0 : 36, opaque: true)
         }
     }
     var body: some View {

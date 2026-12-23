@@ -42,7 +42,7 @@ ArtView(s.art, px: 300, corner: 10).frame(width: 80).zoomSource("last|\(s.id)")
                     }
                     .lineLimit(1)
                     .font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85))
-                    Text(s.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(2)
+                    Text(s.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(2).fliesName(s.title, size: 25.333)
                     Text(s.artist).font(.zune(.body)).foregroundStyle(S.soft).lineLimit(2)
                 }
                 Spacer(minLength: 0)
@@ -118,7 +118,7 @@ struct TroubleNote: View {
                     Text("hide").font(.zune(.subheadline)).foregroundStyle(Z.subtle)
                         .frame(minWidth: 44, minHeight: 32).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Tilt())
                 .accessibilityLabel("Dismiss")
             }
             .padding(.leading, S.inner).padding(.trailing, 6).padding(.vertical, 6)
@@ -641,32 +641,19 @@ struct RunRow: View {
 struct TrackRow: View {
     @Environment(\.w8Section) private var w8
     let s: Scrobble
-    @Environment(\.openRoute) private var open
     var body: some View {
-        Button { if PinMenu.shared.swallowsTap() { return }; open(Go(route: .track(s), zoom: "recent|\(s.id)")) } label: {
+        // Opened as every other row is (Opens): the song's name flies to its page's title, a swipe's lift opens nothing, and
+        // press and hold has "love" and "pin to start" (fable-audit-1209 fix 7; 12-08).
+        Opens(route: .track(s), zoom: "recent|\(s.id)") {
             HStack(spacing: S.gap) {
                 ArtView(s.art, px: 156, corner: 6).frame(width: ListItem.art(w8)).zoomSource("recent|\(s.id)")
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85)
+                    Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85).fliesName(s.title, size: w8 ? 22 : 30)
                     Text(s.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 if Loves.shared.loved(s.artist, s.title, fallback: s.loved) { Image(systemName: "heart.fill").font(.zune(.footnote)).foregroundStyle(S.accent).accessibilityLabel("Loved") }
                 Text(s.date?.formatted(date: .omitted, time: .shortened).plainSpaces ?? "").font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle)
-            }
-            .padding(.vertical, S.row / 2)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(Press())
-        // Press and hold: "love" and "pin to start" (fable-audit-1209 fix 7; 12-08 pinning from the thing's own menu).
-        .pinsToStart(.page(Route.track(s).pin())) {
-            HStack(spacing: S.gap) {
-                ArtView(s.art, px: 156, corner: 6).frame(width: ListItem.art(w8))
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85)
-                    Text(s.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1)
-                }
-                Spacer(minLength: 8)
             }
             .padding(.vertical, S.row / 2)
         }

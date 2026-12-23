@@ -32,7 +32,7 @@ struct FriendPage: View {
                     HStack(spacing: S.gap) {
                         ArtView(s.art, px: 156, corner: 0).frame(width: S.art, height: S.art)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(s.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(1)
+                            Text(s.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(1).fliesName(s.title, size: 25.333)
                             Text(s.nowPlaying ? "now · " + s.artist : s.artist).font(.zune(size: 18.667)).foregroundStyle(S.soft).lineLimit(1)
                         }
                         Spacer(minLength: 0)
@@ -63,7 +63,7 @@ struct FriendPage: View {
                         SectionHead(text: "you both play")
                         ForEach(both, id: \.self) { a in
                             Opens(route: .artist(a)) {
-                                Text(a.lowercased()).font(.zune(size: 32, .light)).foregroundStyle(.white).lineLimit(1)
+                                Text(a.lowercased()).font(.zune(size: 32, .light)).foregroundStyle(.white).lineLimit(1).fliesName(a.lowercased(), size: 32)
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4).contentShape(Rectangle())
                             }
                         }

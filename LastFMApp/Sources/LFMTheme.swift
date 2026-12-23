@@ -48,7 +48,10 @@ struct HubTitle: View {
     @ScaledMetric(relativeTo: .largeTitle) private var k: CGFloat = 1
     @Environment(\.stripInset) private var strip
     @Environment(\.pageToTop) private var toTop
+    @Environment(\.offscreen) private var offscreen
     var body: some View {
+        // Its name is on its way from the row he tapped (LFMFlight.swift): its place kept, nothing drawn, until it is here.
+        let coming = !offscreen && TitleHold.shared.held == text.lowercased()
         let base = size * min(max(k, 0.9), 1.25)
         // The size chosen in the same layout pass that draws it, from the width offered: it was measured after the first
         // frame, so a long title drew at full size for a frame, then shrank (run 39 review, fault 9). Steps of 5 %
@@ -66,10 +69,11 @@ struct HubTitle: View {
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         // The page runs under the side strip (12-08); its title still stops at the strip's clock and Back.
         // Room for its keep-out box and fade (TitleEdge below), so a title that fits is never faded.
-        .padding(.trailing, strip > 0 ? strip + 8 + ClearOfStrip.backOverhang + TitleEdge.fade : 0)
+        .padding(.trailing, TitleFit.pad(strip: strip))
+        .opacity(coming ? 0 : 1)
         // No sideways slide as the page scrolls (fidelity-audit-1214 F4: a WP page title scrolls up with the page, never
         // drifts left; "avoid animating the Panorama title", hh202912).
-        // Where it is, for continuum's title flip (F25): the page's title as its own layer while the page grows in.
+        // Where it is, for continuum: the tapped name flies to it (LFMFlight.swift).
         .background(TitleMark().allowsHitTesting(false).accessibilityHidden(true))
         // Tapped, the page goes back to its top (warden #48).
         .contentShape(Rectangle())
@@ -549,7 +553,8 @@ extension View {
 struct Press: ButtonStyle {
     var depth: CGFloat = 0.955
     func makeBody(configuration: Configuration) -> some View {
-        // WP7's TiltEffect [S4]: the sink and a thumb's tip, no colour change; back 200 ms after release, over 100 ms.
+        // Folded and upright WP7's TiltEffect [S4]: the sink and a thumb's tip, no colour change; back 200 ms after release, over
+        // 100 ms. Open flat Windows 8.1's pointerDown (97.5 % in 167 ms) and Start's tip toward the finger (W8TiltPress).
         Tilt(depth: depth).makeBody(configuration: configuration)
     }
 }

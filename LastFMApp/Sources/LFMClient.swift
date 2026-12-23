@@ -97,7 +97,7 @@ final class TouchClock: @unchecked Sendable {
         let first = down == 0
         if first { downAt = t; upAt = nil; origin = p; travel = 0; gap = max(0, now - t); beatAt = now } else { travel = .infinity }
         down += 1; lock.unlock()
-        if first, Thread.isMainThread { startBeat() }
+        if first, Thread.isMainThread { startBeat(); MainActor.assumeIsolated { W8Pressed.touch(p) } }
     }
     // A main-run-loop tick every 50 ms while a finger is down, timing the main thread's turns.
     private func startBeat() {
@@ -114,12 +114,17 @@ final class TouchClock: @unchecked Sendable {
         RunLoop.main.add(timer, forMode: .common)
         beat = timer
     }
-    func moved(_ p: CGPoint) { lock.lock(); travel = max(travel, hypot(p.x - origin.x, p.y - origin.y)); lock.unlock() }
+    func moved(_ p: CGPoint) {
+        lock.lock(); travel = max(travel, hypot(p.x - origin.x, p.y - origin.y)); let far = travel > 8; lock.unlock()
+        // A pan, not a press: what was pressed comes up at once.
+        if far, Thread.isMainThread { MainActor.assumeIsolated { W8Pressed.letGo() } }
+    }
     func lifted(at t: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         let now = ProcessInfo.processInfo.systemUptime
         lock.lock(); down = max(0, down - 1)
         if down == 0 { upAt = t; gap = max(gap, now - beatAt, now - t) }
         lock.unlock()
+        if Thread.isMainThread { MainActor.assumeIsolated { W8Pressed.letGo() } }
     }
     // A real hold: one finger, still on the glass (or lifted) at least `minimum` after it came down, moved under 10 pt, timed
     // on a main thread that kept up (no stall over 0.3 s while it was down, nor since the last tick).

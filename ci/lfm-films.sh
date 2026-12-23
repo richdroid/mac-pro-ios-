@@ -45,6 +45,12 @@ films_upright() {
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 sideback:2 shot:2" film pivot-charts-portrait 3 18 -tab 1
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-now-portrait 3 18 -hub nowPlaying
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-charts-portrait 3 26 -tab 1
+  # A row pressed and let go (#37, #35): the tilt, then the name's flight. Then Back by the bar's button (#39).
+  STEPS="aimpress=row1,0.4,0.75:7 shot:3 tap=0.06,0.04:1 shot:1 shot:2" film press-artist-portrait 3 18 -tab 1 -kind 0
+  # A pivot's name tapped (#44): the names in 250 ms, the page in 350.
+  STEPS="shot:6 tap=0.42,0.122:1 shot:2 tap=0.42,0.122:1 shot:2" film pivot-name-portrait 3 16 -tab 2
+  # A list pulled past its foot and its top (#43).
+  STEPS="slow:6 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 push:2 shot:2" film list-end-portrait 3 24 -tab 1
   # The ring, and a minute of Start's tiles turning (#110, #28): a still every 5 s.
   Y=0.6 EXPECT="1 1 1 1 -1 -1" STEPS="side:6 side:2 side:2 shot:1 side:2 shot:2 sideback:2 shot:2 sideback:2 shot:2" film home-wrap-portrait 3 24 -hub home
   STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-tiles-portrait 3 64 -hub home
@@ -60,6 +66,12 @@ films_upright() {
   STEPS="shot:4 landscape:6 shot:2 partial:6 shot:2 open:6 shot:2 portrait:6 shot:2" film posture-home-inner 3 44 -hub home
   upright
   STEPS="shot:4 closed:6 shot:2 open:8 shot:2 portrait:6 shot:3" film posture-unfold-home 3 36 -hub home
+  # Reduce Motion (#31), upright: a page opened and Back, and Start at rest: one fade each, every tile still.
+  upright
+  xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+  STEPS="aimpress=row1,0.4,0.75:7 shot:1 shot:2 tap=0.06,0.04:1 shot:2" film reduce-tap-portrait 3 16 -tab 1 -kind 0
+  STEPS="shot:6 shot:6 shot:6" film reduce-tiles-portrait 3 22 -hub home
+  xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool false
 }
 
 # Folded, Windows Phone 7 and 8.
@@ -71,6 +83,8 @@ films_folded() {
   STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-album 1 18 -tab 1 -kind 1
   STEPS="shot:4 tap=0.25,0.70:2 shot:1 shot:2 tap=0.895,0.29:2 shot:1 shot:2" film home-tap 1 18 -hub home
   STEPS="aim=row1,0.4,0.75:7 shot:3 edgeslow:1 shot:1 shot:3" film back-swipe-slow 1 20 -tab 1 -kind 0
+  STEPS="aimpress=row1,0.4,0.75:7 shot:3" film press-artist 1 13 -tab 1 -kind 0
+  STEPS="shot:6 tap=0.55,0.11:1 shot:2" film pivot-name 1 12 -tab 1
   STEPS="shot:4 landscape:6 shot:2 portrait:6 shot:2" film posture-home 1 24 -hub home
   STEPS="landscape:6 shot:2 portrait:6 shot:2" film posture-now 1 22 -tab 0 -panel 1
   STEPS="landscape:8 shot:2 portrait:6 shot:2" film posture-artist 1 24 -tab 0 -pose artist
@@ -123,6 +137,9 @@ films_open() {
   films_warm 3
   # The press, the hub's exit and the page's entrance (#33, #34, #37, #38).
   STEPS="aim=row1,0.72,0.62:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-open 3 20 -tab 1 -kind 0
+  # The press held long enough to be seen (#37), on a row and on a Start tile, and Back by the bar's button from each (#39).
+  STEPS="aimpress=row1,0.72,0.62:7 shot:2 tap=0.948,0.22:2 shot:1 shot:2" film press-artist-open 3 18 -tab 1 -kind 0
+  STEPS="shot:5 press=0.72,0.6:2 shot:2 tap=0.948,0.22:2 shot:1 shot:2" film press-tile-open 3 18 -hub home
   STEPS="shot:5 tap=0.3,0.5:2 shot:1 shot:2 edgeslow:3 shot:1 shot:3" film home-open-back 3 24 -hub home
   Y=0.55 STEPS="shot:5 tap=0.2,0.5:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.73,0.33:2 shot:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.9,0.6:2 shot:3 tap=0.948,0.22:2 shot:3" film walk-hub-open 3 44 -hub home
   # W8.1's live tiles for a minute (#110, #28).

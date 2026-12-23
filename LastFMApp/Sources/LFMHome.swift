@@ -1460,6 +1460,9 @@ struct W8Hub: View {
     @State private var stripFoot: CGFloat?
     @State private var hubX: CGFloat = 0
     @State private var panFrom: CGFloat?
+    // The page's name tapped: every section back to its top and the hub to its start (#48, as the names do folded and upright).
+    @State private var toTop = 0
+    @State private var place = ScrollPosition(edge: .leading)
     var body: some View {
         GeometryReader { out in
             let insets = rest.read(out.safeAreaInsets, held: restSide)
@@ -1506,7 +1509,9 @@ struct W8Hub: View {
                                         // The pages were written with a 24 pt margin of their own: the section's edge is its column's.
                                         p.content.padding(.horizontal, -S.margin).padding(.bottom, foot)
                                             .frame(width: w, alignment: .topLeading)
+                                            .overlay(alignment: .top) { Color.clear.frame(height: 1).id("w8.top") }
                                     }
+                                    .onChange(of: toTop) { _, _ in withAnimation(W8.decelerate(W8.enterContentMove)) { proxy.scrollTo("w8.top", anchor: .top) } }
                                     // A build's pose scrolled to inside its section, as Page does (run 165 review, #61:
                                     // lfm-range-collage-open.png was the same picture as lfm-range-open.png, the collage
                                     // below the section's fold). Never on the phone (Pose.anchor is nil there).
@@ -1530,6 +1535,7 @@ struct W8Hub: View {
                         .frame(height: H, alignment: .topLeading)
                     }
                     .scrollIndicators(.hidden)
+                    .scrollPosition($place)
                     .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in hubX = x }
                     .onScrollPhaseChange { old, ph in
                         Store.shared.scrolling = ph != .idle
@@ -1558,8 +1564,15 @@ struct W8Hub: View {
                         .accessibilityHidden(true)
                     Text(title.lowercased()).font(.zuneLower(size: headSize)).tracking(-0.5)
                         .foregroundStyle(.white).lineLimit(1).fixedSize()
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            #if canImport(UIKit)
+                            HitchLog.shared.note("title tapped, to the top")
+                            #endif
+                            toTop &+= 1
+                            withAnimation(W8.decelerate(W8.enterContentMove)) { place.scrollTo(edge: .leading) }
+                        }
                         .padding(.leading, left - 2).offset(y: headTop)
-                        .allowsHitTesting(false)
                         .accessibilityAddTraits(.isHeader)
                 }
             }
