@@ -358,7 +358,7 @@ struct ChartsTab: View {
                         VStack(alignment: .leading, spacing: S.inner) {
                             VStack(alignment: .leading, spacing: S.pair) {
                                 HStack(alignment: .bottom, spacing: S.gap) {
-                                    W8DropDown(header: "", items: pages, selection: Binding(get: { m.period }, set: { m.period = $0 }), label: { $0.name })
+                                    W8DropDown(header: "", items: pages, selection: Binding(get: { m.period }, set: { m.period = $0 }), label: { $0.name }, aim: "stretch")
                                     anyWeek(words: true, height: 34)
                                 }
                                 .zIndex(2)
@@ -381,7 +381,8 @@ struct ChartsTab: View {
                         }
                         .onChange(of: m.entries.isEmpty, initial: true) { _, e in if !e { FilmReady.mark("charts-list") } }
                     },
-                    Panel(2, "world") { WorldChart(kind: m.kind) },
+                    // Named once, by what it is ("world" stood over "the world's artists").
+                    Panel(2, WorldChart.name(m.kind)) { WorldChart(kind: m.kind) },
                 ], width: { $0 == 0 ? 440 : 520 })
             } else if pane {
                 FoldSplit {
@@ -492,7 +493,7 @@ struct ChartsTab: View {
                 .padding(.horizontal, S.margin).clearOfStrip().padding(.vertical, S.head)
             } else {
                 Text("Nothing played in this stretch.")
-                    .font(.zune(.body)).foregroundStyle(S.soft).frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.zune(size: 19)).foregroundStyle(Z.subtle).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, S.margin).padding(.vertical, S.section)
             }
         }
@@ -568,7 +569,7 @@ struct ChartsTab: View {
                         Text(number(s.plays)).font(.zune(size: size, .thin)).monospacedDigit().foregroundStyle(.white)
                             .lineLimit(1).minimumScaleFactor(0.6)
                             .frame(height: ceil(size * 1.2), alignment: .bottom)
-                        Text("plays").font(.zune(.title3, .light)).foregroundStyle(S.soft)
+                        Text("plays").font(.zune(size: 20)).foregroundStyle(Z.subtle)
                     }
                     if let c = s.change {
                         // A change that rounds to nothing is "level" over "with the week before", as the report and the tiles
@@ -584,7 +585,9 @@ struct ChartsTab: View {
                             .foregroundStyle(.white)
                             // One line on every page, so what follows sits at the same height on each ("against the
                             // 3 months before" wrapped and moved "top albums", run 32).
-                            Text((level ? "with " : "vs ") + p.before).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
+                            // (The size of every figure's label, 18.667 px, as the report has this same line; it was 15, which it keeps
+                            // open flat: "vs the 6 months before" has 136 pt there.)
+                            Text((level ? "with " : "vs ") + p.before).font(.zune(size: pane ? 15 : 18)).foregroundStyle(Z.subtle).lineLimit(1).minimumScaleFactor(0.8)
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -745,14 +748,16 @@ private struct CollageShare: View {
             }
         } else if current, let img = m.shareImage {
             ShareLink(item: img, preview: SharePreview("Your \(m.period.name.lowercased()) in \(m.kind.noun)", image: img)) {
+                // Beside its drop-down, open flat, as tall as it (34), as "any time" is beside the stretch's; still 44 to the finger.
                 Text("share").font(.zune(.subheadline)).foregroundStyle(.white)
-                    .padding(.horizontal, 16).frame(height: 44)
+                    .padding(.horizontal, 16).frame(height: 34)
                     .wpButton()
+                    .padding(.vertical, 5).contentShape(Rectangle()).padding(.vertical, -5)
             }
             .buttonStyle(Press())
         } else {
             Text("share").font(.zune(.subheadline))
-                .padding(.horizontal, 16).frame(height: 44).foregroundStyle(S.soft)
+                .padding(.horizontal, 16).frame(height: 34).foregroundStyle(S.soft)
                 .wpButton()
                 .accessibilityLabel("Share, getting the picture ready")
         }
@@ -864,6 +869,10 @@ struct WeekPicker: View {
     var body: some View {
         let byYear = Dictionary(grouping: m.weeks, by: \.year)
         let years = byYear.keys.sorted(by: >)
+        // Open flat the stretches take the width of their longest words, so the years, the third column, stand whole at the
+        // edge: they peeked in as a column of ghost "2(" under the strip's fade (run 185). Folded sideways u is smaller and
+        // the hub pans a section at a time: as it was.
+        let short = Win.bounds.height < 500
         Group {
             Group {
                 if pane {
@@ -887,7 +896,7 @@ struct WeekPicker: View {
                                 .id(y)
                                 .transition(.opacity)
                         },
-                    ], width: { [300, 360, 260, 440][$0] })
+                    ], width: { [short ? 300 : 236, 360, 260, 440][$0] })
                     .sensoryFeedback(.tick, trigger: year)
                 } else {
                     // A page like every pushed page (run 157 early review: a ScrollView of its own left a black band across
@@ -921,7 +930,8 @@ struct WeekPicker: View {
     private func yearRow(_ y: Int, weeks: Int, on: Bool) -> some View {
         Button { year = y } label: {
             HStack(alignment: .firstTextBaseline, spacing: S.gap) {
-                Text(String(y)).font(.zune(size: 44, .thin)).monospacedDigit().foregroundStyle(.white.opacity(on ? 1 : 0.55))
+                // (A list's item, as the stretches beside it; it was 44.)
+                Text(String(y)).font(.zune(size: S.large, .light)).monospacedDigit().foregroundStyle(.white.opacity(on ? 1 : 0.55))
                 Text(weeks == 1 ? "1 week" : "\(weeks) weeks").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft)
                 Spacer(minLength: 0)
             }
@@ -936,6 +946,8 @@ struct WeekPicker: View {
 struct WeekRow: View {
     let w: ChartWeek
     let pick: () -> Void
+    // One row of a list, in the lists' one measure (ListItem, #116): it was 20 over 15 beside a 52 pt cover in every posture.
+    @Environment(\.w8Section) private var w8
     @State private var top: (plays: Int, artist: String, album: String, url: String?)?
     var body: some View {
         Button(action: pick) {
@@ -944,10 +956,10 @@ struct WeekRow: View {
                     if let t = top, !t.album.isEmpty { ArtView(ArtRef(artist: t.artist, album: t.album, url: t.url), px: 156, corner: 0) }
                     else { Rectangle().fill(.white.opacity(0.06)) }
                 }
-                .frame(width: S.art, height: S.art)
-                VStack(alignment: .leading, spacing: S.pair / 2) {
-                    Text(w.label.lowercased()).font(.zune(.title3, .light)).foregroundStyle(.white)
-                    Text(top.map { $0.artist.isEmpty ? " " : $0.artist } ?? " ").font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1)
+                .frame(width: ListItem.art(w8), height: ListItem.art(w8))
+                VStack(alignment: .leading, spacing: 0) {
+                    RowName(w.label.lowercased(), w8: w8)
+                    Text(top.map { $0.artist.isEmpty ? " " : $0.artist } ?? " ").font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1)
                     // The week's plays against twice his usual week: a long bar was a big week (review 2026-11-14, item 16).
                     if let usual = Store.shared.insights.pace?.usualBand.last?.mid, usual > 0 {
                         GeometryReader { g in
@@ -959,7 +971,7 @@ struct WeekRow: View {
                 }
                 .layoutPriority(1)
                 Spacer(minLength: 8)
-                Text(top.map { number($0.plays) } ?? "").font(.zune(.body, .light)).monospacedDigit().foregroundStyle(.white)
+                Text(top.map { number($0.plays) } ?? "").font(.zune(.title3, .light)).monospacedDigit().foregroundStyle(.white)
             }
             .padding(.vertical, S.row / 2)
             .contentShape(Rectangle())
@@ -987,10 +999,12 @@ struct WorldChart: View {
     let kind: Kind
     @State private var list: [Entry] = []
     @State private var loaded = false
+    @Environment(\.w8Section) private var w8
+    static func name(_ k: Kind) -> String { k == .tracks ? "the world's songs" : "the world's artists" }
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            SectionHead(text: kind == .tracks ? "the world's songs" : "the world's artists").padding(.bottom, S.head)
-            if list.isEmpty { if loaded { Text("Last.fm's chart isn't answering.").font(.zune(.body)).foregroundStyle(S.soft) } else { WPDots() } }
+            SectionHead(text: Self.name(kind), restatesHub: true).padding(.bottom, w8 ? 0 : S.head)
+            if list.isEmpty { if loaded { Text("Last.fm's chart isn't answering.").font(.zune(size: 19)).foregroundStyle(Z.subtle) } else { WPDots() } }
             ForEach(list) { e in EntryRow(e: e, context: "world", trailing: e.plays > 0 ? "you: \(number(e.plays))" : "–") }
         }
         .padding(.horizontal, S.margin)
