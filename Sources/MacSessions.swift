@@ -13,6 +13,8 @@ enum TermCache {
     // both back rather than losing his half-typed message and the keyboard (the session-turn film).
     static var drafts: [String: String] = [:]
     static var leftTyping: (key: String, at: Date)?
+    // A message each session may or may not have got: sent, and no word back.
+    static var unheard: [String: String] = [:]
     static func warm(_ api: API, _ keys: [String]) async {
         for k in keys where !Task.isCancelled {
             if let t = try? await api.termScreen(k) { screens[k] = t }
@@ -52,6 +54,7 @@ struct SessionTerminal: View {
         _running = State(initialValue: kept?.running ?? true)
         _loaded = State(initialValue: kept != nil)
         _message = State(initialValue: TermCache.drafts[session.key ?? session.name] ?? "")
+        _maybeSent = State(initialValue: TermCache.unheard[session.key ?? session.name])
     }
     @State private var message = ""
     @FocusState private var typing: Bool
@@ -61,6 +64,10 @@ struct SessionTerminal: View {
     @State private var note: String?
     // A send that didn't reach the session: said until the next one that does, with what was typed put back in the box.
     @State private var sendFailed: String?
+    // A message the Mac may have typed: its answer never came. Kept, and said, but not put back in the box, where one press
+    // of Send typed it into the session a second time (12-23). He looks at the screen above, and puts it back if it isn't there.
+    @State private var maybeSent: String?
+    func maybe(_ t: String?) { TermCache.unheard[key] = t; withAnimation(Motion.quick) { maybeSent = t } }
     // The screen has stopped coming (8 s of misses): how old it is, and nothing typed or pressed against it.
     @State private var stale = false
     @State private var lastRead: Date?
@@ -149,6 +156,9 @@ struct SessionTerminal: View {
             do {
                 show(try await model.api.termSend(key, body)); lastRead = Date()
                 if sendFailed != nil { withAnimation(Motion.quick) { sendFailed = nil } }
+            } catch where MacReply.unheard(error) {
+                if let restore { maybe(maybeSent.map { $0 + "\n" + restore } ?? restore) }
+                else { withAnimation(Motion.quick) { sendFailed = "No answer from the Mac, so that key may have been pressed. Look before pressing it again." } }
             } catch {
                 if let restore { message = message.isEmpty ? restore : restore + "\n" + message }
                 let why = AppModel.say(error)
@@ -340,6 +350,24 @@ struct SessionTerminal: View {
             if !options.isEmpty { choices }
             Spacer(minLength: 0)
             keyRows.disabled(stale).opacity(stale ? staleDim : 1)
+            if let t = maybeSent {
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("No answer from the Mac, so this may have been sent. Look above before sending it again.").font(.footnote.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                        Text(t).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                        Button("Put It Back in the Box") { message = message.isEmpty ? t : t + "\n" + message; maybe(nil) }
+                            .font(.footnote.weight(.semibold)).foregroundStyle(macBlue).buttonStyle(.plain).frame(minHeight: 36)
+                            .accessibilityIdentifier("session.putback")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { maybe(nil) } label: {
+                        Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(.white).frame(width: 44, height: 28).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Dismiss").accessibilityIdentifier("session.maybe.dismiss")
+                }
+                .padding(.leading, 6)
+                .transition(.opacity)
+            }
             // A send that failed, said in the layout above the box its text went back to, never over the session's own
             // lines (it stays until a send gets through, and laid over the screen it hid the menu being answered;
             // designer, 2026-11-10). One ✕ puts it away.
