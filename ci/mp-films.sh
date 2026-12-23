@@ -124,7 +124,9 @@ shot() {
   xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n.png > /dev/null 2>&1
   xcrun simctl terminate "$DEVICE" $MAC || true
 }
+. ci/installs-films.sh
 posture() {
+  [ "$MP_SET" = installs ] && { installfilms "$1" "$2"; return; }
   local d=$1 x=$2 sx=$3 sy=$4 look=$5 hx=$6 hy=$7 hw=$8 lx=$9 ly=${10} ax=${11} ay=${12}
   date; echo "posture $x"
   # Polish 12-15: every tab, Settings (cold and from the gear), the metric page, the Screen, Claude's sign-in.
@@ -292,6 +294,7 @@ open)
   dh_ready open || true; sleep 5; warm
   posture 3 -open 0.688 0.359 "Lease renewal.pdf" 0.15 0.60 0.16 0.84 0.071 0.6 0.25 ;;
 esac
+[ "$MP_SET" = installs ] && { date; exit 0; }
 # Round 5: a posture change with a row open, both displays filmed: open flat with Receipts open in Files (then
 # Everything with Remote access chosen), folded, open again.
 foldfilm() {

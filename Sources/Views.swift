@@ -2051,6 +2051,7 @@ struct AppsTab: View {
             // Updates first, as in the App Store, then what's on the iPhone.
             // Updates are for apps he added himself; his own three come from TestFlight, which updates them (2026-11-10).
             if let seed = s.iosApps {
+                AppleSignInSection(seed: seed)
                 if seed.apps.contains(where: { $0.own && !$0.testFlight }) { UpdatesSection(seed: seed) }
                 SeedSection(seed: seed)
             }
@@ -3474,14 +3475,11 @@ struct SeedSection: View {
     @State private var linking = false
     @State private var link = ""
     @State private var uploading = false
-    // What went wrong, said in the row it happened to.
-    @State private var rowFail: [String: String] = [:]
     // The TestFlight tip, shown once until he puts it away.
     @AppStorage("tfAutoTipDone") private var autoTipDone = false
     @State private var addFail: String?
-    // A link, or an install, on its way to the Mac: its button waits and can't be pressed again.
+    // A link on its way to the Mac: its button waits and can't be pressed again.
     @State private var getting = false
-    @State private var seedAsked: String?
     @ObservedObject private var ota = OTAInstaller.shared
 
     static func daysLeft(_ a: Status.SeedApp) -> Int? {
@@ -3518,32 +3516,10 @@ struct SeedSection: View {
         if OTAInstaller.isThisApp(a), a.build == OTAInstaller.thisBuild, ["waiting", "update"].contains(a.state) {
             return ("Build \(a.build)" + (daysLeft(a).flatMap(Self.left).map { " · " + $0.0 } ?? ""), .secondary)
         }
-        switch a.state {
-        case "installing": return ("Installing build \(a.build)…", .secondary)
-        case "waiting" where otaLink(a) != nil:
-            return ota.wasOpened(a) ? ("Build \(a.build) sent to this iPhone", .secondary) : ("Build \(a.build) is ready", .secondary)
-        case "waiting": return ("Build \(a.build) installs on home Wi-Fi", .secondary)
-        case "failed": return ("\(build) · Install failed", .red)
-        case "missing": return ("Not on this iPhone", .orange)
-        case "update": return ("Build \(a.build) is ready", .secondary)
-        case "external": return ("Installed outside the Mac", .secondary)
-        case "unknown": return (build, .secondary)
-        default:
-            guard let days = daysLeft(a), let l = Self.left(days) else { return (build, .secondary) }
-            return (days > 0 ? "\(build) · \(l.0)" : "\(build) · Expired", l.1)
-        }
-    }
-    // A newer build signed for this iPhone installs over the air, at home or away: the Mac's link, opened here.
-    func otaLink(_ a: Status.SeedApp) -> URL? {
-        guard a.own, ["waiting", "update"].contains(a.state), let s = a.ota, !s.isEmpty,
-              !(OTAInstaller.isThisApp(a) && a.build == OTAInstaller.thisBuild) else { return nil }
-        return URL(string: s)
-    }
-    // Renewal is automatic, so a button only when something needs doing.
-    func needsHand(_ a: Status.SeedApp) -> Bool {
-        if ["missing", "update", "failed"].contains(a.state) { return true }
-        if let d = daysLeft(a) { return d <= 1 }
-        return false
+        // Everything else by the one rule (InstallStand): what the Mac has, what the phone has, and what's in the way.
+        if a.state == "external" { return ("Installed outside the Mac", .secondary) }
+        let st = a.stand(in: seed)
+        return (st.line, st.tone.color)
     }
     var body: some View {
         // Updates have their own section above, App Store style; here, what's on the iPhone.
@@ -3562,30 +3538,13 @@ struct SeedSection: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(a.name).font(.headline)
                         Text(l.0).font(.subheadline).foregroundStyle(l.1).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                        if !a.message.isEmpty { Text(a.message).font(.footnote).foregroundStyle(.secondary).lineLimit(3) }
-                        if let f = rowFail[a.id] { Text(f).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+                            .contentTransition(.numericText()).animation(Motion.fade, value: l.0)
+                        if a.testFlight { if !a.message.isEmpty { Text(a.message).font(.footnote).foregroundStyle(.secondary).lineLimit(3) } }
+                        else if a.own { InstallNote(app: a, stand: a.stand(in: seed)) }
                     }
                     Spacer(minLength: 8)
-                    if ota.current?.file == a.id { ProgressView().frame(width: 84) }
-                    else if otaLink(a) != nil, !ota.wasOpened(a) {
-                        // The way in now: a filled capsule, the one thing on the row to tap.
-                        Button("Install") { ota.install([a]) }
-                            .rowCapsule()
-                            .disabled(ota.running)
-                            .accessibilityLabel("Install \(a.name) build \(a.build)")
-                    }
-                    // At home the Mac installs it straight away. Away, every app gets its over-the-air link once the Mac has
-                    // signed it, so until then there's nothing to press (the footer says it's on its way).
-                    else if a.own, needsHand(a), seed.reachable {
-                        Button(a.state == "missing" ? "Install" : a.state == "update" ? "Update" : "Renew") {
-                            rowFail[a.id] = nil
-                            seedAsked = a.id
-                            Task { rowFail[a.id] = await model.run("ios-seed", ["file": a.file]); seedAsked = nil }
-                        }
-                        .rowCapsule(prominent: false)
-                        .disabled(!seed.seeding.isEmpty || seedAsked != nil)
-                        .opacity(seedAsked == a.id ? 0 : 1).overlay { if seedAsked == a.id { ProgressView() } }
-                    }
+                    // Install, Update, Sign In or Try Again: the one thing his tap can do, at home or away.
+                    if a.own, !a.testFlight { InstallKey(app: a, stand: a.stand(in: seed), seeding: !seed.seeding.isEmpty) }
                 }
                 .padding(.vertical, 6)
                 // In its own colours: the list's button style tints its whole label, and .primary resolved to that tint
@@ -3669,13 +3628,8 @@ struct SeedSection: View {
             if let f = seed.fetch, f.state == "failed" { Text(f.message).font(.footnote).foregroundStyle(.red) }
             if let addFail { FailText(addFail) }
         } header: { Text("On this iPhone") } footer: {
-            // Said only when it matters. The Mac signs every app ahead of time with his developer team, his own and any he
-            // adds, and each installs over the air from anywhere; an app away from home without its link yet is still
-            // being signed. Then one quiet line about where added apps come from.
+            // One quiet line about where added apps come from. (An app still being got ready says so in its own row.)
             VStack(alignment: .leading, spacing: 6) {
-                if !seed.reachable, seed.apps.contains(where: { $0.own && needsHand($0) && otaLink($0) == nil }) {
-                    Text("Still being signed on the Mac. Install will be ready in a minute.")
-                }
                 Text("An app you add runs as one of your own, so add only apps from places you trust.")
             }
         }

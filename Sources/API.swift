@@ -63,6 +63,13 @@ struct Status: Decodable {
         var icon: String?
         // His three apps come from TestFlight now (state "testflight"): the build waiting there, when there is one.
         var tfBuild: String? = nil
+        // Getting it ready for this iPhone (12-23): "ready", "working", "signin", "waiting" (until nextAt, ms) or "failed",
+        // in words, and what had to be left out of it. Missing from an older Mac.
+        struct Ready: Decodable, Equatable { let state: String; var say: String?; var nextAt: Double?; var left: [String]? }
+        var sign: Ready? = nil
+        // Sent to this iPhone (ms) and not seen on it since; and one he added himself, last, whatever its build.
+        var sentAt: Double? = nil
+        var picked: Bool? = nil
         var id: String { file.isEmpty ? name : file }
         var testFlight: Bool { state == "testflight" }
         // A TestFlight build newer than the one on the phone, if any.
@@ -74,17 +81,22 @@ struct Status: Decodable {
         }
     }
     struct SeedStatus: Decodable {
-        let reachable: Bool; let via: String; let checkedAt: Double; let seeding: String; let fetch: Fetch?; let apps: [SeedApp]
-        init(reachable: Bool, via: String, checkedAt: Double, seeding: String, fetch: Fetch?, apps: [SeedApp]) {
+        // Apple's sign-in on the Mac, which new apps are signed with: "ok", "expired" or "out"; the apps waiting on it, by
+        // name; and how far a sign-in under way has got ("idle", "working", "code", "failed"). Nil from an older Mac.
+        struct Apple: Decodable, Equatable { let state: String; var blocks: String?; var step: String?; var say: String?; var needed: Bool { state != "ok" } }
+        let reachable: Bool; let via: String; let checkedAt: Double; let seeding: String; let fetch: Fetch?; let apps: [SeedApp]; let apple: Apple?
+        init(reachable: Bool, via: String, checkedAt: Double, seeding: String, fetch: Fetch?, apps: [SeedApp], apple: Apple? = nil) {
+            self.apple = apple
             self.reachable = reachable; self.via = via; self.checkedAt = checkedAt; self.seeding = seeding; self.fetch = fetch
             self.apps = Self.merged(apps)
         }
-        private enum CodingKeys: String, CodingKey { case reachable, via, checkedAt, seeding, fetch, apps }
+        private enum CodingKeys: String, CodingKey { case reachable, via, checkedAt, seeding, fetch, apps, apple }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             self.init(reachable: try c.decode(Bool.self, forKey: .reachable), via: try c.decode(String.self, forKey: .via),
                       checkedAt: try c.decode(Double.self, forKey: .checkedAt), seeding: try c.decode(String.self, forKey: .seeding),
-                      fetch: try c.decodeIfPresent(Fetch.self, forKey: .fetch), apps: try c.decode([SeedApp].self, forKey: .apps))
+                      fetch: try c.decodeIfPresent(Fetch.self, forKey: .fetch), apps: try c.decode([SeedApp].self, forKey: .apps),
+                      apple: (try? c.decodeIfPresent(Apple.self, forKey: .apple)) ?? nil)
         }
         // One row per app, whatever put it on the phone (Richard, 2026-11-25: Rotation listed twice, "Build 45" from a
         // sideloaded copy and "Build 39 is ready · Update" for an older one). The Mac reports a copy under another bundle
@@ -110,7 +122,7 @@ struct Status: Decodable {
                     out[j].phoneBuild = newest(out[j].phoneBuild, a.build)
                 } else { otherAt[key(a)] = out.count; out.append(a) }
             }
-            for i in out.indices where out[i].own && ["update", "waiting"].contains(out[i].state) {
+            for i in out.indices where out[i].own && out[i].picked != true && ["update", "waiting"].contains(out[i].state) {
                 // Waiting with nothing known of the phone stays waiting; a known build at or above the Mac's is current.
                 if let mac = num(out[i].build), let phone = num(out[i].phoneBuild), mac <= phone { out[i].state = "current" }
             }

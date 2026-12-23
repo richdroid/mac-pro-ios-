@@ -210,6 +210,8 @@ const macRoutes = (q, s, status, live) => { if (q.url.startsWith('/ios/icon/')) 
 http.createServer((q, s) => macRoutes(q, s, () => macStatus.replace('"healthBad":0', '"healthBad":0,"healthAt":' + (Date.now() - 240e3)))).listen(9001, '127.0.0.1').on('upgrade', (q, k) => mockScreen(q, k));
 // The same Mac with its display awake (round 3): Show on the Mac brings the app in front and says so.
 http.createServer((q, s) => macRoutes(q, s, () => macStatus.replace('"displayOn":false', '"displayOn":true'))).listen(9025, '127.0.0.1').on('upgrade', (q, k) => mockScreen(q, k));
+// The apps he added, a trouble a port (mock-installs.js, 9121 to 9126).
+require('./mock-installs.js')((q, s, status) => macRoutes(q, s, status), () => macStatus, (q, k) => mockScreen(q, k));
 // Round 5: the nightly install given up on (macOS page: "Start 26.7.3 again" takes him to the Upgrade section).
 http.createServer((q, s) => macRoutes(q, s, () => macStatus.replace('"status":"2026-11-13 03:32:47 HEALTHY: macOS 26.7.2 (25G332), OCLP 3.0.0-rc.5"', '"status":"2026-11-13 03:32:47 BLOCKED: macOS Tahoe 26.7.3-25G342 failed 4 times"'))).listen(9026, '127.0.0.1').on('upgrade', (q, k) => mockScreen(q, k));
 // The same Mac with its readings changing every second, as the real one's do, for the films of a page pulled past

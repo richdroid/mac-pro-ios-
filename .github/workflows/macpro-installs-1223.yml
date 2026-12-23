@@ -1,0 +1,148 @@
+name: Mac Pro installs (macpro-installs-1223)
+# Temporary, branch-only: the apps he added, every state, in each posture (ci/installs-films.sh). About 20 minutes a posture.
+on:
+  push:
+    branches: [macpro-installs-1223]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: macpro-installs-1223
+  cancel-in-progress: true
+jobs:
+  # The build, then one job per posture side by side, each on the build's app and publishing its own shots-POSTURE.zip,
+  # films-POSTURE.zip, logs-POSTURE.zip and status-POSTURE.txt as it ends (round 6: one job for all three took 2 h 40 min).
+  # status.txt, last, is all of them. A commit tagged [only folded] (or portrait, or open) films those alone.
+  build:
+    # A commit tagged [hold] ends the run before it and starts nothing: another app needs the machines first (12-23).
+    if: ${{ !contains(github.event.head_commit.message, '[hold]') }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    outputs:
+      postures: ${{ steps.pick.outputs.postures }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Pick the postures
+        id: pick
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          p=""
+          for q in portrait folded open; do case "$MSG" in *"[only $q]"*) p="$p\"$q\",";; esac; done
+          [ -z "$p" ] && p='"portrait","folded","open",'
+          echo "postures=[${p%,}]" >> "$GITHUB_OUTPUT"
+      - name: Draw the launch art
+        run: swift ci/launch-glow.swift Assets.xcassets/LaunchHero.imageset
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          xcodebuild -project MacPro.xcodeproj -scheme MacPro -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
+          ditto -c -k --keepParent build-sim/Build/Products/Debug-iphonesimulator/MacPro.app MacPro-sim.zip
+      - name: Build errors as annotations
+        if: failure()
+        run: |
+          grep -E "error:|fatal error|xcodegen|Error:" dist/build.log 2>/dev/null | sort -u | head -25 | sed 's/^/::error::/' || true
+          tail -15 dist/build.log 2>/dev/null | sed 's/^/::warning::/' || true
+      - name: History axis test
+        continue-on-error: true
+        run: |
+          mkdir -p dist
+          xcrun swiftc -swift-version 5 Sources/HistoryAxis.swift ci/history-axis/main.swift -o /tmp/history-axis-test > dist/history-axis-test.log 2>&1 \
+            && /tmp/history-axis-test >> dist/history-axis-test.log 2>&1 || echo "history axis test failed" >> dist/PROBLEMS.txt
+          cat dist/history-axis-test.log
+      - name: Install rows test
+        continue-on-error: true
+        run: |
+          xcrun swiftc -swift-version 5 Sources/InstallStand.swift ci/install-stand/main.swift -o /tmp/install-stand > dist/install-stand-test.log 2>&1 \
+            && /tmp/install-stand >> dist/install-stand-test.log 2>&1 || echo "install rows test failed" >> dist/PROBLEMS.txt
+          cat dist/install-stand-test.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macpro-sim
+          path: MacPro-sim.zip
+          retention-days: 2
+      # Every run's status begun here, so an old run's can never stand for this one's.
+      - name: Publish the build
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          state=${{ job.status }}; [ -s dist/PROBLEMS.txt ] && state=failure
+          echo "$GITHUB_SHA $state build $(cat dist/PROBLEMS.txt 2>/dev/null | tr '\n' ' ')" > status-build.txt
+          for p in folded portrait open; do echo "$GITHUB_SHA pending $p" > status-$p.txt; done
+          echo "$GITHUB_SHA pending build $state" > status.txt
+          cp dist/build.log build.log 2>/dev/null || echo "no build log" > build.log
+          gh release view macpro-installs-1223 >/dev/null 2>&1 || gh release create macpro-installs-1223 --prerelease --title "Mac Pro installs (macpro-installs-1223)" --notes "Temporary shots for the macpro-installs-1223 branch."
+          for f in status-build.txt status-folded.txt status-portrait.txt status-open.txt status.txt build.log; do
+            for i in 1 2 3; do gh release upload macpro-installs-1223 "$f" --clobber && break; sleep 15; done
+          done
+  films:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        posture: ${{ fromJSON(needs.build.outputs.postures) }}
+    name: shots and films (${{ matrix.posture }})
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: macpro-sim
+      - name: Shots and films
+        continue-on-error: true
+        timeout-minutes: 45
+        run: |
+          mkdir -p sim-app dist
+          ditto -x -k MacPro-sim.zip sim-app
+          MP_SET=installs APP=sim-app/MacPro.app bash ci/mp-films.sh ${{ matrix.posture }}
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POSTURE: ${{ matrix.posture }}
+        run: |
+          (cd dist && zip -qr ../shots-$POSTURE.zip . -i '*.png' || zip -q ../shots-$POSTURE.zip /dev/null)
+          (cd dist && zip -qr0 ../films-$POSTURE.zip . -i '*.mp4' || zip -q ../films-$POSTURE.zip /dev/null)
+          cp dist/PROBLEMS.txt dist/PROBLEMS.log 2>/dev/null
+          (cd dist && zip -qr ../logs-$POSTURE.zip . -i '*.log' || zip -q ../logs-$POSTURE.zip /dev/null)
+          # Any touch that failed, or the grant, fails the posture, with what was on screen instead under each one; and a
+          # posture with no pictures is never a success.
+          state=${{ job.status }}; [ -s dist/PROBLEMS.txt ] && state=failure
+          n=$(ls dist/*.png 2>/dev/null | wc -l | tr -d ' '); [ "$n" -lt 11 ] && state=failure
+          { echo "$GITHUB_SHA $state $POSTURE ($n shots, $(ls dist/*.mp4 2>/dev/null | wc -l | tr -d ' ') films)"; cat dist/PROBLEMS.txt 2>/dev/null; } > status-$POSTURE.txt
+          for f in shots-$POSTURE.zip films-$POSTURE.zip logs-$POSTURE.zip status-$POSTURE.txt; do
+            for i in 1 2 3; do gh release upload macpro-installs-1223 "$f" --clobber && break; sleep 15; done
+          done
+  status:
+    needs: [build, films]
+    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: One status for the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set +e
+          for p in build folded portrait open; do gh release download macpro-installs-1223 -p status-$p.txt --clobber; done
+          state=success
+          for p in build ${{ join(fromJSON(needs.build.outputs.postures || '[]'), ' ') }}; do
+            grep -q "^$GITHUB_SHA success" status-$p.txt || state=failure
+          done
+          { echo "$GITHUB_SHA $state"; cat status-build.txt status-folded.txt status-portrait.txt status-open.txt; } > status.txt
+          for i in 1 2 3; do gh release upload macpro-installs-1223 status.txt --clobber && break; sleep 15; done
