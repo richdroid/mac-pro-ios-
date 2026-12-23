@@ -275,6 +275,8 @@ enum TVBridge {
     struct Unseen: Error {}
     // The start was given up on the TV because another app came up over it twice; and a throw whose title has no streams.
     struct Covered: Error {}
+    // Asked how a throw went, the Mac says that start is long over and starts nothing (`over`, bridge patch F13).
+    struct Over: Error {}
     struct NoStreams: Error {}
     // The Mac answered and the TV did not (or would not): the Mac's own reason, e.g. tv-offline, tv-link, tv-slow.
     struct TVDown: Error { let reason: String }

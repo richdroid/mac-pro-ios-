@@ -2421,19 +2421,23 @@ struct RemoteTab: View {
         // picture, over its bar, which stays (designer review 11-10: a film left paused for the PlayStation keeps its bar
         // and keys, and Play brings the TV back). "On PlayStation 5" in the middle says where the TV is, the name says what
         // the bar is of. The bar alone, with no name, was a live bar of nothing he could see (gate A on r32, M6).
-        let awayFilm = away != nil && model.videoIsCurrent ? model.status?.session.flatMap { $0.showName.isEmpty ? nil : $0 } : nil
+        // With a throw under way it is the thrown film's name, by itself: the bar is of nothing yet, and the film left paused on
+        // the box is not what the television is being brought over for (gate B on r33, N7: "Heat" over another film's start).
+        let thrown = model.starting.flatMap { $0.failed || ($0.played && !$0.landed) ? nil : $0 }
+        let awayFilm = away != nil && thrown == nil && model.videoIsCurrent ? model.status?.session.flatMap { $0.showName.isEmpty ? nil : $0 } : nil
         let awayLine: String? = awayFilm.flatMap { f in f.episodeLine ?? f.seasonEpisode.map { "S\($0.season) E\($0.episode)" } ?? f.channel }
         // Away with nothing the reading names: no bar.
         let bare = away != nil && awayFilm == nil
-        let named = (([.video, .music, .starting].contains(now.kind) || asked) && !dark) || awayFilm != nil
+        let named = (([.video, .music, .starting].contains(now.kind) || asked) && !dark) || awayFilm != nil || (away != nil && thrown != nil)
         ZStack {
             if named {
                 // The words change with the picture, not before it: "Heat" and its times were written over the last show's art
                 // while Heat's poster loaded (gate A on r8, A: 21.645 s upright, 26.303 s folded). Held while the picture
                 // waits for its new art (PictureTurn), at most 1.5 s.
                 // Away, the same two lines the film had lit (TVNow's), so going dark changes neither.
+                // A start's own step as its line, never the episode line of what was on before it.
                 HeldWords(title: awayFilm?.showName ?? now.title,
-                          line: awayFilm != nil ? awayLine : asked ? nil : model.status?.session?.episodeLine ?? now.line)
+                          line: awayFilm != nil ? awayLine : asked ? nil : thrown != nil ? now.line : model.status?.session?.episodeLine ?? now.line)
                 .skipDim(now.kind == .music)
                 .foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 4)
                 .padding(.horizontal, 14).padding(.top, 10)
@@ -3470,7 +3474,7 @@ struct Transport: View {
                 if !song {
                     Button("Stop", systemImage: "stop.fill") {
                         // Held while a flicked film is still starting, it calls the start off too.
-                        if model.starting != nil { model.post("stop-playing", ["pkg": "com.stremio.one"]); model.clearStart() }
+                        if model.starting != nil { model.post("stop-playing", ["pkg": "com.stremio.one"]); model.callOff() }
                         model.key(stremio ? "back" : "stop")
                         Task { try? await Task.sleep(nanoseconds: 1_200_000_000); await model.load() }
                     }

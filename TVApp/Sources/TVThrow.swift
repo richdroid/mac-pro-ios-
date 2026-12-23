@@ -37,6 +37,9 @@ enum ThrowRules {
     // What a thrown card shrinks to as it lands: the lip's own picture.
     static let lipPicture = CGSize(width: 64, height: 40)
     static let maxTilt: Double = 6
+    // How long a thrown row takes to turn into the film's card: over before the flight is half gone, so what goes up the
+    // screen and off its top is the card.
+    static func turnTime(flight: Double) -> Double { min(0.16, max(0.06, flight * 0.45)) }
 }
 
 // A flight as worked out for one release: where the card ends (its offset), how long it takes, its lean and turn, how far

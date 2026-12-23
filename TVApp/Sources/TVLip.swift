@@ -20,6 +20,11 @@ struct TVNow: Equatable {
             if st.failed { return TVNow(kind: .starting, title: st.title, line: st.note ?? "Didn’t start", art: st.art, playing: nil) }
             return TVNow(kind: .starting, title: st.title, line: st.note ?? startLine(st, model), art: st.art, playing: nil)
         }
+        // The Mac has said that this throw plays, and the TV's reading hasn't the name yet: it plays, by its own name, from
+        // the moment the landing is felt (LandRule), and never by what the reading still says was on before.
+        if let st = model.starting, st.landed, !st.failed {
+            return TVNow(kind: .video, title: st.title, line: "Playing", art: st.art, playing: true)
+        }
         // The player has answered and the TV hasn't said so yet: still starting, never "Home" for a moment in between
         // (gate on b97a5e7).
         if let st = model.starting, st.played, !st.failed, !(model.videoIsCurrent && !(model.status?.session?.showName.isEmpty ?? true)), !model.musicIsCurrent {
@@ -65,6 +70,8 @@ struct TVNow: Equatable {
         let icon = found.flatMap { $0.hasIcon ? model.url("/api/tv/icon?pkg=\($0.pkg)&v=2")?.absoluteString : nil }
         return TVNow(kind: .home, title: found?.name ?? "Home", line: nil, art: icon, playing: nil)
     }
+    // Said from the start itself, ahead of the TV's reading: the reading in hand is of what was on before.
+    @MainActor static func heard(_ model: TVModel) -> Bool { model.starting.map { $0.landed && !$0.failed } ?? false }
     @MainActor static func startLine(_ st: TVModel.Starting, _ model: TVModel) -> String {
         let waited = Date().timeIntervalSince(st.since)
         if model.status?.screen == "asleep" || model.status?.comingOn == true { return "Waking the TV…" }
@@ -86,12 +93,15 @@ struct Lip: View {
     // The tab it sits on: only the one showing says where the lip is.
     let tab: Int
     static let height: CGFloat = 56
+    static let failureFor: TimeInterval = 20
     @State private var pull: CGFloat = 0
     @State private var place = FrameBox()
     var body: some View {
         let _ = Timing.body("lip")
         let now = TVNow.read(model)
-        let landed = Hand.shared.landed
+        let heard = TVNow.heard(model)
+        // Playing already (a throw of what the TV had ready lands within a second): the card's own moment on the lip gives way.
+        let landed = heard ? nil : Hand.shared.landed
         HStack(spacing: 12) {
             // Music on goes to Music's player, anything else to the Remote (12-16: the Music tab is back).
             Button { let to = now.kind == .music ? 2 : 0; if model.tab != to { model.tick(); model.tab = to } } label: {
@@ -134,16 +144,18 @@ struct Lip: View {
                         }
                         // On the Remote the time is under its picture: the lip says only the episode, by name, as Mint's says
                         // the artist (the line under the picture that named it went to the key beside "Remote", tv-remote-1129).
-                        else if now.kind == .video, tab == 0, landed == nil {
+                        else if now.kind == .video, tab == 0, landed == nil, !heard {
                             if let e = model.status?.session?.episodeLine {
                                 Text(e).font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                             }
                         }
-                        else if now.kind == .video, landed == nil, let s = model.status?.session { LipClock(session: s, line: now.line) }
+                        else if now.kind == .video, landed == nil, !heard, let s = model.status?.session { LipClock(session: s, line: now.line) }
                         else if let l = (landed != nil && !starting ? "Sending…" : now.line) {
                             // A start's steps held 1.5 s each so each can be read (HeldWord); a failure, never.
                             HeldWord(word: l, key: "lip \(model.starting?.token ?? "") \(model.starting?.title ?? "")", hold: (starting || landed != nil) && model.starting?.failed != true ? 1.5 : 0) { w in
-                                Text(w).font(.system(size: 14, weight: .medium)).foregroundStyle(starting || landed != nil ? TVLook.accent : .white.opacity(0.7)).lineLimit(1)
+                                Text(w).font(.system(size: 14, weight: .medium)).foregroundStyle(model.starting?.failed == true ? TVLook.away : starting || landed != nil ? TVLook.accent : .white.opacity(0.7))
+                                    // Beside its key the reason is made to fit, never cut (folded it has about 180 pt).
+                                    .lineLimit(1).minimumScaleFactor(model.starting?.failed == true ? 0.75 : 1)
                             }
                         }
                     }
@@ -170,7 +182,7 @@ struct Lip: View {
                 if now.kind == .starting, v.translation.height > 36 {
                     Haptic.fire(.tick); HandLog.note("lip pulled: start called off")
                     // As holding the play key does it: the TV told to stop what it was bringing up, then the start dropped.
-                    model.post("stop-playing", ["pkg": "com.stremio.one"]); model.clearStart()
+                    model.post("stop-playing", ["pkg": "com.stremio.one"]); model.callOff()
                 }
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { pull = 0 }
             })
@@ -192,10 +204,11 @@ struct Lip: View {
             pull = 0
             if t == tab, let r = place.rect, r.width > 40 { Hand.shared.lipFrame = r }
         }
-        // A start that failed with no page left to answer it: said for a few seconds, then the lip is the TV's again.
+        // A start that failed: said long enough to read, reach for and press its key (it went after 6 s, as he got to it: gate B
+        // on r33, N8), then the lip is the TV's again. The words and the key come and go as one.
         .task(id: model.starting?.failed == true) {
             guard model.starting?.failed == true, model.tab == tab else { return }
-            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(Self.failureFor * 1_000_000_000))
             if !Task.isCancelled, model.starting?.failed == true { model.clearStart() }
         }
     }
@@ -218,7 +231,21 @@ struct Lip: View {
     }
     @ViewBuilder func trailing(_ now: TVNow) -> some View {
         // On the Remote the big key in the pad's ring wakes it; the lip's own would be a second way on one screen.
-        if now.kind == .asleep {
+        // A start that failed has its way on here, on every tab and every page: on Watch and on the title's page the words
+        // stood with nothing to press, the key being the Remote's alone (gate B on r33, N8). The Remote has its own, under
+        // its picture.
+        if let st = model.starting, st.failed {
+            if tab != 0 {
+                Button { model.tick(); if st.againWhy != nil { model.tryAgain() } else { model.chooseAnother() } } label: {
+                    Text(st.againWhy != nil ? "Try again" : "Choose another").font(.system(size: 15, weight: .semibold)).foregroundStyle(.black).lineLimit(1).fixedSize()
+                        .padding(.horizontal, 12).frame(height: 34).background(TVLook.accent, in: Capsule())
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                // For the build's films: where it is, so a real finger presses it.
+                .shotSpot("again", pose: UserDefaults.standard.string(forKey: "pose") ?? "-")
+            }
+        } else if now.kind == .asleep {
             if tab != 0, model.reachable { LipKey(icon: "power", label: "Wake the TV") { model.pressPower(.on, felt: true) } }
         // On Music with a song, the player under it has the one pause (gate B on r2: two pause keys 300 pt apart).
         } else if now.playing != nil, model.reachable, !(tab == 2 && now.kind == .music) {
