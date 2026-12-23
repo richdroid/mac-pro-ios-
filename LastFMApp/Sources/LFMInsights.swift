@@ -177,14 +177,18 @@ struct ErasSection: View {
                 VStack(alignment: .leading, spacing: S.inner) {
                     strip(d, first: first).id(tick)
                     ForEach(shown) { c in
-                        switch c {
-                        case .era(let e): eraRow(e)
-                        case .takeover(let t): takeoverCard(t)
+                        Group {
+                            switch c {
+                            case .era(let e): eraRow(e)
+                            case .takeover(let t): takeoverCard(t)
+                            }
                         }
+                        .transition(.opensInPlace)
                     }
                     if chapters.count > 5 {
-                        Button { withAnimation(.smooth) { all.toggle() } } label: {
-                            Text(all ? "Show fewer" : "Show all \(chapters.count)").textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
+                        // The button makes room on Ease.room and the rows fade in when it has (B18); its own words change in one frame.
+                        Button { withAnimation(Ease.room) { all.toggle() } } label: {
+                            Text(all ? "Show fewer" : "Show all \(chapters.count)").contentTransition(.identity).textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
                                 .frame(maxWidth: .infinity).frame(height: 44).wpButton()
                         }
                         .buttonStyle(Press())

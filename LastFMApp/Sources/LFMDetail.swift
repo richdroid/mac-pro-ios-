@@ -1003,22 +1003,35 @@ func afterPush(_ opened: Date, _ length: TimeInterval = 0.55) async {
 // Words that grow in place: three lines, and "More" only when there's more than three lines of them.
 struct MoreText: View {
     let text: String
+    // `more`: its frame is open. `whole`: all the words are set (they still are while it closes, so it closes over them
+    // and the third line takes its ellipsis back in one frame at the end).
     @State private var more = false
+    @State private var whole = false
     @State private var full: CGFloat = 0
     @State private var short: CGFloat = 0
     var body: some View {
         let cut = full > short + 1
-        Button { if cut || more { withAnimation(.smooth) { more.toggle() } } } label: {
+        // It opens as a frame growing over words already in their places, and what is under it moves with the frame's
+        // edge: no hole, and no three lines melting into all of them (it was iOS's spring over a changed line limit,
+        // which cross-faded the two settings of the words; the 12-23 rule). Curve and time: Ease.room.
+        Button {
+            guard cut || more else { return }
+            if more { withAnimation(Ease.room) { more = false } completion: { whole = false } }
+            else { whole = true; withAnimation(Ease.room) { more = true } }
+        } label: {
             VStack(alignment: .leading, spacing: S.pair) {
-                Text(text).font(.zune(.body)).foregroundStyle(.white.opacity(0.9)).lineLimit(more ? nil : 3).multilineTextAlignment(.leading)
+                Text(text).font(.zune(.body)).foregroundStyle(.white.opacity(0.9)).lineLimit(whole ? nil : 3).multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !more { short = $0 } }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !whole { short = $0 } }
                     .background {
                         // The whole of it, measured unseen at the same width.
                         Text(text).font(.zune(.body)).fixedSize(horizontal: false, vertical: true).hidden()
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { full = $0 }
                     }
-                if cut || more { Text(more ? "less" : "more").font(.zune(.subheadline)).foregroundStyle(.white) }
+                    .transaction { $0.animation = nil }
+                    .frame(height: more ? full : (whole ? short : nil), alignment: .top)
+                    .clipped()
+                if cut || more { Text(more ? "less" : "more").font(.zune(.subheadline)).foregroundStyle(.white).contentTransition(.identity) }
             }
         }
         .buttonStyle(Tilt())

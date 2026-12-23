@@ -300,7 +300,10 @@ struct NowHero: View {
                 }
             }
             .background { Color.clear.containerRelativeFrame(.vertical).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 } }
-            .animation(.smooth(duration: 0.5), value: s.id)
+            // A new song's words take the last one's place in one frame (it was iOS's spring over half a second, the two
+            // songs' names melting through each other: the 12-23 rule, which is newer than lastfm.md:128's "crossfades the
+            // hero"). The ground behind still changes colour in its own time.
+            .animation(nil, value: s.id)
             .animation(.easeOut(duration: 0.3), value: depth)
             .task(id: "\(s.id)|\(HistorySync.shared.complete)") {
                 // Only from the whole of his history: a count from part of it would be a guess.
@@ -459,13 +462,14 @@ struct DaySection: View {
                     }
                     .contentShape(Rectangle())
                     .holdToScrub { p in
-                        guard let p else { withAnimation(.snappy) { held = nil }; return }
+                        guard let p else { held = nil; return }
                         let k = max(0, min(23, Int(p.x / (w + gap))))
                         if k != held {
                             #if os(iOS)
                             UISelectionFeedbackGenerator().selectionChanged()
                             #endif
-                            withAnimation(.snappy(duration: 0.2)) { held = k }
+                            // What a held hour says changes in one frame under the finger (words for words: a cut).
+                            held = k
                         }
                     }
                 }
@@ -490,13 +494,13 @@ struct DaySection: View {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             // The hour he played most in, so the still shows what holding an hour says (it held 9 PM, empty: "Nothing played").
             let hours = Dictionary(grouping: store.today) { (Calendar.current.component(.hour, from: $0.date ?? Clock.now) - store.dayStart + 24) % 24 }
-            withAnimation(.snappy) { held = hours.max { ($0.value.count, -$0.key) < ($1.value.count, -$1.key) }?.key }
+            held = hours.max { ($0.value.count, -$0.key) < ($1.value.count, -$1.key) }?.key
         }
         .onAppear {
             guard !landed else { return }
             if Pose.name == "nofall" { landed = true; Self.shown = true; return }
             // The blocks fall into place once, the first time the day is shown after launch; never on a return.
-            Task { try? await Task.sleep(nanoseconds: 250_000_000); withAnimation(.spring(response: 0.7, dampingFraction: 0.72)) { landed = true }; Self.shown = true }
+            Task { try? await Task.sleep(nanoseconds: 250_000_000); withAnimation(Ease.own(0.7)) { landed = true }; Self.shown = true }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Your day: \(plays.count) plays")
@@ -517,7 +521,9 @@ struct DaySection: View {
                     .frame(width: width, height: max(unit - 1.5, 1.5))
                     .offset(y: landed ? 0 : -height - CGFloat(i) * 6)
                     .opacity(landed ? 1 : 0)
-                    .animation(.spring(response: 0.6, dampingFraction: 0.7).delay(Double(hour) * 0.018 + Double(list.count - i) * 0.008), value: landed)
+                    // The app's own (animation-sources C3), so no Windows figure: each block comes down fast and settles long
+                    // on the phone's arriving curve (ExponentialEase 6 out), one after another; under Reduce Motion they are simply there. It was a spring that overshot.
+                    .animation(Ease.own(0.6, after: Double(hour) * 0.018 + Double(list.count - i) * 0.008), value: landed)
             }
         }
         .frame(width: width, height: height, alignment: .bottom)
@@ -593,9 +599,9 @@ struct RecentSection: View {
                         TrackRow(s: s, high: high.contains(item.id)).onAppear { if s.id == lastID { Task { await store.loadMore() } } }
                     case .run(let r):
                         let on = open.contains(item.id)
-                        RunRow(run: r, open: on, high: high.contains(item.id)) { withAnimation(.smooth(duration: 0.3)) { if on { open.remove(item.id) } else { open.insert(item.id) } } }
+                        RunRow(run: r, open: on, high: high.contains(item.id)) { withAnimation(Ease.room) { if on { open.remove(item.id) } else { open.insert(item.id) } } }
                             .onAppear { if r.contains(where: { $0.id == lastID }) { Task { await store.loadMore() } } }
-                        if on { ForEach(r) { s in TrackRow(s: s).padding(.leading, S.gap).transition(.opacity) } }
+                        if on { ForEach(r) { s in TrackRow(s: s).padding(.leading, S.gap).transition(.opensInPlace) } }
                     }
                 }
             }
