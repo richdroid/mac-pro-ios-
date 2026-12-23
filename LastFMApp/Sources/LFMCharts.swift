@@ -104,8 +104,9 @@ enum Period: Hashable, Sendable {
     private func topUp(_ read: Int) {
         guard read != topped, !cache.isEmpty else { return }
         topped = read
-        let k = kind
-        for p in [Period.days(1), .days(7), .days(30)] where cache[key(p, k)] != nil && figured(p) { Task { await compute(p, k, again: true) } }
+        for k in Kind.allCases {
+            for p in [Period.days(1), .days(7), .days(30)] where cache[key(p, k)] != nil && figured(p) { Task { await compute(p, k, again: true) } }
+        }
     }
     // Back in the app on another day: a chart left open on last night's days (the Start tile beside it counting today's) is
     // worked out again. Nothing if he hasn't been in Charts, or it is the same day.
@@ -967,7 +968,7 @@ struct WeekPicker: View {
     @ViewBuilder private var noWeeks: some View {
         if away {
             VStack(alignment: .leading, spacing: S.head) {
-                Text(Net.shared.online ? "Last.fm isn't answering, so its weeks aren't here. Every stretch above still works." : "You're offline, so Last.fm's weeks aren't here. Every stretch above still works.")
+                Text(Net.shared.online ? "Last.fm isn't answering, so its weeks aren't here. Every other stretch still works." : "You're offline, so Last.fm's weeks aren't here. Every other stretch still works.")
                     .font(.zune(size: 19)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
                 Button { Task { await ask() } } label: {
                     Text("try again").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
