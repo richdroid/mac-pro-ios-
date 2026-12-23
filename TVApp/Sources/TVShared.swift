@@ -98,6 +98,8 @@ struct TVStatus: Decodable, Equatable {
     struct LastStart: Decodable, Equatable { var result: String?; var token: String?; var at: Double? }
     var starting: Start?
     var lastStart: LastStart?
+    // This Mac writes "got" the moment a throw arrives (bridge patch 1223). Absent from one that doesn't.
+    var got: Bool?
     // Sound coming from the phone. Anything but music stays out of Mint.
     struct AirPlayState: Decodable, Equatable {
         var active: Bool

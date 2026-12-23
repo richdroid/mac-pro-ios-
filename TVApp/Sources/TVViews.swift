@@ -4939,6 +4939,23 @@ extension View { func skipDim(_ on: Bool = true) -> some View { modifier(SkipDim
 // Never on his phone: only with the argument.
 @MainActor enum PressPose {
     private static var run = false
+    // What the system's Back does, asked of the navigation stack that is on screen.
+    static func back() -> Bool {
+        #if canImport(UIKit)
+        func find(_ v: UIViewController?) -> UINavigationController? {
+            guard let v else { return nil }
+            for c in v.children.reversed() { if let n = find(c) { return n } }
+            if let n = v as? UINavigationController, n.viewControllers.count > 1, n.viewIfLoaded?.window != nil { return n }
+            return nil
+        }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        guard let n = windows.lazy.compactMap({ find($0.rootViewController) }).first else { return false }
+        n.popViewController(animated: true)
+        return true
+        #else
+        return false
+        #endif
+    }
     static func start(_ model: TVModel) {
         guard !run, let line = UserDefaults.standard.string(forKey: "press") else { return }
         run = true
@@ -4947,6 +4964,12 @@ extension View { func skipDim(_ on: Bool = true) -> some View { modifier(SkipDim
             guard p.count == 2, let at = Double(p[1]) else { continue }
             let what = String(p[0])
             Task {
+                // "-pressFrom reading": counted from the app's first reading of this launch, not from the launch, so a
+                // slow launch can't leave the press outside its film (gate A on r32: queue-add and note-page upright
+                // never pressed). The films that need a press before that reading keep the launch's clock.
+                if UserDefaults.standard.string(forKey: "pressFrom") == "reading" {
+                    for _ in 0..<400 where model.staleStatus || model.status == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+                }
                 try? await Task.sleep(nanoseconds: UInt64(at * 1_000_000_000))
                 PicLog.note("press \(what)")
                 switch what {
@@ -4960,6 +4983,9 @@ extension View { func skipDim(_ on: Bool = true) -> some View { modifier(SkipDim
                 case "remove": QueueStore.shared.remove(0)
                 case "addnext": QueueStore.shared.add(MediaItem(title: "Sample Album", subtitle: "Sample Artist", art: "", id: "sample", kind: "album"), next: true)
                 case "setting": NotificationCenter.default.post(name: ManageStore.pressSetting, object: nil)
+                // The Remote's next-episode key, and then the system's own Back on the page it opened (warden, 12-23).
+                case "nextep": Transport.pressNext(model)
+                case "back": PicLog.note(PressPose.back() ? "back: the page popped" : "back: nothing to pop")
                 default: break
                 }
             }

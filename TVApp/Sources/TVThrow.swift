@@ -1,0 +1,92 @@
+import Foundation
+import CoreGraphics
+
+// The throw's own arithmetic, with nothing of the screen in it (no SwiftUI, no UIKit), so it can be run on its own:
+// ci/throw-tests/main.swift compiles this file alone and checks the flight over 400 to 4,000 pt/s and the finger's
+// speed as the sampler reads it (warden, 12-23). The hand (TVHand.swift) draws what this works out.
+
+enum ThrowRules {
+    // An upward release at least this fast throws from anywhere (mostly up: sideways or down never throws by speed).
+    static let throwSpeed: CGFloat = 500
+    // How far ahead a release is projected, in seconds of its own speed, for where it would have gone: a flick let go
+    // moving up just short of the line passes it (CI 7c991a4: released 13 pt short at 638 pt/s, and put back).
+    static let projection: CGFloat = 0.2
+    // Above the commit line, a release moving down faster than this is put back.
+    static let downCancel: CGFloat = 200
+    // Out of the lip, a release must be moving up at least this fast to throw: a card lifted by a resting finger and
+    // carried up slowly is a page's scroll that met the lift, and a scroll must never send a film (gate on 02d0d86: a
+    // 0.25 s rest then a slow scroll sent at 127 pt/s). In the lip, any release throws.
+    static let leastThrow: CGFloat = 350
+    static let farShare: CGFloat = 0.6
+    // The commit line: this share of the screen's height above the card's rest, but never more than this share of the
+    // way to the lip, so a card resting low on the page can still reach it (the line sat at or above the lip for them).
+    // 0.24: at 0.3 the line sat 250 pt over a card resting low open upright, and a carry 13 pt short was put back (gate on
+    // b9269a7).
+    static let commitShare: CGFloat = 0.24
+    static let commitReach: CGFloat = 0.55
+    // The flight: at least this fast (a card let go still, over the line, still leaves briskly), and between these long,
+    // the distance to the top edge over his speed between (round 30: was a fixed 0.22 s at most into the lip).
+    static let floorSpeed: CGFloat = 1100
+    static let flightMin: Double = 0.16
+    static let flightMax: Double = 0.45
+    // How far off straight up it may lean (tan 35 degrees), and how far it may turn on the way.
+    static let maxLean: CGFloat = 0.7
+    static let maxSpin: Double = 14
+    // The size at the lip, against 1 at rest.
+    static let lipScale: CGFloat = 0.7
+    // What a thrown card shrinks to as it lands: the lip's own picture.
+    static let lipPicture = CGSize(width: 64, height: 40)
+    static let maxTilt: Double = 6
+}
+
+// A flight as worked out for one release: where the card ends (its offset), how long it takes, its lean and turn, how far
+// it goes, the speed he let go at, and where it left from.
+struct ThrowFlight: Equatable { let to: CGSize; let dur: Double; let lean: CGFloat; let spin: Double; let dist: CGFloat; let speed: CGFloat; let center: CGPoint }
+
+extension ThrowRules {
+    // The flight a release at `v` makes from where the card is (`center`, in the window; `offset` from its rest; `card`
+    // its size at rest, drawn at `scale` and `tilt`), until the whole card is past the screen's top edge (`top`). Worked
+    // out without starting it: the send that leaves in the release tells the TV how long the card takes to go
+    // (FlickReceipt: `flight`), and the hand then flies exactly this (Carry.fly), so the time sent is the time flown.
+    static func flight(v: CGSize, center: CGPoint, offset: CGSize, card: CGSize, scale: CGFloat, tilt: Double, top: CGFloat) -> ThrowFlight {
+        let sp = sqrt(v.width * v.width + v.height * v.height)
+        // His line: straight up when let go nearly still or not going up, else his own lean, at most 35 degrees.
+        var lean: CGFloat = 0
+        if sp >= 120, v.height < -60 { lean = max(-maxLean, min(maxLean, v.width / -v.height)) }
+        // Until the whole card (turned, at its size now) is past the screen's top edge.
+        let half = max(card.width, card.height) * scale * 0.6
+        let rise = max(40, center.y - top + half + 8)
+        let to = CGSize(width: offset.width + lean * rise, height: offset.height - rise)
+        let dist = rise * sqrt(1 + lean * lean)
+        let speed = max(sp, floorSpeed)
+        // The curve opens at 1.3 times its average speed: started at his speed, it takes 1.3 x distance / speed.
+        let dur = min(flightMax, max(flightMin, Double(1.3 * dist / speed)))
+        let spin = max(-maxSpin, min(maxSpin, tilt + Double(v.width) / 1500 * maxSpin))
+        return ThrowFlight(to: to, dur: dur, lean: lean, spin: spin, dist: dist, speed: sp, center: center)
+    }
+    // The build's fast-throw films only ("-throwSpeed 2400", under a pose; never on his phone): the simulator's finger
+    // lets go at 200 to 400 pt/s whatever path it is given, so the fast flight went unseen in three postures of four
+    // (gates on r32). An upward release is given this speed along its own line; anything else is left as it was.
+    static let forcedSpeed: CGFloat = UserDefaults.standard.string(forKey: "pose") != nil ? CGFloat(UserDefaults.standard.double(forKey: "throwSpeed")) : 0
+    static func forced(_ v: CGSize, to speed: CGFloat) -> CGSize {
+        guard speed > 0, v.height < -20 else { return v }
+        let sp = sqrt(v.width * v.width + v.height * v.height)
+        return CGSize(width: v.width / sp * speed, height: v.height / sp * speed)
+    }
+}
+
+// A card in a velocity sampler's terms: the speed of the last ~70 ms of a finger's travel, for a recogniser that has no
+// velocity of its own (the long press that lifts a poster).
+struct VelocityTrack {
+    private var samples: [(t: Double, p: CGPoint)] = []
+    mutating func add(_ p: CGPoint, at t: Double) {
+        samples.append((t, p))
+        samples.removeAll { t - $0.t > 0.12 }
+    }
+    var velocity: CGSize {
+        guard let last = samples.last, let first = samples.first(where: { last.t - $0.t <= 0.08 }), last.t - first.t > 0.008 else { return .zero }
+        let dt = CGFloat(last.t - first.t)
+        return CGSize(width: (last.p.x - first.p.x) / dt, height: (last.p.y - first.p.y) / dt)
+    }
+    mutating func reset() { samples.removeAll() }
+}
