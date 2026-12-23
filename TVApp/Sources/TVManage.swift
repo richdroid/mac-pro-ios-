@@ -19,26 +19,67 @@ struct ManageState: Decodable {
 final class ManageStore: ObservableObject {
     @Published var state: ManageState?
     @Published var failed = false
+    // A change made while a reading was on its way: that reading is from before it, and doesn't land over it.
+    private var edits = 0
     func load() async {
+        let asked = edits
         guard let d = await TVBridge.data(TVBridge.url("/api/tv/manage"), timeout: 15), let s = try? JSONDecoder().decode(ManageState.self, from: d) else { failed = state == nil; return }
-        state = s; failed = false
+        failed = false
+        if state == nil || edits == asked { state = s }
     }
+    // The build's failed setting ("-press setting@8").
+    static let pressSetting = Notification.Name("tv.press.setting")
     func set(_ key: String, _ value: Double) {
+        let was = state?.settings[key]
         state?.settings[key] = value
-        send("setting", ["key": key, "value": value])
+        send("setting", ["key": key, "value": value], Undo(slot: key, was: { [weak self] in self?.state?.settings[key] = was }, now: { [weak self] in self?.state?.settings[key] = value }))
     }
+    // The apps' list as he has just changed it.
+    func setApps(_ apps: [ManageState.App]?, _ path: String, _ body: [String: Any], failed words: String? = nil, then: (() async -> Void)? = nil) {
+        let was = state?.apps
+        if let apps { state?.apps = apps }
+        send(path, body, Undo(slot: "apps", was: { [weak self] in if let was { self?.state?.apps = was } }, now: { [weak self] in if let apps { self?.state?.apps = apps } }), failed: words, then: then)
+    }
+    // What a change shows ahead of the TV, and the way back. One slot per control: when a change fails, the control goes
+    // back to the last value the TV did get, unless a newer change of the same control is still on its way. Put back here
+    // rather than by reading the TV again: with the Mac out of reach that read fails too, and the switch kept a value the TV
+    // never had (audit 12-22, item 12).
+    struct Undo { let slot: String, was: () -> Void, now: () -> Void }
+    private var back: [String: () -> Void] = [:]
+    private var waiting: [String: Int] = [:]
+    private var outstanding = 0
+    // A change failed while a newer one was on its way: read once they have all been answered. The apps' list is one slot,
+    // so the newer change's list can still have the failed one's in it.
+    private var reread = false
     // One change at a time, in the order made, so an older one can never land after a newer one.
     private var queue: Task<Void, Never>?
-    func send(_ path: String, _ body: [String: Any], then: (() async -> Void)? = nil) {
+    func send(_ path: String, _ body: [String: Any], _ undo: Undo? = nil, failed words: String? = nil, then: (() async -> Void)? = nil) {
         let before = queue
+        if let undo {
+            edits += 1
+            if waiting[undo.slot, default: 0] == 0 { back[undo.slot] = undo.was }
+            waiting[undo.slot, default: 0] += 1
+        }
+        outstanding += 1
         queue = Task {
             await before?.value
-            do { try await TVBridge.post(path, body); await then?() }
-            // No alert with only an OK in it: what changed snaps back to what the TV really has, with the buzz for no.
-            catch {
-                Haptic.fire(.fail)
-                await load()
+            var ok = true
+            do { try await TVBridge.post(path, body) } catch { ok = false }
+            outstanding -= 1
+            if let undo {
+                waiting[undo.slot, default: 1] -= 1
+                if ok { back[undo.slot] = undo.now }
+                else if waiting[undo.slot] == 0 { withAnimation(.snappy) { back[undo.slot]?() } }
             }
+            if ok { await then?() }
+            else {
+                // No alert with only an OK in it: what changed goes back, with the buzz for no and a few words.
+                Haptic.fire(.fail)
+                TVModel.current?.say(words ?? "The TV didn’t get that")
+                reread = true
+            }
+            // Not over a newer change still on its way: read now, the TV would still have the value from before it.
+            if reread, outstanding == 0 { reread = false; await load() }
         }
     }
 }
@@ -127,20 +168,44 @@ struct TVActionSections: View {
     var body: some View {
         GlassSection(header: "On the TV") {
             // The one TV setting he goes looking for, a tap away rather than two pages down.
-            SettingsAction(title: "Start the screensaver", icon: "photo") { model.post("settings-page", ["page": "screensaver"]) }
+            SettingsAction(title: "Start the screensaver", icon: "photo", done: "Open on the TV") { try await TVBridge.post("settings-page", ["page": "screensaver"]) }
             // The card's heading says where, so the words needn't (gate 276, second pass). Home screen settings is in TV
             // settings with the TV's other settings screens (third pass): what's here happens at once.
-            SettingsAction(title: "Refresh recommendations", icon: "arrow.clockwise") { model.post("refresh") }
+            SettingsAction(title: "Refresh recommendations", icon: "arrow.clockwise", done: "Refreshing on the TV") { try await TVBridge.post("refresh") }
         }
     }
 }
-// A row that does something on the TV.
+// A row that does something on the TV: "Sending to the TV…" from the press, then its word once the TV has it, or the reason it hasn't.
 struct SettingsAction: View {
     @Environment(TVModel.self) var model
     let title: String, icon: String
-    let action: () -> Void
+    let done: String
+    let action: () async throws -> Void
+    @State private var note: String?
+    @State private var sending = false
     var body: some View {
-        Button { model.tick(); action() } label: { GlassRow(title: title, icon: icon, acts: true) }
+        Button {
+            guard !sending else { return }
+            sending = true
+            model.tick()
+            withAnimation(.easeOut(duration: 0.15)) { note = "Sending to the TV…" }
+            Task {
+                do {
+                    try await action()
+                    sending = false
+                    Haptic.fire(.done)
+                    withAnimation(.easeOut(duration: 0.2)) { note = done }
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                    if !sending { withAnimation(.easeOut(duration: 0.25)) { note = nil } }
+                } catch {
+                    sending = false
+                    Haptic.fire(.fail)
+                    model.say("The TV didn’t get that")
+                    withAnimation(.easeOut(duration: 0.2)) { note = nil }
+                }
+            }
+        // In the row's own words' place, so the row keeps its one line and its height.
+        } label: { GlassRow(title: note ?? title, icon: icon, acts: true).contentTransition(.opacity) }
             .buttonStyle(GlassRowPress())
     }
 }
@@ -177,8 +242,7 @@ struct ManageAppsView: View {
         // Slots this row already held are refilled in the new order, leaving the other rows where they were.
         var next = inRow.makeIterator()
         for i in apps.indices where (apps[i].row ?? "APPS") == row { if let a = next.next() { apps[i] = a } }
-        store.state?.apps = apps
-        store.send("app-layout", ["order": apps.map(\.pkg)])
+        store.setApps(apps, "app-layout", ["order": apps.map(\.pkg)])
     }
     func appRow(_ app: ManageState.App) -> some View {
         HStack(spacing: 12) {
@@ -244,8 +308,7 @@ struct ManageAppsView: View {
         .alert(removing.map { "Delete \($0.name) from the TV?" } ?? "", isPresented: .init(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             if let app = removing {
                 Button("Delete", role: .destructive) {
-                    store.state?.apps.removeAll { $0.pkg == app.pkg }
-                    store.send("uninstall", ["pkg": app.pkg]) { await store.load() }
+                    store.setApps(store.state?.apps.filter { $0.pkg != app.pkg }, "uninstall", ["pkg": app.pkg], failed: "Couldn’t delete \(app.name)") { await store.load() }
                 }
                 Button("Cancel", role: .cancel) {}
             }
@@ -398,5 +461,6 @@ struct ManageSettingsView: View {
         .barPage()
         .refreshable { await store.load() }
         .task { await store.load() }
+        .onReceive(NotificationCenter.default.publisher(for: ManageStore.pressSetting)) { _ in store.set("cec_auto_off", 0) }
     }
 }

@@ -31,6 +31,8 @@ struct TVNow: Equatable {
         // Its play key waits for a fresh reading, as the Remote's does, so the two never disagree (gate 3, folded rfilm).
         // The Mac answers and the TV doesn't: said here as the Remote's picture says it, not the app last in front.
         if !model.staleStatus, !s.online { return TVNow(kind: .away, title: "Can’t reach the TV", line: nil, art: nil, playing: nil) }
+        // Power pressed by the Remote's name: what was asked for, until the TV agrees (TVModel.powerAsk).
+        if let p = model.powerAsk { return TVNow(kind: .home, title: p.on ? "Waking the TV…" : "Turning off…", line: nil, art: nil, playing: nil) }
         // One black TV, one name and one glyph, whichever way it went black (the box asleep, or the television off over
         // HDMI-CEC): "Asleep", as the Remote and Status say it (TVShared's Away.line; gate on eb040c7: "Off" here).
         if s.screen == "asleep" { return TVNow(kind: .asleep, title: "Asleep", line: nil, art: nil, playing: nil) }
@@ -54,7 +56,7 @@ struct TVNow: Equatable {
         if model.staleStatus, model.starting == nil, !model.videoIsCurrent, let m = model.nowMusic, !m.title.isEmpty, m.playing || s.app == "com.codex.musicwebtv" {
             return TVNow(kind: .music, title: m.title, line: m.artist, art: m.art, playing: nil)
         }
-        if let m = model.nowMusic, !m.title.isEmpty, model.songPlaying(m) == true || s.app == "com.codex.musicwebtv" {
+        if let m = model.nowMusic, !m.title.isEmpty, model.songOnFace {
             return TVNow(kind: .music, title: m.title, line: m.artist, art: m.art, playing: model.songPlaying(m))
         }
         if s.screen == "screensaver" { return TVNow(kind: .home, title: "Screensaver", line: nil, art: nil, playing: nil) }
@@ -102,6 +104,7 @@ struct Lip: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(starting ? now.title : landed?.title ?? now.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
                             .foregroundStyle(now.kind == .asleep ? .white.opacity(0.6) : .white)
+                            .skipDim(now.kind == .music && landed == nil)
                         // The Mac out of reach (after its 25 s grace) is said here, in the lip's own line, calmly: never a pill
                         // over the page's title, never cut in (gate on 339958b).
                         if !model.reachable, landed == nil, !starting {
@@ -189,7 +192,7 @@ struct Lip: View {
     @ViewBuilder func trailing(_ now: TVNow) -> some View {
         // On the Remote the big key in the pad's ring wakes it; the lip's own would be a second way on one screen.
         if now.kind == .asleep {
-            if tab != 0, model.reachable { LipKey(icon: "power", label: "Wake the TV") { if model.status?.away == .off { model.post("tv-on") } else { model.key("wake") } } }
+            if tab != 0, model.reachable { LipKey(icon: "power", label: "Wake the TV") { model.pressPower(felt: true) } }
         // On Music with a song, the player under it has the one pause (gate B on r2: two pause keys 300 pt apart).
         } else if now.playing != nil, model.reachable, !(tab == 2 && now.kind == .music) {
             let shown = model.shownPlaying(now.playing)

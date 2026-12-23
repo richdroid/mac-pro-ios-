@@ -33,7 +33,7 @@ final class QueueStore: ObservableObject {
     private var wanted = 12
     private var misses = 0
     // Edits waiting to go (one at a time, in order: two at once would cross in Mint's page) and the one on its way.
-    private var pending: [[String: Any]] = []
+    private var pending: [Edit] = []
     private var sending = false
     private var editedAt = Date.distantPast
     // A row is in the hand: nothing read from the TV may change the list under the finger.
@@ -82,68 +82,93 @@ final class QueueStore: ObservableObject {
     }
 
     // MARK: Edits
+    // The queue as it stood before an edit, put back if Mint doesn't take it (audit 12-22, item 7: a failure was a buzz with
+    // no words, and with the next read failing too the list kept an order Mint never had).
+    private struct Before { let items: [QueueItem], total: Int, shuffle: Bool, repeatMode: Int }
+    private var before: Before { Before(items: items, total: total, shuffle: shuffle, repeatMode: repeatMode) }
+    private func putBack(_ b: Before) {
+        withAnimation(.snappy(duration: 0.25)) { items = b.items; total = b.total; shuffle = b.shuffle; repeatMode = b.repeatMode }
+    }
     func move(_ from: Int, to: Int) {
         guard items.indices.contains(from), from != to else { return }
         let to = min(max(to, 0), items.count - 1)
-        let item = items[from]
+        let item = items[from], was = before
         withAnimation(.snappy(duration: 0.22)) { items.remove(at: from); items.insert(item, at: to) }
-        send(["op": "move", "id": item.qid, "from": from, "to": to])
+        send(["op": "move", "id": item.qid, "from": from, "to": to], was)
     }
     func remove(_ i: Int) {
         guard items.indices.contains(i) else { return }
-        let item = items[i]
+        let item = items[i], was = before
         withAnimation(.snappy(duration: 0.22)) { items.remove(at: i); total = max(0, total - 1) }
         Haptic.fire(.tap)
-        send(["op": "remove", "id": item.qid, "at": i])
+        send(["op": "remove", "id": item.qid, "at": i], was)
     }
     // Plays it now: everything before it in the queue is behind us.
     func jump(_ i: Int) {
         guard items.indices.contains(i) else { return }
-        let item = items[i]
+        let item = items[i], was = before
         withAnimation(.snappy(duration: 0.25)) { items.removeFirst(i + 1); total = max(0, total - i - 1) }
-        send(["op": "jump", "id": item.qid, "at": i]) { Task { try? await Task.sleep(nanoseconds: 500_000_000); MusicDetailStore.shared.moved() } }
+        send(["op": "jump", "id": item.qid, "at": i], was) { Task { try? await Task.sleep(nanoseconds: 500_000_000); MusicDetailStore.shared.moved() } }
     }
     func moveToTop(_ i: Int) { move(i, to: 0) }
 
     // A song or album from anywhere in the app, to follow the song playing or to wait at the queue's end.
     func add(_ item: MediaItem, next: Bool) {
-        send(["op": next ? "next" : "later", "id": item.id, "title": item.title], confirming: true)
+        Haptic.fire(.tap)
+        // Mint's answer says it's in, in words: nothing else on this page shows it. A slow one says it's on its way.
+        let asked = UUID()
+        adding = asked
+        send(["op": next ? "next" : "later", "id": item.id, "title": item.title], before, done: next ? "Plays next" : "Added to the queue") { [weak self] in
+            if self?.adding == asked { self?.adding = nil }
+        }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            if self?.adding == asked { TVModel.current?.say("Adding to the queue…") }
+        }
     }
     func setShuffle(_ on: Bool) {
+        let was = before
         shuffle = on
         Haptic.fire(.tick)
-        send(["op": "shuffle", "value": on ? 1 : 0])
+        send(["op": "shuffle", "value": on ? 1 : 0], was)
     }
     // Off, then all, then one: Mint's own order.
     func cycleRepeat() {
+        let was = before
         repeatMode = repeatMode == 0 ? 2 : repeatMode == 2 ? 1 : 0
         Haptic.fire(.tick)
-        send(["op": "repeat", "value": repeatMode])
+        send(["op": "repeat", "value": repeatMode], was)
     }
 
-    private func send(_ body: [String: Any], confirming: Bool = false, then: (() -> Void)? = nil) {
+    private var adding: UUID?
+    private struct Edit { let body: [String: Any], was: Before, done: String?, then: (() -> Void)? }
+    // `was`: the queue before this edit was shown. `done`: what to say once Mint has it.
+    private func send(_ body: [String: Any], _ was: Before, done: String? = nil, then: (() -> Void)? = nil) {
         editedAt = Date()
-        pending.append(body.merging(["confirming": confirming]) { a, _ in a })
-        thens.append(then)
+        pending.append(Edit(body: body, was: was, done: done, then: then))
         guard !sending else { return }
         sending = true
         Task { await drain() }
     }
-    private var thens: [(() -> Void)?] = []
     private func drain() async {
         var failed = false, slow = false
         while !pending.isEmpty {
-            var body = pending.removeFirst(); let after = thens.removeFirst()
-            let confirming = body.removeValue(forKey: "confirming") as? Bool ?? false
-            let op = body["op"] as? String ?? ""
+            let edit = pending.removeFirst()
+            let op = edit.body["op"] as? String ?? ""
             if op == "jump" || op == "shuffle" { slow = true }
             do {
-                try await TVBridge.post("queue-op", body, timeout: 30)
-                if confirming { Haptic.fire(.done) }
-                after?()
+                try await TVBridge.post("queue-op", edit.body, timeout: 30)
+                edit.then?()
+                if let done = edit.done { Haptic.fire(.done); TVModel.current?.say(done) }
             } catch {
-                // The edits behind it were worked out against a list that never came to be: dropped, and the list read again.
-                failed = true; Haptic.fire(.warn); pending.removeAll(); thens.removeAll()
+                // The edits behind it were worked out against a list that never came to be: dropped, the queue put back as it was
+                // before this one, and read again. Never under a row in his hand: that lands first.
+                failed = true
+                adding = nil
+                Haptic.fire(.warn); TVModel.current?.say("Mint didn’t get that")
+                while holding { try? await Task.sleep(nanoseconds: 100_000_000) }
+                pending.removeAll()
+                putBack(edit.was)
             }
         }
         sending = false
