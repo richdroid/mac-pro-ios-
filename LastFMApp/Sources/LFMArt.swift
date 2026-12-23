@@ -430,6 +430,35 @@ struct CoverShape: ViewModifier {
     }
 }
 
+// A page's covers are read off the main thread and come back together: on a first look at Discover open flat some thirty of
+// them started their fades in one turn, 280 to 360 ms of it (12-23, on the Mac, traced; with the covers read beforehand no turn
+// was over 100). They go in a few a turn, in the order they came. The first of them waits for nothing.
+@MainActor enum ArtTurn {
+    // No source: own. About 20 ms of main thread a turn, and thirty covers in within a quarter of a second.
+    static let each = 4, gap = 0.030
+    private static var waiting: [CheckedContinuation<Void, Never>] = []
+    private static var next: CFTimeInterval = 0, left = each, due = false
+    static func mine() async {
+        // As the app opens its covers are simply there, all at once (ArtView.swap).
+        if Date().timeIntervalSince(ArtStore.born) < 0.6 { return }
+        let now = CACurrentMediaTime()
+        if now >= next, waiting.isEmpty { next = now + gap; left = each }
+        if waiting.isEmpty, left > 0 { left -= 1; return }
+        await withCheckedContinuation { waiting.append($0); ask() }
+    }
+    private static func ask() {
+        guard !due, !waiting.isEmpty else { return }
+        due = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.001, next - CACurrentMediaTime())) {
+            MainActor.assumeIsolated {
+                due = false; next = CACurrentMediaTime() + gap; left = 0
+                for _ in 0..<min(each, waiting.count) { waiting.removeFirst().resume() }
+                ask()
+            }
+        }
+    }
+}
+
 // A cover, square, with a designed stand-in until it comes and if it never does: the album's own colour and a disc.
 struct ArtView: View {
     let ref: ArtRef
@@ -473,7 +502,11 @@ struct ArtView: View {
             // the warm-ups wait for them. LFMLaunch.swift, ArtWait.)
             ArtWait.begin()
             let got = await ArtStore.shared.image(ref, px: px)
+            // Not all of a page's covers in one turn of the main thread (ArtTurn).
+            if got != nil { await ArtTurn.mine() }
             ArtWait.end()
+            // (The wait outlived the view, or its picture is another by now: that one's own task sets it.)
+            if Task.isCancelled { return }
             if let i = got { swap(to: i, from: had) }
             else if had != nil { withAnimation(.linear(duration: W8.fadeOut)) { image = nil } }
         }
@@ -483,6 +516,9 @@ struct ArtView: View {
     private func swap(to new: CGImage, from old: CGImage?) {
         // In the first moments after opening a picture is simply there: nothing fades in while the app appears.
         if old == nil, Date().timeIntervalSince(ArtStore.born) < 0.6 { image = new; return }
+        // The first: one change and nothing after it (the four below, for a picture there never was, were each a pass over all
+        // that is on the page).
+        if old == nil, under == nil { withAnimation(.linear(duration: W8.fadeIn)) { image = new }; return }
         under = old
         turn += 1
         withAnimation(old == nil ? .linear(duration: W8.fadeIn) : .easeOut(duration: 0.5)) { image = new } completion: { under = nil }
