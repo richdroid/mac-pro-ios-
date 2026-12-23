@@ -495,7 +495,7 @@ struct OnLastFM: View {
         VStack(alignment: .leading, spacing: S.head) {
             if !found.isEmpty {
                 SectionHead(text: "on last.fm")
-                VStack(spacing: 0) { ForEach(found) { e in EntryRow(e: e, showRank: false, context: "lastfm") } }
+                VStack(spacing: 0) { ForEach(found) { e in EntryRow(e: e, showRank: false, context: "lastfm", trailing: e.plays > 0 ? nil : " ") } }
             } else if away {
                 // Said, so an artist he has never played isn't taken for one that doesn't exist.
                 Text(Net.shared.online ? "Last.fm isn't answering, so only what you've played is searched." : "You're offline, so only what you've played is searched.")
@@ -521,6 +521,8 @@ struct OnLastFM: View {
             for x in jc?["results"]["trackmatches"]["track"].array ?? [] where !x["name"].text.isEmpty {
                 out.append(Entry(kind: .tracks, artist: x["artist"].text, album: "", track: x["name"].text, plays: 0, image: Scrobble.bestImage(x["image"])))
             }
+            // His own plays of each, and nothing for one he has never played (every row ended in "0").
+            out = await HistoryDB.reader.withHis(out)
             guard !Task.isCancelled else { return }
             withAnimation(.linear(duration: W8.fadeIn)) { found = out; away = ja == nil && jb == nil && jc == nil }
         }

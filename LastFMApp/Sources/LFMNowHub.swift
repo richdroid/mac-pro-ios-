@@ -133,7 +133,7 @@ struct NowPlayingHub: View {
             Group {
                 if pane {
                     // Open flat, a Windows 8.1 hub: the song and its pages as sections (fable-audit-1209 fix 3).
-                    W8Hub(title: playing ? "now playing" : "last played", sections: panels(.column, playing: playing), width: { $0 == 0 ? 420 : 480 })
+                    W8Hub(title: playing ? "now playing" : "last played", sections: panels(.column, playing: playing), width: { $0 == 0 ? 420 : 480 }, start: page)
                 } else {
                     Pager(.pivot, title: playing ? "now playing" : "last played", page: $page, top: 0,
                           panels: panels(sideways ? .short : size == .regular ? .wide : .column, playing: playing))
@@ -196,10 +196,12 @@ private struct StatsPage<C: View>: View {
     let open: Route?
     // Whose it is opens them, as on the song's and the album's own pages.
     var by: Route? = nil
+    // Its name and whose it is over the figures. Not open flat beside "playing", where both stand under the cover already.
+    var named = true
     @ViewBuilder let rest: () -> C
     var body: some View {
         VStack(alignment: .leading, spacing: S.section) {
-            VStack(alignment: .leading, spacing: S.pair) {
+            if named { VStack(alignment: .leading, spacing: S.pair) {
                 if let open {
                     Opens(route: open) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -215,7 +217,7 @@ private struct StatsPage<C: View>: View {
                         .accessibilityHint("Opens the artist")
                 } else if let byline { Text(byline).font(.zune(.body)).foregroundStyle(Z.subtle).lineLimit(1) }
             }
-            .padding(.horizontal, S.margin)
+            .padding(.horizontal, S.margin) }
             rest()
         }
     }
@@ -234,11 +236,12 @@ private struct WhenFigures {
 }
 
 struct SongStats: View {
+    @Environment(\.w8Section) private var w8
     private var stats: NowStats { NowStats.shared }
     private var store: Store { Store.shared }
     var body: some View {
         if let s = store.shown {
-            StatsPage(title: s.title, byline: s.artist, open: .track(s), by: .artist(s.artist)) {
+            StatsPage(title: s.title, byline: s.artist, open: .track(s), by: .artist(s.artist), named: !(w8 && Win.bounds.height >= 500)) {
                 BigFigures(items: [
                     stats.track?.listeners.map { (compact($0), "listeners") },
                     stats.track?.plays.map { (compact($0), "plays on Last.fm") },
@@ -288,7 +291,7 @@ struct ArtistStats: View {
                 if let st = stats.artistStory, !st.top.isEmpty {
                     VStack(alignment: .leading, spacing: S.head) {
                         SectionHead(text: "your top songs")
-                        VStack(spacing: 0) { ForEach(st.top.prefix(5)) { e in EntryRow(e: e, context: "nowtop") } }
+                        VStack(spacing: 0) { ForEach(st.top.prefix(5)) { e in EntryRow(e: e, context: "nowtop", under: e.album) } }
                     }
                     .padding(.horizontal, S.margin)
                 }
@@ -327,16 +330,18 @@ struct AlbumStats: View {
                             ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
                                 let n = counts[t.title.lowercased()] ?? 0
                                 let on = t.title.lowercased() == s.title.lowercased()
+                                // (The accent lifted, as the lists' chosen words are: plain magenta could hardly be read on a warm ground.)
+                                let lit = AnyShapeStyle(Z.magenta.mix(with: .white, by: 0.3))
                                 Opens(route: .track(Scrobble.song(artist: s.artist, title: t.title, album: s.album, image: s.image)), seed: s.art) {
                                 HStack(spacing: S.gap) {
                                     Text("\(i + 1)").font(.zune(size: 22, .light)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 30, alignment: .trailing)
                                     VStack(alignment: .leading, spacing: 4) {
                                         // WP's list item (25.333 px Semilight); the song on now in the accent, never bold (run 157 early review).
                                         // (Open flat a section's list item, 22, as every list there.)
-                                        Text(t.title).font(.zune(size: w8 ? 22 : 25.333, .light)).foregroundStyle(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white)).lineLimit(1)
+                                        Text(t.title).font(.zune(size: w8 ? 22 : 25.333, .light)).foregroundStyle(on ? lit : AnyShapeStyle(.white)).lineLimit(1)
                                             .fliesName(t.title, size: w8 ? 22 : 25.333, .light)
                                         GeometryReader { g in
-                                            Rectangle().fill(on ? AnyShapeStyle(Z.accent) : AnyShapeStyle(.white.opacity(0.5)))
+                                            Rectangle().fill(on ? lit : AnyShapeStyle(.white.opacity(0.5)))
                                                 .frame(width: n > 0 ? max(2, g.size.width * CGFloat(n) / CGFloat(peak)) : 0, height: 3)
                                         }.frame(height: 3)
                                     }

@@ -23,6 +23,8 @@ struct FriendPick: Codable, Hashable, Identifiable, Sendable {
     // the line broke after "plays" and a row's third line was the lone words "this week").
     var who: String { Self.who(friends) }
     var count: String { Self.count(plays) }
+    // The same said shorter, for a narrow row: one friend and how many more (folded "3 more" stood alone on a line of its own).
+    var brief: String { friends.count > 2 ? "\(friends[0]) and \(friends.count - 1) more" : who }
     static func who(_ f: [String]) -> String {
         switch f.count {
         case 0: return ""
@@ -241,6 +243,8 @@ struct MusicRow: View {
     // What ends the last line when there is room for it there ("· 41 plays this week"), else a line of its own, whole: a
     // row's words are never broken in the middle of it.
     var tail: String? = nil
+    // Who, said shorter, where the whole of it needs more than a line.
+    var brief: String? = nil
     let zoom: String
     let what: AppleMusic.What
     let artist: String
@@ -256,9 +260,11 @@ struct MusicRow: View {
                         RowName(title, w8: w8)
                         if let tail {
                             let who = second ?? line
-                            if second != nil { Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
+                            if second != nil { Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading) }
                             ViewThatFits(in: .horizontal) {
                                 Text(who + " · " + tail).lineLimit(1)
+                                VStack(alignment: .leading, spacing: 1) { Text(who).lineLimit(1); Text(tail).lineLimit(1) }
+                                if let brief { VStack(alignment: .leading, spacing: 1) { Text(brief).lineLimit(1); Text(tail).lineLimit(1) } }
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(who).lineLimit(2).multilineTextAlignment(.leading)
                                     Text(tail).lineLimit(1)
@@ -266,8 +272,9 @@ struct MusicRow: View {
                             }
                             .font(ListItem.line(w8)).foregroundStyle(Z.subtle)
                         } else {
-                            Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(second == nil ? 2 : 1).multilineTextAlignment(.leading)
-                            if let second { Text(second).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1).minimumScaleFactor(0.85) }
+                            Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading)
+                            // (Whole, on two lines where it is long: "kestrelbloom is on it…" beside Back folded, run 198.)
+                            if let second { Text(second).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading) }
                         }
                     }
                     Spacer(minLength: 0)
@@ -287,7 +294,7 @@ struct FriendArtistRow: View {
     let p: FriendPick
     var aim = ""
     var body: some View {
-        MusicRow(route: .artist(p.artist), ref: p.art, title: p.artist, line: p.who, tail: p.count, zoom: "fpick|\(p.id)", what: .artist, artist: p.artist, aim: aim)
+        MusicRow(route: .artist(p.artist), ref: p.art, title: p.artist, line: p.who, tail: p.count, brief: p.brief, zoom: "fpick|\(p.id)", what: .artist, artist: p.artist, aim: aim)
     }
 }
 
@@ -315,7 +322,7 @@ struct FriendsListening: View {
                 if !m.songs.isEmpty {
                     section("songs new to you") {
                         Rows(Array(m.songs.prefix(12)), name: "friends.songs") { p in
-                            MusicRow(route: .track(Scrobble.song(artist: p.artist, title: p.title, album: p.album, image: p.image)), ref: p.art, title: p.title, line: p.artist, second: p.who, tail: p.count,
+                            MusicRow(route: .track(Scrobble.song(artist: p.artist, title: p.title, album: p.album, image: p.image)), ref: p.art, title: p.title, line: p.artist, second: p.who, tail: p.count, brief: p.brief,
                                      zoom: "fsong|\(p.id)", what: .song, artist: p.artist, song: p.title)
                         }
                     }

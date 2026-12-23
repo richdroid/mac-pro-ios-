@@ -51,7 +51,7 @@ films_upright() {
   STEPS="aim=row1,0.4,0.75:7 shot:2 tap=0.06,0.04:2 shot:1 aim=row2,0.4,0.8:3 shot:2" film tap-twice-portrait 3 24 -tab 1 -kind 0
   STEPS="aim=row1,0.4,0.75:7 shot:2 tap=0.06,0.04:2 shot:2" film tap-album-portrait 3 16 -tab 1 -kind 1
   # Friends' listening as recommendations (#109): Discover turned back to "friends", down the page, a row's Apple Music.
-  Y=0.6 STEPS="shot:8 sideback:1 shot:3 slow:1 shot:2 fling:1 shot:2 flingback:2 aim=apple1,0.9,0.4:2 shot:3" film friends-walk-portrait 3 34 -hub discover
+  Y=0.6 STEPS="shot:8 sideback:1 shot:3 slow:1 shot:2 fling:1 shot:2 flingback:2 aim=apple1,0.9,0.4:2 shot:4 comeback:2 shot:1 shot:3" film friends-walk-portrait 3 38 -hub discover
   # The heart (#69, the 12-22 audit): loved and unloved quickly, then a send that fails: put back with its note.
   STEPS="aim=heart,0.55,0.35:6 aim=heart,0.55,0.35:1 aim=heart,0.55,0.35:1 shot:1 shot:3" film love-portrait 3 18 -tab 0 -pose track
   STEPS="aim=heart,0.55,0.35:6 shot:1 shot:1 shot:3" film love-fails-portrait 3 16 -tab 0 -pose track -mockLoveFail YES
@@ -101,7 +101,9 @@ films_upright() {
   STEPS="shot:6 aim=tile-now,0.45,0.5:2 shot:3 tap=0.06,0.04:2 shot:2 aim=tile-friends,0.5,0.7:2 shot:3 tap=0.06,0.04:2 shot:2 aim=tile-week,0.8,0.7:2 shot:3 tap=0.06,0.04:2 shot:3" film walk-start-portrait 3 44 -hub home
   STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-portrait 3 16 -hub charts
   STEPS="shot:3 shot:2 shot:4" film collage-pick-portrait 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
-  STEPS="shot:7 aim=range-chart,0.10,0.90:1 shot:3 shot:2 tap=0.06,0.04:2 shot:2 aim=range-report,0.27,0.90:2 shot:3 shot:3" film range-custom-portrait 3 30 -tab 1 -pose weeks
+  # Dates he chooses (run 198: after the chart the script pressed Back, which left Charts for Home, and tapped a tile there):
+  # "from" opened, a day chosen, done; the chart of those days; "any time" again from Charts, and their report.
+  STEPS="shot:7 aim=range-from,0.5,0.76:1 shot:2 tap=0.5,0.72:1 aim=date-done,0.12,0.88:2 shot:2 aim=range-chart,0.10,0.90:1 shot:3 shot:2 aim=any-time,0.7,0.198:1 shot:2 aim=range-report,0.27,0.90:1 shot:3 shot:3" film range-custom-portrait 3 34 -tab 1 -pose weeks
   # Charts' "report": the 12 months he stands on, as a report, and Back to them (12-23). Then an album's song opened from now
   # playing's own album page, its name flying as on the album's page.
   STEPS="shot:7 aimpress=chart-report,0.88,0.19:1 shot:1 shot:3 slow:1 shot:2 tap=0.06,0.04:2 shot:2" film chart-report-portrait 3 26 -tab 1 -period 5
@@ -162,7 +164,7 @@ films_upright() {
   STEPS="shot:6 aim=run1,0.5,0.16:1 shot:1 shot:2 aim=run1,0.5,0.16:1 shot:1 shot:2" film run-open-portrait 3 16 -hub history -panel 1
   # A page left waiting (a biography whose answer is held 25 s), the app left and come back to: its dots run again, and the
   # words fade in when they come.
-  STEPS="shot:6 shot:2 away:1 comeback:3 shot:1 shot:2 shot:3 shot:8" film dots-return-portrait 3 30 -tab 0 -pose bio -mockHold artist.getinfo
+  STEPS="shot:6 shot:2 away:1 comeback:3 shot:1 shot:2 shot:3 shot:8 away:1 comeback:3 shot:2 away:2 comeback:3 shot:3" film dots-return-portrait 3 30 -tab 0 -pose bio -mockHold artist.getinfo
   # The scrobbler's switch thrown off and on again (D3: 0.05 s, all but a cut). Last: the switch is a setting that is kept.
   STEPS="shot:5 aim=toggle,0.5,0.25:1 shot:1 shot:1 aim=toggle,0.5,0.25:1 shot:1 shot:2" film switch-portrait 3 14 -hub scrobbling -panel 1 -scrobbleState connected
 }
@@ -209,7 +211,7 @@ films_folded() {
   STEPS="aim=row1,0.4,0.75:7 shot:2 slow:2 shot:2 open:2 closed:8 shot:1 shot:2 shot:3" film posture-fold-page 1 34 -tab 1 -kind 0
   folded
   STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-tiles 1 64 -hub home -startReset YES
-  Y=0.6 STEPS="shot:8 sideback:1 shot:3 slow:1 shot:2 fling:1 shot:2 aim=apple1,0.8,0.4:2 shot:3" film friends-walk 1 30 -hub discover
+  Y=0.6 STEPS="shot:8 sideback:1 shot:3 slow:1 shot:2 fling:1 shot:2 aim=apple1,0.8,0.4:2 shot:4 comeback:2 shot:1 shot:3" film friends-walk 1 36 -hub discover
   STEPS="aim=heart,0.5,0.4:6 aim=heart,0.5,0.4:1 aim=heart,0.5,0.4:1 shot:1 shot:3" film love 1 18 -tab 0 -pose track
   STEPS="aim=heart,0.5,0.4:6 shot:1 shot:1 shot:3" film love-fails 1 16 -tab 0 -pose track -mockLoveFail YES
   STEPS="fling:7 fling:1 shot:2 tap=0.3,0.085:2 shot:2" film top-tap 1 18 -tab 1
@@ -227,6 +229,11 @@ films_folded() {
   films_typing_ready
   STEPS="aim=lib-search,0.15,0.19:7 shot:4 shot:5 aim=find1,0.4,0.45:1 shot:3 tap=0.895,0.29:2 shot:1 shot:3" film_typed type-search 1 34 -tab 2 -typeDemo glass
   STEPS="aim=tag-field,0.35,0.35:7 shot:4 shot:6 aim=tag-add,0.85,0.35:1 shot:1 shot:3" film_typed type-tag 1 30 -tab 0 -pose tags -typeDemo "night drive"
+  # Folded the keyboard leaves the window wider than tall, which was read as the phone on its side and the page made again without
+  # the box (run 198). The ask at the foot of his page; then search, typed in and swiped away slowly with the keys up, the
+  # library under it on the shelf he left and in its place all the way across.
+  STEPS="aim=ask-field,0.4,0.6:9 shot:4 shot:6 shot:3" film_typed type-ask 1 30 -tab 0 -panel 0 -pose ask -typeDemo "my top song"
+  STEPS="aim=lib-search,0.15,0.19:7 shot:4 shot:5 edgeslow:1 shot:1 shot:3" film_typed search-away 1 28 -tab 2 -typeDemo glass
   STEPS="slow:10 shot:2 fling:2 shot:2 fling:2 shot:2 pull:2 flingback:2 flingback:2" film scroll-now 1 26 -tab 0 -panel 1
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2 flingback:2 flingback:2" film scroll-you 1 30 -tab 0
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2 flingback:2 flingback:2" film scroll-story 1 34 -tab 0 -panel 3
@@ -252,6 +259,9 @@ films_folded() {
   Y=0.6 STEPS="shot:5 side:2 shot:1 hold=0.2,0.41:1 shot:1 shot:1 aim=menu-pin,0.3,0.56:2 shot:1 sideback:2 shot:3" film pin-word 1 24 -hub home
   # The date picker used (#61): a year, a month, a day, then its tick.
   STEPS="shot:6 fling:1 shot:2 tap=0.5,0.62:1 shot:2 shot:2" film date-pick 1 18 -tab 0 -pose date
+  # Dates he chooses, folded (as range-custom-portrait): "from" and its page under the list of stretches, a day, done, the chart
+  # of those days, "any time" again and their report.
+  STEPS="shot:7 slow:1 aim=range-from,0.4,0.67:2 shot:2 tap=0.5,0.62:1 aim=date-done,0.2,0.92:2 shot:2 aim=range-chart,0.2,0.88:1 shot:3 shot:2 aim=any-time,0.25,0.33:1 slow:2 shot:2 aim=range-report,0.5,0.88:1 shot:3 shot:3" film range-custom 1 42 -tab 1 -pose weeks
   # The song on this phone: pause, then next (#70).
   STEPS="shot:6 aim=pause,0.45,0.8:1 shot:2 aim=pause,0.45,0.8:1 shot:2" film transport 1 16 -tab 0 -panel 1 -mockHere YES
   # Rows folded, its place far down kept over a fold (LFMParts.swift; no other film scrolls a list down before the fold):
@@ -315,9 +325,11 @@ films_open() {
   STEPS="shot:4 aim=picker,0.13,0.89:2 shot:2 aim=picker-last,0.13,0.80:2 shot:3" film collage-pick-open 3 16 -tab 1 -kind 0 -pose collage
   # A late stretch on show (12 months), its drop-down opened: every stretch in the list whole, and the first one chosen.
   STEPS="ready=charts-list:4 aim=stretch,0.2,0.265:1 shot:2 aim=stretch-first,0.2,0.27:2 shot:3" film stretch-pick-open 3 16 -tab 1 -period 5 -kind 2
-  STEPS="shot:7 aim=range-chart,0.45,0.564:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2 aim=range-report,0.56,0.564:2 shot:3 shot:3" film range-custom-open 3 30 -tab 1 -pose weeks
-  STEPS="shot:7 aimpress=chart-report,0.36,0.27:1 shot:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2" film chart-report-open 3 24 -tab 1 -period 5
-  STEPS="shot:7 aimpress=now-song2,0.5,0.5:1 shot:1 shot:2 tap=0.948,0.22:2 shot:2" film now-album-song-open 3 20 -hub nowPlaying -panel 3
+  # (As range-custom-portrait: a day chosen in the calendar, the chart, then the report by "any time" again.)
+  STEPS="shot:7 aim=range-from,0.56,0.33:1 shot:2 aim=day-pick,0.66,0.30:1 shot:1 aim=date-done,0.16,0.38:1 shot:2 aim=range-chart,0.45,0.564:1 shot:3 shot:2 aim=any-time,0.337,0.268:1 shot:2 aim=range-report,0.56,0.564:1 shot:3 shot:3" film range-custom-open 3 34 -tab 1 -pose weeks
+  STEPS="shot:7 aimpress=chart-report,0.39,0.332:1 shot:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2" film chart-report-open 3 24 -tab 1 -period 5
+  # The album's section stands at the hub's far end, its songs under two rows of figures: scrolled to first.
+  X=0.62 STEPS="shot:7 slow:1 shot:2 aimpress=now-song2,0.6,0.7:1 shot:1 shot:2 tap=0.948,0.22:2 shot:2" film now-album-song-open 3 22 -hub nowPlaying -panel 3
   STEPS="ready=charts-list:4 aimhold=row1,0.70,0.45:1 shot:2 aim=menu-pin,0.72,0.5:1 shot:1 shot:2 tap=0.948,0.22:2 shot:2 shot:2" film pin-open 3 24 -hub charts
   # A pin made from nothing, open flat (run 185 #9): Start and its far end with no such tile; Charts by its tile, the first
   # row held and pinned, the line at the foot; Back, and Start goes to the new tile; the app closed and opened (without the
@@ -330,7 +342,8 @@ films_open() {
   # Typed, open flat (run 185, 8c): the library's own box, results in the list beside it, the first opened, Back.
   films_typing_ready
   STEPS="aim=lib-field,0.15,0.3:7 shot:4 shot:5 aim=find1,0.7,0.35:1 shot:3 tap=0.948,0.22:2 shot:1 shot:3" film_typed type-search-open 3 34 -tab 2 -typeDemo glass
-  STEPS="shot:6 fling:1 shot:2 tap=0.5,0.62:1 shot:2 shot:2" film date-pick-open 3 18 -tab 0 -pose date
+  # A day chosen in the calendar (it was tapped below the month's last row), then done.
+  STEPS="shot:6 aim=day-pick,0.66,0.30:1 shot:1 shot:1 aim=date-done,0.16,0.38:1 shot:3" film date-pick-open 3 18 -tab 0 -pose date
   STEPS="shot:5 aim=send-now,0.17,0.86:1 shot:1 shot:2 shot:2" film send-now-open 3 14 -hub scrobbling -scrobbleState connected -mockQueue YES
   STEPS="shot:6 aim=preset-the-past-3-days,0.2,0.34:1 shot:1 shot:3" film range-preset-open 3 16 -tab 1 -pose weeks
   # What opens in place, open flat, where Windows 8.1 times it (B18: the others move for 367 ms, what is revealed fades in

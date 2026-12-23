@@ -1202,7 +1202,7 @@ struct WPScroll<Content: View>: View {
     // laid out again at the new width (clamped, often to its top) before it goes: that is written under the new width now,
     // never over the posture it came from.
     @State private var seen: CGFloat = 0
-    // The same, for the rows that are made while the page is scrolled (ClearOfBox).
+    // Where its content begins at rest, for the rows that keep clear of Back (ClearOfBox).
     @State private var down = ScrolledDown()
     // How far the page can scroll, and (run 185, #41: his place lost between folded and upright) a place owed as a share of
     // it: the two are one page in Windows Phone's layout at two widths, so a place kept in one is found in the other as the
@@ -1231,7 +1231,8 @@ struct WPScroll<Content: View>: View {
         // whole, never of each piece.
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
-                VStack { content() }.environment(\.scrolledDown, down).modifier(Compressed(ends: ends))
+                VStack { content() }.environment(\.scrolledDown, down).coordinateSpace(.named(ScrolledDown.space)).modifier(Compressed(ends: ends))
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { down.stands = $0 }
                     .overlay(alignment: .top) { Color.clear.frame(height: 1).id(WPScrollTop.id) }
             }
             .scrollPosition($place)
@@ -1244,9 +1245,10 @@ struct WPScroll<Content: View>: View {
             // scroll of his: that clamp landed in the store over the place he left. A clamp changes no scroll phase, so a
             // place read as a scroll settles is always one he scrolled to (or a panorama landing put it at).
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
-                seen = y; down.y = y
+                seen = y; down.by = y
             }
             .onScrollPhaseChange { old, new in
+                down.moving = new != .idle
                 guard new == .idle, old != .idle, pending == nil, let k = keyed else { return }
                 ScrollKeep.y[k] = seen
                 // Windows Phone's two widths (folded, upright) are one page: the place he scrolled to in one stands for

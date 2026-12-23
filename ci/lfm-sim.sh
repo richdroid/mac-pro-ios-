@@ -264,11 +264,27 @@ hitches() {
   cp "$c/Library/Caches/launch-log.txt" dist/launch-$1.txt 2>/dev/null || true
 }
 
+# Where the app last said a named thing is (aim.txt), as "x y"; waited for up to 10 s, then read again until it has stood
+# still for 1.5 s (8 s at most). Read once as its page was still arriving, the tag page's box was tapped 42 pt above where it
+# came to rest and never took the keyboard (run 198, type-tag-portrait). Nothing printed if the app never says.
+aim_read() { awk -v k="$2" '$1==k{p=$2" "$3} END{print p}' "$1/Library/Caches/aim.txt" 2>/dev/null; }
+aim_still() {
+  local c=$1 k=$2 n=0 same=0 xy="" was
+  while [ $n -lt 20 ]; do xy=$(aim_read "$c" "$k"); [ -n "$xy" ] && break; sleep 0.5; n=$((n + 1)); done
+  [ -z "$xy" ] && return 0
+  n=0
+  while [ $same -lt 3 ] && [ $n -lt 16 ]; do
+    sleep 0.5; was=$xy; xy=$(aim_read "$c" "$k"); n=$((n + 1))
+    if [ "$xy" = "$was" ]; then same=$((same + 1)); else same=0; fi
+  done
+  echo "$xy"
+}
+
 # Where the app says a named thing is (Caches/aim.txt), as "x y"; NAME,X,Y falls back to X Y after 10 s, and says so.
 aim_at() {
-  local film=$1 an=${2%%,*} c n=0 xy=""
+  local film=$1 an=${2%%,*} c xy=""
   c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null)
-  while [ $n -lt 20 ]; do xy=$(awk -v k="$an" '$1==k{p=$2" "$3} END{print p}' "$c/Library/Caches/aim.txt" 2>/dev/null); [ -n "$xy" ] && break; sleep 0.5; n=$((n + 1)); done
+  xy=$(aim_still "$c" "$an")
   if [ -z "$xy" ]; then xy=$(echo "${2#*,}" | tr , ' '); echo "AIM MISSING $film $an" >> dist/lands.txt; else echo "AIM $film $an $xy" >> dist/lands.txt; fi
   echo "$xy"
 }
@@ -343,10 +359,9 @@ film() {
       # waited for up to 10 s; aim=NAME,X,Y falls back to X,Y if it never says (run 172: the folded tap at (0.4, 0.62) fell
       # in the gap above "top artists" after a layout change, and four folded films never opened a page).
       # aimpress is the same with the finger held 0.35 s (short of a hold), so the press itself is seen: the tilt, W8's pointerDown.
-      aim|aimpress) c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null); n=0; xy=""; an=${arg%%,*}
-        while [ $n -lt 20 ]; do xy=$(awk -v k="$an" '$1==k{p=$2" "$3} END{print p}' "$c/Library/Caches/aim.txt" 2>/dev/null); [ -n "$xy" ] && break; sleep 0.5; n=$((n + 1)); done
+      aim|aimpress) c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null); an=${arg%%,*}; xy=$(aim_still "$c" "$an")
         if [ -z "$xy" ]; then xy=$(echo "${arg#*,}" | tr , ' '); [ "$xy" = "$an" ] && xy="0.4 0.75"; echo "::warning::AIM MISSING $name $an, tapped $xy"; echo "AIM MISSING $name $an" >> dist/lands.txt
-        else echo "aim $name $an at $xy after $((n / 2)) s"; echo "AIM $name $an $xy" >> dist/lands.txt; fi
+        else echo "aim $name $an at $xy"; echo "AIM $name $an $xy" >> dist/lands.txt; fi
         $D "$DEVICE" touch $xy $([ $cmd = aimpress ] && echo 0.35 || echo 0.05) || echo "tap failed";;
       # A place pressed 0.35 s and let go.
       press) $D "$DEVICE" touch ${arg%,*} ${arg#*,} 0.35 || echo "press failed";;
