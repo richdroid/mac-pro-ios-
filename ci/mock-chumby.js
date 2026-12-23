@@ -315,6 +315,8 @@ http.createServer((q, s) => { if (q.url.startsWith('/ios/icon/')) return appIcon
 for (const p of [9061, 9062, 9063, 9064, 9065, 9066, 9067, 9068, 9069, 9070, 9071, 9072]) http.createServer((q, s) => macRoutes(q, s, () => p === 9061 ? macStatus.replace(/"macNotifications":\s*\d+/, '"macNotifications":0') : macStatus)).listen(p, '127.0.0.1');
 // The Mac's troubles, a port each (mock-link.js): restarting, busy, a dead connection, one slow page, music that stops answering.
 require('./mock-link.js')((q, s) => macRoutes(q, s, liveMacStatus, liveMacLive), (q, k) => mockScreen(q, k));
+// What stood between this app and his phone (mock-land.js, 9151 to 9157).
+require('./mock-land.js')((q, s) => macRoutes(q, s, liveMacStatus, liveMacLive), () => macStatus, (q, k) => mockScreen(q, k));
 // 12-12, Claude's sign-in (claude-auth.js on the bridge): 9081 signed in, 9082 ending in two days, 9083 needing sign-in
 // (with its Status banner row), 9084 the sheet's sign-in going through (signed in after the code), 9085 a code that didn't work.
 const authSignedAt = {};

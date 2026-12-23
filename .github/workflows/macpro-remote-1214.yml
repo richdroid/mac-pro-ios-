@@ -3,7 +3,7 @@ name: Mac Pro polish (macpro-remote-1214)
 # app that only opens on the Mac); a film pushing into From iPhone and back, and one fetching a file into Quick Look.
 on:
   push:
-    branches: [macpro-remote-1214]
+    branches: [macpro-remote-1214, macpro-land-1223]
   workflow_dispatch:
 permissions:
   contents: write
@@ -65,9 +65,15 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p dist
-          xcrun swiftc -swift-version 5 -parse-as-library Shared/Phrases.swift Sources/MacReach.swift ci/link-tests.swift -o /tmp/link-tests > dist/link-tests.log 2>&1 \
+          xcrun swiftc -swift-version 5 -parse-as-library Shared/Phrases.swift Sources/MacReach.swift Sources/MacReply.swift ci/link-tests.swift -o /tmp/link-tests > dist/link-tests.log 2>&1 \
             && /tmp/link-tests >> dist/link-tests.log 2>&1 || echo "reachability tests failed" >> dist/PROBLEMS.txt
+          node ci/wire-stand.js > dist/wire-stand.log 2>&1 & STAND=$!; sleep 3
+          /tmp/link-tests lanes >> dist/link-tests.log 2>&1 || echo "connection tests failed" >> dist/PROBLEMS.txt
+          kill $STAND 2>/dev/null
           cat dist/link-tests.log
+          xcrun swiftc -swift-version 5 -parse-as-library Sources/AppOpening.swift ci/launch-tests.swift -o /tmp/launch-tests > dist/launch-tests.log 2>&1 \
+            && /tmp/launch-tests >> dist/launch-tests.log 2>&1 || echo "launch tests failed" >> dist/PROBLEMS.txt
+          cat dist/launch-tests.log
           xcrun swiftc -swift-version 5 -parse-as-library Sources/MusicRules.swift ci/music-tests.swift -o /tmp/music-tests > dist/music-tests.log 2>&1 \
             && /tmp/music-tests >> dist/music-tests.log 2>&1 || echo "music tests failed" >> dist/PROBLEMS.txt
           cat dist/music-tests.log
@@ -116,8 +122,8 @@ jobs:
         run: |
           mkdir -p sim-app dist
           ditto -x -k MacPro-sim.zip sim-app
-          # A commit tagged [link films] films only the Mac in trouble (linkfilms), whatever the posture.
-          case "$MSG" in *"[link films]"*) SET=link ;; *) SET=all ;; esac
+          # A commit tagged [link films] films only the Mac in trouble (linkfilms), [land films] only landfilms, whatever the posture.
+          case "$MSG" in *"[link films]"*) SET=link ;; *"[land films]"*) SET=land ;; *) SET=all ;; esac
           APP=sim-app/MacPro.app bash ci/mp-films.sh ${{ matrix.posture }} $SET
       - name: Publish
         if: always()
@@ -133,7 +139,7 @@ jobs:
           # Any touch that failed, or the grant, fails the posture, with what was on screen instead under each one; and a
           # posture with no pictures is never a success.
           state=${{ job.status }}; [ -s dist/PROBLEMS.txt ] && state=failure
-          n=$(ls dist/*.png 2>/dev/null | wc -l | tr -d ' '); least=40; case "$MSG" in *"[link films]"*) least=12 ;; esac; [ "$n" -lt $least ] && state=failure
+          n=$(ls dist/*.png 2>/dev/null | wc -l | tr -d ' '); least=40; case "$MSG" in *"[link films]"*|*"[land films]"*) least=12 ;; esac; [ "$n" -lt $least ] && state=failure
           { echo "$GITHUB_SHA $state $POSTURE ($n shots, $(ls dist/*.mp4 2>/dev/null | wc -l | tr -d ' ') films)"; cat dist/PROBLEMS.txt 2>/dev/null; } > status-$POSTURE.txt
           for f in shots-$POSTURE.zip films-$POSTURE.zip logs-$POSTURE.zip status-$POSTURE.txt; do
             for i in 1 2 3; do gh release upload macpro-remote-1214 "$f" --clobber && break; sleep 15; done

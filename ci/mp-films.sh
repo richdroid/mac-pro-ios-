@@ -3,7 +3,7 @@
 # One job per posture, side by side (round 6: all three in one job took 2 h 40 min). Leaves dist/*.png, *.mp4, *.log and,
 # for every touch that didn't land, a line in dist/PROBLEMS.txt with what was on screen instead, and a picture of it.
 POSTURE=${1:-folded}
-# "link": only the films of the Mac in trouble (linkfilms), about a quarter of an hour.
+# "link": only the films of the Mac in trouble (linkfilms), about a quarter of an hour. "land": only landfilms, about ten minutes.
 SET=${2:-all}
 set +e
 mkdir -p dist
@@ -67,6 +67,20 @@ seek() {
     $D "$DEVICE" drag $x ${Y1:-0.8} $x ${Y2:-0.22} 0.5; sleep 0.8
   done
   echo "none of $* after 27 drags"; return 1
+}
+# seekonly X ID: seek without the tap at its end. swiperow ID: a slow drag to the left along ID's own row, to half way.
+seekonly() {
+  local IFS=$' \t\n' k
+  for k in $(seq 1 28); do
+    $D "$DEVICE" tree > $TREE 2>&1; has "$2" && return 0
+    $D "$DEVICE" drag $1 ${Y1:-0.8} $1 ${Y2:-0.22} 0.5; sleep 0.8
+  done
+  echo "no $2 after 28 drags"; return 1
+}
+swiperow() {
+  local IFS=$' \t\n' p
+  p=$(spot "$1"); [ -n "$p" ] || { echo "no spot $1"; return 1; }
+  set -- $p; $D "$DEVICE" drag $1 $2 $(awk -v x=$1 'BEGIN{print x - 0.3 > 0.03 ? x - 0.3 : 0.03}') $2 0.6
 }
 # again LABEL: a tap tried for up to 15 s (a menu's and a question's items reach the tree some seconds after they show).
 again() { local IFS=$' \t\n' k; for k in 1 2 3 4 5 6; do $D "$DEVICE" tap "$1" > /dev/null 2>&1 && { echo "tapped $1 at try $k"; return 0; }; sleep 1; done; echo "no $1 in 6 tries"; return 1; }
@@ -185,7 +199,7 @@ posture() {
   # Everything's parts opened in place (folded, upright; open flat in the card beside): macOS patches with Check for
   # updates asked and run; then the dashboard's Bridge row opened and its Restart asked (the question left up).
   PRE=10 GAP=3 film everything-parts$x $d 16 "!seek 0.3 part.oclp;!seek 0.3 health.macos.check;!again 'Check now'" -tab 5 -openLink macproapp://health
-  PRE=10 GAP=3 film everything-links$x $d 4 "!seek 0.3 part.bridge;!seek 0.3 link.bridge;!seek 0.3 link.bridge.details;!seek 0.3 link.bridge.restart" -tab 5 -openLink macproapp://health
+  PRE=10 GAP=3 film everything-links$x $d 4 "!seek 0.3 part.bridge;!seek 0.3 link.bridge;!seek 0.3 link.bridge.restart" -tab 5 -openLink macproapp://health
   # A link restarted for real: asked, its key waiting, "Starting", then up again with "Started just now".
   PRE=10 GAP=3 film link-restart$x $d 24 "!seek 0.3 part.bridge;!seek 0.3 link.public;!seek 0.3 link.public.restart;!answer 'Restart Public link?' Restart" -tab 5 -openLink macproapp://health
   # The merged macOS & updates page: from Status's row, and with an upgrade waiting (it leads with Upgrade), scrolled.
@@ -291,7 +305,7 @@ linkfilms() {
   PORT=9104 PRE=2 film link-dead-status$x $d 28 "" -tab 0
   PORT=9105 PRE=2 film link-slowpage$x $d 56 "" -tab 5 -openLink macproapp://control/storage
   PORT=9106 PRE=2 film link-music-quiet$x $d 36 "" -tab 6
-  PORT=9107 PRE=10 GAP=8 film link-speaker$x $d 8 "tap switch.speaker;!again 'Let HK Invoke Go';tap switch.speaker" -tab 6
+  PORT=9107 PRE=10 GAP=8 film link-speaker$x $d 8 "tap switch.speaker;tap switch.speaker" -tab 6
   PORT=9108 PRE=10 GAP=6 film link-end$x $d 14 "tap music.end;!answer 'End the session?' 'End Session'" -tab 6
   PORT=9109 PRE=2 film link-music-flow$x $d 46 "" -tab 6
   PORT=9109 PRE=2 film link-sound$x $d 28 "" -tab 5
@@ -304,6 +318,41 @@ linkfilms() {
   PORT=9113 PRE=2 film music-no-speaker$x $d 14 "" -tab 6
   PORT=9199 PRE=2 film link-away$x $d 44 "" -tab 6
   PORT=9199 PRE=2 film link-away-status$x $d 44 "" -tab 0
+  PORT=9001
+}
+# What the outside read held the app for (12-23, ci/mock-land.js, a port each). Judged by:
+#   land-open-unlisted  never "is open": a question mark, "doesn’t list VLC as open", in grey, gone after 6 s
+#   land-open-unheard   the same, "hasn’t answered since"; never a tick
+#   land-gone           Receipts says "That folder isn’t there any more.", the file "That isn’t on the Mac any more."
+#   land-speaker        "That speaker isn’t paired with the Mac any more.", the speaker shown as before
+#   land-admin          "Needs admin: run it on the Mac.", nothing about this iPhone's account
+#   land-message        after 25 s: "this may have been sent", the box empty; Put It Back fills it
+#                       (dist/mock.log: "typed into the session" once)
+#   land-door           "The Mac dashboard is restarting." until it lets the phone in at 60 s; never "doesn’t recognise"
+#   land-apple          Sign In: "can’t sign in to Apple from here yet", no wait, never "stopped answering"
+#   land-check          Installed, Update waiting and the patcher's rows there; Check now: "Checking…" at once, "Checked:
+#                       nothing new", then Check now again (dist/mock.log: "Software Update asked" once)
+#   land-storage        Open Storage under the folders, opening Storage; the risk line under macOS updates
+#   land-facts          a link's address and process on the one tap
+#   land-swipe          a login swiped away by its Delete, the other still there
+#   land-idle-note      nothing playing: what Lyrics and the speaker are for, on the card, nothing cut
+landfilms() {
+  local d=$1 x=$2
+  date; echo "land films $x"
+  PORT=9151 PRE=9 film land-open-unlisted$x $d 16 "!seek 0.7 apps.launch 'Launch another app';!again VLC" -tab 1 -pose apps
+  PORT=9152 PRE=9 film land-open-unheard$x $d 44 "!seek 0.7 apps.launch 'Launch another app';!again VLC" -tab 1 -pose apps
+  PORT=9153 PRE=9 GAP=3 film land-gone$x $d 4 "tap files.folder.Receipts;tap 'files.onmac.setlist.txt';!again 'Open on the Mac'" -tab 5 -pose files
+  PORT=9153 PRE=12 GAP=3 film land-speaker$x $d 4 "tap sound.output.hk" -tab 5 -pose sound
+  PORT=9153 PRE=10 GAP=3 film land-admin$x $d 4 "!seek 0.3 'Chumby link';tap Restart;!answer 'Restart Chumby link?' Restart" -tab 5 -openLink macproapp://control/startup
+  PORT=9154 PRE=11 GAP=2 film land-message$x $d 4 "tap 'Message the session';!typing run;tap Send;!sleep 28;tap session.putback" -tab 2 -pose session
+  PORT=9155 PRE=2 film land-door$x $d 72 "" -tab 6
+  PORT=9156 PRE=9 GAP=3 film land-apple$x $d 5 "tap apple.signin;tap apple.email;!typing a@b.co;tap apple.password;!typing abcd;tap apple.go" -tab 1
+  PORT=9157 PRE=10 GAP=3 film land-check$x $d 16 "!seek 0.3 macos.checknow" -tab 0 -pose macosrow -openLink macproapp://macos
+  PORT=9157 PRE=10 GAP=3 film land-storage$x $d 5 "!seek 0.3 upgrade.storage" -tab 5 -pose upgrade-room
+  PORT=9001 PRE=10 GAP=3 film land-facts$x $d 3 "!seek 0.3 link.bridge" -tab 5 -openLink macproapp://control/links
+  # From the name to the left and no further than half the row: its Delete shows, then is pressed.
+  PORT=9001 PRE=9 GAP=3 film land-swipe$x $d 4 "!seekonly 0.3 logins.fill.Google;!swiperow logins.row.Google;tap Delete" -tab 5 -ciLogins Apple,Google -findBack YES
+  PORT=9001 shot land-idle-note$x $d 11 -tab 6 -pose consoleboard
   PORT=9001
 }
 # After a rotation: one launch, unfilmed, before the posture's first shot (round 2's first open flat launch was not
@@ -320,16 +369,19 @@ xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 5 > /dev/
 case $POSTURE in
 folded)
   [ $SET = link ] && linkfilms 1 "" ||
+  { landfilms 1 ""; [ $SET = land ]; } ||
   posture 1 "" 0.479 0.59 "Lease renewal.pdf" 0.25 0.55 0.33 0.66 0.07 0.2 0.25 ;;
 portrait)
   dh_ready open || true; sleep 5
   $D "$DEVICE" rotate 1 || true; sleep 5; warm
-  linkfilms 3 -portrait
-  [ $SET = link ] ||
+  [ $SET = land ] || linkfilms 3 -portrait
+  [ $SET = link ] || landfilms 3 -portrait
+  [ $SET = link ] || [ $SET = land ] ||
   posture 3 -portrait 0.40 0.567 setlist.txt 0.30 0.42 0.23 0.594 0.05 0.2 0.2 ;;
 open)
   dh_ready open || true; sleep 5; warm
   [ $SET = link ] && linkfilms 3 -open ||
+  { landfilms 3 -open; [ $SET = land ]; } ||
   posture 3 -open 0.688 0.359 "Lease renewal.pdf" 0.15 0.60 0.16 0.84 0.071 0.6 0.25 ;;
 esac
 [ "$MP_SET" = installs ] && { date; exit 0; }
