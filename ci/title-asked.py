@@ -13,15 +13,18 @@ import re, sys
 name = sys.argv[1]
 want = [s for s in (sys.argv[2] if len(sys.argv) > 2 else '').split(',') if s]
 goes = sys.argv[3] if len(sys.argv) > 3 else ''
-# The films that choose an episode by hand: Episode 3's row in the Remote's list, and the key for the one after S1 E2.
-if not want and re.match(r'(eprow-tap|next-back)-', name): want = ['S1 E3']
+# The key for the episode after S1 E2. (A row tapped in the Remote's list is whichever row a finger can reach in that posture:
+# the page is held to the row the app says was tapped, never to a fixed one; open upright it is Episode 4.)
+if not want and name.startswith('next-back-'): want = ['S1 E3']
+taps = name.startswith('eprow-tap-')
 def read(path):
     try: return open(path).read().splitlines()
     except Exception: return []
 log = read('dist/tv-%s-swipe.log' % name)
 out = []
 asks = [(i, m.group(1), bool(m.group(2))) for i, l in enumerate(log) for m in [re.search(r' title asked: (.*?)(, chosen)?$', l)] if m]
-if want and not asks: out.append('no title page was asked for')
+if (want or taps) and not asks: out.append('no title page was asked for')
+if taps and asks and not any(' row tapped S' in l for l in log): out.append('no row was tapped')
 for n, (i, line, chosen) in enumerate(asks):
     end = asks[n + 1][0] if n + 1 < len(asks) else len(log)
     says = [m.group(1) for l in log[i:end] for m in [re.search(r' title page says (S\d+ E\d+)$', l)] if m]

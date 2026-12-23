@@ -352,6 +352,19 @@ struct TitlePage: View {
             ScrollView { page }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
+                // Where the page's words stop being seen: the tab bar's top, open upright.
+                .onGeometryChange(for: CGRect.self) { g in var r = g.frame(in: .global); r.size.height -= g.safeAreaInsets.bottom; return r } action: { seen.rect = $0 }
+                // After a failure the page ticks the next stream by itself: brought up when the tab bar covers it (gate A on
+                // r34, open: 4K HDR ticked half behind the bar). In sight already, nothing moves.
+                .onChange(of: st.chosen) { _, c in
+                    guard let c, !st.failed.isEmpty, !st.failed.contains(c) else { return }
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 350_000_000)
+                        guard st.chosen == c, carry.phase != .held, let row = tickedRow.rect, let page = seen.rect, row.maxY > page.maxY - 6,
+                              let s = st.streams.first(where: { $0.token == c }) else { return }
+                        withAnimation(.snappy(duration: 0.35)) { sp.scrollTo(s.id, anchor: UnitPoint(x: 0.5, y: 0.6)) }
+                    }
+                }
                 // The build's film of an episode's row thrown from this page ("-openEpisodes YES", under a pose): the episodes
                 // opened as his tap opens them, and the second one brought where a finger can take it. The list is closed
                 // when the page opens, so the row was never there to throw (r33: "no card position for pagerow-throw").
@@ -367,6 +380,9 @@ struct TitlePage: View {
                 }
         }
     }
+    // Where the ticked stream's row is, and what of the page is in sight; kept without drawing anything.
+    @State private var tickedRow = FrameBox()
+    @State private var seen = FrameBox()
     // What the card's pill says for a start that failed, read off the start itself: kept by the page a step later, the pill
     // showed the last failure's word first ("Didn’t start" for 0.15 s before "Can’t reach the TV": gate A on r33).
     static func failWord(_ s: TVModel.Starting?) -> String {
@@ -455,7 +471,7 @@ struct TitlePage: View {
     }
     var ringOn: Bool {
         guard st.sentToken != nil, let s = model.starting, s.token == st.sentToken, s.title == st.cardItem.title, !s.failed, !s.landed else { return false }
-        return !model.isOnTV(st.cardItem, st.target.source)
+        return !playsHere
     }
     // The start going on now, unless it is the one before this page's last throw: that one's failure stays on the lip until the
     // new throw has landed there, and is not this throw's.
@@ -755,9 +771,10 @@ struct TitlePage: View {
         // froze mid-air).
         FlickMeter.shared.released("thrown", speed: Double(hypot(v.width, v.height)), hand: carry.rest)
         FlickAttempt.lastV = v
-        FlickAttempt.lastFlight = carry.flightPlan(v).dur
+        let plan = carry.flightPlan(v)
+        FlickAttempt.lastFlight = plan.off
         FlickAttempt.released("thrown", v: v)
-        m.takeOff(flight: carry.flightPlan(v).dur)
+        m.takeOff(flight: plan.dur)
         send?()
         FlickClock.current.mark("sent-in-release")
         // The build's called-off start ("-callOffAfter <s>", under a pose only): what pulling the lip down does, that long
@@ -967,6 +984,7 @@ struct TitlePage: View {
                         st.sentToken = s.token; st.sentAt = Date(); st.playedAt = nil
                         Thrower.sendStream(model, item: st.cardItem, stream: s, list: st.streams, velocity: v, avoid: st.failed.subtracting([s.token]), startOver: st.startOver, picked: true)
                     }
+                    .background { if s.token == st.chosen { Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tickedRow.rect = $0 } } }
                     // For the build's page films: where the second stream is, so a finger can pick it, then flick the card.
                     .shotSpot(s == shown.dropFirst().first ? "stream" : "", pose: UserDefaults.standard.string(forKey: "pose") ?? "-")
                 }

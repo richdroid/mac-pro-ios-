@@ -191,6 +191,9 @@ struct Lip: View {
             })
             trailing(now)
         }
+        // A failure's words, picture and key come and go in one step: as it cleared, the lip said "Home" beside the film's
+        // picture and a fading "Try again" (gate A on r34, open: shelf-lost-late-upright 55.685 s).
+        .transaction(value: model.starting?.failed == true) { $0.animation = nil }
         .padding(.leading, 8).padding(.trailing, 6)
         .frame(height: Self.height)
         .background { LipGlass() }

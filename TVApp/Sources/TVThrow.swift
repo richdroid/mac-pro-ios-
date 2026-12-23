@@ -44,28 +44,56 @@ enum ThrowRules {
 
 // A flight as worked out for one release: where the card ends (its offset), how long it takes, its lean and turn, how far
 // it goes, the speed he let go at, and where it left from.
-struct ThrowFlight: Equatable { let to: CGSize; let dur: Double; let lean: CGFloat; let spin: Double; let dist: CGFloat; let speed: CGFloat; let center: CGPoint }
+// `off`: the moment its bottom edge passes the top of the screen, which is when it has left the phone and what the TV is
+// told; the card flies on a little beyond it (`dur`), so it is still moving as it goes. `bottom`: that edge at the end.
+struct ThrowFlight: Equatable { let to: CGSize; let dur: Double; let lean: CGFloat; let spin: Double; let dist: CGFloat; let speed: CGFloat; let center: CGPoint; let off: Double; let bottom: CGFloat }
 
 extension ThrowRules {
     // The flight a release at `v` makes from where the card is (`center`, in the window; `offset` from its rest; `card`
-    // its size at rest, drawn at `scale` and `tilt`), until the whole card is past the screen's top edge (`top`). Worked
-    // out without starting it: the send that leaves in the release tells the TV how long the card takes to go
-    // (FlickReceipt: `flight`), and the hand then flies exactly this (Carry.fly), so the time sent is the time flown.
-    static func flight(v: CGSize, center: CGPoint, offset: CGSize, card: CGSize, scale: CGFloat, tilt: Double, top: CGFloat) -> ThrowFlight {
+    // its size at rest, drawn at `scale` and `tilt`), until the whole card is past the top of the display. Worked out without
+    // starting it: the send that leaves in the release tells the TV when the card is gone (FlickReceipt: `flight`), and the
+    // hand then flies exactly this (Carry.fly).
+    // `top` is the display's own edge, 0 in the window, in every posture. It was the top of the app's root view, which open
+    // upright sits under an 82 pt bar: every upright throw stopped with its last 40 pt showing beside the clock, hung there
+    // and vanished (gate A on r34). A parameter only so a test can fly it to that edge again.
+    static func flight(v: CGSize, center: CGPoint, offset: CGSize, card: CGSize, scale: CGFloat, tilt: Double, top: CGFloat = 0) -> ThrowFlight {
         let sp = sqrt(v.width * v.width + v.height * v.height)
         // His line: straight up when let go nearly still or not going up, else his own lean, at most 35 degrees.
         var lean: CGFloat = 0
         if sp >= 120, v.height < -60 { lean = max(-maxLean, min(maxLean, v.width / -v.height)) }
-        // Until the whole card (turned, at its size now) is past the screen's top edge.
-        let half = max(card.width, card.height) * scale * 0.6
-        let rise = max(40, center.y - top + half + 8)
+        let spin = max(-maxSpin, min(maxSpin, tilt + Double(v.width) / 1500 * maxSpin))
+        // Until the whole card, turned and at the size it has by then, is past the display's top edge, and its margin more.
+        let rise = max(40, center.y - top + halfHeight(card, scale: scale * endScale, tilt: spin) + clearBy)
         let to = CGSize(width: offset.width + lean * rise, height: offset.height - rise)
         let dist = rise * sqrt(1 + lean * lean)
         let speed = max(sp, floorSpeed)
         // The curve opens at 1.3 times its average speed: started at his speed, it takes 1.3 x distance / speed.
         let dur = min(flightMax, max(flightMin, Double(1.3 * dist / speed)))
-        let spin = max(-maxSpin, min(maxSpin, tilt + Double(v.width) / 1500 * maxSpin))
-        return ThrowFlight(to: to, dur: dur, lean: lean, spin: spin, dist: dist, speed: sp, center: center)
+        // Its bottom edge along the way (it shrinks and turns on the same curve it rises on), against the display's edge.
+        func bottom(_ k: Double) -> CGFloat {
+            center.y - rise * k + halfHeight(card, scale: scale * (1 - (1 - endScale) * k), tilt: tilt + (spin - tilt) * k)
+        }
+        var a = 0.0, b = 1.0
+        for _ in 0..<30 { let m = (a + b) / 2; if bottom(along(m)) > 0 { a = m } else { b = m } }
+        return ThrowFlight(to: to, dur: dur, lean: lean, spin: spin, dist: dist, speed: sp, center: center, off: b * dur, bottom: bottom(1))
+    }
+    // How far past the edge the card's bottom ends: enough for its shadow, and for it to be moving still as it leaves.
+    static let clearBy: CGFloat = 16
+    // The size it ends at, against its size as he let go.
+    static let endScale: CGFloat = 0.9
+    // Half the height of a card as it stands, turned.
+    static func halfHeight(_ card: CGSize, scale: CGFloat, tilt: Double) -> CGFloat {
+        let r = abs(tilt) * .pi / 180
+        return (card.height * cos(r) + card.width * sin(r)) * scale / 2
+    }
+    // The flight's curve, as Carry.fly draws it (SwiftUI's timingCurve of the same four numbers): how far along it is at a
+    // share of its time.
+    static let curve = (x1: 0.25, y1: 0.325, x2: 0.7, y2: 0.88)
+    static func along(_ time: Double) -> Double {
+        func at(_ t: Double, _ p: Double, _ q: Double) -> Double { 3 * (1 - t) * (1 - t) * t * p + 3 * (1 - t) * t * t * q + t * t * t }
+        var a = 0.0, b = 1.0
+        for _ in 0..<30 { let m = (a + b) / 2; if at(m, curve.x1, curve.x2) < time { a = m } else { b = m } }
+        return at((a + b) / 2, curve.y1, curve.y2)
     }
     // The build's fast-throw films only ("-throwSpeed 2400", under a pose; never on his phone): the simulator's finger
     // lets go at 200 to 400 pt/s whatever path it is given, so the fast flight went unseen in three postures of four

@@ -15,6 +15,10 @@ struct Case { let name: String; let screen: CGSize; let card: CGSize; let center
 let cases = [
     Case(name: "folded, page card", screen: CGSize(width: 420, height: 912), card: CGSize(width: 187, height: 280), center: CGPoint(x: 210, y: 300), scale: 0.9),
     Case(name: "upright open, page card low", screen: CGSize(width: 884, height: 1200), card: CGSize(width: 260, height: 390), center: CGPoint(x: 442, y: 760), scale: 0.95),
+    // As logged in r34's films: the page's card let go at the lip's height, and a shelf's poster from the foot of the screen.
+    Case(name: "upright, flick-upright", screen: CGSize(width: 669, height: 951), card: CGSize(width: 260, height: 390), center: CGPoint(x: 334, y: 113), scale: 0.72),
+    Case(name: "upright, shelf-throw", screen: CGSize(width: 669, height: 951), card: CGSize(width: 126, height: 189), center: CGPoint(x: 82, y: 514), scale: 0.93),
+    Case(name: "upright, a big card thrown low", screen: CGSize(width: 669, height: 951), card: CGSize(width: 368, height: 552), center: CGPoint(x: 334, y: 700), scale: 1.03),
     Case(name: "flat, shelf poster", screen: CGSize(width: 1200, height: 884), card: CGSize(width: 120, height: 180), center: CGPoint(x: 300, y: 420), scale: 1.0),
     Case(name: "sideways, stream row", screen: CGSize(width: 912, height: 420), card: CGSize(width: 380, height: 64), center: CGPoint(x: 456, y: 250), scale: 1.0),
     Case(name: "in the lip already", screen: CGSize(width: 420, height: 912), card: CGSize(width: 187, height: 280), center: CGPoint(x: 210, y: 40), scale: 0.7),
@@ -35,10 +39,19 @@ for c in cases {
         let want = min(ThrowRules.flightMax, max(ThrowRules.flightMin, 1.3 * Double(f.dist) / max(speed, Double(ThrowRules.floorSpeed))))
         check(near(f.dur, want, 1e-9), "\(c.name): \(speed) pt/s takes the distance over the speed (\(f.dur) against \(want))")
         check(Double(f.speed) == speed, "\(c.name): the speed kept is the one he let go at")
-        // The whole card is past the top edge at the end: its middle is above the edge by more than its longest half.
+        // The whole card is past the display's top at the end, by its own numbers, and is said to be.
         let endY = c.center.y + (f.to.height - off.height)
-        let half = max(c.card.width, c.card.height) * c.scale * 0.6
-        check(endY + half <= 0, "\(c.name): \(speed) pt/s ends with the card off the top (\(endY) + \(half))")
+        let edge = endY + ThrowRules.halfHeight(c.card, scale: c.scale * ThrowRules.endScale, tilt: f.spin)
+        check(edge < 0 && abs(edge - f.bottom) < 0.01, "\(c.name): \(speed) pt/s ends with the card off the top (its bottom edge at \(edge), said \(f.bottom))")
+        // Told gone when it goes: its edge at the top at that moment, a hair before the end, and moving.
+        let k = ThrowRules.along(f.off / f.dur)
+        let then = c.center.y + (f.to.height - off.height) * k + ThrowRules.halfHeight(c.card, scale: c.scale * (1 - (1 - ThrowRules.endScale) * k), tilt: f.spin * k)
+        check(abs(then) < 0.5 && f.off <= f.dur && f.off > f.dur * 0.75, "\(c.name): \(speed) pt/s is off the top when the TV is told it is (\(then) pt at \(f.off) of \(f.dur) s)")
+        let pace = Double(f.dist) * (ThrowRules.along(min(1, f.off / f.dur + 0.01)) - ThrowRules.along(f.off / f.dur - 0.01)) / 0.02 / f.dur
+        check(pace > 150, "\(c.name): \(speed) pt/s, still moving as it goes (\(pace) pt/s)")
+        // To the old edge (82, the root view's top under the upright bar), the same throw stops in sight, and shows as that.
+        let old = ThrowRules.flight(v: v, center: c.center, offset: off, card: c.card, scale: c.scale, tilt: 0, top: 82)
+        check(old.bottom > 0, "\(c.name): flown to 82, the card's bottom edge is still on the screen (\(old.bottom))")
         // Asked twice, the same answer: what the send tells the TV (asked in the release) is what the hand then flies.
         let again = ThrowRules.flight(v: v, center: c.center, offset: off, card: c.card, scale: c.scale, tilt: 0, top: 0)
         check(again == f, "\(c.name): the same release gives the same flight")
@@ -65,6 +78,7 @@ for lean in [-2.0, -0.7, -0.3, 0.0, 0.3, 0.7, 2.0] {
     check(abs(f.lean) <= ThrowRules.maxLean + 1e-9, "lean \(lean) is held to 35 degrees (\(f.lean))")
     check(near(Double(f.lean), max(-0.7, min(0.7, lean)), 1e-6), "lean \(lean) is his own line up to the limit (\(f.lean))")
     check(abs(f.spin) <= ThrowRules.maxSpin, "the turn is held to 14 degrees")
+    check(f.bottom < 0, "leaning \(lean) and turned \(f.spin) degrees, the whole card is off the top (\(f.bottom))")
     check(f.dur >= ThrowRules.flightMin && f.dur <= ThrowRules.flightMax, "a leaning throw is held to the same limits")
 }
 // A release not going up (still, sideways, down) is flown straight up.

@@ -10,14 +10,25 @@ typealias Step = (Send, TVBridge.Say) async throws -> [String: Any]
 let lost = URLError(.networkConnectionLost), no: Double = -1
 let heat = MediaItem(title: "Heat", id: "tt7654320")
 @MainActor func film(playing: Bool, file: String? = nil) -> TVStatus.Session {
-    .init(playing: playing, description: ["Heat"], position: 1_800_000, duration: 10_200_000, sampledAt: Date().timeIntervalSince1970 * 1000 + 60_000, streamFile: file)
+    .init(playing: playing, description: ["Heat"], position: 1_800_000, duration: 10_200_000, streamFile: file)
 }
+@MainActor var keep: [TVModel] = []
 @MainActor func world(_ session: TVStatus.Session? = nil) -> TVModel {
-    let m = TVModel(); TVModel.current = m
-    TVBridge.tv = TVStatus(session: session); TVBridge.sends = []; TVBridge.saysGot = true
+    let m = TVModel(); TVModel.current?.callOff(); TVModel.current = m; keep.append(m)
+    TVBridge.tv = TVStatus(session: session); TVBridge.sends = []; TVBridge.saysGot = true; HandFeel.felt = []
+    // The TV as it stood before he threw: read a moment ago.
+    m.status = TVBridge.tv; if m.status?.session != nil { m.status?.session?.sampledAt = Date().timeIntervalSince1970 * 1000 - 500 }
     NextUp.shared.series = nil; NextUp.metas = [:]; PlayedStream.files = [:]
     return m
 }
+// How it ended for him: landed (once), the words on the lip, or nothing said at all.
+@MainActor func out(_ m: TVModel) -> String {
+    let n = HandFeel.felt.filter { $0 == "landed" }.count
+    if n > 1 { return "landed \(n) times" }
+    if let st = m.starting, st.failed { return st.note ?? "Didn’t start" }
+    return n == 1 ? "landed" : m.starting == nil ? "quiet" : "still \(m.starting?.phase ?? "sending")"
+}
+let touch = "Lost touch with the TV", never = "That didn’t reach the TV"
 @MainActor var starts: Int { TVBridge.sends.filter { !$0.again }.count }
 let s0 = StremioStream(token: "s0", description: "Heat.1080p.A"), s1 = StremioStream(token: "s1", description: "Heat.1080p.B")
 @MainActor func run(_ m: TVModel, ago: Double = 0, again: Bool = false, byHand: Bool = true, stream: StremioStream = s0, switching: Bool = false, _ a: @escaping Step) async {
@@ -28,9 +39,15 @@ let s0 = StremioStream(token: "s0", description: "Heat.1080p.A"), s1 = StremioSt
     #else
     m.startStream(item: heat, stream: stream, list: [s0, s1], receipt: ["id": "flick-1"], velocity: .zero, again: again, thrownAt: Date().addingTimeInterval(-ago), byHand: byHand, switching: switching)
     #endif
+    // The app reads the TV as it goes, start or no start.
+    let polls = Task { @MainActor in while !Task.isCancelled { await m.load(); try? await Task.sleep(nanoseconds: 250_000_000) } }
     await m.shelfStart?.value
+    polls.cancel()
 }
 func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token": "s0", "again": true] : ["ok": true, "token": "s0", "again": true, "ago": agoMs] }
+
+// Whether the TV has it on, on a reading taken now.
+@MainActor func on(_ m: TVModel, _ i: MediaItem) -> Bool { m.status = TVBridge.tv; return m.isOnTV(i, .stremio) }
 
 @MainActor func tests() async {
     // H1. Thrown, the phone put away, the film played and stopped (or paused) with the TV's own remote, the app opened 40 s
@@ -43,13 +60,13 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
                 say("playing"); return oldYes(ms)
             }
             check(starts == 1, "H1: a film he has \(what) is not put on again by the app coming back\(mac) (\(starts) starts)")
-            check(!m.said.contains("landed"), "H1: and nothing is felt for it (\(what)\(mac))")
+            check(out(m) != "landed", "H1: and nothing is felt for it (\(what)\(mac))")
         }
     }
     do {
         let m = world(film(playing: true))
         await run(m, ago: 40) { s, say in say("got"); if s.n == 1 { say("player"); throw lost }; say("playing"); return oldYes(37_000) }
-        check(starts == 1 && m.said == ["landed"], "H1: still playing as he comes back, it lands, once (\(m.said))")
+        check(starts == 1 && out(m) == "landed", "H1: still playing as he comes back, it lands, once (\(out(m)))")
     }
     do {
         let m = world(film(playing: true))
@@ -66,12 +83,12 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
     for (mac, ms) in [("", 60_000.0), (", a Mac that doesn't say when", no)] {
         let m = world()
         await run(m) { s, say in if s.n == 1 { throw lost }; say("got"); if s.again { say("playing"); return oldYes(ms) }; say("player"); say("playing"); return ["ok": true, "token": "s0"] }
-        check(starts == 2 && m.said == ["landed"], "his throw, its first send lost, an earlier start of that film a minute ago\(mac): it is sent as itself and lands (\(TVBridge.sends.count) sends, \(m.said))")
+        check(starts == 2 && out(m) == "landed", "his throw, its first send lost, an earlier start of that film a minute ago\(mac): it is sent as itself and lands (\(TVBridge.sends.count) sends, \(out(m)))")
     }
     for was in ["Stopped", "no answer"] {
         let m = world()
         await run(m) { s, say in if s.n == 1 { throw lost }; say("got"); if s.again { throw TVBridge.Reanswer(was: was == "Stopped" ? CancellationError() : TVBridge.TVDown(reason: "tv-no-answer"), ago: 60) }; say("playing"); return ["ok": true, "token": "s0"] }
-        check(m.said == ["landed"], "his throw, its first send lost, an earlier one ended \(was) a minute ago: it is sent as itself (\(m.said))")
+        check(out(m) == "landed", "his throw, its first send lost, an earlier one ended \(was) a minute ago: it is sent as itself (\(out(m)))")
     }
     // "Try again" is his press: what ended before it is not its answer, also when its own line drops on the way.
     for drop in [false, true] {
@@ -80,7 +97,7 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
             if drop, s.n == 1 { throw lost }
             say("got"); if s.again { say("playing"); return oldYes(9_000) }; say("player"); say("playing"); return ["ok": true, "token": "s0"]
         }
-        check(starts == 1 && m.said == ["landed"], "\"Try again\"\(drop ? ", its line dropped once," : "") over a start that ended before the press: one new start (\(starts), \(m.said))")
+        check(starts == 1 && out(m) == "landed", "\"Try again\"\(drop ? ", its line dropped once," : "") over a start that ended before the press: one new start (\(starts), \(out(m)))")
     }
     // H3. The Mac restarted in the middle: it knows nothing. The app says it has been heard; a Mac that is told so starts
     // nothing; the old one takes the question for the throw (a start).
@@ -92,27 +109,59 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
             TVBridge.sends.append(Send(n: 99, body: [:])); say("playing"); return ["ok": true, "token": "s0"]
         }
         check(starts == 1, "H3: a bridge restarted in the middle of a start gives one start (\(starts))")
-        check(m.said == ["forgotten"], "H3: and what became of it is said, with the way on (\(m.said))")
+        check(out(m) == touch, "H3: and what became of it is said, with the way on (\(out(m)))")
     }
     do {
         let m = world()
         await run(m) { s, say in
             say("got"); if s.n == 1 { say("sent"); throw lost }
-            Task { @MainActor in try? await Task.sleep(nanoseconds: 200_000_000); TVBridge.tv.session = film(playing: true) }
+            // His starts take about 10 s from the link to the picture (gate B on r35, F3).
+            Task { @MainActor in try? await Task.sleep(nanoseconds: 10_000_000_000); TVBridge.tv.session = film(playing: true) }
             throw TVBridge.Over()
         }
-        check(m.said == ["landed"], "H3: the film coming up after all, it lands (\(m.said))")
+        check(out(m) == "landed", "H3: the film coming up after all, it lands (\(out(m)))")
     }
     do {
         let m = world()
         await run(m) { s, say in if s.n == 1 { throw lost }; say("got"); say("player"); say("playing"); return ["ok": true, "token": "s0"] }
-        check(TVBridge.sends.last?.body["heard"] == nil && m.said == ["landed"], "never told it was heard when it wasn't: the throw goes through (\(m.said))")
+        check(TVBridge.sends.last?.body["heard"] == nil && out(m) == "landed", "never told it was heard when it wasn't: the throw goes through (\(out(m)))")
+    }
+    // F1 (gate B on r35). He throws Y, then X; X's first send is lost, and Y ends on the Mac just after, under the token X has
+    // too (s0: a place in a list). X is his last word: it goes, and it lands on its own film.
+    do {
+        let m = world()
+        await run(m) { s, say in
+            if s.n == 1 {
+                TVBridge.tv = TVStatus(session: .init(description: ["Another Film"], position: 1000, duration: 6_000_000), lastStart: .init(result: "ok", token: "s0", at: Date().timeIntervalSince1970 * 1000 + 200))
+                try? await Task.sleep(nanoseconds: 900_000_000); throw lost
+            }
+            say("got"); if s.again, s.n == 2 { throw TVBridge.Unseen() }
+            say("player"); TVBridge.tv = TVStatus(session: film(playing: true)); say("playing"); return ["ok": true, "token": "s0"]
+        }
+        check(starts == 2 && out(m) == "landed", "F1: another film's ending under the same token never takes his throw's place (\(TVBridge.sends.count) sends, \(out(m)))")
+        check(!HandLog.lines.contains { $0.contains("the line went after it had played") } || out(m) == "landed", "F1: nor is it taken as played")
+    }
+    do {
+        // The same status over his own film, his line lost: the reading that names it lands it, once.
+        let m = world()
+        await run(m) { s, say in
+            if s.n == 1 { say("got"); try? await Task.sleep(nanoseconds: 1_300_000_000)
+                TVBridge.tv = TVStatus(session: film(playing: true), lastStart: .init(result: "ok", token: "s0", at: Date().timeIntervalSince1970 * 1000)); try? await Task.sleep(nanoseconds: 900_000_000); throw lost }
+            say("got"); say("playing"); return oldYes(500)
+        }
+        check(TVBridge.sends.count == 1 && out(m) == "landed", "his own, by the reading that names it, with nothing asked again (\(TVBridge.sends.count) sends, \(out(m)))")
+    }
+    do {
+        // Lost twice: the send, and the new one after the old answer. It never got there, and that is said.
+        let m = world()
+        await run(m) { s, say in if !s.again { throw lost }; say("got"); say("playing"); return oldYes(60_000) }
+        check(out(m) == never, "a throw lost twice over is said, never let go as played (\(out(m)))")
     }
     // Hours later: nothing sent, and no word about a film that may have played.
     do {
         let m = world(); m.away = true
         await run(m, ago: 3 * 3600) { s, say in throw lost }
-        check(TVBridge.sends.count == 1 && m.said == ["quiet"], "opened hours after a throw that was never heard: quiet (\(m.said))")
+        check(TVBridge.sends.count == 1 && out(m) == "quiet", "opened hours after a throw that was never heard: quiet (\(out(m)))")
     }
     // H5. Another stream of the film that is on, through the throw's own door.
     #if !OLD
@@ -144,10 +193,32 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
         await thrown(m3, s1, picked: true)
         check(TVBridge.sends.count == 1, "H5: put on at the TV, no file named: the stream he chooses goes")
     }
+    #if !OLD
+    do {
+        // F2. Forty minutes since the last reading the app kept (only its clock had run): at 0.176 then, 0.412 now.
+        let m = world(film(playing: true, file: "Heat.1080p.A"))
+        m.status?.session?.sampledAt = Date().timeIntervalSince1970 * 1000 - 40 * 60_000
+        TVBridge.answer = { s, say in say("got"); say("playing"); return ["ok": true, "token": "s1"] }
+        await thrown(m, s1, picked: true)
+        let at = TVBridge.sends.first?.body["resume"] as? Double ?? -1
+        check(abs(at - 0.412) < 0.002, "F2: another stream of a playing film goes at the spot he is at now (\(at))")
+        // In its last minutes: no spot of ours, and never from the top.
+        let m2 = world(.init(playing: true, description: ["Heat"], position: 10_000_000, duration: 10_200_000, streamFile: "Heat.1080p.A"))
+        await thrown(m2, s1, picked: true)
+        check(TVBridge.sends.first?.body["restart"] == nil && TVBridge.sends.first?.body["switch"] as? Bool == true, "F2: in its last minutes it goes with no spot, and not from the top")
+        // The Mac restarted since: it can't name the file, and the one he threw last is what is on.
+        let m3 = world(film(playing: true)); PlayedStream.set("tt7654320/", s0.description)
+        await thrown(m3, s0, picked: true)
+        check(TVBridge.sends.isEmpty, "H5: his own stream thrown again, the Mac unable to name it: the film isn't started over")
+        await thrown(m3, s1, picked: true)
+        check(TVBridge.sends.count == 1, "H5: and another one goes")
+    }
+    #endif
     do {
         // The reading in hand names Heat all along: only the Mac's word lands a switch.
         let m = world(film(playing: true, file: "Heat.1080p.A"))
         var st = TVModel.Starting(title: "Heat", token: "s1"); st.since = Date().addingTimeInterval(-3); st.switching = true
+        TVBridge.tv.session?.sampledAt = Date().timeIntervalSince1970 * 1000; m.status = TVBridge.tv
         check(!m.names(TVBridge.tv, st), "H5: a reading of the film doesn't land another stream of it")
         st.landed = true
         check(m.names(TVBridge.tv, st), "H5: landed on the Mac's word, the reading takes over")
@@ -159,30 +230,32 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
         let meta = StremioMeta(episodes: eps); NextUp.metas["tt1234567"] = meta
         NextUp.shared.series = .init(imdb: "tt1234567", title: "Sample Show", art: "", current: "tt1234567:1:2")
         func ep(_ n: Int) -> MediaItem { MediaItem(title: "Sample Show", id: NextUp.link("tt1234567", "tt1234567:1:\(n)"), kind: "series") }
-        check(m.isOnTV(ep(3), .stremio), "H2: E3 is on, by the reading")
-        check(!m.isOnTV(ep(2), .stremio), "H2: E2 is not, whatever the looked-up series still says")
+        check(on(m, ep(3)), "H2: E3 is on, by the reading")
+        check(!on(m, ep(2)), "H2: E2 is not, whatever the looked-up series still says")
+        m.status = TVBridge.tv
         check(TitleState.episodeOnTV(item: ep(1), meta: meta, model: m)?.episode == 3, "H2: the page follows to E3, not to the one before")
         // The other way round: E3 thrown over E2 and landed; the lookup still at E2 or gone ahead.
         NextUp.shared.series = nil
-        check(m.isOnTV(ep(3), .stremio), "H2: with the show not looked up")
+        check(on(m, ep(3)), "H2: with the show not looked up")
         // No season and episode in the reading: the looked-up series is all there is.
         TVBridge.tv.session?.season = nil; TVBridge.tv.session?.episode = nil
         NextUp.shared.series = .init(imdb: "tt1234567", title: "Sample Show", art: "", current: "tt1234567:1:2")
-        check(m.isOnTV(ep(2), .stremio) && !m.isOnTV(ep(3), .stremio), "H2: a reading with no number goes by the series")
+        check(on(m, ep(2)) && !on(m, ep(3)), "H2: a reading with no number goes by the series")
         // Another show of the same name's list is no word on this one.
         TVBridge.tv.session = .init(description: ["Another Show"], show: "Another Show", season: 1, episode: 3); NextUp.shared.series = nil
-        check(!m.isOnTV(ep(3), .stremio), "H2: another show's S1 E3 is not this one's")
+        check(!on(m, ep(3)), "H2: another show's S1 E3 is not this one's")
         // One episode marked, never two: the Mac's word that this session is E2 marks E2 alone.
         NextUp.shared.series = .init(imdb: "tt1234567", title: "Sample Show", art: "", current: "tt1234567:1:3")
         TVBridge.tv.session = .init(description: ["Sample Show"], show: "Sample Show", season: 1, episode: 3)
         m.heardAs = ("tt1234567", "tt1234567:1:2", TVModel.mark(TVBridge.tv.session!))
-        check((1...4).filter { m.isOnTV(ep($0), .stremio) }.count == 1, "H2: one episode is marked as playing, never two")
+        check((1...4).filter { on(m, ep($0)) }.count == 1, "H2: one episode is marked as playing, never two")
         TVBridge.tv.session?.season = nil; TVBridge.tv.session?.episode = nil
-        check(m.isOnTV(ep(2), .stremio) && !m.isOnTV(ep(3), .stremio), "H2: with no number in the reading, the Mac's word for the session stands, for that one alone")
+        check(on(m, ep(2)) && !on(m, ep(3)), "H2: with no number in the reading, the Mac's word for the session stands, for that one alone")
         m.heardAs = nil
         // S1 E12's start is not named by a reading of S1 E1.
         TVBridge.tv.session = .init(description: ["Sample Show"], sampledAt: Date().timeIntervalSince1970 * 1000 + 9000, show: "Sample Show", season: 1, episode: 1)
         var st = TVModel.Starting(title: "Sample Show", line: "S1 E12", token: "s0"); st.landed = true
+        m.status = TVBridge.tv
         check(!m.names(TVBridge.tv, st), "H2: S1 E1 on the TV doesn't name a throw of S1 E12")
     }
     // An episode the show's list lacks: the one he chose, never the one playing.
@@ -192,8 +265,28 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
         let e = TitleState.resumeEpisode(item: MediaItem(title: "The Bear", id: NextUp.link("tt14452776", "tt14452776:2:15"), kind: "series"), meta: meta, model: m, chosen: true)
         check(e?.id == "tt14452776:2:15", "a chosen S2 E15 the list lacks stays S2 E15 (\(e?.id ?? "none"))")
         TVBridge.tv.session?.episode = 15
-        let on = TitleState.episodeOnTV(item: MediaItem(title: "The Bear", id: "tt14452776", kind: "series"), meta: meta, model: m)
-        check(on?.episode == 15, "and playing on the TV, it is the one the page is on (\(on.map { "\($0.episode)" } ?? "none"))")
+        m.status = TVBridge.tv
+        let bear = TitleState.episodeOnTV(item: MediaItem(title: "The Bear", id: "tt14452776", kind: "series"), meta: meta, model: m)
+        check(bear?.episode == 15, "and playing on the TV, it is the one the page is on (\(bear.map { "\($0.episode)" } ?? "none"))")
+    }
+    // "1080p for tv" (Richard, 11-13): what the page and a shelf offer by themselves.
+    do {
+        _ = world()
+        let a = StremioStream(token: "s0", description: "A.1080p"), b = StremioStream(token: "s1", description: "B.1080p"), uhd = StremioStream(token: "s2", description: "C.2160p", quality: "4K"), hd = StremioStream(token: "s3", description: "D.720p", quality: "720p")
+        let list = [a, b, uhd, hd]
+        check(ShelfSend.best(list)?.token == "s0", "the first 1080p first")
+        check(ShelfSend.best(list, avoid: ["s0", "s1"])?.token == "s3", "both 1080p failed: 720p, not 4K")
+        check(TitleState.preferred(list, key: "", avoid: ["s0", "s1"])?.token == "s3", "and so on the title page, after a failure")
+        check(ShelfSend.best([uhd, a])?.token == "s0", "4K at the top of the list: 1080p all the same")
+        check(ShelfSend.best(list, avoid: ["s0", "s1", "s3"])?.token == "s2", "only 4K left: 4K")
+        check(ShelfSend.best([uhd])?.token == "s2", "nothing but 4K: 4K")
+        var unnamed = uhd; unnamed.quality = nil; unnamed.name = "4K HDR"
+        check(ShelfSend.best([unnamed, hd])?.token == "s3", "4K known by its name alone")
+        PlayedStream.set("tt7654320/", "C.2160p")
+        check(TitleState.preferred(list, key: "tt7654320/")?.token == "s2", "the 4K he used last for this film is still his")
+        let m = world(); TVBridge.answer = { s, say in say("got"); say("playing"); return ["ok": true, "token": "s2"] }
+        Thrower.sendStream(m, item: heat, stream: uhd, list: list, velocity: .zero, picked: true); await m.shelfStart?.value
+        check(TVBridge.sends.first?.body["token"] as? String == "s2", "a 4K row he picks goes as he picked it")
     }
     // H6. The failure's words, changed by the first reading that comes after them.
     #if !OLD
@@ -201,7 +294,7 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
         func words(_ s: TVStatus, readAfter: Bool = true, why: String = TVModel.unreachedWord) -> String? {
             let m = world(); TVBridge.tv = s
             var st = TVModel.Starting(title: "Heat", token: "s0"); st.failed = true; st.note = why; st.againWhy = why
-            m.starting = st; m.failure = (UUID(), Date()); m.tvReadAt = Date().addingTimeInterval(readAfter ? 1 : -1)
+            m.status = s; m.starting = st; m.failure = (UUID(), Date()); m.tvReadAt = Date().addingTimeInterval(readAfter ? 1 : -1)
             m.settleFailure(s); return m.starting?.note
         }
         check(words(TVStatus()) == TVModel.lostWord, "H6: the TV answers and isn't starting it: it didn't reach the TV")
