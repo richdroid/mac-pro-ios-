@@ -1,0 +1,134 @@
+import Foundation
+import CoreGraphics
+
+// What stands around the functions extract.py cuts out: a Mac that answers what the test says, a TV that shows what the
+// test says, and a count of what was sent. Nothing here decides anything about a throw.
+struct Animation { static func easeOut(duration: Double) -> Animation { Animation() } }
+func withAnimation<T>(_ a: Animation, _ f: () throws -> T) rethrows -> T { try f() }
+struct MediaItem: Hashable {
+    var title: String, subtitle = "", art = "", id = "", kind = "movie", progress: Double? = nil
+    var isYouTube: Bool { kind == "youtube" }
+    var stremioRef: (type: String, imdb: String, video: String?)? {
+        if id.hasPrefix("stremio:///detail/") {
+            let p = id.dropFirst(18).split(separator: "/").map(String.init)
+            guard p.count >= 2 else { return nil }
+            return (p[0], p[1], p.count > 2 ? p[2].removingPercentEncoding : nil)
+        }
+        return id.hasPrefix("tt") ? (kind == "series" ? "series" : "movie", id, nil) : nil
+    }
+}
+struct StremioStream: Hashable {
+    var token: String, description = "", quality: String? = "1080p", dubbed: Bool? = nil, stalled: Bool? = nil
+    var isPick: Bool { token.isEmpty }
+}
+struct StremioEpisode: Hashable { let id: String, season: Int, episode: Int, name: String, thumb: String }
+struct StremioMeta { var about = ""; var episodes: [StremioEpisode] }
+struct RecentFlick { var title: String, art: String, imdb: String, type: String, video: String?, episode: String?, at: Date }
+@MainActor final class RecentFlicks { static let shared = RecentFlicks(); var list: [RecentFlick] = []; func add(_ r: RecentFlick) { list.insert(r, at: 0) } }
+enum MediaSource { case stremio, mint }
+struct FlickTarget { let item: MediaItem; let source: MediaSource; var lineage = UUID(); init(item: MediaItem, source: MediaSource) { self.item = item; self.source = source } }
+struct MediaRow { var title: String, items: [MediaItem] }
+@MainActor final class BrowseStore { static let s = BrowseStore(); static func shared(_ m: MediaSource) -> BrowseStore { s }; var rows: [MediaRow] = [] }
+@MainActor final class NextUp {
+    struct Series: Equatable { let imdb: String, title: String, art: String, current: String }
+    static let shared = NextUp()
+    static var metas: [String: StremioMeta] = [:]
+    static func cached(_ i: String) -> StremioMeta? { metas[i] }
+    static func link(_ imdb: String, _ video: String) -> String { "stremio:///detail/series/\(imdb)/" + video.replacingOccurrences(of: ":", with: "%3A") }
+    var series: Series?
+    func forget() {}
+}
+@MainActor enum PlayedStream { static var files: [String: String] = [:]; static func set(_ k: String, _ f: String) { files[k] = f }; static func file(_ k: String) -> String? { files[k] } }
+@MainActor enum TriedStreams { static var last: [String]? }
+@MainActor final class HeardBox { var yes = false; var stepped = false; var unheard = false; var noMac = false; var asked = 0; var ever = false }
+@MainActor enum HandLog { static var lines: [String] = []; static func note(_ s: String) { lines.append(s) } }
+@MainActor final class FlickClock { static var current = FlickClock(); static func begin() {}; func mark(_ s: String) {}; func finished() {} }
+enum FlickReceipt {
+    static func stamped(_ b: [String: Any]) -> [String: Any] { b }
+    static func thrown(_ b: [String: Any], velocity v: CGSize) -> [String: Any] { b }
+    static func again(_ b: [String: Any]?) -> [String: Any]? { b }
+    @MainActor static func drop(_ id: String) {}
+}
+@MainActor enum FlickAttempt { static func takeReceipt() -> [String: Any]? { ["id": UUID().uuidString, "title": "Heat"] } }
+@MainActor final class StreamCache { static let shared = StreamCache(); func forget(type: String, imdb: String, video: String) {}; func streams(type: String, imdb: String, video: String, again: Bool) async -> [StremioStream]? { nil } }
+@MainActor enum ShelfSend { static var restart: String?; static func best(_ l: [StremioStream], avoid: Set<String> = []) -> StremioStream? { l.first } }
+@MainActor final class TitleState {}
+
+struct TVStatus: Equatable {
+    struct Session: Equatable {
+        var pkg = "com.stremio.one", playing = true, description: [String] = [], position: Double? = nil, duration: Double? = nil, sampledAt: Double? = nil
+        var show: String? = nil, season: Int? = nil, episode: Int? = nil, streamFile: String? = nil, streamOf: String? = nil
+        var showName: String { show ?? description.first ?? "" }
+        var seasonEpisode: (season: Int, episode: Int)? { if let season, let episode { return (season, episode) }; return nil }
+        static func sameName(_ a: String, _ b: String) -> Bool { !a.isEmpty && a.lowercased() == b.lowercased() }
+        func isShow(_ t: String) -> Bool { Self.sameName(showName, t) }
+    }
+    struct Start: Equatable { var imdb: String?, video: String?, token: String?, phase: String? }
+    struct LastStart: Equatable { var result: String?, token: String?, at: Double? }
+    var online = true, app: String? = nil, session: Session? = nil, starting: Start? = nil, lastStart: LastStart? = nil
+}
+
+// The Mac, as the test has it: each send in turn is handed to `answer`, which says the steps and then the end.
+struct Send { let n: Int; let body: [String: Any]; var again: Bool { body["again"] != nil } }
+enum TVBridge {
+    struct Unseen: Error {}
+    struct Covered: Error {}
+    struct Over: Error {}
+    struct NoStreams: Error {}
+    struct DidNotStart: Error {}
+    struct Gone: Error {}
+    struct TVDown: Error { let reason: String }
+    struct Reanswer: Error { let was: Error; var ago: Double? = nil }
+    enum Reach: Equatable { case none, old, up(starting: Bool, seen: Bool) }
+    @MainActor static var saysGot = true, firstWordWithin = 3.0, sends: [Send] = [], tv = TVStatus()
+    typealias Say = @MainActor (String) -> Void
+    @MainActor static var answer: (Send, Say) async throws -> [String: Any] = { _, _ in throw URLError(.networkConnectionLost) }
+    @MainActor static var reachable = Reach.up(starting: false, seen: false)
+    @MainActor static func reach(id: String?, imdb: String?, timeout: TimeInterval = 4) async -> Reach { reachable }
+    @MainActor static func status(timeout: TimeInterval) async -> TVStatus? { tv }
+    // "got" opens the line, as the real one's first word does; every other word is a step.
+    @MainActor static func playStream(_ body: [String: Any], timeout: TimeInterval = 60, opened: @escaping @MainActor (Bool) -> Void, phase: @escaping @MainActor (String) -> Void) async throws -> Data {
+        let s = Send(n: sends.count + 1, body: body)
+        sends.append(s)
+        let a = try await answer(s) { w in if w == "got" { opened(true) } else { phase(w) } }
+        opened(true)
+        return try JSONSerialization.data(withJSONObject: a)
+    }
+}
+
+// The model's own state, and what it was told to say or feel, in order.
+@MainActor final class TVModel {
+    struct Starting: Equatable {
+        var title: String, art = "", line: String? = nil, phase: String? = nil, since = Date(), failed = false, played = false, landed = false, switching = false, token: String? = nil
+        var note: String? = nil, againWhy: String? = nil, unheard = false, lands: String? = nil
+    }
+    enum Resend { case press, join }
+    static weak var current: TVModel?
+    static let unreachedWord = "Can’t reach the TV", lostWord = "That didn’t reach the TV"
+    var said: [String] = []
+    var starting: Starting?, startingTarget: FlickTarget?, shelfStart: Task<Void, Never>?, resend: ((Resend) -> Void)?
+    var status: TVStatus? { TVBridge.tv }
+    var staleStatus = false, reachable = true, endedLost = false, played: UUID?, away = false, unheard = false
+    var heardAs: (imdb: String, video: String?, mark: String)?, failure: (id: UUID, at: Date)?, tvReadAt = Date.distantPast
+    var videoIsCurrent: Bool { status?.session != nil }
+    static func mark(_ s: TVStatus.Session) -> String { s.description.joined() }
+    func beginStart(_ s: Starting, target: FlickTarget) { shelfStart?.cancel(); startingTarget = target; starting = s; played = nil; endedLost = false }
+    func standIn(_ a: String) {}
+    func startPhase(_ p: String) { starting?.phase = p }
+    func startPlayed(_ w: LandRule.Word) { guard starting?.landed == false else { return }; said.append("landed"); starting?.landed = true; starting?.played = true; played = startingTarget?.lineage }
+    func hasPlayed(_ l: UUID) -> Bool { played == l }
+    func wasAway(since d: Date) -> Bool { away }
+    func load() async { tvReadAt = Date() }
+    func playsNow(_ item: MediaItem, tries: Int = 3) async -> Bool { for _ in 0..<tries { await load(); if isPlayingOnTV(item, .stremio) { return true }; try? await Task.sleep(nanoseconds: 60_000_000) }; return false }
+    func sameUnheard(_ item: MediaItem, token: String) -> Bool { unheard }
+    private func end(_ s: String) { said.append(s); starting = nil }
+    func endQuietly() { end("quiet") }
+    func clearStart() { end("quiet") }
+    func startLost() { endedLost = true; end("lost") }
+    func startForgotten() { endedLost = true; end("forgotten") }
+    func startUnreached() { end("unreached") }
+    func startTVDown(_ r: String?) { end("down \(r ?? "touch")") }
+    func startCovered() { end("covered") }
+    func failStart(_ r: String) { end("failed \(r)") }
+    func startFailed(tokens: [String]) { end("didn’t start") }
+}

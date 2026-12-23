@@ -257,7 +257,8 @@ extension TVBridge {
     }
     // The ended start's answer heard again (asked `again`, the Mac's line carries `again: true`): what it was, kept, so a
     // "Try again" that hears an old failure knows the earlier start is over and may send afresh, once.
-    struct Reanswer: Error { let was: Error }
+    // `ago`: seconds since that start ended, from a Mac that says (r35).
+    struct Reanswer: Error { let was: Error; var ago: Double? = nil }
     // The start of a stream, followed as the Mac reports it: a line as the TV wakes, as Stremio opens, as its player
     // comes up and as the film plays, then the answer. A Mac from before this answers once, at the end, in the old way,
     // and that's taken as it always was. Each line goes to `phase` as it comes; `opened` says which kind of answer it is.
@@ -305,12 +306,12 @@ extension TVBridge {
                 // The Mac was reached and the TV was not: its own reason kept (tv-offline, tv-link, tv-slow…).
                 else { said = TVDown(reason: j["reason"] as? String ?? "tv-no-answer") }
                 // An old answer heard again is marked as that (never an `unseen`, which is about now).
-                if j["again"] as? Bool == true, !(said is Unseen) { throw Reanswer(was: said) }
+                if j["again"] as? Bool == true, !(said is Unseen) { throw Reanswer(was: said, ago: (j["ago"] as? Double).map { $0 / 1000 }) }
                 throw said
             }
         }
-        // Cut off before the answer.
-        throw TVIntentError.noAnswer
+        // Cut off before the answer, however tidily the connection was closed: a line lost, and asked about as one.
+        throw URLError(.networkConnectionLost)
     }
     // What a whole answer means, as `post` reads it.
     private static func answer(_ d: Data, code: Int?) throws -> Data {

@@ -547,7 +547,8 @@ import CoreHaptics
 @MainActor enum Thrower {
     // A Stremio title at an episode or a film, with the stream the card carries.
     static func sendStream(_ model: TVModel, item: MediaItem, stream: StremioStream, list: [StremioStream], velocity: CGSize, avoid: Set<String> = [], startOver: Bool? = nil,
-                           receipt given: [String: Any]?? = nil, again asked: Bool = false, thrownAt: Date = Date(), byHand: Bool = true) {
+                           receipt given: [String: Any]?? = nil, again asked: Bool = false, thrownAt: Date = Date(), byHand: Bool = true,
+                           picked: Bool = false, switching given2: Bool? = nil) {
         // The throw's receipt: the caller's, else the one this release holds.
         let receipt = given ?? FlickAttempt.takeReceipt()
         // The same stream thrown again within two minutes of a throw of it that ended with no answer from the Mac (the
@@ -556,7 +557,10 @@ import CoreHaptics
         // Playing on the TV now: nothing to send. Paused, it goes like any throw (gate B on r32, H2): the Mac plays it on
         // if its player is still up, and starts it where he was if it was left behind the home screen. No bare play key
         // from here: that went to whichever app held the media keys.
-        if !again, model.isPlayingOnTV(item, .stremio) {
+        // `picked`: he chose this stream himself. Another one than the TV has on takes its place, at the spot he is at
+        // (`switch`: gate B on r34, H5); settled at the throw, and the same for its "Try again".
+        let switching = given2 ?? model.isOtherStream(item, stream, picked: picked, among: list)
+        if !again, !switching, model.isPlayingOnTV(item, .stremio) {
             HandLog.note("send already-on")
             FlickClock.current.mark("already-on"); FlickClock.current.finished()
             if let id = receipt?["id"] as? String { FlickReceipt.drop(id) }
@@ -575,11 +579,11 @@ import CoreHaptics
             let fresh = how == .press && (!AgainRule.maySend(age: Date().timeIntervalSince(thrownAt), startingThere: false) || model.endedLost)
             if fresh, card != nil { card?["id"] = UUID().uuidString }
             Thrower.sendStream(model, item: item, stream: stream, list: list, velocity: .zero, avoid: avoid, startOver: startOver, receipt: .some(card), again: !fresh,
-                               thrownAt: fresh ? Date() : thrownAt, byHand: how == .press)
+                               thrownAt: fresh ? Date() : thrownAt, byHand: how == .press, switching: switching)
         }
-        HandLog.note("send play-stream \(stream.token) \(item.stremioRef?.video ?? item.stremioRef?.imdb ?? item.id)" + (again ? " (try again: asked how the earlier one went)" : ""))
+        HandLog.note("send play-stream \(stream.token) \(item.stremioRef?.video ?? item.stremioRef?.imdb ?? item.id)" + (switching ? " (in place of the stream that is on)" : "") + (again ? " (try again: asked how the earlier one went)" : ""))
         if startOver == true, let r = item.stremioRef { ShelfSend.restart = r.imdb + "/" + (r.video ?? "") }
-        model.startStream(item: item, stream: stream, list: list, receipt: receipt, velocity: velocity, avoid: avoid, again: again, thrownAt: thrownAt, byHand: byHand)
+        model.startStream(item: item, stream: stream, list: list, receipt: receipt, velocity: velocity, avoid: avoid, again: again, thrownAt: thrownAt, byHand: byHand, switching: switching)
     }
     // What a card that isn't a Stremio title sends: a YouTube video where he left it, anything else as it is.
     static func plainTarget(_ item: MediaItem, _ source: MediaSource) -> FlickTarget {
@@ -861,6 +865,9 @@ struct Liftable: ViewModifier {
     var radius: CGFloat? = nil
     // What a row turns into as it is thrown (the page's card), asked as it lifts.
     var becomes: (() -> Hand.Becomes?)? = nil
+    // Whether what it would throw is on the TV already, when the item alone doesn't say (a stream's row: another stream of
+    // the film that is on is a throw).
+    var alreadyOn: (() -> Bool)? = nil
     @State private var place = FrameBox()
     @State private var far = false
     func body(content: Content) -> some View {
@@ -952,7 +959,7 @@ struct Liftable: ViewModifier {
         // flew, the release was felt, the lip said "Sending…" and nothing was sent). The card comes home from his
         // release speed with a tick, and the lip says it is already on. Only for what is playing: a paused one is thrown
         // like anything else (gate B on r32, H2), and the Mac plays it on or brings it back.
-        if c.judge(v) == .thrown, model.isPlayingOnTV(item, source) {
+        if c.judge(v) == .thrown, alreadyOn?() ?? model.isPlayingOnTV(item, source) {
             HandLog.note("thrown, already on the TV: put back, nothing sent")
             FlickMeter.shared.released("already", speed: Double(hypot(v.width, v.height)), hand: c.rest)
             FlickAttempt.released("already", v: v)
@@ -1031,8 +1038,8 @@ private struct HiddenWhileLifted: ViewModifier {
 }
 extension View {
     func liftable(_ item: MediaItem, _ source: MediaSource, wide: Bool = false, quickUp: Bool = true, key: String? = nil, face: AnyView? = nil, radius: CGFloat? = nil,
-                  tvWide: Bool? = nil, tvArt: String? = nil, becomes: (() -> Hand.Becomes?)? = nil, onTap: (() -> Void)? = nil, onThrow: ((CGSize) -> Void)? = nil) -> some View {
-        modifier(Liftable(item: item, source: source, wide: wide, onThrow: onThrow, onTap: onTap, quickUp: quickUp, key: key, face: face, tvWide: tvWide, tvArt: tvArt, radius: radius, becomes: becomes))
+                  tvWide: Bool? = nil, tvArt: String? = nil, becomes: (() -> Hand.Becomes?)? = nil, alreadyOn: (() -> Bool)? = nil, onTap: (() -> Void)? = nil, onThrow: ((CGSize) -> Void)? = nil) -> some View {
+        modifier(Liftable(item: item, source: source, wide: wide, onThrow: onThrow, onTap: onTap, quickUp: quickUp, key: key, face: face, tvWide: tvWide, tvArt: tvArt, radius: radius, becomes: becomes, alreadyOn: alreadyOn))
     }
 }
 
