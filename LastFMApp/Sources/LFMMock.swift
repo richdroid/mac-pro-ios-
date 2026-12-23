@@ -256,6 +256,24 @@ final class MockLastFM: @unchecked Sendable {
         return c
     }
 
+    // A friend's week: every other one an invented artist he has never played, shared among friends, the rest his own.
+    private func weekOf(_ friend: String) -> [(artist: String, plays: Int)] {
+        let h = Self.hash(friend)
+        var out: [(artist: String, plays: Int)] = []
+        for k in 0..<16 {
+            let name = k % 2 == 0 ? Self.invented[(h % 4 + k * 3 / 2) % Self.invented.count] : artists[(h / 7 + k * 5) % max(core, 1)].name
+            if !out.contains(where: { $0.artist == name }) { out.append((name, max(2, 34 - k * 2 - h % 5))) }
+        }
+        return out
+    }
+    // An artist's best known songs, the same whoever asks.
+    private func topTitles(_ name: String) -> [String] {
+        let titles: [String]
+        if let a = artists.first(where: { $0.name.lowercased() == name.lowercased() }) { titles = a.albums.flatMap(\.tracks) }
+        else { let pool = artists.prefix(core).flatMap { $0.albums.flatMap(\.tracks) }; titles = (0..<12).map { pool[(Self.hash(name) / 5 + $0 * 13) % pool.count] } }
+        return Array(Set(titles)).sorted { Self.hash($0 + name) < Self.hash($1 + name) }
+    }
+
     func respond(_ method: String, _ params: [String: String]) -> [String: Any] {
         lock.lock(); defer { lock.unlock() }
         tick()
@@ -282,9 +300,14 @@ final class MockLastFM: @unchecked Sendable {
             let k = abs(n.unicodeScalars.reduce(7) { $0 &* 31 &+ Int($1.value) }) % max(1, plays.count)
             let want = min(Int(params["limit"] ?? "") ?? 30, 50, plays.count)
             let start = plays.count - 1 - k % max(1, min(plays.count, 400))
+            // Three of them on now, the rest within the day (their plays carried his own from 2017 on).
+            let on = ["northwindow", "kestrelbloom", "lowtideclub"].contains(n)
+            let behind = on ? 0 : 420 + Self.hash(n) % 9000
             let list = (0..<want).compactMap { i -> [String: Any]? in
                 let j = start - i * 3
-                return j >= 0 ? trackJSON(plays[j], now: i == 0 && n == "northwindow", extended: false) : nil
+                guard j >= 0 else { return nil }
+                let p = plays[j]
+                return trackJSON(Play(uts: nowUts - behind - i * 230, artist: p.artist, album: p.album, track: p.track), now: i == 0 && on, extended: false)
             }
             return ["recenttracks": ["track": list, "@attr": ["user": n, "page": "1", "perPage": "\(want)", "total": "\(list.count)", "totalPages": "1"]]]
         case "user.getrecenttracks":
@@ -306,6 +329,14 @@ final class MockLastFM: @unchecked Sendable {
             let n = params["user"] ?? ""
             let h = Self.hash(n)
             let limit = min(Int(params["limit"] ?? "") ?? 15, 30)
+            // This week: artists he has never played, the same ones among several friends (what "3 friends this week" counts),
+            // among his own staples.
+            if params["period"] == "7day" {
+                let list = weekOf(n).prefix(limit).enumerated().map { k, w -> [String: Any] in
+                    ["name": w.artist, "playcount": "\(w.plays)", "@attr": ["rank": "\(k + 1)"], "url": ""]
+                }
+                return ["topartists": ["artist": Array(list), "@attr": ["user": n, "total": "\(list.count)", "page": "1"]]]
+            }
             var out: [[String: Any]] = []
             var used = Set<Int>()
             for k in 0..<limit {
@@ -314,6 +345,15 @@ final class MockLastFM: @unchecked Sendable {
                 out.append(["name": artists[idx].name, "playcount": "\(60 - k * 3)", "@attr": ["rank": "\(out.count + 1)"], "image": image(artists[idx].albums[0].art), "url": ""])
             }
             return ["topartists": ["artist": out, "@attr": ["user": n, "total": "\(out.count)", "page": "1"]]]
+        case "user.gettoptracks" where params["user"] != nil && params["user"] != profileName:
+            // A friend's week in songs: two of each of their artists' best known, as everyone's top songs name them.
+            var list: [[String: Any]] = []
+            for w in weekOf(params["user"] ?? "") {
+                for (j, t) in topTitles(w.artist).prefix(2).enumerated() where w.plays / (j + 2) > 0 {
+                    list.append(["name": t, "playcount": "\(w.plays / (j + 2))", "artist": ["name": w.artist], "url": ""])
+                }
+            }
+            return ["toptracks": ["track": Array(list.prefix(min(Int(params["limit"] ?? "") ?? 30, 50)))]]
         case "user.gettopartists", "user.gettopalbums":
             let days = ["7day": 7, "1month": 30, "3month": 90, "6month": 180, "12month": 365][params["period"] ?? "overall"]
             let c = counts(span(from: days.map { nowUts - $0 * 86400 } ?? 0, to: nowUts))

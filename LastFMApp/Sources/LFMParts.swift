@@ -147,7 +147,16 @@ struct EntryRow: View {
     var context = "row"
     var trailing: String? = nil       // replaces the plays on the right (a date, when sorted by one)
     var peak: Int? = nil              // the list's most played: with it, each row draws its plays as a bar against that
+    var music = false                 // the way to Apple Music at its end (Discover's rows)
     var body: some View {
+        if music {
+            HStack(spacing: 4) {
+                row
+                PlayRing(what: e.kind == .artists ? .artist : e.kind == .albums ? .album : .song, artist: e.artist, title: e.kind == .artists ? "" : e.title)
+            }
+        } else { row }
+    }
+    private var row: some View {
         Opens(route: e.route, zoom: "\(context)|\(e.id)", seed: e.art) {
             HStack(spacing: S.gap) {
                 if showRank {

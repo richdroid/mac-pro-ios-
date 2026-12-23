@@ -278,12 +278,7 @@ extension PinItem {
             let what: AppleMusic.What = p.kind == .artist ? .artist : p.kind == .album ? .album : .song
             let title = p.kind == .album ? p.album : p.title
             out.append(("play in apple music", "Play in Apple Music", {
-                Task { @MainActor in
-                    let u = await AppleMusic.shared.link(what, artist: p.artist, title: title)
-                    #if canImport(UIKit)
-                    _ = await UIApplication.shared.open(u)
-                    #endif
-                }
+                MusicWay.shared.open(what, artist: p.artist, title: title)
             }))
         }
         return out

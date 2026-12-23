@@ -301,5 +301,58 @@ do {
     check(TasteMatch.score([], me) == 0, "taste: an empty list scores zero")
 }
 
+
+// #61: a custom range over a clock change. New York, 2026: forward on March 8, back on November 1.
+do {
+    func uts(_ y: Int, _ mo: Int, _ d: Int, _ h: Int) -> Int {
+        var c = DateComponents(); c.year = y; c.month = mo; c.day = d; c.hour = h
+        return Int(Calendar(identifier: .gregorian).date(from: c)!.timeIntervalSince1970)
+    }
+    let end = uts(2026, 12, 22, 21)
+    func key(_ mo: Int, _ d: Int) -> Int { LocalDay.key(year: 2026, month: mo, day: d) }
+    let spring = LocalDay.span(key(3, 8), key(3, 8), now: end), fall = LocalDay.span(key(11, 1), key(11, 1), now: end)
+    check(spring.from == uts(2026, 3, 8, 0) && spring.to == uts(2026, 3, 9, 0) && spring.to - spring.from == 23 * 3600, "clock change: the spring day is its own 23 hours", "\(spring)")
+    check(fall.from == uts(2026, 11, 1, 0) && fall.to == uts(2026, 11, 2, 0) && fall.to - fall.from == 25 * 3600, "clock change: the autumn day is its own 25 hours", "\(fall)")
+    let across = LocalDay.span(key(10, 30), key(11, 3), now: end)
+    check(across.from == uts(2026, 10, 30, 0) && across.to == uts(2026, 11, 4, 0), "clock change: a range across it is midnight to midnight")
+    check(LocalDay.key(across.to - 1) == key(11, 3) && LocalDay.key(across.to) == key(11, 4), "clock change: the last second is the last day's, the next is the day after's")
+    check((0..<25).allSatisfy { LocalDay.key(fall.from + $0 * 3600) == key(11, 1) }, "clock change: every hour of the 25 is that day")
+    let days = Set((0..<400).map { LocalDay.key(Int(LocalDay.date(key(1, 1) + $0).timeIntervalSince1970)) - $0 })
+    check(days == [key(1, 1)], "clock change: every midnight of a year is its own day")
+    setenv("TZ", "Australia/Sydney", 1); NSTimeZone.resetSystemTimeZone()
+    let syd = LocalDay.key(year: 2026, month: 10, day: 4)
+    check(LocalDay.hour(Int(LocalDay.date(syd).timeIntervalSince1970)) == 0, "clock change: midnight in Sydney the day it springs forward")
+    setenv("TZ", "America/New_York", 1); NSTimeZone.resetSystemTimeZone()
+}
+
+// The heart and the tags (Settle): one send at a time, the last press last, back to what was confirmed.
+do {
+    var s = Settle(false)
+    check(s.press(true) == true && s.sending == true, "settle: a press goes out at once")
+    check(s.press(false) == nil && s.press(true) == nil, "settle: presses while one is out wait for it")
+    var r = s.answered(true)
+    check(r.send == nil && !r.failed && s.confirmed && s.settled, "settle: love, unlove, love ends loved with one send")
+    _ = s.press(false); _ = s.press(true); _ = s.press(false)
+    r = s.answered(true)
+    check(r.send == nil && !s.confirmed && s.settled, "settle: the last press is the one that stands")
+    _ = s.press(true); r = s.answered(false)
+    check(r.failed && !s.wanted && s.settled, "settle: a failure goes back to the confirmed state")
+    s = Settle(false)
+    _ = s.press(true); _ = s.press(false)
+    r = s.answered(false)
+    check(r.send == false && !r.failed, "settle: a failed love he has taken back is still taken back on Last.fm")
+    r = s.answered(false)
+    check(!r.failed && !s.wanted, "settle: nothing to say when the end is where it began")
+    s = Settle(false)
+    _ = s.press(true); _ = s.press(false); _ = s.answered(true)
+    r = s.answered(false)
+    check(r.failed && s.wanted, "settle: the second send failing goes back to the first, which arrived")
+    s = Settle(false); _ = s.press(true); s.heard(false)
+    r = s.answered(true)
+    check(r.send == false, "settle: the widget's newer word is sent after the one that was out")
+    s = Settle(false); s.heard(true)
+    check(s.confirmed && s.settled && s.press(true) == nil, "settle: the widget's word is confirmed already")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

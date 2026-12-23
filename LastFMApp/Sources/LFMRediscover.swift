@@ -111,7 +111,7 @@ struct DiscoverHub: View {
             Panel(1, "songs") { DiscoverParts.Songs() },
             Panel(2, "rediscover") { RediscoverPage() },
             // What his friends play that he doesn't (Richard, 12-22).
-            Panel(3, "friends") { DiscoverParts.FromFriends() },
+            Panel(3, "friends") { FriendsListening() },
         ])
         .onAppear { m.appear(); re.appear() }
         .onChange(of: HistorySync.shared.complete) { _, _ in m.appear(); re.appear() }
@@ -133,7 +133,7 @@ struct RediscoverPage: View {
                     SectionHead(text: "this week, years ago")
                     VStack(spacing: 0) {
                         ForEach(r.years, id: \.year) { y in
-                            EntryRow(e: y.e, showRank: false, context: "years", trailing: String(y.year))
+                            EntryRow(e: y.e, showRank: false, context: "years", trailing: String(y.year), music: true)
                         }
                     }
                     .clearOfStrip()
@@ -144,7 +144,7 @@ struct RediscoverPage: View {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "forgotten favourites")
                     VStack(spacing: 0) {
-                        ForEach(r.songs) { e in EntryRow(e: e, showRank: false, context: "forgot", trailing: e.last.map(lastYear)) }
+                        ForEach(r.songs) { e in EntryRow(e: e, showRank: false, context: "forgot", trailing: e.last.map(lastYear), music: true) }
                     }
                 }
                 .padding(.horizontal, S.margin)
@@ -156,7 +156,7 @@ struct RediscoverPage: View {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "you used to love")
                     VStack(spacing: 0) {
-                        ForEach(r.loved) { e in EntryRow(e: e, showRank: false, context: "loved", trailing: e.last.map(lastYear)) }
+                        ForEach(r.loved) { e in EntryRow(e: e, showRank: false, context: "loved", trailing: e.last.map(lastYear), music: true) }
                     }
                 }
                 .padding(.horizontal, S.margin)

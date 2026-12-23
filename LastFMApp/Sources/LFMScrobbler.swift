@@ -91,6 +91,8 @@ enum LFMSigned {
     enum State: Equatable { case noSecret, signedOut, waiting, signedIn(String) }
     private(set) var state: State = .signedOut
     private(set) var problem: String?
+    // A press that is out asking Last.fm: connecting (before Safari opens), then finishing. Its button says so at once.
+    private(set) var busy = false
     @ObservationIgnored private var token: String?
     @ObservationIgnored private var web: ASWebAuthenticationSession?
 
@@ -122,9 +124,11 @@ enum LFMSigned {
 
     // auth.getToken, his approval on last.fm in Safari, then auth.getSession for the key that lets the app write.
     func connect() {
-        guard state != .noSecret else { return }
+        guard state != .noSecret, !busy else { return }
         problem = nil
+        busy = true
         Task {
+            defer { busy = false }
             do {
                 let j = try await LFMSigned.call("auth.gettoken", [:], post: false)
                 guard let t = j["token"].string, let key = LFMSecret.key else { throw LFMError.shape }
@@ -138,16 +142,21 @@ enum LFMSigned {
                 s.presentationContextProvider = self
                 s.prefersEphemeralWebBrowserSession = false
                 web = s
-                s.start()
+                if !s.start() { throw LFMError.shape }
             } catch {
-                problem = "Last.fm didn't answer. Try again in a moment."
+                problem = Net.shared.online ? "Last.fm didn't answer. Try again in a moment." : "You're offline. Try again once you're connected."
+                state = .signedOut
                 refresh()
             }
         }
     }
     // Also tried on coming back to the app while waiting (he may approve in Safari itself).
     func finish() async {
-        guard let t = token else { return }
+        // Once at a time: Safari's own callback and the app coming back to the front both ask, and the second found the token
+        // already spent and wrote "couldn't finish" over a connection that had just been made.
+        guard let t = token, !finishing else { return }
+        finishing = true; busy = true
+        defer { finishing = false; busy = false }
         do {
             let j = try await LFMSigned.call("auth.getsession", ["token": t], post: false)
             guard let key = j["session"]["key"].string, let name = j["session"]["name"].string else { throw LFMError.shape }
@@ -164,8 +173,10 @@ enum LFMSigned {
             state = .signedOut
         }
     }
+    @ObservationIgnored private var finishing = false
     func signOut() {
         SessionKeychain.clear()
+        Loves.shared.signedOut()
         LastFMSigner.clear()
         state = .signedOut
     }
@@ -612,7 +623,12 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         let playing = player?.playbackState == .playing
         var f = PlayingFacts(at: Date().timeIntervalSince1970, title: l.title, artist: l.artist, album: l.album, started: l.started.timeIntervalSince1970,
                              duration: l.duration, playing: playing)
+        // The widget's own heart first, so its newer word is never written over with an older one.
+        Loves.shared.absorb()
         f.loved = Loves.shared.loved(l.artist, l.title, fallback: Loves.known(l.artist, l.title))
+        f.lovedAt = Loves.shared.pressed(l.artist, l.title)
+        // The same song still on (a pause, a resume): the figures already known stay with it.
+        if let was = PlayingFacts.read(), was.title == f.title, was.artist == f.artist { f.listeners = was.listeners; f.scrobbles = was.scrobbles; f.yours = was.yours }
         if let art = item?.artwork?.image(at: CGSize(width: 240, height: 240)) {
             f.cover = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 240)).jpegData(withCompressionQuality: 0.72) { _ in art.draw(in: CGRect(x: 0, y: 0, width: 240, height: 240)) }
         }
@@ -621,7 +637,9 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         // Last.fm's figures for it: everyone's listeners and his plays.
         Task {
             guard let j = try? await LastFM.shared.call("track.getinfo", ["artist": l.artist, "track": l.title, "autocorrect": "1"], fresh: 3600) else { return }
-            var g = base
+            // Into what is there now, never the copy taken before the wait: a heart pressed meanwhile (here or on the widget)
+            // stays as pressed, and another song that has come on keeps its own figures.
+            guard var g = PlayingFacts.read(), g.title == base.title, g.artist == base.artist else { return }
             g.listeners = j["track"]["listeners"].int
             g.scrobbles = j["track"]["playcount"].int
             g.yours = j["track"]["userplaycount"].int

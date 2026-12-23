@@ -13,18 +13,29 @@ import MediaPlayer
     static let shared = Loves()
     // What he loved or unloved here, ahead of Last.fm's lists catching up; kept on disk for two days, so a relaunch inside
     // the hour Last.fm's kept replies live never shows the old heart again (function-audit-1214 F1).
-    private(set) var set: [String: Bool] = [:] { didSet { save() } }
+    private(set) var set: [String: Bool] = [:]
     @ObservationIgnored private var when: [String: Double] = [:]
+    // One queue for each song (Settle): one send at a time, the last press sent last, back to what Last.fm last confirmed
+    // when a send fails. (Each press was its own request, so love-unlove-love could land in any order, and a failure went back
+    // to the state before that press, itself perhaps never sent.)
+    @ObservationIgnored private var queues: [String: Settle] = [:]
     private init() {
         let now = Date().timeIntervalSince1970
         if let d = UserDefaults.standard.dictionary(forKey: "loves.here") as? [String: [Double]] {
-            for (k, v) in d where v.count == 2 && now - v[1] < 2 * 86400 { set[k] = v[0] == 1; when[k] = v[1] }
+            for (k, v) in d where v.count >= 2 && now - v[1] < 2 * 86400 {
+                set[k] = v[0] == 1; when[k] = v[1]
+                // Pressed, and the app closed before Last.fm said yes: sent again once the app is in front (resume).
+                if v.count >= 4, v[3] == 1 { queues[k] = Settle(v[2] == 1) }
+            }
         }
     }
+    // [shown, when, confirmed, still to be confirmed].
     private func save() {
         let now = Date().timeIntervalSince1970
-        for k in set.keys where when[k] == nil { when[k] = now }
-        UserDefaults.standard.set(set.reduce(into: [String: [Double]]()) { $0[$1.key] = [$1.value ? 1 : 0, when[$1.key] ?? now] }, forKey: "loves.here")
+        UserDefaults.standard.set(set.reduce(into: [String: [Double]]()) { out, e in
+            let q = queues[e.key]
+            out[e.key] = [e.value ? 1 : 0, when[e.key] ?? now, (q?.confirmed ?? e.value) ? 1 : 0, (q.map { $0.confirmed != e.value || !$0.settled } ?? false) ? 1 : 0]
+        }, forKey: "loves.here")
     }
     // Loved as Last.fm last said: his recent plays' flag, else his loved list.
     static func known(_ artist: String, _ title: String) -> Bool {
@@ -34,30 +45,103 @@ import MediaPlayer
     }
     static func key(_ artist: String, _ title: String) -> String { Store.key(artist, title) }
     func loved(_ artist: String, _ title: String, fallback: Bool) -> Bool { set[Self.key(artist, title)] ?? fallback }
-    // The heart fills at once; the call follows; on failure it goes back, with the warning haptic.
+    // When he last pressed this song's heart, here or on the widget.
+    func pressed(_ artist: String, _ title: String) -> Double? { when[Self.key(artist, title)] }
+
+    // The heart fills at the press; the send follows, one at a time; when Last.fm refuses or doesn't answer it goes back to
+    // what Last.fm last confirmed, on the widget too, with a short note.
     func toggle(_ artist: String, _ title: String, from was: Bool) {
         let k = Self.key(artist, title)
         let now = !was
-        when[k] = Date().timeIntervalSince1970
-        set[k] = now
         #if canImport(UIKit)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         #endif
-        // The widget's heart says the same at once.
-        if var f = PlayingFacts.read(), Self.key(f.artist, f.title) == k { f.loved = now; if f.write() { WidgetCenter.shared.reloadTimelines(ofKind: "now") } }
-        // (The build's mock: the heart alone, nothing sent.)
-        if LastFM.shared.mock { return }
-        Task {
-            guard let sk = LFMAccount.shared.sessionKey else { revert(k, was); return }
-            do { _ = try await LFMSigned.call(now ? "track.love" : "track.unlove", ["artist": artist, "track": title, "sk": sk], post: true) }
-            catch { revert(k, was) }
+        note("press \(now ? "love" : "unlove")")
+        var q = queues[k] ?? Settle(was)
+        let send = q.press(now)
+        queues[k] = q
+        when[k] = Date().timeIntervalSince1970
+        show(k, now)
+        if let send { run(k, artist, title, send) }
+    }
+    private func show(_ k: String, _ on: Bool) {
+        set[k] = on
+        // The Keychain and the widget a turn later: the heart's own frame waits for neither.
+        DispatchQueue.main.async { [self] in
+            save()
+            guard var f = PlayingFacts.read(), Self.key(f.artist, f.title) == k, let now = set[k] else { return }
+            f.loved = now; f.lovedAt = when[k]
+            if f.write() { WidgetCenter.shared.reloadTimelines(ofKind: "now") }
         }
     }
-    private func revert(_ k: String, _ was: Bool) {
-        set[k] = was
+    private func run(_ k: String, _ artist: String, _ title: String, _ first: Bool) {
+        Task {
+            var next: Bool? = first
+            while let on = next {
+                var trouble: Error?
+                do { try await send(on, artist, title) } catch { trouble = error }
+                guard var q = queues[k] else { return }
+                let r = q.answered(trouble == nil)
+                queues[k] = q
+                note("\(on ? "love" : "unlove") \(trouble == nil ? "confirmed" : "failed")")
+                if r.failed {
+                    show(k, q.confirmed)
+                    PressNote.show(title + (on ? " isn't loved. " : " is still loved. ") + Trouble.why(trouble))
+                    if case LFMError.api(9, _)? = trouble { LFMAccount.shared.signOut() }
+                }
+                next = r.send
+            }
+            save()
+        }
+    }
+    private func send(_ on: Bool, _ artist: String, _ title: String) async throws {
+        if LastFM.shared.mock {
+            // The build's stand-in: a real answer's wait, and one that fails for the films (-mockLoveFail YES).
+            let fails = UserDefaults.standard.bool(forKey: "mockLoveFail")
+            try? await Task.sleep(nanoseconds: fails ? 1_600_000_000 : 350_000_000)
+            if fails { throw LFMError.http(503) }
+            return
+        }
+        guard let sk = LFMAccount.shared.sessionKey else { throw LFMError.noKey }
+        _ = try await LFMSigned.call(on ? "track.love" : "track.unlove", ["artist": artist, "track": title, "sk": sk], post: true)
+    }
+    private func note(_ s: String) {
         #if canImport(UIKit)
-        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        HitchLog.shared.note("love " + s)
         #endif
+    }
+
+    // The app in front: what the widget's heart did meanwhile (the newest press wins), then what was pressed here and never
+    // confirmed is sent again.
+    func resume() {
+        absorb()
+        guard canLove else { return }
+        for (k, on) in set {
+            guard var q = queues[k], q.sending == nil, q.confirmed != on else { continue }
+            let parts = k.components(separatedBy: "\u{1}")
+            guard parts.count == 2, let send = q.press(on) else { continue }
+            queues[k] = q
+            run(k, parts[0], parts[1], send)
+        }
+    }
+    func absorb() {
+        var changed = false
+        for w in WidgetLoves.read() {
+            let k = Self.key(w.artist, w.title)
+            guard w.at > (when[k] ?? 0) else { continue }
+            when[k] = w.at
+            queues[k]?.heard(w.loved)
+            if set[k] != w.loved { set[k] = w.loved }
+            changed = true
+        }
+        if changed { save() }
+    }
+    // Signed out: the widget's record goes with the account, and nothing waiting is sent as someone else.
+    func signedOut() {
+        WidgetLoves.clear()
+        for (k, q) in queues where !q.settled { set[k] = q.confirmed }
+        queues = [:]
+        save()
     }
     var canLove: Bool { LFMAccount.shared.signedIn || LastFM.shared.mock }
 }
@@ -80,6 +164,7 @@ struct LoveHeart: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(Tilt())
+        .modifier(FilmAim(name: ringed ? "heart" : ""))
         .accessibilityLabel(on ? "Unlove" : "Love")
         .opacity(Loves.shared.canLove ? 1 : 0)
         .allowsHitTesting(Loves.shared.canLove)
@@ -90,32 +175,76 @@ struct LoveHeart: View {
 // three WP rings, 48 pt.
 struct NowTransport: View {
     @State private var paused = false
+    // What he pressed and Apple Music hasn't answered yet: the ring shows it at once and holds it this long.
+    @State private var until = Date.distantPast
+    @State private var presses = 0
     var body: some View {
         if Store.shared.playsHere {
             HStack(spacing: 28) {
-                ring("backward.fill", "Previous") { Self.player?.skipToPreviousItem() }
-                ring(paused ? "play.fill" : "pause.fill", paused ? "Play" : "Pause") {
-                    if paused { Self.player?.play() } else { Self.player?.pause() }
-                    paused.toggle()
-                }
-                ring("forward.fill", "Next") { Self.player?.skipToNextItem() }
+                ring("backward.fill", "Previous") { skip("previous") { Self.player?.skipToPreviousItem() } }
+                ring(paused ? "play.fill" : "pause.fill", paused ? "Play" : "Pause") { playPause() }
+                    .modifier(FilmAim(name: "pause"))
+                ring("forward.fill", "Next") { skip("next") { Self.player?.skipToNextItem() } }
+                    .modifier(FilmAim(name: "next"))
             }
             .onAppear { sync() }
             // Follows the player, whoever paused it (Lock Screen, headphones; run 133 gate).
             #if canImport(MediaPlayer) && os(iOS)
             .onReceive(NotificationCenter.default.publisher(for: .MPMusicPlayerControllerPlaybackStateDidChange)) { _ in sync() }
-            .onReceive(NotificationCenter.default.publisher(for: .MPMusicPlayerControllerNowPlayingItemDidChange)) { _ in sync() }
+            .onReceive(NotificationCenter.default.publisher(for: .MPMusicPlayerControllerNowPlayingItemDidChange)) { _ in presses += 1; sync() }
             #endif
             .task { while !Task.isCancelled { try? await Task.sleep(nanoseconds: 2_000_000_000); sync() } }
         }
     }
+    private func playPause() {
+        let want = !paused
+        if want { Self.player?.pause() } else { Self.player?.play() }
+        paused = want
+        until = Date().addingTimeInterval(2.5)
+        presses += 1
+        let mine = presses
+        tick()
+        // Said done only when the player says so: if it never does, the ring goes back and a note says so.
+        Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard mine == presses else { return }
+            until = .distantPast
+            sync()
+            if Self.player != nil, paused != want { PressNote.show(want ? "Still playing. Apple Music didn't answer." : "Still paused. Apple Music didn't answer.") }
+        }
+    }
+    private func skip(_ word: String, _ go: () -> Void) {
+        tick()
+        presses += 1
+        let mine = presses
+        let was = Self.itemNow
+        go()
+        // Previous near a song's start changes the song; past it, it starts the song again, so only "next" is held to it.
+        guard word == "next", was != nil else { return }
+        Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            // A new song (the notification) or another press answers for this one.
+            if mine == presses, Self.itemNow == was { PressNote.show("Same song. Apple Music didn't answer.") }
+        }
+    }
+    private func tick() {
+        #if canImport(UIKit)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        HitchLog.shared.note("transport press")
+        #endif
+    }
     private func sync() {
         #if canImport(MediaPlayer) && os(iOS)
-        guard let player = Self.player else { return }
+        guard Date() >= until, let player = Self.player else { return }
         let p = player.playbackState != .playing
         if p != paused { paused = p }
         #endif
     }
+    #if canImport(MediaPlayer) && os(iOS)
+    static var itemNow: UInt64? { player?.nowPlayingItem?.persistentID }
+    #else
+    static var itemNow: UInt64? { nil }
+    #endif
     #if canImport(MediaPlayer) && os(iOS)
     static var player: MPMusicPlayerController? { MPMediaLibrary.authorizationStatus() == .authorized ? MPMusicPlayerController.systemMusicPlayer : nil }
     #else

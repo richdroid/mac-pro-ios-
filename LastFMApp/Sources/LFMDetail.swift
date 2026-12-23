@@ -749,7 +749,6 @@ struct TrackPage: View {
                         Text(s.artist).font(.zune(.title2, .medium)).foregroundStyle(.white).lineLimit(2)
                     }
                 }
-                if info?.loved ?? s.loved { Image(systemName: "heart.fill").font(.zune(.title3)).foregroundStyle(S.accent).accessibilityLabel("Loved") }
             }
             .accessibilityHint("Opens the artist")
             if !s.album.isEmpty {
