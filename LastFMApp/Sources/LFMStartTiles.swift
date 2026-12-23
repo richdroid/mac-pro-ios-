@@ -89,27 +89,38 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     // screen's foot and its resize badge with it).
     var resized = 0
     var selected: String?
-    // The chosen tile under the finger: how far it has been dragged.
+    // The chosen tile under the finger: how far it has been dragged from where it was picked up (`lifted`, its middle then).
+    // It stays under the finger while the others make room and its own place changes.
     var drag: CGSize = .zero
+    @ObservationIgnored var lifted: CGPoint?
+    @ObservationIgnored var movedAt = Date.distantPast
     // A tile's press that began the edit state also lifts on it: that lift opens nothing.
     @ObservationIgnored var swallowNextTap = false
 
     private static let key = "startLayout.v1"
+    // Every tile a picture that says something, none a bare glyph or count: "scrobbles" and the small "history" (two icons on
+    // flat pink and green, #63) are no longer put there; "today" opens his history, and both can still be pinned.
     static let defaults: [StartTile] = [
         .init(id: "now", kind: .now, size: .wide),
         .init(id: "profile", kind: .profile, size: .medium), .init(id: "today", kind: .today, size: .medium),
+        .init(id: "friends", kind: .friends, size: .medium), .init(id: "week", kind: .week, size: .medium),
         .init(id: "topArtist", kind: .topArtist, size: .wide),
-        .init(id: "week", kind: .week, size: .medium), .init(id: "month", kind: .month, size: .medium),
         .init(id: "charts", kind: .charts, size: .medium), .init(id: "library", kind: .library, size: .medium),
         .init(id: "discover", kind: .discover, size: .wide),
-        .init(id: "loved", kind: .loved, size: .medium), .init(id: "friends", kind: .friends, size: .medium),
-        .init(id: "trend", kind: .trend, size: .small), .init(id: "history", kind: .history, size: .small),
-        .init(id: "rediscover", kind: .rediscover, size: .medium),
-        .init(id: "scrobbling", kind: .scrobbling, size: .wide),
+        .init(id: "month", kind: .month, size: .medium), .init(id: "loved", kind: .loved, size: .medium),
+        .init(id: "rediscover", kind: .rediscover, size: .medium), .init(id: "scrobbling", kind: .scrobbling, size: .medium),
     ]
+    // Read tile by tile: one this build doesn't know (a later build's kind) is left out, never the whole Start with his pins.
+    private struct Lossy: Decodable { let tile: StartTile?; init(from d: Decoder) throws { tile = try? StartTile(from: d) } }
+    private static func kept() -> [StartTile]? {
+        // The build's films begin from the Start he would first see (-startReset YES).
+        if UserDefaults.standard.bool(forKey: "startReset") { UserDefaults.standard.removeObject(forKey: key); return nil }
+        guard let d = UserDefaults.standard.data(forKey: key), let t = try? JSONDecoder().decode([Lossy].self, from: d) else { return nil }
+        let out = t.compactMap(\.tile)
+        return out.isEmpty ? nil : out
+    }
     private init() {
-        if let d = UserDefaults.standard.data(forKey: Self.key), let t = try? JSONDecoder().decode([StartTile].self, from: d), !t.isEmpty { tiles = t }
-        else { tiles = Self.defaults }
+        tiles = Self.kept() ?? Self.defaults
     }
     private func save() { if let d = try? JSONEncoder().encode(tiles) { UserDefaults.standard.set(d, forKey: Self.key) } }
 
@@ -141,7 +152,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         HitchLog.shared.note("edit begin \(id)")
         withAnimation(W8.decelerate(W8.press)) { editing = true; selected = id }
     }
-    func end() { withAnimation(W8.decelerate(W8.press)) { editing = false; selected = nil; drag = .zero }; swallowNextTap = false }
+    func end() { withAnimation(W8.decelerate(W8.press)) { editing = false; selected = nil; drag = .zero }; lifted = nil; swallowNextTap = false }
     func choose(_ id: String) {
         guard Date().timeIntervalSince(begunAt) > 0.4 else { return }
         withAnimation(W8.decelerate(W8.press)) { selected = selected == id ? nil : id }
@@ -151,6 +162,9 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         withAnimation(W8.decelerate(StartGrid.reposition)) { tiles[i].size = s }
         save()
         resized += 1
+        HitchLog.shared.note("tile resized \(id) \(s.rawValue)")
+        // Grown past the foot of the screen, it and its badges come into view.
+        StartReveal.shared.show(id, after: StartGrid.reposition + 0.05)
     }
     func unpin() {
         guard let id = selected else { return }
@@ -163,6 +177,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         guard from != to else { return }
         withAnimation(W8.decelerate(StartGrid.reposition)) { let t = tiles.remove(at: from); tiles.insert(t, at: to) }
         save()
+        HitchLog.shared.note("tile moved \(id) \(from) to \(to)")
     }
     func replace(_ t: [StartTile]) { withAnimation(W8.decelerate(StartGrid.reposition)) { tiles = t }; save() }
     func isPinned(_ p: PinRef) -> Bool { tiles.contains { $0.pin?.id == p.id } }
@@ -170,6 +185,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         guard !isPinned(p) else { return }
         tiles.append(StartTile(id: "pin|" + p.id, kind: .pin, size: .medium, pin: p))
         save()
+        StartReveal.shared.pinned("pin|" + p.id, name: p.label)
         // Pinned from a place that had no picture for it at hand (a row, a word): its cover found, so the tile is a picture
         // from the start, never an icon (Richard, 12-08: "the text only tiles look stupid").
         guard p.image == nil else { return }
@@ -266,16 +282,22 @@ struct StartGrid: View {
             // W8.1's check on the chosen tile, its own layer over the grid at that tile's corner: hung on the tile's cell or its
             // face it never drew open flat (runs 124-126; the tile was chosen, the others dimmed).
             if w8, layout.editing, let id = layout.selected, let s = place.spots[id] {
+                let c = Self.middle(s, layout, true)
                 CheckCorner()
-                    .position(x: s.x + s.w - 17, y: s.y + 17)
-                    .offset(layout.drag)
+                    .position(x: c.x + s.w / 2 - 17, y: c.y - s.h / 2 + 17)
                     .zIndex(2)
                     .allowsHitTesting(false)
             }
         }
         .frame(width: place.size.width, height: place.size.height, alignment: .topLeading)
         .environment(\.w8Mode, w8)
+        // Where Start is on screen, and where each of its tiles is in it: what a new pin and a resize scroll to.
+        .background(FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true))
+        .onAppear { StartReveal.shared.register(box, place, w8: w8) }
+        .onChange(of: layout.tiles) { _, _ in StartReveal.shared.register(box, place, w8: w8) }
+        .onChange(of: medium) { _, _ in StartReveal.shared.register(box, place, w8: w8) }
     }
+    @State private var box = FrameBox()
 
     @ViewBuilder private func cell(_ t: StartTile, _ s: StartPlacement.Spot, _ place: StartPlacement, _ i: Int) -> some View {
         let editing = layout.editing
@@ -309,47 +331,78 @@ struct StartGrid: View {
         }
         // Open flat W8.1's check in the corner (its bar does the rest); folded and upright WP8's own badges on the chosen tile:
         // unpin on its top right corner, resize on its bottom right (Richard's answer, 12-02).
-        .overlay { if chosen && !w8 && layout.drag == .zero { EditBadges(size: CGSize(width: s.w, height: s.h)) } }
+        .overlay { if chosen && !w8 && layout.drag == .zero { EditBadges(size: CGSize(width: s.w, height: s.h), top: s.y < 1) } }
         // Dimmed as one picture: dimmed face by face, the stacked faces showed through each other (run 125, ghost titles).
         .compositingGroup()
         // The edit state: the others dim; the chosen one stays whole. Not scaled: each shrunk about its own middle, so the
         // grid's edges broke (a medium tile 13 pt in from the wide one over it; Richard's edit shot, 12-04).
-        .opacity(editing && !chosen ? 0.6 : 1)
-        .scaleEffect(dragging ? 1.04 : 1)
+        // Picked up open flat: WinJS dragSourceStart, 1.05 the size and 0.65 opaque in 240 ms (animation-sources B11b; its shrink
+        // of the others is left out for the same broken edges). Folded and upright no figure is published: the size alone.
+        .opacity(dragging && w8 ? 0.65 : editing && !chosen ? 0.6 : 1)
+        .scaleEffect(dragging ? 1.05 : 1)
+        .animation(W8.decelerate(0.24), value: dragging)
         .accessibilityLabel(t.kind == .pin ? (t.pin?.label ?? "pinned") : t.kind.name)
         .accessibilityAction(named: "Edit start") { layout.begin(t.id) }
         .modifier(TurnstileOut(index: Home.order(t.id), count: Home.count))
         // Windows 8.1's Start comes in column by column from the right (WinJS enterPage, 83 ms apart): the W8 hub only.
         .modifier(EnterPage(index: w8 ? 1 + Int(s.x / max(1, medium + gap)) : -1, u: 1))
-        .offset(chosen ? layout.drag : .zero)
         .zIndex(chosen ? 1 : 0)
-        .position(x: s.x + s.w / 2, y: s.y + s.h / 2)
+        .modifier(FilmAim(name: "tile-" + (t.kind == .pin ? "pin" : t.kind.rawValue)))
+        .position(Self.middle(s, layout, chosen))
         // Moved by the edit state only (a tile moved, resized or unpinned). A new size (a fold, a turn) places them at once:
         // run 176 review, #40 (posture-home 22.0-22.3), after a fold Start stood with its tiles where a passing size put them
         // and they glided to the real places under a busy main thread, read as a cut.
-        .animation(editing ? W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)) : nil, value: s.x)
-        .animation(editing ? W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)) : nil, value: s.y)
+        // The one under the finger stays under it: no glide of its own.
+        .animation(dragging ? nil : editing ? W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)) : nil, value: s.x)
+        .animation(dragging ? nil : editing ? W8.decelerate(Self.reposition).delay(min(0.25, Double(i) * 0.033)) : nil, value: s.y)
+    }
+    // A tile's middle: its place, or where the finger has it.
+    private static func middle(_ s: StartPlacement.Spot, _ l: StartLayout, _ chosen: Bool) -> CGPoint {
+        if chosen, l.drag != .zero, let p = l.lifted { return CGPoint(x: p.x + l.drag.width, y: p.y + l.drag.height) }
+        return CGPoint(x: s.x + s.w / 2, y: s.y + s.h / 2)
     }
 
     private func dragGesture(_ t: StartTile, _ s: StartPlacement.Spot, _ place: StartPlacement) -> some Gesture {
         DragGesture(minimumDistance: 6, coordinateSpace: .global)
             .onChanged { v in
                 if layout.selected != t.id { layout.selected = t.id }
+                if layout.lifted == nil { layout.lifted = CGPoint(x: s.x + s.w / 2, y: s.y + s.h / 2); layout.movedAt = Date() }
                 layout.drag = v.translation
+                // The others make room while it is still in the hand, as both platforms' Starts did (WinJS reposition, 367 ms):
+                // the tile its middle has come over gives it its place. Not again before they have settled, so two tiles of
+                // different sizes never trade places back and forth under a resting finger.
+                guard Date().timeIntervalSince(layout.movedAt) > Self.reposition, let p = layout.lifted else { return }
+                let c = CGPoint(x: p.x + v.translation.width, y: p.y + v.translation.height)
+                if let over = Self.under(c, t.id, place(layout.tiles)) { layout.movedAt = Date(); layout.move(t.id, to: over) }
             }
             .onEnded { v in
-                // Dropped: the tile whose middle is nearest the dragged one's middle gives the place it moves to.
-                let cx = s.x + s.w / 2 + v.translation.width, cy = s.y + s.h / 2 + v.translation.height
-                let order = layout.tiles.map(\.id)
-                var best = order.firstIndex(of: t.id) ?? 0, bestD = CGFloat.infinity
-                for (k, id) in order.enumerated() {
-                    guard let o = place.spots[id] else { continue }
-                    let d = hypot(o.x + o.w / 2 - cx, o.y + o.h / 2 - cy)
-                    if d < bestD { bestD = d; best = k }
-                }
-                withAnimation(W8.decelerate(Self.reposition)) { layout.drag = .zero }
-                layout.move(t.id, to: best)
+                // Let go before the others had time to make room (a quick throw), or between two tiles: the nearest one's place.
+                let from = layout.lifted ?? CGPoint(x: s.x + s.w / 2, y: s.y + s.h / 2)
+                let c = CGPoint(x: from.x + v.translation.width, y: from.y + v.translation.height)
+                let now = place(layout.tiles)
+                let over = Self.under(c, t.id, now) ?? Self.nearest(c, t.id, layout.tiles, now)
+                withAnimation(W8.decelerate(Self.reposition)) { layout.drag = .zero; layout.lifted = nil }
+                if let over { layout.move(t.id, to: over) }
             }
+    }
+    private func place(_ tiles: [StartTile]) -> StartPlacement {
+        StartPlacement(tiles, unit: floor((medium - gap) / 2), gap: gap, maxRows: maxRows, blockGap: blockGap, groupGap: groupGap)
+    }
+    // The tile (its place in the order) a point is over, if it isn't the dragged one's own.
+    private static func under(_ c: CGPoint, _ me: String, _ p: StartPlacement) -> Int? {
+        StartLayout.shared.tiles.firstIndex { t in
+            guard t.id != me, let o = p.spots[t.id] else { return false }
+            return CGRect(x: o.x, y: o.y, width: o.w, height: o.h).contains(c)
+        }
+    }
+    private static func nearest(_ c: CGPoint, _ me: String, _ tiles: [StartTile], _ p: StartPlacement) -> Int? {
+        var best: Int?, bestD = CGFloat.infinity
+        for (k, t) in tiles.enumerated() {
+            guard let o = p.spots[t.id] else { continue }
+            let d = hypot(o.x + o.w / 2 - c.x, o.y + o.h / 2 - c.y)
+            if d < bestD { bestD = d; best = t.id == me ? nil : k }
+        }
+        return best
     }
 
     private func tap(_ t: StartTile) {
@@ -473,6 +526,7 @@ struct StartEditBar: View {
         }
         .buttonStyle(W8Press())
         .disabled(dim)
+        .modifier(FilmAim(name: "bar-" + (name.split(separator: " ").first.map(String.init) ?? name)))
         .accessibilityLabel(name)
     }
     // The four sizes, as W8.1's resize menu listed them; the current one checked.
@@ -490,6 +544,7 @@ struct StartEditBar: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .modifier(FilmAim(name: "size-" + z.rawValue))
             }
         }
         .padding(.vertical, 6)
@@ -546,19 +601,14 @@ struct TopArtistLiveTile: View {
         let w = store.insights.week
         if let a = w.first {
             let cover = ArtRef(artist: a.name, album: a.album, url: a.image)
+            // Without a photo, another record of theirs than the one on the now tile beside it.
+            let pic = ArtistPhotos.shared.plain(a.name)
+                ?? store.recent.first { $0.artist == a.name && !$0.album.isEmpty && $0.art.key != store.shown?.art.key && $0.art.key != cover.key }?.art ?? cover
             LiveTile(id: "topArtist", name: "top artist", motion: .peek, fill: tileColor(cover),
-                     w8Face: W8Face(icon: "star", header: a.name, body: "\(number(a.plays)) plays this week" + (w.count > 1 ? "\nthen \(w[1].name)" : ""), picture: true)) {
-                TileCover(ref: ArtistPhotos.shared.plain(a.name) ?? cover, px: 600)
+                     w8Face: W8Face(icon: "star", header: a.name, body: "\(number(a.plays)) plays this week" + (w.count > 1 ? "\nthen \(w[1].name)" : ""), picture: true, backdrop: pic)) {
+                TileCover(ref: pic, px: 600)
             } back: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Spacer(minLength: 0)
-                    Text(a.name).font(.zune(size: 22, .semibold)).foregroundStyle(.white).lineLimit(1)
-                    Text("\(number(a.plays)) plays this week" + (w.count > 1 ? " · then \(w[1].name)" : ""))
-                        .font(.zune(size: 15)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
-                        .padding(.bottom, 28)
-                }
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                DropWords(title: a.name, line: "\(number(a.plays)) plays this week" + (w.count > 1 ? " · then \(w[1].name)" : ""))
             }
         } else {
             LiveTile(id: "topArtist", name: "top artist", w8Face: W8Face(icon: "star")) { TileIcon(name: "star") } back: { TileIcon(name: "star") }
@@ -623,23 +673,30 @@ struct TrendLiveTile: View {
 struct LovedLiveTile: View {
     @State private var loved: [Loved] = Loved.kept()
     var body: some View {
-        let covers = loved.compactMap { l in l.image.map { ArtRef(artist: l.artist, album: l.title, url: $0) } }.prefix(4)
+        let covers = Self.covers(loved)
         LiveTile(id: "loved", name: "loved", fill: tileColor(covers.first),
-                 w8Face: W8Face(icon: "heart", header: loved.isEmpty ? nil : number(loved.count), body: loved.first.map { "latest: \($0.title)" } ?? "loved songs", picture: covers.count == 4)) {
-            if covers.count == 4 {
-                Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-                    GridRow { TileCover(ref: covers[covers.startIndex], px: 160); TileCover(ref: covers[covers.startIndex + 1], px: 160) }
-                    GridRow { TileCover(ref: covers[covers.startIndex + 2], px: 160); TileCover(ref: covers[covers.startIndex + 3], px: 160) }
-                }
+                 w8Face: W8Face(icon: "heart", header: loved.isEmpty ? nil : number(loved.count), body: loved.first.map { "latest: \($0.title)" } ?? "loved songs", picture: !covers.isEmpty, backdrop: covers.first)) {
+            if !covers.isEmpty {
+                FlipMosaic(tile: "loved", refs: covers, shape: .four, px: 160)
             } else { TileIcon(name: "heart") }
         } back: {
             TileWords(big: loved.isEmpty ? "–" : number(loved.count), line: loved.first.map { "latest: \($0.title)" } ?? "loved songs")
         }
         .task {
+            // What he has loved or unloved since is in the kept list: read again each time Start comes up.
+            loved = Loved.kept()
             guard loved.isEmpty else { return }
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             if let l = await Loved.load() { loved = l }
         }
+    }
+}
+
+extension LovedLiveTile {
+    // Each record once, newest love first.
+    static func covers(_ loved: [Loved]) -> [ArtRef] {
+        var seen = Set<String>()
+        return loved.prefix(60).compactMap { l in l.image.map { ArtRef(artist: l.artist, album: l.title, url: $0) } }.filter { seen.insert($0.url ?? $0.key).inserted }.prefix(16).map { $0 }
     }
 }
 
@@ -648,7 +705,7 @@ struct LovedLiveTile: View {
 // F2: 6 of his 55, in Last.fm's order): who's listening now first, then the most recent.
 @MainActor @Observable final class Friends {
     static let shared = Friends()
-    struct Heard: Identifiable, Sendable {
+    struct Heard: Identifiable, Sendable, Codable {
         var id: String { name }; let name: String; let track: String; let artist: String; let image: String?; let now: Bool; var when: Int = 0
         // Their own picture on Last.fm (user.getFriends), when they have one.
         var avatar: String? = nil
@@ -657,6 +714,22 @@ struct LovedLiveTile: View {
     }
     private(set) var heard: [Heard] = []
     @ObservationIgnored private var asked: Date = .distantPast
+    // Kept between launches, so the tile has his friends on it from the first frame instead of a glyph until 55 calls have
+    // come back; nobody is "listening now" from an answer more than a quarter of an hour old.
+    private var file: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent(LastFM.shared.mock ? "friends-mock.json" : "friends.json") }
+    private struct Kept: Codable { let at: Double; let heard: [Heard] }
+    private init() {
+        guard !UserDefaults.standard.bool(forKey: "fresh"), let d = try? Data(contentsOf: file), let k = try? JSONDecoder().decode(Kept.self, from: d) else { return }
+        let old = Clock.now.timeIntervalSince1970 - k.at > 900
+        heard = k.heard.map { h in
+            guard old, h.now else { return h }
+            return Heard(name: h.name, track: h.track, artist: h.artist, image: h.image, now: false, when: Int(k.at), avatar: h.avatar)
+        }
+    }
+    private func keep() {
+        let k = Kept(at: Clock.now.timeIntervalSince1970, heard: heard), f = file
+        Task.detached(priority: .utility) { if let d = try? JSONEncoder().encode(k) { try? d.write(to: f, options: .atomic) } }
+    }
     func load() async {
         guard Date().timeIntervalSince(asked) > 900 else { return }
         asked = Date()
@@ -683,39 +756,40 @@ struct LovedLiveTile: View {
             out.append(Heard(name: n, track: t["name"].string ?? "", artist: t["artist"]["#text"].string ?? t["artist"]["name"].string ?? "",
                              image: (img?.isEmpty ?? true) ? nil : img, now: now, when: now ? Int.max : (t["date"]["uts"].int ?? 0), avatar: faces[n]))
             // Shown as they come, a few at a time, not after 55 calls.
-            if i % 8 == 7 || i == names.count - 1 { heard = out.sorted { $0.when > $1.when } }
+            if out.count > heard.count, i % 8 == 7 || i == names.count - 1 { heard = out.sorted { $0.when > $1.when } }
         }
+        // Last.fm gone for the whole round: what was known stays up.
+        guard !out.isEmpty else { asked = Date().addingTimeInterval(-840); return }
         heard = out.sorted { $0.when > $1.when }
+        keep()
     }
 }
 struct FriendsLiveTile: View {
     private var friends: Friends { Friends.shared }
-    // WP8's People tile: his friends' faces in a grid, one cell turning to another face every few seconds (FlipMosaic);
-    // a friend with no face of their own shows the cover of what they played last. Faces only when they differ (Last.fm
-    // hands everyone without one the same picture).
-    static func faces(_ heard: [Friends.Heard]) -> [ArtRef] {
+    // What each friend has on (or had on last), its cover the whole tile, their name and the song on it, their own picture in
+    // the corner; the tile turns to the next friend. Who is listening now first, then the latest (Richard, 12-22: "things our
+    // friends are listening to").
+    static func cards(_ heard: [Friends.Heard]) -> [TileCard] {
+        // Last.fm hands everyone without a picture the same one: shown only when they differ.
         let own = heard.compactMap(\.avatar)
-        if Set(own).count >= max(2, heard.count / 2) {
-            return heard.map { f in f.avatar.map { ArtRef(artist: "friend " + f.name, album: "", url: $0) } ?? f.cover }
+        let faces = Set(own).count >= max(2, own.count / 2)
+        return heard.filter { !$0.track.isEmpty && $0.image != nil }.prefix(12).map { f in
+            TileCard(ref: f.cover, title: f.name.lowercased(), line: "\(f.track) · \(f.artist)",
+                     note: f.now ? "listening now" : ago(f.when),
+                     face: faces ? f.avatar.map { ArtRef(artist: "friend " + f.name, album: "", url: $0) } : nil)
         }
-        return heard.filter { $0.image != nil }.map(\.cover)
+    }
+    static func ago(_ uts: Int) -> String {
+        guard uts > 0, uts < Int.max else { return "" }
+        let s = Int(Clock.now.timeIntervalSince1970) - uts
+        if s < 3600 { return "\(max(1, s / 60)) min ago" }
+        if s < 86400 { return "\(s / 3600) h ago" }
+        let d = s / 86400
+        return d == 1 ? "yesterday" : d < 14 ? "\(d) days ago" : "a while ago"
     }
     var body: some View {
-        let f = friends.heard.first
-        let faces = Self.faces(friends.heard)
-        LiveTile(id: "friends", name: "friends", motion: .flip, fill: tileColor(f?.cover),
-                 w8Face: W8Face(icon: "person.2", header: f?.name, body: f.map { ($0.now ? "now: " : "") + $0.track + "\n" + $0.artist }, picture: !faces.isEmpty)) {
-            if faces.count >= 2 { FlipMosaic(refs: faces, px: 120) }
-            else if let f, f.image != nil { TileCover(ref: f.cover, px: 300) }
-            else { TileIcon(name: "person.2") }
-        } back: {
-            if let f {
-                TileWords(big: f.name, line: (f.now ? "now: " : "") + f.track + " · " + f.artist)
-            } else {
-                TileWords(big: "–", line: "friends")
-            }
-        }
-        .task { try? await Task.sleep(nanoseconds: 4_000_000_000); await friends.load() }
+        CycleTile(id: "friends", name: "friends", icon: "person.2", cards: Self.cards(friends.heard))
+            .task { try? await Task.sleep(nanoseconds: 4_000_000_000); await friends.load() }
     }
 }
 
@@ -726,10 +800,10 @@ struct PinnedTile: View {
         let photo = pin.kind == .artist ? ArtistPhotos.shared.plain(pin.artist) : nil
         LiveTile(id: "pin|" + pin.id, name: pin.label.lowercased(), motion: .peek, fill: tileColor(pin.ref),
                  w8Face: W8Face(icon: pin.kind == .artist ? "music.mic" : pin.kind == .album ? "square.stack" : "music.note", header: pin.label,
-                                body: pin.kind == .artist ? "artist" : pin.kind == .album ? "album\n\(pin.artist)" : "song\n\(pin.artist)", picture: photo != nil || pin.image != nil)) {
+                                body: pin.kind == .artist ? "artist" : pin.kind == .album ? "album\n\(pin.artist)" : "song\n\(pin.artist)", picture: photo != nil || pin.image != nil, backdrop: photo ?? (pin.image != nil ? pin.ref : nil))) {
             if let r = photo ?? (pin.image != nil ? pin.ref : nil) { TileCover(ref: r, px: 400) } else { TileIcon(name: pin.kind == .artist ? "music.mic" : pin.kind == .album ? "square.stack" : "music.note") }
         } back: {
-            TileWords(big: pin.label, line: pin.kind == .artist ? "artist" : pin.kind == .album ? "album · \(pin.artist)" : "song · \(pin.artist)")
+            DropWords(title: pin.label, line: pin.kind == .artist ? "artist" : pin.kind == .album ? "album · \(pin.artist)" : "song · \(pin.artist)")
         }
         .task { if pin.kind == .artist { await ArtistPhotos.shared.prepare(pin.artist) } }
     }
@@ -751,8 +825,10 @@ extension StartLayout {
     func add(_ k: TileKind) {
         guard !has(k) else { return }
         var t = tiles
-        t.append(StartTile(id: k.rawValue + "|" + String(Int(Date().timeIntervalSince1970)), kind: k, size: k == .now || k == .discover || k == .scrobbling || k == .topArtist ? .wide : .medium))
+        let id = k.rawValue + "|" + String(Int(Date().timeIntervalSince1970))
+        t.append(StartTile(id: id, kind: k, size: k == .now || k == .discover || k == .topArtist ? .wide : .medium))
         replace(t)
+        StartReveal.shared.pinned(id, name: k.name)
     }
     func remove(_ k: TileKind) { replace(tiles.filter { $0.kind != k }) }
 }
@@ -846,16 +922,20 @@ extension Hub {
 // pin crossed out on the top right (unpin) and the arrow on the bottom right (resize, pointing to the size it goes to).
 private struct EditBadges: View {
     let size: CGSize
+    // On Start's first row the badge stays inside the tile: over its edge the scroll cut the disc's top (run 180, start-edit).
+    var top = false
     private var layout: StartLayout { StartLayout.shared }
     private let d: CGFloat = 36
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear.allowsHitTesting(false)
             badge("pin.slash", "Unpin") { withAnimation(W8.decelerate(StartGrid.reposition)) { layout.unpin() } }
-                .position(x: size.width - d / 2 + 6, y: d / 2 - 6)
+                .modifier(FilmAim(name: "badge-unpin"))
+                .position(x: size.width - d / 2 + 6, y: d / 2 - (top ? 0 : 6))
             badge(layout.nextSize().units.w > (layout.selectedSize?.units.w ?? 2) || layout.nextSize() == .large ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left", "Resize") {
                 layout.resize(layout.nextSize())
             }
+            .modifier(FilmAim(name: "badge-size"))
             .position(x: size.width - d / 2 + 6, y: size.height - d / 2 + 6)
         }
         .frame(width: size.width, height: size.height)
@@ -870,99 +950,5 @@ private struct EditBadges: View {
         }
         .buttonStyle(Tilt())
         .accessibilityLabel(label)
-    }
-}
-
-
-// WP8's live mosaic tiles (the People tile's faces, the Photos and Music + Videos tiles' pictures): square cells on the tile,
-// one cell at a time turning about its horizontal axis to a new picture, a random cell every few seconds (2.5-4.5 s), never
-// two at once and never the same cell twice running. A turn is WP7's HubTile flip, 0 -> 180 degrees over 0.85 s on its
-// CubicEase out, the new picture (drawn pre-turned, so it reads upright at 180) taking over at mid-turn, 0.175 s in, where
-// that curve passes 90 degrees. Still with Reduce Motion and in the build's stills; it stops off screen (its task ends with
-// the view) and waits while he scrolls, while Start is being edited and while a page turns, so it never costs a frame of his.
-struct FlipMosaic: View {
-    let refs: [ArtRef]
-    var px = 140
-    struct Cell: Equatable { var front: Int; var back: Int; var angle: Double = 0; var turned = false }
-    @State private var cells: [Cell] = []
-    @State private var last = -1
-    @Environment(\.offscreen) private var offscreen
-    var body: some View {
-        GeometryReader { g in
-            // Three rows on a medium or wide tile (WP8's People tile), two on a small one; fewer when there aren't more
-            // pictures than cells, so a turn always has a new one to bring.
-            let rows = Self.rows(g.size, refs.count)
-            let side = max(1, g.size.height / CGFloat(rows))
-            let cols = max(1, Int((g.size.width / side).rounded()))
-            let cw = g.size.width / CGFloat(cols)
-            let n = rows * cols
-            VStack(spacing: 0) {
-                ForEach(0..<rows, id: \.self) { r in
-                    HStack(spacing: 0) {
-                        ForEach(0..<cols, id: \.self) { c in
-                            cell(r * cols + c).frame(width: cw, height: side).clipped()
-                        }
-                    }
-                }
-            }
-            .onAppear { setUp(n) }
-            .onChange(of: n) { _, v in setUp(v) }
-            .task(id: "\(n)|\(refs.count)") { await run(n) }
-        }
-        .accessibilityHidden(true)
-    }
-    static func rows(_ size: CGSize, _ count: Int) -> Int {
-        var r = size.height < 100 ? 2 : 3
-        while r > 1 {
-            let cols = max(1, Int((size.width / max(1, size.height / CGFloat(r))).rounded()))
-            if r * cols < count { break }
-            r -= 1
-        }
-        return r
-    }
-    @ViewBuilder private func cell(_ i: Int) -> some View {
-        if refs.isEmpty { Color.clear } else {
-            let c = i < cells.count ? cells[i] : Cell(front: i, back: i)
-            ZStack {
-                TileCover(ref: refs[c.front % refs.count], px: px).opacity(c.turned ? 0 : 1)
-                if c.angle != 0 {
-                    TileCover(ref: refs[c.back % refs.count], px: px)
-                        .rotation3DEffect(.degrees(180), axis: (x: 1, y: 0, z: 0))
-                        .opacity(c.turned ? 1 : 0)
-                }
-            }
-            .rotation3DEffect(.degrees(c.angle), axis: (x: 1, y: 0, z: 0), perspective: 0.6)
-        }
-    }
-    private func setUp(_ n: Int) {
-        guard cells.count != n else { return }
-        cells = (0..<n).map { Cell(front: $0, back: $0) }
-    }
-    private func run(_ n: Int) async {
-        guard !offscreen, !UIAccessibilityReduceMotion.on, !UserDefaults.standard.bool(forKey: "tilesStill"), refs.count > n else { return }
-        try? await Task.sleep(nanoseconds: UInt64.random(in: 2_000_000_000...4_000_000_000))
-        while !Task.isCancelled {
-            if !Store.shared.scrolling, !PanBar.shared.shown, !StartLayout.shared.editing, !NavTransit.shared.inFlight, cells.count == n, n > 0 {
-                await flip(n)
-            }
-            try? await Task.sleep(nanoseconds: UInt64.random(in: 2_500_000_000...4_500_000_000))
-        }
-    }
-    private func flip(_ n: Int) async {
-        var i = Int.random(in: 0..<n)
-        if i == last, n > 1 { i = (i + Int.random(in: 1..<n)) % n }
-        last = i
-        let shown = Set(cells.map { $0.front % refs.count })
-        guard let next = refs.indices.filter({ !shown.contains($0) }).randomElement() else { return }
-        cells[i].back = next
-        withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.85)) { cells[i].angle = 180 }
-        try? await Task.sleep(nanoseconds: 175_000_000)
-        guard i < cells.count else { return }
-        cells[i].turned = true
-        try? await Task.sleep(nanoseconds: 700_000_000)
-        guard i < cells.count else { return }
-        // At rest the turned cell is the new picture at 0 degrees: the same pixels, swapped without motion.
-        var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { cells[i] = Cell(front: next, back: next) }
     }
 }

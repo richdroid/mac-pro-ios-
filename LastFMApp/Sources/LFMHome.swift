@@ -53,7 +53,7 @@ struct HomeView: View {
         // WP7's progress dots across the top, only while a refresh has taken over half a second.
 
         .animation(W8.decelerate(StartGrid.reposition), value: StartLayout.shared.editing)
-        .onAppear { TileClock.shared.start(); HomeSwipe.moving = false; TouchTravel.swiped = false }
+        .onAppear { TileClock.shared.start(); HomeSwipe.moving = false; TouchTravel.swiped = false; StartReveal.shared.homeUp() }
         // Back on home finds it as it was: everything flat again (reset once the hub has covered it).
         .onDisappear {
             TileClock.shared.stop()
@@ -835,7 +835,10 @@ private struct PanoramaBackground: View {
             ZStack(alignment: .topLeading) {
                 Color.black
                 if let ref {
-                    ArtView(ref, px: 1000, corner: 0).frame(width: side, height: side)
+                    // An artist's photo as it is; a cover (no photo of them found) only as its colours, soft: grown to the
+                    // screen's height its own lettering stood behind "last.fm" and read as a second title (run 182, lfm-home).
+                    Group { if ref.isPhoto { ArtView(ref, px: 1000, corner: 0) } else { SoftCover(ref: ref) } }
+                        .frame(width: side, height: side)
                         .offset(y: (g.size.height - side) / 2)
                         .id(ref.key)
                         .transition(.opacity)
@@ -843,8 +846,10 @@ private struct PanoramaBackground: View {
                 // WP7: "dark, soft, low-contrast… a semi-transparent black filter".
                 // Darker since 12-04 (Richard's home shot: a busy cover full bleed muddied every word and tile; his phone read the
                 // shirt at 88/255 behind the menu): Zune HD's panorama kept its picture well under the text.
-                LinearGradient(stops: [.init(color: .black.opacity(0.55), location: 0), .init(color: .black.opacity(0.72), location: 0.35),
-                                       .init(color: .black.opacity(0.88), location: 1)], startPoint: .top, endPoint: .bottom)
+                // The soft cover is held dark already (ArtStore.backdropLuma).
+                let k = ref?.isPhoto == false ? 0.45 : 1.0
+                LinearGradient(stops: [.init(color: .black.opacity(0.55 * k), location: 0), .init(color: .black.opacity(0.72 * k), location: 0.35),
+                                       .init(color: .black.opacity(0.88 * k), location: 1)], startPoint: .top, endPoint: .bottom)
                     .frame(width: side, height: g.size.height)
             }
             .frame(width: side, height: g.size.height, alignment: .topLeading)
@@ -853,6 +858,24 @@ private struct PanoramaBackground: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+// A cover as its colours alone (ArtStore's small blurred copy, its brightness held), baked once: nothing is blurred while the
+// panorama moves.
+private struct SoftCover: View {
+    let ref: ArtRef
+    @State private var img: CGImage?
+    init(ref: ArtRef) { self.ref = ref; _img = State(initialValue: ArtStore.shared.cachedBackdrop(ref)) }
+    var body: some View {
+        ZStack {
+            Color.black
+            if let img { Image(decorative: img, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fill).transition(.opacity) }
+        }
+        .task(id: ref) {
+            guard img == nil, let i = await ArtStore.shared.backdrop(ref) else { return }
+            withAnimation(.easeOut(duration: 0.4)) { img = i }
+        }
     }
 }
 
@@ -1011,7 +1034,7 @@ struct NowLiveTile: View {
         if let s = store.shown {
             // The cover, peeking up now and then to show what it is (WP7's peek).
             LiveTile(id: "now", name: s.nowPlaying ? "now playing" : "last played", motion: .peek, fill: tileColor(s.art),
-                     w8Face: W8Face(icon: "music.note", header: s.title, body: s.artist, picture: true)) {
+                     w8Face: W8Face(icon: "music.note", header: s.title, body: s.artist, picture: true, backdrop: s.art)) {
                 // Wide and large, the song and artist at the foot over the cover, above the tile's name (fable-audit-1209
                 // fix 8: the tile said "now playing" and never what).
                 GeometryReader { g in
@@ -1072,38 +1095,41 @@ struct ProfileLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let p = store.profile
-        LiveTile(id: "profile", name: "profile", w8Face: W8Face(icon: "person", header: p.map { compact($0.playcount) }, body: "scrobbles", picture: p != nil)) {
-            if let p { TileCover(ref: ArtRef(artist: p.name, album: "avatar", url: p.image), px: 300) } else { TileIcon(name: "person") }
+        let me = p.map { ArtRef(artist: $0.name, album: "avatar", url: $0.image) }
+        LiveTile(id: "profile", name: "profile", w8Face: W8Face(icon: "person", header: p.map { compact($0.playcount) }, body: "scrobbles", picture: p != nil, backdrop: me)) {
+            if let me { TileCover(ref: me, px: 300) } else { TileIcon(name: "person") }
         } back: {
             TileWords(big: p.map { compact($0.playcount) } ?? "–", line: "scrobbles", small: ProfileHead.name)
         }
     }
 }
 
-// Today: the covers of what he has played today (the day's wall in four), the count as the tile's badge; on the back, the
-// count and the streak over those covers. Never a bare number on a colour (Richard, 12-08: "the text only tiles look stupid").
+// Today: the covers of what he has played today, four at a time, turning through the rest (FlipMosaic); the count is the
+// tile's badge open flat; on the back, the count and the streak. Never a bare number on a colour (Richard, 12-08).
 struct TodayLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let n = store.today.filter { !$0.nowPlaying }.count
-        let covers = Quickplay.albums(store.recent.filter { ($0.date ?? .distantPast) >= store.dayBegan }).prefix(4).map(\.art)
+        let covers = Quickplay.albums(store.recent.filter { ($0.date ?? .distantPast) >= store.dayBegan }).map(\.art)
         LiveTile(id: "today", name: "today", fill: tileColor(covers.first ?? store.shown?.art),
                  w8Face: W8Face(icon: "calendar", badge: n, header: n == 1 ? "1 play today" : "\(number(n)) plays today",
-                                body: store.insights.streak.map { "\($0) \($0 == 1 ? "day" : "days") in a row" }, picture: !covers.isEmpty)) {
-            TileMosaic(refs: Array(covers), icon: "calendar")
+                                body: store.insights.streak.map { "\($0) \($0 == 1 ? "day" : "days") in a row" }, picture: !covers.isEmpty, backdrop: covers.first)) {
+            if covers.isEmpty { TileIcon(name: "calendar") } else { FlipMosaic(tile: "today", refs: covers, shape: .four, px: 160) }
         } back: {
             TileWords(big: number(n), line: (n == 1 ? "play today" : "plays today") + (store.insights.streak.map { " · \($0) in a row" } ?? ""))
         }
     }
 }
 
+// Charts: the week's chart itself as covers, his number one the big one, numbers two on turning round it.
 struct ChartsLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         if let a = store.insights.week.first {
-            LiveTile(id: "charts", name: "charts", fill: tileColor(ArtRef(artist: a.name, album: a.album, url: a.image)),
-                     w8Face: W8Face(icon: "chart.bar", header: a.name, body: "no. 1 this week\n\(number(a.plays)) plays", picture: true)) {
-                TileCover(ref: ArtRef(artist: a.name, album: a.album, url: a.image), px: 300)
+            let covers = Self.covers(store.insights.week)
+            LiveTile(id: "charts", name: "charts", fill: tileColor(covers.first),
+                     w8Face: W8Face(icon: "chart.bar", header: a.name, body: "no. 1 this week\n\(number(a.plays)) plays", picture: true, backdrop: covers.first)) {
+                FlipMosaic(tile: "charts", refs: covers, shape: .lead, px: 200)
             } back: {
                 TileWords(big: a.name, line: "\(number(a.plays)) plays this week", small: "no. 1")
             }
@@ -1111,26 +1137,21 @@ struct ChartsLiveTile: View {
             LiveTile(id: "charts", name: "charts", w8Face: W8Face(icon: "chart.bar")) { TileIcon(name: "chart.bar") } back: { TileIcon(name: "chart.bar") }
         }
     }
+    static func covers(_ week: [ArtistCount]) -> [ArtRef] {
+        var seen = Set<String>()
+        return week.map { ArtRef(artist: $0.name, album: $0.album, url: $0.image) }.filter { seen.insert($0.url ?? $0.key).inserted }.prefix(18).map { $0 }
+    }
 }
 
+// Library: his records as WP's Music + Videos tile showed a collection, small covers three rows deep, one turning at a time.
 struct LibraryLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
-        let covers = Quickplay.albums(store.recent).prefix(4).map(\.art)
-        // WP's Music + Videos tile: his covers as a mosaic, one cell turning to another cover every few seconds (FlipMosaic);
-        // the pool is his recent albums and the week's, more than the cells so every turn brings a new one.
+        // His recent albums and the week's, more than the cells so every turn brings a new one.
         let pool = Self.pool(store)
-        LiveTile(id: "library", name: "library", fill: tileColor(covers.first),
-                 w8Face: W8Face(icon: "square.stack", header: store.profile.map { number($0.artists) }, body: "artists in your library", picture: covers.count == 4)) {
-            if pool.count > 9 {
-                FlipMosaic(refs: pool, px: 140)
-            } else if covers.count == 4 {
-                // Four covers, two by two, as WP7's music tile showed his collection.
-                Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-                    GridRow { TileCover(ref: covers[0], px: 160); TileCover(ref: covers[1], px: 160) }
-                    GridRow { TileCover(ref: covers[2], px: 160); TileCover(ref: covers[3], px: 160) }
-                }
-            } else { TileIcon(name: "square.stack") }
+        LiveTile(id: "library", name: "library", fill: tileColor(pool.first),
+                 w8Face: W8Face(icon: "square.stack", header: store.profile.map { number($0.artists) }, body: "artists in your library", picture: !pool.isEmpty, backdrop: pool.last)) {
+            if pool.isEmpty { TileIcon(name: "square.stack") } else { FlipMosaic(tile: "library", refs: pool, px: 140) }
         } back: {
             TileWords(big: store.profile.map { number($0.artists) } ?? "–", line: "artists in your library")
         }
@@ -1138,7 +1159,9 @@ struct LibraryLiveTile: View {
     static func pool(_ store: Store) -> [ArtRef] {
         var seen = Set<String>(), out: [ArtRef] = []
         let more = store.insights.week.filter { !$0.album.isEmpty }.map { ArtRef(artist: $0.name, album: $0.album, url: $0.image) }
-        for r in Quickplay.albums(store.recent).map(\.art) + more where seen.insert(r.key).inserted { out.append(r) }
+        for r in Quickplay.albums(store.recent).map(\.art) + more where seen.insert(r.url ?? r.key).inserted { out.append(r) }
+        // The one on now is the now tile's: here the others come first.
+        if out.count > 10, let i = out.firstIndex(where: { $0.key == store.shown?.art.key }) { out.append(out.remove(at: i)) }
         return Array(out.prefix(24))
     }
 }
@@ -1147,22 +1170,12 @@ struct DiscoverLiveTile: View {
     private var picks: [Rec] { DiscoverModel.shared.recs }
     var body: some View {
         if let r = picks.first {
-            LiveTile(id: "discover", name: "discover", motion: .peek, fill: tileColor(ArtRef(artist: r.name, album: r.album, url: r.image)),
-                     w8Face: W8Face(icon: "sparkles", header: r.name, body: "for you" + (r.because.first.map { "\nbecause you play \($0)" } ?? ""), picture: true)) {
-                HStack(spacing: 0) {
-                    ForEach(Array(picks.prefix(3).enumerated()), id: \.offset) { _, p in
-                        TileCover(ref: ArtRef(artist: p.name, album: p.album, url: p.image), px: 300)
-                    }
-                }
+            let covers = picks.map { ArtRef(artist: $0.name, album: $0.album, url: $0.image) }
+            LiveTile(id: "discover", name: "discover", motion: .peek, fill: tileColor(covers.first),
+                     w8Face: W8Face(icon: "sparkles", header: r.name, body: "for you" + (r.because.first.map { "\nbecause you play \($0)" } ?? ""), picture: true, backdrop: covers.first)) {
+                FlipMosaic(tile: "discover", refs: covers, shape: .strip, px: 300)
             } back: {
-                VStack(alignment: .leading, spacing: 0) {
-                    Spacer(minLength: 0)
-                    Text("for you: \(r.name)").font(.zune(size: 20)).foregroundStyle(.white).lineLimit(1)
-                    if let b = r.because.first { Text("because you play \(b)").font(.zune(size: 16)).foregroundStyle(.white.opacity(0.85)).lineLimit(1) }
-                    Color.clear.frame(height: 28)
-                }
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                DropWords(title: "for you: \(r.name)", line: r.because.first.map { "because you play \($0)" } ?? "")
             }
         } else {
             LiveTile(id: "discover", name: "discover", w8Face: W8Face(icon: "sparkles")) { TileIcon(name: "sparkles") } back: { TileIcon(name: "sparkles") }
@@ -1170,18 +1183,15 @@ struct DiscoverLiveTile: View {
     }
 }
 
+// Rediscover: the albums he used to love, one after another, each with how much and when last.
 struct RediscoverLiveTile: View {
     private var model: RediscoverModel { RediscoverModel.shared }
     var body: some View {
-        if let e = model.r.albums.first ?? model.r.songs.first {
-            LiveTile(id: "rediscover", name: "rediscover", fill: tileColor(e.art), w8Face: W8Face(icon: "arrow.counterclockwise", header: e.title, body: "you used to love", picture: true)) {
-                TileCover(ref: e.art, px: 300)
-            } back: {
-                TileWords(big: e.title, line: "you used to love", small: nil)
-            }
-        } else {
-            LiveTile(id: "rediscover", name: "rediscover", w8Face: W8Face(icon: "arrow.counterclockwise")) { TileIcon(name: "arrow.counterclockwise") } back: { TileIcon(name: "arrow.counterclockwise") }
-        }
+        let list = (model.r.albums.isEmpty ? model.r.songs : model.r.albums).prefix(8)
+        CycleTile(id: "rediscover", name: "rediscover", icon: "arrow.counterclockwise", cards: list.map { e in
+            let year = e.last.map { Calendar.current.component(.year, from: Date(timeIntervalSince1970: TimeInterval($0))) }
+            return TileCard(ref: e.art, title: e.title, line: "\(number(e.plays)) plays", note: year.map { "last played \(String($0))" } ?? "")
+        })
     }
 }
 
@@ -1190,48 +1200,44 @@ struct RediscoverLiveTile: View {
 struct HistoryLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
-        let last = store.recent.first
-        let covers = Quickplay.albums(Array(store.recent.dropFirst())).prefix(4).map(\.art)
+        let last = store.recent.first { !$0.nowPlaying }
+        let covers = Quickplay.albums(Array(store.recent.dropFirst())).map(\.art)
         LiveTile(id: "history", name: "history", fill: tileColor(covers.first ?? last?.art),
-                 w8Face: W8Face(icon: "clock.arrow.circlepath", header: last?.title, body: last.map { "\($0.artist)\n\(when($0.date))" }, picture: !covers.isEmpty)) {
-            TileMosaic(refs: Array(covers), icon: "clock.arrow.circlepath")
+                 w8Face: W8Face(icon: "clock.arrow.circlepath", header: last?.title, body: last.map { "\($0.artist)\n\(when($0.date))" }, picture: !covers.isEmpty, backdrop: covers.dropFirst().first ?? covers.first)) {
+            if covers.isEmpty { TileIcon(name: "clock.arrow.circlepath") } else { FlipMosaic(tile: "history", refs: covers, shape: .four, px: 160) }
         } back: {
             TileWords(big: last.map { $0.title } ?? "–", line: last.map { "\($0.artist) · \(when($0.date))" } ?? "")
         }
     }
 }
 
-// The scrobbler: an iconic tile (WP8's iconic template: the glyph, its name), never words on a colour; it doesn't turn.
+// The scrobbler: the last song it sent (or, off or not connected, the last one played, its colour gone), the glyph over it,
+// and on its back what that means. Never a glyph on flat grey or teal (#63), never red (#80).
 struct ScrobbleLiveTile: View {
     private var account: LFMAccount { LFMAccount.shared }
+    private var store: Store { Store.shared }
     var body: some View {
         // The same state the scrobbling hub's switch shows (run 136 gate: "scrobbling off" here, "On" there): live only
         // connected with the switch on; connected with it off, off; not connected, says so.
         let connected = account.signedIn, on = connected && Scrobbler.shared.enabled
         let icon = on ? "dot.radiowaves.left.and.right" : connected ? "pause.circle" : "link"
-        LiveTile(id: "scrobbling", name: on ? "scrobbling" : connected ? "scrobbling off" : "not connected", fill: on ? Z.magenta : Color(white: 0.2),
-                 w8Face: W8Face(icon: icon)) {
-            TileIcon(name: icon)
+        let sent = on ? Scrobbler.shared.log.first { $0.kind == .scrobbled } : nil
+        let waiting = Scrobbler.shared.queue.count
+        let song = sent.flatMap { n in store.recent.first { $0.artist == n.artist && $0.title == n.title } } ?? store.recent.first { !$0.nowPlaying } ?? store.shown
+        let big = on ? (sent.map(\.title) ?? "on") : connected ? "off" : "not connected"
+        let line = on ? (waiting > 0 ? "\(waiting) waiting to be sent" : sent.map { "\($0.artist), sent \(when(Date(timeIntervalSince1970: $0.at)))" } ?? "sends what you play here")
+            : connected ? "what you play here isn't sent" : "connect to send what you play here"
+        LiveTile(id: "scrobbling", name: on ? "scrobbling" : connected ? "scrobbling off" : "scrobbling", fill: Color(red: 0, green: 0.45, blue: 0.47),
+                 w8Face: W8Face(icon: icon, badge: waiting > 0 ? waiting : nil, header: big, body: line, picture: song != nil, backdrop: song?.art)) {
+            if let song {
+                ZStack {
+                    TileCover(ref: song.art, px: 300).grayscale(on ? 0 : 1)
+                    Color.black.opacity(0.45)
+                    TileIcon(name: icon)
+                }
+            } else { TileIcon(name: icon) }
         } back: {
-            TileIcon(name: icon)
-        }
-    }
-}
-
-// Up to four covers, two by two (one cover whole when there are fewer); none, the tile's glyph.
-struct TileMosaic: View {
-    let refs: [ArtRef]
-    let icon: String
-    var body: some View {
-        if refs.count >= 4 {
-            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-                GridRow { TileCover(ref: refs[0], px: 160); TileCover(ref: refs[1], px: 160) }
-                GridRow { TileCover(ref: refs[2], px: 160); TileCover(ref: refs[3], px: 160) }
-            }
-        } else if let r = refs.first {
-            TileCover(ref: r, px: 300)
-        } else {
-            TileIcon(name: icon)
+            TileWords(big: big, line: line)
         }
     }
 }
@@ -1326,10 +1332,10 @@ extension MenuWords {
     }
     static func inside(_ h: Hub) -> String {
         switch h {
-        case .profile: return "scrobbles  streak  lately  story"
+        case .profile: return "streak  lately  story  friends"
         case .charts: return "week  month  year  collage"
         case .library: return "artists  albums  songs  loved"
-        case .discover: return "for you  songs  rediscover"
+        case .discover: return "for you  songs  rediscover  friends"
         case .history: return "today  all plays"
         case .scrobbling: return "log  settings"
         case .nowPlaying: return "song  artist  album"

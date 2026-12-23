@@ -620,34 +620,55 @@ struct WPPaging: ScrollTargetBehavior {
     static let shared = TileClock()
     @ObservationIgnored private var turns: [String: TileTurn] = [:]
     func turn(_ id: String) -> TileTurn { if let t = turns[id] { return t }; let t = TileTurn(); turns[id] = t; return t }
-    @ObservationIgnored private var live: [String] = []
+    // The live tiles on this Start, each with where it is on screen (a tile listed small under the menu, or scrolled or panned
+    // out of sight, never takes a tick from the ones he can see).
+    @ObservationIgnored private var live: [String: Place] = [:]
+    private struct Place { weak var box: FrameBox?; var stamp: UUID }
+    // Until when a tile is turned to its words or a cell of its mosaic is turning: the two never happen at once in one tile.
+    @ObservationIgnored private var busy: [String: Date] = [:]
+    func isBusy(_ id: String) -> Bool { (busy[id] ?? .distantPast) > Date() }
+    func hold(_ id: String, _ seconds: Double) { busy[id] = max(busy[id] ?? .distantPast, Date().addingTimeInterval(seconds)) }
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var holders = 0
     @ObservationIgnored private var quietUntil = Date.distantPast
-    func join(_ id: String) { if !live.contains(id) { live.append(id) } }
-    func leave(_ id: String) { live.removeAll { $0 == id } }
+    func join(_ id: String, _ box: FrameBox, _ stamp: UUID) { live[id] = Place(box: box, stamp: stamp) }
+    func leave(_ id: String, _ stamp: UUID) { if live[id]?.stamp == stamp { live[id] = nil } }
+    // Nothing on Start moves by itself: with Reduce Motion, in the build's stills, under a scroll or a pan, in the edit state,
+    // while a page turns, or under the hold menu.
+    static var still: Bool {
+        UIAccessibilityReduceMotion.on || UserDefaults.standard.bool(forKey: "tilesStill") || Store.shared.scrolling || HomeSwipe.moving
+            || PanBar.shared.shown || StartLayout.shared.editing || NavTransit.shared.inFlight || PinMenu.shared.open != nil
+    }
     func start() {
         holders += 1
-        // The build's stills (-tilesStill) show every tile's front; its films let them turn.
-        guard task == nil, !UIAccessibilityReduceMotion.on, !UserDefaults.standard.bool(forKey: "tilesStill") else { return }
+        guard task == nil else { return }
         task = Task { @MainActor [weak self] in
-            // The first turn a moment after the start screen is up (WP7's tiles start turning a few seconds in).
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            // WP7's HubTileService (Silverlight Toolkit, WindowsPhone71): a timer picks one tile at random from those free to
-            // move and moves it; that tile then sits out the next three ticks (WaitingPipelineSteps); the next tick comes
-            // 100 ms to 3 s later, in tenths of a second (Next(1, 31) * 100 ms).
+            // WP7's HubTileService (Silverlight Toolkit, WindowsPhone71, HubTileService.cs:22-79, 248-305): the first tick after
+            // 2500 ms; each picks one tile at random from those free to move and moves it; that tile then sits out the next three
+            // ticks (WaitingPipelineSteps); the next tick comes 100 ms to 3 s later, in tenths of a second (Next(1, 31) * 100 ms).
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
             var stalled: [String: Int] = [:]
             while !Task.isCancelled, let self {
                 for (k, v) in stalled { if v <= 0 { stalled[k] = nil } else { stalled[k] = v - 1 } }
                 // Never during a pan or the second after it (a W8 peek lasts 2 s: begun just before a pan it ran through it).
-                if Store.shared.scrolling { self.quietUntil = Date().addingTimeInterval(1.0) }
-                let free = self.live.filter { stalled[$0] == nil }
                 // Nor in Start's edit state (run 125: a tile turning there came back undimmed).
-                if let id = free.randomElement(), !Store.shared.scrolling, !PanBar.shared.shown, !StartLayout.shared.editing, Date() >= self.quietUntil, !NavTransit.shared.inFlight {
+                let still = Self.still
+                if still { self.quietUntil = Date().addingTimeInterval(1.0) }
+                let w8 = W8.on
+                if !still, Date() >= self.quietUntil,
+                   let id = self.live.filter({ stalled[$0.key] == nil && !self.isBusy($0.key) && $0.value.box?.turnable == true }).keys.randomElement() {
+                    // Its words are up until it has turned back: 0.85 s there, 2.5 s of them, 0.85 s back; W8.1's peek 2 s each way.
+                    self.hold(id, w8 ? W8.peek * 3 : 4.3)
                     self.turn(id).count += 1
                     stalled[id] = 3
+                    #if canImport(UIKit)
+                    HitchLog.shared.note("tile flip \(id)" + (w8 ? " peek" : ""))
+                    #endif
                 }
-                try? await Task.sleep(nanoseconds: UInt64(Int.random(in: 1...30)) * 100_000_000)
+                // Open flat W8.1's tiles peek for 2 s (WinJS): one leg at a time, so the next waits it out (the rest between
+                // two peeks has no published figure; this is the app's own).
+                let rest = Double(Int.random(in: 1...30)) * 0.1
+                try? await Task.sleep(nanoseconds: UInt64((w8 ? W8.peek + rest : rest) * 1_000_000_000))
             }
         }
     }
@@ -675,8 +696,14 @@ struct LiveTile<Front: View, Back: View>: View {
     // Its Windows 8.1 face (W8 mode): the official templates instead of WP7's words (Richard, 12-04 on the open-flat Start:
     // "these tiles look nothing like windows 8 … the colored text only tiles r literally knockoff territory").
     var w8Face: W8Face? = nil
+    // Both sides are faces (a friend's song on each): turned, it stays until its next turn (HubTile's own Flipped state waits
+    // for the next tick), its name on both, and `turned` hears each side as it comes up, so the hidden one can be made ready.
+    var twin = false
+    var turned: ((Int) -> Void)? = nil
     @ViewBuilder let front: () -> Front
     @ViewBuilder let back: () -> Back
+    @State private var box = FrameBox()
+    @State private var stamp = UUID()
     @State private var face = 0
     @State private var angle: Double = 0
     // A drop's place: 0 the picture up, 1 part way down, 2 all the way down.
@@ -693,8 +720,9 @@ struct LiveTile<Front: View, Back: View>: View {
             if let f = w8Face, w8 || (g.size.width < 100 && abs(g.size.width - g.size.height) < 2) { w8Body(g.size, f) } else { wp7Body(g) }
         }
         .clipShape(Rectangle())
-        .onAppear { clock.join(id) }
-        .onDisappear { clock.leave(id) }
+        .background(FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true))
+        .onAppear { clock.join(id, box, stamp) }
+        .onDisappear { clock.leave(id, stamp) }
         .onChange(of: clock.turn(id).count) { _, _ in turn() }
         .accessibilityElement(children: .combine)
     }
@@ -724,7 +752,12 @@ struct LiveTile<Front: View, Back: View>: View {
                     // The words above the falling picture are on that picture darkened, never on a flat colour (run 130 gate:
                     // "Faultlines / Hollow Pines" on flat brown for seconds).
                     // Darkened to 0.8 (run 134 gate: the words read over the dot mosaics with no ground at 0.6).
-                    ZStack { base; front().frame(width: g.size.width, height: h).clipped(); Color.black.opacity(0.8); back() }
+                    ZStack {
+                        base
+                        if let b = w8Face?.backdrop { TileCover(ref: b, px: 300) } else { front().frame(width: g.size.width, height: h).clipped() }
+                        Color.black.opacity(0.8)
+                        back()
+                    }
                         .frame(width: g.size.width, height: h)
                         .clipped()
                         .offset(y: fall - h)
@@ -746,24 +779,29 @@ struct LiveTile<Front: View, Back: View>: View {
             if isFront {
                 front().frame(width: g.size.width, height: g.size.height).clipped()
             } else {
-                // The back on a solid ground, the tile's colour darkened (WP7 HubTile's back panel): over the front's own
-                // picture at 0.55 its bars and figure showed through the words (run 135 gate: "this week" led-the-week side
-                // over its bars and a ghost "769").
-                (ground == .clear ? Z.magenta : ground).mix(with: .black, by: 0.45)
+                // The back's words on a picture darkened (WP8's flip tile and its BackBackgroundImage), never words on a flat
+                // colour (Richard, 12-08: "the text only tiles look stupid"): the tile's own backdrop (one cover, never its bars or
+                // its mosaic: run 135 gate, the bars and a ghost "769" read through the words). No picture yet: the solid ground.
+                if let b = w8Face?.backdrop, !twin {
+                    TileCover(ref: b, px: 300)
+                    Color.black.opacity(0.76)
+                } else {
+                    (ground == .clear ? Z.magenta : ground).mix(with: .black, by: 0.45)
+                }
                 back().frame(width: g.size.width, height: g.size.height)
             }
             // Over a picture, a low shade under the name instead of a shadow (WP7's tiles have none; a text shadow was drawn
             // off screen in every frame the start screen moved).
             // Every front gets a foot gradient (black 0 → 0.55 over its lower 40 %), so the name reads on any picture
             // (fable-audit-1209 fix 8: "friends" on bright stripes with no ground).
-            if isFront {
+            if isFront || twin {
                 LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
                     .frame(height: g.size.height * 0.4).frame(maxWidth: .infinity).allowsHitTesting(false)
             }
             // Only on the picture's side: the back's words say what the tile is (run 135 gate: "this week" under its words).
             Text(name).font(.zune(size: 17, .regular)).foregroundStyle(.white).lineLimit(1)
                 .padding(.leading, 10).padding(.bottom, 6)
-                .opacity(named && isFront ? 1 : 0)
+                .opacity(named && (isFront || twin) ? 1 : 0)
         }
         .frame(width: g.size.width, height: g.size.height)
     }
@@ -787,7 +825,11 @@ struct LiveTile<Front: View, Back: View>: View {
             ZStack(alignment: .topLeading) {
                 Group {
                     if small {
-                        logo(f.icon, 32 * s)
+                        // WP8's small tile shows its picture (SmallBackgroundImage), W8.1's its logo: here both, the logo over the
+                        // tile's own cover darkened, so two bare icons on flat pink and green never stand in his Start again (#63).
+                        if let b = f.backdrop {
+                            TileCover(ref: b, px: 160).overlay(Color.black.opacity(0.5)).overlay { logo(f.icon, 32 * s) }
+                        } else { logo(f.icon, 32 * s) }
                     } else if f.picture {
                         front()
                     } else {
@@ -858,8 +900,11 @@ struct LiveTile<Front: View, Back: View>: View {
             guard face % 2 == 0 else { return }
             peeking = true
             withAnimation(.timingCurve(0.1, 0.9, 0.2, 1, duration: W8.peek)) { face += 1 }
+            // Heard once the picture has left the tile: the next one takes its place there, unseen (W8.1's cycle tile).
+            DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek) { turned?(1) }
             DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek + 2) {
                 withAnimation(.timingCurve(0.1, 0.9, 0.2, 1, duration: W8.peek)) { face += 1 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek) { turned?(0) }
                 // The name back once the words have gone below the foot.
                 DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek * 0.8) { withAnimation(.easeOut(duration: 0.2)) { peeking = false } }
             }
@@ -879,9 +924,10 @@ struct LiveTile<Front: View, Back: View>: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.185) {
                 var t = Transaction(); t.disablesAnimations = true
                 withTransaction(t) { face += 1 }
+                turned?(face % 2)
             }
             // The back shown 2.5 s, then the front again (HubTile waits for the next tick; here never long on the words).
-            if face % 2 == 0 {
+            if face % 2 == 0, !twin {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.85 + 2.5) { if face % 2 == 1 { turn() } }
             }
         }

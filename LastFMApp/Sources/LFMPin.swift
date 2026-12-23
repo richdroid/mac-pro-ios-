@@ -325,6 +325,114 @@ struct PinMenuLayer: View {
         }
         .ignoresSafeArea()
         .allowsHitTesting(menu.open != nil)
+        // What a pin from a page said (StartReveal, below).
+        .overlay(alignment: .top) { PinToast() }
+    }
+}
+
+// MARK: - What follows a pin
+
+// On Windows Phone, pinning left the app and showed Start at the new tile (ShellTile.Create); W8.1 stayed where it was. Here:
+// pinned from home, home lands on Start with the new tile in view; pinned from a page deeper in, a line at the top says it is
+// done, and home is found at the new tile when he comes back to it.
+@MainActor @Observable final class StartReveal {
+    static let shared = StartReveal()
+    struct Said: Equatable { let name: String; let at: Date }
+    private(set) var said: Said?
+    // Every Start grid there is (home's, the zoomed-out view's, one drawn to warm home up): the one on screen in a scroll is
+    // the one moved.
+    private struct Grid { weak var box: FrameBox?; let spots: [String: StartPlacement.Spot]; let w8: Bool }
+    @ObservationIgnored private var grids: [Grid] = []
+    @ObservationIgnored private var due: String?
+    func register(_ b: FrameBox, _ p: StartPlacement, w8: Bool) {
+        grids.removeAll { $0.box == nil || $0.box === b }
+        grids.append(Grid(box: b, spots: p.spots, w8: w8))
+    }
+    #if canImport(UIKit)
+    private var home: (view: UIView, scroll: UIScrollView, grid: Grid)? {
+        for g in grids.reversed() {
+            guard let v = g.box?.view, v.window != nil else { continue }
+            var up = v.superview
+            while let u = up, !(u is UIScrollView) { up = u.superview }
+            if let sc = up as? UIScrollView { return (v, sc, g) }
+        }
+        return nil
+    }
+    private var homeShowing: Bool { home != nil }
+    #else
+    private var homeShowing: Bool { false }
+    #endif
+    func pinned(_ id: String, name: String) {
+        HitchLog.shared.note("tile pinned \(id)")
+        due = id
+        if homeShowing {
+            // Once the page behind the menu has zoomed back.
+            Task { @MainActor in try? await Task.sleep(nanoseconds: UInt64((PinMenu.zoom + 0.1) * 1_000_000_000)); goToDue() }
+        } else {
+            let s = Said(name: name, at: Date())
+            withAnimation(W8.decelerate(0.367)) { said = s }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 2_400_000_000)
+                if said == s { withAnimation(.linear(duration: 0.167)) { said = nil } }
+            }
+        }
+    }
+    // Home is on screen again (Back, or the first time): at the tile pinned meanwhile.
+    func homeUp() {
+        guard due != nil else { return }
+        Task { @MainActor in try? await Task.sleep(nanoseconds: 450_000_000); goToDue() }
+    }
+    private func goToDue() {
+        guard let id = due, homeShowing else { return }
+        due = nil
+        #if canImport(UIKit)
+        PanoramaController.shown?.go(to: 0)
+        #endif
+        show(id, after: 0.1)
+    }
+    // The scroll Start sits in, moved just far enough for the whole tile (and its badges) to be in view.
+    func show(_ id: String, after: Double) {
+        #if canImport(UIKit)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000))
+            guard let (v, sc, g) = home, let s = g.spots[id] else { return }
+            let w8 = g.w8
+            let r = v.convert(CGRect(x: s.x, y: s.y, width: s.w, height: s.h), to: sc).insetBy(dx: w8 ? -40 : 0, dy: w8 ? 0 : -14)
+            var o = sc.contentOffset
+            let i = sc.adjustedContentInset
+            if w8 {
+                let seen = sc.bounds.width - i.left - i.right
+                if r.maxX > o.x + i.left + seen { o.x = r.maxX - seen - i.left } else if r.minX < o.x + i.left { o.x = r.minX - i.left }
+                o.x = min(max(o.x, -i.left), max(-i.left, sc.contentSize.width + i.right - sc.bounds.width))
+            } else {
+                let seen = sc.bounds.height - i.top - i.bottom
+                if r.maxY > o.y + i.top + seen { o.y = r.maxY - seen - i.top } else if r.minY < o.y + i.top { o.y = r.minY - i.top }
+                o.y = min(max(o.y, -i.top), max(-i.top, sc.contentSize.height + i.bottom - sc.bounds.height))
+            }
+            guard abs(o.x - sc.contentOffset.x) > 1 || abs(o.y - sc.contentOffset.y) > 1 else { return }
+            sc.setContentOffset(o, animated: !UIAccessibilityReduceMotion.on)
+        }
+        #endif
+    }
+}
+
+// WP8's toast: a band across the top in the accent, the app's words bold and light on one line.
+private struct PinToast: View {
+    private var reveal: StartReveal { StartReveal.shared }
+    var body: some View {
+        if let s = reveal.said {
+            HStack(spacing: 8) {
+                Text("pinned to start").font(.zune(size: 17, .semibold)).fixedSize()
+                Text(s.name.lowercased()).font(.zune(size: 17)).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, S.margin).padding(.vertical, 12)
+            .background(Z.magenta.ignoresSafeArea(edges: .top))
+            .transition(.move(edge: .top).combined(with: .opacity))
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
+        }
     }
 }
 
@@ -353,6 +461,7 @@ private struct WP7ContextMenu: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .modifier(FilmAim(name: c.wp.hasSuffix("to start") || c.wp.hasSuffix("from start") ? "menu-pin" : ""))
                     .accessibilityLabel(c.w8)
                 }
             }
@@ -392,6 +501,7 @@ private struct W8Flyout: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(W8Press())
+                .modifier(FilmAim(name: c.wp.hasSuffix("to start") || c.wp.hasSuffix("from start") ? "menu-pin" : ""))
             }
         }
         .padding(.vertical, 10)

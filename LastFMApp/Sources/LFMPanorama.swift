@@ -71,6 +71,18 @@ struct PanoramaStrip: UIViewControllerRepresentable {
     private var caught = false
     private let tick = UISelectionFeedbackGenerator()
 
+    // Home's own, for what moves it from outside (a tile just pinned: StartReveal).
+    static weak var shown: PanoramaController?
+    func go(to section: Int) {
+        guard let g = geo, landing == nil, pan.state == .possible || pan.state == .failed, section < g.count else { return }
+        let w = max(g.sec, 1)
+        let now = (p / w).rounded()
+        var d = CGFloat(section - page).truncatingRemainder(dividingBy: CGFloat(g.count))
+        // The shorter way round the ring.
+        if d > CGFloat(g.count) / 2 { d -= CGFloat(g.count) } else if d < -CGFloat(g.count) / 2 { d += CGFloat(g.count) }
+        guard d != 0 else { return }
+        land((now + d) * w, steps: Int(d))
+    }
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
@@ -237,6 +249,8 @@ struct PanoramaStrip: UIViewControllerRepresentable {
     // the window and before its first frame, and whenever its view's size isn't the one it was laid out for.
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
+        // Never one drawn off screen to warm home up.
+        if let w = view.window, w.isKeyWindow || Self.shown == nil { Self.shown = self }
         if let g = geo { layAll(g, "appearing") }
         if !staged.isEmpty { drainStaged() }
     }
