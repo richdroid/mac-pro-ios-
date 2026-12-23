@@ -375,7 +375,9 @@ struct ChartsTab: View {
                 // words; its figures and collage, then the list, as sections side by side.
                 W8Hub(title: "charts", sections: [
                     Panel(0, m.period.name.lowercased()) {
-                        // The stretch and "any time" on one row, the kinds under it, the collage's size and Share on its own
+                        // The stretch and "any time" on one row, the kinds and "report" under it (run 198: three on the first row
+                        // were wider than the column, so "report" was cut to "r" and couldn't be pressed; here it ends at the
+                        // column's edge, as "share" does), the collage's size and Share on its own
                         // heading's row (#106: the size picker stood cut in half at the column's foot; now the fold falls across
                         // the covers, which read as running on).
                         VStack(alignment: .leading, spacing: S.inner) {
@@ -383,10 +385,10 @@ struct ChartsTab: View {
                                 HStack(alignment: .bottom, spacing: S.gap) {
                                     W8DropDown(header: "", items: pages, selection: Binding(get: { m.period }, set: { m.period = $0 }), label: { $0.name }, aim: "stretch")
                                     anyWeek(words: true, height: 34)
-                                    reportWord(height: 34)
                                 }
                                 .zIndex(2)
-                                kindPicker
+                                // (The kinds take what "report" leaves and step down a size where that is short; Segments.)
+                                HStack(spacing: 0) { kindPicker; reportWord(height: 34).layoutPriority(1) }
                             }
                             .zIndex(2)
                             .padding(.horizontal, S.margin)
@@ -641,14 +643,17 @@ struct ChartsTab: View {
     private var folded: Bool { figuresWidth < 440 && !pane }
     @ViewBuilder private func smallFigures(_ s: ChartSummary) -> some View {
                 // Folded a year's "2,187 h" ran into "533" (run 37): a size smaller there, and more air between them.
-                HStack(alignment: .top, spacing: figuresWidth < 440 ? 16 : S.figures) {
+                // Open flat and folded a day's "4 h 51 min" was cut to "4 h 51 m…" and drawn smaller than the three beside it
+                // (run 198): there it is "4 h 51", and the first column is as wide as it needs (LeadColumns).
+                let narrow = pane || figuresWidth < 440
+                LeadColumns(gap: narrow ? 16 : S.figures) {
                     ForEach(Array([
-                        s.secs.map { (duration($0), "listening") },
+                        s.secs.map { ((narrow ? Spell.short($0) : nil) ?? duration($0), "listening") },
                         (number(s.artists), "artists"),
                         (number(s.albums), "albums"),
                         (number(s.tracks), "songs"),
                     ].compactMap { $0 }.enumerated()), id: \.offset) { _, f in
-                        Figure(value: f.0, label: f.1, size: figuresWidth < 440 ? 21 : 24).frame(maxWidth: .infinity, alignment: .leading)
+                        Figure(value: f.0, label: f.1, size: figuresWidth < 440 ? 21 : 24)
                     }
                 }
     }
@@ -1001,6 +1006,27 @@ struct WeekPicker: View {
     }
 }
 
+// Figures in a row of equal columns, but for the first, which has all the width it needs (LeadRule); the others share the rest.
+struct LeadColumns: Layout {
+    let gap: CGFloat
+    private func widths(_ width: CGFloat, _ subviews: Subviews) -> [CGFloat] {
+        LeadRule.widths(Double(width), gap: Double(gap), count: subviews.count, lead: Double(subviews.first?.sizeThatFits(.unspecified).width ?? 0)).map { CGFloat($0) }
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.reduce(CGFloat(0)) { $0 + $1.sizeThatFits(.unspecified).width } + gap * CGFloat(max(0, subviews.count - 1))
+        let w = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? ideal
+        let ws = widths(w, subviews)
+        return CGSize(width: w, height: zip(subviews, ws).map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }.max() ?? 0)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (v, w) in zip(subviews, widths(bounds.width, subviews)) {
+            v.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading, proposal: ProposedViewSize(width: w, height: nil))
+            x += w + gap
+        }
+    }
+}
+
 struct WeekRow: View {
     let w: ChartWeek
     let pick: () -> Void
@@ -1057,25 +1083,34 @@ struct WorldChart: View {
     let kind: Kind
     @State private var list: [Entry] = []
     @State private var loaded = false
+    // Everyone's listeners of each, as Last.fm's chart gives them: an artist's second line.
+    @State private var reach: [String: Int] = [:]
+    // Folded his plays follow the line under the name; one he has never played has nothing to add to it there.
+    @Environment(\.stripInset) private var strip
     @Environment(\.w8Section) private var w8
     static func name(_ k: Kind) -> String { k == .tracks ? "the world's songs" : "the world's artists" }
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             SectionHead(text: Self.name(kind), restatesHub: true).padding(.bottom, w8 ? 0 : S.head)
             if list.isEmpty { if loaded { Text("Last.fm's chart isn't answering.").font(.zune(size: 19)).foregroundStyle(Z.subtle) } else { WPDots() } }
-            ForEach(list) { e in EntryRow(e: e, context: "world", trailing: e.plays > 0 ? "you: \(number(e.plays))" : "–") }
+            ForEach(list) { e in 
+                // His plays once (run 198: "you: 16,700" stood over "16,700 plays" on every row).
+                EntryRow(e: e, context: "world", trailing: e.plays > 0 ? "you: \(number(e.plays))" : strip > 0 ? " " : "–", under: reach[e.id].map { "\(compact($0)) listeners" }, counted: true)
+            }
         }
         .padding(.horizontal, S.margin)
         .task(id: kind == .tracks) {
             let tracks = kind == .tracks
             let j = try? await LastFM.shared.call(tracks ? "chart.gettoptracks" : "chart.gettopartists", ["limit": "40"], fresh: 6 * 3600)
-            var out: [Entry] = []
+            var out: [Entry] = [], heard: [String: Int] = [:]
             for (i, x) in (j?[tracks ? "tracks" : "artists"][tracks ? "track" : "artist"].array ?? []).enumerated() {
                 let name = x["name"].text
                 guard !name.isEmpty else { continue }
                 let artist = tracks ? (x["artist"]["name"].string ?? x["artist"].text) : name
                 out.append(Entry(kind: tracks ? .tracks : .artists, artist: artist, album: "", track: tracks ? name : "", plays: 0,
                                  image: Scrobble.bestImage(x["image"]), rank: i + 1))
+                // (A song's second line is its artist.)
+                if !tracks, let n = x["listeners"].int, n > 0, let e = out.last { heard[e.id] = n }
             }
             // His own plays of each, from his history.
             let db = HistoryDB.reader
@@ -1087,7 +1122,7 @@ struct WorldChart: View {
                 mine = out.map { m[$0.artist] ?? m[$0.artist.lowercased()] ?? 0 }
             }
             out = out.enumerated().map { i, e in Entry(kind: e.kind, artist: e.artist, album: "", track: e.track, plays: mine[i], image: e.image, rank: e.rank) }
-            withAnimation(.linear(duration: W8.fadeIn)) { list = out; loaded = true }
+            withAnimation(.linear(duration: W8.fadeIn)) { list = out; reach = heard; loaded = true }
         }
     }
 }
