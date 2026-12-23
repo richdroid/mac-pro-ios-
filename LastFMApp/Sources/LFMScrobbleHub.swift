@@ -19,11 +19,12 @@ struct ScrobbleHub: View {
 private struct WaitingNote: View {
     var body: some View {
         VStack(alignment: .leading, spacing: S.head) {
-            Text("not set up").font(.zuneLower(size: 54)).tracking(-1).foregroundStyle(.white)
+            // Words that lead a page: PhoneTextExtraLargeStyle, 42.667 px, as "first listen" (54 is no Windows size).
+            Text("not set up").font(.zuneLower(size: 42.667)).foregroundStyle(.white)
             // Plain words for him, never the build's (run 172 review: "in this copy of the app"; run 173: "build", "key").
             // Only a build signed without Last.fm's secret shows it (CI's); his signed builds have it.
             Text("Rotation can't send your plays to Last.fm yet, so nothing goes from this phone. Your history still comes in from Last.fm as always.")
-                .font(.zune(.body)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
+                .font(.zune(size: 20)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, S.margin)
         // Folded its words end short of the strip's Back (run 164 review, #52: "Nothing" under Back).
@@ -46,7 +47,7 @@ struct ScrobbleLogPage: View {
                     (number(sc.queue.count), "waiting to send"),
                 ]).padding(.horizontal, S.margin)
                 if !sc.enabled {
-                    Text("Scrobbling is off. Turn it on in settings.").font(.zune(.body)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin)
+                    Text("Scrobbling is off. Turn it on in settings.").font(.zune(size: 19)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin)
                 }
                 if let l = sc.live { LiveSong(l: l).padding(.horizontal, S.margin) }
                 if !sc.queue.isEmpty { WaitingList().padding(.horizontal, S.margin) }
@@ -110,6 +111,8 @@ private struct WaitingList: View {
                 #endif
             } else if !sc.ready, !LastFM.shared.mock {
                 PressNote.show("Last.fm needs you to connect again. Nothing is lost.")
+            } else if !Net.shared.online {
+                PressNote.show("You're offline. They're kept, and go by themselves once you're connected.")
             } else {
                 PressNote.show("Last.fm didn't answer. They're kept" + (sc.retryAt.map { ", and go by themselves at " + $0.formatted(date: .omitted, time: .shortened).plainSpaces + "." } ?? "."))
             }
@@ -118,6 +121,7 @@ private struct WaitingList: View {
     private func why(_ now: Int) -> String {
         if !sc.enabled { return "Scrobbling is off: these go when it's on again." }
         if !sc.ready, !LastFM.shared.mock { return "Not connected to Last.fm: these go once you connect." }
+        if !Net.shared.online { return "You're offline: these go by themselves once you're connected." }
         if let r = sc.retryAt, r > Date() { return "Last.fm didn't answer. Trying again at " + r.formatted(date: .omitted, time: .shortened).plainSpaces + "." }
         if sc.queue.allSatisfy({ ($0.notBefore ?? 0) > now }) { return "Last.fm's daily limit is reached: these go tomorrow." }
         return sc.sending ? "Sending to Last.fm." : "These go with the next scrobble, or now."
@@ -191,17 +195,18 @@ private struct ConnectBlock: View {
     private var account: LFMAccount { LFMAccount.shared }
     var body: some View {
         VStack(alignment: .leading, spacing: S.inner) {
-            Text("connect").font(.zuneLower(size: 54)).tracking(-1).foregroundStyle(.white)
+            Text("connect").font(.zuneLower(size: 42.667)).foregroundStyle(.white)
             Text("Scrobble what you play in Apple Music: live while the app is open, and caught up from your library's play counts when it opens again.")
-                .font(.zune(.body)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
+                .font(.zune(size: 20)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
             Button { account.connect() } label: {
                 Text(account.busy ? "connecting…" : account.state == .waiting ? "finish in safari, then come back" : "connect last.fm")
-                    .font(.zune(.body)).foregroundStyle(.white)
-                    .padding(.horizontal, 20).frame(minHeight: 44)
+                    // (The word button standing alone: 20 pt, 48 high, 24 at the sides, as "send now".)
+                    .font(.zune(size: 20)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
+                    .padding(.horizontal, 24).frame(minHeight: 48)
             }
             .buttonStyle(Tilt())
             .wpButton()
-            if let p = account.problem { Text(p).font(.zune(.subheadline)).foregroundStyle(Z.subtle) }
+            if let p = account.problem { Text(p).font(.zune(size: 18)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true) }
         }
         .padding(.horizontal, S.margin)
         // Folded its words end short of Back's box, as WaitingNote's do (stills of 9747637, scrobble-connect: "live wh").
@@ -215,6 +220,10 @@ struct ScrobbleSettingsPage: View {
     @Bindable private var sc = Scrobbler.shared
     private var account: LFMAccount { LFMAccount.shared }
     @State private var howAll = false
+    // A setting's name and the line under it: PhoneTextNormalStyle and PhoneTextSmallStyle, 20 px and 18.667 (they were 17 and
+    // 15 in every posture); open flat as they were.
+    private var name: Font { w8 ? .zune(.body) : .zune(size: 20) }
+    private var under: Font { w8 ? .zune(.subheadline) : .zune(size: 18) }
     var body: some View {
         VStack(alignment: .leading, spacing: S.section) {
             // (Not set up / not connected are said once, on the log page: open flat both panes show at once.)
@@ -223,8 +232,8 @@ struct ScrobbleSettingsPage: View {
                 // Off while not connected, as the Start tile says (run 136 gate: "On" here beside "scrobbling off" there).
                 Toggle(isOn: Binding(get: { sc.enabled && account.signedIn }, set: { sc.enabled = $0 })) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Scrobble Apple Music").font(.zune(.body)).foregroundStyle(.white)
-                        Text("Live while open, caught up from your library").font(.zune(.subheadline)).foregroundStyle(Z.subtle)
+                        Text("Scrobble Apple Music").font(name).foregroundStyle(.white)
+                        Text("Live while open, caught up from your library").font(under).foregroundStyle(Z.subtle)
                     }
                 }
                 .toggleStyle(WPToggle())
@@ -237,7 +246,7 @@ struct ScrobbleSettingsPage: View {
                 SectionHead(text: "account")
                 row(title: "Last.fm", value: accountLine) {
                     switch account.state {
-                    case .signedIn: Button("disconnect") { account.signOut() }
+                    case .signedIn: Button("disconnect") { account.signOut(byHim: true) }
                     case .signedOut, .waiting: EmptyView()
                     case .noSecret: EmptyView()
                     }
@@ -267,15 +276,15 @@ struct ScrobbleSettingsPage: View {
                 ]
                 if pageWidth >= 560 || w8 {
                     VStack(alignment: .leading, spacing: S.gap) {
-                        ForEach(how, id: \.self) { Text($0).font(.zune(.body)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true) }
+                        ForEach(how, id: \.self) { Text($0).font(name).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true) }
                     }
                 } else {
                     // The first paragraph whole, then "more" for the rest: three lines of it ended "30 seconds…." (stills
                     // of 9747637, scrobble-settings folded).
                     VStack(alignment: .leading, spacing: S.gap) {
-                        ForEach(howAll ? how : Array(how.prefix(1)), id: \.self) { Text($0).font(.zune(.body)).foregroundStyle(.white.opacity(0.9)).fixedSize(horizontal: false, vertical: true) }
+                        ForEach(howAll ? how : Array(how.prefix(1)), id: \.self) { Text($0).font(name).foregroundStyle(.white.opacity(0.9)).fixedSize(horizontal: false, vertical: true) }
                         Button { withAnimation(.linear(duration: W8.fadeIn)) { howAll.toggle() } } label: {
-                            Text(howAll ? "less" : "more").font(.zune(.subheadline)).foregroundStyle(.white).frame(minHeight: 32, alignment: .leading).contentShape(Rectangle())
+                            Text(howAll ? "less" : "more").font(.zune(size: 18)).foregroundStyle(.white).frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
                         }
                     }
                 }
@@ -303,8 +312,8 @@ struct ScrobbleSettingsPage: View {
     private func row<B: View>(title: String, value: String, @ViewBuilder button: () -> B) -> some View {
         HStack(spacing: S.gap) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.zune(.body)).foregroundStyle(.white)
-                Text(value).font(.zune(.subheadline)).foregroundStyle(Z.subtle)
+                Text(title).font(name).foregroundStyle(.white)
+                Text(value).font(under).foregroundStyle(Z.subtle)
             }
             Spacer(minLength: 0)
             button()

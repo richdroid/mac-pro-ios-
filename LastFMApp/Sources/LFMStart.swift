@@ -225,7 +225,7 @@ struct FriendsList: View {
         let side: CGFloat = w8 ? S.art : ListItem.art(false)
         LazyVStack(alignment: .leading, spacing: w8 ? S.row : 0) {
             if friends.heard.isEmpty {
-                Text("Friends you follow on Last.fm show here, with what they're playing.").font(.zune(.body)).foregroundStyle(S.soft)
+                Text("Friends you follow on Last.fm show here, with what they're playing.").font(.zune(size: 19)).foregroundStyle(Z.subtle)
             }
             ForEach(Array(friends.heard.enumerated()), id: \.element.id) { i, f in
                 let song = Scrobble(id: "friend|\(f.name)|\(f.track)", title: f.track, artist: f.artist, album: "", image: f.image, date: nil,
@@ -241,7 +241,8 @@ struct FriendsList: View {
                     HStack(spacing: S.gap) {
                         if w8 {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(f.name.lowercased()).font(.zuneLower(size: 26)).foregroundStyle(.white).lineLimit(1)
+                                // (A list's name in a Windows 8.1 section, 22, as every list beside it; it was 26.)
+                                Text(f.name.lowercased()).font(ListItem.title(true)).foregroundStyle(.white).lineLimit(1)
                                 Text((f.now ? "now: " : "") + f.track + " · " + f.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1)
                             }
                         } else {

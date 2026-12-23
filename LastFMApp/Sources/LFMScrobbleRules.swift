@@ -40,6 +40,10 @@ enum ScrobbleRules {
     // library's later count of the same play land seconds apart; the same song played twice in a row lands a length apart.
     static func window(_ duration: Int?) -> Int { max((duration ?? 210) / 2, 90) }
 
+    // A length or a place in a song as the player gives it: a live station's can be endless, and between songs there is none
+    // (NaN). Either, made a whole number, stops the app; 0 is the player's own word for "not known".
+    static func seconds(_ s: Double) -> Double { s.isFinite ? min(max(0, s), 7 * 86400) : 0 }
+
     static func norm(_ s: String) -> String {
         s.lowercased().folding(options: [.diacriticInsensitive], locale: nil).replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: .whitespaces)
     }
@@ -87,6 +91,19 @@ enum ScrobbleRules {
         return found.reversed()
     }
 
+    // The counts the next catch-up starts from: this look's, over what was kept. A song missing from this look keeps its count:
+    // the library reads short while iOS is still opening it (after a restart, a sync), and counts taken from such a look
+    // dropped every song it left out, which then came back as "new to the library": one play each at most, however many
+    // there had been, and one for a song played by nobody since.
+    static func counts(kept: [UInt64: Int], read items: [LibraryPlay]) -> [UInt64: Int] {
+        kept.merging(items.map { ($0.id, $0.plays) }) { _, new in new }
+    }
+
+    // Something may go now: a play is waiting that isn't held for tomorrow, and no wait after a failure is running.
+    static func due(_ queue: [PendingScrobble], retryAt: Date?, now: Date) -> Bool {
+        (retryAt ?? .distantPast) <= now && !batch(queue, now: Int(now.timeIntervalSince1970)).isEmpty
+    }
+
     // The next call's scrobbles: oldest first, fifty, none held back for later.
     static func batch(_ queue: [PendingScrobble], now: Int) -> [PendingScrobble] {
         Array(queue.filter { ($0.notBefore ?? 0) <= now }.sorted { $0.started < $1.started }.prefix(batchSize))
@@ -105,6 +122,15 @@ enum ScrobbleRules {
         default: return .retry
         }
     }
+    // The phone had no way out, or iOS ended the background time in the middle of it (URLError's codes): nothing is wrong at
+    // Last.fm, so the wait doesn't grow. An evening of songs underground had made it hours, and home on Wi-Fi with the app
+    // open nothing went until they had passed.
+    static func phoneSide(_ urlError: Int) -> Bool { [-999, -1003, -1004, -1005, -1006, -1009, -1018, -1020].contains(urlError) }
+    static let phoneWait: TimeInterval = 60
+    // The look at what Last.fm already has, before a send, got no answer. Last.fm away or no network: nothing is sent blind
+    // (that is how a play another scrobbler sent is counted twice); it waits with the rest. Any other refusal (17: his
+    // listening is private) will never be answered, so the send goes on without the look.
+    static func waitsForTheLook(apiCode: Int?) -> Bool { apiCode.map { [11, 16, 29].contains($0) } ?? true }
     // Seconds to wait after the nth failure in a row: 1, 2, 4 … minutes, at most 6 hours.
     static func backoff(attempt: Int) -> TimeInterval { min(60 * pow(2, Double(max(0, attempt - 1))), 6 * 3600) }
 

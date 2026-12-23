@@ -601,7 +601,7 @@ struct Deep: Codable, Sendable {
         // The canon's river: his staples' months, smoothed over three.
         if let first = months.first, !canon.isEmpty {
             let staples = canon.sorted { (artistTotal[$0] ?? 0) > (artistTotal[$1] ?? 0) }.prefix(12)
-            let span = thisMonth - first + 1
+            let span = LocalDay.through(first, thisMonth).count
             var layers: [RiverLayer] = []
             for a in staples {
                 var raw = [Double](repeating: 0, count: span)
@@ -713,7 +713,8 @@ func monthShort(_ m: Int) -> String {
 func dayLong(_ key: Int) -> String { LocalDay.date(key).formatted(.dateTime.weekday(.wide).month(.wide).day().year()) }
 func dateShort(_ uts: Int) -> String {
     let d = Date(timeIntervalSince1970: TimeInterval(uts))
-    return Calendar.current.isDate(d, equalTo: Clock.now, toGranularity: .year) ? d.formatted(.dateTime.month(.abbreviated).day()) : d.formatted(.dateTime.month(.abbreviated).day().year())
+    // (Lowercase, as every date the app sets: `ago`, LFMParts.swift.)
+    return (Calendar.current.isDate(d, equalTo: Clock.now, toGranularity: .year) ? d.formatted(.dateTime.month(.abbreviated).day()) : d.formatted(.dateTime.month(.abbreviated).day().year())).lowercased()
 }
 
 extension HistoryDB {

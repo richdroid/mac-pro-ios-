@@ -42,3 +42,14 @@ struct Settle: Equatable {
         return wanted
     }
 }
+
+// The first `n` whose key hasn't come before, in their order. A plain loop on purpose: the same thing written as a lazy
+// filter that remembers what it has seen is asked twice by `prefix`, answers differently the second time, and stops the
+// app (Home's Charts tile before his week is counted, which is the first opening of a build; found 12-23 by the bench).
+extension Sequence {
+    func firstOfEach<K: Hashable>(_ n: Int, by key: (Element) -> K) -> [Element] {
+        var seen = Set<K>(), out: [Element] = []
+        for e in self where out.count < n && seen.insert(key(e)).inserted { out.append(e) }
+        return out
+    }
+}

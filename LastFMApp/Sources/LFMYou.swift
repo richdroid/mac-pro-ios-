@@ -26,7 +26,7 @@ struct ProfileHead: View {
                     // WP's contact card: details in Semilight, one line, no Semibold (fidelity-audit-1214 F19).
                     Text("scrobbling since \(p.registered.formatted(.dateTime.month(.wide).year()))").font(.zune(.title3, .light)).foregroundStyle(.white)
                         .lineLimit(1).minimumScaleFactor(0.7)
-                    if let pace = Self.pace(p) { Text(pace).font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft) }
+                    if let pace = Self.pace(p) { Text(pace).font(.zune(size: 18)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8) }
                 } else {
                     Text(" ").font(.zune(.title3, .light))
                 }
@@ -89,7 +89,7 @@ struct Totals: View {
                 }
                 .font(.zune(size: 64, .thin)).monospacedDigit().foregroundStyle(.white)
                 .lineLimit(1).minimumScaleFactor(0.6)
-                Text("scrobbles").font(.zune(.title3, .light)).foregroundStyle(S.soft)
+                Text("scrobbles").font(.zune(size: 20)).foregroundStyle(Z.subtle)
             }
             .accessibilityElement(children: .combine)
             if let p {
@@ -127,7 +127,7 @@ struct StreakCard: View {
                 Group { if let n = i.streak { Counting(n, key: "streak") { "\($0)" } } else { Text("–") } }
                     .font(.zune(size: 44, .light)).monospacedDigit().foregroundStyle(S.accent)
                 // One line, shrinking a little where the card is narrow, never "days in / a row".
-                Text(i.streak == 1 ? "day in a row" : "days in a row").font(.zune(.title3, .light)).foregroundStyle(S.soft)
+                Text(i.streak == 1 ? "day in a row" : "days in a row").font(.zune(size: 20)).foregroundStyle(Z.subtle)
                     .lineLimit(1).minimumScaleFactor(0.7).layoutPriority(-1)
                 Spacer(minLength: 0)
                 if let best = i.best { Figure(value: "\(best)", label: "best", size: 22).fixedSize() }
@@ -163,14 +163,14 @@ struct PaceCard: View {
         if let p = store.insights.pace {
             let hero = ArtStore.shared.palette(Store.shared.shown?.art ?? ArtRef(artist: "", album: "", url: nil))?.vivid.color ?? S.accent
             VStack(alignment: .leading, spacing: S.head) {
-                SectionHead(text: "this week")
+                SectionHead(text: WeekSoFar.name(now: Clock.now))
                 VStack(alignment: .leading, spacing: S.head) {
                 HStack(alignment: .top, spacing: S.figures) {
                     VStack(alignment: .leading, spacing: S.pair) {
-                        Counting(held.map { p.thisWeek[min($0, p.thisWeek.count - 1)] } ?? p.now, key: "week")
+                        Counting(held.flatMap { p.thisWeek.indices.contains($0) ? p.thisWeek[$0] : p.thisWeek.last } ?? p.now, key: "week")
                             .font(.zune(size: 40, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
                             .frame(height: 48, alignment: .bottom)
-                        Text(held.map { "by \(Self.dayName($0))" } ?? "plays so far").font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1)
+                        Text(held.map { "by \(Self.dayName($0))" } ?? "plays so far").font(.zune(size: 18)).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .accessibilityElement(children: .combine)
                     let up = p.delta >= 0
@@ -180,10 +180,10 @@ struct PaceCard: View {
                             Text("\(Int((abs(p.delta) * 100).rounded()))%").font(.zune(size: 40, .light)).monospacedDigit()
                         }
                         .foregroundStyle(.white)
-                        Text(up ? "more than usual by now" : "less than usual by now").font(.zune(.subheadline)).foregroundStyle(S.soft)
+                        Text(up ? "more than usual by now" : "less than usual by now").font(.zune(size: 18)).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
                             .opacity(held == nil ? 1 : 0)
                             .overlay(alignment: .leading) {
-                                if let d = held { Text("usual \(number(p.usualBand[d].mid))").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft).fixedSize() }
+                                if let d = held { Text("usual \(number(p.usualBand[d].mid))").font(.zune(size: 18)).monospacedDigit().foregroundStyle(S.soft).fixedSize() }
                             }
                     }
                     .accessibilityElement(children: .combine)
@@ -237,7 +237,7 @@ struct PaceCard: View {
                 .frame(height: 150)
                 .accessibilityLabel("This week's plays by day against your usual week")
                 HStack(spacing: 16) {
-                    legend(Rectangle().fill(hero).frame(width: 16, height: 4), "this week")
+                    legend(Rectangle().fill(hero).frame(width: 16, height: 4), "so far")
                     legend(Rectangle().fill(.white.opacity(0.2)).frame(width: 16, height: 10), "usual, \(p.weeks) weeks")
                 }
                 .font(.zune(.caption)).foregroundStyle(S.soft)
@@ -377,7 +377,7 @@ struct YearsSection: View {
         let cal = Calendar.current
         let first = store.profile.map { cal.component(.year, from: $0.registered) } ?? years.first ?? cal.component(.year, from: Clock.now)
         let last = cal.component(.year, from: Clock.now)
-        let all = Array(min(first, years.first ?? first)...last)
+        let all = Array(LocalDay.through(min(first, years.first ?? first), last))
         let peak = max(sync.years.values.max() ?? 1, 1)
         // The year the read has reached; every year before it is still to come.
         let reached = sync.complete || sync.coveredFrom == .max ? (sync.complete ? first : last + 1) : cal.component(.year, from: Date(timeIntervalSince1970: TimeInterval(sync.coveredFrom)))
@@ -515,7 +515,7 @@ struct ClockCard: View {
     private var store: Store { Store.shared }
     var body: some View {
         let i = store.insights
-        if i.hours.reduce(0, +) > 500 {
+        if i.hours.reduce(0, +) > 500, i.hours.count == 24, i.hoursWeek.count == 24 {
             let all = i.hours.map(Double.init), week = i.hoursWeek.map(Double.init)
             let sa = max(all.reduce(0, +), 1), sw = max(week.reduce(0, +), 1)
             let shareA = all.map { $0 / sa }, shareW = week.map { $0 / sw }
@@ -629,7 +629,7 @@ struct TodayGlance: View {
         VStack(alignment: .leading, spacing: S.inner) {
             VStack(alignment: .leading, spacing: S.pair) {
                 Counting(n, key: "glance").font(.zune(size: 64, .thin)).monospacedDigit().foregroundStyle(.white).lineLimit(1)
-                Text(n == 1 ? "play today" : "plays today").font(.zune(.title3, .light)).foregroundStyle(S.soft)
+                Text(n == 1 ? "play today" : "plays today").font(.zune(size: 20)).foregroundStyle(Z.subtle)
             }
             .accessibilityElement(children: .combine)
             if !store.insights.week.isEmpty {

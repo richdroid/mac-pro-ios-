@@ -400,7 +400,15 @@ extension View {
     func wpButton() -> some View {
         // WP7's Button (PhoneButtonBase): no fill, the theme foreground as a 3 px border (PhoneBorderThickness), square
         // corners; the page shows through (a black-filled box read as a slab over the picture: "Show all 100", 11-27).
-        self.overlay { Rectangle().strokeBorder(.white, lineWidth: 3) }.contentShape(Rectangle())
+        modifier(ButtonEdge())
+    }
+}
+// The border: 3 px on the phone (PhoneBorderThickness), 2 in a Windows 8.1 section (ButtonBorderThemeThickness), as the "done"
+// and the drop-downs there already had it.
+private struct ButtonEdge: ViewModifier {
+    @Environment(\.w8Section) private var w8
+    func body(content: Content) -> some View {
+        content.overlay { Rectangle().strokeBorder(.white, lineWidth: w8 ? 2 : 3) }.contentShape(Rectangle())
     }
 }
 
@@ -1513,7 +1521,7 @@ struct WPListPicker<T: Hashable>: View {
         let cur = chosen ?? selection
         let i = CGFloat(items.firstIndex(of: cur) ?? 0)
         VStack(alignment: .leading, spacing: 4) {
-            Text(header).font(.zune(size: 20)).foregroundStyle(Z.subtle)
+            if !header.isEmpty { Text(header).font(.zune(size: 20)).foregroundStyle(Z.subtle) }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(items, id: \.self) { t in
                     Button {
@@ -1526,6 +1534,9 @@ struct WPListPicker<T: Hashable>: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(Tilt())
+                    // Closed, only the word in the box takes a touch: the others lie above and below it, clipped but still there
+                    // to a finger, over whatever stands next to the box.
+                    .allowsHitTesting(open || t == cur)
                     .modifier(FilmAim(name: demo && t == items.last ? "picker-last" : ""))
                     .accessibilityAddTraits(t == selection ? .isSelected : [])
                 }
@@ -1572,6 +1583,8 @@ struct W8DropDown<T: Hashable>: View {
     let label: (T) -> String
     var accent: Color = S.accent
     var demo = false
+    // The films open it by this name, and choose its first item by the name with "-first".
+    var aim = ""
     // The field's width (XAML's ComboBox takes its own): the date picker's three are narrower than the default 180, which
     // they overflowed into one another (run 164 review, lfm-weeks-open: five segments and a left edge 16 pt past the margin).
     var width: CGFloat = 180
@@ -1585,12 +1598,18 @@ struct W8DropDown<T: Hashable>: View {
     // The item chosen when the list opened: a tap moves the accent, never the list (run 175 review, collage O: on the press
     // the flyout jumped ~35 px up and lost its first row, placed again round the new choice as it faded).
     @State private var openedAt: T?
+    // Where the section's scroll begins, in window points: it cuts whatever stands above it. A list was let up to 12 pt from the
+    // window's top, so with a late choice made (12 months; december) its first three or four items were cut away and couldn't
+    // be chosen again; and the month's days ran off the foot (31 rows of 40).
+    @Environment(\.w8SectionTop) private var sectionTop
+    private var listLow: CGFloat { max(12, sectionTop) }
+    // The list's height: all of it where there is room, else what there is, scrolling (XAML's MaxDropDownHeight).
+    private var listHeight: CGFloat { min(CGFloat(items.count) * row, max(row * 3, Win.bounds.height - 12 - listLow)) }
     private var listTop: CGFloat {
         let i = CGFloat(items.firstIndex(of: openedAt ?? selection) ?? 0)
-        let h = CGFloat(items.count) * row
         let want = field.minY + (34 - row) / 2 - i * row
-        let lo: CGFloat = 12, hi = Win.bounds.height - 12 - h
-        return min(max(want, lo), max(lo, hi)) - field.minY
+        let hi = Win.bounds.height - 12 - listHeight
+        return min(max(want, listLow), max(listLow, hi)) - field.minY
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1610,7 +1629,7 @@ struct W8DropDown<T: Hashable>: View {
             .buttonStyle(W8Press())
             // Where the films tap it (run 174 review: collage-pick-open's fixed point fell on the collage's covers, which the
             // pose had scrolled up to the section's top, and opened an artist instead of the drop-down).
-            .modifier(FilmAim(name: demo ? "picker" : ""))
+            .modifier(FilmAim(name: demo ? "picker" : aim))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { field = $0 }
             // Off the list, a tap only closes it (run 123: it went through to the collage's cover under it). In an overlay of
             // its own: sharing the list's, it sized the list's box and put the list far off screen (run 124).
@@ -1625,18 +1644,14 @@ struct W8DropDown<T: Hashable>: View {
             }
             .overlay(alignment: .topLeading) {
                 if open {
-                    VStack(spacing: 0) {
-                        ForEach(items, id: \.self) { t in
-                            Button { pick(t) } label: {
-                                Text(label(t)).font(.w8UI(15)).foregroundStyle(t == selection ? .white : .black)
-                                    .padding(.horizontal, 10)
-                                    .frame(width: max(width, 90), height: row, alignment: .leading)
-                                    .background(t == selection ? accent : Color.white)
-                                    .contentShape(Rectangle())
+                    Group {
+                        if listHeight < CGFloat(items.count) * row {
+                            ScrollViewReader { proxy in
+                                ScrollView(.vertical) { rows }.scrollIndicators(.hidden)
+                                    .onAppear { proxy.scrollTo(openedAt ?? selection, anchor: .center) }
                             }
-                            .buttonStyle(W8Press())
-                            .modifier(FilmAim(name: demo && t == items.last ? "picker-last" : ""))
-                        }
+                            .frame(width: max(width, 90), height: listHeight)
+                        } else { rows }
                     }
                     .overlay(Rectangle().strokeBorder(Color(white: 0.55), lineWidth: 2))
                     .offset(y: listTop + (shown ? 0 : 50))
@@ -1652,6 +1667,22 @@ struct W8DropDown<T: Hashable>: View {
             toggle()
             try? await Task.sleep(nanoseconds: 1_600_000_000)
             if let last = items.last { pick(last) }
+        }
+    }
+    private var rows: some View {
+        VStack(spacing: 0) {
+            ForEach(items, id: \.self) { t in
+                Button { pick(t) } label: {
+                    Text(label(t)).font(.w8UI(15)).foregroundStyle(t == selection ? .white : .black)
+                        .padding(.horizontal, 10)
+                        .frame(width: max(width, 90), height: row, alignment: .leading)
+                        .background(t == selection ? accent : Color.white)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(W8Press())
+                .modifier(FilmAim(name: demo && t == items.last ? "picker-last" : !aim.isEmpty && t == items.first ? aim + "-first" : ""))
+                .id(t)
+            }
         }
     }
     private func toggle() {
