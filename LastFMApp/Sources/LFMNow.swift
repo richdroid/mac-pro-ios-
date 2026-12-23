@@ -118,7 +118,7 @@ struct TroubleNote: View {
                     Text("hide").font(.zune(.subheadline)).foregroundStyle(Z.subtle)
                         .frame(minWidth: 44, minHeight: 32).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Tilt())
                 .accessibilityLabel("Dismiss")
             }
             .padding(.leading, S.inner).padding(.trailing, 6).padding(.vertical, 6)

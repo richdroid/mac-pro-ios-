@@ -269,7 +269,7 @@ struct ScrobbleSettingsPage: View {
             }
             .padding(.horizontal, S.margin)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Tilt())
     }
     private var libraryOK: Bool { LastFM.shared.mock ? account.signedIn : Scrobbler.shared.library == .authorized }
     private var accountLine: String {
