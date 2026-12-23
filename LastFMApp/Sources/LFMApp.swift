@@ -18,6 +18,8 @@ struct LastFMApp: App {
         _ = FirstFrames.launching
         // The build's mock lives in an evening, so its day is full whatever hour the build runs.
         if LastFM.mockMode { Clock.pinEvening() }
+        // What the last launch kept, read for the store.
+        Store.preload()
         // The scrobbler's catch-up on background refresh: registered before launch ends, as BGTaskScheduler asks.
         Scrobbler.registerBackground()
         // Open flat, Segoe UI rather than Zune's face (F14).

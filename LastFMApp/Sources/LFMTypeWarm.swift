@@ -34,8 +34,9 @@ enum TypeWarm {
             func ms() -> Double { Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000 }
             for x in first { w.visit(x) }
             LaunchLog.mark(String(format: "types: first screen %d (%d asked) in %.0f ms", w.count, w.asks, ms()))
-            // The walk of everything else gives way to a finger.
+            // The walk of everything else gives way to a finger, and to everything the app is doing on screen.
             w.yields = true
+            pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0)
             for x in TypeWalker.appTypes() { w.visit(x) }
             UserDefaults.standard.removeObject(forKey: flag)
             let n = w.count, all = ms(), img = _dyld_image_count()
