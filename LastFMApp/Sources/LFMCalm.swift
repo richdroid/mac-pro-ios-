@@ -4,7 +4,7 @@ import SwiftUI
 // artist's photo when there is one, as Windows Phone's artist pages and Windows 8's Music app had it (Backdrop). With no
 // photo, the page's own cover as calm colour: its broad fields of colour alone, no edge or lettering of it left, so it never
 // reads as the cover blown up behind itself (Richard, 11-27: "this doesn't work either") and white words sit on it clearly.
-// Baked once from ten by ten averages of the cover, about a millisecond, so it is in the page's first frame; no filter runs
+// Baked once from the cover at forty points a side, a few milliseconds at most, so it is in the page's first frame; no filter runs
 // while the page moves.
 @MainActor enum Calm {
     struct Bake { let image: CGImage; let brightest: Double }
@@ -35,31 +35,46 @@ import SwiftUI
         return c
     }
     private nonisolated static func bake(_ img: CGImage) -> Bake? {
-        // Averaged down in halves (one jump to ten cells would sample, not average), then back up in small steps, each step
-        // smoothing the last: broad soft fields.
+        // Averaged down in halves (one jump would sample, not average), then softened by three passes of a box a quarter of
+        // the picture wide, edges held: broad fields with no cell or edge left to see.
         var cur = img
-        for n in [80, 40, 20, 10] {
+        for n in [160, 80, 40] {
             guard let c = context(n) else { return nil }
             c.draw(cur, in: CGRect(x: 0, y: 0, width: n, height: n))
             guard let i = c.makeImage() else { return nil }
             cur = i
         }
+        let n = 40, reach = 5
+        guard let c = context(n) else { return nil }
+        c.draw(cur, in: CGRect(x: 0, y: 0, width: n, height: n))
+        guard let d = c.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        let line = c.bytesPerRow
         var top = 0.0
-        if let c = context(10) {
-            c.draw(cur, in: CGRect(x: 0, y: 0, width: 10, height: 10))
-            if let d = c.data?.assumingMemoryBound(to: UInt8.self) {
-                for i in 0..<100 { top = max(top, (0.0722 * Double(d[i * 4]) + 0.7152 * Double(d[i * 4 + 1]) + 0.2126 * Double(d[i * 4 + 2])) / 255) }
+        for ch in 0..<3 {
+            var v = [Double](repeating: 0, count: n * n)
+            for y in 0..<n { for x in 0..<n { v[y * n + x] = Double(d[y * line + x * 4 + ch]) } }
+            for _ in 0..<3 {
+                for across in [true, false] {
+                    var out = v
+                    for a in 0..<n {
+                        for b in 0..<n {
+                            var sum = 0.0
+                            for o in -reach...reach { let q = min(n - 1, max(0, b + o)); sum += across ? v[a * n + q] : v[q * n + a] }
+                            out[across ? a * n + b : b * n + a] = sum / Double(2 * reach + 1)
+                        }
+                    }
+                    v = out
+                }
             }
+            for y in 0..<n { for x in 0..<n { d[y * line + x * 4 + ch] = UInt8(max(0, min(255, v[y * n + x].rounded()))) } }
         }
-        for n in [24, 60, 160, 400] {
-            guard let c = context(n) else { return nil }
-            // A little past the edges each time, so the edge cells never frame the picture.
-            let over = CGFloat(n) * 0.06
-            c.draw(cur, in: CGRect(x: -over, y: -over, width: CGFloat(n) + 2 * over, height: CGFloat(n) + 2 * over))
-            guard let i = c.makeImage() else { return nil }
-            cur = i
-        }
-        return Bake(image: cur, brightest: top)
+        for y in 0..<n { for x in 0..<n {
+            let p = y * line + x * 4
+            top = max(top, (0.0722 * Double(d[p]) + 0.7152 * Double(d[p + 1]) + 0.2126 * Double(d[p + 2])) / 255)
+        } }
+        guard let soft = c.makeImage(), let big = context(320) else { return nil }
+        big.draw(soft, in: CGRect(x: 0, y: 0, width: 320, height: 320))
+        return big.makeImage().map { Bake(image: $0, brightest: top) }
     }
 }
 
@@ -84,7 +99,7 @@ struct PageGround: View {
                             .frame(width: side, height: side).position(x: g.width / 2, y: g.height / 2)
                             .overlay {
                                 // As much black as its brightest field needs for white words and the subtle grey over it.
-                                let k = max(0.42, 1 - 0.17 / max(b.brightest, 0.01))
+                                let k = max(0.36, 1 - 0.28 / max(b.brightest, 0.01))
                                 LinearGradient(stops: [.init(color: .black.opacity(min(0.9, k + 0.1)), location: 0), .init(color: .black.opacity(k), location: 0.28),
                                                        .init(color: .black.opacity(k), location: 0.6), .init(color: .black.opacity(min(0.94, k + 0.16)), location: 1)],
                                                startPoint: .top, endPoint: .bottom)

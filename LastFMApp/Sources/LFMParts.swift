@@ -306,20 +306,32 @@ struct Tide: View {
             let last = LocalDay.month(LocalDay.today)
             let span = max(last - first + 1, 2)
             let vals = (0..<span).map { Double(months[first + $0] ?? 0) }
-            let peak = max(vals.max() ?? 1, 1)
             let busiest = vals.indices.max { vals[$0] < vals[$1] } ?? 0
             VStack(alignment: .leading, spacing: S.pair * 2) {
                 Canvas { ctx, size in
                     let mid = size.height / 2
-                    // Each month in the middle of its own slot, the shore drawn as a curve through them, coming to a point at
+                    // Each swell in the middle of its own stretch, the shore drawn as a curve through them, coming to a point at
                     // both ends inside the frame (12-23, thing 5: the last point sat on the frame's edge, so a big month now
                     // was a spike cut in half). A second band inside at half its depth, brighter, so it reads as water.
                     let slot = size.width / CGFloat(span)
                     func x(_ i: Int) -> CGFloat { (CGFloat(i) + 0.5) * slot }
-                    func h(_ v: Double) -> CGFloat { max(0.8, CGFloat(sqrt(v / peak)) * (size.height / 2 - 3)) }
+                    // Where a month has under 11 pt of the width, a swell is several months together, their plays a month on the
+                    // average, counted back from now so the newest is whole: a needle a month wide said nothing.
+                    let per = max(1, Int((11 / max(slot, 0.5)).rounded(.up)))
+                    var swells: [(x: CGFloat, v: Double)] = []
+                    var end = span
+                    while end > 0 {
+                        let from = max(0, end - per)
+                        var sum = 0.0
+                        for i in from..<end { sum += vals[i] }
+                        swells.insert((x: CGFloat(from + end) / 2 * slot, v: sum / Double(end - from)), at: 0)
+                        end = from
+                    }
+                    let most = max(swells.map(\.v).max() ?? 1, 0.01)
+                    func h(_ v: Double) -> CGFloat { max(0.8, CGFloat(sqrt(v / most)) * (size.height / 2 - 3)) }
                     func band(_ k: CGFloat) -> Path {
                         var top: [CGPoint] = [CGPoint(x: 0, y: mid)]
-                        for i in 0..<span { top.append(CGPoint(x: x(i), y: mid - h(vals[i]) * k)) }
+                        for w in swells { top.append(CGPoint(x: w.x, y: mid - h(w.v) * k)) }
                         top.append(CGPoint(x: size.width, y: mid))
                         func curve(_ p: inout Path, _ pts: [CGPoint]) {
                             for i in 1..<pts.count {
