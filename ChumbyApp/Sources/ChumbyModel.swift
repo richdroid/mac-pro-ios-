@@ -766,10 +766,12 @@ final class ChumbyModel: ObservableObject {
     @discardableResult func cmd(_ c: String, _ v: String? = nil, id: String, holdFor: Double = 5) -> Task<Bool, Never> {
         // The ones that reload or switch the channel wait out an alarm (alarmBusy).
         if ["channel", "shuffle", "widget", "reload"].contains(c), let why = alarmBusy { fail(id, "Not while \(why)."); return Task { false } }
+        // No address is no Chumby: said, never counted as taken (12-23; `api?.cmd` read a missing one as done).
+        guard let api else { fail(id, "The Chumby didn’t get that. No Chumby address set."); return Task { false } }
         tick()
         hold(holdFor)
         return Task {
-            do { try await api?.cmd(c, v); return true } catch { fail(id, "The Chumby didn’t get that. \(AlarmWriter.explain(error))"); return false }
+            do { try await api.cmd(c, v); return true } catch { fail(id, "The Chumby didn’t get that. \(AlarmWriter.explain(error))"); return false }
         }
     }
     // A channel chosen to play, from Home or Channels. Kept here, so the channel editor moves to it whichever screen it came

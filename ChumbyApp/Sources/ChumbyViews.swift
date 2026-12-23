@@ -2368,7 +2368,14 @@ struct ChannelsTab: View {
             }.foregroundStyle(.tint)
             .disabled(jumpable.isEmpty)
             .id("jumprow")
-            Toggle("Shuffle", isOn: Binding(get: { model.state.shuffle == 1 }, set: { on in model.state.shuffle = on ? 1 : 0; model.cmd("shuffle", on ? "1" : "0", id: "nowPlaying") }))
+            // Moves at once, and goes back, with the note, when the Chumby didn't take it or an alarm is ringing (12-23:
+            // it stayed where he put it until the next reading, looking done).
+            Toggle("Shuffle", isOn: Binding(get: { model.state.shuffle == 1 }, set: { on in
+                let was = model.state.shuffle
+                model.state.shuffle = on ? 1 : 0
+                let sent = model.cmd("shuffle", on ? "1" : "0", id: "nowPlaying")
+                Task { if !(await sent.value), model.state.shuffle == (on ? 1 : 0) { withAnimation(.snappy) { model.state.shuffle = was } } }
+            }))
         } header: {
             // Open, as tall as the channel header across the fold, so the two panes' cards start level.
             SectionHead(icon: "tv", text: "On screen")
@@ -2994,7 +3001,12 @@ struct SoundsTab: View {
                     }
                 FailRow(id: "sounds")
                 FailRow(id: "macmusic")
-                Toggle(isOn: Binding(get: { model.sys.airplayOn }, set: { on in model.sys.airplayOn = on; model.cmd("airplay", on ? "1" : "0", id: "airplay") })) {
+                // Goes back, with the note below, when the Chumby didn't take it (12-23).
+                Toggle(isOn: Binding(get: { model.sys.airplayOn }, set: { on in
+                    model.sys.airplayOn = on
+                    let sent = model.cmd("airplay", on ? "1" : "0", id: "airplay")
+                    Task { if !(await sent.value), model.sys.airplayOn == on { withAnimation(.snappy) { model.sys.airplayOn = !on } } }
+                })) {
                     Label("Accept AirPlay", systemImage: "airplayaudio")
                 }
                 .padding(.trailing, 2)
@@ -3185,9 +3197,26 @@ struct TinkerTab: View {
     @State private var connection = false
     @State private var reading: ReaderItem?
     var dark: Bool { scheme == .dark }
+    // "Connecting…" until the new address has answered a reading, and only then folded away as "Connected"; no answer is
+    // said, with the field left open (12-23: it closed at once and read "Connected" off the old address's last reading).
+    @State private var connecting = false
     func connect() {
-        model.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        if model.api != nil { model.needsAddress = false; model.start(); connection = false } else { model.fail("connect", "That isn’t an address the app can use.") }
+        guard !connecting else { return }
+        let to = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        model.address = to
+        guard let api = model.api else { model.fail("connect", "That isn’t an address the app can use."); return }
+        model.needsAddress = false
+        model.tick()
+        withAnimation(.snappy) { connecting = true }
+        model.start()
+        Task {
+            var answered = true
+            // The Mac answering for a Chumby that is down or busy is the address found: the line's own words say the rest.
+            do { _ = try await api.raw("sys") } catch ChumbyError.deviceDown {} catch ChumbyError.busy {} catch { answered = false }
+            guard model.address == to else { connecting = false; return }
+            withAnimation(.snappy) { connecting = false; if answered { connection = false } }
+            if !answered { model.fail("connect", "No answer from that address.") }
+        }
     }
     // The X widget's accounts, saved the moment one is added or taken out: no Save row.
     func saveAccounts(_ list: [String]) {
@@ -3317,14 +3346,14 @@ struct TinkerTab: View {
                             .onSubmit { connect() }
                             .focused($addressFocused)
                             .id("chaddress").revealsWhenTyping("chaddress", on: addressFocused, in: scroll)
-                        Button("Connect") { connect() }.disabled(address.isEmpty || address == model.address)
+                        Button(connecting ? "Connecting…" : "Connect") { connect() }.disabled(connecting || address.isEmpty || address == model.address)
                         if let f = model.failed("connect") { FailNote(text: f) }
                     } label: {
                         // A tile like Restart's and Reboot's above it, so its words start in their column; the reach words and colours are the app's one set (amber "Can't reach the Mac", red only when the Chumby itself is down).
                         HStack(spacing: 14) {
                             Image(systemName: model.unreachable ? "wifi.exclamationmark" : "wifi").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
                                 .frame(width: 32, height: 32).background(model.dead ? ChumbyPalette.remove(dark) : model.offline ? ChumbyPalette.away : ChumbyPalette.on, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            Text(model.unreachable ? (model.dead ? "The Chumby isn’t answering" : model.reachWords) : "Connected").font(.body.weight(.semibold))
+                            Text(connecting ? "Connecting…" : model.unreachable ? (model.dead ? "The Chumby isn’t answering" : model.reachWords) : "Connected").font(.body.weight(.semibold))
                         }
                         .padding(.vertical, 2)
                     }

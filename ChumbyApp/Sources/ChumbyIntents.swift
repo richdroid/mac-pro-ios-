@@ -11,6 +11,11 @@ func chumbyRoutes(_ override: String?) -> [URL] {
     // Never the Mac's bridge (SavedAddress.isMacBridge): it has no Chumby path, and asking it first cost every press a 404.
     return list.filter { !$0.isEmpty && !SavedAddress.isMacBridge($0) && seen.insert($0).inserted }.compactMap { URL(string: $0) }.filter { $0.host != nil }
 }
+// The same, for a press from Siri, Shortcuts, Control Center or the Home Screen: a failure in the app's own words ("The
+// Chumby isn’t answering."), never the system's for a lost connection (12-23).
+func chumbySaid<T>(_ work: (ChumbyAPI) async throws -> T) async throws -> T {
+    do { return try await chumbyTry(work) } catch { throw ChumbyError.message(AlarmWriter.explain(error)) }
+}
 func chumbyTry<T>(_ work: (ChumbyAPI) async throws -> T) async throws -> T {
     var last: Error = ChumbyError.deviceDown
     for base in chumbyRoutes(nil) {
@@ -33,7 +38,7 @@ struct ChumbyPress: AppIntent {
     init() {}
     init(_ command: String, _ value: String? = nil) { self.command = command; self.value = value }
     func perform() async throws -> some IntentResult {
-        try await chumbyTry { try await $0.cmd(command, value) }
+        try await chumbySaid { try await $0.cmd(command, value) }
         return .result()
     }
 }
@@ -184,13 +189,13 @@ func chumbyNightWanted() -> Bool? {
 struct ChumbyNextIntent: AppIntent {
     static var title: LocalizedStringResource = "Next Chumby Widget"
     static var description = IntentDescription("Moves the Chumby on to its next widget.")
-    func perform() async throws -> some IntentResult { try await chumbyTry { try await $0.cmd("next") }; return .result() }
+    func perform() async throws -> some IntentResult { try await chumbySaid { try await $0.cmd("next") }; return .result() }
 }
 struct ChumbyGoodnightIntent: AppIntent {
     static var title: LocalizedStringResource = "Chumby Goodnight"
     static var description = IntentDescription("Puts the Chumby in night mode.")
     func perform() async throws -> some IntentResult {
-        try await chumbyTry { api in
+        try await chumbySaid { api in
             let style = (try? JSONDecoder().decode(ChumbyState.self, from: try await api.raw("state").data))?.nightStyle ?? "on"
             try await api.cmd("night", style)
         }
@@ -201,7 +206,7 @@ struct ChumbyMorningIntent: AppIntent {
     static var title: LocalizedStringResource = "Chumby Good Morning"
     static var description = IntentDescription("Turns off night mode and brightens the screen.")
     func perform() async throws -> some IntentResult {
-        try await chumbyTry { try await $0.cmd("night", "off"); try await $0.cmd("screen", "bright") }
+        try await chumbySaid { try await $0.cmd("night", "off"); try await $0.cmd("screen", "bright") }
         return .result()
     }
 }
@@ -209,7 +214,7 @@ struct ChumbyStopMusicIntent: AppIntent {
     static var title: LocalizedStringResource = "Stop Chumby Music"
     static var description = IntentDescription("Stops whatever the Chumby is playing.")
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        try await chumbyTry { try await $0.cmd("stopmusic") }
+        try await chumbySaid { try await $0.cmd("stopmusic") }
         // Done when the Chumby itself plays nothing (10 s at most): the Home Screen's Stop keeps its pending look until then,
         // and the redraw that follows no longer catches the old "playing" and leaves Stop up (12-22).
         let began = Date()
@@ -225,7 +230,7 @@ struct ChumbyVolumeIntent: AppIntent {
     static var title: LocalizedStringResource = "Set Chumby Volume"
     static var description = IntentDescription("Sets the volume from 0 to 100.")
     @Parameter(title: "Volume", inclusiveRange: (0, 100)) var volume: Int
-    func perform() async throws -> some IntentResult { try await chumbyTry { try await $0.setVolume(volume) }; return .result() }
+    func perform() async throws -> some IntentResult { try await chumbySaid { try await $0.setVolume(volume) }; return .result() }
 }
 struct ChumbyNapIntent: AppIntent {
     static var title: LocalizedStringResource = "Chumby Nap"

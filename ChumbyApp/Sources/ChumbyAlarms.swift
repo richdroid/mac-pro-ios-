@@ -2123,7 +2123,9 @@ struct AlarmEditor: View {
                 } }
             }
     }
-    func stopTest() { Task { try? await model.api?.post("test", extra: "&stop=1") } }
+    // Leaving ends a tone still playing. Nothing is sent when none is (12-23: every Cancel and Save sent the Chumby's
+    // "quiet the player", tone or no tone).
+    func stopTest() { model.quietTone() }
     // The nap's length from now, in whole minutes (rounded up: the Chumby rings on the minute), and the time to match it.
     var napMinutes: Int { max(Int((onceAt.timeIntervalSinceNow / 60).rounded(.up)), 1) }
     var napIn: String {

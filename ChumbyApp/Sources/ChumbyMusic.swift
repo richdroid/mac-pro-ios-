@@ -192,6 +192,17 @@ extension ChumbyModel {
     }
 }
 
+extension ChumbyModel {
+    // The page that tried a tone is closing: the tone is ended without a word (it would end by itself in seconds), and
+    // only when one is playing and no alarm is ringing.
+    func quietTone() {
+        guard toneTry != nil else { return }
+        toneAsk += 1; toneTry = nil
+        guard alarmBusy == nil, let api else { return }
+        Task { try? await api.post("test", extra: "&stop=1") }
+    }
+}
+
 // A Pandora station played now (Richard, 11-25: "see what u can do abt pandora stations from app"). The Chumby plays it
 // through its station player's own start, at the listening volume, and its Music screen and the app's Stop end it. It
 // keeps clear of his alarms: it won't start within 20 minutes of a ring, it ends 2 minutes before one, and a ring takes
