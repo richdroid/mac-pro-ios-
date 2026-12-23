@@ -581,6 +581,8 @@ struct UpgradeView: View {
             let s = f.steps(checksRed: !red.isEmpty || publicLink, checked: checks != nil && !checking)
             standing(f).modifier(UpgradeLoop(on: embedded, run: loop)).id("upgrade")
             if f.phase != "idle" && f.phase != "done" && !(away && f.underWay) { room(f, s) }
+        } else if let why = feed.refused {
+            Section { Text(why).foregroundStyle(.secondary) }.modifier(UpgradeLoop(on: embedded, run: loop)).id("upgrade")
         } else if feed.unsupported {
             Section { Text("The Mac dashboard doesn’t report upgrades yet. It will once it restarts.").foregroundStyle(.secondary) }
                 .modifier(UpgradeLoop(on: embedded, run: loop)).id("upgrade")

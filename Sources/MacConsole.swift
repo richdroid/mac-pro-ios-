@@ -184,10 +184,9 @@ extension API {
         r.cachePolicy = .reloadIgnoringLocalCacheData
         let (d, resp) = try await session.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 404 { return nil }
-        if code == 401 { throw APIError.signInNeeded }
-        if code == 403 { throw APIError.notOwner }
-        guard code == 200 else { throw APIError.status(code) }
+        if MacReply.older(code, d) { return nil }
+        // (A fault of the dashboard's own is a reading missed, by its number: the next one may well come.)
+        guard code == 200 else { throw code >= 500 ? APIError.status(code) : APIError.reply(code, d) }
         let v = try JSONDecoder().decode(T.self, from: d)
         // Kept, so the page (and the Dashboard's tile) opens on what the Mac last said, then quietly updates.
         // (?fresh is the same feed read anew, so it is kept as the feed's last word too.)
@@ -205,7 +204,7 @@ extension API {
         r.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (d, resp) = try await session.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 404, (try? JSONDecoder().decode(MacActionResult.self, from: d))?.error == nil { return MacActionResult(ok: false, error: "The Mac doesn’t know how to do that yet.") }
+        if MacReply.older(code, d) { return MacActionResult(ok: false, error: "The Mac doesn’t know how to do that yet.") }
         var a = (try? JSONDecoder().decode(MacActionResult.self, from: d)) ?? MacActionResult(ok: false, error: code == 200 ? APIError.badResponse.localizedDescription : APIError.say(code))
         if code != 200 {
             a.ok = false
@@ -224,6 +223,17 @@ extension API {
 }
 
 // One feed read every few seconds while its page is up: what it last said, when, and whether the Mac has gone quiet.
+// A page's row before its first reading: waiting for it, or why it isn't coming.
+struct ReadingRow: View {
+    let words: String
+    var why: String?
+    init(_ words: String, why: String?) { self.words = words; self.why = why }
+    var body: some View {
+        if let why { Text(why).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("feed.refused") }
+        else { HStack { ProgressView(); Text(words).foregroundStyle(.secondary) } }
+    }
+}
+
 // The last answer of each of the Mac's feeds, on disk in Caches (nothing personal beyond what Status's cache holds).
 nonisolated enum FeedCache {
     static let dir: URL = {
@@ -244,6 +254,10 @@ final class FeedReader<T: Decodable & Equatable>: ObservableObject {
     @Published var away = false
     // This Mac's bridge has no such feed.
     @Published var unsupported = false
+    // The Mac answered, and said why not ("That only works through Tailscale."): shown where the reading would be.
+    @Published var refused: String?
+    // Nothing to wait for: what to say in place of "Reading…".
+    var noReading: String? { refused ?? (unsupported && value == nil ? "The Mac’s dashboard doesn’t report this yet. It needs an update." : nil) }
     let path: String
     private var misses = MissClock()
     private var missed = false
@@ -265,26 +279,34 @@ final class FeedReader<T: Decodable & Equatable>: ObservableObject {
     // Each reading is numbered: one that lands after a newer one is dropped, so a slow answer never puts an old volume
     // or output back.
     private var seq = 0, applied = 0
-    func read(_ api: API, query: String = "") async {
+    // Whether the Mac answered this ask.
+    @discardableResult func read(_ api: API, query: String = "") async -> Bool {
         seq += 1; let mine = seq
         do {
             let v: T? = try await api.macFeed(path + query)
-            guard mine > applied else { return }
+            guard mine > applied else { return true }
             applied = mine
             misses.hit(); missed = false; away = false
-            guard let v else { unsupported = true; return }
+            if refused != nil { refused = nil }
+            guard let v else { unsupported = true; return true }
             unsupported = false
             if still || (value == nil && firstStill) { if v != value { value = v } } else if v != value { withAnimation(Motion.quick) { value = v } }
             lastRead = Date()
+            return true
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {
         } catch is DecodingError {
             // An answer this build can't read is a bridge that doesn't have the feed in this shape: not shown.
             unsupported = value == nil
+        } catch APIError.message(let why) {
+            if refused != why { refused = why }
+            // With an earlier reading on show, it is an old one from here on.
+            if value == nil { misses.hit(); away = false } else if misses.miss() { away = true }
         } catch {
             missed = true
             if misses.miss() { away = true }
         }
+        return false
     }
     func loop(_ model: AppModel, every: Double, query: String = "") async {
         while !Task.isCancelled {
@@ -685,7 +707,7 @@ struct LinksView: View {
                 }
             }
         } else if feed.value == nil, !feed.away {
-            Section { HStack { ProgressView(); Text("Reading the links…").foregroundStyle(.secondary) } }
+            Section { ReadingRow("Reading the links…", why: feed.noReading) }
         }
     }
     var body: some View {
@@ -906,8 +928,8 @@ struct FansView: View {
                 }
             }
             fanControl(f.control)
-        } else if fans.unsupported == false, !fans.away {
-            Section { HStack { ProgressView(); Text("Reading the fan…").foregroundStyle(.secondary) } }
+        } else if !fans.away {
+            Section { ReadingRow("Reading the fan…", why: fans.noReading) }
         }
     }
     // The slowest speed: how slow the fan may go, never how fast. Automatic is always there and needs no asking, nor does
@@ -1115,9 +1137,11 @@ struct UpdatesView: View {
             }
         } else if !feed.away, embedded {
             // The two cards' own shapes while the first reading comes, so the log under them stays put (gate A 12-23 #10).
-            Section { LabeledContent("Installs by itself", value: "Yes").redacted(reason: .placeholder) } header: { Text("macOS updates") }
+            Section {
+                if let why = feed.noReading { Text(why).foregroundStyle(.secondary) } else { LabeledContent("Installs by itself", value: "Yes").redacted(reason: .placeholder) }
+            } header: { Text("macOS updates") }
         } else if !feed.away {
-            Section { HStack { ProgressView(); Text("Reading what’s installed…").foregroundStyle(.secondary) } }
+            Section { ReadingRow("Reading what’s installed…", why: feed.noReading) }
         } else if embedded {
             // Something always there on the merged page, to carry its reads (see body).
             Section { AwayLabel().foregroundStyle(.secondary) } header: { Text("macOS updates") }
@@ -1157,7 +1181,7 @@ struct UpdatesView: View {
         return up.status.uppercased().contains("BLOCKED") || ConsoleSummary.shared.upgrade.value?.agent?.blocked == true ? "Not until you start it" : "Each night, 3:30 AM"
     }
     @ViewBuilder var brewSection: some View {
-        if feed.value == nil, !feed.away, embedded {
+        if feed.value == nil, !feed.away, feed.noReading == nil, embedded {
             Section("Apps that update themselves") { LabeledContent("Tailscale", value: "1.0.0").redacted(reason: .placeholder) }
         }
         if let u = feed.value {
@@ -1308,7 +1332,7 @@ struct StorageView: View {
                 }
             } header: { Text("Volumes") }
         } else if !feed.away {
-            Section { HStack { ProgressView(); Text("Reading the disks…").foregroundStyle(.secondary) } }
+            Section { ReadingRow("Reading the disks…", why: feed.noReading) }
         }
     }
     @ViewBuilder var home: some View {
@@ -1482,7 +1506,7 @@ struct StartupView: View {
                     Text("Stop lasts until the next login; Disable keeps it from starting at login. What this app reaches the Mac through, and what keeps the Mac awake, can’t be stopped from here.")
                 }
             } else if !feed.away {
-                Section { HStack { ProgressView(); Text("Reading what starts with the Mac…").foregroundStyle(.secondary) } }
+                Section { ReadingRow("Reading what starts with the Mac…", why: feed.noReading) }
             }
         } right: {
             if feed.value != nil {

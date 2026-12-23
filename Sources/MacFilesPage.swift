@@ -96,8 +96,13 @@ final class MacFilesStore: ObservableObject {
             }
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {
-        } catch APIError.status(400) {
-            failed[k] = "That folder isn’t there any more."
+        } catch APIError.gone(let why) {
+            // Deleted on the Mac: its old rows go with it.
+            misses[k, default: MissClock()].hit(); away.remove(k)
+            failed[k] = why; lists[k] = nil
+        } catch APIError.message(let why) {
+            misses[k, default: MissClock()].hit(); away.remove(k)
+            failed[k] = why
         } catch {
             if misses[k, default: MissClock()].miss() { away.insert(k) }
         }
@@ -153,8 +158,9 @@ final class MacFilesStore: ObservableObject {
                 Task { @MainActor in if self?.fetching[path] != nil { self?.fetching[path] = .some(p) } }
             }
             guard code == 200 else {
+                let d = (try? Data(contentsOf: tmp)) ?? Data()
                 try? FileManager.default.removeItem(at: tmp)
-                fetchFailed[path] = code == 404 ? "That file isn’t on the Mac any more." : code == 403 ? "macOS hasn’t let the Mac’s dashboard into this folder yet." : code == 401 ? "The Mac didn’t accept this iPhone. Sign in again." : [502, 503, 504].contains(code) ? APIError.say(503) : "The Mac couldn’t send it. Try again in a moment."
+                fetchFailed[path] = code == 401 ? "The Mac didn’t accept this iPhone. Sign in again." : Wire.noDashboard(code, d) ? APIError.say(503) : MacReply.older(code, d) ? "That file isn’t on the Mac any more." : AppModel.say(APIError.reply(code, d))
                 return nil
             }
             let fm = FileManager.default

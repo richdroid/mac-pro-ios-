@@ -20,12 +20,12 @@ struct DashboardTab: View {
     var st: ConsoleState? { remote.state }
     var running: Bool { st?.running == true }
     // The Mac can be asked: it has been read, has the routes, and can be reached.
-    var ready: Bool { remote.read && !remote.unsupported && !model.stale }
+    var ready: Bool { remote.read && !remote.unsupported && remote.whyNot == nil && !model.stale }
 
     // Where the dashboard is, as the Console and the bridge last said. Never a guess.
     enum Seen { case looking, unsupported, away, off, asleep, aside, lyrics, behind, on }
     var seen: Seen {
-        if remote.unsupported { return .unsupported }
+        if remote.unsupported || remote.whyNot != nil { return .unsupported }
         if !remote.read { return .looking }
         if model.stale { return .away }
         guard let st, st.running else { return .off }
@@ -82,7 +82,7 @@ struct DashboardTab: View {
         if remote.quiet, ![.looking, .unsupported, .away].contains(seen) { return (Reach.shared.why.short + "…", .secondary, false) }
         switch seen {
         case .looking: return ("Looking at the Mac…", .secondary, false)
-        case .unsupported: return ("This Mac has no dashboard to drive yet", .secondary, false)
+        case .unsupported: return (remote.whyNot ?? "This Mac has no dashboard to drive yet", .secondary, false)
         // With the banner above already saying the Mac can't be reached, the card doesn't say it again (later list 11-24).
         case .away: return (Notice.shows(model) ? "Where it was last seen" : Reach.shared.why.short, .secondary, false)
         case .off: return ("Not running on the Mac", .secondary, false)
@@ -118,7 +118,7 @@ struct DashboardTab: View {
     var modeAbsent: String {
         switch seen {
         case .looking: return "Looking at the Mac…"
-        case .unsupported: return "The Mac needs an update before it can be driven from here."
+        case .unsupported: return remote.whyNot == nil ? "The Mac needs an update before it can be driven from here." : "The dashboard can’t be driven from here right now."
         case .away: return "The Mac can’t be asked right now."
         default: return "The dashboard isn’t running. Start it to pick boards."
         }
@@ -381,7 +381,8 @@ struct DashboardTab: View {
             }
             .accessibilityIdentifier("dash.screen")
         } header: { Text("Switches") } footer: {
-            if remote.unsupported { Text("The switches need the dashboard on the Mac, which needs an update first.") }
+            if let why = remote.whyNot { Text(why) }
+            else if remote.unsupported { Text("The switches need the dashboard on the Mac, which needs an update first.") }
             else if !ready, remote.read { Text("These work once the Mac answers.") }
             else if ready && !running { Text("Take turns, Large text and Glance change the dashboard, so they work while it runs. Turn On screen on to start it.") }
         }

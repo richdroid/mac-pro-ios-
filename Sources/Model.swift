@@ -716,7 +716,7 @@ final class AppModel: ObservableObject {
         let pressed = Date()
         // What its log and status line say now, from a reading no older than a few seconds, so an old one isn't taken for news.
         if (latest?.asked ?? .distantPast) < pressed.addingTimeInterval(-15) { await refresh() }
-        let before = (latest?.status ?? status)?.upgrade
+        var before = (latest?.status ?? status)?.upgrade
         do { try await api.action("upgrade-run") } catch { show(.idle); return "The check didn’t start: " + Self.say(error) }
         let asked = Date()
         show(.asked)
@@ -724,10 +724,12 @@ final class AppModel: ObservableObject {
         // A check that installs something can take the Mac away for a while; the page itself says that then.
         while Date().timeIntervalSince(asked) < 180 {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if let now = await reading(since: asked)?.upgrade, let before {
+            if let now = await reading(since: asked)?.upgrade {
                 heard = true
-                if now.status != before.status { show(now.status.lowercased().contains("installing") ? .installing : .checked); break }
-                if !running, now.log != before.log { running = true; show(.running) }
+                // With nothing known from before the press, its first word is what the next ones are held against.
+                guard let was = before else { before = now; continue }
+                if now.status != was.status { show(now.status.lowercased().contains("installing") ? .installing : .checked); break }
+                if !running, now.log != was.log { running = true; show(.running) }
             }
             if !running, Date().timeIntervalSince(asked) > 20 {
                 guard heard else { show(.idle); return "The Mac was asked at \(pressed.formatted(date: .omitted, time: .shortened)), but hasn’t answered since." }
@@ -752,7 +754,8 @@ final class AppModel: ObservableObject {
         }
     }
     func quitApp(_ a: Status.App, force: Bool = false) async -> QuitResult {
-        do { try await api.action(force ? "app-kill" : "app-quit", ["pid": a.pid]) } catch { return .refused(Self.brief(error) ?? "the Mac said no") }
+        // With no answer it may have been asked all the same: its list says (it read "Didn't quit" of an app that had gone).
+        do { try await api.action(force ? "app-kill" : "app-quit", ["pid": a.pid]) } catch { if !MacReply.unheard(error) { return .refused(Self.brief(error) ?? "the Mac said no") } }
         let asked = Date()
         var heard = false
         for _ in 0..<9 {
@@ -769,7 +772,7 @@ final class AppModel: ObservableObject {
     }
     // Why, in a few words for a line on a row; nil when the Mac only said no.
     nonisolated static func brief(_ error: Error) -> String? {
-        if MacFiles.unreachable(error) { return Reach.last.heard ? "the Mac didn’t answer in time" : Reach.last.why == .restarting ? "the Mac dashboard is restarting" : "can’t reach the Mac" }
+        if MacFiles.unreachable(error), let u = error as? URLError { let l = Reach.last; return MacReply.missedBriefly(u.code, why: l.why, heard: l.heard) }
         if case APIError.status = error { return nil }
         let t = say(error)
         return t.hasSuffix(".") ? String(t.dropLast()) : t
@@ -779,12 +782,8 @@ final class AppModel: ObservableObject {
     // else a moment ago says it wasn't answered in time.
     nonisolated static func say(_ error: Error) -> String {
         if MacFiles.unreachable(error), let u = error as? URLError {
-            if u.code == .notConnectedToInternet || u.code == .dataNotAllowed || u.code == .internationalRoamingOff { return LinkState.offline.words }
-            let (why, heard) = Reach.last
-            if heard || why == .busy { return "The Mac didn’t answer in time. Try again in a moment." }
-            if why == .restarting { return APIError.say(503) }
-            if why == .away || why == .stranger || why == .offline { return why.words }
-            return [.timedOut, .networkConnectionLost].contains(u.code) ? "The Mac didn’t answer. Try again in a moment." : Phrase.macAway
+            let l = Reach.last
+            return MacReply.missed(u.code, why: l.why, heard: l.heard)
         }
         if error is DecodingError { return APIError.badResponse.localizedDescription }
         if let u = error as? URLError {

@@ -56,6 +56,9 @@ struct LinkSense {
     // seconds; 8 s said "Can't reach the Mac" of a Mac that was there), and how long a sign counts as news.
     static let after: TimeInterval = 25
     static let news: TimeInterval = 15
+    // How long the Mac's door may turn away an iPhone it has let in before without that meaning anything: its dashboard,
+    // just restarted, asks Tailscale who he is once a minute, and until it knows it turns everyone away.
+    static let doorLearns: TimeInterval = 90
     private(set) var since: Date?
     private(set) var misses = 0
     private(set) var foregroundAt: Date
@@ -64,13 +67,15 @@ struct LinkSense {
     private var door: (open: Bool, at: Date)?
     private var doorAsked: Date?
     private(set) var online = true
+    // Whether this Mac has ever let this iPhone in.
+    private(set) var known: Bool
 
-    init(now: Date = Date()) { foregroundAt = now }
+    init(now: Date = Date(), known: Bool = false) { foregroundAt = now; self.known = known }
 
     // Back in front: a run of misses from before it means nothing.
     mutating func cameForward(_ now: Date) { foregroundAt = now; since = nil; misses = 0; reply = nil; door = nil; doorAsked = nil }
     // The Mac answered, whatever it said.
-    mutating func answered(_ now: Date) { since = nil; misses = 0; reply = nil; answeredAt = now }
+    mutating func answered(_ now: Date) { since = nil; misses = 0; reply = nil; answeredAt = now; known = true }
     // Something at the Mac answered for its dashboard: 502 and 504 (nothing behind the door), 503 (restarting), 403 (who are you).
     mutating func turnedAway(_ code: Int, _ now: Date) {
         if since == nil { since = max(now, foregroundAt) }
@@ -96,7 +101,9 @@ struct LinkSense {
     func state(_ now: Date) -> LinkState {
         guard let s = since else { return .live }
         guard misses >= 2, now.timeIntervalSince(s) >= Self.after, now.timeIntervalSince(foregroundAt) >= Self.after else { return .waiting }
-        if let r = reply, now.timeIntervalSince(r.at) < Self.news { return r.state }
+        if let r = reply, now.timeIntervalSince(r.at) < Self.news {
+            return r.state == .stranger && known && now.timeIntervalSince(s) < Self.doorLearns ? .restarting : r.state
+        }
         if !online { return .offline }
         // Never "Can't reach the Mac" on a guess: the door has been tried, lately, and didn't open.
         guard let d = door, now.timeIntervalSince(d.at) < Self.news else { return .waiting }
@@ -110,7 +117,8 @@ final class Reach: ObservableObject {
     static let shared = Reach()
     nonisolated static var after: TimeInterval { LinkSense.after }
     @Published private(set) var state: LinkState = .live
-    private var sense = LinkSense()
+    private static let knownKey = "macKnewThisPhone"
+    private var sense = LinkSense(known: UserDefaults.standard.bool(forKey: Reach.knownKey))
     private var timer: Task<Void, Never>?
     // The Mac's address as last asked, for trying its door.
     private var address: URL?
@@ -119,7 +127,7 @@ final class Reach: ObservableObject {
     var heard: Bool { sense.heard(Date()) }
 
     func cameForward() { sense.cameForward(Date()); settle() }
-    func hit() { sense.answered(Date()); settle() }
+    func hit() { if !sense.known { UserDefaults.standard.set(true, forKey: Self.knownKey) }; sense.answered(Date()); settle() }
     func turnedAway(_ code: Int) { sense.turnedAway(code, Date()); settle() }
     func missed(started: Date, at url: URL?) { sense.missed(started: started, Date()); if let url { address = url }; settle() }
     func path(online: Bool) { sense.path(online: online); settle() }
@@ -128,7 +136,7 @@ final class Reach: ObservableObject {
     private func settle() {
         let s = sense.state(Date())
         if s != state { state = s; note(s) }
-        Self.last = (why, heard)
+        Self.say.set((why, heard))
         guard sense.failing else { timer?.cancel(); timer = nil; return }
         if sense.wantsDoor(Date()), let u = address {
             Task { let open = await Door.opens(u); sense.doorSaid(open: open, Date()); settle() }
@@ -144,7 +152,13 @@ final class Reach: ObservableObject {
     // For the log of a build's film (SwipeLog), set by the app.
     var note: (LinkState) -> Void = { _ in }
     // The same, readable from anywhere: a failed press is put into words off the main thread too.
-    nonisolated(unsafe) private(set) static var last: (why: LinkState, heard: Bool) = (.live, false)
+    nonisolated static var last: (why: LinkState, heard: Bool) { say.get() }
+    nonisolated private static let say = Word()
+    private final class Word: @unchecked Sendable {
+        private let lock = NSLock(); private var v: (why: LinkState, heard: Bool) = (.live, false)
+        func get() -> (why: LinkState, heard: Bool) { lock.withLock { v } }
+        func set(_ n: (why: LinkState, heard: Bool)) { lock.withLock { v = n } }
+    }
     // What to say of something that hasn't come: why, if the Mac as a whole is the reason, and that it's only this if not.
     var why: LinkState {
         let s = sense.state(Date())
@@ -213,19 +227,30 @@ final class Wire: @unchecked Sendable {
     private let carry: Carry?
     private let tell: (@Sendable (News) async -> Void)?
     private let lock = NSLock()
-    private var lanes: [URLSession]
-    // When the first lane last brought an answer: one silent since an ask began is dead, not merely waiting on the Mac.
-    private var heard = Date.distantPast
+    // A set of connections, and when it last brought an answer: one silent since an ask began may be dead.
+    private final class Lane: @unchecked Sendable {
+        let session: URLSession
+        private let lock = NSLock(); private var at = Date.distantPast
+        init(_ s: URLSession) { session = s }
+        var heard: Date { lock.withLock { at } }
+        func answered() { lock.withLock { at = Date() } }
+    }
+    private var lanes: [Lane]
+    // Which set is in use, counted up at each change: two readings cut off together ask for one new set, not two.
+    private var turn = 0
     // How long an answer is waited for before asking a second time on a new connection.
     let second: TimeInterval
     // The wait between two asks while the Mac's dashboard is restarting.
     let between: TimeInterval
 
-    init(second: TimeInterval = 3.5, between: TimeInterval = 1, carry: Carry? = nil, tell: (@Sendable (News) async -> Void)? = nil) {
-        self.second = second; self.between = between; self.carry = carry; self.tell = tell
-        lanes = carry == nil ? [Wire.make(), Wire.make()] : []
+    private let make: @Sendable () -> URLSession
+
+    // `make` is only ever given by ci/link-tests.swift, whose stand-in Mac has a certificate of its own.
+    init(second: TimeInterval = 3.5, between: TimeInterval = 1, carry: Carry? = nil, make: (@Sendable () -> URLSession)? = nil, tell: (@Sendable (News) async -> Void)? = nil) {
+        self.second = second; self.between = between; self.carry = carry; self.tell = tell; self.make = make ?? { Wire.plain() }
+        lanes = carry == nil ? [Lane(self.make()), Lane(self.make())] : []
     }
-    private static func make() -> URLSession {
+    private static func plain() -> URLSession {
         let c = URLSessionConfiguration.default
         c.urlCache = nil
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -233,31 +258,57 @@ final class Wire: @unchecked Sendable {
         return URLSession(configuration: c)
     }
     // The session itself, for the few that need one (a file's download with its progress).
-    var session: URLSession { lane(0) }
-    private func lane(_ n: Int) -> URLSession { lock.lock(); defer { lock.unlock() }; return lanes[n] }
+    var session: URLSession { lane(0).session }
+    private func lane(_ n: Int) -> Lane { lock.withLock { lanes[n] } }
+    private var now: Int { lock.withLock { turn } }
 
     // New connections from now on: the old ones may be dead (the app was away, or the phone changed networks), and a
     // request sent on a dead one waits out its whole limit. Readings still out on them are dropped, to be asked again
-    // at once; a press is left to finish.
-    func renew() {
-        guard carry == nil else { return }
-        lock.lock(); let old = lanes; lanes = [Wire.make(), Wire.make()]; lock.unlock()
-        old.forEach(retire)
-    }
-    // The second connection answered while the first said nothing to anyone: it takes the first one's place.
-    private func promote(since: Date) {
+    // at once; a press is left to finish. `after`: the set a failed request went out on; once that has been replaced
+    // there is nothing to do (a page's readings cut off together could each drop the others' second try).
+    func renew(after: Int? = nil) {
         guard carry == nil else { return }
         lock.lock()
-        guard heard < since else { lock.unlock(); return }
-        let dead = lanes[0]; lanes = [lanes[1], Wire.make()]; heard = Date()
+        if let after, after != turn { lock.unlock(); return }
+        let old = lanes; lanes = [Lane(make()), Lane(make())]; turn += 1
         lock.unlock()
-        retire(dead)
+        old.forEach { drop($0); leave($0) }
     }
-    private func retire(_ s: URLSession) {
-        s.getAllTasks { ts in for t in ts where t is URLSessionDataTask && (t.originalRequest?.httpMethod ?? "GET") == "GET" { t.cancel() } }
-        // Not finished off at once: something may have picked the session up a moment ago and not started on it yet.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 90) { s.finishTasksAndInvalidate() }
+    // The second connection answered while the first said nothing to anyone: it takes the first one's place. That may
+    // only be a slow answer, and a reading that takes the Mac ten seconds (its updates, the folders) was cut off with it
+    // and worked out again, up to three times. So the first is asked for the Mac's pulse, which costs the Mac nothing: it
+    // answers, and what's out on it is left to land; it doesn't, and it is dead, its readings dropped to be asked again.
+    private func promote(since: Date, _ r: URLRequest) {
+        guard carry == nil else { return }
+        lock.lock()
+        let old = lanes[0]
+        guard old.heard < since else { lock.unlock(); return }
+        lanes = [lanes[1], Lane(make())]; turn += 1
+        lock.unlock()
+        guard let u = r.url, let at = URL(string: "/healthz", relativeTo: u) else { leave(old); return }
+        var p = URLRequest(url: at); p.timeoutInterval = 4; p.cachePolicy = .reloadIgnoringLocalCacheData
+        Task {
+            let pulse = Pulse()
+            let came = (try? await old.session.data(for: p, delegate: pulse)) != nil
+            if !(came && pulse.sameConnection), old.heard < since { drop(old) }
+            leave(old)
+        }
     }
+    // Whether the pulse came over the one connection everything on that lane shares (Tailscale's and the public link's
+    // both do). Over a connection of its own it says nothing about the others.
+    private final class Pulse: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        private let lock = NSLock(); private var same = false
+        var sameConnection: Bool { lock.withLock { same } }
+        func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting m: URLSessionTaskMetrics) {
+            guard let t = m.transactionMetrics.last else { return }
+            lock.withLock { same = t.isReusedConnection && ["h2", "h3"].contains(t.networkProtocolName ?? "") }
+        }
+    }
+    private func drop(_ l: Lane) {
+        l.session.getAllTasks { ts in for t in ts where t is URLSessionDataTask && (t.originalRequest?.httpMethod ?? "GET") == "GET" { t.cancel() } }
+    }
+    // Not finished off at once: something may have picked the session up a moment ago and not started on it yet.
+    private func leave(_ l: Lane) { DispatchQueue.global().asyncAfter(deadline: .now() + 90) { l.session.finishTasksAndInvalidate() } }
 
     func data(for r: URLRequest) async throws -> (Data, URLResponse) {
         r.httpMethod == nil || r.httpMethod == "GET" ? try await read(r) : try await press(r)
@@ -306,13 +357,14 @@ final class Wire: @unchecked Sendable {
         let pause = quick ? between : between * 3
         var tries = 0
         while true {
-            let started = Date()
+            let started = Date(), sent = now
             tries += 1
             do {
                 let (d, resp) = try await lap(r, until: until, second: quick)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 let down = Self.noDashboard(code, d)
-                guard down || code == 403 else { await say(.answered); return (d, resp) }
+                // (A 403 with the dashboard's own reason in it is an answer too: only the door's says nothing.)
+                guard down || MacReply.atDoor(code, d) else { await say(.answered); return (d, resp) }
                 await say(.turnedAway(code))
                 // The dashboard is on its way back: asked again until this reading's own limit, so it lands the moment it is.
                 guard down, !Self.watches(r.url?.path ?? ""), Date().addingTimeInterval(pause) < until else { return (d, resp) }
@@ -321,10 +373,12 @@ final class Wire: @unchecked Sendable {
                 try Task.checkCancellation()
                 // Dropped with its connection (renew), or cut off with it: once more on a new one, at once.
                 if tries < 3, [.cancelled, .networkConnectionLost].contains(e.code), Date().addingTimeInterval(0.5) < until {
-                    if e.code != .cancelled { renew() }
+                    if e.code != .cancelled { renew(after: sent) }
                     continue
                 }
-                await say(.missed(started, r.url)); throw e
+                await say(.missed(started, r.url))
+                // Dropped by the app itself each time, not by him leaving: to its page that is a reading that didn't come.
+                throw e.code == .cancelled ? URLError(.networkConnectionLost) : e
             }
         }
     }
@@ -334,18 +388,18 @@ final class Wire: @unchecked Sendable {
         let patience = began.addingTimeInterval(min(r.timeoutInterval, 15))
         let settles = Self.settles(r.url?.path ?? ""), instant = Self.instant(r.url?.path ?? "")
         while true {
-            let started = Date()
+            let started = Date(), sent = now
             do {
                 let (d, resp) = try await lap(r, until: until, second: instant)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                guard Self.noDashboard(code, d) else { if code == 403 { await say(.turnedAway(code)) } else { await say(.answered) }; return (d, resp) }
+                guard Self.noDashboard(code, d) else { if MacReply.atDoor(code, d) { await say(.turnedAway(code)) } else { await say(.answered) }; return (d, resp) }
                 await say(.turnedAway(code))
                 guard Self.notRun(code, d) || settles, Date().addingTimeInterval(between) < patience else { return (d, resp) }
                 try await Task.sleep(nanoseconds: UInt64(between * 1e9))
             } catch let e as URLError {
                 try Task.checkCancellation()
                 if Self.neverSent(e) || (settles && e.code == .networkConnectionLost), e.code != .notConnectedToInternet, Date().addingTimeInterval(between) < min(patience, began.addingTimeInterval(6)) {
-                    renew()
+                    renew(after: sent)
                     try await Task.sleep(nanoseconds: UInt64(between * 1e9))
                     continue
                 }
@@ -375,7 +429,7 @@ final class Wire: @unchecked Sendable {
             while let e = try await g.next() {
                 switch e {
                 case .answer(let d, let resp, let n):
-                    if n == 1 { promote(since: began) }
+                    if n == 1 { promote(since: began, r) }
                     return (d, resp)
                 case .failed(let why, let n):
                     if twice, wait < left, n == 0, failed == nil, (why as? URLError)?.code == .timedOut { failed = why; continue }
@@ -389,7 +443,7 @@ final class Wire: @unchecked Sendable {
     private func go(_ r: URLRequest, _ n: Int) async -> End {
         do {
             let (d, resp): (Data, URLResponse)
-            if let carry { (d, resp) = try await carry(r, n) } else { (d, resp) = try await lane(n).data(for: r); if n == 0 { lock.withLock { heard = Date() } } }
+            if let carry { (d, resp) = try await carry(r, n) } else { let l = lane(n); (d, resp) = try await l.session.data(for: r); l.answered() }
             return .answer(d, resp, n)
         } catch { return .failed(error, n) }
     }
@@ -418,7 +472,9 @@ final class PhonePath {
         last = ""
         monitor.pathUpdateHandler = { p in
             let online = p.status == .satisfied
-            let sign = "\(online)|" + p.availableInterfaces.map(\.name).joined(separator: ",")
+            // The connection in use and Tailscale's own (a tunnel). Cellular coming up behind Wi-Fi changes nothing, and
+            // every reading out was dropped for it.
+            let sign = "\(online)|" + p.availableInterfaces.enumerated().filter { $0.offset == 0 || $0.element.type == .other }.map(\.element.name).joined(separator: ",")
             Task { @MainActor in
                 let was = self.last
                 self.last = sign

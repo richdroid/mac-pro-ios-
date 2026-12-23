@@ -88,7 +88,7 @@ extension API {
     func consoleState() async throws -> ConsoleState? {
         let (d, resp) = try await session.data(for: consoleRequest("/api/mac/console", timeout: 8))
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 404 { return nil }
+        if MacReply.older(code, d) { return nil }
         guard code == 200 else { throw APIError.reply(code, d) }
         return try JSONDecoder().decode(ConsoleState.self, from: d)
     }
@@ -116,6 +116,8 @@ final class ConsoleRemote: ObservableObject {
     @Published var state: ConsoleState? = ConsoleRemote.kept
     @Published var read = ConsoleRemote.kept != nil
     @Published var unsupported = false
+    // The Mac answered, and said why it can't be driven from here ("That only works through Tailscale.").
+    @Published var whyNot: String?
     // The button waiting for the Console's answer, and what it said when it said no.
     @Published var busy: String?
     @Published var fail: (key: String, text: String)?
@@ -171,12 +173,16 @@ final class ConsoleRemote: ObservableObject {
             heardAt = Date(); if quiet { quiet = false }
             // Each set only when it changes: every set redraws the Dashboard, and this runs every 3 s while it's in front.
             if unsupported != (s == nil) { unsupported = s == nil }
+            if whyNot != nil { whyNot = nil }
             if !read { read = true }
             if state != s {
                 state = s
                 if let s, let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: "consoleState") }
             }
         } catch is CancellationError {
+        } catch APIError.message(let why) {
+            if !read { read = true }
+            if whyNot != why { whyNot = why }
         } catch {
             if !read { read = true }
             if !quiet, Date().timeIntervalSince(heardAt) > 8 { quiet = true }

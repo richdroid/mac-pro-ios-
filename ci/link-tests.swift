@@ -1,6 +1,7 @@
 // The reachability reckoning (Sources/MacReach.swift) and the wire under it, case by case, with no Mac and no phone:
 // (With a port, against the stand-in Mac's troubles, ci/mock-link.js, as the app would meet them: `/tmp/link-tests 9103`.)
-//   swiftc -swift-version 5 -parse-as-library Shared/Phrases.swift Sources/MacReach.swift ci/link-tests.swift -o /tmp/link-tests && /tmp/link-tests
+// (With `lanes`, the wire's own connections against ci/wire-stand.js: `node ci/wire-stand.js & /tmp/link-tests lanes`.)
+//   swiftc -swift-version 5 -parse-as-library Shared/Phrases.swift Sources/MacReach.swift Sources/MacReply.swift ci/link-tests.swift -o /tmp/link-tests && /tmp/link-tests
 import Foundation
 
 final class Tally: @unchecked Sendable {
@@ -52,7 +53,52 @@ func wire(_ log: Log, second: Double = 0.15, _ carry: @escaping Wire.Carry) -> W
         let gap = zip(landed.sorted(), landed.sorted().dropFirst()).map { $1 - $0 }.max() ?? 0
         print("\(port): " + said.joined(separator: ", ") + String(format: "; %d answers, longest gap %.1f s", landed.count - 1, gap))
     }
+    // The real connections, against a stand-in Mac that speaks as Tailscale does (HTTP/2, everything on one connection).
+    final class Trust: NSObject, URLSessionDelegate {
+        func urlSession(_ s: URLSession, didReceive c: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+            c.protectionSpace.host == "127.0.0.1" ? (.useCredential, c.protectionSpace.serverTrust.map { URLCredential(trust: $0) }) : (.performDefaultHandling, nil)
+        }
+    }
+    static func lanes() async {
+        func stand(_ port: Int, _ log: Log) -> (Wire, (String, Double) -> URLRequest) {
+            let w = Wire(second: 0.6, between: 0.05, make: { let c = URLSessionConfiguration.ephemeral; c.urlCache = nil; return URLSession(configuration: c, delegate: Trust(), delegateQueue: nil) },
+                         tell: { n in if case .missed = n { log.add("missed") } })
+            return (w, { p, t in var r = URLRequest(url: URL(string: "https://127.0.0.1:\(port)" + p)!); r.timeoutInterval = t; r.cachePolicy = .reloadIgnoringLocalCacheData; return r })
+        }
+        func asked(_ w: Wire, _ r: URLRequest) async -> Int { (try? await w.data(for: r)).flatMap { String(data: $0.0, encoding: .utf8) }.flatMap(Int.init) ?? -1 }
+        // 9131: the first look at the status is slow, and a reading that takes the Mac 6 s is out beside it.
+        var log = Log()
+        var (w, r) = stand(9131, log)
+        var from = Date()
+        let slow = Task { [w, r] in try? await w.data(for: r("/api/mac/storage", 20)) }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        let quick = try? await w.data(for: r("/api/status", 10))
+        t.check("the first connection slow: the second one answers", quick != nil && Date().timeIntervalSince(from) < 3)
+        let kept = await slow.value
+        t.check("the slow reading beside it still lands", kept != nil && log.all.isEmpty)
+        t.check("and the Mac worked it out once, not again", await asked(w, r("/count?/api/mac/storage", 5)) == 1)
+        // 9132: the first connection is dead: nothing on it is ever answered.
+        log = Log(); (w, r) = stand(9132, log); from = Date()
+        let stuck = Task { [w, r] in try? await w.data(for: r("/api/mac/storage", 20)) }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        let live = try? await w.data(for: r("/api/status", 10))
+        t.check("a dead first connection: the second one answers", live != nil && Date().timeIntervalSince(from) < 3)
+        let again = await stuck.value
+        t.check("and the reading stuck on it is asked again well before its limit", again != nil && Date().timeIntervalSince(from) < 8 && log.all.isEmpty)
+        // 9133: cut off with six readings out.
+        log = Log(); (w, r) = stand(9133, log)
+        let six = await withTaskGroup(of: Bool.self) { [w, r] g in
+            for i in 0..<6 { g.addTask { (try? await w.data(for: r("/api/slow/\(i)", 10))) != nil } }
+            return await g.reduce(into: 0) { $0 += $1 ? 1 : 0 }
+        }
+        t.check("cut off with six readings out: all six land, none a miss", six == 6 && log.all.isEmpty)
+        var most = 0
+        for i in 0..<6 { most = max(most, await asked(w, r("/count?/api/slow/\(i)", 5))) }
+        t.check("each asked twice at most", most == 2)
+        t.end()
+    }
     static func main() async {
+        if CommandLine.arguments.dropFirst().first == "lanes" { await lanes() }
         if let port = CommandLine.arguments.dropFirst().first.flatMap(Int.init) { await meet(port, CommandLine.arguments.dropFirst(2).first.flatMap(Double.init) ?? 62); return }
         print("what is said, and when")
         var s = LinkSense(now: zero)
@@ -84,6 +130,13 @@ func wire(_ log: Log, second: Double = 0.15, _ carry: @escaping Wire.Carry) -> W
         s = LinkSense(now: zero)
         for i in 0..<30 { s.turnedAway(403, at(Double(i))) }
         t.check("30 s of 403: this iPhone isn't recognised", s.state(at(30)) == .stranger)
+
+        s = LinkSense(now: zero, known: true)
+        for i in 0..<40 { s.turnedAway(403, at(Double(i))) }
+        t.check("40 s of 403 to an iPhone it has let in before: its dashboard has just restarted", s.state(at(40)) == .restarting)
+        for i in 40..<95 { s.turnedAway(403, at(Double(i))) }
+        t.check("95 s of it: not recognised after all", s.state(at(95)) == .stranger)
+        t.check("one answer, and the Mac knows this iPhone", { var q = LinkSense(now: zero); q.answered(at(1)); return q.known }())
 
         s = LinkSense(now: zero); s.path(online: false)
         s.missed(started: at(0), at(1)); s.missed(started: at(2), at(3)); s.missed(started: at(26), at(26))
@@ -163,6 +216,39 @@ func wire(_ log: Log, second: Double = 0.15, _ carry: @escaping Wire.Carry) -> W
         try? await Task.sleep(nanoseconds: 100_000_000); left.cancel(); _ = try? await left.value
         try? await Task.sleep(nanoseconds: 50_000_000)
         t.check("leaving a page is no miss", log.all.isEmpty)
+
+        log = Log(); let p7 = log
+        w = wire(log) { _, _ in p7.add("ask"); return reply(403, #"{"error":"Needs admin: run it on the Mac."}"#) }
+        _ = try? await w.data(for: request("/api/mac/startup/action", post: true, within: 5))
+        t.check("a 403 with its reason is the Mac's answer, not a stranger's", log.count("answered") == 1 && log.count("turned 403") == 0)
+        log = Log()
+        w = wire(log) { _, _ in reply(403, "Open this through Tailscale, signed in as the Mac owner.") }
+        _ = try? await w.data(for: request("/api/status", within: 5))
+        t.check("the door's own 403 isn't an answer", log.all == ["turned 403"])
+
+        print("refusals")
+        func d(_ s: String) -> Data { Data(s.utf8) }
+        t.check("a 404 with nothing said: an older Mac", MacReply.older(404, d("")) && MacReply.older(404, d("Not here. Sessions are in the Mac Pro app now.")) && MacReply.older(404, d(#"{"error":"unknown action"}"#)))
+        t.check("a 404 that says why isn't", !MacReply.older(404, d(#"{"ok":false,"say":"That isn’t on the Mac any more."}"#)) && !MacReply.older(404, d(#"{"error":"Only through Tailscale."}"#)) && !MacReply.older(500, d("")))
+        func said(_ code: Int, _ b: String) -> String { APIError.reply(code, d(b)).localizedDescription }
+        t.check("a file gone, in the Mac's words", said(404, #"{"ok":false,"say":"That isn’t on the Mac any more."}"#) == "That isn’t on the Mac any more.")
+        t.check("a speaker no longer paired", said(404, #"{"ok":false,"say":"That speaker isn’t paired with the Mac any more."}"#) == "That speaker isn’t paired with the Mac any more.")
+        t.check("a folder deleted is known to be gone", { if case .gone(let w) = APIError.reply(404, d(#"{"error":"That folder isn’t there any more.","gone":true}"#)) { return w == "That folder isn’t there any more." }; return false }())
+        t.check("a 403 with its reason", said(403, #"{"error":"Needs admin: run it on the Mac.","command":"x"}"#) == "Needs admin: run it on the Mac.")
+        t.check("the door's 403: never a stranger before Reach says so", { let w = said(403, "Open this through Tailscale"); return w.contains("restarts") && !w.contains("recognise") }())
+        t.check("and then it is", APIError.door(.stranger).contains("recognise"))
+        t.check("an unknown action", said(404, #"{"error":"unknown action"}"#).hasPrefix("The Mac can’t do that yet"))
+        t.check("a dashboard on its way back", said(502, "") == APIError.say(502) && said(503, #"{"error":"x","reason":"bridge-restarting"}"#) == APIError.say(503))
+
+        print("a press that failed, in words")
+        let unsent: [URLError.Code] = [.cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .secureConnectionFailed], lost: [URLError.Code] = [.timedOut, .networkConnectionLost]
+        let undecided: [LinkState] = [.live, .waiting, .slow, .busy, .restarting]
+        t.check("never \"can't reach the Mac\" while Reach hasn't said it", (unsent + lost).allSatisfy { c in undecided.allSatisfy { w in [true, false].allSatisfy { h in !MacReply.missed(c, why: w, heard: h).contains("reach") && !MacReply.missedBriefly(c, why: w, heard: h).contains("reach") } } })
+        t.check("and it is said once Reach has", MacReply.missed(.cannotConnectToHost, why: .away, heard: false) == Phrase.macAway && MacReply.missedBriefly(.timedOut, why: .away, heard: false) == "can’t reach the Mac")
+        t.check("one that never left says so", MacReply.missed(.cannotConnectToHost, why: .waiting, heard: false) == MacReply.unsentWords)
+        t.check("one with no answer is never called not done", lost.allSatisfy { MacReply.missed($0, why: .waiting, heard: false).hasPrefix("The Mac didn’t answer") && MacReply.unheard(URLError($0)) } && unsent.allSatisfy { !MacReply.unheard(URLError($0)) })
+        t.check("a bare 502 may have run too; a refusal didn't", MacReply.unheard(APIError.status(502)) && !MacReply.unheard(APIError.status(404)) && !MacReply.unheard(APIError.message("no")))
+        t.check("the phone's own connection", MacReply.missed(.notConnectedToInternet, why: .live, heard: true) == LinkState.offline.words)
 
         print("the door")
         t.check("a port nothing listens on: shut, at once", await { let b = Date(); let o = await Door.opens(URL(string: "http://127.0.0.1:9")!); return !o && Date().timeIntervalSince(b) < 3 }())

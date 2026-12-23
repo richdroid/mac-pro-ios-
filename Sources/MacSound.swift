@@ -54,7 +54,8 @@ struct MacSoundSection: View {
             if feed.value == nil {
                 // Before the first answer: the card at its full two-row height, so nothing under it moves when it lands
                 // (gate 12-14). The Mac out of reach says so in the first row.
-                if feed.away { AwayLabel().foregroundStyle(.secondary) }
+                if let why = feed.noReading { Text(why).foregroundStyle(.secondary) }
+                else if feed.away { AwayLabel().foregroundStyle(.secondary) }
                 else { outputRow(nil).redacted(reason: .placeholder).disabled(true) }
                 volumePlaceholder
             } else {
