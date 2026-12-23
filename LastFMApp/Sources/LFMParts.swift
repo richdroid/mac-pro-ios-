@@ -55,9 +55,9 @@ struct Opens<C: View>: View {
         Button {
             // The lift of a hold that opened its menu opens nothing (LFMPin.swift).
             if PinMenu.shared.swallowsTap() { return }
-            // A pan's lift, or a hold's whose menu is still being confirmed, opens nothing (run 140 whole-app review,
-            // blocker 2: on a slow host a pan pushed an album).
-            if TouchClock.shared.swiped || TouchClock.shared.held() { return }
+            // A pan's lift opens nothing (run 140 whole-app review, blocker 2: on a slow host a pan pushed an album), nor a
+            // hold's whose menu is on its way; a lift before the menu was due is the tap (TouchClock.liftIsHolds).
+            if TouchClock.shared.swiped || TouchClock.shared.liftIsHolds() { return }
             if case .artist(let a) = route, let seed { Seed.art[a] = seed }
             if case .album(let a, let l) = route, let seed, seed.url != nil { Seed.art[a + "|" + l] = seed }
             // The row itself lifts out as the page grows in (continuum, LFMTransit.swift).
@@ -72,6 +72,9 @@ struct Opens<C: View>: View {
             open(Go(route: route, zoom: zoom))
         } label: { label().environment(\.nameSpot, name_).coordinateSpace(.named(opensSpace)).contentShape(Rectangle()).background(FrameProbe(box: where_).allowsHitTesting(false).accessibilityHidden(true)) }
             .buttonStyle(Press())
+            // Known to the touch watcher by its place, so what it opens is read as the finger comes down (Ahead, LFMTap.swift).
+            .onAppear { Ahead.add(where_, route) }
+            .onChange(of: route) { _, r in Ahead.add(where_, r) }
             // Press and hold: its menu, "pin to start" (WP7's ContextMenu; Richard, 12-08).
             .pinsToStart(.page(route.pin(seed: seed))) { label() }
     }

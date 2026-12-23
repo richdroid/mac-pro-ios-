@@ -1,4 +1,5 @@
 import SwiftUI
+import QuartzCore
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -272,7 +273,7 @@ struct Tilt: ButtonStyle {
     var depth: CGFloat = 0.955
     func makeBody(configuration: Configuration) -> some View { PressBody(label: configuration.label, pressed: configuration.isPressed) }
 }
-// The press of the posture he holds: WP7's tilt folded and upright; open flat Windows 8.1's pointerDown and Start's tip (W8TiltPress).
+// The press of the posture he holds: WP7's tilt folded and upright; open flat Windows 8.1's pointerDown (W8TiltBody: the scale alone, no tip).
 private struct PressBody<L: View>: View {
     let label: L
     let pressed: Bool
@@ -308,11 +309,19 @@ private struct TiltBody<L: View>: View {
         let sink = 1 - (1 - off) * 25 / 1000 * min(3, max(1, 480 / max(size.width, 120)))
         label
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-            .scaleEffect(on ? sink : 1)
-            // The press tips the side under the finger in: a rotation about the axis at right angles to the finger's offset.
-            .rotation3DEffect(.radians(on ? 0.3 * off : 0), axis: (x: -dy, y: dx, z: 0), perspective: on ? 0.5 : 0)
+            // The press tips the side under the finger in and sinks it: one transform about the row's own centre, of which only
+            // "how far pressed" (0 to 1) is ever animated, and the animation reaches nothing but that transform.
+            // Run 185 (second review, item 3; press-artist-portrait 31.50-31.54): at the touch the whole row stood about 190 pt
+            // up the page, over the figures, for the three frames of the 50 ms press, then dropped back tilted. The press was a
+            // scale and a rotation3DEffect whose angle, axis (from none to the finger's), and perspective (0 to 0.5) were all
+            // animated at once, by an animation set on the row and everything in it: for those frames the row was drawn from
+            // values in between that are no tilt at all, and anything of the row's own laid out in that update moved on the
+            // same animation. Now the axis and the finger's place are fixed at the touch, the way between flat and pressed is
+            // the tilt itself at every step, and it can't carry the row anywhere: its centre stays where it is.
             // The return is the toolkit's LogarithmicEase, ln(t + 1) / ln 2, over 100 ms after 200 ms (TiltEffect.cs), fitted.
-            .animation(on ? .easeOut(duration: 0.05) : .timingCurve(0.29, 0.418, 0.64, 0.74, duration: 0.1).delay(travelled ? 0 : 0.2), value: on)
+            .animation(on ? .easeOut(duration: 0.05) : .timingCurve(0.29, 0.418, 0.64, 0.74, duration: 0.1).delay(travelled ? 0 : 0.2)) {
+                $0.modifier(TiltPress(amount: on ? 1 : 0, dx: dx, dy: dy, off: off, sink: sink))
+            }
             // Reduce Motion: nothing tips; it dims while held, so a press is still answered.
             .opacity(still && (pressed || touching) && !travelled ? 0.6 : 1)
             #if canImport(UIKit)
@@ -321,6 +330,26 @@ private struct TiltBody<L: View>: View {
             #endif
     }
 }
+// Windows Phone's tilt as one transform (TiltBody): `amount` of the way from flat (0) to pressed (1), about the centre, with
+// the perspective rotation3DEffect's 0.5 gave (a depth of twice the longer side). Never moves the centre; ignored by layout.
+private struct TiltPress: GeometryEffect {
+    var amount: CGFloat
+    let dx: CGFloat, dy: CGFloat, off: CGFloat, sink: CGFloat
+    var animatableData: CGFloat { get { amount } set { amount = newValue } }
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        let a = max(0, min(1, amount))
+        guard a > 0.0005, size.width > 1, size.height > 1, sink.isFinite, off.isFinite else { return ProjectionTransform() }
+        var t = CATransform3DIdentity
+        t.m34 = -0.5 / max(size.width, size.height)
+        let angle = 0.3 * off * a
+        if angle > 0.0005, hypot(dx, dy) > 0.001 { t = CATransform3DRotate(t, angle, -dy, dx, 0) }
+        let k = 1 - (1 - sink) * a
+        t = CATransform3DScale(t, k, k, 1)
+        let there = CATransform3DMakeTranslation(-size.width / 2, -size.height / 2, 0), back = CATransform3DMakeTranslation(size.width / 2, size.height / 2, 0)
+        return ProjectionTransform(CATransform3DConcat(CATransform3DConcat(there, t), back))
+    }
+}
+
 // The last press on a tilting tile or word travelled more than 10 pt: a swipe begun on it, never a tap (gate on build 71:
 // a quick flick across home's menu words open flat opened History). Read by whatever the press would open.
 @MainActor enum TouchTravel { static var swiped = false }
@@ -385,20 +414,24 @@ enum TopBar {
         _ = clock.tick
         let size = Win.bounds.size
         if let k = clock.kept, k.size == size { return k.rect }
-        let live = liveAcross()
-        if !NavTransit.shared.inFlight { clock.kept = (size, live) }
-        return live
+        let live = liveBar()
+        // A hidden bar (home has none) is no reading: where the bar was last seen at this size, or where it must be (BarClock).
+        guard live.known else { return clock.expected(size) }
+        if !NavTransit.shared.inFlight { clock.keep(size, live.rect) }
+        return live.rect
     }
-    @MainActor static func liveAcross() -> CGRect? {
+    @MainActor static func liveAcross() -> CGRect? { liveBar().rect }
+    // The bar's place now, and whether it can be read at all: only from a bar that is shown.
+    @MainActor static func liveBar() -> (rect: CGRect?, known: Bool) {
         #if canImport(UIKit)
         guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
-              let n = nav(w.rootViewController) else { return nil }
+              let n = nav(w.rootViewController) else { return (nil, false) }
         let b = n.navigationBar
-        guard !n.isNavigationBarHidden, !b.isHidden, b.window != nil else { return nil }
+        guard !n.isNavigationBarHidden, !b.isHidden, b.window != nil else { return (nil, false) }
         let f = b.convert(b.bounds, to: nil)
-        return f.width > f.height * 3 && f.height > 20 && f.minY < 140 ? f : nil
+        return (f.width > f.height * 3 && f.height > 20 && f.minY < 140 ? f : nil, true)
         #else
-        return nil
+        return (nil, true)
         #endif
     }
     #if canImport(UIKit)

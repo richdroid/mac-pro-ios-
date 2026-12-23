@@ -97,7 +97,7 @@ final class TouchClock: @unchecked Sendable {
         let first = down == 0
         if first { downAt = t; upAt = nil; origin = p; travel = 0; gap = max(0, now - t); beatAt = now } else { travel = .infinity }
         down += 1; lock.unlock()
-        if first, Thread.isMainThread { startBeat(); MainActor.assumeIsolated { W8Pressed.touch(p) } }
+        if first, Thread.isMainThread { startBeat(); MainActor.assumeIsolated { W8Pressed.touch(p); Ahead.touch(p) } }
     }
     // A main-run-loop tick every 50 ms while a finger is down, timing the main thread's turns.
     private func startBeat() {
@@ -144,16 +144,36 @@ final class TouchClock: @unchecked Sendable {
     @MainActor func confirmHold(_ minimum: TimeInterval = 0.5, _ go: @escaping @MainActor () -> Void) {
         guard held(minimum) else { return }
         let at = press.at
+        lock.lock(); let taken = tapped == at; if !taken { confirming = at }; lock.unlock()
+        guard !taken else { return }
         // 0.2 s more for any travel of this press to be read (run 153 home-open-pan 101.9 s: a slow drag that had gone 8 pt at
         // 0.66 s opened the menu, then went on; WP7's Hold came at about a second anyway).
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.confirmTime) {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard self.press.at == at, self.held(minimum) else { return }
+                    self.lock.lock(); let taken = self.tapped == at; if self.confirming == at { self.confirming = 0 }; self.lock.unlock()
+                    // Its lift was already taken as the tap (liftIsHolds): no menu after the page has opened.
+                    guard !taken, self.press.at == at, self.held(minimum) else { return }
                     go()
                 }
             }
         }
+    }
+    // Whether the lift of this press is a hold's (the tap opens nothing) or the tap itself. Run 185 review (Opus, O2,
+    // press-artist-open 14.9 s: a 0.51 s press on a row, then no page and no menu for 17 s; press-tile-open 62.0 s: 0.87 s
+    // on a tile, no page and no edit state): every tap asked `held()`, which says hold from half a second by the touch's
+    // own times, while the hold itself comes from SwiftUI's long press 0.2 s later still, or never when the main thread was
+    // behind; between the two nothing answered. Now one rule, by the touch's own times: a lift before the hold was due to
+    // show (0.5 s + the 0.2 s it is confirmed over) is the tap, and the hold still waiting is dropped; from then on the
+    // lift is the hold's, if a hold is in fact on its way; a press no hold ever claimed is a tap however long it was.
+    private var confirming: TimeInterval = 0
+    private var tapped: TimeInterval = 0
+    static let confirmTime: TimeInterval = 0.2
+    @MainActor func liftIsHolds(_ minimum: TimeInterval = 0.5) -> Bool {
+        lock.lock(); let waits = confirming == downAt && downAt > 0; lock.unlock()
+        if waits, held(minimum + Self.confirmTime) { return true }
+        lock.lock(); tapped = downAt; lock.unlock()
+        return false
     }
     // Fingers on the glass now (counted by MotionProbe's watcher; 0 where it doesn't run).
     var fingers: Int { lock.lock(); defer { lock.unlock() }; return down }
@@ -170,6 +190,9 @@ final class TouchClock: @unchecked Sendable {
         return String(format: "press %.2f s travel %.0f fingers %d stall %.2f s%@", end - downAt, travel.isFinite ? travel : -1, down, gap, upAt == nil ? "" : " lifted")
     }
     var lastTouch: Date { lock.lock(); defer { lock.unlock() }; return last }
+    // When the last finger left the glass, by the touch's own stamp (the same clock as CACurrentMediaTime); nil while one is down.
+    // A tap's first motion is timed from it (PushTurn's "first motion ... after the lift").
+    var liftedAt: TimeInterval? { lock.lock(); defer { lock.unlock() }; return down == 0 ? upAt : nil }
 }
 
 // The Last.fm API, gently: bursts of up to 6 then 4.5 a second (its limit is 5 a second over five minutes), each reply

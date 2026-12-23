@@ -153,9 +153,14 @@ enum TitleFit {
         goal = p; ends = t + Self.time
         clip(p)
         move(from: start, k: k0, to: p, at: t, time: Self.time)
-        // Both together for a moment, so the word never thins out as one hands over to the other.
-        fade(to.layer, 0, 1, at: t + Self.time * 0.15, 0.08)
-        fade(from.layer, 1, 0, at: t + Self.time * 0.15 + 0.05, 0.08)
+        // The row's own lettering gives way to the title's in one frame, both told to the render server for the same instant,
+        // 50 ms into the flight (where it moves fastest). Until run 185 the two crossed over 0.13 s "so the word never thins
+        // out": two drawings of the name, of different widths, one over the other, and a film step that fell there showed two
+        // names (run 185 review, finding 3: "two copies of the tapped name ... a ghost over it"). Windows Phone's own pages
+        // cut too (WinJS's snap-in and snap-out opacity).
+        let cut = t + Self.time * 0.15
+        step(to.layer, shown: true, at: cut)
+        step(from.layer, shown: false, at: cut)
     }
     // The page is laid out and its title isn't quite where it was thought to be (a first page at this size): on to the real
     // place from wherever the name has got to, there no sooner than it would have been.
@@ -188,12 +193,19 @@ enum TitleFit {
         }
         CATransaction.commit()
     }
-    private func fade(_ l: CALayer, _ a: Float, _ b: Float, at t: CFTimeInterval, _ d: Double) {
-        let o = CABasicAnimation(keyPath: "opacity")
-        o.fromValue = a; o.toValue = b
-        o.beginTime = t; o.duration = d
-        o.fillMode = .both; o.isRemovedOnCompletion = false
-        l.add(o, forKey: "fade")
+    // Unseen until `t` and seen from it on (or the other way round), with nothing between.
+    private func step(_ l: CALayer, shown: Bool, at t: CFTimeInterval) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        l.opacity = shown ? 1 : 0
+        let now = CACurrentMediaTime()
+        if t > now {
+            let o = CABasicAnimation(keyPath: "opacity")
+            o.fromValue = shown ? 0 : 1; o.toValue = shown ? 0 : 1
+            o.beginTime = now; o.duration = t - now
+            o.fillMode = .backwards
+            l.add(o, forKey: "fade")
+        } else { l.removeAnimation(forKey: "fade") }
+        CATransaction.commit()
     }
     // A name too long for the page ends where the title does: faded short of the side strip's clock, or off the screen.
     private func clip(_ p: CGPoint) {

@@ -434,7 +434,8 @@ struct ArtistPage: View {
         self.name = name
         // What the row he pressed showed, and what this page found the last time it opened: there in the first frame.
         _cover = State(initialValue: Self.kept[name]?.cover ?? Seed.art[name])
-        _story = State(initialValue: Self.kept[name]?.story)
+        // ...or what was read as his finger came down on the row (Ahead, LFMTap.swift): his figures in the page's first build.
+        _story = State(initialValue: Self.kept[name]?.story ?? Ahead.story(artist: name))
     }
     @MainActor static var kept: [String: (cover: ArtRef?, story: Story?)] = [:]
     // His story with the artist asked for at the tap (run 114 gate: open upright it came after the page was pictured,

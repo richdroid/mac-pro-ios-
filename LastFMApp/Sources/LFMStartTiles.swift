@@ -415,9 +415,11 @@ struct StartGrid: View {
             if TouchClock.shared.held() { layout.begin(p); return }
         }
         if layout.swallowNextTap { layout.swallowNextTap = false; return }
-        // A hold let go before its confirmation (0.12 s after the long press) set it pending: the edit state follows from
-        // the hold's own timer; the lift opens nothing. A pan's lift opens nothing either (run 140 blocker 2).
-        if !layout.editing, TouchClock.shared.held() || TouchClock.shared.swiped { return }
+        // A hold let go after its mark was due but before it came (the main thread behind): the edit state follows from the
+        // hold's own timer; the lift opens nothing. Let go sooner, the lift is the tap and the hold is dropped (run 185,
+        // press-tile-open 62.0 s: no page and no edit state; TouchClock.liftIsHolds). A pan's lift opens nothing either
+        // (run 140 blocker 2).
+        if !layout.editing, TouchClock.shared.swiped || TouchClock.shared.liftIsHolds() { return }
         if layout.editing { layout.choose(t.id); return }
         if t.kind == .pin, let p = t.pin { open.go(Go(route: p.route, zoom: nil)); return }
         // The week's and month's tiles open their report (fable-audit-1209 §2 item 5).
