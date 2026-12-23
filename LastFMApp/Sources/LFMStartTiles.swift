@@ -488,7 +488,7 @@ struct StartTileFace: View, Equatable {
         case .trend: TrendLiveTile()
         case .loved: LovedLiveTile()
         case .friends: FriendsLiveTile()
-        case .pin: if let p = tile.pin { PinnedTile(pin: p) } else { TileIcon(name: "pin") }
+        case .pin: if let p = tile.pin { PinnedTile(pin: p, id: tile.id) } else { TileIcon(name: "pin") }
         }
     }
 }
@@ -850,9 +850,12 @@ struct FriendsLiveTile: View {
 // A pinned artist, album or song: its picture, its name.
 struct PinnedTile: View {
     let pin: PinRef
+    // The tile's own id, as Start keeps it ("pin|" and the pin's id on the day it was pinned). It was built again here from
+    // the pin, which gives another id once the pin's artist is kept under Last.fm's name for them (Names).
+    let id: String
     var body: some View {
         let photo = pin.kind == .artist ? ArtistPhotos.shared.plain(pin.artist) : nil
-        LiveTile(id: "pin|" + pin.id, name: pin.label.lowercased(), motion: .peek, fill: tileColor(pin.ref),
+        LiveTile(id: id, name: pin.label.lowercased(), motion: .peek, fill: tileColor(pin.ref),
                  w8Face: W8Face(icon: pin.kind == .artist ? "music.mic" : pin.kind == .album ? "square.stack" : "music.note", header: pin.label,
                                 body: pin.kind == .artist ? "artist" : pin.kind == .album ? "album\n\(pin.artist)" : "song\n\(pin.artist)", picture: photo != nil || pin.image != nil, backdrop: photo ?? (pin.image != nil ? pin.ref : nil))) {
             if let r = photo ?? (pin.image != nil ? pin.ref : nil) { TileCover(ref: r, px: 400) } else { TileIcon(name: pin.kind == .artist ? "music.mic" : pin.kind == .album ? "square.stack" : "music.note") }
