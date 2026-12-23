@@ -820,11 +820,11 @@ struct ClearOfBox: ViewModifier {
     @Environment(\.stripInset) private var strip
     @Environment(\.scrolledDown) private var down
     @State private var top = RestTop()
+    private var rests: CGFloat { down.map { RowsRule.rest(top.y, origin: $0.origin) } ?? top.y }
     func body(content: Content) -> some View {
         content
-            .padding(.trailing, strip > 0 && top.y < StripBox.bottom ? strip + 8 + ClearOfStrip.backOverhang : 0)
-            // (A row made while its page is scrolled, Rows below, stands where the scroll has put it, not where it rests.)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top.read(RowsRule.rest($0, scrolled: down?.y ?? 0)) }
+            .padding(.trailing, strip > 0 && rests < StripBox.bottom ? strip + 8 + ClearOfStrip.backOverhang : 0)
+            .modifier(RestRead(down: down, top: top))
     }
 }
 
@@ -832,16 +832,46 @@ struct ClearOfBox: ViewModifier {
 // instead of under Back: moved down just far enough, nothing narrowed (warden #52, run 160 lfm-bio and lfm-date).
 struct BelowStripBox: ViewModifier {
     @Environment(\.stripInset) private var strip
+    @Environment(\.scrolledDown) private var down
     @State private var top = RestTop()
+    private var rests: CGFloat { down.map { RowsRule.rest(top.y, origin: $0.origin) } ?? top.y }
     func body(content: Content) -> some View {
         content
-            .padding(.top, strip > 0 && top.y.isFinite ? max(0, StripBox.bottom - top.y) : 0)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top.read($0) }
+            .padding(.top, strip > 0 && rests.isFinite ? max(0, StripBox.bottom - rests) : 0)
+            .modifier(RestRead(down: down, top: top))
     }
 }
 
-// How far its page is scrolled down, for a row that is made while it is (WPScroll writes it, ClearOfBox reads it; never observed).
-@MainActor final class ScrolledDown { var y: CGFloat = 0 }
+// Where a page's content begins at rest, in the window: where it stands now and how far it is scrolled, which WPScroll writes as
+// they change. A row's place in the content, from there, is where it rests, however far down the page was made (ClearOfBox).
+@MainActor @Observable final class ScrolledDown {
+    static let space = "wpscroll.content"
+    private(set) var origin: CGFloat?
+    @ObservationIgnored var stands: CGFloat? { didSet { look() } }
+    @ObservationIgnored var by: CGFloat = 0 { didSet { look() } }
+    // Under a moving scroll the two may be a frame apart: read again once it rests.
+    @ObservationIgnored var moving = false { didSet { if !moving { look() } } }
+    @ObservationIgnored private var asked = false
+    private func look() {
+        // At once in the page's first layout; after it, only when the update that changed one has changed the other.
+        if origin == nil { set(); return }
+        guard !asked, !moving else { return }
+        asked = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { guard let self else { return }; self.asked = false; if !self.moving { self.set() } }
+        }
+    }
+    private func set() { if let stands, origin.map({ abs($0 - stands - by) > 0.5 }) ?? true { origin = stands + by } }
+}
+// The place itself: in the page's content, or on the screen for what stands outside any page's scroll.
+private struct RestRead: ViewModifier {
+    let down: ScrolledDown?
+    let top: RestTop
+    func body(content: Content) -> some View {
+        let inPage = down != nil
+        content.onGeometryChange(for: CGFloat.self) { $0.frame(in: inPage ? .named(ScrolledDown.space) : .global).minY } action: { inPage ? top.set($0) : top.read($0) }
+    }
+}
 private struct ScrolledDownKey: EnvironmentKey { static let defaultValue: ScrolledDown? = nil }
 extension EnvironmentValues {
     var scrolledDown: ScrolledDown? { get { self[ScrolledDownKey.self] } set { self[ScrolledDownKey.self] = newValue } }
@@ -855,6 +885,8 @@ extension EnvironmentValues {
     private(set) var y: CGFloat = .infinity
     @ObservationIgnored private var reads = 0
     // The first two readings (the second after the page's own first pass settles it); later ones are scrolling.
+    // A place in the page's content is no scroll's: always taken.
+    func set(_ v: CGFloat) { if v.isFinite, abs(v - y) > 0.5 { y = v } }
     func read(_ v: CGFloat) {
         guard reads < 2, v.isFinite, v > -2000 else { return }
         reads += 1

@@ -50,7 +50,9 @@ enum RowsRule {
         return max(1, min(8, Int(((Double(was) + Double(rows) * aim / took) / 2).rounded())))
     }
 
-    // Where a row rests in the window with its page at its top. A page's first readings are that already; read with the page
-    // well down (more than any page's own top margin, whose first pass can read as a scroll), the scroll is added back.
-    static func rest(_ y: CGFloat, scrolled: CGFloat) -> CGFloat { scrolled > 300 ? y + scrolled : y }
+    // Where a row rests in the window with its page at its top: its place in the page's content, which no scroll changes, from
+    // where that content begins at rest. Not known until the page has said where that is: far down.
+    // (It was read from where the row stood on the screen, and a page made again part way down, opened and closed at 261 pt,
+    // took an artist's figures for a row beside Back and set them in one column: run 198.)
+    static func rest(_ inPage: CGFloat, origin: CGFloat?) -> CGFloat { origin.map { $0 + inPage } ?? .infinity }
 }

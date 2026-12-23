@@ -524,12 +524,13 @@ struct Pager: View {
             .onChange(of: top &+ toTop) { _, _ in if page == p.id { withAnimation(Ease.scroll) { proxy.scrollTo("top", anchor: .top) } } }
             .task {
                 guard let a = Pose.anchor, page == p.id else { return }
-                for i in 0..<3 {
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    // The ask box is the last thing on a page built as it is reached: down to the foot first, so it is
-                    // there to scroll to (the pose had never pictured it).
-                    if i == 0, a == "ask" { proxy.scrollTo("foot", anchor: .bottom) }
-                    proxy.scrollTo(a, anchor: .top)
+                // The ask box is the last thing on a page built as it is reached: down to the foot first, a stretch at a time, so
+                // it is there to scroll to (folded, the longest, once was not enough and no picture had reached it). Never under
+                // the keyboard.
+                for i in 0..<(a == "ask" ? 7 : 3) {
+                    try? await Task.sleep(nanoseconds: a == "ask" && i > 0 ? 700_000_000 : 2_000_000_000)
+                    if a == "ask" { if AskKeyboard.shared.up { return }; if i < 6 { proxy.scrollTo("foot", anchor: .bottom) } }
+                    if a != "ask" || i == 0 || i == 6 { proxy.scrollTo(a, anchor: .top) }
                 }
             }
         }

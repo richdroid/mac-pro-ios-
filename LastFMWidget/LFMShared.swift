@@ -9,6 +9,20 @@ import WidgetKit
 import MediaPlayer
 #endif
 
+// His week against his usual by the same moment, as the app and the widgets say it: nothing where the usual isn't known yet,
+// "level" where the difference rounds to none (never "↑ 0% more than usual"), else the arrow, the figure and the words.
+struct Against: Equatable {
+    let known: Bool
+    let percent: Int                  // signed
+    init(now: Int, usual: Int) {
+        known = usual > 0
+        percent = usual > 0 ? Int((Double(now - usual) / Double(usual) * 100).rounded()) : 0
+    }
+    var arrow: String? { percent == 0 ? nil : percent > 0 ? "↑" : "↓" }
+    var figure: String { percent == 0 ? "level" : "\(abs(percent))%" }
+    var words: String { percent == 0 ? "the same as usual" : percent > 0 ? "more than usual" : "less than usual" }
+}
+
 // Shared by the app and its widgets (and the CI gallery): the links a widget opens, and the few figures only his whole
 // history can give (the streak, his usual week), which the app hands the widgets.
 
