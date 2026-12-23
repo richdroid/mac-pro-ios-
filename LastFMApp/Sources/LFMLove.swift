@@ -62,6 +62,7 @@ import MediaPlayer
         queues[k] = q
         when[k] = Date().timeIntervalSince1970
         show(k, now)
+        LovedEdits.shared.pressed(artist, title, on: now)
         if let send { run(k, artist, title, send) }
     }
     private func show(_ k: String, _ on: Bool) {
@@ -86,6 +87,7 @@ import MediaPlayer
                 note("\(on ? "love" : "unlove") \(trouble == nil ? "confirmed" : "failed")")
                 if r.failed {
                     show(k, q.confirmed)
+                    LovedEdits.shared.pressed(artist, title, on: q.confirmed, back: true)
                     PressNote.show(title + (on ? " isn't loved. " : " is still loved. ") + Trouble.why(trouble))
                     if case LFMError.api(9, _)? = trouble { LFMAccount.shared.signOut() }
                 }

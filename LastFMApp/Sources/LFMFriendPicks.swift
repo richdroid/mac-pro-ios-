@@ -152,6 +152,7 @@ struct FriendSong: Codable, Hashable, Identifiable, Sendable {
         // (The ones not asked this time keep what was last seen of them, no longer "on".)
         let rest = week ? [] : latest.filter { !done.contains($0.friend) }.map { FriendSong(friend: $0.friend, title: $0.title, artist: $0.artist, album: $0.album, image: $0.image, now: false, at: $0.at) }
         withAnimation(.linear(duration: W8.fadeIn)) { latest = Self.sorted(got + rest); latestAt = Clock.now.timeIntervalSince1970 }
+        Friends.shared.heard(got)
         save()
         guard week else { return true }
 
