@@ -163,7 +163,7 @@ struct PaceCard: View {
         if let p = store.insights.pace {
             let hero = ArtStore.shared.palette(Store.shared.shown?.art ?? ArtRef(artist: "", album: "", url: nil))?.vivid.color ?? S.accent
             VStack(alignment: .leading, spacing: S.head) {
-                SectionHead(text: "this week")
+                SectionHead(text: WeekSoFar.name(now: Clock.now))
                 VStack(alignment: .leading, spacing: S.head) {
                 HStack(alignment: .top, spacing: S.figures) {
                     VStack(alignment: .leading, spacing: S.pair) {
@@ -237,7 +237,7 @@ struct PaceCard: View {
                 .frame(height: 150)
                 .accessibilityLabel("This week's plays by day against your usual week")
                 HStack(spacing: 16) {
-                    legend(Rectangle().fill(hero).frame(width: 16, height: 4), "this week")
+                    legend(Rectangle().fill(hero).frame(width: 16, height: 4), "so far")
                     legend(Rectangle().fill(.white.opacity(0.2)).frame(width: 16, height: 10), "usual, \(p.weeks) weeks")
                 }
                 .font(.zune(.caption)).foregroundStyle(S.soft)
