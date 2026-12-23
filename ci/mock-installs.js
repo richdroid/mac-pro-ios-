@@ -1,8 +1,8 @@
 // The apps he added, one trouble a port (12-23), for ci/installs-films.sh: made-up apps on the stand-in Mac. iOS's own
 // installer isn't on a simulator, so the app is launched with -pretendInstaller YES and the Mac here plays its fetches.
-//   9121 away, never seen on the phone, a signed copy ready      9122 Apple's sign-in ended: one app waits, one is ready without its widgets
-//   9123 turned down, and Apple out of reach                     9124 an update in place, seen on the phone at the end
-//   9125 away: a download that stops, one that never starts      9126 the Mac before 12-23, which can't say any of this
+//   9141 away, never seen on the phone, a signed copy ready      9142 Apple's sign-in ended: one app waits, one is ready without its widgets
+//   9143 turned down, and Apple out of reach                     9144 an update in place, seen on the phone at the end
+//   9145 away: a download that stops, one that never starts      9146 the Mac before 12-23, which can't say any of this
 const http = require('http'), crypto = require('crypto');
 module.exports = (routes, status, screen) => {
   const link = n => `itms-services://?action=download-manifest&url=https%3A%2F%2Fmac-pro.example.ts.net%2Fota%2F${n}.plist`;
@@ -28,8 +28,8 @@ module.exports = (routes, status, screen) => {
   const track = (w, f, v) => { if (v.state === 'sent') w.at[f] ||= Date.now(); return v; };
   const ok = () => ({ state: 'ok', since: 0, blocks: '', step: 'idle', say: '' });
 
-  serve(9121, w => ({ apple: ok, apps: () => [sent(w, 'Lantern.ipa', app('Lantern', '31', '', { state: 'unknown' }))], way: (f, t) => track(w, f, good(t)) }));
-  serve(9122, w => {
+  serve(9141, w => ({ apple: ok, apps: () => [sent(w, 'Lantern.ipa', app('Lantern', '31', '', { state: 'unknown' }))], way: (f, t) => track(w, f, good(t)) }));
+  serve(9142, w => {
     const step = () => { const a = w.apple; if (!a) return 'idle'; const t = Date.now() - a.at; return a.kind === 'login' ? (t < 2000 ? 'working' : a.bad ? 'failed' : 'code') : t < 2500 ? 'working' : 'idle'; };
     const done = () => w.apple && w.apple.kind === 'code' && step() === 'idle', since = () => Date.now() - w.apple.at;
     return { apple: () => (done() ? ok() : { state: 'expired', since: 1, blocks: 'Pebble', step: step(), say: step() === 'failed' ? 'Apple didn’t take that email or password.' : '' }),
@@ -38,14 +38,14 @@ module.exports = (routes, status, screen) => {
       // The first password is turned down, the next one goes through to the code.
       act: (n, j) => { if (n === 'ios-login') { w.tries.login = (w.tries.login || 0) + 1; w.apple = { kind: 'login', at: Date.now(), bad: w.tries.login === 1 }; } if (n === 'ios-code') w.apple = { kind: j.secret === 'sms' ? 'login' : 'code', at: Date.now() }; return { ok: true }; } };
   });
-  serve(9123, w => ({ apple: ok, way: (f, t) => track(w, f, good(t)),
+  serve(9143, w => ({ apple: ok, way: (f, t) => track(w, f, good(t)),
     apps: () => { const t = Date.now() - (w.taps.Pebble || 0), p = !w.taps.Pebble ? { state: 'failed', say: 'Apple turned this app down.', left: [] } : t < 5000 ? { state: 'working', say: 'Getting it ready…', left: [] } : { state: 'ready', say: '', left: [] };
       return [sent(w, 'Pebble.ipa', app('Pebble', '161', '160', { ota: p.state === 'ready' ? link('Pebble') : '', sign: p })), app('Kite', '33', '', { ota: '', sign: { state: 'waiting', say: 'The Mac can’t reach Apple right now.', nextAt: Date.now() + 12 * 60e3, left: [] } })]; },
     act: (n, j) => { if (n === 'ios-presign') w.taps[String(j.file).replace('.ipa', '')] = Date.now(); return { ok: true }; } }));
-  serve(9124, w => ({ apple: ok, way: (f, t) => track(w, f, good(t, 9)), get reachable() { return !!w.at['Lantern.ipa'] && Date.now() - w.at['Lantern.ipa'] > 12000; },
+  serve(9144, w => ({ apple: ok, way: (f, t) => track(w, f, good(t, 9)), get reachable() { return !!w.at['Lantern.ipa'] && Date.now() - w.at['Lantern.ipa'] > 12000; },
     apps: () => { const a = sent(w, 'Lantern.ipa', app('Lantern', '31', '24', { notes: ['Opens the night sky you left', 'Widgets for the Lock Screen'] })); if (w.at['Lantern.ipa'] && Date.now() - w.at['Lantern.ipa'] > 12000) delete a.sentAt; return [a]; } }));
-  serve(9125, w => ({ apple: ok, apps: () => [sent(w, 'Lantern.ipa', app('Lantern', '31', '24')), app('Kite', '33', '32')],
+  serve(9145, w => ({ apple: ok, apps: () => [sent(w, 'Lantern.ipa', app('Lantern', '31', '24')), app('Kite', '33', '32')],
     // Lantern stops part way the first time and goes through the second; Kite never reaches the Mac.
     way: (f, t) => { if (f !== 'Lantern.ipa') return { state: 'none' }; if (w.tries.stopped) return track(w, f, good(t)); if (t < 6) return good(t, 9); w.tries.stopped = true; return { state: 'stopped', got: 21e6, over: true }; } }));
-  serve(9126, () => ({ apps: () => [app('Lantern', '31', '24', { sign: undefined }), app('Kite', '33', '32', { sign: undefined, ota: '' })] }));
+  serve(9146, () => ({ apps: () => [app('Lantern', '31', '24', { sign: undefined }), app('Kite', '33', '32', { sign: undefined, ota: '' })] }));
 };

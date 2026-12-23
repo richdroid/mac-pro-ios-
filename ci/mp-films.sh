@@ -15,8 +15,10 @@ xcrun simctl install "$DEVICE" "${APP:-build-sim/Build/Products/Debug-iphonesimu
 # 12-21 fix round: Apple Music granted before the first launch. The 12-21 run reset it for the takeover-press film; iOS's
 # "Allow Mac Pro to access Apple Music?" question then covered every later shot and film (30-35 touches failed).
 xcrun simctl privacy "$DEVICE" grant media-library local.macpro.MacPro || echo "media-library grant failed" | tee -a dist/PROBLEMS.txt
-node ci/mock-chumby.js > dist/mock.log 2>&1 &
-sleep 2
+node ci/mock-chumby.js > dist/mock.log 2>&1 & MOCK=$!
+sleep 3
+# No Mac to talk to, no films (12-23: two stand-ins wanted one port, it died at the start, and 18 films showed "Can't reach the Mac").
+kill -0 $MOCK 2>/dev/null || { echo "::error::the stand-in Mac died: $(grep -m1 Error dist/mock.log)"; echo "the stand-in Mac died" >> dist/PROBLEMS.txt; exit 1; }
 git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
 D=/tmp/dh/.build/release/devicehubctl
 # 9ced2ef: DeviceHub from the selected Xcode by path (the runner's Xcode 27.3 RC DeviceHub has a bar devicehubctl can't read).

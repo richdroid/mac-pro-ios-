@@ -5,21 +5,21 @@ installfilms() {
   local d=$1 x=$2 P="-pretendInstaller YES -tab 1"
   date; echo "install films $x"
   # A signed copy ready, the app not seen on the phone (he's away): Install, how far, sent.
-  PORT=9121 shot installs-unseen$x $d 10 $P
-  PORT=9121 PRE=9 film installs-unseen-press$x $d 14 "!seek 0.3 install.Lantern" $P
+  PORT=9141 shot installs-unseen$x $d 10 $P
+  PORT=9141 PRE=9 film installs-unseen-press$x $d 14 "!seek 0.3 install.Lantern" $P
   # Apple's sign-in ended: the section, the two rows, a wrong password, the code, done; Pebble gets its Update.
-  PORT=9122 shot installs-expired$x $d 10 $P
-  PORT=9122 PRE=9 GAP=3 film installs-signin$x $d 14 "tap apple.signin;tap apple.email;!typing a@b.co;tap apple.password;!typing abcd;tap apple.go;!again apple.password;!typing abce;tap apple.go;!again apple.code;!typing 123456;!again apple.done" $P
+  PORT=9142 shot installs-expired$x $d 10 $P
+  PORT=9142 PRE=9 GAP=3 film installs-signin$x $d 14 "tap apple.signin;tap apple.email;!typing a@b.co;tap apple.password;!typing abcd;tap apple.go;!again apple.password;!typing abce;tap apple.go;!again apple.code;!typing 123456;!again apple.done" $P
   # Turned down, and Apple out of reach: said, with Try Again; the press gets it ready, then it installs.
-  PORT=9123 shot installs-failed$x $d 10 $P
-  PORT=9123 PRE=9 GAP=8 film installs-again$x $d 14 "!seek 0.3 again.Pebble;!seek 0.3 install.Pebble" $P
+  PORT=9143 shot installs-failed$x $d 10 $P
+  PORT=9143 PRE=9 GAP=8 film installs-again$x $d 14 "!seek 0.3 again.Pebble;!seek 0.3 install.Pebble" $P
   # An update in place: 24 → 31, sent, then the phone seen with 31.
-  PORT=9124 shot installs-update$x $d 10 $P
-  PORT=9124 PRE=9 film installs-update-press$x $d 34 "!seek 0.3 install.Lantern" $P
+  PORT=9144 shot installs-update$x $d 10 $P
+  PORT=9144 PRE=9 film installs-update-press$x $d 34 "!seek 0.3 install.Lantern" $P
   # Away from home: a download that stops (then goes), and one that never starts.
-  PORT=9125 PRE=9 GAP=11 film installs-away$x $d 14 "!seek 0.3 install.Lantern;!seek 0.3 install.Lantern;!seek 0.3 install.Kite" $P
+  PORT=9145 PRE=9 GAP=11 film installs-away$x $d 14 "!seek 0.3 install.Lantern;!seek 0.3 install.Lantern;!seek 0.3 install.Kite" $P
   # The app's own page, and the Mac before this round.
-  PORT=9124 PRE=9 GAP=4 film installs-page$x $d 16 "!seek 0.3 Lantern;tap install.Lantern" $P
-  PORT=9126 PRE=9 film installs-oldmac$x $d 8 "!seek 0.3 install.Lantern" $P
+  PORT=9144 PRE=9 GAP=4 film installs-page$x $d 16 "!seek 0.3 Lantern;tap install.Lantern" $P
+  PORT=9146 PRE=9 film installs-oldmac$x $d 8 "!seek 0.3 install.Lantern" $P
   PORT=9001
 }
