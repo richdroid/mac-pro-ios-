@@ -209,29 +209,57 @@ struct NowStrip: View {
     }
 }
 
+private struct FriendRowBesideBox: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View { if on { content.clearOfBox() } else { content } }
+}
+
 struct FriendsList: View {
     private var friends: Friends { Friends.shared }
     @Environment(\.openRoute) private var open
+    @Environment(\.w8Section) private var w8
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: S.row) {
+        // A friend and what they play is a play in a list, so it keeps the lists' one measure folded and upright (PlayedRow,
+        // #116: the cover 60 pt, the name 30 over a line of 19, rows 72 pt apart). It stood at 52, 26 over 15, and 64 (run
+        // 185, walk-start-portrait 20 s). Open flat it is as it was (a Windows 8.1 hub's section).
+        let side: CGFloat = w8 ? S.art : ListItem.art(false)
+        LazyVStack(alignment: .leading, spacing: w8 ? S.row : 0) {
             if friends.heard.isEmpty {
                 Text("Friends you follow on Last.fm show here, with what they're playing.").font(.zune(.body)).foregroundStyle(S.soft)
             }
-            ForEach(friends.heard) { f in
+            ForEach(Array(friends.heard.enumerated()), id: \.element.id) { i, f in
                 let song = Scrobble(id: "friend|\(f.name)|\(f.track)", title: f.track, artist: f.artist, album: "", image: f.image, date: nil,
                                     nowPlaying: f.now, loved: false, url: nil)
                 // WP's People hub "what's new": the friend's name, what they're playing (listening now first), its cover. The
                 // cover opens the artist; the rest opens the friend's own page (warden #71), their song first on it.
                 HStack(spacing: S.gap) {
                     Opens(route: .artist(f.artist), zoom: "friend|\(f.name)") {
-                        ArtView(song.art, px: 156, corner: 0).frame(width: S.art, height: S.art).zoomSource("friend|\(f.name)")
+                        ArtView(song.art, px: 156, corner: 0).frame(width: side, height: side).zoomSource("friend|\(f.name)")
                     }
                     .accessibilityLabel(f.artist)
                 Button { if PinMenu.shared.swallowsTap() { return }; open.friend(f.name) } label: {
                     HStack(spacing: S.gap) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(f.name.lowercased()).font(.zuneLower(size: 26)).foregroundStyle(.white).lineLimit(1)
-                            Text((f.now ? "now: " : "") + f.track + " · " + f.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1)
+                        if w8 {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(f.name.lowercased()).font(.zuneLower(size: 26)).foregroundStyle(.white).lineLimit(1)
+                                Text((f.now ? "now: " : "") + f.track + " · " + f.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1)
+                            }
+                        } else {
+                            VStack(alignment: .leading, spacing: 0) {
+                                // The name whole, as a list's names are (RowName's steps): a step smaller, then two lines.
+                                ViewThatFits(in: .horizontal) {
+                                    Text(f.name.lowercased()).font(ListItem.title(false)).lineLimit(1)
+                                    Text(f.name.lowercased()).font(.zune(size: 25.333, .light)).lineLimit(1)
+                                    Text(f.name.lowercased()).font(.zune(size: 25.333, .light)).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
+                                }
+                                .foregroundStyle(.white)
+                                // The song and its artist; where both won't fit, the song alone (never dots).
+                                ViewThatFits(in: .horizontal) {
+                                    Text((f.now ? "now: " : "") + f.track + " · " + f.artist).lineLimit(1)
+                                    Text((f.now ? "now: " : "") + f.track).lineLimit(2).multilineTextAlignment(.leading)
+                                }
+                                .font(ListItem.line(false)).foregroundStyle(Z.subtle)
+                            }
                         }
                         Spacer(minLength: 0)
                     }
@@ -239,6 +267,9 @@ struct FriendsList: View {
                 }
                 .buttonStyle(Tilt())
                 }
+                .padding(.vertical, w8 ? 0 : S.row / 2)
+                // Its first rows end short of Back's box folded, as a played list's first rows do.
+                .modifier(FriendRowBesideBox(on: !w8 && i < 3))
             }
         }
         .padding(.horizontal, S.margin)

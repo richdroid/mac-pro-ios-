@@ -15,7 +15,8 @@ struct TodayFigures: View {
             }
             .accessibilityElement(children: .combine)
             FigureGrid(items: [
-                store.todaySecs.map { (duration($0), "listening") },
+                // Its place held while the time is worked out (it came in first and moved the three after it).
+                (store.todaySecs.map { duration($0) } ?? "–", "listening"),
                 (number(Set(today.map(\.artist)).count), Set(today.map(\.artist)).count == 1 ? "artist" : "artists"),
                 // Albums, not the streak: the streak has its own card on the same screen (review 2026-11-14, item 2).
                 { (n: Int) in (number(n), n == 1 ? "album" : "albums") }(Set(today.filter { !$0.album.isEmpty }.map { $0.artist + "\u{1F}" + $0.album }).count),
@@ -108,24 +109,23 @@ struct TroubleNote: View {
     @State private var hide = TroubleHide.shared
     var body: some View {
         if !hide.hidden {
-            HStack(spacing: 8) {
+            // Words on the page, as Discover says it (19 pt, the subtle colour), and "hide" a word beside them: no grey band
+            // (stills of 9747637, down / charts-down / now-down: the band with "hide" is not Windows Phone).
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 // Words only, wrapping inside its column (run 150 review B2: "and ther…" cut; F18: no SF glyphs).
                 Text(nothing ? "Last.fm isn't answering, and there's nothing saved for this yet." : "Last.fm isn't answering. Showing what it last said.")
-                    .font(.zune(.subheadline)).foregroundStyle(.white)
+                    .font(.zune(size: 19)).foregroundStyle(Z.subtle)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button { withAnimation(Z.easeOut(0.25)) { hide.until = Date().addingTimeInterval(1800) } } label: {
-                    Text("hide").font(.zune(.subheadline)).foregroundStyle(Z.subtle)
+                    Text("hide").font(.zune(size: 19)).foregroundStyle(.white)
                         .frame(minWidth: 44, minHeight: 32).contentShape(Rectangle())
                 }
                 .buttonStyle(Tilt())
                 .accessibilityLabel("Dismiss")
             }
-            .padding(.leading, S.inner).padding(.trailing, 6).padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            // A plain band, as flat as the rest: a note, not a control.
-            .background(.white.opacity(0.1), in: Rectangle())
-            .transition(.move(edge: .top).combined(with: .opacity))
+            .transition(.opacity)
         }
     }
 }
@@ -138,14 +138,20 @@ struct TroubleNote: View {
 // WP7's indeterminate progress (the PerformanceProgressBar): five small dots in the accent crossing the page's top, quick
 // in from the left, slow through the middle, quick out at the right, one after another. Never a centred wheel on an
 // empty page (audit item 20: the system's activity wheel alone for seconds, scroll-foot 9.85-12.6 s).
+// Its numbers are the toolkit's own (animation-sources D1, D2: Silverlight Toolkit WindowsPhone71 Themes/Generic.xaml, the
+// PerformanceProgressBar template): the whole loop 4.4 s; each dot's run 2.5 s, a third of the width by 0.5 s
+// (ExponentialEase out, exponent 1), two thirds by 2.0 s (linear), off the far edge by 2.5 s (ExponentialEase in, exponent 1),
+// seen only for its run; the dots start 0.2 s apart; the bar fades in over 0.25 s. `wait`: how long the page has to be
+// waiting before the dots show at all, 0.5 s (his 12-02 ruling: never at once); 0 where the caller has already waited.
+// Not built: the 0.75 s fade out (D2). What the dots stood for arrives in their place, and nothing fades over it.
 struct WPDots: View {
+    var wait = 0.5
     var body: some View {
-        // WP's indeterminate progress, five dots that run in from the left, drift across the middle and run out to the
-        // right. Run by Core Animation in the render server (run 173, #42: as a Canvas redrawn every frame in a TimelineView
+        // Run by Core Animation in the render server (run 173, #42: as a Canvas redrawn every frame in a TimelineView
         // each loading page's dots drew on the main thread and waited on the render server's surfaces: pivot-charts-
         // portrait's 1,163 ms stall at launch was RBLayer display in wait_image_queue, seven stretches' dots at once).
         #if canImport(UIKit)
-        DotsLayer()
+        DotsLayer(wait: wait)
             .frame(height: 12)
             .frame(maxWidth: .infinity)
             .allowsHitTesting(false)
@@ -157,11 +163,19 @@ struct WPDots: View {
 }
 #if canImport(UIKit)
 private struct DotsLayer: UIViewRepresentable {
-    func makeUIView(context: Context) -> DotsView { DotsView() }
+    let wait: Double
+    func makeUIView(context: Context) -> DotsView { let v = DotsView(); v.wait = wait; return v }
     func updateUIView(_ v: DotsView, context: Context) {}
     final class DotsView: UIView {
+        var wait = 0.5
         private var dots: [CALayer] = []
         private var laidFor: CGFloat = -1
+        // The toolkit's figures, in seconds.
+        private static let loop = 4.4, run = 2.5, inBy = 0.5, acrossBy = 2.0, apart = 0.2, fadeIn = 0.25
+        // ExponentialEase with exponent 1, f(t) = (e^t - 1) / (e - 1), as a cubic through its end slopes (0.582 and 1.582);
+        // off the true curve by 0.003 at most. Out is its mirror.
+        private static let expIn = CAMediaTimingFunction(controlPoints: 1.0 / 3, 0.194, 2.0 / 3, 0.473)
+        private static let expOut = CAMediaTimingFunction(controlPoints: 1.0 / 3, 0.527, 2.0 / 3, 0.806)
         override init(frame: CGRect) {
             super.init(frame: frame)
             isUserInteractionEnabled = false
@@ -169,32 +183,45 @@ private struct DotsLayer: UIViewRepresentable {
             for _ in 0..<5 {
                 let d = CALayer(); d.backgroundColor = UIColor(S.accent).cgColor
                 d.bounds = CGRect(x: 0, y: 0, width: 4, height: 4)
+                // Unseen except during its run.
+                d.opacity = 0
                 layer.addSublayer(d); dots.append(d)
             }
+            // iOS takes every layer's animations away when the app leaves the screen: a page still waiting when he comes
+            // back had no dots at all (so it was before the 12-23 pass as well). Laid out again on the way back.
+            NotificationCenter.default.addObserver(self, selector: #selector(again), name: UIApplication.willEnterForegroundNotification, object: nil)
         }
         required init?(coder: NSCoder) { fatalError() }
+        @objc private func again() { laidFor = -1; setNeedsLayout() }
         override func didMoveToWindow() { super.didMoveToWindow(); laidFor = -1; setNeedsLayout() }
         override func layoutSubviews() {
             super.layoutSubviews()
             let w = bounds.width
             guard window != nil, w > 0, w != laidFor else { return }
+            // A new width (a fold, a turn) lays the runs out again without the wait: the dots were already showing.
+            let first = laidFor < 0
             laidFor = w
-            let now = CACurrentMediaTime()
+            let start = layer.convertTime(CACurrentMediaTime(), from: nil) + (first ? wait : 0)
+            if first {
+                layer.removeAnimation(forKey: "show")
+                let show = CABasicAnimation(keyPath: "opacity")
+                show.fromValue = 0; show.toValue = 1; show.duration = Self.fadeIn
+                show.beginTime = start; show.fillMode = .backwards
+                layer.add(show, forKey: "show")
+            }
+            let l = Self.loop
             for (i, d) in dots.enumerated() {
                 d.removeAllAnimations()
-                d.position = CGPoint(x: -20, y: bounds.midY)
+                d.position = CGPoint(x: 0, y: bounds.midY)
                 let x = CAKeyframeAnimation(keyPath: "position.x")
-                // In (0-0.22): eased in from off the left to 40 %; across (0.22-0.6): 40 % to 60 %; out (0.6-0.82): past
-                // the right; then gone until the next round. Each dot 9 pt behind the one before, 0.13 s later.
-                x.values = [-0.05, 0.4, 0.6, 1.1, 1.1].map { $0 * w - CGFloat(i) * 9 }
-                x.keyTimes = [0, 0.22, 0.6, 0.82, 1]
-                x.timingFunctions = [CAMediaTimingFunction(controlPoints: 0.215, 0.61, 0.355, 1), CAMediaTimingFunction(name: .linear),
-                                     CAMediaTimingFunction(controlPoints: 0.55, 0.055, 0.675, 0.19), CAMediaTimingFunction(name: .linear)]
+                x.values = [0, w / 3, w * 2 / 3, w + 4, w + 4]
+                x.keyTimes = [0, Self.inBy / l, Self.acrossBy / l, Self.run / l, 1].map { NSNumber(value: $0) }
+                x.timingFunctions = [Self.expOut, CAMediaTimingFunction(name: .linear), Self.expIn, CAMediaTimingFunction(name: .linear)]
                 let o = CAKeyframeAnimation(keyPath: "opacity")
-                o.values = [1, 0]; o.keyTimes = [0, 0.82, 1]; o.calculationMode = .discrete
+                o.values = [1, 0]; o.keyTimes = [0, NSNumber(value: Self.run / l), 1]; o.calculationMode = .discrete
                 let g = CAAnimationGroup()
-                g.animations = [x, o]; g.duration = 2.4; g.repeatCount = .infinity
-                g.beginTime = now + Double(i) * 0.13; g.fillMode = .backwards
+                g.animations = [x, o]; g.duration = l; g.repeatCount = .infinity
+                g.beginTime = start + Double(i) * Self.apart
                 d.add(g, forKey: "run")
             }
         }
@@ -590,7 +617,10 @@ struct RunRow: View {
         if let newest = run.first, let oldest = run.last {
             Button(action: toggle) {
                 // The same row as a song's (PlayedRow), its songs and their time on the line, WP's word at its end.
+                // Beside Back, folded, "6 songs · 9:18 – 9:38 PM" was cut to "9:18 – 9:…" (run 185, history's first row): where
+                // the whole line won't fit, the times alone (the songs are counted when it opens).
                 PlayedRow(title: newest.album, line: "\(run.count) songs · " + (pageWidth >= 560 || w8 ? newest.artist : Self.span(oldest.date, newest.date)),
+                          lineShort: pageWidth >= 560 || w8 ? nil : Self.span(oldest.date, newest.date),
                           mark: pageWidth >= 560 && !w8 ? Self.span(oldest.date, newest.date) : nil, more: open ? "less" : "more", high: high) {
                     ArtView(newest.art, px: 156, corner: 6)
                 }

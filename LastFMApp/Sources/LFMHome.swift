@@ -1152,7 +1152,9 @@ struct TodayLiveTile: View {
                                 body: store.insights.streak.map { "\($0) \($0 == 1 ? "day" : "days") in a row" }, picture: !covers.isEmpty, backdrop: covers.first)) {
             if covers.isEmpty { TileIcon(name: "calendar") } else { FlipMosaic(tile: "today", refs: covers, shape: .four, px: 160) }
         } back: {
-            TileWords(big: number(n), line: (n == 1 ? "play today" : "plays today") + (store.insights.streak.map { " · \($0) in a row" } ?? ""))
+            // Two whole lines, never "47 in / a row" broken across them (run 185, walk-start-portrait; the 12-23 rule: nothing
+            // is cut short, a count stands whole on its own line).
+            TileWords(big: number(n), line: (n == 1 ? "play today" : "plays today") + (store.insights.streak.map { "\n\($0) \($0 == 1 ? "day" : "days") in a row" } ?? ""))
         }
     }
 }
@@ -1524,6 +1526,33 @@ struct W8Hub: View {
     // The page's name tapped: every section back to its top and the hub to its start (#48, as the names do folded and upright).
     @State private var toTop = 0
     @State private var place = ScrollPosition(edge: .leading)
+    // He has panned the hub himself: it is his from then on, and never placed again.
+    @State private var panned = false
+    // The section the hub opens on (`start`) at the hub's left line, with the widths the sections are laid out at. A section
+    // that already stands whole at rest is not scrolled to: the hub stays under its title (stills of 9747637, history-recent
+    // and scrobble-settings open flat: two sections that both fit, and the hub sat left of its title).
+    private func toStart(_ across: ScrollViewProxy, left: CGFloat, full: CGFloat, trailing: CGFloat, u: CGFloat, compact: Bool) {
+        guard !panned, let start, start > 0, sections.contains(where: { $0.id == start }) else { return }
+        let gap: CGFloat = (compact ? 56 : 80) * u
+        let lead = Array(sections.prefix(2))
+        let room: CGFloat = full - left - trailing - 40 * u - 80 * u * CGFloat(max(0, lead.count - 1))
+        let want: CGFloat = lead.reduce(CGFloat(0)) { $0 + width($1.id) * u }
+        let fit: CGFloat = compact ? 1 : want > room ? max(0.6, room / want) : 1
+        var x: CGFloat = left
+        var w: CGFloat = 0
+        for p in sections {
+            let scale: CGFloat = sections.count <= 2 || lead.contains(where: { $0.id == p.id }) ? fit : 1
+            w = min(width(p.id) * u * scale, full - left - 40 * u)
+            if p.id == start { break }
+            x += w + gap
+        }
+        var t = Transaction(); t.disablesAnimations = true
+        if x + w <= full - trailing - 8 {
+            withTransaction(t) { place.scrollTo(edge: .leading) }
+        } else {
+            withTransaction(t) { across.scrollTo("w8s\(start)", anchor: UnitPoint(x: left / max(1, full - w), y: 0)) }
+        }
+    }
     var body: some View {
         GeometryReader { out in
             let insets = rest.read(out.safeAreaInsets, held: restSide)
@@ -1572,6 +1601,7 @@ struct W8Hub: View {
                                         WarmPart(sections.firstIndex { $0.id == p.id } ?? 0) { p.content }.padding(.horizontal, -S.margin).padding(.bottom, foot)
                                             .frame(width: w, alignment: .topLeading)
                                             .overlay(alignment: .top) { Color.clear.frame(height: 1).id("w8.top") }
+                                            .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id("w8.foot") }
                                     }
                                     .onChange(of: toTop) { _, _ in withAnimation(W8.decelerate(W8.enterContentMove)) { proxy.scrollTo("w8.top", anchor: .top) } }
                                     // A build's pose scrolled to inside its section, as Page does (run 165 review, #61:
@@ -1579,7 +1609,13 @@ struct W8Hub: View {
                                     // below the section's fold). Never on the phone (Pose.anchor is nil there).
                                     .task {
                                         guard let a = Pose.anchor else { return }
-                                        for _ in 0..<3 { try? await Task.sleep(nanoseconds: 2_000_000_000); withAnimation(.smooth) { proxy.scrollTo(a, anchor: .top) } }
+                                        for i in 0..<3 {
+                                            try? await Task.sleep(nanoseconds: 2_000_000_000)
+                                            // The ask box is the last thing on a page built as it is reached: down to the
+                                            // foot first, so it is there to scroll to (it had never been pictured).
+                                            if i == 0, a == "ask" { proxy.scrollTo("w8.foot", anchor: .bottom) }
+                                            withAnimation(.smooth) { proxy.scrollTo(a, anchor: .top) }
+                                        }
                                     }
                                     }
                                     .scrollIndicators(.hidden)
@@ -1603,6 +1639,7 @@ struct W8Hub: View {
                     .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in hubX = x }
                     .onScrollPhaseChange { old, ph in
                         Store.shared.scrolling = ph != .idle
+                        if ph == .tracking || ph == .interacting { panned = true }
                         // "land N" for the films (ci/lfm-sim.sh lands): a hub pans freely, so a pan that came to rest
                         // over 40 pt on is 1, back is -1, none 0 (runs 139-141: no line, so LANDS NONE said nothing).
                         #if canImport(UIKit)
@@ -1622,12 +1659,12 @@ struct W8Hub: View {
                     // Open flat the strip is the screen's edge for the hub: its sections fade out before the whole strip column,
                     // not only its top box (run 157 early review: a third section's words under Back and down the strip).
                     .mask { StripMask(width: insets.trailing > 0 ? insets.trailing + 8 : 0, height: insets.trailing > 0 ? 4000 : 0) }
-                    .onAppear {
-                        guard let start, start > 0, sections.contains(where: { $0.id == start }) else { return }
-                        let w = min(width(start) * u, g.size.width - left - 40 * u)
-                        var t = Transaction(); t.disablesAnimations = true
-                        withTransaction(t) { across.scrollTo("w8s\(start)", anchor: UnitPoint(x: left / max(1, g.size.width - w), y: 0)) }
-                    }
+                    .onAppear { toStart(across, left: left, full: g.size.width, trailing: insets.trailing, u: u, compact: compact) }
+                    // And again when the hub's left line or width settles after it appeared, until he pans it himself
+                    // (stills of 9747637, lately folded sideways: placed once, while the strip's inset still read 0, "lately"
+                    // stood 85 pt left of the hub's line, under Back).
+                    .onChange(of: left) { _, _ in toStart(across, left: left, full: g.size.width, trailing: insets.trailing, u: u, compact: compact) }
+                    .onChange(of: g.size.width) { _, _ in toStart(across, left: left, full: g.size.width, trailing: insets.trailing, u: u, compact: compact) }
                     }
                     // The system's Back swipe starts at the left edge: a strip there the hub never takes.
                     Color.clear.contentShape(Rectangle())
@@ -1714,7 +1751,9 @@ private struct SemanticZoom: View {
     }
     var body: some View {
         GeometryReader { g in
-            let gap = 36 * u, rowGap = 22 * u, caption = 38 * u
+            // Twice the air under a name that there was: a group's name stood nearer the row below than its own group and read
+            // as that row's heading (run 185, semantic-zoom 26 s: 27 pt below it, 37 pt above). The finisher's own figure.
+            let gap = 36 * u, rowGap = 44 * u, caption = 38 * u
             let top = 128 * u
             let room = CGSize(width: max(100, g.size.width - left - 88 * u), height: max(100, g.size.height - top - 30 * u))
             let h = max(1, faces.map(\.size.height).max() ?? 1)

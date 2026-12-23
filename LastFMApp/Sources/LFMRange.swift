@@ -167,7 +167,7 @@ struct DatePickPage: View {
                         if from { RangeChoice.shared.fromDay = day } else { RangeChoice.shared.toDay = day }
                         dismiss()
                     } label: {
-                        Text("Done").font(.w8UI(15)).foregroundStyle(.white)
+                        Text("done").font(.w8UI(15)).foregroundStyle(.white)
                             .frame(minWidth: 120, minHeight: 34)
                             .overlay(Rectangle().strokeBorder(.white, lineWidth: 2))
                             .contentShape(Rectangle())
@@ -181,7 +181,7 @@ struct DatePickPage: View {
             // marked, the day chosen outlined; a tap chooses a day.
             Panel(1, "the month") { W8Month(day: $day, from: from).padding(.horizontal, S.margin) },
         ], width: { $0 == 0 ? 400 : 460 })
-        .background { Backdrop(ref: Ground.hubs.pick?.ref, dim: 0.2) }
+        .background { Backdrop(ref: Ground.hubs.pick?.ref) }
     }
     private var phone: some View {
         Page(capsRow: true) {
@@ -283,7 +283,10 @@ struct WPLoopColumn: View {
                     face(v, on: v == value)
                         .frame(width: cell, height: cell)
                         .contentShape(Rectangle())
-                        .onTapGesture { withAnimation(.easeOut(duration: 0.25)) { pos = i } }
+                        // A tapped cell comes to the middle over 500 ms on ExponentialEase in-out, exponent 2 (animation-sources D4:
+                        // Silverlight Toolkit Primitives/LoopingSelector.cs:31-37), here a cubic through that ease's first and
+                        // middle slopes (0.313 and 2.31).
+                        .onTapGesture { withAnimation(.timingCurve(0.655, 0.205, 0.345, 0.795, duration: 0.5)) { pos = i } }
                         .id(i)
                 }
             }
