@@ -452,6 +452,7 @@ struct MacHealthView: View {
     @State private var restartJump = 0
     @State private var confirmCheck = false
     @State private var checkFail: String?
+    @State private var checkRun = AppModel.UpdateCheck.idle
     @State private var away = false
     @State private var fixing: Date?
     @State private var fixNote: String?
@@ -609,7 +610,7 @@ struct MacHealthView: View {
             } else if needsRestart(g) {
                 if let a = stuckApp(g) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Button { Task { quitting = a.pid; quitNote = await model.run("app-quit", ["pid": a.pid]).map { "Didn’t quit: " + $0 }; await model.refresh(); quitting = nil } } label: {
+                        Button { quitNote = nil; quitting = a.pid; Task { quitNote = await model.quitApp(a); quitting = nil } } label: {
                             HStack(spacing: 6) { Text("Quit \(a.name)"); if quitting == a.pid { ProgressView().controlSize(.small) } }
                         }
                         .buttonStyle(.borderedProminent).tint(macBlue).disabled(quitting != nil)
@@ -825,11 +826,12 @@ struct MacHealthView: View {
                 LabeledContent("OpenCore Legacy Patcher", value: st.upgrade.state["oclp_tag"] ?? st.oclp.version).padding(.vertical, 6)
                 if st.upgrade.installed {
                     Divider()
-                    Button { confirmCheck = true } label: { Text("Check for updates").foregroundStyle(macBlue).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8).contentShape(Rectangle()) }
+                    Button { confirmCheck = true } label: { Text(checkRun.words).foregroundStyle(checkRun == .idle ? AnyShapeStyle(macBlue) : AnyShapeStyle(.secondary)).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8).contentShape(Rectangle()) }
                         .buttonStyle(.plain)
                         .confirmationDialog("Check for updates now?", isPresented: $confirmCheck, titleVisibility: .visible) {
-                            Button("Check now") { checkFail = nil; Task { checkFail = await model.run("upgrade-run") } }
+                            Button("Check now") { checkFail = nil; Task { checkFail = await model.runUpdateCheck { s in withAnimation(Motion.quick) { checkRun = s } } } }
                         } message: { Text("This may restart the Mac.") }
+                        .disabled(checkRun != .idle)
                         .accessibilityIdentifier("health.macos.check")
                     if let checkFail { FailText(checkFail) }
                 }
@@ -1052,6 +1054,15 @@ struct RestartSection: View {
     @State private var sending = false
     @State private var failure: String?
     @State private var refused: String?
+    // "Quit X first" from the question: said here while it's asked, then whether it went (audit 12-22: it was silent).
+    @State private var quitting: String?
+    @State private var quitSaid: (text: String, ok: Bool)?
+    func quitFirst(_ a: Status.App) async {
+        guard quitting == nil else { return }
+        withAnimation(Motion.quick) { quitting = a.name; quitSaid = nil }
+        let e = await model.quitApp(a)
+        withAnimation(Motion.quick) { quitting = nil; quitSaid = e.map { ($0, false) } ?? ("\(a.name) has quit", true) }
+    }
     @State private var allShown = false
 
     @ObservedObject private var health = HealthSummary.shared
@@ -1099,18 +1110,20 @@ struct RestartSection: View {
                 }
                 .foregroundStyle(.red)
             }
-            .disabled(!ready || sending)
+            .disabled(!ready || sending || quitting != nil)
             .accessibilityIdentifier("restart.go")
             // The program that isn't responding is offered a clean close first, so nothing in it is lost.
             .confirmationDialog("Restart the Mac?", isPresented: $asking, titleVisibility: .visible) {
                 ForEach(stuckApps) { a in
-                    Button("Quit \(a.name) first") { Task { _ = await model.run("app-quit", ["pid": a.pid]); await model.refresh() } }
+                    Button("Quit \(a.name) first") { Task { await quitFirst(a) } }
                 }
                 Button("Restart", role: .destructive) { Task { await restart() } }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text(stuckApps.isEmpty ? "The Mac restarts in a minute. The app reconnects by itself." : "\(stuckApps.map(\.name).joined(separator: " and ")) isn’t responding; anything unsaved in it is lost in a restart. The Mac restarts in a minute.")
             }
+            if let quitting { HStack(spacing: 12) { ProgressView().frame(width: 26); Text("Quitting \(quitting)…").foregroundStyle(.secondary) } }
+            else if let q = quitSaid { if q.ok { Text(q.text).font(.footnote).foregroundStyle(.secondary) } else { FailText(q.text) } }
             if let refused { FailText(refused) }
             if let failure { FailText(failure) }
         } header: { Text("Restart the Mac") } footer: {

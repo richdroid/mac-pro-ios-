@@ -1002,6 +1002,7 @@ struct UpdatesView: View {
     @State private var checking = false
     @State private var askBrew = false
     @State private var brewOutcome: MacActionResult?
+    @State private var brewAsked = false
 
     // One name for it on every page (designer gate, 2026-11-14: "OCLP" here, the full name beside it).
     static func plain(_ t: String) -> String { t.replacingOccurrences(of: "OCLP", with: "OpenCore Legacy Patcher") }
@@ -1089,10 +1090,15 @@ struct UpdatesView: View {
                     if let j = b.job, j.state == "running" { HStack { ProgressView().controlSize(.small); Text("Upgrading…").foregroundStyle(.secondary) } }
                     else if let j = b.job { OutcomeLine(result: MacActionResult(ok: j.state == "done", say: j.say, error: j.say)) }
                     if let list = b.outdated, !list.isEmpty, b.job?.state != "running" {
-                        Button("Upgrade \(list.count == 1 ? list[0].name : "\(list.count) packages")…") { askBrew = true }
+                        Button { askBrew = true } label: {
+                            HStack { Text("Upgrade \(list.count == 1 ? list[0].name : "\(list.count) packages")…"); if brewAsked { Spacer(minLength: 8); ProgressView().controlSize(.small) } }
+                        }
+                            .disabled(brewAsked)
                             .confirmationDialog("Upgrade Homebrew’s packages?", isPresented: $askBrew, titleVisibility: .visible) {
                                 Button("Upgrade") {
+                                    brewAsked = true; brewOutcome = nil
                                     Task {
+                                        defer { brewAsked = false }
                                         do { brewOutcome = try await model.api.macDo("/api/mac/updates/brew", ["confirm": true]) }
                                         catch { brewOutcome = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer; it’s not known whether the upgrade started." : AppModel.say(error)) }
                                         await feed.read(model.api)

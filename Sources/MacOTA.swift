@@ -236,6 +236,8 @@ struct UpdatesSection: View {
     @ObservedObject private var ota = OTAInstaller.shared
     let seed: Status.SeedStatus
     @State private var fails: [String: String] = [:]
+    // An install asked of the Mac and not answered yet: its button waits.
+    @State private var seedAsked: String?
 
     // Everything of his with a newer build than the phone's, whether it can go over the air now or only on home Wi-Fi.
     // One already sent to this iPhone over the air is done as far as he's concerned: away from home the Mac can't see the
@@ -321,11 +323,12 @@ struct UpdatesSection: View {
         } else if seed.reachable {
             // At home, before the Mac has a copy signed ahead: the Mac installs it over Wi-Fi.
             Button {
-                fails[a.id] = nil
-                Task { fails[a.id] = await model.run("ios-seed", ["file": a.file]) }
+                fails[a.id] = nil; seedAsked = a.id
+                Task { fails[a.id] = await model.run("ios-seed", ["file": a.file]); seedAsked = nil }
             } label: { Text("Update") }
             .rowCapsule()
-            .disabled(!seed.seeding.isEmpty)
+            .disabled(!seed.seeding.isEmpty || seedAsked != nil)
+            .opacity(seedAsked == a.id ? 0 : 1).overlay { if seedAsked == a.id { ProgressView() } }
         } else {
             // No copy signed ahead yet, away from home: the capsule is there, dimmed, and the row says when it goes.
             Text("Update").font(.subheadline.weight(.bold))

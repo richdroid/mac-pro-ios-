@@ -1626,6 +1626,8 @@ struct QuickActions: View {
     var displayOn: Bool?
     var displayOff = false
     @State private var done: Set<String> = []
+    // Sent and not answered yet: a spinner in the circle and no second press (audit 12-22: Copy waited up to 8 s in silence).
+    @State private var busy: Set<String> = []
     @State private var fails: [String: String] = [:]
     @State private var successes = 0
     @State private var failures = 0
@@ -1640,13 +1642,15 @@ struct QuickActions: View {
     func button(_ id: String, _ icon: String, _ title: String, waits: Bool? = nil, _ action: @escaping () -> Void) -> some View {
         // They all need the Mac, so they wait, dimmed, while it can't be reached. The dim is in the face's own colours,
         // the same values Display uses, so the system's disabled dimming isn't stacked on top.
-        Button(action: action) { face(id, icon, title, waits: waits ?? model.stale) }.buttonStyle(FlatStyle()).disabled(waits ?? model.stale)
+        Button(action: action) { face(id, icon, title, waits: waits ?? model.stale) }.buttonStyle(FlatStyle()).disabled((waits ?? model.stale) || busy.contains(id))
     }
     func face(_ id: String, _ icon: String, _ title: String, waits: Bool) -> some View {
         let dim = waits ? offlineDim : 1
         return VStack(spacing: 6) {
             Image(systemName: done.contains(id) ? "checkmark" : icon).font(.system(size: 20)).foregroundStyle(.white.opacity(dim))
                 .contentTransition(.symbolEffect(.replace))
+                .opacity(busy.contains(id) ? 0 : 1)
+                .overlay { if busy.contains(id) { ProgressView().tint(.white).accessibilityLabel("Waiting for the Mac") } }
                 .frame(width: 52, height: 52).background(Color(white: 0.16).opacity(dim), in: Circle())
             Text(title).font(.caption2).foregroundStyle(.secondary.opacity(dim)).lineLimit(1).minimumScaleFactor(0.8)
             if let f = fails[id] {
@@ -1665,7 +1669,9 @@ struct QuickActions: View {
             DisplayHoldButton(statusOn: displayOn, statusOff: displayOff).disabled(model.stale)
             button("copy", "doc.on.doc", "Copy from Mac") {
                 fails["copy"] = nil
+                busy.insert("copy")
                 Task {
+                    defer { busy.remove("copy") }
                     guard let t = try? await model.api.clipboard() else { fail("copy", Phrase.macAway); return }
                     // The Mac only hands over text: a copied picture or file reads as nothing, so "empty" would be wrong.
                     if t.isEmpty { fail("copy", "No text on the Mac’s clipboard"); return }
@@ -1684,8 +1690,10 @@ struct QuickActions: View {
                 #else
                 let t = ""
                 #endif
+                if t.isEmpty { fail("send", "Nothing copied on this iPhone"); return }
+                busy.insert("send")
                 Task {
-                    if t.isEmpty { fail("send", "Nothing copied on this iPhone"); return }
+                    defer { busy.remove("send") }
                     do { try await model.api.setClipboard(t); succeed("send") } catch { fail("send", Phrase.macAway) }
                 }
             }
@@ -1861,6 +1869,25 @@ struct AppsTab: View {
     // was asked and stayed. The two were offered side by side in one alert here (audit, 2026-11-10).
     @State private var forcing: Status.App?
     @State private var working: Int?
+    // Launch another app: the one asked for, until the Mac has it open or says why not.
+    @State private var launching: String?
+    func launch(_ name: String) async {
+        guard launching == nil else { return }
+        withAnimation(Motion.quick) { launching = name; if failed?.key == "launch" { failed = nil } }
+        defer { withAnimation(Motion.quick) { launching = nil } }
+        let before = Set((model.status?.apps ?? []).map(\.pid))
+        if let e = await model.run("app-open", ["name": name]) { say("launch", "\(name) didn’t open: " + e); return }
+        // Open once it's among the Mac's open apps: by its name, or as an app that wasn't there before (some go by another
+        // name once open). The Mac's list can be a few seconds behind.
+        for i in 0..<10 {
+            if i > 0 { try? await Task.sleep(nanoseconds: 1_000_000_000); await model.refresh() }
+            if model.status?.apps.contains(where: { $0.mem != nil && ($0.name == name || !before.contains($0.pid)) }) == true {
+                say("launch", "\(name) is open", ok: true); return
+            }
+        }
+        // The Mac took the request and the app isn't in its list (a menu bar app never is): said as it is, not as a failure.
+        say("launch", "The Mac was asked, but doesn’t list \(name) as open", ok: true)
+    }
     // A hide or show out to the Mac (its own state: the Quit capsule's spinner is for quitting only).
     @State private var hiding: Int?
     func quit(_ a: Status.App, force: Bool) async {
@@ -2039,13 +2066,27 @@ struct AppsTab: View {
                 }
                 // The last row of the open apps' own card, as Add an app is the last row of the iPhone's apps above: a
                 // card of one row of its own was drawn as a lone capsule under the list (2026-11-18, streamlining).
+                Group {
+                // On its way: the row says so in its own place, and there's nothing to press until the Mac has answered.
+                if let launching {
+                    Label { Text("Opening \(launching)…").lineLimit(1) } icon: { ProgressView() }
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("apps.launching")
+                } else {
                 Menu {
                     // What isn't already open, the Mac's own apps included (Terminal, Calendar and the rest).
-                    ForEach(s.installed.filter { n in !open.contains { $0.name == n } }, id: \.self) { name in Button { Task { say("launch", await model.run("app-open", ["name": name]).map { "\(name) didn’t open: " + $0 }) } } label: { Label(name, systemImage: Self.symbol(name)) } }
+                    ForEach(s.installed.filter { n in !open.contains { $0.name == n } }, id: \.self) { name in Button { Task { await launch(name) } } label: { Label(name, systemImage: Self.symbol(name)) } }
                 } label: {
                     // Its failure in the label's place for a few seconds, likewise.
-                    if let f = failed, f.key == "launch" { Label(f.text, systemImage: "exclamationmark.circle").foregroundStyle(.red).lineLimit(1) }
+                    if let f = failed, f.key == "launch" {
+                        Label(f.text, systemImage: f.ok ? "checkmark" : "exclamationmark.circle")
+                            .foregroundStyle(f.ok ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.red))
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    }
                     else { Label("Launch another app", systemImage: "plus.square.on.square") }
+                }
+                .accessibilityIdentifier("apps.launch")
+                }
                 }
                 .place("launch")
             }
@@ -2066,6 +2107,32 @@ struct ClaudeTab: View {
     @State private var restarting: String?
     @State private var sessionNote: String?
     @State private var rcFail: String?
+    // Asked, then back up: the row waits, then ticks (audit 12-22: it could be pressed twice and never said it was done).
+    @State private var rcBusy = false
+    @State private var rcDone = false
+    func restartRemote() async {
+        guard !rcBusy else { return }
+        withAnimation(Motion.quick) { rcBusy = true; rcDone = false; rcFail = nil }
+        let e = await model.run("rc-restart")
+        var up = false
+        if e == nil {
+            // The Mac starts it again by itself within seconds; done is said on its own word that it's running.
+            let asked = Date()
+            for _ in 0..<10 where !up {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                await model.refresh()
+                // Only a reading taken since counts: the last one kept says "running" from before.
+                up = model.status?.claude.remoteControl == true && (model.pulse.lastFresh ?? .distantPast) > asked
+            }
+        }
+        withAnimation(Motion.quick) {
+            rcBusy = false; rcDone = up
+            rcFail = e.map { "Not restarted: " + $0 } ?? (up ? nil : "Stopped, and not back yet. The Mac keeps trying by itself.")
+        }
+        guard up else { return }
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        withAnimation(Motion.quick) { rcDone = false }
+    }
     let s: Status
     var side: Side = .all
     init(_ s: Status, side: Side = .all) { self.s = s; self.side = side }
@@ -2127,11 +2194,18 @@ struct ClaudeTab: View {
                     HStack { Text("Open in the Claude app"); Spacer(); Image(systemName: "arrow.up.forward").font(.footnote.weight(.semibold)) }
                 }
                 // Each question hangs off the button that asked it, so it points at what was tapped.
-                Button("Restart Claude remote sessions") { confirm = true }
+                Button { confirm = true } label: {
+                    HStack {
+                        Text("Restart Claude remote sessions")
+                        Spacer(minLength: 8)
+                        if rcBusy { ProgressView() }
+                        else if rcDone { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.green).accessibilityLabel("Restarted") }
+                    }
+                }
+                    .disabled(rcBusy)
                     .confirmationDialog("Restart Claude remote sessions?", isPresented: $confirm, titleVisibility: .visible) {
                         Button("Restart", role: .destructive) {
-                            rcFail = nil
-                            Task { rcFail = await model.run("rc-restart") }
+                            Task { await restartRemote() }
                         }
                     } message: { Text("Connected sessions drop briefly, then reconnect.") }
                 if let rcFail { FailText(rcFail) }
@@ -2463,6 +2537,7 @@ struct UpgradeTab: View {
     @State private var agentFail: String?
     @State private var agentPassword = ""
     @State private var confirmRun = false
+    @State private var checkRun = AppModel.UpdateCheck.idle
     @State private var trailingInset: CGFloat = 0
     @Environment(\.handTitle) private var handTitle
     let s: Status
@@ -2674,7 +2749,7 @@ struct UpgradeTab: View {
                 // now", six rows away asked Software Update only).
                 Button { confirmRun = true } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Check for updates").foregroundStyle(macBlue)
+                        Text(checkRun.words).foregroundStyle(checkRun == .idle ? AnyShapeStyle(macBlue) : AnyShapeStyle(.secondary))
                         Text("This may restart the Mac").font(.footnote).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -2682,8 +2757,9 @@ struct UpgradeTab: View {
                 }
                 .accessibilityIdentifier("macos.check")
                 .buttonStyle(.plain)
+                .disabled(checkRun != .idle)
                 .confirmationDialog("Check for updates now?", isPresented: $confirmRun, titleVisibility: .visible) {
-                    Button("Check now") { fail = nil; Task { fail = await model.run("upgrade-run") } }
+                    Button("Check now") { fail = nil; Task { fail = await model.runUpdateCheck { s in withAnimation(Motion.quick) { checkRun = s } } } }
                 } message: { Text("This may restart the Mac.") }
                 // The build's shot of the question.
                 .task { if model.pose == "upgradeask" { try? await Task.sleep(nanoseconds: 1_500_000_000); confirmRun = true } }
@@ -3354,6 +3430,9 @@ struct SeedSection: View {
     // The TestFlight tip, shown once until he puts it away.
     @AppStorage("tfAutoTipDone") private var autoTipDone = false
     @State private var addFail: String?
+    // A link, or an install, on its way to the Mac: its button waits and can't be pressed again.
+    @State private var getting = false
+    @State private var seedAsked: String?
     @ObservedObject private var ota = OTAInstaller.shared
 
     static func daysLeft(_ a: Status.SeedApp) -> Int? {
@@ -3362,10 +3441,11 @@ struct SeedSection: View {
     func daysLeft(_ a: Status.SeedApp) -> Int? { Self.daysLeft(a) }
     func getLink() {
         let u = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !u.isEmpty else { return }
-        addFail = nil
+        guard !u.isEmpty, !getting else { return }
+        addFail = nil; getting = true
         Task {
             addFail = await model.run("ios-fetch", ["url": u])
+            getting = false
             if addFail == nil { link = ""; withAnimation(Motion.quick) { linking = false } }
         }
     }
@@ -3450,10 +3530,12 @@ struct SeedSection: View {
                     else if a.own, needsHand(a), seed.reachable {
                         Button(a.state == "missing" ? "Install" : a.state == "update" ? "Update" : "Renew") {
                             rowFail[a.id] = nil
-                            Task { rowFail[a.id] = await model.run("ios-seed", ["file": a.file]) }
+                            seedAsked = a.id
+                            Task { rowFail[a.id] = await model.run("ios-seed", ["file": a.file]); seedAsked = nil }
                         }
                         .rowCapsule(prominent: false)
-                        .disabled(!seed.seeding.isEmpty)
+                        .disabled(!seed.seeding.isEmpty || seedAsked != nil)
+                        .opacity(seedAsked == a.id ? 0 : 1).overlay { if seedAsked == a.id { ProgressView() } }
                     }
                 }
                 .padding(.vertical, 6)
@@ -3523,7 +3605,8 @@ struct SeedSection: View {
                             .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                             .submitLabel(.go).onSubmit(getLink)
                             .accessibilityIdentifier("add.link.field")
-                        Button("Get", action: getLink).rowCapsule().disabled(link.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Button("Get", action: getLink).rowCapsule().disabled(link.trimmingCharacters(in: .whitespaces).isEmpty || getting)
+                            .opacity(getting ? 0 : 1).overlay { if getting { ProgressView() } }
                             .accessibilityIdentifier("add.link.get")
                     }
                     Text("A link to an app’s .ipa file. The Mac downloads it and installs it here.").font(.footnote).foregroundStyle(.secondary)

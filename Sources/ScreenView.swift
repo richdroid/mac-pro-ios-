@@ -113,6 +113,9 @@ struct RemoteScreenView: View {
     // The picture keeps to the front window after a switch or Zoom In, until he pinches, pans or fits.
     @State private var followWindow = false
     @State private var followWant: String?
+    // What the Mac didn't do, over the picture for a moment, in the clipboard key's own words-on-red.
+    @State private var askNote: String?
+    @State private var askCount = 0
     @State private var followed = CGRect.zero
     // The Pencil: once one has touched the Screen, the dock offers Write (Scribble types into the Mac's focused field).
     @AppStorage("screenPencilSeen") private var pencilSeen = false
@@ -1023,6 +1026,18 @@ struct RemoteScreenView: View {
                 )
             }
             .overlay { status }
+            .overlay(alignment: .top) {
+                if let askNote {
+                    Text(askNote).font(.caption.weight(.medium)).foregroundStyle(.white).multilineTextAlignment(.center)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Color.red.opacity(0.9), in: Capsule())
+                        .padding(.horizontal, 12)
+                        // Under "Reconnecting…" when both are up.
+                        .padding(.top, screen.phase == .reconnecting && screen.slowReconnect ? 50 : 10)
+                        .transition(.opacity).allowsHitTesting(false)
+                        .accessibilityIdentifier("screen.note")
+                }
+            }
             .overlay(alignment: .topLeading) { if measuring { rateBadge } }
             .clipped()
             // Following a window, a new posture zooms to it again in its new space.
@@ -1130,9 +1145,7 @@ struct RemoteScreenView: View {
         case .back: keys.tap(0x5b, with: [MacKey.command])
         case .forward: keys.tap(0x5d, with: [MacKey.command])
         case .desktop: keys.tap(MacKey.f11)
-        case .notifications:
-            let api = model.api
-            Task { try? await api.action("notification-center") }
+        case .notifications: askMac("notification-center", orSay: "The Mac didn’t open Notification Centre")
         case .launchpad:
             // Launchpad (Apps on Tahoe) has no shortcut a remote key reaches, so the Mac opens it; F4 if it can't.
             let api = model.api
@@ -1698,17 +1711,9 @@ extension RemoteScreenView {
         case .fullScreen: keys.tap(0x66, with: [MacKey.command, MacKey.control]); followSoon(front.now?.front?.bundle)
         case .closeWindow: keys.tap(0x77, with: [MacKey.command]); front.soon(model.api)
         case .hideRest: hideRest()
-        case .showAll:
-            let api = model.api
-            Task { try? await api.action("show-all"); front.soon(api) }
-        case .showTerminal(let id):
-            let api = model.api
-            followSoon("com.apple.Terminal")
-            Task { try? await api.action("terminal-show", ["id": id]) }
-        case .activate(let app):
-            let api = model.api
-            followSoon(app.bundle)
-            Task { try? await api.action("app-activate", ["bundle": app.bundle]) }
+        case .showAll: askMac("show-all", orSay: "The Mac didn’t show the hidden apps")
+        case .showTerminal(let id): askMac("terminal-show", ["id": id], follow: "com.apple.Terminal", orSay: "The Mac didn’t show that window")
+        case .activate(let app): askMac("app-activate", ["bundle": app.bundle], follow: app.bundle, orSay: "The Mac didn’t switch to \(app.name)")
         case .spotlight: keys.tap(MacKey.space, with: [MacKey.command])
         case .missionControl: keys.tap(MacKey.up, with: [MacKey.control])
         case .desktop: keys.tap(MacKey.f11)
@@ -1729,10 +1734,42 @@ extension RemoteScreenView {
     // Every other app hidden, and Terminal's other windows: the clutter goes, nothing is closed.
     func hideRest() {
         tick(.medium)
+        askMac("hide-others", orSay: "The Mac didn’t hide the other apps")
+    }
+    // One of the Screen's own requests to the Mac (audit 12-22: all five swallowed their errors). Refused, unanswered, or
+    // an app that never comes to the front: the picture stops waiting to follow it and a short line says so.
+    func askMac(_ name: String, _ body: [String: Any] = [:], follow: String? = nil, orSay why: String) {
         let api = model.api
+        if let follow { followSoon(follow) }
+        askNote = nil
+        askCount += 1
+        let ask = askCount
         Task {
-            try? await api.action("hide-others")
+            do { try await api.action(name, body) } catch {
+                if let follow, followWant == follow { followWant = nil }
+                if ask == askCount { sayAsk(why) }
+                return
+            }
             front.soon(api)
+            guard let follow else { return }
+            // The Mac's reading of what's in front comes every 2 s; given 6 s to agree.
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            guard ask == askCount, followWant == follow, front.now != nil else { return }
+            // Already in front, so no reading changed: it's what he asked for, and the picture goes to its window.
+            if front.now?.front?.bundle == follow { frontChanged(front.now); followWant = nil }
+            else { followWant = nil; sayAsk(why) }
+        }
+    }
+    func sayAsk(_ text: String) {
+        RegionLog.note("ask failed: \(text)")
+        tick(.medium)
+        withAnimation(Motion.quick) { askNote = text }
+        #if canImport(UIKit)
+        UIAccessibility.post(notification: .announcement, argument: text)
+        #endif
+        Task {
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            if askNote == text { withAnimation(Motion.quick) { askNote = nil } }
         }
     }
     // The picture zooms to the app's window once the Mac says it's in front, and keeps to it while it moves.

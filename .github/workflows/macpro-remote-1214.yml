@@ -92,6 +92,8 @@ jobs:
           # Touches starting with "!" run as shell (not devicehubctl). Both helpers reset IFS: film() splits touches on ';'.
           # seek X ID [LABEL...]: scrolls (drags at X, a fraction) until a tap on ID or a LABEL lands, up to 14 drags.
           seek() { local IFS=$' \t\n' k c x=$1; shift; for k in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do for c in "$@"; do $D "$DEVICE" tap "$c" > /dev/null 2>&1 && { echo "seek $c after $((k - 1)) drags"; return 0; }; done; [ $k = 15 ] && break; $D "$DEVICE" drag $x 0.8 $x 0.3 0.5; sleep 1; done; echo "seek: none of $* after 14 drags"; return 1; }
+          # again LABEL: a tap tried for up to 12 s (a menu's items reach the tree some seconds after it opens).
+          again() { local IFS=$' \t\n' k; for k in 1 2 3 4 5 6; do $D "$DEVICE" tap "$1" > /dev/null 2>&1 && { echo "tapped $1 at try $k"; return 0; }; sleep 2; done; echo "again: no $1"; return 1; }
           # tapspot NAME: a touch where the app laid NAME out (-findBack YES).
           tapspot() { local IFS=$' \t\n' p c; p=$(spot "$1"); [ -n "$p" ] || { echo "no spot $1"; c=$(caches) && head -5 "$c/back-at.txt"; return 1; }; $D "$DEVICE" touch $p 0.08; }
           # tapback: a real touch on the system's Back, where iOS put it in this posture (-findBack YES).
@@ -213,6 +215,13 @@ jobs:
             # The mock's 9001 has the Mac's display asleep, as his is: Show says "Shown; the Mac's screen is off". 9025 has it
             # awake: Show brings Chrome in front ("On screen on the Mac", the row "On screen ·"), then Hide puts it back.
             curl -s -X POST http://127.0.0.1:9001/mock/reset-apps > /dev/null
+            # Presses that answer (12-22): Launch another app › Safari: "Opening Safari…" with a spinner, "Safari is open" and
+            # its row; then VLC, which the mock refuses after 1.5 s: the reason, in red, in the row's place. Copy from Mac waits
+            # 2.5 s in its circle, then ticks. The Screen's panel › Music is refused: a short line over the picture.
+            PRE=9 GAP=4.5 film apps-launch$x $d 3 "!seek 0.7 apps.launch 'Launch another app';!again Safari;!seek 0.7 apps.launch 'Safari is open' 'Launch another app';!again VLC" -tab 1 -pose apps
+            curl -s -X POST http://127.0.0.1:9001/mock/reset-apps > /dev/null
+            PRE=9 GAP=1.2 film quick-copy$x $d 4 "tap 'Copy from Mac'" -tab 0
+            PRE=14 GAP=2 film screen-refused$x $d 3 "tap panel.app.Music" -tab 0 -pose screenpanel -openScreen YES
             PORT=9025 PRE=9 GAP=3.5 film apps-awake$x $d 4 "tap 'apps.show.Google Chrome';tap 'apps.hide.Google Chrome'" -tab 1 -pose apps
             PORT=9001
             # Keep Playing on Mac (macpro-takeover-1211, merged 12-21): both states still, then pressed and handed back.

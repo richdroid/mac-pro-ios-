@@ -648,6 +648,28 @@ final class AppModel: ObservableObject {
         do { try await api.action(name, body); await refresh(); return nil }
         catch { return Self.say(error) }
     }
+    // The macOS update check, the same from both of its rows: asked, then said to be running once the Mac has started it.
+    enum UpdateCheck {
+        case idle, asking, running
+        var words: String { self == .idle ? "Check for updates" : self == .asking ? "Starting the check…" : "The Mac is checking now" }
+    }
+    func runUpdateCheck(_ show: (UpdateCheck) -> Void) async -> String? {
+        show(.asking)
+        if let e = await run("upgrade-run") { show(.idle); return "The check didn’t start: " + e }
+        show(.running)
+        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        show(.idle)
+        return nil
+    }
+    // An app asked to quit, then watched for up to 5 s: nil once it's gone, else why not.
+    func quitApp(_ a: Status.App) async -> String? {
+        if let e = await run("app-quit", ["pid": a.pid]) { return "\(a.name) didn’t quit: " + e }
+        for i in 0..<6 {
+            if i > 0 { try? await Task.sleep(nanoseconds: 1_000_000_000); await refresh() }
+            if !(status?.apps.contains { $0.pid == a.pid && $0.mem != nil } ?? false) { return nil }
+        }
+        return "\(a.name) is still running."
+    }
     func runSealed(_ name: String, secret: String, extra: [String: Any] = [:]) async -> String? {
         do { try await api.sendSealed(name, secret: secret, extra: extra); await refresh(); return nil }
         catch { return Self.say(error) }

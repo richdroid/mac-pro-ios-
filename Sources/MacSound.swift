@@ -31,6 +31,10 @@ struct MacSoundSection: View {
     @State private var fail: String?
     @State private var sendAt = Date.distantPast
     @State private var settleTask: Task<Void, Never>?
+    // The change waiting its turn, and whether one is out.
+    @State private var queued: [String: Any] = [:]
+    @State private var queuedSettle = true
+    @State private var posting = false
 
     private var outputs: [MacAudio.Output] { feed.value?.outputs ?? [] }
     private var current: MacAudio.Output? { outputs.first { $0.id == (picked ?? "") } ?? outputs.first { $0.current == true } }
@@ -156,12 +160,27 @@ struct MacSoundSection: View {
         if shownMuted, l > 0 { body["muted"] = false; muted = false }
         post(body, settle: final)
     }
+    // One at a time, the newest wins: a level sent while the last is still out waits for it, so an older one can never land
+    // after the one he let go on (audit 12-22; Music's volume has always gone this way).
     private func post(_ body: [String: Any], settle: Bool = true) {
+        settleTask?.cancel(); settleTask = nil
+        queued.merge(body) { _, new in new }
+        queuedSettle = settle
+        guard !posting else { return }
+        posting = true
         let api = model.api
         Task {
-            let r = try? await api.macDo("/api/mac/audio/volume", body, timeout: 10)
-            if r?.done != true { withAnimation(Motion.quick) { fail = r?.error ?? r?.say ?? (body["muted"] != nil ? "The Mac didn’t change mute. Try again." : "The Mac didn’t change the volume. Try again.") } }
+            var settle = true, ok = true
+            while !queued.isEmpty {
+                let body = queued; settle = queuedSettle; queued = [:]
+                let r = try? await api.macDo("/api/mac/audio/volume", body, timeout: 10)
+                ok = r?.done == true
+                if !ok { withAnimation(Motion.quick) { fail = r?.error ?? r?.say ?? (body["muted"] != nil ? "The Mac didn’t change mute. Try again." : "The Mac didn’t change the volume. Try again.") } }
+            }
+            posting = false
             guard settle else { return }
+            // Not done: the key and the slider go straight back to what the Mac last said.
+            if !ok { withAnimation(Motion.quick) { level = nil; muted = nil } }
             // The Mac's reading takes over once it has had a moment to agree.
             settleTask?.cancel()
             settleTask = Task {

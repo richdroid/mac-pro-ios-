@@ -372,6 +372,7 @@ struct UpgradeView: View {
     @ObservedObject private var feed = ConsoleSummary.shared.upgrade
     @State private var checks: MacReport?
     @State private var checking = false
+    @State private var checkFail: String?
     @State private var password = ""
     @State private var sending = false
     @State private var started: String?
@@ -485,7 +486,12 @@ struct UpgradeView: View {
                     }
                     .padding(.leading, 40)
                 }
-                if !red.isEmpty { Button { Task { await check() } } label: { Label("Check again", systemImage: "arrow.clockwise") }.disabled(checking) }
+                if !red.isEmpty {
+                    Button { Task { await check(asked: true) } } label: {
+                        HStack { Label(checking ? "Checking…" : "Check again", systemImage: "arrow.clockwise"); if checking { Spacer(minLength: 8); ProgressView().controlSize(.small) } }
+                    }.disabled(checking)
+                }
+                if let checkFail { FailText(checkFail) }
             }
         } header: { Text("Before installing") }
         Section {
@@ -546,10 +552,13 @@ struct UpgradeView: View {
         }
     }
 
-    func check() async {
+    // Asked by him: a check that couldn't run says so and leaves the last one's rows (they went, with no word why).
+    func check(asked: Bool = false) async {
         if let p = posed { checks = UpgradeFeed.posedChecks(red: p.checksRed); return }
-        checking = true; defer { checking = false }
-        checks = try? await model.api.macChecks()
+        checking = true; checkFail = nil
+        defer { checking = false }
+        do { checks = try await model.api.macChecks() }
+        catch { if asked { checkFail = "Not checked: " + AppModel.say(error) } else { checks = nil } }
     }
     func go() {
         let p = password; password = ""
