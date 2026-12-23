@@ -58,7 +58,7 @@ struct FriendPage: View {
                         SectionHead(text: "you both play")
                         ForEach(both, id: \.self) { a in
                             Opens(route: .artist(a)) {
-                                Text(a.lowercased()).font(.zune(size: 32, .light)).foregroundStyle(.white).lineLimit(1).fliesName(a.lowercased(), size: 32)
+                                Text(a.lowercased()).font(.zune(size: S.large, .light)).foregroundStyle(.white).lineLimit(1).fliesName(a.lowercased(), size: S.large)
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4).contentShape(Rectangle())
                             }
                         }
