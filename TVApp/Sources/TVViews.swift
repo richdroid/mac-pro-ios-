@@ -3231,7 +3231,7 @@ struct StartingNote: View {
                         .padding(.horizontal, 18).frame(height: 44)
                 }
                 .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())
-                .transition(.opacity)
+                .transition(.barTurn)
             } else {
                 // What the TV is doing, from the first moment, in the Mac's own steps: a start takes 4 to 20 s, and a poster
                 // with a light round it and no word read as nothing happening (Richard, 2026-11-10: "tv app is still slow").
@@ -3934,9 +3934,9 @@ struct SeekButton: View {
                 if mine {
                     Text((net > 0 ? "+" : "−") + "\(abs(net))").font(.system(size: size * 0.3, weight: .semibold).monospacedDigit())
                         .foregroundStyle(TVLook.accent).contentTransition(.numericText(value: Double(net)))
-                        .transition(.opacity)
+                        .transition(.barTurn)
                 } else {
-                    Image(systemName: icon).font(.system(size: size * 0.39, weight: .medium)).transition(.opacity)
+                    Image(systemName: icon).font(.system(size: size * 0.39, weight: .medium)).transition(.barTurn)
                 }
             }
             .frame(width: size, height: size).contentShape(Circle())
