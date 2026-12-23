@@ -25,6 +25,10 @@ actor HistoryDB {
     // How many plays each artist (album, song) has, sorted, for a page's rank, kept until the file changes (PRAGMA
     // data_version): the rank was a group-by over every play, at every page opened.
     var rankCounts: [String: (version: Int, counts: [Int])] = [:]
+    // The ways each artist is written in his plays (LFMData.swift, `written`), kept the same way. The writer's own changes
+    // don't move its data_version, so it keeps none (`reads`).
+    var spellings: (version: Int, names: [String: [String]])?
+    var reads: Bool { isReader }
     private(set) var db: OpaquePointer?
     private let isReader: Bool
     static var url: URL {
@@ -58,6 +62,7 @@ actor HistoryDB {
     // Questions this connection could not ask, or that did not run to their end. A screen never reads one as "none":
     // it asks through `known`, or compares this before and after.
     private(set) var misses = 0
+    func refused() { misses += 1 }
     private func miss(_ rc: Int32, _ what: String) { misses += 1; HistoryFile.check(rc, db, String(what.prefix(48))) }
 
     // The one way to ask when "nothing" and "not known" must not be mixed up: nil if anything asked inside was refused or
