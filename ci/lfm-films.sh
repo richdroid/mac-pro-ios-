@@ -252,6 +252,12 @@ films_open() {
   Y=0.55 STEPS="shot:3 side:2 side:2 shot:1 side:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 sideback:2 shot:1 flick:2 shot:2 sideshort:2 shot:3" film home-open-pan 3 40 -hub home
   Y=0.6 STEPS="ready=charts-list:1 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-charts-open 3 22 -hub charts
   Y=0.6 STEPS="ready=hub-profile:3 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-profile-open 3 18 -hub profile
+  # A hub's sections past the first screen are made after it has landed (W8Hub, HubSection): his profile opened from Start and
+  # panned a second after the tap, then again. No section may come into sight empty or on its way in, and nothing may shift
+  # under "profile" as they are made; the log says "hub far" for each (at rest, or at the move). The second film is the same
+  # with every section made with the hub (-hubFar NO), to set the two "moves at" lines and the first frames side by side.
+  Y=0.6 STEPS="shot:5 aim=tile-profile,0.25,0.70:1 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-far-open 3 24 -hub home
+  Y=0.6 STEPS="shot:5 aim=tile-profile,0.25,0.70:1 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-far-off-open 3 24 -hub home -hubFar NO
   STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-open 3 16 -hub discover
   X=0.72 STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-now-open 3 18 -tab 0
   X=0.72 STEPS="slow:7 shot:2 fling:2 shot:2 edge:2 shot:2" film artist-scroll-open 3 20 -tab 0 -pose artist

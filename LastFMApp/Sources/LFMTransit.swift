@@ -374,6 +374,8 @@ struct Enters: ViewModifier {
     @Environment(\.offscreen) private var offscreen
     // In a hub's section open flat: the section's place, so its parts come in together (pages, run 185 O5).
     @Environment(\.w8SectionOrder) private var section
+    // In a hub's section made after the hub landed (HubSection, LFMHome.swift): simply there once it is ready.
+    @Environment(\.arrivesWhole) private var whole
     init(index: Int, ready: Bool) {
         self.index = index; self.ready = ready
         let t = TurnState.shared
@@ -401,7 +403,7 @@ struct Enters: ViewModifier {
         let t = TurnState.shared
         // In once the page is coming in (its turn-in has begun) or has landed.
         let open = t.quiet || t.arriving
-        let on = shown || offscreen || (still && ready && open)
+        let on = shown || offscreen || (whole && ready) || (still && ready && open)
         Group {
             if w8 {
                 content.entranceLayer().animation(on ? W8.decelerate(W8.enterPageFade).delay(delay) : nil) { $0.opacity(on ? 1 : Self.hiddenAlpha) }
@@ -443,6 +445,12 @@ extension View {
     }
 }
 private struct EntranceIndexKey: EnvironmentKey { static let defaultValue = 0 }
+private struct ArrivesWholeKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    // Set over a hub's section that is made after its hub has landed, out of sight (W8Hub's far sections): its parts are
+    // simply there, none of them enters or waits.
+    var arrivesWhole: Bool { get { self[ArrivesWholeKey.self] } set { self[ArrivesWholeKey.self] = newValue } }
+}
 extension EnvironmentValues {
     // Where a part stands in its page's entrance (a figure grid's cells count on from it).
     var entranceIndex: Int { get { self[EntranceIndexKey.self] } set { self[EntranceIndexKey.self] = newValue } }
