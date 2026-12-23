@@ -1,6 +1,6 @@
 import SwiftUI
 
-// How much the live figures and charts may move. With Reduce Motion or Low Power on, each reading is simply there: no
+// How much the live figures and charts may move. With Reduce Motion on, each reading is simply there: no
 // roll, no slide, no beat.
 enum LiveMotion {
     static var still: Bool {
