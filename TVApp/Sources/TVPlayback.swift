@@ -196,6 +196,10 @@ final class NextUp: ObservableObject {
     // Shows the Mac answered for with no episodes at all, at the last ask.
     private(set) static var answeredEmpty: Set<String> = []
     static func cached(_ imdb: String) -> StremioMeta? { metas[imdb] }
+    // An episode's season and number, as the show's list has it, else as its id says.
+    static func number(_ id: String, of imdb: String) -> EpisodeRule.Number? {
+        metas[imdb]?.episodes.first { $0.id == id }.map { ($0.season, $0.episode) } ?? EpisodeRule.number(id)
+    }
     // A show's Continue watching tile on screen: its episodes asked for now, so the show's page (and the Remote's and
     // Playing's lists, if it's put on) find them waiting rather than grey for a few seconds (review of dfd490e, speed 4).
     static func prefetch(_ item: MediaItem) {
