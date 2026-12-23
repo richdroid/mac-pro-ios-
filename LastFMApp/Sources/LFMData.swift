@@ -282,13 +282,19 @@ extension HistoryDB {
             return Entry(kind: .artists, artist: e.artist, album: c.album, track: "", plays: e.plays, image: c.url, last: e.last)
         }
     }
-    // His plays of each name in a list (an artist's top tracks on Last.fm, similar artists), by name, case aside.
+    // His plays of each name in a list (an artist's top tracks on Last.fm, similar artists), by name, case aside. All of them in one
+    // look along the artists' index: asked name by name with the case aside, each was a look through every play he has (the
+    // index minds the case), thirty of them for a tag's page, and whatever else he opened waited behind them.
     func playsOf(artists: [String]) -> [String: Int] {
+        guard !artists.isEmpty else { return [:] }
+        var n: [String: Int] = [:]
+        rows("SELECT artist, COUNT(*) FROM plays GROUP BY artist", []) { n[text($0, 0).lowercased(), default: 0] += int($0, 1) }
         var out: [String: Int] = [:]
         for a in artists {
-            rows("SELECT COUNT(*) FROM plays WHERE artist = ? COLLATE NOCASE", [a]) { out[a.lowercased()] = int($0, 0) }
+            let k = a.lowercased()
             // A name whose plays are kept under another (Names): those are his plays of it too.
-            if let b = nowAnyCase(a) { rows("SELECT COUNT(*) FROM plays WHERE artist = ? COLLATE NOCASE", [b]) { out[a.lowercased(), default: 0] += int($0, 0) } }
+            let other = nowAnyCase(a).map { $0.lowercased() }
+            out[k] = (n[k] ?? 0) + (other.map { $0 == k ? 0 : n[$0] ?? 0 } ?? 0)
         }
         return out
     }
