@@ -298,11 +298,19 @@ struct ChartsTab: View {
                 // words; its figures and collage, then the list, as sections side by side.
                 W8Hub(title: "charts", sections: [
                     Panel(0, m.period.name.lowercased()) {
-                        VStack(alignment: .leading, spacing: S.section) {
-                            VStack(alignment: .leading, spacing: S.head) {
-                                W8DropDown(header: "stretch", items: pages, selection: Binding(get: { m.period }, set: { m.period = $0 }), label: { $0.name })
-                                kindRow
+                        // The stretch and "any time" on one row, the kinds under it, the collage's size and Share on its own
+                        // heading's row (#106: the size picker stood cut in half at the column's foot; now the fold falls across
+                        // the covers, which read as running on).
+                        VStack(alignment: .leading, spacing: S.inner) {
+                            VStack(alignment: .leading, spacing: S.pair) {
+                                HStack(alignment: .bottom, spacing: S.gap) {
+                                    W8DropDown(header: "", items: pages, selection: Binding(get: { m.period }, set: { m.period = $0 }), label: { $0.name })
+                                    anyWeek(words: true, height: 34)
+                                }
+                                .zIndex(2)
+                                kindPicker
                             }
+                            .zIndex(2)
                             .padding(.horizontal, S.margin)
                             content(m.period, onlyLeft: true)
                         }
@@ -447,12 +455,14 @@ struct ChartsTab: View {
     }
 
     // Words only, lowercase, regular (fidelity-audit-1214 F10/F18: the narrow form was an SF calendar glyph).
-    private func anyWeek(words: Bool) -> some View {
+    private func anyWeek(words: Bool, height: CGFloat = 44) -> some View {
         Button { open.weeks() } label: {
             Text(words ? "any time" : "any").padding(.horizontal, 12)
             .font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(1).fixedSize()
-            .frame(height: 44)
+            .frame(height: height)
             .wpButton()
+            // (Still 44 pt to the finger where it is drawn 34 high, a Windows 8 button beside its drop-down.)
+            .padding(.vertical, (44 - height) / 2).contentShape(Rectangle()).padding(.vertical, (height - 44) / 2)
         }
         .buttonStyle(Press())
         .accessibilityLabel("Any time")
@@ -544,12 +554,13 @@ struct ChartsTab: View {
             VStack(alignment: .leading, spacing: S.head) {
                 // Air above its name, so scrolled up under the kinds it never reads as a fourth kind wrapped onto its own
                 // line (run 172 review: "collage" alone under "artists albums songs", lfm-charts-5x5-portrait).
-                SectionHead(text: "collage").padding(.top, S.head)
+                if !pane { SectionHead(text: "collage").padding(.top, S.head) }
                 // The size as a picker (Richard, 12-04): WP7's ListPicker folded and upright, Windows 8's drop-down open flat.
                 let pick = Binding(get: { n }, set: { m.size = $0; UserDefaults.standard.set($0, forKey: "grid"); m.render() })
-                HStack(alignment: .bottom, spacing: S.gap) {
+                HStack(alignment: pane ? .center : .bottom, spacing: S.gap) {
                     if pane {
-                        W8DropDown(header: "size", items: sizes, selection: pick, label: { "\($0) × \($0)" }, demo: current)
+                        SectionHead(text: "collage").fixedSize()
+                        W8DropDown(header: "", items: sizes, selection: pick, label: { "\($0) × \($0)" }, demo: current, width: 96)
                         Spacer(minLength: 0)
                         CollageShare(current: current)
                     } else {
@@ -757,9 +768,9 @@ struct BumpSection: View {
                         // Every name at full strength with its line's colour (dimmed read as switched off; review
                         // 2026-11-14, item 13); the one followed is bold with a heavier mark. Its rank now says what it is.
                         Rectangle().fill(colour(e)).frame(width: on ? 18 : 14, height: on ? 6 : 4).frame(width: 18)
-                        Text(e.title).font(.zune(.subheadline, on ? .bold : .medium)).foregroundStyle(.white).lineLimit(1)
+                        Text(e.title).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(1)
                         Spacer(minLength: 0)
-                        Text(m.bumpRanks.last?[e.rankKey].map { "#\($0)" } ?? "off").font(.zune(.subheadline, on ? .semibold : .regular)).monospacedDigit().foregroundStyle(.white.opacity(0.85))
+                        Text(m.bumpRanks.last?[e.rankKey].map { "#\($0)" } ?? "off").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(.white.opacity(0.85))
                             .accessibilityLabel(m.bumpRanks.last?[e.rankKey].map { "number \($0) this week" } ?? "off the chart this week")
                     }
                     .frame(minHeight: 36)

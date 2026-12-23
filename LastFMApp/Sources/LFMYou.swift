@@ -284,7 +284,7 @@ struct RisingCard: View {
     }
     private func share(_ v: Double, _ label: String, strong: Bool) -> some View {
         HStack(spacing: 10) {
-            Text(v < 0.01 && v > 0 ? "<1%" : "\(Int((v * 100).rounded()))%").font(.zune(size: strong ? 28 : 20, strong ? .semibold : .regular)).monospacedDigit().foregroundStyle(.white)
+            Text(v < 0.01 && v > 0 ? "<1%" : "\(Int((v * 100).rounded()))%").font(.zune(size: strong ? 28 : 20, strong ? .light : .regular)).monospacedDigit().foregroundStyle(.white)
                 .frame(width: 70, alignment: .leading)
             GeometryReader { g in
                 ZStack(alignment: .leading) {
@@ -321,13 +321,11 @@ struct WeekHub: View {
                     Text("\(k + 1)").font(.zune(size: min(64, side * 0.48), .thin)).foregroundStyle(.white)
                         .offset(x: -2, y: 18)
                 }
-                if a.isNew && title != "new to you" {
-                    NewMark().frame(width: side - 16, height: side - 16, alignment: .topTrailing).padding(8)
-                }
             }
             .padding(.bottom, title == "new to you" ? S.pair : S.gap)
             Text(a.name).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2, reservesSpace: true)
-            Text("\(a.plays) \(a.plays == 1 ? "play" : "plays")").font(.zune(.footnote)).monospacedDigit().foregroundStyle(S.soft)
+            // New to him said with the plays, not in bold capitals over the cover (12-23, thing 8: white on a white cover).
+            Text("\(a.plays) \(a.plays == 1 ? "play" : "plays")" + (a.isNew && title != "new to you" ? " · new" : "")).font(.zune(.footnote)).monospacedDigit().foregroundStyle(S.soft)
         }
         .frame(width: side, alignment: .leading)
         }
@@ -388,7 +386,7 @@ struct YearsSection: View {
                             let waiting = y < reached
                             let dim = held != nil && held != y
                             VStack(spacing: 6) {
-                                Text(waiting ? "" : held == y ? number(v) : v > 0 ? compact(v) : "").font(.zune(.caption2, held == y ? .bold : .medium)).monospacedDigit()
+                                Text(waiting ? "" : held == y ? number(v) : v > 0 ? compact(v) : "").font(.zune(.caption2)).monospacedDigit()
                                     .foregroundStyle(held == y ? .white : S.soft).lineLimit(1).minimumScaleFactor(0.5).fixedSize(horizontal: held == y, vertical: false)
                                 if waiting {
                                     WaitingBar().frame(width: w, height: (g.size.height - 40) * 0.42)

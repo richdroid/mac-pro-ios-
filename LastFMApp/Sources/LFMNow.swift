@@ -461,7 +461,9 @@ struct DaySection: View {
             // The build's pose: an hour held, its songs showing.
             guard Pose.name == "scrub" else { return }
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            withAnimation(.snappy) { held = (21 - Store.shared.dayStart + 24) % 24 }
+            // The hour he played most in, so the still shows what holding an hour says (it held 9 PM, empty: "Nothing played").
+            let hours = Dictionary(grouping: store.today) { (Calendar.current.component(.hour, from: $0.date ?? Clock.now) - store.dayStart + 24) % 24 }
+            withAnimation(.snappy) { held = hours.max { ($0.value.count, -$0.key) < ($1.value.count, -$1.key) }?.key }
         }
         .onAppear {
             guard !landed else { return }
@@ -514,6 +516,8 @@ struct DaySection: View {
             Text(Self.hourLabel(hour)).font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft)
         }
         .padding(10)
+        // Black under it: the tall bars showed through its words.
+        .background(Color.black.opacity(0.88))
         .wpButton()
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }

@@ -195,7 +195,7 @@ private struct ConnectBlock: View {
             Text("Scrobble what you play in Apple Music: live while the app is open, and caught up from your library's play counts when it opens again.")
                 .font(.zune(.body)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
             Button { account.connect() } label: {
-                Text(account.state == .waiting ? "Finish in Safari, then come back" : "Connect Last.fm")
+                Text(account.busy ? "connecting…" : account.state == .waiting ? "Finish in Safari, then come back" : "Connect Last.fm")
                     .font(.zune(.body)).foregroundStyle(.white)
                     .padding(.horizontal, 20).frame(minHeight: 44)
             }

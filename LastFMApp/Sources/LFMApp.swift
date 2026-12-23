@@ -47,6 +47,7 @@ struct LastFMApp: App {
                     if p == .active {
                         Store.shared.start(); Taste.shared.show(); Task { await Taste.shared.refresh() }
                         LFMAccount.shared.refresh()
+                        Loves.shared.resume()
                         if LFMAccount.shared.state == .waiting { Task { await LFMAccount.shared.finish() } }
                         Scrobbler.shared.start()
                         Task { await WidgetPush.register() }

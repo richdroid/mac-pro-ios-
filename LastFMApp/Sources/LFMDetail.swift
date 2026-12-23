@@ -87,9 +87,9 @@ struct PageLayout<Head: View, Rest: View>: View {
         }
         .modifier(BarFade(on: scrolled))
         // Behind the fade, not under it: the page's colour runs to every edge.
-        // A cover as ground (no artist photo) under a heavier scrim, so its art never fights the text (run 157 reviews: the
-        // polka-dot cover behind glass harbor's page); a photo, soft and dark already, keeps the light one.
-        .background { Backdrop(ref: ground ?? ref, moving: false, dim: (ground ?? ref)?.isPhoto == true ? 0.12 : 0.5) }
+        // The artist's photo, else the page's own cover as calm colour (PageGround, LFMCalm.swift): these pages were flat black
+        // beside hubs that weren't (a cover under a scrim of 0.92 + 0.5).
+        .background { PageGround(ref: ground ?? ref) }
         .onAppear { if ground == nil { ground = ref } }
         .onChange(of: ref?.key) { _, _ in if ground == nil { ground = ref } }
         .task(id: photoOf) { if let a = photoOf { await ArtistPhotos.shared.prepare(a) } }
@@ -204,8 +204,19 @@ struct PageHead<Byline: View>: View {
                         figures
                     }
                 } else if wide && !pane {
-                    // Beside the cover: what it is and his plays; under it, the rest across the page's width (one
-                    // column of seven beside it left 300 pt of nothing under the cover; review 2026-11-14, item 10).
+                    // An artist's or album's figures all stand beside the cover, two across, as tall as it is (12-23, thing 4: "a
+                    // void to the right of the cover", with the same six figures in a band of their own under it). A song has
+                    // its heart, artist, album and time there already, so its grid goes across the page under both.
+                    if noun != "songs" {
+                        HStack(alignment: .top, spacing: S.figures) {
+                            BigCover(ref: ref, zoom: nil).frame(width: 248, height: 248)
+                            VStack(alignment: .leading, spacing: S.inner) {
+                                byline()
+                                StoryFigures(story: story, noun: noun, extra: extra)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading).clearOfStrip()
+                        }
+                    } else {
                     VStack(alignment: .leading, spacing: S.section) {
                         HStack(alignment: .top, spacing: S.figures) {
                             BigCover(ref: ref, zoom: nil).frame(width: 280).enters(0)
@@ -215,6 +226,7 @@ struct PageHead<Byline: View>: View {
                             }
                         }
                         StoryFigures(story: story, noun: noun, extra: extra, part: .grid).clearOfStrip()
+                    }
                     }
                 } else if pane {
                     VStack(alignment: .leading, spacing: S.inner) {
@@ -437,7 +449,6 @@ struct ArtistPage: View {
         let median = LengthFill.shared.median
         early[name] = Task.detached(priority: .userInitiated) { await HistoryDB.pages.story(artist: name, median: median) }
     }
-    @State private var apple: URL?
     @State private var similar: [Entry] = []
     @State private var theirs: [Entry] = []
     @State private var mineOnTheirs: [String: Int] = [:]
@@ -452,7 +463,7 @@ struct ArtistPage: View {
         // (audit item 16; the artist page has no cover in front, so the cover is never behind itself).
         // ...and until the cover is known, the visit's ground: upright it went grey wash → black → purple as they landed
         // (run 107 gate, tap-artist-portrait 23.75-24.00 s).
-        PageLayout(ref: ArtistPhotos.shared.photo(name) ?? cover ?? Ground.hubs.pick?.ref, title: name) { wide in
+        PageLayout(ref: ArtistPhotos.shared.photo(name) ?? cover, title: name) { wide in
             // Richard, 11-27: "the artist page looks off". WP7/Zune's artist page: the name as the title (cut at the strip),
             // the photo as the ground, his own figures first (his plays, rank, first and last listened, time), then his
             // history with them, the songs, the albums, about, and who's related, as plain lists on the 12/24 grid.
@@ -461,7 +472,7 @@ struct ArtistPage: View {
                 // (audit item 10: the page assembled in four steps).
                 (info?.listeners.map(compact) ?? "–", "listeners"),
                 (info?.plays.map(compact) ?? "–", "plays on Last.fm"),
-            ], cover: false) { EmptyView() }
+            ]) { most }
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .artist, artist: name, album: cover?.album ?? "", image: cover?.url))) { EmptyView() }
         } rest: {
@@ -474,12 +485,24 @@ struct ArtistPage: View {
             // lines; the rest of Last.fm's list after it, so nothing the row showed is lost.
             MixView(artist: name, center: ref).padding(.horizontal, S.margin)
             Panorama(title: similar.count >= 3 ? "more like them" : "similar", items: similar.count >= 3 ? Array(similar.dropFirst(MixView.most)) : similar) { e in e.plays > 0 ? "You: \(plays(e.plays))" : "New to you" }
-            WaysOut(apple: apple, lastfm: info?.url.flatMap(URL.init(string:))).padding(.horizontal, S.margin)
+            WaysOut(what: .artist, artist: name, lastfm: info?.url.flatMap(URL.init(string:))).padding(.horizontal, S.margin)
             }
         }
         .task(id: name) { await load() }
         .onReceive(NotificationCenter.default.publisher(for: PullRefresh.name)) { _ in Task { await load() } }
         .task(id: name) { await ArtistPhotos.shared.prepare(name) }
+    }
+    // The album of theirs he plays most, whose cover leads the page (#67: the page had no picture at all in any posture; Last.fm
+    // has served none of artists since 2019, and the photo, when there is one, is the ground). A tap opens it.
+    @ViewBuilder private var most: some View {
+        if let c = cover, !c.album.isEmpty {
+            Opens(route: .album(name, c.album), seed: c) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(c.album).font(.zune(.title2, .light)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
+                    Text((story?.plays ?? 0) > 0 ? "the one you play most" : "their best known").font(.zune(size: 18)).foregroundStyle(Z.subtle).lineLimit(1)
+                }
+            }
+        }
     }
     @ViewBuilder private var topTracks: some View {
         let mine = story?.top ?? []
@@ -569,9 +592,8 @@ struct ArtistPage: View {
             if Task.isCancelled { return }
             sim[k] = sim[k].with(album: r.album, image: r.url)
         }
-        let link = await AppleMusic.shared.link(.artist, artist: name)
         guard !Task.isCancelled else { return }
-        withAnimation(.linear(duration: W8.fadeIn)) { similar = sim; apple = link }
+        withAnimation(.linear(duration: W8.fadeIn)) { similar = sim }
     }
 }
 
@@ -585,16 +607,16 @@ struct AlbumPage: View {
     init(artist: String, album: String) {
         self.artist = artist; self.album = album
         _story = State(initialValue: Self.kept[artist.lowercased() + "|" + album.lowercased()])
+        // The cover the row he pressed showed: there, and its colours the page's ground, in the first frame.
+        _image = State(initialValue: Seed.art[artist + "|" + album]?.url)
     }
     @State private var story: Story?
     @State private var info: AlbumInfo?
     @State private var image: String?
-    @State private var apple: URL?
     var body: some View {
         let ref = ArtRef(artist: artist, album: album, url: image)
-        // No artist photo: the visit's ground (Ground.hubs, one per visit), never the page's own cover behind its cover and
-        // never pitch black (audit item 16).
-        PageLayout(ref: ArtistPhotos.shared.photo(artist) ?? Ground.hubs.pick?.ref, title: album, photoOf: artist) { wide in
+        // No artist photo: the cover's own colours (PageGround), never the cover itself behind itself and never pitch black.
+        PageLayout(ref: ArtistPhotos.shared.photo(artist) ?? (image == nil ? nil : ref), title: album, photoOf: artist) { wide in
             PageHead(title: album, ref: ref, wide: wide, story: story, noun: "albums", extra: [
                 // Their places held from the first frame ("–" until Last.fm answers), so the grid never grows under him
                 // (audit item 10: the page assembled in four steps).
@@ -615,7 +637,7 @@ struct AlbumPage: View {
                 }
                 .padding(.horizontal, S.margin)
             }
-            WaysOut(apple: apple, lastfm: info?.url.flatMap(URL.init(string:))).padding(.horizontal, S.margin)
+            WaysOut(what: .album, artist: artist, title: album, lastfm: info?.url.flatMap(URL.init(string:))).padding(.horizontal, S.margin)
             }
         }
         .task(id: album) { await load() }
@@ -674,7 +696,7 @@ struct AlbumPage: View {
         if info == nil { let k = await AlbumInfo.load(artist: artist, album: album, keptOnly: true); if k.listeners != nil { info = k } }
         async let st = HistoryDB.pages.story(artist: artist, album: album, median: LengthFill.shared.median)
         async let inf = AlbumInfo.load(artist: artist, album: album)
-        image = await HistoryDB.pages.artURL(artist, album)
+        if let u = await HistoryDB.pages.artURL(artist, album) { image = u }
         let story0 = await st
         guard !Task.isCancelled else { return }
         // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
@@ -683,14 +705,11 @@ struct AlbumPage: View {
         Self.kept[artist.lowercased() + "|" + album.lowercased()] = story0
         PushTurn.shared.pageReady()
         let i = await inf
-        var link = ArtStore.shared.appleMusic(ArtRef(artist: artist, album: album, url: image ?? i.image))
-        if link == nil { link = await AppleMusic.shared.link(.album, artist: artist, title: album) }
         await afterPush(opened)
         guard !Task.isCancelled else { return }
         withAnimation(.linear(duration: W8.fadeIn)) {
             info = i
             if image == nil { image = i.image }
-            apple = link
         }
     }
 }
@@ -704,10 +723,9 @@ struct TrackPage: View {
     @State private var story: Story?
     @State private var info: TrackInfo?
     @State private var similar: [Entry] = []
-    @State private var apple: URL?
     var body: some View {
-        // As the album page: the artist's photo, else the visit's ground (audit item 16).
-        PageLayout(ref: ArtistPhotos.shared.photo(s.artist) ?? Ground.hubs.pick?.ref, title: s.title, photoOf: s.artist) { wide in
+        // As the album page: the artist's photo, else the cover's own colours.
+        PageLayout(ref: ArtistPhotos.shared.photo(s.artist) ?? s.art, title: s.title, photoOf: s.artist) { wide in
             PageHead(title: s.title, ref: s.art, wide: wide, story: story, noun: "songs", extra: [
                 (info?.listeners.map(compact) ?? "–", "listeners"),
                 (info?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) } ?? "–", "length"),
@@ -732,7 +750,7 @@ struct TrackPage: View {
                 }
                 .padding(.horizontal, S.margin)
             }
-            WaysOut(apple: apple, lastfm: (info?.url ?? s.url).flatMap(URL.init(string:))).padding(.horizontal, S.margin)
+            WaysOut(what: .song, artist: s.artist, title: s.title, lastfm: (info?.url ?? s.url).flatMap(URL.init(string:))).padding(.horizontal, S.margin)
             }
         }
         .task(id: s.id) { await load() }
@@ -749,7 +767,6 @@ struct TrackPage: View {
                         Text(s.artist).font(.zune(.title2, .medium)).foregroundStyle(.white).lineLimit(2).fliesName(s.artist, size: 22, .medium)
                     }
                 }
-                if info?.loved ?? s.loved { Image(systemName: "heart.fill").font(.zune(.title3)).foregroundStyle(S.accent).accessibilityLabel("Loved") }
             }
             .accessibilityHint("Opens the artist")
             if !s.album.isEmpty {
@@ -801,9 +818,8 @@ struct TrackPage: View {
             if e.image == nil, let c = await HistoryDB.reader.cover(of: e.artist) { e = e.with(album: c.album, image: c.url) }
             sim[k] = e
         }
-        let link = await AppleMusic.shared.link(.song, artist: s.artist, title: s.title)
         guard !Task.isCancelled else { return }
-        withAnimation(.linear(duration: W8.fadeIn)) { similar = Array(sim.prefix(8)); apple = link }
+        withAnimation(.linear(duration: W8.fadeIn)) { similar = Array(sim.prefix(8)) }
     }
 }
 
@@ -847,6 +863,12 @@ struct MoreText: View {
 struct BioPage: View {
     let artist: String
     @State private var text: String?
+    // Their most played cover (the page's picture and its ground's colours), their best known songs and who is like them, under
+    // or beside the words (12-23, #4: open upright the lower half stood empty, open flat all but one column).
+    @State private var cover: ArtRef?
+    @State private var known: [Entry] = []
+    @State private var like: [Entry] = []
+    init(artist: String) { self.artist = artist; _cover = State(initialValue: Seed.art[artist] ?? ArtistPage.kept[artist]?.cover) }
     @Environment(\.paneLayout) private var pane
     var body: some View {
         // Open flat a Windows 8.1 hub: the text in one column that stays on its side of the hinge (run 157 early review: the
@@ -854,15 +876,23 @@ struct BioPage: View {
         if pane {
             // Flowed into W8's reading columns across the screen, panning on as a hub does (run 173 review, #4: one column
             // at the left and two thirds of the screen empty), the licence at the end of the last.
-            let cols = text.map { Self.columns($0, height: Win.bounds.height) } ?? []
-            W8Hub(title: artist, sections: cols.isEmpty ? [Panel(0, "biography") { WPDots().padding(.horizontal, S.margin) }]
-                  : cols.enumerated().map { i, c in Panel(i, i == 0 ? "biography" : "") { column(c, last: i == cols.count - 1).padding(.horizontal, S.margin) } },
-                  width: { _ in 440 })
-            .background { Backdrop(ref: Seed.art[artist] ?? ArtRef(artist: artist, album: "", url: nil), dim: 0.35) }
+            W8Hub(title: artist, sections: panels, width: { _ in 440 })
+            .background { PageGround(ref: ArtistPhotos.shared.photo(artist) ?? cover) }
             .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .task { await load() }
         } else { phone }
+    }
+    private var panels: [Panel] {
+        let cols = text.map { Self.columns($0, height: Win.bounds.height) } ?? []
+        guard !cols.isEmpty else { return [Panel(0, "biography") { WPDots().padding(.horizontal, S.margin) }] }
+        var out = cols.enumerated().map { i, c in Panel(i, i == 0 ? "biography" : "") { column(c, last: i == cols.count - 1).padding(.horizontal, S.margin) } }
+        if !known.isEmpty { out.append(Panel(out.count, "best known songs") { rows(known) }) }
+        if !like.isEmpty { out.append(Panel(out.count, "more like them") { rows(like) }) }
+        return out
+    }
+    private func rows(_ es: [Entry]) -> some View {
+        VStack(spacing: 0) { ForEach(es) { e in EntryRow(e: e, showRank: false, context: "bio", trailing: e.plays > 0 ? nil : " ") } }.padding(.horizontal, S.margin)
     }
     private func column(_ ps: [String], last: Bool) -> some View {
         VStack(alignment: .leading, spacing: S.head) {
@@ -918,8 +948,36 @@ struct BioPage: View {
     }
     private func load() async {
         let i = await ArtistInfo.load(artist)
-        if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { text = i.bioFull ?? i.bio } } else { text = i.bioFull ?? i.bio }
+        // Off the network with nothing kept: said, never dots for ever.
+        let words = i.bioFull ?? i.bio ?? (i.listeners == nil ? "Last.fm isn't answering, so there's nothing to read here yet." : "Last.fm has no biography of \(artist) yet.")
+        let songs = Array(i.top.prefix(6))
+        if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { text = words; known = songs } } else { text = words; known = songs }
         PushTurn.shared.pageReady()
+        if cover == nil { let c = await ArtistArt.ref(artist); if c.url != nil { withAnimation(.linear(duration: W8.fadeIn)) { cover = c } } }
+        await ArtistPhotos.shared.prepare(artist)
+        let mine = await HistoryDB.reader.playsOf(artist: artist, tracks: songs.map(\.track))
+        let counts = await HistoryDB.reader.playsOf(artists: i.similar.prefix(6).map(\.name))
+        let c = cover
+        let k = songs.map { Entry(kind: .tracks, artist: $0.artist, album: c?.album ?? "", track: $0.track, plays: mine[$0.track.lowercased()] ?? 0, image: c?.url, rank: $0.rank) }
+        var l: [Entry] = []
+        for s in i.similar.prefix(6) { let r = await ArtistArt.ref(s.name); l.append(Entry(kind: .artists, artist: s.name, album: r.album, track: "", plays: counts[s.name.lowercased()] ?? 0, image: r.url)) }
+        guard !Task.isCancelled else { return }
+        withAnimation(.linear(duration: W8.fadeIn)) { known = k; like = l }
+    }
+    // Under the words: their best known songs, and who is like them, each with his own plays.
+    @ViewBuilder private var after: some View {
+        if !known.isEmpty { list("best known songs", known) }
+        if !like.isEmpty { list("more like them", like) }
+    }
+    private func list(_ head: String, _ es: [Entry]) -> some View {
+        VStack(alignment: .leading, spacing: S.pair) {
+            SectionHead(text: head)
+            VStack(spacing: 0) { ForEach(es) { e in EntryRow(e: e, showRank: false, context: "bio", trailing: e.plays > 0 ? nil : " ") } }
+        }
+        .padding(.horizontal, S.margin)
+    }
+    @ViewBuilder private var picture: some View {
+        if let c = cover { ArtView(c, px: 1000, corner: 0).frame(width: 200, height: 200) }
     }
     private var phone: some View {
         Page(capsRow: true) {
@@ -928,18 +986,15 @@ struct BioPage: View {
                     AppTitle(text: artist, besideBack: true)
                     HubTitle(text: "biography", size: 72)
                 }
-                if let text {
-                    VStack(alignment: .leading, spacing: S.head) {
-                        ForEach(Array(text.components(separatedBy: "\n\n").enumerated()), id: \.offset) { _, p in
-                            Text(p.trimmingCharacters(in: .whitespacesAndNewlines)).font(.zune(size: 20)).foregroundStyle(.white.opacity(0.92))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Text("From Last.fm. User-contributed text under the Creative Commons By-SA licence.")
-                            .font(.zune(size: 18.667)).foregroundStyle(S.soft).padding(.top, S.head)
+                if text != nil {
+                    VStack(alignment: .leading, spacing: S.inner) {
+                        picture
+                        paragraphs
                     }
                     .padding(.horizontal, S.margin)
                     .belowStripBox()
                     .transition(.opacity)
+                    after
                 } else {
                     WPDots().padding(.horizontal, S.margin)
                 }
@@ -947,13 +1002,9 @@ struct BioPage: View {
             // Open upright the small capitals on Back's row, as every capsRow page (run 164 review, #52).
             .padding(.top, TopBar.across() != nil ? 0 : S.head)
         }
-        .background { Backdrop(ref: Seed.art[artist] ?? ArtRef(artist: artist, album: "", url: nil), dim: 0.35) }
+        .background { PageGround(ref: ArtistPhotos.shared.photo(artist) ?? cover) }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            let i = await ArtistInfo.load(artist)
-            if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { text = i.bioFull ?? i.bio } } else { text = i.bioFull ?? i.bio }
-            PushTurn.shared.pageReady()
-        }
+        .task { await load() }
     }
 }

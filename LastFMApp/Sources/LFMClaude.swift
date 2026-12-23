@@ -327,7 +327,7 @@ struct TasteAsk: View {
                 if let e = t.askError { Text(e).font(.zune(.subheadline)).foregroundStyle(S.soft) }
                 ForEach(t.kept.asked.prefix(3), id: \.self) { a in
                     VStack(alignment: .leading, spacing: S.pair) {
-                        Text(a.q).font(.zune(.subheadline, .semibold)).foregroundStyle(S.soft)
+                        Text(a.q).font(.zune(.subheadline)).foregroundStyle(S.soft)
                         Text(a.answer).font(.zune(size: 20, .light)).foregroundStyle(.white.opacity(0.94)).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.top, S.pair)

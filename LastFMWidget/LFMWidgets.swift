@@ -723,17 +723,24 @@ struct WHeart: View {
     var body: some View {
         if entry.fromMusic, let s = entry.song, !s.title.isEmpty {
             let on = entry.loved ?? false
-            Button(intent: LoveSongIntent(artist: s.artist, title: s.title, love: !on)) {
-                Image(systemName: on ? "heart.fill" : "heart")
-                    .font(.system(size: size * 0.42, weight: .regular))
-                    .foregroundStyle(.white)
-                    .frame(width: size, height: size)
-                    .overlay { if ring { Circle().strokeBorder(.white, lineWidth: 2) } }
-                    .contentShape(Rectangle())
-                    .widgetAccentable()
-            }
-            .buttonStyle(.plain)
+            // A Toggle, not a Button: the system draws its new state at the press, while the intent is still asking Last.fm (up to
+            // 15 s), and draws the widget again from the truth when it ends or fails.
+            Toggle(isOn: on, intent: LoveSongIntent(artist: s.artist, title: s.title, love: !on)) { EmptyView() }
+                .toggleStyle(HeartToggle(size: size, ring: ring))
             .accessibilityLabel(on ? "Unlove" : "Love")
         }
+    }
+}
+private struct HeartToggle: ToggleStyle {
+    let size: CGFloat
+    let ring: Bool
+    func makeBody(configuration c: Configuration) -> some View {
+        Image(systemName: c.isOn ? "heart.fill" : "heart")
+            .font(.system(size: size * 0.42, weight: .regular))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .overlay { if ring { Circle().strokeBorder(.white, lineWidth: 2) } }
+            .contentShape(Rectangle())
+            .widgetAccentable()
     }
 }

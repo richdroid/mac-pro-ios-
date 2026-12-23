@@ -4,6 +4,7 @@ import SwiftUI
 import CoreText
 import AppIntents
 import CryptoKit
+import WidgetKit
 
 // Shared by the app and its widgets (and the CI gallery): the links a widget opens, and the few figures only his whole
 // history can give (the streak, his usual week), which the app hands the widgets.
@@ -122,6 +123,8 @@ struct PlayingFacts: Codable, Equatable {
     var yours: Int? = nil
     // Loved on Last.fm, as the app or the widget's heart last set it (nil: not known).
     var loved: Bool? = nil
+    // When that heart was pressed, so an older word never undoes a newer one.
+    var lovedAt: Double? = nil
 
     // Still on: playing, and not past its end (with a minute's grace for a pause the app didn't see).
     func current(now: Date = Date()) -> Bool {
@@ -317,7 +320,62 @@ struct LastFMSigner: Codable, Equatable {
     }
 }
 
-// The heart on the now-playing widget: loves (or unloves) the song shown, without opening the app.
+// What the widget's heart, Siri or a Shortcut loved or unloved, for the app to take up when it next comes to the front: the
+// app keeps its own word on each song for two days, so without this it went on showing the heart as it was before (and could
+// send it back). Newest press for each song only, two days at most, cleared on signing out. Same Keychain group as the facts.
+struct WidgetLoves: Codable, Equatable {
+    struct One: Codable, Equatable { var artist: String; var title: String; var loved: Bool; var at: Double }
+    var list: [One] = []
+
+    private static var base: [String: Any]? {
+        let prefix = (Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard let team = prefix.flatMap({ $0.isEmpty ? nil : Substring($0) }) ?? Bundle.main.bundleIdentifier?.split(separator: ".").first(where: { $0.count == 10 && $0.allSatisfy { $0.isUppercase || $0.isNumber } }) else { return nil }
+        return [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "local.macpro.LastFM.widgets", kSecAttrAccount as String: "loves",
+                kSecAttrAccessGroup as String: "\(team).local.macpro.LastFM.shared"]
+    }
+    static func read() -> [One] {
+        guard var q = base else { return [] }
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return [] }
+        return (try? JSONDecoder().decode(WidgetLoves.self, from: d))?.list ?? []
+    }
+    // The list with this press in it: the newest for its song, nothing older than two days.
+    static func adding(_ one: One, to list: [One], now: Double) -> [One] {
+        let same = { (x: One) in x.artist.lowercased() == one.artist.lowercased() && x.title.lowercased() == one.title.lowercased() }
+        if list.contains(where: { same($0) && $0.at > one.at }) { return list }
+        return list.filter { !same($0) && now - $0.at < 2 * 86400 } + [one]
+    }
+    static func add(_ one: One) {
+        guard var q = base, let d = try? JSONEncoder().encode(WidgetLoves(list: adding(one, to: read(), now: Date().timeIntervalSince1970))) else { return }
+        SecItemDelete(q as CFDictionary)
+        q[kSecValueData as String] = d
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(q as CFDictionary, nil)
+    }
+    static func clear() { if let q = base { SecItemDelete(q as CFDictionary) } }
+    // Last.fm said yes to a press made outside the app: kept for the app, and on the widget's own song.
+    static func confirmed(artist: String, title: String, loved: Bool, at: Double) {
+        add(One(artist: artist, title: title, loved: loved, at: at))
+        guard var f = PlayingFacts.read(), f.artist == artist, f.title == title, (f.lovedAt ?? 0) <= at else { return }
+        f.loved = loved; f.lovedAt = at
+        f.write()
+    }
+}
+
+enum LoveTrouble: Error, CustomLocalizedStringResourceConvertible {
+    case notConnected, noAnswer
+    var localizedStringResource: LocalizedStringResource {
+        switch self {
+        case .notConnected: return "Open the app and connect your profile first."
+        case .noAnswer: return "That didn't go through. Try again in a moment."
+        }
+    }
+}
+
+// The heart on the now-playing widget: loves (or unloves) the song shown, without opening the app. The widget's Toggle fills
+// the heart at the press; when Last.fm doesn't take it, this fails, so the widget is drawn again from what is really so.
 struct LoveSongIntent: AppIntent {
     static let title: LocalizedStringResource = "Love Song"
     static let description = IntentDescription("Loves or unloves a song on your music profile.")
@@ -328,11 +386,16 @@ struct LoveSongIntent: AppIntent {
     init() {}
     init(artist: String, title: String, love: Bool) { self.artist = artist; self.song = title; self.love = love }
     func perform() async throws -> some IntentResult {
-        guard let s = LastFMSigner.read() else { return .result() }
-        if await s.love(love, artist: artist, title: song), var f = PlayingFacts.read(), f.artist == artist, f.title == song {
-            f.loved = love
-            f.write()
+        let at = Date().timeIntervalSince1970
+        guard let s = LastFMSigner.read() else {
+            WidgetCenter.shared.reloadTimelines(ofKind: "now")
+            throw LoveTrouble.notConnected
         }
+        guard await s.love(love, artist: artist, title: song) else {
+            WidgetCenter.shared.reloadTimelines(ofKind: "now")
+            throw LoveTrouble.noAnswer
+        }
+        WidgetLoves.confirmed(artist: artist, title: song, loved: love, at: at)
         return .result()
     }
 }
@@ -343,10 +406,12 @@ struct LoveNowPlayingIntent: AppIntent {
     static let description = IntentDescription("Loves the song that's playing on your music profile.")
     init() {}
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let at = Date().timeIntervalSince1970
         guard let f = PlayingFacts.read(), f.current() else { return .result(dialog: "Nothing's playing.") }
         guard let s = LastFMSigner.read() else { return .result(dialog: "Open the app and connect your profile first.") }
         guard await s.love(true, artist: f.artist, title: f.title) else { return .result(dialog: "That didn't go through. Try again in a moment.") }
-        var g = f; g.loved = true; g.write()
+        WidgetLoves.confirmed(artist: f.artist, title: f.title, loved: true, at: at)
+        WidgetCenter.shared.reloadTimelines(ofKind: "now")
         return .result(dialog: "Loved \(f.title) by \(f.artist).")
     }
 }

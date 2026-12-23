@@ -196,6 +196,7 @@ struct DatePickPage: View {
                     Text("done").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 28).frame(height: 48).wpButton()
                 }
                 .buttonStyle(Press())
+                .modifier(FilmAim(name: "date-done"))
                 .padding(.horizontal, S.margin)
             }
         }
@@ -361,6 +362,7 @@ struct W8DateField: View {
 struct W8Month: View {
     @Binding var day: Int
     let from: Bool
+    @Environment(\.pageWidth) private var pageWidth
     var body: some View {
         let p = LocalDay.parts(day)
         let first = LocalDay.key(year: p.year, month: p.month, day: 1)
@@ -374,17 +376,23 @@ struct W8Month: View {
         let lo = min(day, other), hi = max(day, other)
         let today = LocalDay.today
         let names = cal.veryShortStandaloneWeekdaySymbols
-        let cell: CGFloat = 52, gap: CGFloat = 4
+        // Seven across the section, whatever its width (at 52 pt each the last column was cut in half open flat).
+        let gap: CGFloat = 4
+        let cell: CGFloat = min(52, max(36, ((pageWidth - 2 * S.margin - 6 * gap) / 7).rounded(.down)))
         VStack(alignment: .leading, spacing: 12) {
             Text("\(cal.monthSymbols[p.month - 1].lowercased()) \(String(p.year))").font(.w8UI(28, .light)).foregroundStyle(.white)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: gap), count: 7), alignment: .leading, spacing: gap) {
-                ForEach(0..<7, id: \.self) { i in
+                // Each kind of cell its own ids: a lazy grid takes one id once, and 0 to 6 were the weekday names, the blanks and
+                // the first days all at once, so the 1st to the 7th of every month were never drawn and couldn't be chosen.
+                ForEach((0..<7).map { "w\($0)" }, id: \.self) { w in
+                    let i = Int(w.dropFirst()) ?? 0
                     Text(names[(i + cal.firstWeekday - 1) % 7].lowercased()).font(.w8UI(13)).foregroundStyle(Z.subtle)
                         .frame(width: cell, alignment: .leading)
                 }
-                ForEach(0..<lead, id: \.self) { _ in Color.clear.frame(width: cell, height: cell) }
-                ForEach(0..<n, id: \.self) { i in
-                    let k = first + i
+                ForEach((0..<lead).map { "b\($0)" }, id: \.self) { _ in Color.clear.frame(width: cell, height: cell) }
+                ForEach((0..<n).map { "d\(first + $0)" }, id: \.self) { d in
+                    let k = Int(d.dropFirst()) ?? first
+                    let i = k - first
                     let plays = days[k] ?? 0
                     let ahead = k > today
                     Button { if !ahead { day = k } } label: {

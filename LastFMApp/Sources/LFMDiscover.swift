@@ -13,8 +13,6 @@ struct Rec: Codable, Hashable, Identifiable, Sendable {
     var image: String?
     var track: String?
     var trackListeners: Int?
-    // Why it's here when it isn't "because you play": who of his friends plays it.
-    var via: String? = nil
 }
 
 @MainActor @Observable final class DiscoverModel {
@@ -25,61 +23,6 @@ struct Rec: Codable, Hashable, Identifiable, Sendable {
     // The last try found nothing (Last.fm didn't answer): said so, with a way to try again, not a record turning for ever.
     private(set) var failed = false
     private var file: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(LastFM.shared.mock ? "discover-mock.json" : "discover.json") }
-    // What his friends play that he doesn't (Richard, 12-22: "recommendations and stuff, like things our friends are
-    // listening to"): each friend's month (user.getTopArtists, 1month) and what they're on now, weighted by rank and by how
-    // many of them play it, kept to artists he has played twice at most; the reason line names who.
-    private(set) var friendRecs: [Rec] = []
-    @ObservationIgnored private var friendDay = 0
-    @ObservationIgnored private var friendWorking = false
-    func friendsAppear() {
-        guard !friendWorking, friendDay != LocalDay.today || friendRecs.isEmpty else { return }
-        friendWorking = true
-        Task { await friendWork(); friendWorking = false }
-    }
-    static func friendsLine(_ f: [String]) -> String {
-        switch f.count {
-        case 0: return ""
-        case 1: return "\(f[0]) plays them"
-        case 2: return "\(f[0]) and \(f[1]) play them"
-        default: return "\(f[0]), \(f[1]) and \(f.count - 2) more play them"
-        }
-    }
-    private func friendWork() async {
-        await Friends.shared.load()
-        let heard = Friends.shared.heard
-        guard !heard.isEmpty else { return }
-        var who: [String: (name: String, friends: [String], score: Double)] = [:]
-        func add(_ name: String, _ friend: String, _ w: Double) {
-            guard !name.isEmpty else { return }
-            var cur = who[name.lowercased()] ?? (name, [], 0)
-            if !cur.friends.contains(friend) { cur.friends.append(friend) }
-            cur.score += w
-            who[name.lowercased()] = cur
-        }
-        // The most recently active first: the ones listening now lead.
-        for f in heard.prefix(12) {
-            add(f.artist, f.name, f.now ? 1.5 : 0.75)
-            guard let j = try? await LastFM.shared.call("user.gettopartists", ["user": f.name, "period": "1month", "limit": "15"], fresh: 86400, lane: .background) else { continue }
-            for (k, a) in j["topartists"]["artist"].array.enumerated() { add(a["name"].text, f.name, 0.5 + 1.0 / Double(k + 1)) }
-        }
-        // Shared between friends counts more than one friend's heavy rotation.
-        let ranked = who.values.map { ($0.name, $0.friends, $0.score * (1 + 0.5 * Double($0.friends.count - 1))) }.sorted { $0.2 > $1.2 }.prefix(40)
-        let counts = await HistoryDB.reader.playsOf(artists: ranked.map(\.0))
-        var list: [Rec] = ranked.compactMap { c in
-            let n = counts[c.0.lowercased()] ?? 0
-            guard n <= 2 else { return nil }
-            return Rec(name: c.0, because: [], score: c.2, plays: n, via: Self.friendsLine(c.1))
-        }
-        list = Array(list.prefix(10))
-        guard !list.isEmpty else { return }
-        withAnimation(.smooth) { friendRecs = list }
-        for i in list.indices {
-            let r = await ArtistArt.ref(list[i].name)
-            list[i].album = r.album; list[i].image = r.url
-            friendRecs = list
-        }
-        friendDay = LocalDay.today
-    }
     private init() {
         if !UserDefaults.standard.bool(forKey: "fresh"), !UserDefaults.standard.bool(forKey: "mockDown"), let d = try? Data(contentsOf: file), let o = try? JSONDecoder().decode([Rec].self, from: d) {
             recs = o
@@ -87,11 +30,12 @@ struct Rec: Codable, Hashable, Identifiable, Sendable {
         }
     }
     func appear() {
-        guard !working, day != LocalDay.today || recs.isEmpty else { return }
+        guard !working, day != LocalDay.today || recs.isEmpty || failed else { return }
         guard HistorySync.shared.complete || HistorySync.shared.coveredFrom < Int(Clock.now.timeIntervalSince1970) - 90 * 86400 else { return }
         working = true
         failed = false
-        Task { await work(); working = false; failed = recs.isEmpty }
+        // Failed: today's list couldn't be made (Last.fm gone). The last one stays up, and says which day it is from.
+        Task { await work(); working = false; failed = day != LocalDay.today }
     }
     private func work() async {
         let db = HistoryDB.reader
@@ -122,11 +66,17 @@ struct Rec: Codable, Hashable, Identifiable, Sendable {
             return Rec(name: c.name, because: c.because.sorted { $0.1 > $1.1 }.prefix(2).map(\.0), score: c.s, plays: n)
         }
         list = Array(list.prefix(16))
+        // Nothing found (Last.fm gone, or gone part way): the last list stays (it was cleared here before the check, so a
+        // first look off the network on a new day emptied the page he had).
+        guard !list.isEmpty else { return }
+        // Covers and songs already found stay with their artists while they are asked again.
+        let old = Dictionary(recs.map { ($0.id, $0) }) { a, _ in a }
+        for i in list.indices { if let o = old[list[i].id] { list[i].album = o.album; list[i].image = o.image; list[i].track = o.track; list[i].trackListeners = o.trackListeners } }
         withAnimation(.smooth) { recs = list }
         // Then their covers and a song of each to try, as they come.
         for i in list.indices {
             let r = await ArtistArt.ref(list[i].name)
-            list[i].album = r.album; list[i].image = r.url
+            if r.url != nil || list[i].image == nil { list[i].album = r.album; list[i].image = r.url }
             if let j = try? await LastFM.shared.call("artist.gettoptracks", ["artist": list[i].name, "limit": "3", "autocorrect": "1"], fresh: 86400, lane: .background) {
                 let tracks = j["toptracks"]["track"].array
                 let mine = await db.playsOf(artist: list[i].name, tracks: tracks.map { $0["name"].text })
@@ -136,8 +86,6 @@ struct Rec: Codable, Hashable, Identifiable, Sendable {
             }
             recs = list
         }
-        // Nothing found (Last.fm gone) isn't kept as today's list.
-        guard !list.isEmpty else { return }
         day = LocalDay.today
         UserDefaults.standard.set(day, forKey: LastFM.shared.mock ? "discover.day.mock" : "discover.day")
         if let d = try? JSONEncoder().encode(list) { try? d.write(to: file, options: .atomic) }
@@ -153,6 +101,7 @@ enum DiscoverParts {
             // list for one question, not a text list over the covered one; run 48 gate, blocker 6).
             if let picks = Taste.shared.on ? Taste.shared.kept.discovery?.data : nil, !picks.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {
+                    Away()
                     SectionHead(text: "artists for you", restatesHub: true)
                     VStack(spacing: S.figures) {
                         ForEach(picks, id: \.self) { p in
@@ -169,31 +118,26 @@ enum DiscoverParts {
                         VStack(spacing: S.figures) { ForEach(Array(more)) { r in ArtistRec(r: r, say: false) } }
                     }
                     FriendsPart()
+                    if m.failed, m.recs.isEmpty { FromYourOwn().padding(.top, S.inner) }
                 }
                 .padding(.horizontal, S.margin)
             } else if m.recs.isEmpty && m.failed {
-                VStack(spacing: S.inner) {
-                    Text("Last.fm isn't answering, so there's nothing to suggest yet.").font(.zune(.body)).foregroundStyle(.white).multilineTextAlignment(.center)
-                    Button("Try again") { m.appear() }
-                        .font(.zune(.body)).foregroundStyle(.white)
-                        .padding(.horizontal, 18).frame(minHeight: 44)
-                        .wpButton()
-                }
-                .frame(maxWidth: .infinity).padding(.vertical, S.section).padding(.horizontal, S.inner)
-                .background(.white.opacity(0.08), in: Rectangle())
-                .padding(.horizontal, S.margin)
+                VStack(alignment: .leading, spacing: S.section) { Away(); FriendsPart(); FromYourOwn(songs: 12) }
+                    .padding(.horizontal, S.margin)
             } else if m.recs.isEmpty {
-                // The first time only: a record turning on glass while the first list is found.
-                VStack(spacing: S.inner) {
-                    Image(systemName: "opticaldisc").resizable().scaledToFit().foregroundStyle(.white.opacity(0.4))
-                        .frame(width: 72).symbolEffect(.rotate, options: .repeating)
-                    Text(HistorySync.shared.complete || m.working ? "Finding artists like yours" : "Ready once your history is read")
-                        .font(.zune(.body)).foregroundStyle(.white)
+                // The first time only: said, with WP's dots, and his own to look at meanwhile.
+                VStack(alignment: .leading, spacing: S.section) {
+                    VStack(alignment: .leading, spacing: S.head) {
+                        Text(HistorySync.shared.complete || m.working ? "Finding artists like yours" : "Ready once your history is read")
+                            .font(.zune(size: 22, .light)).foregroundStyle(Z.subtle)
+                        if HistorySync.shared.complete || m.working { WPDots() }
+                    }
+                    FromYourOwn()
                 }
-                .frame(maxWidth: .infinity).padding(.vertical, S.section)
                 .padding(.horizontal, S.margin)
             } else {
                 VStack(alignment: .leading, spacing: S.head) {
+                    Away()
                     SectionHead(text: "artists for you", restatesHub: true)
                     let mixed = m.recs.contains { $0.plays > 0 }
                     VStack(spacing: S.figures) { ForEach(m.recs) { r in ArtistRec(r: r, say: mixed) } }
@@ -204,37 +148,38 @@ enum DiscoverParts {
         }
     }
 
-    // The first few of what his friends play that he hardly does, under his own recommendations (the friends page has all).
+    // The first few of what his friends played this week that he never has, under his own (the friends page has all).
     struct FriendsPart: View {
-        private var m: DiscoverModel { DiscoverModel.shared }
+        private var m: FriendPicks { FriendPicks.shared }
         var body: some View {
-            VStack(alignment: .leading, spacing: S.head) {
+            VStack(alignment: .leading, spacing: S.pair) {
                 Color.clear.frame(height: 0)
-                if !m.friendRecs.isEmpty {
-                    SectionHead(text: "your friends play").padding(.top, S.inner)
-                    VStack(spacing: S.figures) { ForEach(Array(m.friendRecs.prefix(4))) { r in ArtistRec(r: r, say: false) } }
+                if !m.artists.isEmpty {
+                    SectionHead(text: "your friends, this week").padding(.top, S.inner)
+                    VStack(spacing: 0) { ForEach(m.artists.prefix(5)) { p in FriendArtistRow(p: p) } }
                 }
             }
-            .task { m.friendsAppear() }
+            .onAppear { m.appear() }
         }
     }
 
-    // Discover's fourth page (WP's pivot holds four): artists his friends play that he hardly does, each with who plays them.
-    struct FromFriends: View {
+    // Last.fm away and today's list not made: whose it is and which day, over what was kept.
+    struct Away: View {
         private var m: DiscoverModel { DiscoverModel.shared }
-        private var friends: Friends { Friends.shared }
         var body: some View {
-            VStack(alignment: .leading, spacing: S.head) {
-                if m.friendRecs.isEmpty {
-                    Text(friends.heard.isEmpty ? "What the friends you follow on Last.fm play shows here." : "Reading what your friends play")
-                        .font(.zune(.title3, .light)).foregroundStyle(Z.subtle)
-                } else {
-                    SectionHead(text: "your friends play")
-                    VStack(spacing: S.figures) { ForEach(m.friendRecs) { r in ArtistRec(r: r, say: false) } }
+            if m.failed || (Store.shared.trouble && m.day != LocalDay.today) {
+                VStack(alignment: .leading, spacing: S.head) {
+                    Text((Net.shared.online ? "Last.fm isn't answering." : "You're offline.")
+                         + (m.recs.isEmpty || m.day == 0 ? " New ones come when it's back." : " These are from \(dayName(LocalDay.date(m.day)))."))
+                        .font(.zune(size: 19)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
+                    Button { m.appear() } label: {
+                        Text(m.working ? "asking…" : "try again").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 20).frame(height: 44).wpButton()
+                    }
+                    .buttonStyle(Press())
+                    .disabled(m.working)
                 }
+                .clearOfStrip()
             }
-            .padding(.horizontal, S.margin)
-            .task { m.friendsAppear() }
         }
     }
 
@@ -246,7 +191,11 @@ enum DiscoverParts {
                 // Nothing to show and Last.fm away: say so, as the other columns do, never a bare header (run 144 whole-app
                 // review, blocker 6: discover-down-open's "songs" empty).
                 if m.recs.allSatisfy({ $0.track == nil }), re.likeFavourites.isEmpty {
-                    TroubleNote(nothing: true).padding(.horizontal, S.margin).opacity(Store.shared.trouble ? 1 : 0)
+                    if m.failed || Store.shared.trouble {
+                        // (Under the hub's "for you", which has the note and "try again"; here what the phone itself can offer.)
+                        Text("Songs to try come when Last.fm is back.").font(.zune(size: 19)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin)
+                        FromYourOwn(songs: 12).padding(.horizontal, S.margin)
+                    }
                 }
                 Tries()
                 if !re.likeFavourites.isEmpty {
@@ -255,7 +204,7 @@ enum DiscoverParts {
                         VStack(spacing: 0) {
                             ForEach(re.likeFavourites) { e in
                                 VStack(alignment: .leading, spacing: 0) {
-                                    EntryRow(e: e, showRank: false, context: "likefav", trailing: "new")
+                                    EntryRow(e: e, showRank: false, context: "likefav", trailing: "new", music: true)
                                     if let b = e.because { Text("because you play \(b)").font(.zune(size: 17)).foregroundStyle(Z.subtle).lineLimit(1).padding(.leading, 60 + S.gap).padding(.bottom, 6) }
                                 }
                             }
@@ -287,23 +236,27 @@ struct ArtistRec: View {
     var say = true
     // How it sounds beside his artist, in a few words (Claude's picks).
     var why: String? = nil
+    // Its cover when the list came without one (Claude's picks that Last.fm's list doesn't hold had none, ever).
+    @State private var found: ArtRef?
+    private var art: ArtRef { r.image != nil ? ArtRef(artist: r.name, album: r.album, url: r.image) : found ?? ArtistArt.known(r.name) ?? ArtRef(artist: r.name, album: r.album, url: nil) }
     var body: some View {
-        // The way out sits under the words, in line with them: beside them it squeezed the reason to a sliver folded.
-        VStack(alignment: .leading, spacing: S.gap) {
-            Opens(route: .artist(r.name), zoom: "rec|\(r.id)") {
+        HStack(spacing: 4) {
+            Opens(route: .artist(r.name), zoom: "rec|\(r.id)", seed: art) {
                 HStack(spacing: S.inner) {
-                    ArtView(ArtRef(artist: r.name, album: r.album, url: r.image), px: 300, corner: 10).frame(width: 84).zoomSource("rec|\(r.id)")
+                    ArtView(art, px: 300, corner: 10).frame(width: 84).zoomSource("rec|\(r.id)")
                     // WP's two-line item (fidelity-audit-1214 F2/F26): the name light and large, one subtle line under it,
                     // no bold, never four lines; Claude's few words when there are some, else why it's here.
                     VStack(alignment: .leading, spacing: 2) {
                         Text(r.name).font(.zune(size: 30, .light)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
-                        Text(why.flatMap { $0.isEmpty ? nil : $0 } ?? r.via.flatMap { $0.isEmpty ? nil : $0 } ?? "because you play \(r.because.joined(separator: " and "))")
+                        Text(why.flatMap { $0.isEmpty ? nil : $0 } ?? "because you play \(r.because.joined(separator: " and "))")
                             .font(.zune(size: 19)).foregroundStyle(Z.subtle).lineLimit(2)
                     }
                     Spacer(minLength: 0)
                 }
             }
+            PlayRing(what: .artist, artist: r.name)
         }
+        .task(id: r.image) { if r.image == nil, found == nil { let a = await ArtistArt.ref(r.name); if a.url != nil { found = a } } }
         .card()
         .accessibilityElement(children: .contain)
     }
@@ -325,31 +278,8 @@ struct TrackRec: View {
                     Spacer(minLength: 0)
                 }
             }
-            // Apple Music is in the row's hold menu ("play in apple music"), not a lone glyph at its end (run 140 review).
+            PlayRing(what: .song, artist: s.artist, title: s.title)
         }
         .padding(.vertical, S.row / 2)
-    }
-}
-
-// Straight to Apple Music: the artist or song itself when Apple's store has it, else a search there.
-struct AppleMusicButton: View {
-    let what: AppleMusic.What
-    let artist: String
-    var title = ""
-    @Environment(\.openURL) private var openURL
-    var body: some View {
-        Button { Task { openURL(await AppleMusic.shared.link(what, artist: artist, title: title)) } } label: {
-            // Says where it goes: Apple's mark and "Music", not a bare note in a circle (review 2026-11-14, item 18).
-            // Still says where it goes (Apple's mark and "Music"), but as a quiet word at the row's end, not a pane of
-            // glass on every row (gate 1: ten identical pills were the least Zune thing on screen).
-            // One small glyph at the row's right (fable-audit-1209 fix 11: "Music" beside Apple's mark on every row was iOS
-            // inside a Windows page).
-            Image(systemName: "apple.logo")
-                .font(.system(size: 15)).foregroundStyle(.white.opacity(0.75)).fixedSize()
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(Press())
-        .accessibilityLabel("Open in Apple Music")
     }
 }

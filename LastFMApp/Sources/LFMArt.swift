@@ -462,9 +462,18 @@ struct ArtView: View {
             let p = Palette.from(name: ref.artist + ref.album)
             ZStack {
                 LinearGradient(colors: [p.vivid.color.opacity(0.85), p.deep.color], startPoint: .topLeading, endPoint: .bottomTrailing)
-                GeometryReader { g in
-                    Image(systemName: "opticaldisc").resizable().scaledToFit().foregroundStyle(.white.opacity(0.16))
-                        .frame(width: g.size.width * 0.42).position(x: g.size.width / 2, y: g.size.height / 2)
+                // No picture: the name on its own colour, as Windows Phone's music and people tiles stood without one (12-23,
+                // thing 7: "never a disc"). Only once it's known there is none to come (no address), so a list whose covers
+                // are on their way never flashes names; too small for words, the colour alone.
+                if ref.url == nil {
+                    GeometryReader { g in
+                        if g.size.width >= 60 {
+                            Text((ref.album.isEmpty ? ref.artist : ref.album).lowercased()).font(.zune(size: max(12, g.size.width * 0.17), .light)).foregroundStyle(.white.opacity(0.9))
+                                .lineLimit(3).minimumScaleFactor(0.6).multilineTextAlignment(.leading)
+                                .padding(g.size.width * 0.07)
+                                .frame(width: g.size.width, height: g.size.height, alignment: .bottomLeading)
+                        }
+                    }
                 }
             }
         }

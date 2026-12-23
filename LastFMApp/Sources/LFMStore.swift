@@ -237,6 +237,8 @@ struct Profile: Sendable, Equatable {
             dots.cancel()
         }
         if asking { withAnimation(.linear(duration: W8.fadeOut)) { asking = false } }
+        // The refresh he asked for that brought nothing says so, once; the lists stay as they were.
+        if failingSince != nil { PressNote.show(Trouble.why(nil) + " This is what it last said.") }
         Fresh.note("refresh", Date().timeIntervalSince(started) * 1000)
     }
 

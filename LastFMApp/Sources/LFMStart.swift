@@ -11,7 +11,7 @@ struct ProfileHub: View {
     @Environment(\.paneLayout) private var pane
     @Environment(\.horizontalSizeClass) private var size
     @State private var page: Int
-    init(start: Int) { self.start = start; _page = State(initialValue: min(max(start, 0), 2)) }
+    init(start: Int) { self.start = start; _page = State(initialValue: min(max(start, 0), 3)) }
     private var store: Store { Store.shared }
     private var sync: HistorySync { HistorySync.shared }
     private var links: Links { Links.shared }
@@ -20,7 +20,7 @@ struct ProfileHub: View {
             let sideways = g.size.width > g.size.height * 1.15
             if pane {
                 // Open flat, a Windows 8.1 hub under his name (fable-audit-1209 fix 3).
-                W8Hub(title: ProfileHead.name, sections: [Panel(0, "profile") { stats(wide: false) }, lately, story, friends], width: { $0 == 0 ? 440 : 520 })
+                W8Hub(title: ProfileHead.name, sections: [Panel(0, "profile") { stats(wide: false) }, lately, story, friends], width: { $0 == 0 ? 440 : 520 }, start: page)
             } else if pane {
                 FoldSplit {
                     Page {
