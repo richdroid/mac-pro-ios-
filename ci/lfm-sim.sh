@@ -260,6 +260,8 @@ hitches() {
   cp "$c/Library/Caches/hitches.txt" dist/hitches-$1.txt 2>/dev/null || echo "no hitch log: $1"
   # What the main thread was doing in each stall (LFMStalls.swift), named later by ci/lfm-stall-stacks.py.
   cp "$c/Library/Caches/stalls.txt" dist/stalls-$1.txt 2>/dev/null || true
+  # The launch's own steps (LaunchLog): app init, the first frame and what it showed, home drawn, the types resolved.
+  cp "$c/Library/Caches/launch-log.txt" dist/launch-$1.txt 2>/dev/null || true
 }
 
 # One film: name, display, seconds, then the app's own arguments; steps run while it records (STEPS="cmd:wait ...").
@@ -269,6 +271,7 @@ film() {
   local name=$1 display=$2 secs=$3; shift 3
   echo "== film $name $(date -u +%T)"
   hitches clear
+  local lc; lc=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null) && rm -f "$lc/Library/Caches/launch-log.txt"
   xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/lfm-$name.mp4 > /dev/null 2>&1 & REC=$!
   sleep 3
   xcrun simctl launch "$DEVICE" $APP -launchLog YES -hitchLog YES "$@"
@@ -285,6 +288,9 @@ film() {
       edgeslow) $D "$DEVICE" drag ${EX:-0.01} 0.5 0.85 0.5 2.5 || echo "drag failed";;
       # Closed and opened again, as he does: the second opening is the one that must be whole in its first frame.
       relaunch) xcrun simctl terminate "$DEVICE" $APP || true; sleep 1; xcrun simctl launch "$DEVICE" $APP -launchLog YES -hitchLog YES "$@";;
+      # Gone to the back, as he leaves it: another app in front for two seconds (the app keeps its picture of home for the
+      # next launch, LFMLaunch.swift; a terminate alone never puts it in the back), then the Home Screen.
+      away) xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null 2>&1; sleep 3; xcrun simctl terminate "$DEVICE" com.apple.Preferences > /dev/null 2>&1;;
       fling) $D "$DEVICE" drag ${X:-0.5} 0.8 ${X:-0.5} 0.25 0.12 || echo "drag failed";;
       flingback) $D "$DEVICE" drag ${X:-0.5} 0.25 ${X:-0.5} 0.8 0.12 || echo "drag failed";;
       pull) $D "$DEVICE" drag ${X:-0.5} 0.3 ${X:-0.5} 0.85 0.9 || echo "drag failed";;

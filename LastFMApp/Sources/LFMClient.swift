@@ -215,12 +215,25 @@ actor LastFM {
         }
         // (-mockDown YES: nothing kept either, so the build can shoot each screen's note for Last.fm gone.)
         if fresh > 0, !UserDefaults.standard.bool(forKey: "mockDown"), let (d, when) = DiskCache.read(ck), Date().timeIntervalSince(when) < fresh, let o = try? JSONSerialization.jsonObject(with: d) { return J(o) }
-        if let t = inFlight[ck] { return try await t.value }
-        let t = Task { try await self.fetch(method, params, keep ? ck : nil, lane: lane) }
-        inFlight[ck] = t
-        defer { inFlight[ck] = nil }
-        return try await t.value
+        do {
+            if let t = inFlight[ck] { return try await t.value }
+            let t = Task { try await self.fetch(method, params, keep ? ck : nil, lane: lane) }
+            inFlight[ck] = t
+            defer { inFlight[ck] = nil }
+            return try await t.value
+        } catch {
+            // Last.fm gone or busy: what it said last time, however old, for a caller that takes a kept answer at all (`fresh`),
+            // so a page shows its real lists and pictures rather than its empty state (the warden's ten, 7). A caller that asks
+            // for the truth now (fresh 0: what is on, a love just sent, the scrobbler's look before it sends) still hears that
+            // it failed.
+            if fresh > 0, !Self.bare, let (d, _) = DiskCache.read(ck), let o = try? JSONSerialization.jsonObject(with: d) { return J(o) }
+            throw error
+        }
     }
+    // The build's two ways of Last.fm being gone: -mockDown YES with nothing kept either (each screen's own note), and
+    // -mockAway YES with everything it had kept (what he would really see).
+    static var bare: Bool { UserDefaults.standard.bool(forKey: "mockDown") }
+    static var away: Bool { bare || UserDefaults.standard.bool(forKey: "mockAway") }
 
     private var waitingInteractive = 0
     // Last.fm allows 5 calls a second averaged over five minutes, so a burst is fine: a bucket of 6 that refills at 4.5 a
@@ -263,7 +276,7 @@ actor LastFM {
             // enough that the read lasts the whole film (at 90 ms the reading card was gone by the first frame, run 32).
             try? await Task.sleep(nanoseconds: UserDefaults.standard.bool(forKey: "mockSyncSlow") ? 400_000_000 : 12_000_000)
             // Last.fm gone (-mockDown YES): every call fails, so the build can shoot the app's notes for it.
-            if UserDefaults.standard.bool(forKey: "mockDown") { throw LFMError.http(503) }
+            if Self.away { throw LFMError.http(503) }
             let o = MockLastFM.shared.respond(method, params)
             if let ck, let d = try? JSONSerialization.data(withJSONObject: o) { DiskCache.write(ck, d) }
             return J(o)

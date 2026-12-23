@@ -142,21 +142,43 @@ struct Profile: Sendable, Equatable {
     @ObservationIgnored private var insightTask: Task<Void, Never>?
     @ObservationIgnored private var lastInsight = Date.distantPast
 
+    // What the last launch kept, read and decoded off the main thread while the app starts (#32: 81 samples of the launch in
+    // this init, probe 173: the kept replies' JSON, the insights', the hero's cover). Begun by the app's own init; the store
+    // waits for it, so what the first screen shows is exactly what it was.
+    private final class Kept: @unchecked Sendable {
+        var profile: Profile?, recent: (all: [Scrobble], when: Date)?, insights: Insights?, deep: Deep?
+    }
+    nonisolated private static let kept = Kept()
+    nonisolated private static let reading = DispatchWorkItem(qos: .userInitiated) {
+        if let (j, _) = LastFM.shared.kept("user.getinfo") { kept.profile = Profile.parse(j) }
+        if let (j, when) = LastFM.shared.kept("user.getrecenttracks", ["limit": "200", "extended": "1"]) {
+            let all = plays(j)
+            kept.recent = (all, when)
+            if let h = all.first { ArtStore.shared.warm(h.art, backdrop: false) }
+        }
+        kept.insights = Insights.kept(); kept.deep = Deep.kept()
+        _ = Loved.kept()
+    }
+    nonisolated static func preload() { DispatchQueue.global(qos: .userInitiated).async(execute: reading) }
+    nonisolated static func plays(_ j: J) -> [Scrobble] { j["recenttracks"]["track"].array.map(Scrobble.parse) }
+    nonisolated private static func playsOff(_ j: J) async -> [Scrobble] { plays(j) }
+
     init() {
         LaunchLog.mark("store init")
         defer { LaunchLog.mark("store ready") }
         _ = ArtStore.born
         // The last thing each screen showed, before anything is asked.
-        if let (j, _) = LastFM.shared.kept("user.getinfo") { profile = Profile.parse(j) }
+        Self.reading.wait()
+        profile = Self.kept.profile
         // A kept "now playing" is only believed if the reply is a few minutes old: from yesterday it opened on live bars
         // over a song long over until the first answer came (and kept them while Last.fm was away).
-        if let (j, when) = LastFM.shared.kept("user.getrecenttracks", ["limit": "200", "extended": "1"]) {
-            apply(j, hold: false)
+        if let (all, when) = Self.kept.recent {
+            apply(all, hold: false)
             if Date().timeIntervalSince(when) > Self.nowLasts { nowPlaying = nil }
             answered = when
         }
-        if let k = Insights.kept() { insights = k }
-        if let k = Deep.kept() { deep = k }
+        if let k = Self.kept.insights { insights = k }
+        if let k = Self.kept.deep { deep = k }
         // The hero's cover and backdrop from the disk before the first frame, so it opens on the picture, not its stand-in.
         if let h = hero { ArtStore.shared.warm(h.art, backdrop: false) }
         // His picture at the size his page draws it.
@@ -247,8 +269,10 @@ struct Profile: Sendable, Equatable {
             // The first look takes a full page (and is kept, for the next launch's first frame); after that, only the top.
             // A quick look takes the top only, and is used only if it meets the list already shown (nothing missed between).
             let j = try await LastFM.shared.call("user.getrecenttracks", ["limit": polled || quick ? "30" : "200", "extended": "1"], keep: !polled && !quick)
+            // Two hundred plays read off the main thread (run 180: Store.refresh 62 samples in the stalls).
+            let all = await Self.playsOff(j)
             if quick {
-                let played = j["recenttracks"]["track"].array.map(Scrobble.parse).filter { !$0.nowPlaying }
+                let played = all.filter { !$0.nowPlaying }
                 guard let oldest = played.last, latest.contains(where: { $0.id == oldest.id }) else { return }
             }
             if !quick { polled = true }
@@ -257,7 +281,7 @@ struct Profile: Sendable, Equatable {
             else if let r = resumedAt { Fresh.note("resume", Date().timeIntervalSince(r) * 1000) }
             resumedAt = nil
             let before = latest.first?.id, playingBefore = nowPlaying?.id
-            apply(j)
+            apply(all)
             // A new scrobble on screen: how long after Last.fm's own time for it.
             if let f = latest.first, f.id != before, before != nil, let d = f.date { Fresh.note("new", Date().timeIntervalSince(d) * 1000) }
             failingSince = nil
@@ -272,16 +296,15 @@ struct Profile: Sendable, Equatable {
                 if before != nil { await loadProfile(fresh: 60) }
             }
         } catch {
-            // (-mockDown YES: as if gone for a while already, so the build's shots show the note without waiting.)
-            if failingSince == nil { failingSince = Date().addingTimeInterval(UserDefaults.standard.bool(forKey: "mockDown") ? -30 : 0) }
+            // (-mockDown YES, -mockAway YES: as if gone for a while already, so the build's shots show the note without waiting.)
+            if failingSince == nil { failingSince = Date().addingTimeInterval(LastFM.away ? -30 : 0) }
             if let f = failingSince, Date().timeIntervalSince(f) > 25, !trouble { withAnimation(.smooth) { trouble = true } }
         }
     }
 
     // Only what changed is assigned, and with no animation of the store's own: every 12 s the whole app was told
     // everything had changed, inside a 0.45 s animation, and lists hitched under his finger (run 39 review, fault 7).
-    private func apply(_ j: J, hold: Bool = true) {
-        let all = j["recenttracks"]["track"].array.map(Scrobble.parse)
+    private func apply(_ all: [Scrobble], hold: Bool = true) {
         var now = all.first { $0.nowPlaying }
         let played = all.filter { !$0.nowPlaying }
         if now == nil, let was = nowPlaying, hold, missedNow < 1, played.first.map({ $0.artist == was.artist && $0.title == was.title }) != true {

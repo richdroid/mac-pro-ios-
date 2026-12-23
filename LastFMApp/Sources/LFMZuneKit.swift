@@ -1065,6 +1065,14 @@ enum Win {
         .zero
         #endif
     }
+    // The status line's height: the window's own top inset, no navigation bar in it. Nil before there is a window.
+    @MainActor static var top: CGFloat? {
+        #if canImport(UIKit)
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top
+        #else
+        nil
+        #endif
+    }
     // How far below this reader's frame the window goes on: the foot it must still cover.
     @MainActor static func foot(_ g: GeometryProxy) -> CGFloat {
         let w = bounds

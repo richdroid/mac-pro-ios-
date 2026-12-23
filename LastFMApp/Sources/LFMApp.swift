@@ -9,9 +9,17 @@ struct LastFMApp: App {
     @Environment(\.scenePhase) private var phase
     init() {
         LaunchLog.mark("app init")
+        // The types home is made of, then every page's, resolved off the main thread (LFMTypeWarm.swift).
+        TypeWarm.start(first: [HomeView.self, StartTiles.self, AlbumTiles.self, ArtistTiles.self])
+        // Home as he last saw it, for the first frame (LFMLaunch.swift).
+        #if canImport(UIKit)
+        LaunchPicture.preload()
+        #endif
         _ = FirstFrames.launching
         // The build's mock lives in an evening, so its day is full whatever hour the build runs.
         if LastFM.mockMode { Clock.pinEvening() }
+        // What the last launch kept, read for the store.
+        Store.preload()
         // The scrobbler's catch-up on background refresh: registered before launch ends, as BGTaskScheduler asks.
         Scrobbler.registerBackground()
         // Open flat, Segoe UI rather than Zune's face (F14).
@@ -35,9 +43,20 @@ struct LastFMApp: App {
         }
         #endif
     }
+    // Home made (`up`) and the app in front, in whichever order the two come at launch: held outside any view, so neither
+    // reads a copy from before the other.
+    @MainActor private enum Front { static var up = false, active = false }
+    @MainActor private func cameForward() {
+        Store.shared.start(); Taste.shared.show(); Task { await Taste.shared.refresh() }
+        LFMAccount.shared.refresh()
+        Loves.shared.resume()
+        if LFMAccount.shared.state == .waiting { Task { await LFMAccount.shared.finish() } }
+        Scrobbler.shared.start()
+        Task { await WidgetPush.register() }
+    }
     var body: some Scene {
         WindowGroup {
-            RootView()
+            LaunchGate(mounted: { Front.up = true; if Front.active { cameForward() } }) { RootView() }
                 // A fold or a turn runs over a still of the screen, the app held at its old size until the turn is over, then
                 // laid out once and cross-faded in (#40, P1: LFMTransit.swift PostureStill).
                 .modifier(PostureFreeze())
@@ -45,25 +64,27 @@ struct LastFMApp: App {
                 .preferredColorScheme(.dark)
                 .onChange(of: phase) { _, p in
                     if p == .active {
-                        Store.shared.start(); Taste.shared.show(); Task { await Taste.shared.refresh() }
-                        LFMAccount.shared.refresh()
-                        Loves.shared.resume()
-                        if LFMAccount.shared.state == .waiting { Task { await LFMAccount.shared.finish() } }
-                        Scrobbler.shared.start()
-                        Task { await WidgetPush.register() }
+                        // At launch, after home has been made (LaunchGate): the first frame waits for none of it.
+                        Front.active = true
+                        if Front.up { cameForward() }
                     } else if p == .background {
+                        Front.active = false
                         Store.shared.stop(); Scrobbler.shared.stop()
                         #if canImport(UIKit)
+                        LaunchPicture.shared.take()
                         Task { await MotionProbe.shared.flush() }
                         #endif
                     }
                 }
+                // Heard from the first frame, before home is made; RootView goes there once it is up.
+                .onOpenURL { Links.shared.open($0) }
                 // Start's sideways background made ready before any turn needs it (run 166 review item 6), and again for
                 // each new window size (a fold moves the app to the other display).
                 .background { Color.clear.onGeometryChange(for: CGSize.self) { $0.size } action: { _ in W8Warm.run() } }
                 .onAppear {
-                    LaunchLog.mark("root appeared"); Store.shared.start()
+                    LaunchLog.mark("root appeared")
                     #if canImport(UIKit)
+                    MemoryBudget.shared.start()
                     HitchLog.shared.start()
                     MotionProbe.shared.start()
                     #endif
@@ -243,9 +264,8 @@ struct RootView: View {
         .overlay { PinMenuLayer() }
         // WP's progress dots across the top edge while a refresh he asked for takes over half a second (Store.asking).
         .overlay(alignment: .top) { RefreshDots() }
-        // The short note when something he pressed didn't go through (LFMNote.swift).
+        // The short note when something he pressed didn't go through (PressNote, LFMTheme.swift).
         .overlay(alignment: .top) { PressNoteBar() }
-        .onOpenURL { links.open($0) }
         #if canImport(UIKit)
         .background { TouchHook().frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true) }
         #endif
@@ -273,7 +293,9 @@ struct RootView: View {
             withTransaction(t) { path = g }
         }
         .task {
-            let posed = RootView.posed()
+            // A link that opened the app, or the build's pose.
+            let posed = links.go ?? RootView.posed()
+            links.go = nil
             guard !posed.isEmpty else { return }
             try? await Task.sleep(nanoseconds: 120_000_000)
             var t = Transaction(); t.disablesAnimations = true

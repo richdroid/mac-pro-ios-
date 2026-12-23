@@ -133,7 +133,9 @@ extension Route {
             // showed a shrunken Back beside the real one; hiding the bar for a picture of the whole stack (2c75454) still
             // drew it in run 139 (hold-song-8/-10), so the picture is now of the page's own view.
             let page = nav.topViewController?.view ?? nav.view!
-            guard let snap = page.snapshotView(afterScreenUpdates: true) else { return }
+            // (As it is on the screen, as every push's picture is: asking for a fresh drawing first held the main thread up to
+            // 210 ms with the finger still down, run 180 hold-song 52.9.)
+            guard let snap = page.snapshotView(afterScreenUpdates: false) else { return }
             let holder = UIView(frame: nav.view.bounds)
             holder.backgroundColor = .black
             holder.isUserInteractionEnabled = false
