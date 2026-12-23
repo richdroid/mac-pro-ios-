@@ -638,14 +638,15 @@ struct SearchPage: View {
                 #if os(iOS)
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                     guard !KeyboardWarm.warming else { return }
-                    KeyboardMove.began(for: 1)
+                    KeyboardMove.began(for: 2)
                     keysComing = true
                     if focused { barAway = true }
                 }
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in KeyboardMove.began(for: 1); keysComing = false }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in KeyboardMove.began(for: 1.5); keysComing = false }
                 #endif
                 .onChange(of: focused) { _, on in
-                    KeyboardMove.began(for: on ? 1.5 : 1)
+                    // Long enough for a launch's first keyboard, which holds the main thread for a second before the page can move.
+                    KeyboardMove.began(for: on ? 3 : 1.5)
                     if on {
                         if keysComing { barAway = true }
                         else { Task { try? await Task.sleep(nanoseconds: 600_000_000); if focused { barAway = true } } }
