@@ -108,7 +108,9 @@ struct Totals: View {
         .task(id: HistorySync.shared.complete) {
             guard HistorySync.shared.complete else { own = nil; Totals.kept = nil; return }
             let c = await HistoryDB.reader.distinct(from: 0, to: Int(Int32.max))
-            if c.artists > 0 { Totals.kept = c; if own.map({ $0 != c }) ?? true { own = c } }
+            // What he is looking at stays for the visit; the next one opens on the new count (run 198: 5,259 songs turned into 5,277
+            // just after the page landed).
+            if c.artists > 0 { Totals.kept = c; if own == nil { own = c } }
         }
     }
 }
@@ -173,29 +175,31 @@ struct PaceCard: View {
                         Text(held.map { "by \(Self.dayName($0))" } ?? "plays so far").font(.zune(size: 18)).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .accessibilityElement(children: .combine)
-                    let up = p.delta >= 0
-                    VStack(alignment: .leading, spacing: S.pair) {
+                    // Nothing against a usual that isn't known ("↑ 0% more than usual by now" stood there a second while his weeks
+                    // were read, then 13%: run 198), and level said in words.
+                    let against = Against(now: p.now, usual: p.usual)
+                    if against.known { VStack(alignment: .leading, spacing: S.pair) {
                         HStack(spacing: 4) {
-                            Text(up ? "↑" : "↓").font(.zune(.title3))
-                            Text("\(Int((abs(p.delta) * 100).rounded()))%").font(.zune(size: 40, .light)).monospacedDigit()
+                            if let arrow = against.arrow { Text(arrow).font(.zune(.title3)) }
+                            Text(against.figure).font(.zune(size: 40, .light)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                         }
                         .foregroundStyle(.white)
-                        Text(up ? "more than usual by now" : "less than usual by now").font(.zune(size: 18)).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(against.words + " by now").font(.zune(size: 18)).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
                             .opacity(held == nil ? 1 : 0)
                             .overlay(alignment: .leading) {
                                 if let d = held { Text("usual \(number(p.usualBand[d].mid))").font(.zune(size: 18)).monospacedDigit().foregroundStyle(S.soft).fixedSize() }
                             }
                     }
-                    .accessibilityElement(children: .combine)
+                    .accessibilityElement(children: .combine) }
                     Spacer(minLength: 0)
                 }
                 Chart {
-                    ForEach(0..<7, id: \.self) { d in
+                    if p.usual > 0 { ForEach(0..<7, id: \.self) { d in
                         AreaMark(x: .value("Day", d), yStart: .value("Usual low", p.usualBand[d].lo), yEnd: .value("Usual high", p.usualBand[d].hi))
                             .foregroundStyle(.white.opacity(0.12)).interpolationMethod(.monotone)
                         LineMark(x: .value("Day", d), y: .value("Usual", p.usualBand[d].mid), series: .value("Series", "usual"))
                             .foregroundStyle(.white.opacity(0.45)).lineStyle(StrokeStyle(lineWidth: 1.5, dash: [3, 4])).interpolationMethod(.monotone)
-                    }
+                    } }
                     ForEach(Array(p.thisWeek.enumerated()), id: \.offset) { d, v in
                         LineMark(x: .value("Day", d), y: .value("This week", v), series: .value("Series", "now"))
                             .foregroundStyle(hero).lineStyle(StrokeStyle(lineWidth: 3.5, lineCap: .round)).interpolationMethod(.monotone)
@@ -238,7 +242,7 @@ struct PaceCard: View {
                 .accessibilityLabel("This week's plays by day against your usual week")
                 HStack(spacing: 16) {
                     legend(Rectangle().fill(hero).frame(width: 16, height: 4), "so far")
-                    legend(Rectangle().fill(.white.opacity(0.2)).frame(width: 16, height: 10), "usual, \(p.weeks) weeks")
+                    if p.usual > 0 { legend(Rectangle().fill(.white.opacity(0.2)).frame(width: 16, height: 10), "usual, \(p.weeks) weeks") }
                 }
                 .font(.zune(.caption)).foregroundStyle(S.soft)
                 }

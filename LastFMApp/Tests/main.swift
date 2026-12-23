@@ -977,7 +977,7 @@ do {
     check(R.first(need: 930, screen: 700, pitch: 60) == 16 && R.first(need: -400, screen: 700, pitch: 60) == 1 && R.first(need: 5000, screen: 700, pitch: 60) == 18 && R.first(need: 900, screen: 700, pitch: 0) == 1, "rows: the first frame's rows, however far down it was read")
     check(R.piece(was: 3, rows: 3, took: 0.060, aim: 0.040) == 3 && R.piece(was: 3, rows: 3, took: 0.400, aim: 0.040) == 2 && R.piece(was: 1, rows: 1, took: 1, aim: 0.040) == 1 && R.piece(was: 8, rows: 8, took: 0.001, aim: 0.040) == 8, "rows: a piece is one to eight")
     // Beside Back's box or not: a row far down made while the page is scrolled isn't taken for one at its top.
-    check(R.rest(209, scrolled: 0) == 209 && R.rest(209, scrolled: 230) == 209 && R.rest(-500, scrolled: 1500) == 1000 && R.rest(40, scrolled: 900) == 940, "rows: where a row rests, read with its page scrolled")
+    check(R.rest(209, origin: 20) == 229 && R.rest(280, origin: 110) == 390 && R.rest(280, origin: nil) == .infinity && !(R.rest(0, origin: nil) < 229), "rows: where a row rests is its place in the page, whatever the scroll, and far down until known")
 }
 
 // Figures side by side, time said short, the songs' two lists and the ask above the keys (LFMFigures.swift; run 198).
@@ -1063,6 +1063,14 @@ do {
     let g = T.ground(px, width: 30, height: 40, cols: 3, rows: 4)
     check(g.count == 48 && Array(g[0..<3]) == [40, 20, 20] && Array(g[44..<47]) == [60, 30, 30], "turn: the ground, no words", "\(g)")
     check(T.ground([], width: 30, height: 40, cols: 3, rows: 4).isEmpty, "turn: no picture, no ground")
+}
+
+// His week against his usual (LFMShared.swift; run 198: "↑ 0% more than usual by now" before his weeks were read).
+do {
+    let up = Against(now: 402, usual: 356), down = Against(now: 80, usual: 100), same = Against(now: 1001, usual: 1000)
+    check(!Against(now: 402, usual: 0).known && up.known, "usual: nothing said until it is known")
+    check(up.arrow == "↑" && up.figure == "13%" && up.words == "more than usual" && down.arrow == "↓" && down.figure == "20%" && down.words == "less than usual", "usual: more and less")
+    check(same.known && same.arrow == nil && same.figure == "level" && same.words == "the same as usual" && Against(now: 999, usual: 1000) == same, "usual: a difference of nothing is level, either way")
 }
 
 print("\(passed) passed, \(failed) failed")
