@@ -159,7 +159,7 @@ struct Lip: View {
                                 .foregroundStyle(failed ? TVLook.away : starting || landed != nil ? TVLook.accent : .white.opacity(0.7))
                                 // Beside its key the reason is made to fit, never cut.
                                 .lineLimit(1).minimumScaleFactor(failed ? 0.75 : 1)
-                                .transition(.wordsTurn)
+                                .transition(.barTurn)
                         }
                     }
                     // And for a moment after the start is let go, so the clock replaces "Loading…" as a cut, never drawn
