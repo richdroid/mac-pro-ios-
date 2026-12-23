@@ -17,14 +17,13 @@ struct HomeView: View {
     // there it drew a giant "ast.fm" cut at the top and left with no tiles (posture-home 24-62 s). Windows 8's hub is
     // the landscape form (audit item 3).
     @State private var short = false
+    @State private var lies = Lies()
     private var store: Store { Store.shared }
     var body: some View {
         // Which home is chosen in the same layout pass as the size it is for (run 172, prof-posture-home: chosen a pass later
         // through `short`, a turn laid the panorama out sideways at the new size first, then threw it away for the hub).
         GeometryReader { g in
-            let i = g.safeAreaInsets
-            let w = g.size.width + i.leading + i.trailing, h = g.size.height + i.top + i.bottom
-            if pane || (w > h && h < 500) {
+            if pane || lies.see(g).short {
                 // Open flat, the wide screen: a Windows 8 hub, not the phone's panorama (Richard, 11-26 on build 81: "look at
                 // a windows 8 metro app").
                 MetroHub(go: go)
@@ -35,7 +34,7 @@ struct HomeView: View {
         .opacity(HomeLeave.shared.cleared ? 0 : 1)
         .background {
             Color.clear.ignoresSafeArea()
-                .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height && $0.size.height < 500 } action: { short = $0 }
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { s in let now = lies.see(s).short; if short != now { short = now } }
         }
         // Home's entrance plays at launch only. Built any later (opened deep by a link or a build's pose, or made again by a
         // turn of the posture while a hub covers it), home is first seen under a Back, and there it must be whole at rest:

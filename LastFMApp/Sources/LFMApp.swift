@@ -537,14 +537,29 @@ extension EnvironmentValues {
 // beside a sideways WP now-playing pivot, two languages in one posture). Upright and folded stay WP's.
 private struct SidewaysPane<C: View>: View {
     @Environment(\.paneLayout) private var pane
-    @State private var sideways = { let b = Win.bounds.size; return b.width > b.height && b.height < 500 }()
+    @State private var sideways = { var r = LiesRule(); r.see(Win.bounds.size); return r.short }()
+    @State private var lies = Lies()
     @ViewBuilder let content: () -> C
     var body: some View {
         content()
             .environment(\.paneLayout, pane || sideways)
             .background {
                 Color.clear.ignoresSafeArea()
-                    .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height && $0.size.height < 500 } action: { sideways = $0 }
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { s in
+                        let short = lies.see(s).short
+                        if sideways != short { sideways = short }
+                    }
             }
+    }
+}
+
+// The rule (LiesRule) kept by a view that reads its own size: the same answer in the layout pass that asks, keyboard up or not.
+@MainActor final class Lies {
+    private var rule = LiesRule()
+    func see(_ s: CGSize) -> LiesRule { rule.see(s, window: Win.bounds.size); return rule }
+    // A size read inside the safe area.
+    func see(_ g: GeometryProxy) -> LiesRule {
+        let i = g.safeAreaInsets
+        return see(CGSize(width: g.size.width + i.leading + i.trailing, height: g.size.height + i.top + i.bottom))
     }
 }
