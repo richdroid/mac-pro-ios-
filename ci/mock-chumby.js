@@ -955,7 +955,7 @@ function chumbyScene(q, s) {
 //                 the only thing that helps. awaystop, awaypause: the throw is taken and plays at 3.2 s, its line goes silent at
 //                 1.5 s and every other with it (the phone in his pocket) until GET /<scene>/back, when they are all dead and
 //                 the film has been stopped, or paused, at the TV: nothing may start. restart: the Mac goes 1.8 s in and comes
-//                 back knowing nothing, the link already out and playing at 6.5 s: one "start", and it lands. falready: another
+//                 back knowing nothing, the link already out and playing at 12 s, as his starts do: one "start", and it lands. falready: another
 //                 stream of Heat goes with `switch` and is played in its place; the same one is answered alreadyOn.
 //   /real         The real bridge's quirks, not the sample's perfect answers (Richard, 2026-11-05: bugs on his TV never
 //                 showed here). A Stremio episode playing from 0:00 with no length for its first 20 s, then the catalogue's
@@ -1280,7 +1280,7 @@ function tvFlickStart(kind, q, s, path, json) {
     // Back from his pocket: the film he had put on, stopped or paused at the TV.
     if (st.left) { v.app = st.left === 'paused' ? 'com.stremio.one' : 'com.google.android.tvlauncher'; if (st.left === 'paused') v.session = { ...film, playing: false, position: 1500000 }; if (st.result && now - st.endedAt < 30000) v.lastStart = { result: st.result, token: st.token, at: st.endedAt }; return json(v); }
     // Restarted in the middle: it knows nothing of the start, and the link that had gone out plays all the same.
-    if (kind === 'restart' && st.forgot) { v.app = 'com.stremio.one'; if (now - st.sent > 6500) v.session = { ...film, playing: true, position: now - st.sent - 6500 }; return json(v); }
+    if (kind === 'restart' && st.forgot) { v.app = 'com.stremio.one'; if (now - st.sent > 12000) v.session = { ...film, playing: true, position: now - st.sent - 12000 }; return json(v); }
     const t = st.sent ? now - st.sent : -1;
     const playAt = st.playAt || (kind === 'slow' ? 9000 : 3200);
     // other: another film on the TV, playing on until the thrown one's player comes; the Mac's status still carries how the

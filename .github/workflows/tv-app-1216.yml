@@ -235,9 +235,22 @@ jobs:
           # And after a landing the card's chip stays on the TV's side, and the lip's last word is the time left (gates on r34).
           if land:
               after = hand[hand.index(' haptic landing'):]
+              chips = re.findall(r' chip .* -> (.+?) at ', hand)
+              if re.match(r'(flick|throw|stream-throw|switch|episode)-', name) and chips and chips[-1] != 'on the TV': print('%s: the film is on and the card says otherwise at the end (%s)' % (name, chips[-1]))
               if re.search(r'chip on the TV -> (card|starting)', after): print('%s: the card let go of "Playing on the TV" after the landing' % name)
               lip = re.findall(r'lip says "(.*)"', hand)
               if lip and not re.search(r'left$', lip[-1]) and not re.match(r'(shelf-nogot|pagerow|episode|calloff)', name): print('%s: the lip ends on "%s", not the time left' % (name, lip[-1]))
+          # A thrown card leaves the screen whole: its bottom edge, as drawn, above the display's top as the flight ends.
+          for e in [e for r in rows if r.get('what') == 'timing' for e in r['body'].get('events', []) if ' thrown ' in str(e.get('name', '')) and str(e['name']).startswith('feel ')]:
+              m = re.search(r' edge=(-?\d+)', e['name'])
+              if not m: print('%s: nobody measured where the thrown card went' % name)
+              elif int(m.group(1)) >= 0: print('%s: the thrown card stopped with %s pt of it on the screen' % (name, m.group(1)))
+          # Another stream goes at the spot he is at: the time left on the lip as he let go (Heat is 170 min here).
+          if name.startswith('switch-stream'):
+              before = re.findall(r'lip says "(?:.* )?(\d+) min left"', hand.split(' send play-stream')[0])
+              spot2 = next((r['body'].get('resume') for r in rows if r.get('what') == 'play-stream'), None)
+              if not before or spot2 is None or abs((1 - spot2) * 170 - int(before[-1])) > 1.5: print('%s: sent at %s, the lip said %s min left' % (name, spot2, before[-1:] or 'nothing'))
+          if name.startswith('shelf-lost-again') and '(try again' not in hand: print('%s: "Try again" was never pressed' % name)
           if re.match(r'away-', name) and land: print('%s: a landing was felt for a film he had left' % name)
           if len(land) > 1: print('%s: %d landings felt, one wanted' % (name, len(land)))
           spot = os.environ.get('SPOTAT')
@@ -512,7 +525,7 @@ jobs:
                 # "Already on the TV". H2: an episode chosen on the show's page and thrown over the one playing.
                 AWAY=38 STARTS=1 AFTER=12 flickfilm away-stopped-$p fawaystop $d 0 -0.25 0.10 0
                 AWAY=38 STARTS=1 AFTER=12 flickfilm away-paused-$p fawaypause $d 0 -0.25 0.10 0
-                STARTS=1 flickfilm flick-restart-$p frestart $d 0 -0.25 0.10 0
+                STARTS=1 AFTER=20 flickfilm flick-restart-$p frestart $d 0 -0.25 0.10 0
                 STARTS=1 SPOT=stream flickfilm switch-stream-$p falready $d 0 -0.25 0.10 0
                 STARTS=0 AFTER=6 flickfilm flick-already-$p falready $d 0 -0.25 0.10 0
                 FLICK_EXTRA="-openEpisodes YES -chooseEpisode 4" POSE=realseries SETTLE=4 AFTER=20 flickfilm episode-over-$p real $d 0 -0.25 0.10 0

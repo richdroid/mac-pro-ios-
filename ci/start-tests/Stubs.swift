@@ -18,7 +18,7 @@ struct MediaItem: Hashable {
     }
 }
 struct StremioStream: Hashable {
-    var token: String, description = "", quality: String? = "1080p", dubbed: Bool? = nil, stalled: Bool? = nil
+    var token: String, name = "", description = "", quality: String? = "1080p", dubbed: Bool? = nil, stalled: Bool? = nil
     var isPick: Bool { token.isEmpty }
 }
 struct StremioEpisode: Hashable { let id: String, season: Int, episode: Int, name: String, thumb: String }
@@ -51,7 +51,7 @@ enum FlickReceipt {
 }
 @MainActor enum FlickAttempt { static func takeReceipt() -> [String: Any]? { ["id": UUID().uuidString, "title": "Heat"] } }
 @MainActor final class StreamCache { static let shared = StreamCache(); func forget(type: String, imdb: String, video: String) {}; func streams(type: String, imdb: String, video: String, again: Bool) async -> [StremioStream]? { nil } }
-@MainActor enum ShelfSend { static var restart: String?; static func best(_ l: [StremioStream], avoid: Set<String> = []) -> StremioStream? { l.first } }
+@MainActor enum ShelfSend { static var restart: String? }
 @MainActor final class TitleState {}
 
 struct TVStatus: Equatable {
@@ -86,6 +86,7 @@ enum TVBridge {
     @MainActor static var reachable = Reach.up(starting: false, seen: false)
     @MainActor static func reach(id: String?, imdb: String?, timeout: TimeInterval = 4) async -> Reach { reachable }
     @MainActor static func status(timeout: TimeInterval) async -> TVStatus? { tv }
+    @MainActor static func post(_ p: String, _ b: [String: Any], timeout: Double = 5) async throws -> Data { Data() }
     // "got" opens the line, as the real one's first word does; every other word is a step.
     @MainActor static func playStream(_ body: [String: Any], timeout: TimeInterval = 60, opened: @escaping @MainActor (Bool) -> Void, phase: @escaping @MainActor (String) -> Void) async throws -> Data {
         let s = Send(n: sends.count + 1, body: body)
@@ -96,39 +97,45 @@ enum TVBridge {
     }
 }
 
-// The model's own state, and what it was told to say or feel, in order.
+// What he feels: each landing and each failure, in order.
+@MainActor enum HandFeel { static var felt: [String] = []; static func landing(_ w: String) { felt.append("landed") }; static func failed(_ w: String) { felt.append("failed") } }
+
+// The model's own state. Everything a start goes through is the app's own (extract.py); here is what lies around it: no
+// flight to wait for, no picture, and a reading that is the TV as the test has it now, followed as publish follows one.
 @MainActor final class TVModel {
     struct Starting: Equatable {
         var title: String, art = "", line: String? = nil, phase: String? = nil, since = Date(), failed = false, played = false, landed = false, switching = false, token: String? = nil
-        var note: String? = nil, againWhy: String? = nil, unheard = false, lands: String? = nil
+        var phaseAt = Date(), tryKind: String? = nil, tries = 1, note: String? = nil, againWhy: String? = nil, unheard = false, lands: String? = nil, was = ""
     }
     enum Resend { case press, join }
     static weak var current: TVModel?
-    static let unreachedWord = "Can’t reach the TV", lostWord = "That didn’t reach the TV"
-    var said: [String] = []
-    var starting: Starting?, startingTarget: FlickTarget?, shelfStart: Task<Void, Never>?, resend: ((Resend) -> Void)?
-    var status: TVStatus? { TVBridge.tv }
-    var staleStatus = false, reachable = true, endedLost = false, played: UUID?, away = false, unheard = false
+    static let unreachedWord = "Can’t reach the TV", lostWord = "That didn’t reach the TV", coveredWord = "Something else is on"
+    var starting: Starting?, startingTarget: FlickTarget?, startingAvoid: Set<String> = [], shelfStart: Task<Void, Never>?, resend: ((Resend) -> Void)?
+    var status: TVStatus?, staleStatus = false, reachable = true, endedLost = false, startOpen = false, away = false, mirrorLive = true
     var heardAs: (imdb: String, video: String?, mark: String)?, failure: (id: UUID, at: Date)?, tvReadAt = Date.distantPast
+    var landedToken: String?, landWait: UUID?, landingDue: Date?, playedLineage: UUID?, readFirstFor: UUID?, startEndedAt = Date.distantPast, rejoinedAt = Date.distantPast
+    var unheardEnd: (imdb: String, video: String?, token: String?, at: Date, item: MediaItem?, again: () -> Void)?
     var videoIsCurrent: Bool { status?.session != nil }
     static func mark(_ s: TVStatus.Session) -> String { s.description.joined() }
-    func beginStart(_ s: Starting, target: FlickTarget) { shelfStart?.cancel(); startingTarget = target; starting = s; played = nil; endedLost = false }
+    func whenLanded(_ f: @escaping () -> Void) { f() }
     func standIn(_ a: String) {}
-    func startPhase(_ p: String) { starting?.phase = p }
-    func startPlayed(_ w: LandRule.Word) { guard starting?.landed == false else { return }; said.append("landed"); starting?.landed = true; starting?.played = true; played = startingTarget?.lineage }
-    func hasPlayed(_ l: UUID) -> Bool { played == l }
+    func holdPlay(_ on: Bool) {}
+    func setMirror(_ on: Bool) {}
     func wasAway(since d: Date) -> Bool { away }
-    func load() async { tvReadAt = Date() }
-    func playsNow(_ item: MediaItem, tries: Int = 3) async -> Bool { for _ in 0..<tries { await load(); if isPlayingOnTV(item, .stremio) { return true }; try? await Task.sleep(nanoseconds: 60_000_000) }; return false }
-    func sameUnheard(_ item: MediaItem, token: String) -> Bool { unheard }
-    private func end(_ s: String) { said.append(s); starting = nil }
-    func endQuietly() { end("quiet") }
-    func clearStart() { end("quiet") }
-    func startLost() { endedLost = true; end("lost") }
-    func startForgotten() { endedLost = true; end("forgotten") }
-    func startUnreached() { end("unreached") }
-    func startTVDown(_ r: String?) { end("down \(r ?? "touch")") }
-    func startCovered() { end("covered") }
-    func failStart(_ r: String) { end("failed \(r)") }
-    func startFailed(tokens: [String]) { end("didn’t start") }
+    // A reading taken now says when: a film left alone keeps the time the test gave it.
+    func load() async {
+        var s = TVBridge.tv
+        if s.session != nil, s.session?.sampledAt == nil { s.session?.sampledAt = Date().timeIntervalSince1970 * 1000 }
+        let changed = s != status
+        status = s; tvReadAt = Date()
+        if changed { followStart(s) }
+        rejoinIfStarting(s)
+        #if !OLD
+        settleFailure(s)
+        #endif
+        landIfNamed()
+    }
 }
+#if OLD
+extension TVModel { func hasPlayed(_ l: UUID) -> Bool { playedLineage == l }; func startForgotten() {}; func failureStands() {} }
+#endif
