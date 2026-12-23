@@ -1190,7 +1190,14 @@ function tvFlickStart(kind, q, s, path, json) {
     if (t < 0 || (st.result && st.result !== 'ok')) v.app = 'com.google.android.tvlauncher';
     // A failing start (ffail) never reads as playing on its own clock: it ends in its error (12-15, gate A on bee4e25:
     // the status said playing at 3.2 s, before the 4 s failure, and the phone confirmed a start that failed).
-    else if (st.result === 'ok' || (t >= playAt && kind !== 'fail' && kind !== 'covered' && kind !== 'unreach' && kind !== 'tvdown')) { v.app = 'com.stremio.one'; v.session = { ...film, playing: true, position: Math.round((st.resume || 0) * film.duration) + Math.max(0, t - playAt) }; }
+    else if (st.result === 'ok' || (t >= playAt && kind !== 'fail' && kind !== 'covered' && kind !== 'unreach' && kind !== 'tvdown')) {
+      // What plays is what was thrown (round 33): the film by default, else the title the throw's receipt named, with its
+      // season and episode when it was an episode. Until now every start read as "Heat", so an episode thrown from a
+      // shelf was never named by the TV and its landing came by the late way out (r32 shelf-throw: "names it (late)").
+      const ep = /:(\d+):(\d+)$/.exec(st.video || '');
+      const named = st.title && st.title !== 'Heat' ? { description: [st.title], ...(ep ? { show: st.title, season: +ep[1], episode: +ep[2] } : {}) } : {};
+      v.app = 'com.stremio.one'; v.session = { ...film, ...named, playing: true, position: Math.round((st.resume || 0) * film.duration) + Math.max(0, t - playAt) };
+    }
     else { v.app = t >= 2000 ? 'com.stremio.one' : 'com.google.android.tvlauncher'; v.starting = { imdb: 'tt7654320', token: st.token, phase: st.phase || 'awake', since: st.sent }; }
     if (st.result && now - st.endedAt < 30000) v.lastStart = { result: st.result, token: st.token, at: st.endedAt };
     return json(v);
@@ -1228,7 +1235,7 @@ function tvFlickStart(kind, q, s, path, json) {
     // unreach: never answered and never begun. The socket is kept and nothing is written; the readings say nothing of it.
     if (kind === 'unreach') return;
     const begun = Date.now(), tokens = [b.token, ...(Array.isArray(b.fallbacks) ? b.fallbacks : [])].filter(x => typeof x === 'string').slice(0, 3);
-    Object.assign(st, { sent: begun, token: tokens[0] || '', result: '', endedAt: 0, phase: 'awake', resume: typeof b.resume === 'number' ? b.resume : 0 });
+    Object.assign(st, { sent: begun, token: tokens[0] || '', result: '', endedAt: 0, phase: 'awake', resume: typeof b.resume === 'number' ? b.resume : 0 , title: (b.receipt && b.receipt.title) || '', video: typeof b.video === 'string' ? b.video : '' });
     const steps = [];
     if (kind === 'tvdown') {
       // The Mac is there and the TV is not (the bridge's own 502 line): its reason, 1.5 s in.
