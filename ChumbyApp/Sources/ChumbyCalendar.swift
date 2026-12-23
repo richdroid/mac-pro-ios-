@@ -655,6 +655,8 @@ private struct PushedPage: ViewModifier {
     func body(content: Content) -> some View {
         content
             .seaList()
+            // A field on a pushed page (Calendar settings' words, a day's label) rests above the fade while it is typed in.
+            .typingPad()
             // Open in portrait the status bar and Back have the top to themselves, so the list's own top margin is left
             // off there, as on the tabs (TwoPane).
             .contentMargins(.top, size == .regular ? 0 : nil, for: .scrollContent)

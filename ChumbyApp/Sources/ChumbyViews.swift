@@ -421,17 +421,20 @@ struct TwoPane<L: View, R: View>: View {
         if panes {
             // Content only, side by side: navigation stays outside (HIG, "Arrangement views"). Pages and editors go over
             // the tab as the system's push or sheet, in every posture (Tinker's See all is the right pane, gate A 12-21).
-            FoldSplit {
-                List { Group { left }.listRowBackground(GlassRow()) }
+            // The keyboard comes up over the panes, never resizing them (12-23: the right pane jumped over the left one and
+            // slid back); each pane's list keeps its rows clear of it.
+            FoldSplit(underKeyboard: true) {
+                List { Group { left }.listRowBackground(GlassRow()) }.typingPad()
             } right: {
                 // A blank title row, so both panes start level.
-                PaneFader(faded: rightFaded) { List { if !rightTitled { PageTitle(" ") }; Group { right }.listRowBackground(GlassRow()) } }
+                PaneFader(faded: rightFaded) { List { if !rightTitled { PageTitle(" ") }; Group { right }.listRowBackground(GlassRow()) }.typingPad() }
             }
             .seaList()
             .animation(.snappy, value: model.unreachable)
         } else {
             // Open in portrait the status bar has the top to itself, so the list's own top margin is left off there.
             List { Group { left; right }.listRowBackground(GlassRow()) }
+                .typingPad()
                 .contentMargins(.top, size == .regular ? 0 : nil, for: .scrollContent)
                 // "Offline" (ReachRow) arriving or going moves the rows under it in one spring, never in one frame; the
                 // readings that decide it are left alone.
@@ -537,8 +540,42 @@ extension View {
 // The fade runs from the bar's top edge down its first 18 pt, so a card resting just above the bar is never touched.
 // The inset is read on the page itself: a reader inside the mask that ignores the safe area always saw 0, so the fade was
 // 0 pt tall and the words read through the bar anyway (r24/r25).
+// Typing (12-23). With the keyboard up the page's bottom inset is the keyboard's, so the fade above runs along the
+// keyboard's top edge, and that is just where iOS rests the field being typed in: its letters' feet were faded off
+// (gate A round 6, typing-openup 20.158-25.637). While the keyboard is up, each list on the page keeps the fade's height
+// and a little air clear above it (`typingPad`), so the field rests above the fade, whole.
+private struct TypingAirKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+extension EnvironmentValues { var typingAir: CGFloat { get { self[TypingAirKey.self] } set { self[TypingAirKey.self] = newValue } } }
+struct TypingPad: ViewModifier {
+    @Environment(\.typingAir) private var air
+    func body(content: Content) -> some View { content.safeAreaPadding(.bottom, air) }
+}
+// A field's row, brought clear of the keyboard once the keyboard has taken its room. Where iOS has already done it (one
+// column), the row is in view and nothing moves; two panes side by side, where the keyboard comes up over the panes, this
+// is what brings it up, to the middle of what is left.
+struct RevealsWhenTyping: ViewModifier {
+    @Environment(\.typingAir) private var air
+    @Environment(\.paneLayout) private var panes
+    let id: String, on: Bool, scroll: ScrollViewProxy
+    func body(content: Content) -> some View {
+        content.onChange(of: on && air > 0) { _, up in
+            guard up else { return }
+            Task { @MainActor in
+                // A beat later: the lists have the keyboard's room by then.
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                withAnimation(.snappy) { if panes { scroll.scrollTo(id, anchor: .center) } else { scroll.scrollTo(id) } }
+            }
+        }
+    }
+}
+extension View {
+    func typingPad() -> some View { modifier(TypingPad()) }
+    func revealsWhenTyping(_ id: String, on: Bool, in scroll: ScrollViewProxy) -> some View { modifier(RevealsWhenTyping(id: id, on: on, scroll: scroll)) }
+}
 struct TabBarFade: ViewModifier {
     static let fade: CGFloat = 18
+    // A bottom inset this tall is the keyboard's (the tab bar's is under 100 pt, the smallest keyboard over 200).
+    static let keyboardFrom: CGFloat = 160
     // A pushed page open in portrait: its rows also fade out under the top bar (Back and the clock), never scrolling sharp
     // against Back so a heading read as Back's label (designer, 11-11: "< Awake before it starts").
     var top = false
@@ -546,7 +583,12 @@ struct TabBarFade: ViewModifier {
     @State private var topInset: CGFloat = 0
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { inset = $0 }
+            .environment(\.typingAir, inset > Self.keyboardFrom ? Self.fade + 8 : 0)
+            // The keyboard's coming and going move the fade with it: set in one frame, everything under where the
+            // keyboard would be was gone before the keyboard had come up (typing-openup 19.195).
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { v in
+                if abs(v - inset) > 100 { withAnimation(.easeOut(duration: 0.25)) { inset = v } } else { inset = v }
+            }
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
             .mask {
             GeometryReader { _ in
@@ -3120,6 +3162,7 @@ struct TinkerTab: View {
     @Environment(\.colorScheme) private var scheme
     @State private var newAccount = ""
     @FocusState private var accountFocused: Bool
+    @FocusState private var addressFocused: Bool
     @State private var confirm: String?
     @State private var address = ""
     @State private var connection = false
@@ -3168,7 +3211,7 @@ struct TinkerTab: View {
 
     // The X widget's accounts and order. Folded it follows Night and alerts; open flat it heads the right pane's second card,
     // under The Chumby, the credit last.
-    @ViewBuilder var xWidget: some View {
+    @ViewBuilder func xWidget(_ scroll: ScrollViewProxy) -> some View {
         Section {
             ForEach(model.sys.tw, id: \.self) { h in
                 HStack(spacing: 12) {
@@ -3190,17 +3233,9 @@ struct TinkerTab: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .submitLabel(.done).onSubmit(addAccount)
                     .focused($accountFocused)
-                    // For the build's film (12-23): the keyboard up in this field, words typed, and down again; open upright it used to
-                    // throw the page to its top (PaneReader read the shorter window as turned sideways).
-                    .task {
-                        guard ChumbyModel.pose == "typing" else { return }
-                        try? await Task.sleep(nanoseconds: 5_000_000_000); accountFocused = true
-                        try? await Task.sleep(nanoseconds: 3_500_000_000)
-                        for c in "sample" { newAccount.append(c); try? await Task.sleep(nanoseconds: 180_000_000) }
-                        try? await Task.sleep(nanoseconds: 3_500_000_000); accountFocused = false; newAccount = ""
-                    }
             } icon: { Image(systemName: "plus.circle.fill").font(.body.weight(.semibold)).foregroundStyle(ChumbyPalette.acc(dark)) }
                 .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                .id("xaccount").revealsWhenTyping("xaccount", on: accountFocused, in: scroll)
             if let f = model.failed("twset") { FailNote(text: f) }
             Picker("Tweet order", selection: order.ticking()) {
                 ForEach(Self.orders, id: \.id) { Text($0.name).tag($0.id) }
@@ -3234,7 +3269,7 @@ struct TinkerTab: View {
                 NightSettings()
                 NotifySettings()
                 if ChumbyModel.pose != "backup" { BackupAlarmSettings() }
-                if !wide { xWidget }
+                if !wide { xWidget(scroll) }
                 } right: {
                 if pinsPane {
                     PinsList(edit: PinsNav.shared.edit, reading: $reading, pane: true)
@@ -3263,6 +3298,8 @@ struct TinkerTab: View {
                         TextField("http://chumby.local", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                             .submitLabel(.done)
                             .onSubmit { connect() }
+                            .focused($addressFocused)
+                            .id("chaddress").revealsWhenTyping("chaddress", on: addressFocused, in: scroll)
                         Button("Connect") { connect() }.disabled(address.isEmpty || address == model.address)
                         if let f = model.failed("connect") { FailNote(text: f) }
                     } label: {
@@ -3275,7 +3312,7 @@ struct TinkerTab: View {
                         .padding(.vertical, 2)
                     }
                 } header: { SectionHead(icon: "wrench.and.screwdriver.fill", text: "The Chumby") }
-                if wide { xWidget }
+                if wide { xWidget(scroll) }
                 Text("Black Chumby photo: Edward Yanquen, Wikimedia Commons, CC BY 2.0, cut out and retouched. Octopus and wordmark: Chumby’s own artwork, from this device.").font(.caption2).foregroundStyle(.secondary).listRowBackground(Color.clear)
                 }
             }
@@ -3286,6 +3323,19 @@ struct TinkerTab: View {
                 await PoseClock.frames()
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 withAnimation(.snappy) { scroll.scrollTo("pinsall", anchor: .bottom) }
+            }
+            // For the build's films (-pose typing, 12-23): run from the page, never from the field's own row, which is below
+            // the fold folded and upright, so its task never began and both films were empty (gate A round 6). The page is
+            // taken to the field first; then the keyboard up in it, "sample" typed, the keyboard down and the field cleared.
+            .task {
+                guard ChumbyModel.pose == "typing" else { return }
+                await PoseClock.frames()
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                withAnimation(.snappy) { scroll.scrollTo("xaccount", anchor: .center) }
+                try? await Task.sleep(nanoseconds: 2_500_000_000); accountFocused = true
+                try? await Task.sleep(nanoseconds: 3_500_000_000)
+                for c in "sample" { newAccount.append(c); try? await Task.sleep(nanoseconds: 180_000_000) }
+                try? await Task.sleep(nanoseconds: 3_500_000_000); accountFocused = false; newAccount = ""
             }
         }
         .seaList()

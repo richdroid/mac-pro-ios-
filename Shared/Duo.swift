@@ -456,10 +456,33 @@ final class ScrollWatch {
 }
 struct FoldSeenSplit: Equatable { var ratio: CGFloat?; var gutter: CGFloat; var outer: CGFloat }
 // Two panes, in Apple's container: side by side when wide, stacked when tall, and clear of the fold when partly closed.
+// FoldSplit's underKeyboard: the content kept at the size it has without the keyboard (it is drawn over a view the
+// keyboard does resize, whose height, the room left above the keyboard, is handed back). Off, the content as it is.
+struct HeldUnderKeyboard: ViewModifier {
+    let on: Bool
+    @Binding var visible: CGFloat
+    func body(content: Content) -> some View {
+        if on {
+            Color.clear
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visible = $0 }
+                .overlay { content.ignoresSafeArea(.keyboard, edges: .bottom) }
+        } else { content }
+    }
+}
 // Lying flat it would split the area left of the side bars, putting the seam off the crease, so it's told where the hinge is.
 struct FoldSplit<L: View, R: View>: View {
     let left: L, right: R
-    init(@ViewBuilder _ left: () -> L, @ViewBuilder right: () -> R) { self.left = left(); self.right = right() }
+    // The keyboard comes up over the panes instead of resizing them (asked for by the app: the Chumby's tabs, 12-23).
+    // Resized by it, open on its side, the split laid its right pane out from the left pane's corner and slid it back
+    // across, printed over the left one, for about a third of a second (gate A round 6, typing-openup 19.195-19.443).
+    // So the split keeps the size it has without the keyboard, and each pane is told how much of its foot the keyboard
+    // covers as safe area, where its own list keeps its rows clear. Left off, nothing here changes.
+    var underKeyboard = false
+    init(underKeyboard: Bool = false, @ViewBuilder _ left: () -> L, @ViewBuilder right: () -> R) {
+        self.underKeyboard = underKeyboard; self.left = left(); self.right = right()
+    }
+    // The height left above the keyboard, read on a view the keyboard does resize (underKeyboard only).
+    @State private var visible: CGFloat = 0
     typealias Split = FoldSeenSplit
     // The split this page lays out by: the one it last read at rest with the crease in sight, for the size of page it
     // was read for. The fold is read in the view's own space, so while a page slides off (or the page under it slides
@@ -469,12 +492,18 @@ struct FoldSplit<L: View, R: View>: View {
     // worked out again as every push and pop began and again as it ended, both panes of it, on the main thread at the
     // moment the move should start (CI f7a119a: Status's two panes three times over in one pop).
     @State private var held: (key: String, split: Split)?
-    @MainActor final class Pending { var read: FoldSeenSplit?; var task: Task<Void, Never>? }
+    @MainActor final class Pending { var read: FoldSeenSplit?; var task: Task<Void, Never>?; var restBottom: CGFloat = 0 }
     @State private var pending = Pending()
     var body: some View {
         #if os(iOS)
         if #available(iOS 27.1, *) {
             GeometryReader { g in
+                // How much of the split's foot the keyboard covers: what it has, less what is left above the keyboard.
+                // Should the keyboard's part of the safe area reach the panes all the same, they keep that much clear
+                // already, and only the rest is added.
+                let lift: CGFloat = underKeyboard && visible > 0 && g.size.height - visible >= 1 ? g.size.height - visible : 0
+                let _ = { if lift == 0 { pending.restBottom = g.safeAreaInsets.bottom } }()
+                let under: CGFloat = lift == 0 ? 0 : max(0, lift - max(0, g.safeAreaInsets.bottom - pending.restBottom))
                 let wide = g.size.width > g.size.height
                 let folded = !g.reservedRegions(kind: .division).isEmpty
                 let crease = g.reservedRegions(kind: .division, options: .includeInactive).first?.frame
@@ -542,10 +571,12 @@ struct FoldSplit<L: View, R: View>: View {
                 let twoPanes = wide
                 ArrangementView {
                     left.environment(\.paneOuter, use.outer).padding(.leading, use.outer).padding(.trailing, use.gutter)
+                        .safeAreaPadding(.bottom, under)
                         .scrollIndicators(twoPanes ? .hidden : .automatic, axes: .vertical)
                         .splitArrangementLayoutRatio(use.ratio)
                 } secondary: {
                     right.padding(.leading, use.gutter)
+                        .safeAreaPadding(.bottom, under)
                         .scrollIndicators(twoPanes ? .hidden : .automatic, axes: .vertical)
                 }
                 .arrangementViewStyle(.split)
@@ -556,7 +587,11 @@ struct FoldSplit<L: View, R: View>: View {
                 .onChange(of: key) { _, _ in take() }
                 // What it read as a move ended is a reading at rest too, though it didn't change to become one.
                 .onReceive(NotificationCenter.default.publisher(for: NavTransit.ended)) { _ in take() }
+                // For the build's typing films (-swipeLog): the split's size must not change as the keyboard comes and goes.
+                .onChange(of: g.size) { _, v in SwipeLog.note("split size \(Int(v.width))x\(Int(v.height))") }
+                .onChange(of: under) { _, v in SwipeLog.note("split under keyboard \(Int(v)) of \(Int(g.size.height)), \(Int(visible)) above it") }
             }
+            .modifier(HeldUnderKeyboard(on: underKeyboard, visible: $visible))
         } else { sideBySide }
         #else
         sideBySide
