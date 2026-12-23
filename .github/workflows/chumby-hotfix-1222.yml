@@ -105,13 +105,13 @@ jobs:
               openup) $D "$DEVICE" rotate 1 || true; d=3 ;;
             esac
             sleep 5
-            for S in stopslow airplaying stopnever; do
-              [ $S = stopnever ] && [ $P != closed ] && continue
+            for S in stopsong stopslow airplaying stopnever; do
+              [ $S = airplaying ] && [ $P = open ] && continue
               say "film $S $P"
               xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$S-$P.mp4 > /dev/null 2>&1 & REC=$!
               sleep 3
               T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/$S -tab 3 -pose stopmusic || true
-              [ $S = stopnever ] && sleep 34 || sleep 20
+              [ $S = stopnever ] && sleep 52 || sleep 22
               stoprec
               T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
             done

@@ -223,18 +223,21 @@ extension ChumbyModel {
         guard musicStop != .stopping else { return }
         letGo("pplay"); clearFail(id)
         pandoraAsk += 1
+        let ask = pandoraAsk   // a station picked while this waits is newer: nothing here speaks over it (gate B 12-22)
         withAnimation(.snappy) { musicStop = .stopping }
         let sent = cmd("stopmusic", id: id, holdFor: 1)   // readings wait a second, not five: the answer is looked for at once
         Task {
-            guard await sent.value else { withAnimation(.snappy) { musicStop = nil }; return }   // cmd has said why
+            guard await sent.value else { if pandoraAsk == ask { withAnimation(.snappy) { musicStop = nil } }; return }   // cmd has said why
             let began = Date()
             while Date().timeIntervalSince(began) < 20 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard pandoraAsk == ask else { return }
                 // only a reading taken since the press counts: the Mac's copy can be from before it
                 if await loadState(), !state.musicPlaying { break }
             }
+            guard pandoraAsk == ask else { return }
             withAnimation(.snappy) { pandoraStarting = nil }
-            if state.musicPlaying { withAnimation(.snappy) { musicStop = nil }; fail(id, "The Chumby is still playing. Try Stop again.") }
+            if state.musicPlaying { withAnimation(.snappy) { musicStop = nil }; fail(id, "The Chumby hasn’t said it stopped. Try Stop again.") }
             else { await musicStopped() }
         }
     }
