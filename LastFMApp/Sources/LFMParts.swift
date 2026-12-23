@@ -73,8 +73,8 @@ struct Opens<C: View>: View {
         } label: { label().environment(\.nameSpot, name_).coordinateSpace(.named(opensSpace)).contentShape(Rectangle()).background(FrameProbe(box: where_).allowsHitTesting(false).accessibilityHidden(true)) }
             .buttonStyle(Press())
             // Known to the touch watcher by its place, so what it opens is read as the finger comes down (Ahead, LFMTap.swift).
-            .onAppear { Ahead.add(where_, route, seed: seed) }
-            .onChange(of: route) { _, r in Ahead.add(where_, r, seed: seed) }
+            .onAppear { Ahead.add(where_, route) }
+            .onChange(of: route) { _, r in Ahead.add(where_, r) }
             // Press and hold: its menu, "pin to start" (WP7's ContextMenu; Richard, 12-08).
             .pinsToStart(.page(route.pin(seed: seed))) { label() }
     }
