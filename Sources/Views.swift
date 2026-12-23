@@ -2006,15 +2006,17 @@ struct AppsTab: View {
     @State private var pending: Status.App?
     // What didn't happen, under the row it happened on (the app's one way of saying a failure, FailText), gone after a
     // few seconds; it was a modal "That did not work" alert here and nowhere else (2026-11-18, consistency).
-    @State private var failed: (key: String, text: String, ok: Bool)?
+    // Done (a tick, in grey), not known (a question mark, in grey), or not done (red).
+    enum Said { case done, unknown, failed }
+    @State private var failed: (key: String, text: String, how: Said)?
     @State private var fails = 0
-    func say(_ key: String, _ text: String?, ok: Bool = false) {
+    func say(_ key: String, _ text: String?, _ how: Said = .failed) {
         guard let text else { return }
-        withAnimation(Motion.quick) { failed = (key, text, ok) }; if !ok { fails += 1 }
+        withAnimation(Motion.quick) { failed = (key, text, how) }; if how != .done { fails += 1 }
         // The build's posed failure stays up: folded, the open apps are drawn only once scrolled to, and the shot was
         // taken before the failure was said, or after it had gone (designer gate, 2026-11-19).
         if model.pose == "appsfail" { return }
-        Task { try? await Task.sleep(nanoseconds: ok ? 3_000_000_000 : 6_000_000_000); if failed?.text == text { withAnimation(Motion.quick) { failed = nil } } }
+        Task { try? await Task.sleep(nanoseconds: how == .done ? 3_000_000_000 : 6_000_000_000); if failed?.text == text { withAnimation(Motion.quick) { failed = nil } } }
     }
     // Quitting, the way the Processes page does it: asked to close first, and Force Quit offered only for an app that
     // was asked and stayed. The two were offered side by side in one alert here (audit, 2026-11-10).
@@ -2029,30 +2031,25 @@ struct AppsTab: View {
         // the new app's own row has pushed it down (gate A 12-23 #4: neither "Safari is open" nor VLC's refusal could be seen).
         RowSeen.shared.show("launch", y: 0.7, after: 0)
         defer { withAnimation(Motion.quick) { launching = nil }; RowSeen.shared.show("launch", y: 0.7, after: 0.35) }
-        let before = Set((model.latest?.status ?? model.status)?.apps.map(\.pid) ?? [])
-        do { try await model.api.action("app-open", ["name": name]) } catch { say("launch", AppModel.brief(error).map { "\(name) didn’t open: \($0)." } ?? "\(name) didn’t open. Try again in a moment."); return }
-        // Open once it's among the Mac's open apps, in a reading asked for after the press.
+        // What was open just before, only from a reading of the last few seconds: against an old one, an app opened since
+        // looked like the one he asked for.
+        let pressed = Date()
+        let before = model.latest.flatMap { $0.asked > pressed.addingTimeInterval(-15) ? Set($0.status.apps.map(\.pid)) : nil }
+        var opening = AppOpening(name, before: before)
+        // With no answer to the press it may have opened all the same: the Mac's list tells.
+        do { try await model.api.action("app-open", ["name": name]) } catch { if !MacReply.unheard(error) { say("launch", opening.words(.refused(AppModel.brief(error)))); return } }
+        // Open once it's among the Mac's open apps, in a reading asked for after the press; never on the Mac's yes alone,
+        // and never on a reading from before it (`reading` gives none while the Mac doesn't answer).
         let asked = Date()
         var heard = false
         for i in 0..<10 {
             if i > 0 { try? await Task.sleep(nanoseconds: 1_000_000_000) }
             guard let now = await model.reading(since: asked) else { continue }
             heard = true
-            if now.apps.contains(where: { $0.mem != nil && Self.same($0, name, new: !before.contains($0.pid)) }) { say("launch", "\(name) is open", ok: true); return }
+            if opening.isIn(now.apps.filter { $0.mem != nil }.map { .init(name: $0.name, bundle: $0.bundle ?? "", pid: $0.pid) }) { say("launch", opening.words(.open), .done); return }
         }
-        // The Mac took the request and the app isn't in its list (a menu bar app never is), or it hasn't answered since:
-        // said as it is, neither open nor failed.
-        say("launch", heard ? "The Mac was asked, but doesn’t list \(name) as open" : "The Mac was asked to open \(name), but hasn’t answered since", ok: true)
-    }
-    // The app he picked, as the Mac lists it once open: by the same name; or one that wasn't open before whose name is
-    // part of the other's, or whose bundle ends in it ("Visual Studio Code" opens as "Code", com.microsoft.VSCode). Any new
-    // app at all counted before, so one that happened to open meanwhile passed for his (gate B 12-23 N4).
-    static func same(_ a: Status.App, _ name: String, new: Bool) -> Bool {
-        let plain = { (s: String) in s.lowercased().filter { $0.isLetter || $0.isNumber } }
-        let mine = plain(a.name), his = plain(name)
-        if mine == his { return true }
-        guard new, !mine.isEmpty, !his.isEmpty else { return false }
-        return his.contains(mine) || mine.contains(his) || plain(String((a.bundle ?? "").split(separator: ".").last ?? "")) == his
+        // Neither open nor failed as far as anyone knows: said so, with a question mark, not a tick.
+        say("launch", opening.words(heard ? .unlisted : .unheard), .unknown)
     }
     // A hide or show out to the Mac (its own state: the Quit capsule's spinner is for quitting only).
     @State private var hiding: Int?
@@ -2062,7 +2059,7 @@ struct AppsTab: View {
         switch await model.quitApp(a, force: force) {
         case .gone: return
         case .running: if force { say("\(a.pid)", "\(a.name) is still running.") } else { forcing = a }
-        case .unheard: say("\(a.pid)", "Asked; the Mac hasn’t answered")
+        case .unheard: say("\(a.pid)", "Asked; the Mac hasn’t answered", .unknown)
         case .refused(let why): say("\(a.pid)", "Didn’t quit: " + why)
         }
     }
@@ -2121,7 +2118,7 @@ struct AppsTab: View {
                 if let said {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(a.name).lineLimit(2).foregroundStyle(.primary)
-                        Text(said.text).font(.footnote).foregroundStyle(said.ok ? Color.secondary : Color.red).lineLimit(2).minimumScaleFactor(0.8)
+                        Text(said.text).font(.footnote).foregroundStyle(said.how == .failed ? Color.red : Color.secondary).lineLimit(2).minimumScaleFactor(0.8)
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity)
@@ -2145,19 +2142,19 @@ struct AppsTab: View {
         let done = hide ? "Hidden on the Mac" : "On screen on the Mac"
         let notDone = hide ? "Didn’t hide: it’s still on screen on the Mac" : "Didn’t show: it’s still hidden on the Mac"
         // The Mac's display asleep (his usual): shown, and in front once it wakes. Said plainly, in grey; never "On screen".
-        if !hide, answer.asleep == true, answer.hidden == false { await model.refresh(); say("\(a.pid)", "Shown; the Mac’s screen is off", ok: true); return }
+        if !hide, answer.asleep == true, answer.hidden == false { await model.refresh(); say("\(a.pid)", "Shown; the Mac’s screen is off", .done); return }
         if answer.ok == false { await model.refresh(); say("\(a.pid)", (hide ? "Didn’t hide: " : "Didn’t show: ") + (answer.error ?? "the Mac said no")); return }
         if let h = answer.hidden {
             // "On screen" only on ok and in front (an older answer without frontmost: not hidden is enough).
             let confirmed = hide ? h : (!h && answer.frontmost != false)
             await model.refresh()
-            say("\(a.pid)", confirmed ? done : notDone, ok: confirmed)
+            say("\(a.pid)", confirmed ? done : notDone, confirmed ? .done : .failed)
             return
         }
         for i in 0..<6 {
             await model.refresh()
             if let now = model.status?.apps.first(where: { $0.pid == a.pid }) {
-                if now.hidden == hide { say("\(a.pid)", done, ok: true); return }
+                if now.hidden == hide { say("\(a.pid)", done, .done); return }
             } else if i > 0 {
                 return  // quit meanwhile: its row is gone
             }
@@ -2250,9 +2247,9 @@ struct AppsTab: View {
                 } label: {
                     // Its failure in the label's place for a few seconds, likewise.
                     if let f = failed, f.key == "launch" {
-                        Label(f.text, systemImage: f.ok ? "checkmark" : "exclamationmark.circle")
+                        Label(f.text, systemImage: f.how == .done ? "checkmark" : f.how == .unknown ? "questionmark.circle" : "exclamationmark.circle")
                             // A colour of its own: "secondary" in a menu's label is the link blue, dimmed (2.4 to 1).
-                            .foregroundStyle(f.ok ? Color(white: 0.78) : Color.red)
+                            .foregroundStyle(f.how == .failed ? Color.red : Color(white: 0.78))
                             .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     }
                     else { Label("Launch another app", systemImage: "plus.square.on.square") }
