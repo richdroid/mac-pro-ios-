@@ -97,13 +97,11 @@ struct Later<C: View>: View {
     var delay: Double = 0.5
     @ViewBuilder let content: () -> C
     @State private var on = false
-    // In a section made out of sight after its hub landed (HubSection, LFMHome.swift) there is no first frame to keep light: there at once.
-    @Environment(\.arrivesWhole) private var whole
     var body: some View {
         // A stack with a zero-height child, not a Group: a Group's modifiers go to its children, and while `on` was false
         // there were none, so the task never ran and what waited never came (run 180: the profile's pace, milestone,
         // time, portrait and question cards never drew; review 179 #4, the lower half empty).
-        VStack(alignment: .leading, spacing: 0) { Color.clear.frame(height: 0); if on || whole { content() } }
+        VStack(alignment: .leading, spacing: 0) { Color.clear.frame(height: 0); if on { content() } }
             .task { if !on { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)); await TurnState.settled(); on = true } }
     }
 }

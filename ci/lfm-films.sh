@@ -276,12 +276,6 @@ films_open() {
   Y=0.55 STEPS="shot:3 side:2 side:2 shot:1 side:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 sideback:2 shot:1 flick:2 shot:2 sideshort:2 shot:3" film home-open-pan 3 40 -hub home
   Y=0.6 STEPS="ready=charts-list:1 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-charts-open 3 22 -hub charts
   Y=0.6 STEPS="ready=hub-profile:3 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-profile-open 3 18 -hub profile
-  # A hub's sections past the first screen are made after it has landed (W8Hub, HubSection): his profile opened from Start and
-  # panned a second after the tap, then again. No section may come into sight empty or on its way in, and nothing may shift
-  # under "profile" as they are made; the log says "hub far" for each (at rest, or at the move). The second film is the same
-  # with every section made with the hub (-hubFar NO), to set the two "moves at" lines and the first frames side by side.
-  Y=0.6 STEPS="shot:5 aim=tile-profile,0.25,0.70:1 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-far-open 3 24 -hub home
-  Y=0.6 STEPS="shot:5 aim=tile-profile,0.25,0.70:1 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-far-off-open 3 24 -hub home -hubFar NO
   # A long list makes its rows as they are needed (Rows, LFMParts.swift): the ones in sight and half a screen more with
   # the page, the rest a piece a turn at rest or ahead of the scroll. Discover open flat, its first section flung down the
   # moment the hub is up, twice, and back: no stretch of the section may ever be in sight without its rows, the scroll's bar
@@ -291,6 +285,9 @@ films_open() {
   X=0.3 STEPS="ready=hub-discover:1 fling:0 fling:1 shot:1 flingback:1 flingback:1 shot:2 side:1 fling:1 shot:2" film rows-flick-open 3 24 -hub discover
   X=0.3 STEPS="ready=hub-discover:1 fling:0 fling:1 shot:1 flingback:1 flingback:1 shot:2 side:1 fling:1 shot:2" film rows-flick-off-open 3 24 -hub discover -rowsLater NO
   X=0.3 STEPS="ready=hub-discover:1 fling:1 fling:1 shot:2 tap=0.3,0.5:1 shot:3 tap=0.948,0.22:1 shot:1 shot:2" film rows-back-open 3 24 -hub discover
+  # The same hub panned the moment it is up, then again: a section off to the side has the rows its screen shows from the
+  # hub's first frame, so none may come into sight without them.
+  Y=0.6 STEPS="ready=hub-discover:1 side:0 shot:1 side:1 shot:2 sideback:2 sideback:1 shot:2" film rows-pan-open 3 20 -hub discover
   STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-open 3 16 -hub discover
   X=0.72 STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-now-open 3 18 -tab 0
   X=0.72 STEPS="slow:7 shot:2 fling:2 shot:2 edge:2 shot:2" film artist-scroll-open 3 20 -tab 0 -pose artist

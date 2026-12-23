@@ -1,6 +1,5 @@
 import SwiftUI
 import CoreText
-import QuartzCore
 
 // Home, as a Windows Phone 7 panorama (Richard, 2026-11-25: "just make this work as a zune windows phone app", "tiles r
 // super important"): the app's name huge and light across the top, wider than the screen, sliding at a slower rate than
@@ -1502,53 +1501,6 @@ private struct HomeMiniBar: View {
     }
 }
 
-// One section of a hub open flat. In sight as the hub opens, it is made with the hub, as it always was. Past the first
-// screen (W8Hub.beyond) it is made `wait` after the hub has landed, never under a scroll, or in the very turn the hub first
-// moves (`moved`); made late it is simply there, its parts with no entrance of their own (arrivesWhole). Once made it stays
-// made, whatever the screen does after (a fold or a turn changes what is in sight; his place in a section is never lost).
-private struct HubSection: View {
-    // The hub has its size; this section stands past its first screen.
-    let sized: Bool
-    let far: Bool
-    let moved: Bool
-    let wait: Double
-    let content: AnyView
-    // nil until it is made, then whether it was made late.
-    @State private var late: Bool?
-    var body: some View {
-        // Worked out here and not from state alone: a section in sight is made in the hub's own first pass, and one out of
-        // sight in the pass the hub's move is read in, with no pass in between that could be drawn without it.
-        let made: Bool? = late ?? (!sized ? nil : !far ? false : moved ? true : nil)
-        // A stack with a zero-height child, as Later: the task must run while there is nothing else in it.
-        VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: 0)
-            if let made {
-                content.environment(\.arrivesWhole, made)
-            }
-        }
-        .onChange(of: made, initial: true) { _, m in
-            guard late == nil, let m else { return }
-            late = m
-            #if canImport(UIKit)
-            if m { HitchLog.shared.note("hub far section made at the move") }
-            #endif
-        }
-        // Begun again when the hub gets its size (the wait differs then): a task keeps the values it was made with.
-        .task(id: sized ? wait : -1) {
-            while late == nil, !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 50_000_000)
-                let t = TurnState.shared
-                if late == nil, sized, t.quietNow, CACurrentMediaTime() - t.quietAt >= wait, !Store.shared.scrolling {
-                    late = true
-                    #if canImport(UIKit)
-                    HitchLog.shared.note("hub far section made at rest")
-                    #endif
-                }
-            }
-        }
-    }
-}
-
 // MARK: - Windows 8.1's hub page, for every page open flat (fable-audit-1209 fix 3)
 
 // Open flat (and folded sideways) a page is a Windows 8.1 hub, as home is, never a Windows Phone pivot laid in two panes
@@ -1565,37 +1517,7 @@ struct W8Hub: View {
     // The section it opens on (Discover's "friends" from its tile, or the page he was on before unfolding), at the hub's margin.
     var start: Int? = nil
     @Environment(\.restSide) private var restSide
-    @Environment(\.offscreen) private var offscreen
     @State private var rest = RestInsets()
-    // A section that is out of sight as the hub opens is made once the hub has landed and the sections in sight have come
-    // in, one section a turn of the main thread (HubSection); its column and its header are there from the first frame, so
-    // nothing moves when it comes. Measured 12-23 on the Mac (Catalyst, built as the shipped app is, pages made off screen):
-    // every build of a hub made all its sections whole, also the ones nobody can see yet, and a second visit was no cheaper:
-    // Discover 2.3 to 3.5 s of main thread before its first frame, his profile 0.8 to 1.5 s; with only the sections in sight
-    // 0.6 to 1.1 s and 0.2 to 0.6 s. The moment the hub moves (his finger on it, or a scroll sent to it) every section still
-    // to come is made at once, before the hub is drawn anywhere else, and what is made late is simply there, with no
-    // entrance: a pan never finds a section empty or on its way in. It does wait for them: that turn was 1.4 s for Discover
-    // and 0.6 s for the profile in the same measuring, a pan 180 ms after the first frame.
-    // `-hubFar NO` makes every section with the hub, as before, for a film to compare.
-    static let farLater = UserDefaults.standard.string(forKey: "hubFar") != "NO"
-    // No source: own. From the landing: the sections in sight have entered by then (enterPage: 83 ms apart, 333 ms at most, over 170 ms).
-    static var farWait = 0.6
-    // Which sections are out of sight as the hub opens: no part of the column on the screen with the hub at its start (where
-    // it is made), nor where toStart then puts it when it opens on a later section (`opens` at the hub's left line, as far
-    // as the hub can pan: `trail` is what follows the last section, `edge` the strip's side of the screen).
-    static func beyond(_ widths: [CGFloat], gap: CGFloat, left: CGFloat, screen: CGFloat, trail: CGFloat, edge: CGFloat, opens: Int?) -> [Bool] {
-        var lead: [CGFloat] = []
-        var x = left
-        for w in widths { lead.append(x); x += w + gap }
-        let content = x - gap + trail
-        var at: CGFloat = 0
-        if let s = opens, widths.indices.contains(s), lead[s] + widths[s] > screen - edge - 8 { at = max(0, min(lead[s] - left, content - screen)) }
-        return widths.indices.map { i in
-            let atStart = lead[i] < screen
-            let atOpen = lead[i] + widths[i] > at && lead[i] < at + screen
-            return !atStart && !atOpen
-        }
-    }
     // The strip's foot read again once the push has placed the bar's buttons (read in the first body it was often unread).
     @State private var stripFoot: CGFloat?
     @State private var hubX: CGFloat = 0
@@ -1605,8 +1527,6 @@ struct W8Hub: View {
     @State private var place = ScrollPosition(edge: .leading)
     // He has panned the hub himself: it is his from then on, and never placed again.
     @State private var panned = false
-    // The hub has moved at all (under his finger or sent): the sections past the first screen are made at once (HubSection).
-    @State private var moved = false
     // The section the hub opens on (`start`) at the hub's left line, with the widths the sections are laid out at. A section
     // that already stands whole at rest is not scrolled to: the hub stays under its title (stills of 9747637, history-recent
     // and scrobble-settings open flat: two sections that both fit, and the hub sat left of its title).
@@ -1662,25 +1582,9 @@ struct W8Hub: View {
                             let room = g.size.width - left - insets.trailing - 40 * u - 80 * u * CGFloat(max(0, lead.count - 1))
                             let want = lead.reduce(CGFloat(0)) { $0 + width($1.id) * u }
                             let fit: CGFloat = compact ? 1 : want > room ? max(0.6, room / want) : 1
-                            let widths: [CGFloat] = sections.map { q in
-                                min(width(q.id) * u * (sections.count <= 2 || lead.contains(where: { $0.id == q.id }) ? fit : 1), g.size.width - left - 40 * u)
-                            }
-                            // Before the hub has its size nothing is in sight, so nothing is made (measured 12-23: inside a
-                            // navigation stack, off screen on the Mac, a hub's first pass was at no width at all, and every
-                            // section was made in a column of 48 pt and laid out again in the next).
-                            let sized = g.size.width > left + 40 * u
-                            let later = W8Hub.farLater && !offscreen
-                            let far: [Bool] = later && sized
-                                ? W8Hub.beyond(widths, gap: (compact ? 56 : 80) * u, left: left, screen: g.size.width,
-                                               trail: 120 * u + insets.trailing, edge: insets.trailing,
-                                               opens: start.flatMap { st in st > 0 ? sections.firstIndex { $0.id == st } : nil })
-                                : widths.map { _ in true }
                             ForEach(sections) { p in
                                 let scale = sections.count <= 2 || lead.contains(where: { $0.id == p.id }) ? fit : 1
                                 let w = min(width(p.id) * u * scale, g.size.width - left - 40 * u)
-                                let order = sections.firstIndex { $0.id == p.id } ?? 0
-                                // How many far sections come before it: each is made a turn of the main thread after the last.
-                                let wait = W8Hub.farWait + 0.05 * Double(far.prefix(order).filter { $0 }.count)
                                 // A section with no header of its own (""): its content's own section names head it, one
                                 // header per section as W8.1's hub has (fidelity-audit-1214 F13: "your listening" over "your tide").
                                 let hsub = p.header.isEmpty ? 0 : sub
@@ -1693,10 +1597,7 @@ struct W8Hub: View {
                                     ScrollViewReader { proxy in
                                     ScrollView(.vertical) {
                                         // The pages were written with a 24 pt margin of their own: the section's edge is its column's.
-                                        WarmPart(order) {
-                                            if later { HubSection(sized: sized, far: far[order], moved: moved, wait: wait, content: p.content) } else { p.content }
-                                        }
-                                        .padding(.horizontal, -S.margin).padding(.bottom, foot)
+                                        WarmPart(sections.firstIndex { $0.id == p.id } ?? 0) { p.content }.padding(.horizontal, -S.margin).padding(.bottom, foot)
                                             .frame(width: w, alignment: .topLeading)
                                             .overlay(alignment: .top) { Color.clear.frame(height: 1).id("w8.top") }
                                             .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id("w8.foot") }
@@ -1737,7 +1638,6 @@ struct W8Hub: View {
                     .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in hubX = x }
                     .onScrollPhaseChange { old, ph in
                         Store.shared.scrolling = ph != .idle
-                        if ph != .idle, !moved { moved = true }
                         if ph == .tracking || ph == .interacting { panned = true }
                         // "land N" for the films (ci/lfm-sim.sh lands): a hub pans freely, so a pan that came to rest
                         // over 40 pt on is 1, back is -1, none 0 (runs 139-141: no line, so LANDS NONE said nothing).
