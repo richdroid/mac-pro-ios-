@@ -282,11 +282,13 @@ struct HistoryView: View {
                 .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+    @State private var processesIn = false
     @ViewBuilder var processes: some View {
-        if let sort = ProcessSort(metric: metric) { ProcessesCard(model: model, sort: sort) }
+        if let sort = ProcessSort(metric: metric) { ProcessesCard(model: model, sort: sort) { if !processesIn { processesIn = true } } }
         // The graphics cards live on the processor's page, there when he looks and out of the way on Status (Richard,
         // 2026-12-09: "have the gpu stuff in a different place thats more like hidden … so i can look whenever its applicable").
-        if metric == .cpu { GraphicsCard() }
+        // With the processes, never before them: drawn first, they pushed it down (gate A 12-23 #8).
+        if metric == .cpu, processesIn { GraphicsCard() }
     }
     var body: some View {
         let _ = SwipeLog.mark("history body")

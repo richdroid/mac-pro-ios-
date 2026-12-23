@@ -175,6 +175,8 @@ struct MacSoundSection: View {
                 let body = queued; settle = queuedSettle; queued = [:]
                 let r = try? await api.macDo("/api/mac/audio/volume", body, timeout: 10)
                 ok = r?.done == true
+                // A later change that got through takes the last failure's words with it (gate B 12-23 N7).
+                if ok, fail != nil { withAnimation(Motion.quick) { fail = nil } }
                 if !ok { withAnimation(Motion.quick) { fail = r?.error ?? r?.say ?? (body["muted"] != nil ? "The Mac didn’t change mute. Try again." : "The Mac didn’t change the volume. Try again.") } }
             }
             posting = false

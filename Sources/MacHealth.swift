@@ -610,7 +610,7 @@ struct MacHealthView: View {
             } else if needsRestart(g) {
                 if let a = stuckApp(g) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Button { quitNote = nil; quitting = a.pid; Task { quitNote = await model.quitApp(a); quitting = nil } } label: {
+                        Button { quitNote = nil; quitting = a.pid; Task { quitNote = await model.quitApp(a).words(a.name); quitting = nil } } label: {
                             HStack(spacing: 6) { Text("Quit \(a.name)"); if quitting == a.pid { ProgressView().controlSize(.small) } }
                         }
                         .buttonStyle(.borderedProminent).tint(macBlue).disabled(quitting != nil)
@@ -718,7 +718,9 @@ struct MacHealthView: View {
                 else { quitRefused.insert(c.pid); quitNote = "\(c.name) didn’t quit. Force Quit ends it at once." }
             } catch { quitNote = "Didn’t quit: " + AppModel.say(error) }
         } else {
-            quitNote = await model.run("app-quit", ["pid": c.pid]).map { "Didn’t quit: " + $0 }
+            // An older Mac's app by its pid alone, judged by the Mac's own list as everywhere else.
+            if let a = model.status?.apps.first(where: { $0.pid == c.pid }) { quitNote = await model.quitApp(a).words(c.name) }
+            else { quitNote = await model.run("app-quit", ["pid": c.pid]).map { "Didn’t quit: " + $0 } }
         }
         await model.refresh()
     }
@@ -786,7 +788,7 @@ struct MacHealthView: View {
                 }
                 // What stands behind it, from Connections: each link's state in plain words and how long it has run,
                 // and the way there for its buttons and the rest.
-                let ls = (links.value?.links ?? []).filter { g.links.contains($0.id) }
+                let ls = partLinks(g)
                 // Said once: the links below carry the state when it is well; the line stays for a part with nothing
                 // under it, a part that is down and a Mac that is away (designer gate, 2026-11-14: state doubled).
                 if ls.isEmpty || isBad(g) || down {
@@ -807,7 +809,12 @@ struct MacHealthView: View {
 
     // What a part holds beyond its line: its links' rows (state, Restart / Reconnect / Fix) and, for macOS, the version,
     // the patches and Check for updates. In the part's detail folded and upright, and in the card beside it open flat.
-    func partLinks(_ g: MacGroup) -> [MacLink] { (links.value?.links ?? []).filter { g.links.contains($0.id) } }
+    // A part that is down and its link that reads "up" say opposite things, and the link's row with its state taken off said
+    // nothing at all (a bare "TV", gate B r4 #4): it isn't listed. The part's own line and its Fix are above.
+    func partLinks(_ g: MacGroup) -> [MacLink] {
+        let bad = isBad(g) ? Set(parts(g).filter(\.bad).map(\.part)) : []
+        return (links.value?.links ?? []).filter { g.links.contains($0.id) && !($0.up && bad.contains($0.id)) }
+    }
     func hasExtras(_ g: MacGroup) -> Bool { !partLinks(g).isEmpty || g.id == "oclp" }
     @ViewBuilder func partExtras(_ g: MacGroup) -> some View {
         let ls = partLinks(g)
@@ -818,15 +825,15 @@ struct MacHealthView: View {
                 }, asked: linkAsking?.link.id == l.id ? linkAsking?.action : nil,
                    confirm: { a in linkAsking = nil; runLink(l, a) },
                    dismiss: { linkAsking = nil },
-                   question: { LinksView.question(l, $0) }, showsState: !(isBad(g) && l.up))
+                   question: { LinksView.question(l, $0) })
             }
             if g.id == "oclp", let st = model.status {
                 LabeledContent("Running", value: "\(st.macos) (\(st.build))").padding(.vertical, 6)
                 Divider()
-                LabeledContent("OpenCore Legacy Patcher", value: st.upgrade.state["oclp_tag"] ?? st.oclp.version).padding(.vertical, 6)
+                LabeledContent("Patcher", value: st.upgrade.state["oclp_tag"] ?? st.oclp.version).padding(.vertical, 6)
                 if st.upgrade.installed {
                     Divider()
-                    Button { confirmCheck = true } label: { Text(checkRun.words).foregroundStyle(checkRun == .idle ? AnyShapeStyle(macBlue) : AnyShapeStyle(.secondary)).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8).contentShape(Rectangle()) }
+                    Button { confirmCheck = true } label: { HStack { Text(checkRun.words).foregroundStyle(checkRun == .idle ? AnyShapeStyle(macBlue) : AnyShapeStyle(.secondary)).fixedSize(horizontal: false, vertical: true); if checkRun.waiting { Spacer(minLength: 8); ProgressView().controlSize(.small) } }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8).contentShape(Rectangle()) }
                         .buttonStyle(.plain)
                         .confirmationDialog("Check for updates now?", isPresented: $confirmCheck, titleVisibility: .visible) {
                             Button("Check now") { checkFail = nil; Task { checkFail = await model.runUpdateCheck { s in withAnimation(Motion.quick) { checkRun = s } } } }
@@ -1060,7 +1067,7 @@ struct RestartSection: View {
     func quitFirst(_ a: Status.App) async {
         guard quitting == nil else { return }
         withAnimation(Motion.quick) { quitting = a.name; quitSaid = nil }
-        let e = await model.quitApp(a)
+        let e = await model.quitApp(a).words(a.name)
         withAnimation(Motion.quick) { quitting = nil; quitSaid = e.map { ($0, false) } ?? ("\(a.name) has quit", true) }
     }
     @State private var allShown = false
@@ -1108,7 +1115,8 @@ struct RestartSection: View {
                     Text("Restart the Mac")
                     Spacer(); if sending { ProgressView() }
                 }
-                .foregroundStyle(.red)
+                // Red only while it can be pressed; grey while it is refused or being checked (gate B 12-23 N2).
+                .foregroundStyle(!ready || sending || quitting != nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.red))
             }
             .disabled(!ready || sending || quitting != nil)
             .accessibilityIdentifier("restart.go")

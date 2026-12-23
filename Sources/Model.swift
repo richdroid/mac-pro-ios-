@@ -158,6 +158,15 @@ final class AppModel: ObservableObject {
     private var posedSession = false
     private var pendingSession: String?
     private var lastData: Data?
+    // The last status the Mac sent and when it was asked for, kept even while a scroll holds it back from the screen: what
+    // a press is judged by, since `status` can be one from before it (gate B 12-23 N4).
+    private(set) var latest: (status: Status, asked: Date)?
+    // The Mac's status, only if it was asked for after `since`; nil while it hasn't answered.
+    func reading(since: Date) async -> Status? {
+        await refresh()
+        guard let l = latest, l.asked > since else { return nil }
+        return l.status
+    }
     // The tab chosen to open on in Settings, or else the one last used.
     // 9 was the Settings tab until 2026-11-13; it's behind the gear on Status now, and a 9 from an old link, widget or the
     // last tab used opens it there.
@@ -459,7 +468,7 @@ final class AppModel: ObservableObject {
     }
     func refresh() async {
         if address.isEmpty { if !needsSignIn { needsSignIn = true }; return }
-        let asked = Date()
+        let asked = Date(), sent = asked
         do {
             let data = try await api.statusData()
             // It answered: reachable, whatever it said. Fresh only once what it said has been read (below). The Live dot
@@ -476,7 +485,7 @@ final class AppModel: ObservableObject {
                 Task { try? await Task.sleep(nanoseconds: 1_500_000_000); apiSetup = true }
             }
             // The same answer as last time changes nothing on screen, so nothing is redrawn for it.
-            if data == lastData, status != nil { markFresh(); openPending(); return }
+            if data == lastData, status != nil { if let l = latest { latest = (l.status, asked) }; markFresh(); openPending(); return }
             let file = Self.cacheFile
             let asked = CFAbsoluteTimeGetCurrent()
             let decoded = try await Task.detached(priority: .userInitiated) {
@@ -489,6 +498,7 @@ final class AppModel: ObservableObject {
             markFresh()
             var fresh = decoded
             Self.applyPose(pose, to: &fresh)
+            latest = (fresh, sent)
             // The build's shot of a session's own page, opened as from the Claude tab.
             // (Also "sessionstale", its screen no longer coming, and "sessionfail", a message that didn't get through.)
             // Once: taken back with Back in the build's film, the page stays closed.
@@ -648,31 +658,86 @@ final class AppModel: ObservableObject {
         do { try await api.action(name, body); await refresh(); return nil }
         catch { return Self.say(error) }
     }
-    // The macOS update check, the same from both of its rows: asked, then said to be running once the Mac has started it.
+    // The macOS update check, the same from both of its rows. The Mac's yes only says it was asked (its launchctl starts
+    // nothing while a check already runs), so "checking" is said when its log moves and "checked" when its status line is
+    // written anew; neither within 20 s, that is what's said.
     enum UpdateCheck {
-        case idle, asking, running
-        var words: String { self == .idle ? "Check for updates" : self == .asking ? "Starting the check…" : "The Mac is checking now" }
+        case idle, asking, asked, running, installing, checked, quiet
+        var words: String {
+            switch self {
+            case .idle: return "Check for updates"
+            case .asking: return "Asking the Mac…"
+            case .asked: return "Asked. Waiting for the Mac to start…"
+            case .running: return "The Mac is checking now"
+            case .installing: return "The Mac is installing an update"
+            case .checked: return "The Mac has just checked"
+            case .quiet: return "Asked, but nothing new has started. A check may already be running."
+            }
+        }
+        var waiting: Bool { self == .asking || self == .asked || self == .running }
     }
     func runUpdateCheck(_ show: (UpdateCheck) -> Void) async -> String? {
         show(.asking)
-        if let e = await run("upgrade-run") { show(.idle); return "The check didn’t start: " + e }
-        show(.running)
-        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        let pressed = Date()
+        // What its log and status line say now, from a reading no older than a few seconds, so an old one isn't taken for news.
+        if (latest?.asked ?? .distantPast) < pressed.addingTimeInterval(-15) { await refresh() }
+        let before = (latest?.status ?? status)?.upgrade
+        do { try await api.action("upgrade-run") } catch { show(.idle); return "The check didn’t start: " + Self.say(error) }
+        let asked = Date()
+        show(.asked)
+        var heard = false, running = false
+        // A check that installs something can take the Mac away for a while; the page itself says that then.
+        while Date().timeIntervalSince(asked) < 180 {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if let now = await reading(since: asked)?.upgrade, let before {
+                heard = true
+                if now.status != before.status { show(now.status.lowercased().contains("installing") ? .installing : .checked); break }
+                if !running, now.log != before.log { running = true; show(.running) }
+            }
+            if !running, Date().timeIntervalSince(asked) > 20 {
+                guard heard else { show(.idle); return "The Mac was asked at \(pressed.formatted(date: .omitted, time: .shortened)), but hasn’t answered since." }
+                show(.quiet); break
+            }
+        }
+        try? await Task.sleep(nanoseconds: 6_000_000_000)
         show(.idle)
         return nil
     }
-    // An app asked to quit, then watched for up to 5 s: nil once it's gone, else why not.
-    func quitApp(_ a: Status.App) async -> String? {
-        if let e = await run("app-quit", ["pid": a.pid]) { return "\(a.name) didn’t quit: " + e }
-        for i in 0..<6 {
-            if i > 0 { try? await Task.sleep(nanoseconds: 1_000_000_000); await refresh() }
-            if !(status?.apps.contains { $0.pid == a.pid && $0.mem != nil } ?? false) { return nil }
+    // An app asked to quit. The Mac's yes only says it was asked, so what happened is read from its list of open apps,
+    // from readings asked for after the press: gone, still there after about 9 s, or no such reading came.
+    enum QuitResult {
+        case gone, running, unheard, refused(String)
+        func words(_ name: String) -> String? {
+            switch self {
+            case .gone: return nil
+            case .running: return "\(name) is still running."
+            case .unheard: return "The Mac was asked to quit \(name), but hasn’t answered since."
+            case .refused(let why): return "\(name) didn’t quit: " + why
+            }
         }
-        return "\(a.name) is still running."
+    }
+    func quitApp(_ a: Status.App, force: Bool = false) async -> QuitResult {
+        do { try await api.action(force ? "app-kill" : "app-quit", ["pid": a.pid]) } catch { return .refused(Self.brief(error) ?? "the Mac said no") }
+        let asked = Date()
+        var heard = false
+        for _ in 0..<9 {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard let now = await reading(since: asked) else { continue }
+            heard = true
+            if !now.apps.contains(where: { $0.pid == a.pid && $0.mem != nil }) { return .gone }
+        }
+        return heard ? .running : .unheard
     }
     func runSealed(_ name: String, secret: String, extra: [String: Any] = [:]) async -> String? {
         do { try await api.sendSealed(name, secret: secret, extra: extra); await refresh(); return nil }
         catch { return Self.say(error) }
+    }
+    // Why, in a few words for a line on a row; nil when the Mac only said no.
+    nonisolated static func brief(_ error: Error) -> String? {
+        if MacFiles.unreachable(error) { return "can’t reach the Mac" }
+        if case APIError.status = error { return nil }
+        let t = say(error)
+        return t.hasSuffix(".") ? String(t.dropLast()) : t
     }
     // Never the system's own words ("The data couldn’t be read because it is missing."): what failed, and what to do.
     nonisolated static func say(_ error: Error) -> String {

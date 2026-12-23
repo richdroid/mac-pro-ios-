@@ -185,8 +185,12 @@ struct ProcessesCard: View {
     // pushed over the history): the heaviest eight, the rest under Show all. A row asks before quitting, Force after.
     let model: AppModel
     let sort: ProcessSort
+    // Told once the first list (or that there is none) is in, so what is under the card comes with it.
+    var landed: () -> Void = {}
     struct Pending: Identifiable { let process: MacProcess; let force: Bool; var id: String { "\(process.pid)\(force)" } }
-    @State private var report: ProcessReport?
+    // The last list, shown at once the next time the page opens.
+    @MainActor private static var kept: ProcessReport?
+    @State private var report: ProcessReport? = ProcessesCard.kept
     @State private var failed = false
     @State private var misses = MissClock()
     @State private var all = false
@@ -232,7 +236,27 @@ struct ProcessesCard: View {
             if let note { FailText(note).padding(.bottom, 4) }
             if report == nil {
                 if failed { Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary).padding(.vertical, 8) }
-                else { HStack { ProgressView(); Text("Connecting…").foregroundStyle(.secondary) }.padding(.vertical, 8) }
+                // Eight rows' shapes at their real height, full width: the card arrived as a small pill in the middle and
+                // then grew (gate A 12-23 #8).
+                else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(0..<Self.shown, id: \.self) { n in
+                            if n > 0 { Divider() }
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("A process").font(.body.weight(.semibold))
+                                    Text("What it does on the Mac").font(.footnote)
+                                    Text("Its memory and its kind").font(.caption)
+                                }
+                                Spacer(minLength: 8)
+                                Text("88%").font(.body.weight(.medium))
+                            }
+                            .padding(.vertical, 8)
+                        }
+                    }
+                    .redacted(reason: .placeholder).opacity(0.5)
+                    .accessibilityElement(children: .ignore).accessibilityLabel("Reading the processes")
+                }
             }
             // A ninth row is simply shown: "Show all 9" under eight revealed one (gate B 12-22).
             let folds = rows.count > Self.shown + 1
@@ -256,8 +280,10 @@ struct ProcessesCard: View {
                 .accessibilityIdentifier("procs.all")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(cardFill, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+        .onAppear { if report != nil { landed() } }
         .task {
             while !Task.isCancelled {
                 if pending == nil && working == nil && !model.screenOpen { await load() }
@@ -267,9 +293,13 @@ struct ProcessesCard: View {
         }
     }
     func load() async {
-        do { let r = try await model.api.processes(); misses.hit(); failed = false; if r.cpu != report?.cpu || r.mem != report?.mem { withAnimation(Motion.quick) { report = r } } }
+        do { let r = try await model.api.processes(); misses.hit(); failed = false; 
+            Self.kept = r
+            // The first one is simply there; faded in, its lines were drawn over the waiting ones for a second.
+            if report == nil { report = r; landed() } else if r.cpu != report?.cpu || r.mem != report?.mem { withAnimation(Motion.quick) { report = r } }
+        }
         catch is CancellationError {}
-        catch { if misses.miss() { failed = report == nil } }
+        catch { if misses.miss() { failed = report == nil; landed() } }
     }
     func quit(_ p: Pending) async {
         working = p.process.pid; defer { working = nil }

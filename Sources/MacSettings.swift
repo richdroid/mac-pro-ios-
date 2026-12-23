@@ -26,7 +26,9 @@ struct MacSettings: View {
     @State private var logSending = false
     @State private var logSent: String?
     @State private var customBudget = false
-    @State private var budgetDraft = 200.0
+    // What he types, as he types it: a number field only gave its value up on leaving it, so Save kept the old one.
+    @State private var budgetDraft = ""
+    private var budgetTyped: Double? { Double(budgetDraft.replacingOccurrences(of: ",", with: ".")).flatMap { $0 > 0 ? $0 : nil } }
     @FocusState private var budgetFocused: Bool
     static let budgets: [Double] = [50, 100, 200, 500]
     var version: String {
@@ -81,7 +83,7 @@ struct MacSettings: View {
             // (flatten 12-22: it was an alert over the picker's menu).
             Picker("Monthly API budget", selection: Binding(get: { customBudget ? -1 : apiBudget }, set: { v in
                 withAnimation(Motion.quick) {
-                    if v < 0 { budgetDraft = apiBudget; customBudget = true } else { apiBudget = v; customBudget = false }
+                    if v < 0 { budgetDraft = ""; customBudget = true } else { apiBudget = v; customBudget = false }
                 }
             })) {
                 ForEach(Self.budgets, id: \.self) { Text(LimitsSection.money($0)).tag($0) }
@@ -92,20 +94,21 @@ struct MacSettings: View {
             if customBudget {
                 HStack(spacing: 10) {
                     Text("Dollars a month")
-                    TextField("Dollars", value: $budgetDraft, format: .number)
+                    TextField("Dollars", text: $budgetDraft, prompt: Text(apiBudget.formatted()))
                         .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                        .focused($budgetFocused)
+                        .focused($budgetFocused).clearOfKeyboard("budget")
                         .accessibilityIdentifier("budget.field")
                     Button("Save") {
-                        if budgetDraft > 0 { apiBudget = budgetDraft }
+                        if let v = budgetTyped { apiBudget = v }
                         budgetFocused = false
                         withAnimation(Motion.quick) { customBudget = false }
                     }
                     .rowCapsule()
-                    .disabled(budgetDraft <= 0)
+                    .disabled(budgetTyped == nil)
                     .accessibilityIdentifier("budget.save")
                 }
                 .transition(.opacity)
+                .id("budget")
             }
         }
     }
@@ -169,7 +172,7 @@ struct MacSettings: View {
     }
     // Open flat, a pane each side of the hinge like the other tabs: one column ran every card, the colour swatches too,
     // across the fold (designer, 2026-11-11).
-    func list(_ side: Side) -> some View {
+    func list(_ side: Side, _ proxy: ScrollViewProxy) -> some View {
         List {
             heading(side != .right)
             if side != .right { looks }
@@ -179,6 +182,7 @@ struct MacSettings: View {
         // Settings sat 10 pt high folded and 30 pt low upright against Connections).
         .contentMargins(.top, 4 + PaneHeading.roomAbove(statusBarTop), for: .scrollContent)
         .scrollsUnder(side == .right ? 1 : 0)
+        .modifier(ShowsRows(proxy: proxy))
     }
     // Behind the gear on Status since the Console took a tab (Richard, 2026-11-13: "consolidate or move settings if need
     // be"): pushed there with the system's Back; a stack of its own only if shown alone.
@@ -186,8 +190,8 @@ struct MacSettings: View {
     var content: some View {
         ScrollViewReader { proxy in
             Group {
-                if panes { FoldSplit { list(.left) } right: { list(.right) } }
-                else { list(.all) }
+                if panes { FoldSplit { list(.left, proxy) } right: { list(.right, proxy) } }
+                else { list(.all, proxy) }
             }
             .task {
                 // The build's shots of the lower half, with the budget picker, and of its Custom field.
@@ -195,7 +199,7 @@ struct MacSettings: View {
                 guard pose == "settings-lower" || pose == "budget-custom" else { return }
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 proxy.scrollTo("claude", anchor: .center)
-                if pose == "budget-custom" { try? await Task.sleep(nanoseconds: 600_000_000); budgetDraft = apiBudget; customBudget = true }
+                if pose == "budget-custom" { try? await Task.sleep(nanoseconds: 600_000_000); budgetDraft = ""; customBudget = true }
             }
         }
         .screenCover(isPresented: $connecting) { SignInView().environmentObject(model) }

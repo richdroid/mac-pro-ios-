@@ -48,7 +48,8 @@ struct MacMusicNow: Decodable, Equatable {
 }
 struct MacAudioList: Decodable, Equatable {
     struct Output: Decodable, Equatable { let id: String; let name: String; var connected: Bool? }
-    var outputs: [Output]; var preferred: String?
+    struct Volume: Decodable, Equatable { let level: Double; var muted: Bool? }
+    var outputs: [Output]; var preferred: String?; var volume: Volume?
 }
 // POST /api/mac/music/takeover and /handback (12-11): the Mac's answer, with the song and place handed back.
 struct MacTakeoverAnswer: Decodable {
@@ -125,6 +126,8 @@ final class MacMusicStore: ObservableObject {
     @Published private(set) var readAt = Date()
     @Published private(set) var legacy = false
     @Published private(set) var speaker: MacAudioList.Output?
+    // The Mac's own volume, for the card with nothing playing: a session's comes with the session.
+    @Published private(set) var macVolume: Double?
     // Seeded from the last launch, so the section is there when the tab opens, not a moment later.
     @Published private(set) var available = UserDefaults.standard.bool(forKey: "macMusic.available")
     // The presses still waiting for the Mac, each on its own (12-05): one press no longer greys out every other control.
@@ -229,7 +232,13 @@ final class MacMusicStore: ObservableObject {
     func readAudio(_ model: AppModel) async {
         guard !audioReading else { return }
         audioReading = true; audioAt = Date(); defer { audioReading = false }
+        let began = Date()
         guard let a: MacAudioList = try? await model.api.macFeed("/api/mac/audio", timeout: 25) else { return }
+        // As he hears it: muted is 0. Never one read before his own last change.
+        if let v = a.volume, began > volSentAt, !volSending, volPending == nil {
+            let l = v.muted == true ? 0 : v.level
+            if l != macVolume { macVolume = l }
+        }
         let sp = a.outputs.first { $0.id == a.preferred }
         if sp != speaker {
             speaker = sp
@@ -395,8 +404,11 @@ final class MacMusicStore: ObservableObject {
             let level = volPending ?? first; volPending = nil
             guard level != volLastSent else { continue }
             volSentAt = Date(); volLastSent = level
-            let a = try? await model.api.macDo("/api/mac/music/volume", ["level": level], timeout: 10)
-            if a?.done == true { s?.volume?.level = level }
+            // With nothing playing there is no session to turn: the Mac's own volume, as Control's Sound does (moving it unmutes).
+            let session = on
+            let a = session ? try? await model.api.macDo("/api/mac/music/volume", ["level": level], timeout: 10)
+                : try? await model.api.macDo("/api/mac/audio/volume", ["level": level, "muted": false], timeout: 10)
+            if a?.done == true { if session { s?.volume?.level = level } else { macVolume = Double(level) } }
             else { volPending = nil; volLastSent = -1; volumeDraft = nil; tell("volume", a?.say ?? a?.error ?? "Couldn’t reach the Mac.", ok: false); break }
         }
         volSending = false
@@ -708,9 +720,10 @@ struct MacMusicSection: View {
         case "ended":
             if s?.ended?.continued == true { return ("Continued on iPhone · \(speakerName) is free", false) }
             return (s?.ended?.speakerFree == true ? "Disconnected · \(speakerName) is free" : "Ended · \(speakerName) still connected", false)
-        case "idle": return ("Nothing playing. Choose Mac Pro with AirPlay.", false)
+        // The big key under it says what to do; saying it here too was cut folded and open flat (gate B 12-23 N3).
+        case "idle": return ("Nothing playing", false)
         default:
-            if let e = s?.endsIn { return ("AirPlay stopped · ends in \(e >= 60 ? "\((e + 59) / 60) min" : "\(e) s") unless it comes back", false) }
+            if let e = s?.endsIn { return ("AirPlay stopped · ends in \(e >= 60 ? "\((e + 59) / 60) min" : "\(e) s")", false) }
             if s?.canTakeover == true, s?.airplay == true { return ("Paused on your iPhone", false) }
             // Only what the card's controls don't already say (gate on 4021970): the keys, Lyrics and the speaker say
             // their own state, so at rest the line is empty.
@@ -999,24 +1012,31 @@ struct MacMusicSection: View {
         .accessibilityHint(hint)
     }
 
+    // With nothing playing it is the Mac's own volume, live, at its real level (gate B 12-23 N6: a dead slider at 0 while the
+    // Mac was at 62); until that is known the slot is empty.
+    private var level: Double? { store.volumeDraft ?? (session ? s?.volume.map { Double($0.level) } : store.macVolume) }
     private var volume: some View {
         HStack(spacing: 10) {
             Image(systemName: "speaker.fill")
-            if s?.airplay == true, PhoneRoute.toMac {
+            if session, s?.airplay == true, PhoneRoute.toMac {
                 SystemVolume(tint: .white).frame(height: 34)
             } else {
-                Slider(value: Binding(get: { store.volumeDraft ?? Double(s?.volume?.level ?? 0) }, set: { store.volumeMoved(model, $0) }), in: 0...100) { store.volumeTouch(model, $0) }
+                Slider(value: Binding(get: { level ?? 0 }, set: { store.volumeMoved(model, $0) }), in: 0...100) { store.volumeTouch(model, $0) }
                     .tint(.white)
-                    .disabled(s?.volume == nil || !session)
-                    .accessibilityLabel(s?.volume?.of == "music" ? "Music volume on the Mac" : "Volume on \(speakerName)")
+                    .disabled(level == nil)
+                    .accessibilityIdentifier("music.volume")
+                    .accessibilityLabel(!session ? "The Mac’s volume" : s?.volume?.of == "music" ? "Music volume on the Mac" : "Volume on \(speakerName)")
             }
             Image(systemName: "speaker.wave.3.fill")
         }
         .font(.footnote)
         .foregroundStyle(.white.opacity(0.6))
         .frame(height: 34)
-        .opacity(session ? 1 : 0.35)
-        .allowsHitTesting(session)
+        // A touch beside the thumb is the volume's, not the idle card's (which opens AirPlay).
+        .contentShape(Rectangle()).onTapGesture {}
+        .opacity(session || level != nil ? 1 : 0)
+        .allowsHitTesting(session || level != nil)
+        .animation(Motion.fade, value: level == nil)
     }
 
     // Lyrics on the Mac, the speaker it plays on, and AirPlay: Music's own foot (lyrics, where it plays, the route).

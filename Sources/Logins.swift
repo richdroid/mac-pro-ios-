@@ -55,10 +55,12 @@ struct LoginSheet: View {
     @State private var keep = false
     @State private var note: String?
     @State private var busy = false
+    // The saved login on its way to the Mac: its row waits.
+    @State private var filling: String?
 
     func send(_ u: String, _ p: String) {
         Task {
-            busy = true; defer { busy = false }
+            busy = true; note = nil; defer { busy = false; filling = nil }
             if let e = await fill(u, p) { note = e } else { dismiss() }
         }
     }
@@ -68,14 +70,15 @@ struct LoginSheet: View {
                 if !saved.isEmpty {
                     Section("Saved") {
                         ForEach(saved) { s in
-                            Button {
+                            // Control's own row, its red key and question with it (gate B 12-23: a swipe was the only way to delete).
+                            SavedLoginRow(name: s.name, busy: filling == s.name, done: false, fills: !busy, deletes: !busy) {
                                 Task {
+                                    guard !busy else { return }
                                     guard let v = await LoginVault.read(s.name) else { note = "Face ID didn’t unlock that login."; return }
-                                    send(v.0, v.1)
+                                    filling = s.name; send(v.0, v.1)
                                 }
-                            } label: { Label(s.name, systemImage: "key.fill") }
+                            } delete: { LoginVault.delete(s.name); withAnimation(Motion.quick) { saved = LoginVault.all() } }
                         }
-                        .onDelete { i in i.forEach { LoginVault.delete(saved[$0].name) }; saved = LoginVault.all() }
                     }
                 }
                 Section {
@@ -111,6 +114,49 @@ struct LoginSheet: View {
     }
 }
 
+// A saved login: two keys side by side, each plain so the row never fires both. The login itself fills it, and its red trash
+// deletes it, asked first (gate A 12-22 #12: a swipe alone, explained by a footnote, went against his no-swipe rulings). The
+// question hangs off the key that asked it: hung off New sign-in, the row under them, it never came up while that row was
+// below the fold, and the red key did nothing (films logins and logins-open on 098de44).
+struct SavedLoginRow: View {
+    let name: String
+    let busy: Bool
+    let done: Bool
+    let fills: Bool
+    let deletes: Bool
+    let fill: () -> Void
+    let delete: () -> Void
+    @State private var asking = false
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: fill) {
+                HStack {
+                    Label { Text(name).foregroundStyle(.primary) } icon: { Image(systemName: "key.fill").foregroundStyle(macBlue) }
+                    Spacer(minLength: 8)
+                    if busy { ProgressView() }
+                    else if done { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.green).transition(.opacity).accessibilityLabel("Filled") }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!fills)
+            .accessibilityHint("Fills it into the field you clicked on the Mac")
+            .accessibilityIdentifier("logins.fill.\(name)")
+            Button { asking = true } label: {
+                Image(systemName: "trash").font(.body).foregroundStyle(.red).frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!deletes)
+            .accessibilityLabel("Delete \(name)")
+            .accessibilityIdentifier("logins.delete.\(name)")
+            .confirmationDialog("Delete “\(name)” from this iPhone?", isPresented: $asking, titleVisibility: .visible) {
+                Button("Delete", role: .destructive, action: delete)
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("Only this iPhone’s copy goes; the account itself is untouched.") }
+        }
+    }
+}
+
 // The saved logins on Control's Passwords card itself (flatten 12-22: they were a sheet behind "Fill a saved login"). A
 // tap asks Face ID and fills it into the Mac's focused field; its red key deletes it, asked first; New sign-in opens its boxes under its
 // row. The Screen keeps LoginSheet: a sheet over a full-screen cover is where it belongs there.
@@ -126,7 +172,6 @@ struct LoginRows: View {
     @State private var note: String?
     @State private var busy: String?
     @State private var done: String?
-    @State private var deleting: String?
 
     func send(_ key: String, _ u: String, _ p: String) async {
         busy = key; defer { busy = nil }
@@ -142,35 +187,13 @@ struct LoginRows: View {
     }
     var body: some View {
         ForEach(saved) { s in
-            // Two keys side by side, each plain so the row never fires both: the login itself fills it, and its red trash
-            // deletes it, asked first (gate A 12-22 #12: a swipe alone, explained by a footnote, went against his no-swipe
-            // rulings).
-            HStack(spacing: 8) {
-                Button {
-                    Task {
-                        guard busy == nil else { return }
-                        guard let v = await LoginVault.read(s.name) else { withAnimation(Motion.quick) { note = "Face ID didn’t unlock that login." }; return }
-                        await send(s.name, v.0, v.1)
-                    }
-                } label: {
-                    HStack {
-                        Label { Text(s.name).foregroundStyle(.primary) } icon: { Image(systemName: "key.fill").foregroundStyle(macBlue) }
-                        Spacer(minLength: 8); end(s.name)
-                    }
-                    .contentShape(Rectangle())
+            SavedLoginRow(name: s.name, busy: busy == s.name, done: done == s.name, fills: ready && (busy == nil || busy == s.name), deletes: busy == nil) {
+                Task {
+                    guard busy == nil else { return }
+                    guard let v = await LoginVault.read(s.name) else { withAnimation(Motion.quick) { note = "Face ID didn’t unlock that login." }; return }
+                    await send(s.name, v.0, v.1)
                 }
-                .buttonStyle(.plain)
-                .disabled(!ready || (busy != nil && busy != s.name))
-                .accessibilityHint("Fills it into the field you clicked on the Mac")
-                .accessibilityIdentifier("logins.fill.\(s.name)")
-                Button { deleting = s.name } label: {
-                    Image(systemName: "trash").font(.body).foregroundStyle(.red).frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(busy != nil)
-                .accessibilityLabel("Delete \(s.name)")
-                .accessibilityIdentifier("logins.delete.\(s.name)")
-            }
+            } delete: { LoginVault.delete(s.name); withAnimation(Motion.quick) { saved = LoginVault.all() } }
         }
         Button { withAnimation(Motion.quick) { open.toggle() } } label: {
             HStack {
@@ -183,22 +206,16 @@ struct LoginRows: View {
         .disabled(!ready)
         .accessibilityIdentifier("logins.new")
         .onAppear { saved = LoginVault.all() }
-        .confirmationDialog(deleting.map { "Delete “\($0)” from this iPhone?" } ?? "", isPresented: .init(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                if let n = deleting { LoginVault.delete(n); withAnimation(Motion.quick) { saved = LoginVault.all() } }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Only this iPhone’s copy goes; the account itself is untouched.") }
         if open, ready {
             #if os(iOS)
-            TextField("Username or email (optional)", text: $username).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.emailAddress)
-            SecureField("Password", text: $password).textContentType(.password).accessibilityIdentifier("logins.password")
+            TextField("Username or email (optional)", text: $username).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.emailAddress).clearOfKeyboard("logins.row.user").id("logins.row.user")
+            SecureField("Password", text: $password).textContentType(.password).accessibilityIdentifier("logins.password").clearOfKeyboard("logins.row.user")
             #else
             TextField("Username or email (optional)", text: $username)
             SecureField("Password", text: $password)
             #endif
             Toggle("Save on this iPhone", isOn: $keep)
-            if keep { TextField("Name, such as Apple or Google", text: $name) }
+            if keep { TextField("Name, such as Apple or Google", text: $name).clearOfKeyboard("logins.row.user") }
             Button(busy == "new" ? "Filling…" : "Fill on Mac") {
                 if keep, !name.isEmpty {
                     if LoginVault.save(name: name.trimmingCharacters(in: .whitespaces), username: username, password: password) { saved = LoginVault.all() }

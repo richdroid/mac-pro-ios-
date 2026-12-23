@@ -14,12 +14,25 @@ extension EnvironmentValues { var paneOuter: CGFloat { get { self[PaneOuterKey.s
 struct PaneReader<C: View>: View {
     @Environment(\.horizontalSizeClass) private var size
     @State private var landscape = true
+    @State private var lastWidth: CGFloat = 0
+    @State private var tallest: CGFloat = 0
     @ViewBuilder let content: () -> C
     var body: some View {
         content()
             .environment(\.paneLayout, size == .regular && landscape)
-            // Measured behind the keyboard's reach, or typing in portrait would look like turning sideways.
-            .background { Color.clear.ignoresSafeArea().onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { landscape = $0 } }
+            // Measured behind the keyboard's reach, or typing in portrait would look like turning sideways. The window
+            // itself still loses the keyboard's height open upright (669 wide, 601 tall with it up: read as landscape, so
+            // the TV Remote went to two panes mid-typing, gate on 96180c3). A keyboard only ever takes height, so the
+            // posture is the width against the tallest the window has been at that width; a new width (a fold, a turn)
+            // starts afresh. Waiting on the keyboard's notices instead left it stuck in two panes after typing (gate on
+            // 772bdd7: the notice came after the window had already shrunk).
+            .background {
+                Color.clear.ignoresSafeArea().onGeometryChange(for: CGSize.self) { $0.size } action: { s in
+                    if abs(s.width - lastWidth) > 1 { tallest = s.height } else { tallest = max(tallest, s.height) }
+                    lastWidth = s.width
+                    landscape = s.width > tallest
+                }
+            }
     }
 }
 
@@ -922,6 +935,8 @@ enum BackFinder {
             if isTab, onScreen, !tabs.contains(where: { $0.1.contains(CGPoint(x: r.midX, y: r.midY)) }) {
                 tabs.append(((v.accessibilityLabel ?? v.accessibilityIdentifier ?? name).replacingOccurrences(of: " ", with: "_"), r))
             }
+            // A bar's own button by its words ("spot bar.Open_on_Mac"): the simulator's tree never lists a navigation bar's.
+            if name.contains("BarButton"), onScreen, let l = v.accessibilityLabel, l.count > 1 { spots["bar." + l.replacingOccurrences(of: " ", with: "_")] = r }
             if (isBack || name.contains("BarButton")) && seen.count < 40 {
                 seen.append(String(format: "%@ id=%@ label=%@ %.0f,%.0f %.0fx%.0f", name, v.accessibilityIdentifier ?? "-", v.accessibilityLabel ?? "-", r.minX, r.minY, r.width, r.height))
             }

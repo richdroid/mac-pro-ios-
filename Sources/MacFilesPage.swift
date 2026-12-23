@@ -84,8 +84,9 @@ final class MacFilesStore: ObservableObject {
             away.remove(k)
             guard let l else { failed[k] = "This Mac’s dashboard needs an update to show its files."; return }
             failed[k] = nil
-            // A first arrival is simply there (no fade over a ghost of the waiting row: gate 12-14); later changes move.
-            if lists[k] == nil { lists[k] = l } else if lists[k] != l { withAnimation(Motion.quick) { lists[k] = l } }
+            // Simply there, first or later: the card is one List cell, and rows coming or going inside it under an animation
+            // left the cell too tall and every row half that lower, at rest (gate B 12-23 N1).
+            if lists[k] != l { lists[k] = l }
             readAt[k] = Date()
             if f.path.isEmpty, let d = try? JSONEncoder().encode(l) { FeedCache.save(Self.diskKey(f.place), d) }
             if ahead { readAhead(api, f) }
@@ -284,6 +285,10 @@ struct MacFilesView: View {
     @State private var lookEntry: (MacFolder, MacFolderList.Entry)?
     // The folders open in place (flatten 12-22: each was one more pushed page), by id, each with where it is.
     @State private var expanded: [String: MacFolder] = [:]
+    // The folders opening or closing right now, one column only (FolderReveal draws the motion).
+    @State private var motion: [String: FolderMotion] = [:]
+    // Tapped before its contents were read: it opens on them, in one motion, never on a "Reading…" row first.
+    @State private var opening: Set<String> = []
     @State private var asking = false
     // A file's answer from the Mac in its row's line, by the file's key.
     @State private var said: (name: String, text: String, ok: Bool)?
@@ -353,9 +358,14 @@ struct MacFilesView: View {
                     VStack(spacing: 0) {
                         // One column: the folders (open ones with their rows under them), then the files; open flat the
                         // right pane's files alone, the folders being the left pane's.
-                        let rows = panes ? files.map { Item(depth: 0, parent: folder, kind: .entry($0), id: MacFilesStore.key(folder.place, MacFilesStore.join(folder.path, $0.name))) } : items(folder, depth: 0)
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { n, i in itemRow(i, first: n == 0).padding(.horizontal, 16) }
+                        if panes {
+                            let rows = files.map { Item(depth: 0, parent: folder, kind: .entry($0), id: MacFilesStore.key(folder.place, MacFilesStore.join(folder.path, $0.name))) }
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { n, i in itemRow(i, first: n == 0).padding(.horizontal, 16) }
+                        } else { tree(folder, depth: 0) }
                     }
+                    // From the top of the cell whatever height the cell has for a moment (centred, the rows sat half the
+                    // difference down).
+                    .frame(maxHeight: .infinity, alignment: .top)
                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
                     .listRowSeparator(.hidden)
                 } header: {
@@ -374,8 +384,60 @@ struct MacFilesView: View {
         else if !store.away.contains(key) { Section { HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Reading \(folder.name)…").foregroundStyle(.secondary) } } }
     }
 
+    // One column: a folder's rows with each open folder's own under it, in a window onto them that opens and closes
+    // (FolderReveal): the rows below make room, nothing above moves, and nothing is drawn over a neighbour.
+    func tree(_ f: MacFolder, depth: Int) -> AnyView {
+        let rows = items(f, depth: depth, nested: false)
+        return AnyView(ForEach(Array(rows.enumerated()), id: \.element.id) { n, i in
+            itemRow(i, first: depth == 0 && n == 0).padding(.horizontal, 16)
+            if case .entry(let e) = i.kind, e.dir {
+                let next = sub(f, e)
+                if expanded[next.id] != nil { FolderReveal(motion: motion[next.id], rows: tree(next, depth: depth + 1)) }
+            }
+        })
+    }
+    func isOpen(_ id: String) -> Bool { expanded[id] != nil && motion[id]?.to != 0 }
+    func toggle(_ next: MacFolder) {
+        if opening.contains(next.id) { opening.remove(next.id); return }
+        if isOpen(next.id) { close(next); return }
+        let api = model.api
+        guard store.lists[next.id] == nil else { store.readAhead(api, next); open(next); return }
+        opening.insert(next.id)
+        Task {
+            await MacFilesStore.shared.read(api, next)
+            // Tapped again meanwhile: he changed his mind. Not read: it opens on why.
+            guard opening.remove(next.id) != nil else { return }
+            open(next)
+        }
+    }
+    func open(_ next: MacFolder) {
+        if panes { withAnimation(Motion.quick) { expanded[next.id] = next }; return }
+        let from = motion[next.id]?.at(Date()) ?? 0
+        expanded[next.id] = next
+        move(next.id, from: from, to: 1)
+    }
+    // Closing a folder closes what's open inside it too, once it is shut.
+    func close(_ next: MacFolder) {
+        let inside = { (k: String) in k == next.id || k.hasPrefix(next.id + "/") }
+        if panes { withAnimation(Motion.quick) { expanded = expanded.filter { !inside($0.key) } }; return }
+        move(next.id, from: motion[next.id]?.at(Date()) ?? 1, to: 0) { expanded = expanded.filter { !inside($0.key) } }
+    }
+    func move(_ id: String, from: CGFloat, to: CGFloat, then: @escaping () -> Void = {}) {
+        #if canImport(UIKit)
+        if UIAccessibility.isReduceMotionEnabled { motion[id] = nil; then(); return }
+        #endif
+        let m = FolderMotion(from: from, to: to, began: Date())
+        motion[id] = m
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64((FolderMotion.lasts + 0.05) * 1e9))
+            // Turned back half way: the newer motion ends it.
+            guard motion[id] == m else { return }
+            then(); motion[id] = nil
+        }
+    }
+
     // One shape for folders and files: the 34 pt picture, the name on up to two lines, its line under it.
-    func rowBody(_ e: MacFolderList.Entry, in f: MacFolder, depth: Int, first: Bool, detail: String, fail: String? = nil, trailing: AnyView) -> some View {
+    func rowBody<T: View>(_ e: MacFolderList.Entry, in f: MacFolder, detail: String, fail: String? = nil, @ViewBuilder trailing: () -> T) -> some View {
         HStack(spacing: 12) {
             FileIcon(model: model, folder: f, entry: e)
             VStack(alignment: .leading, spacing: 2) {
@@ -383,8 +445,13 @@ struct MacFilesView: View {
                 if let fail { FailText(fail) } else { Text(detail).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
             }
             Spacer(minLength: 8)
-            trailing
+            trailing()
         }
+        .contentShape(Rectangle())
+    }
+    // A row's place and lines, round its button and, on a file, the Mac key beside it.
+    func rowFrame<C: View>(depth: Int, first: Bool, @ViewBuilder _ content: () -> C) -> some View {
+        HStack(spacing: 12) { content() }
         // One whole-point height for every row; its List insets go on the row's outermost view (folderRow; the files card is one cell):
         // inside the Button's label they were never read and the cell kept the system's (94 pt rows in CI b6a7d55).
         .padding(.leading, CGFloat(depth) * Self.indent)
@@ -394,7 +461,6 @@ struct MacFilesView: View {
         // the card's edge in the system separator's colour, as on every other card (gate A 12-21 round 2: these ran to the
         // edge; CI 6d7ccad at 16 pt was still 4 pt long and a shade light).
         .overlay(alignment: .top) { if !first { separator(depth) } }
-        .contentShape(Rectangle())
     }
     // One row of the tree on this page: a folder or file (where it is, and how deep), or a line for an open folder that is
     // being read or is empty. The tree is flattened into rows so any depth is one list, no page pushed.
@@ -408,7 +474,8 @@ struct MacFilesView: View {
     func sub(_ f: MacFolder, _ e: MacFolderList.Entry) -> MacFolder { MacFolder(place: f.place, path: MacFilesStore.join(f.path, e.name), name: e.name) }
     // A folder's rows: its folders (each followed by its own rows when open), then its files. `files: false` for the
     // top of open flat's left pane, whose files are the right pane's.
-    func items(_ f: MacFolder, depth: Int, files withFiles: Bool = true) -> [Item] {
+    // `nested: false` for one column, where each open folder draws its own (tree).
+    func items(_ f: MacFolder, depth: Int, files withFiles: Bool = true, nested: Bool = true) -> [Item] {
         guard let l = store.lists[f.id] else {
             return [Item(depth: depth, parent: f, kind: .note(store.failed[f.id] ?? "Reading…"), id: f.id + "#note")]
         }
@@ -421,7 +488,7 @@ struct MacFilesView: View {
         for d in dirs {
             let next = sub(f, d)
             out.append(Item(depth: depth, parent: f, kind: .entry(d), id: next.id))
-            if expanded[next.id] != nil { out += items(next, depth: depth + 1) }
+            if nested, expanded[next.id] != nil { out += items(next, depth: depth + 1) }
         }
         out += fs.map { Item(depth: depth, parent: f, kind: .entry($0), id: MacFilesStore.key(f.place, MacFilesStore.join(f.path, $0.name))) }
         if depth > 0, let t = l.total, t > l.files.count {
@@ -458,27 +525,20 @@ struct MacFilesView: View {
     // A folder opens in place under its row, its contents read only then (the first time; refreshed while it's open).
     func folderButton(_ e: MacFolderList.Entry, in f: MacFolder, depth: Int, first: Bool) -> some View {
         let next = sub(f, e)
-        let isOpen = expanded[next.id] != nil
-        return Button {
-            withAnimation(Motion.quick) {
-                if isOpen {
-                    // Closing a folder closes what's open inside it too.
-                    expanded = expanded.filter { !($0.key == next.id || $0.key.hasPrefix(next.id + "/")) }
-                } else { expanded[next.id] = next }
+        let isOpen = isOpen(next.id), waiting = opening.contains(next.id)
+        return rowFrame(depth: depth, first: first) {
+            Button { toggle(next) } label: {
+                rowBody(e, in: f, detail: MacFilesStore.when(e.at)) {
+                    // A down chevron that turns up when open: the one expand mark in the app (gate A 12-22 #9; a right
+                    // chevron means a push). While its contents are being read, a spinner in its place.
+                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(isOpen ? 180 : 0)).animation(Motion.quick, value: isOpen)
+                        .opacity(waiting ? 0 : 1).overlay { if waiting { ProgressView().controlSize(.small) } }
+                }
+                .frame(maxHeight: .infinity).contentShape(Rectangle())
             }
-            // Opening reads it if it wasn't read ahead, and reads ahead the folders under it in turn.
-            if !isOpen {
-                let api = model.api
-                if store.lists[next.id] == nil { Task { await MacFilesStore.shared.read(api, next) } } else { store.readAhead(api, next) }
-            }
-        } label: {
-            rowBody(e, in: f, depth: depth, first: first, detail: MacFilesStore.when(e.at), trailing: AnyView(
-                // A down chevron that turns up when open: the one expand mark in the app (gate A 12-22 #9; a right
-                // chevron means a push).
-                Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(isOpen ? 180 : 0))))
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
         .accessibilityValue(isOpen ? "Open" : "Closed")
         .accessibilityHint(isOpen ? "Closes the folder" : "Shows what’s in it here")
         .accessibilityIdentifier("files.folder.\(e.name)")
@@ -487,12 +547,28 @@ struct MacFilesView: View {
         let k = MacFilesStore.key(f.place, MacFilesStore.join(f.path, e.name))
         let progress = store.fetching[k]
         let detail = said?.name == k ? said!.text : e.pkg == true ? "App · \(MacFilesStore.when(e.at))" : "\(MacFiles.bytes(e.size ?? 0)) · \(MacFilesStore.when(e.at))"
-        let trailing: AnyView = AnyView(Group {
-            if let v = progress {
-                // A second tap stops it.
-                Group { if let v { ProgressView(value: v).progressViewStyle(.circular).controlSize(.small) } else { ProgressView().controlSize(.small) } }
-                    .accessibilityLabel("Fetching; tap to stop")
-            } else if e.pkg != true {
+        // The row and its Mac key are two buttons side by side: the key inside the row's own label was one button to the
+        // touch and to VoiceOver, which never found it (run on 098de44: files.onmac wasn't on the screen's list).
+        return rowFrame(depth: depth, first: first) {
+            Button {
+                if e.pkg == true { askOpen = (f, e); return }
+                let api = model.api
+                lookThumb = store.cachedThumb(f, e)
+                lookEntry = (f, e)
+                store.tap(api, folder: f, entry: e) { look = $0 }
+            } label: {
+                rowBody(e, in: f, detail: detail, fail: store.fetchFailed[k]) {
+                    if let v = progress {
+                        // A second tap stops it.
+                        Group { if let v { ProgressView(value: v).progressViewStyle(.circular).controlSize(.small) } else { ProgressView().controlSize(.small) } }
+                            .accessibilityLabel("Fetching; tap to stop")
+                    }
+                }
+                .frame(maxHeight: .infinity).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("files.file.\(e.name)")
+            if progress == nil, e.pkg != true {
                 // Open on the Mac, seen on every file (flatten 12-22: only a long press had it). An app opens there anyway.
                 // The Mac's own glyph, as in the long-press menu; Screen's window glyph read as "see the Mac's screen"
                 // (gate A 12-22 #8).
@@ -503,17 +579,7 @@ struct MacFilesView: View {
                 .accessibilityLabel("Open \(e.name) on the Mac")
                 .accessibilityIdentifier("files.onmac.\(e.name)")
             }
-        })
-        return Button {
-            if e.pkg == true { askOpen = (f, e); return }
-            let api = model.api
-            lookThumb = store.cachedThumb(f, e)
-            lookEntry = (f, e)
-            store.tap(api, folder: f, entry: e) { look = $0 }
-        } label: {
-            rowBody(e, in: f, depth: depth, first: first, detail: detail, fail: store.fetchFailed[k], trailing: trailing)
         }
-        .buttonStyle(.plain)
         // The row alone lifts for its menu, not the whole card.
         #if os(iOS)
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -521,7 +587,6 @@ struct MacFilesView: View {
         .contextMenu {
             Button { openOnMac(e, in: f) } label: { Label("Open on the Mac", systemImage: "desktopcomputer") }
         }
-        .accessibilityIdentifier("files.file.\(e.name)")
     }
     func openOnMac(_ e: MacFolderList.Entry, in f: MacFolder) {
         let api = model.api, k = MacFilesStore.key(f.place, MacFilesStore.join(f.path, e.name))
@@ -552,6 +617,41 @@ struct MacFilesView: View {
                     try? await Task.sleep(nanoseconds: 15_000_000_000)
                 }
             }
+    }
+}
+
+// A folder opening or closing in one column: how much of it shows, by the clock.
+struct FolderMotion: Equatable {
+    static let lasts = 0.26
+    var from: CGFloat, to: CGFloat, began: Date
+    func at(_ d: Date) -> CGFloat {
+        let t = min(1, max(0, d.timeIntervalSince(began) / Self.lasts))
+        return from + (to - from) * (1 - pow(1 - t, 3))
+    }
+}
+// An open folder's rows in a window onto them, their top at its top. The window's height is worked out for each frame
+// and never animated by SwiftUI: animated, the List grew the card's one cell twice over and left every row half that
+// lower (gate B 12-23 N1), and closing rows were drawn over the files below, since nothing clipped them.
+struct FolderReveal: View {
+    let motion: FolderMotion?
+    let rows: AnyView
+    private struct Window: Layout {
+        var part: CGFloat
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let s = subviews.first?.sizeThatFits(.init(width: proposal.width, height: nil)) ?? .zero
+            return CGSize(width: proposal.width ?? s.width, height: part >= 1 ? s.height : (s.height * part).rounded())
+        }
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: .init(width: bounds.width, height: nil))
+        }
+    }
+    var body: some View {
+        TimelineView(.animation(paused: motion == nil)) { c in
+            Window(part: motion?.at(max(c.date, motion?.began ?? c.date)) ?? 1) { VStack(spacing: 0) { rows } }
+                .clipped()
+        }
+        // The rows under a closing folder can't be pressed on its way out.
+        .allowsHitTesting(motion?.to != 0)
     }
 }
 

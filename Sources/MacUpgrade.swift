@@ -544,6 +544,7 @@ struct UpgradeView: View {
         else {
             SecureField("Mac password", text: $password).textContentType(.oneTimeCode).autocorrectionDisabled().submitLabel(.done)
                 .disabled(f.phase != "ready")
+                .clearOfKeyboard("upgrade.password").id("upgrade.password")
             HoldKey(title: "Hold to install and restart", busy: sending) { go() }
                 .disabled(waits != nil || sending)
                 .listRowSeparator(.hidden)

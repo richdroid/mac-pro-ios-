@@ -246,19 +246,19 @@ struct DashboardTab: View {
     // MARK: Put on the Mac
 
     // A board's key: its sign and name, filled while it is the one on the Mac's screen.
-    func cell(_ name: String, _ symbol: String, on: Bool, busy: Bool, menu: Bool = false, lines: Int = 1) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol).font(.body.weight(.medium)).frame(width: 24).opacity(busy ? 0 : 1)
+    func cell(_ name: String, _ symbol: String, on: Bool, busy: Bool, menu: Bool = false, lines: Int = 1, tight: Bool = false) -> some View {
+        HStack(spacing: tight ? 6 : 10) {
+            Image(systemName: symbol).font(.body.weight(.medium)).frame(width: tight ? 20 : 24).opacity(busy ? 0 : 1)
                 .overlay { if busy { ProgressView().controlSize(.small).tint(on ? .white : macBlue) } }
                 .foregroundStyle(on ? Color.white : macBlue)
             // Whole, never shrunk or cut (gate 12-22: "What's happeni…" folded): a page's long name takes a second line.
-            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(on ? Color.white : Color.primary).lineLimit(lines)
+            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(on ? Color.white : Color.primary).lineLimit(lines).minimumScaleFactor(tight ? 0.8 : 1)
                 .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
             Spacer(minLength: 0)
             // A menu, not a board: marked as the system marks one.
             if menu { Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold)).foregroundStyle(on ? Color.white.opacity(0.8) : Color.secondary) }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, tight ? 8 : 14)
         .frame(maxWidth: .infinity).frame(height: Space.key)
         .background(on ? macBlue : cardFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
@@ -268,9 +268,9 @@ struct DashboardTab: View {
         guard running, let st, st.glance != true, st.board == nil else { return nil }
         return ConsolePlace.pages.first { $0.id == st.page }
     }
-    func boardKey(_ b: (id: String, name: String, symbol: String, about: String)) -> some View {
+    func boardKey(_ b: (id: String, name: String, symbol: String, about: String), tight: Bool = false) -> some View {
         let on = running && st?.glance != true && st?.board == b.id
-        return Button { remote.send(model, "board:" + b.id, "board", b.id) } label: { cell(b.name, b.symbol, on: on, busy: remote.busy == "board:" + b.id) }
+        return Button { remote.send(model, "board:" + b.id, "board", b.id) } label: { cell(b.name, b.symbol, on: on, busy: remote.busy == "board:" + b.id, tight: tight) }
             .buttonStyle(PressStyle())
             .disabled(waiting("board:" + b.id))
             .opacity(boardsOn && waiting("board:" + b.id) ? 0.4 : 1)
@@ -305,12 +305,14 @@ struct DashboardTab: View {
     var boardsOn: Bool { ready && running && seen != .lyrics }
     var boards: some View {
         Section {
+            // The three across have less room round their names, so "The room" and "Tonight" are whole folded (gates A and B
+            // 12-23: "The…", "Ton…").
             // Two keys over three, so no row ends in a hole and no board stands alone across the width (gate 12-22: Tonight
             // did); the long names (The machine, Playing) on the wider pair, the short ones three across.
             VStack(spacing: Space.gap) {
                 let b = ConsolePlace.boards
                 HStack(spacing: Space.gap) { ForEach(b.prefix(2), id: \.id) { boardKey($0) } }
-                HStack(spacing: Space.gap) { ForEach(b.dropFirst(2), id: \.id) { boardKey($0) } }
+                HStack(spacing: Space.gap) { ForEach(b.dropFirst(2), id: \.id) { boardKey($0, tight: true) } }
             }
             // Apple Music's lyrics cover the Mac's screen: a board put up now would sit behind them, so the six wait,
             // dimmed, until Lyrics is off (designer gate on mac-appliance-1125).

@@ -438,9 +438,6 @@ struct LinkRow: View {
     var confirm: (String) -> Void = { _ in }
     var dismiss: () -> Void = {}
     var question: (String) -> String = { _ in "" }
-    // Under a part that is down, a link that reads "up" shows no state of its own: the part says it's down once, above
-    // (gate 12-22: the TV card read "Not answering" in red over a green "TV · Up").
-    var showsState = true
     var color: Color { link.up ? .green : link.down ? .red : ["starting", "look"].contains(link.state) ? .orange : .secondary }
     var stateWord: String {
         switch link.state { case "up": return "Up"; case "down": return "Down"; case "off": return "Off"; case "starting": return "Starting"; case "look": return "Needs a look"; default: return "Not known" }
@@ -457,19 +454,29 @@ struct LinkRow: View {
         default: return "circle"
         }
     }
-    var facts: [String] {
-        var f: [String] = []
-        if let e = link.endpoint, !e.isEmpty { f.append(e) }
-        if let u = link.uptime { f.append("up \(Format.span(u))") }
-        if let p = link.pid { f.append("process \(p)") }
-        if let x = link.lastExit, !link.up { f.append("last \(MacConsole.exitText(x))") }
+    // Opened, a row says since when it has run; the address, the process and the last error, the Mac's own words for
+    // itself, are one more tap down, under Details (gate B 12-23 N5; Richard, 2026-11-13: no plumbing words on any page).
+    var since: String? {
+        guard link.up, let u = link.uptime else { return nil }
+        let d = Date().addingTimeInterval(-u), cal = Calendar.current
+        let time = d.formatted(date: .omitted, time: .shortened)
+        return u < 120 ? "Started just now" : cal.isDateInToday(d) ? "Running since \(time)" : cal.isDateInYesterday(d) ? "Running since yesterday, \(time)"
+            : "Running since \(d.formatted(.dateTime.month(.abbreviated).day())), \(time)"
+    }
+    var facts: [(String, String)] {
+        var f: [(String, String)] = []
+        if let e = link.endpoint, !e.isEmpty { f.append(("Address", e)) }
+        if let p = link.pid { f.append(("Process", "\(p)")) }
+        if let x = link.lastExit, !link.up { f.append(("Last stop", MacConsole.exitText(x))) }
+        if let e = link.lastError { f.append(("Last error" + (e.t.map { ", " + Format.ago(ms: $0) } ?? ""), e.text)) }
         return f
     }
+    @State private var factsOpen = false
     // Addresses, processes, the last error and the Mac's note only on a tap: he reads the state first, the parts behind it
     // when he asks (designer gate, 2026-11-13: "ports, pids and addresses go behind a tap").
     @State private var open = false
     var actions: [String] { (link.can ?? []).filter { $0 != "bringup" } }
-    var more: Bool { !facts.isEmpty || link.lastError != nil || link.note != nil || link.reason != nil || !actions.isEmpty }
+    var more: Bool { !facts.isEmpty || since != nil || link.note != nil || link.reason != nil || !actions.isEmpty }
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: Self.symbol(link.id)).foregroundStyle(.secondary).frame(width: 26).padding(.top, 1)
@@ -478,17 +485,34 @@ struct LinkRow: View {
                     // The separator starts under the name, on every row (CI d9c229c: Chumby proxy's ran full width).
                     Text(link.name).accessibilityIdentifier("link.\(link.id)")
                     Spacer(minLength: 8)
-                    if showsState { HStack(spacing: 6) { Circle().fill(color).frame(width: 8, height: 8); Text(stateWord) }.font(.footnote).foregroundStyle(.secondary) }
+                    HStack(spacing: 6) { Circle().fill(color).frame(width: 8, height: 8); Text(stateWord) }.font(.footnote).foregroundStyle(.secondary)
                     if more { Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3)).rotationEffect(.degrees(open ? 180 : 0)) }
                 }
-                if showsState, let d = link.plainDetail, d != stateWord { Text(d).font(.footnote).foregroundStyle(link.down ? Color.red : Color.secondary).fixedSize(horizontal: false, vertical: true) }
+                if let d = link.plainDetail, d != stateWord { Text(d).font(.footnote).foregroundStyle(link.down ? Color.red : Color.secondary).fixedSize(horizontal: false, vertical: true) }
                 if open {
-                    if !facts.isEmpty { Text(facts.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true) }
+                    if let since { Text(since).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
                     if let r = link.reason { Text(r).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-                    if let e = link.lastError {
-                        Text("Last error\(e.t.map { " " + Format.ago(ms: $0) } ?? ""): \(e.text)").font(.footnote).foregroundStyle(.secondary).lineLimit(3)
-                    }
                     if let n = link.note { Text(n).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                    if !facts.isEmpty {
+                        Button { withAnimation(.snappy(duration: 0.25)) { factsOpen.toggle() } } label: {
+                            HStack(spacing: 6) {
+                                Text("Details")
+                                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).rotationEffect(.degrees(factsOpen ? 180 : 0))
+                            }
+                            .font(.footnote.weight(.medium)).foregroundStyle(macBlue).frame(minHeight: 36).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("link.\(link.id).details")
+                        if factsOpen {
+                            ForEach(facts, id: \.0) { f in
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(f.0).font(.caption).foregroundStyle(.secondary)
+                                    Text(f.1).font(.footnote).monospacedDigit().fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                                }
+                                .padding(.bottom, 4)
+                            }
+                        }
+                    }
                 }
                 // Only what went wrong: a success shows in the row's own state and line, so saying it again was noise
                 // (designer, CI d9c229c), and a failure the row's line already says isn't repeated.
@@ -1029,7 +1053,7 @@ struct UpdatesView: View {
                     HStack { ProgressView().controlSize(.small); Text("Asking Apple…").foregroundStyle(.secondary) }
                 }
                 if let e = m.error { FailText("The last check didn’t finish: \(e)") }
-                LabeledContent("Installs by itself", value: m.autoInstall == true ? "Yes" : "No")
+                LabeledContent("Installs by itself", value: byItself(m.autoInstall == true))
                 if ownCheck {
                 Button {
                     checking = true
@@ -1045,6 +1069,9 @@ struct UpdatesView: View {
                 // The one footnote on the page, and only when an update is waiting: the risk is about installing it.
                 if m.pending?.isEmpty == false, !embedded { Text(Self.plain(m.risk ?? "")) }
             }
+        } else if !feed.away, embedded {
+            // The two cards' own shapes while the first reading comes, so the log under them stays put (gate A 12-23 #10).
+            Section { LabeledContent("Installs by itself", value: "Yes").redacted(reason: .placeholder) } header: { Text("macOS updates") }
         } else if !feed.away {
             Section { HStack { ProgressView(); Text("Reading what’s installed…").foregroundStyle(.secondary) } }
         } else if embedded {
@@ -1078,7 +1105,16 @@ struct UpdatesView: View {
             }
         }
     }
+    // The Mac's own nightly update service installs, whatever macOS's switch says: "No" sat under "The 3:30 AM install
+    // failed, 2 of 4 tries" (gate A 12-23 #10).
+    func byItself(_ macOS: Bool) -> String {
+        guard embedded, model.status?.upgrade.installed == true else { return macOS ? "Yes" : "No" }
+        return ConsoleSummary.shared.upgrade.value?.agent?.blocked == true ? "Not until you start it" : "Each night, 3:30 AM"
+    }
     @ViewBuilder var brewSection: some View {
+        if feed.value == nil, !feed.away, embedded {
+            Section("Apps that update themselves") { LabeledContent("Tailscale", value: "1.0.0").redacted(reason: .placeholder) }
+        }
         if let u = feed.value {
             if let b = u.brew {
                 Section {
