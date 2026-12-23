@@ -1008,7 +1008,8 @@ struct MacMusicSection: View {
     // What the ••• menu held, on the card (flatten 12-22, "fewer layers of screens"): Continue on iPhone and End Session
     // as capsules under the big handover key, and Keep Playing on Mac while the phone plays (the big key offers it only
     // while paused). Back to iPhone is the big key whenever the Mac plays.
-    // Its row is there with nothing playing too, empty, so the card keeps its height.
+    // Its row is there with nothing playing too, so the card keeps its height: it says then what the two keys above it are
+    // for, as their switches did (build 344).
     private var actions: some View {
         HStack(spacing: 8) {
             if session {
@@ -1016,6 +1017,11 @@ struct MacMusicSection: View {
                     small("Continue on iPhone", "iphone", busy: store.busy("continue"), id: "music.continue") { Task { await store.carryOn(model) } }
                 }
                 small("End Session", "stop.circle", busy: store.busy("end"), id: "music.end", red: true) { confirmEnd = true }
+            } else if store.s != nil, !ended {
+                Text("Lyrics are for what the Mac plays now. \(speakerName) is \(speakerConnected ? "connected to the Mac" : "free for your other devices").")
+                    .font(.caption).foregroundStyle(.white.opacity(0.6)).multilineTextAlignment(.center)
+                    .lineLimit(2).minimumScaleFactor(0.85).contentTransition(.opacity)
+                    .accessibilityIdentifier("music.idle.note")
             }
         }
         .frame(maxWidth: .infinity).frame(height: 34)
@@ -1193,12 +1199,12 @@ struct MacMusicSection: View {
     }
     // Its name, the same in every state, with the state under it (gate 12-22: the title changed between "Let HK Invoke
     // Go", "Connect HK Invoke" and the bare name, and the capsule's width with it). A tap connects it, or asks before
-    // letting it go.
+    // letting it go while something plays (with nothing playing there is nothing to stop, and one tap does it, as in 344).
     private var speakerConnected: Bool { session ? s?.speakerConnected == true && s?.speakerLost != true : store.speaker?.connected == true }
     private var speakerKey: some View {
         let connected = speakerConnected
         let moving = store.busy("speaker") || ["connecting", "retrying"].contains(s?.speakerState ?? "")
-        return Button { if connected { confirmLetGo = true } else { Task { await store.speaker(model, true) } } } label: {
+        return Button { if connected, session { confirmLetGo = true } else { Task { await store.speaker(model, !connected) } } } label: {
             HStack(spacing: 8) {
                 Image(systemName: connected ? "hifispeaker.fill" : "hifispeaker")
                     .font(.system(size: 16, weight: .semibold))
@@ -1220,7 +1226,7 @@ struct MacMusicSection: View {
         .allowsHitTesting(!moving && !ended && store.s != nil)
         .accessibilityLabel(speakerName)
         .accessibilityValue(connected ? "Connected" : "Not connected")
-        .accessibilityHint(connected ? "Lets it go, after asking" : "Connects it to the Mac")
+        .accessibilityHint(connected ? (session ? "Lets it go, after asking" : "Lets it go") : "Connects it to the Mac")
         .accessibilityIdentifier("switch.speaker")
         .confirmationDialog("Let \(speakerName) go?", isPresented: $confirmLetGo, titleVisibility: .visible) {
             Button("Let \(speakerName) Go", role: .destructive) { Task { await store.speaker(model, false) } }

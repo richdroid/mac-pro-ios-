@@ -79,6 +79,8 @@ struct LoginSheet: View {
                                 }
                             } delete: { LoginVault.delete(s.name); withAnimation(Motion.quick) { saved = LoginVault.all() } }
                         }
+                        // The swipe as it was (build 344), beside the red key.
+                        .onDelete { i in i.forEach { LoginVault.delete(saved[$0].name) }; saved = LoginVault.all() }
                     }
                 }
                 Section {
@@ -154,6 +156,7 @@ struct SavedLoginRow: View {
                 Button("Cancel", role: .cancel) {}
             } message: { Text("Only this iPhone’s copy goes; the account itself is untouched.") }
         }
+        .findSpot("logins.row.\(name)")
     }
 }
 
@@ -197,6 +200,7 @@ struct LoginRows: View {
                 }
             } delete: { LoginVault.delete(s.name); withAnimation(Motion.quick) { saved = LoginVault.all() } }
         }
+        .onDelete { i in i.forEach { LoginVault.delete(saved[$0].name) }; saved = LoginVault.all() }
         // Its boxes are brought on screen as they open: folded, only the first showed at the foot and the password was below it.
         Button { withAnimation(Motion.quick) { open.toggle() }; if open { RowSeen.shared.show("logins.row.fill", y: nil, after: 0.3) } } label: {
             HStack {

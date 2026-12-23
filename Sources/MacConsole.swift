@@ -177,7 +177,8 @@ struct MacActionResult: Decodable, Equatable {
 }
 
 extension API {
-    // A feed, or nil when this Mac's bridge doesn't have it (404: an older bridge).
+    // A feed, or nil when this Mac's bridge doesn't have it (an older bridge). A 404 that says why is the Mac's answer, not
+    // an older Mac's: a folder deleted there read "needs an update to show its files" (12-23).
     func macFeed<T: Decodable>(_ path: String, timeout: TimeInterval = 20) async throws -> T? {
         var r = URLRequest(url: URL(string: path, relativeTo: base)!)
         r.timeoutInterval = timeout
@@ -518,14 +519,15 @@ struct LinkRow: View {
         default: return "circle"
         }
     }
-    // Opened, a row says since when it has run; the address, the process and the last error, the Mac's own words for
-    // itself, are one more tap down, under Details (gate B 12-23 N5; Richard, 2026-11-13: no plumbing words on any page).
+    // Opened, a row says since when it has run, then the address, the process, the last stop and the last error, all on the
+    // one tap as in build 344 (they went under a second, "Details", on 12-23).
     var since: String? {
         guard link.up, let u = link.uptime else { return nil }
         let d = Date().addingTimeInterval(-u), cal = Calendar.current
         let time = d.formatted(date: .omitted, time: .shortened)
-        return u < 120 ? "Started just now" : cal.isDateInToday(d) ? "Running since \(time)" : cal.isDateInYesterday(d) ? "Running since yesterday, \(time)"
+        let from = u < 120 ? "Started just now" : cal.isDateInToday(d) ? "Running since \(time)" : cal.isDateInYesterday(d) ? "Running since yesterday, \(time)"
             : "Running since \(d.formatted(.dateTime.month(.abbreviated).day())), \(time)"
+        return u < 120 ? from : "\(from) · up \(Format.span(u))"
     }
     var facts: [(String, String)] {
         var f: [(String, String)] = []
@@ -535,7 +537,6 @@ struct LinkRow: View {
         if let e = link.lastError { f.append(("Last error" + (e.t.map { ", " + Format.ago(ms: $0) } ?? ""), e.text)) }
         return f
     }
-    @State private var factsOpen = false
     // Addresses, processes, the last error and the Mac's note only on a tap: he reads the state first, the parts behind it
     // when he asks (designer gate, 2026-11-13: "ports, pids and addresses go behind a tap").
     @State private var open = false
@@ -558,25 +559,14 @@ struct LinkRow: View {
                     if let since { Text(since).font(.footnote).foregroundStyle(.secondary).monospacedDigit().padding(.top, 3) }
                     if let r = link.reason { Text(r).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, since == nil ? 3 : 0) }
                     if let n = link.note { Text(n).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, since == nil && link.reason == nil ? 3 : 0) }
-                    if !facts.isEmpty {
-                        Button { factsOpen.toggle() } label: {
-                            HStack(spacing: 6) {
-                                Text("Details")
-                                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).animation(Motion.quick) { $0.rotationEffect(.degrees(factsOpen ? 180 : 0)) }
-                            }
-                            .font(.footnote.weight(.medium)).foregroundStyle(macBlue).frame(minHeight: 36).contentShape(Rectangle())
+                    ForEach(facts, id: \.0) { f in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(f.0).font(.caption).foregroundStyle(.secondary)
+                            Text(f.1).font(.footnote).monospacedDigit().fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("link.\(link.id).details")
-                        OpensInPlace(factsOpen) {
-                            ForEach(facts, id: \.0) { f in
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(f.0).font(.caption).foregroundStyle(.secondary)
-                                    Text(f.1).font(.footnote).monospacedDigit().fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                                }
-                                .padding(.bottom, 4)
-                            }
-                        }
+                        .padding(.top, 5)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("link.\(link.id).fact.\(f.0.prefix(10))")
                     }
                 }
                 // Only what went wrong: a success shows in the row's own state and line, so saying it again was noise
@@ -1094,21 +1084,57 @@ struct UpdatesView: View {
     @State private var brewOutcome: MacActionResult?
     @State private var brewAsked = false
 
+    // Asked, and what came of it, from the Mac's own word: its time of the last check moves only once Apple has answered.
+    @State private var checked: String?
+    @State private var checkFail: String?
+    private func checkNow() {
+        guard !checking else { return }
+        checking = true; checkFail = nil
+        let before = feed.value?.macos.checkedAt ?? 0
+        Task {
+            let asked = Date()
+            var heard = false, answer: String?
+            // softwareupdate takes the Mac seconds, up to three minutes; its page reads on meanwhile.
+            while Date().timeIntervalSince(asked) < 190, !Task.isCancelled {
+                // Asked until the Mac has taken it (an ask under way takes in a second one), then only looked at.
+                let landed = await feed.read(model.api, query: heard ? "" : "?check=1")
+                if landed, let m = feed.value?.macos {
+                    heard = true
+                    if m.error != nil, m.checking != true { break }   // said on its own line
+                    if (m.checkedAt ?? 0) > before, m.checking != true { answer = m.pending?.isEmpty == false ? "Checked: an update is waiting" : "Checked: nothing new"; break }
+                } else if !heard, Date().timeIntervalSince(asked) > 45 { break }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+            withAnimation(Motion.quick) {
+                checking = false; checked = answer
+                if !heard { checkFail = "Not checked: the Mac didn’t answer. Try again in a moment." }
+                else if answer == nil, feed.value?.macos.error == nil { checkFail = "The Mac was asked, but Apple hasn’t answered it yet." }
+            }
+            guard answer != nil else { return }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            withAnimation(Motion.quick) { checked = nil }
+        }
+    }
+    // The Mac's own line on the risk; on the macOS page, without its sentence sending him to the macOS page.
+    private func risk(_ m: UpdatesFeed.MacOS) -> String {
+        let t = Self.plain(m.risk ?? "A macOS update removes the OpenCore root patches.")
+        guard embedded else { return t }
+        return t.components(separatedBy: ". ").filter { !$0.contains("macOS page") && !$0.contains("macOS tab") }.joined(separator: ". ").trimmingCharacters(in: CharacterSet(charactersIn: ". ")) + ". Installed from here, they’re put back after."
+    }
     // One name for it on every page (designer gate, 2026-11-14: "OCLP" here, the full name beside it).
     static func plain(_ t: String) -> String { t.replacingOccurrences(of: "OCLP", with: "OpenCore Legacy Patcher") }
     @ViewBuilder var macosSection: some View {
         if let u = feed.value {
             let m = u.macos
-            // Merged (gate 12-22): what's running is said once, in Details, and "Update waiting · None" beside the Upgrade
-            // card's "Waiting 26.7.3" contradicted it; the page's one check is Details' (this one asked Software Update
-            // only), and the footer sent him to the page it was on.
-            let pending = (m.pending ?? []).filter { x in !embedded || said.map { w in !(x.version.map { w.hasPrefix($0) || $0.hasPrefix(w) } ?? false) } ?? true }
-            let ownCheck = !embedded || model.status?.upgrade.installed != true
+            // Every row the Updates page had, on this page too (12-23): what is installed, what waits, the risk, and Check now,
+            // which only looks and never restarts the Mac. Merged, they had gone as said elsewhere on the page.
+            let pending = m.pending ?? []
             Section {
-                if !embedded { LabeledContent("Installed", value: "macOS \(m.current)") }
+                LabeledContent("Installed", value: "macOS \(m.current)")
                 if m.pending != nil {
-                    // A plain state word, not a green sentence.
-                    if pending.isEmpty, !embedded { LabeledContent("Update waiting", value: "None") }
+                    // A plain state word, not a green sentence. With nothing from Software Update, what the Upgrade card or
+                    // Details names as waiting, so "None" never sits under "Waiting 26.7.3".
+                    if pending.isEmpty { LabeledContent("Update waiting", value: said.map { "macOS \($0)" } ?? "None") }
                     ForEach(pending) { x in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(x.label)
@@ -1120,20 +1146,28 @@ struct UpdatesView: View {
                 }
                 if let e = m.error { FailText("The last check didn’t finish: \(e)") }
                 LabeledContent("Installs by itself", value: byItself(m.autoInstall == true))
-                if ownCheck {
-                Button {
-                    checking = true
-                    Task { await feed.read(model.api, query: "?check=1"); try? await Task.sleep(nanoseconds: 1_000_000_000); checking = false }
-                } label: { HStack { Text(m.checking == true || checking ? "Checking…" : "Check now"); Spacer(); if m.checking == true || checking { ProgressView().controlSize(.small) } } }
-                .disabled(m.checking == true || checking)
+                Button { checkNow() } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(m.checking == true || checking ? "Checking…" : checked ?? "Check now").foregroundStyle(checked == nil && !checking && m.checking != true ? AnyShapeStyle(macBlue) : AnyShapeStyle(.secondary))
+                            Spacer()
+                            if m.checking == true || checking { ProgressView().controlSize(.small) }
+                        }
+                        Text("Asks Apple what’s new. Never restarts the Mac.").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .allowsHitTesting(m.checking != true && !checking && checked == nil)
+                .accessibilityIdentifier("macos.checknow")
+                if let checkFail { FailText(checkFail) }
                 // Only with something to install: with nothing waiting it led nowhere (designer, CI d9c229c).
                 if m.pending?.isEmpty == false, !embedded {
                     Button { model.macPage = .macos } label: { HStack { Text("Install from the macOS page"); Spacer(); RowChevron() } }
                 }
             } header: { Text(embedded ? "macOS updates" : "macOS") } footer: {
                 // The one footnote on the page, and only when an update is waiting: the risk is about installing it.
-                if m.pending?.isEmpty == false, !embedded { Text(Self.plain(m.risk ?? "")) }
+                if !pending.isEmpty || said != nil { Text(risk(m)) }
             }
         } else if !feed.away, embedded {
             // The two cards' own shapes while the first reading comes, so the log under them stays put (gate A 12-23 #10).
@@ -1152,15 +1186,13 @@ struct UpdatesView: View {
         await feed.loop(model, every: 15)
     }
     @ViewBuilder var oclpSection: some View {
-        // Merged, the version and the patches are Details' and the Upgrade card's to say; this section only when there is
-        // news (a newer patcher, patches needing a look, or no answer about the newest).
-        if let o = feed.value?.oclp, !embedded || o.newer == true || o.healthy == false || o.latest == nil {
+        if let o = feed.value?.oclp {
             Section {
-                if let v = o.installed, !embedded { LabeledContent("Installed", value: v) }
+                if let v = o.installed { LabeledContent("Installed", value: v) }
                 // The newest only when it is newer: "Newest 3.0.0-rc.5" under "Installed 3.0.0" read as a downgrade on offer.
                 if let l = o.latest, o.newer == true { LabeledContent(o.latestPre == true ? "Newer (pre-release)" : "Newer", value: l) }
                 // A row, "Patches · Healthy": the versions were said again in a sentence beside the ones above.
-                if o.patches != nil, !embedded || o.healthy != true { LabeledContent("Patches", value: o.healthy == true ? "Healthy" : "Needs a look") }
+                if o.patches != nil { LabeledContent("Patches", value: o.healthy == true ? "Healthy" : "Needs a look") }
                 if let c = o.command, o.newer == true || o.healthy == false {
                     Text("Needs you at the Mac:").font(.footnote).foregroundStyle(.secondary)
                     CommandRow(command: c)

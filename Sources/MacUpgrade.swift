@@ -439,14 +439,11 @@ struct UpgradeView: View {
         if s[0] != .done, let folders = f.folders, !folders.isEmpty {
             Section {
                 ForEach(folders) { d in LabeledContent(d.name, value: d.bytes.map { UpgradeFeed.gb($0) } ?? "–").monospacedDigit() }
-                // On the merged macOS page this list is the only one (gate 12-22: a second, Storage's, opened under it with
-                // other sizes for the same folders); Storage keeps its own on Control.
-                if !embedded {
-                    Button { model.macPage = .storage } label: {
-                        HStack { Text("Open Storage").foregroundStyle(macBlue); Spacer(minLength: 8); RowChevron() }.contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                Button { model.macPage = .storage } label: {
+                    HStack { Text("Open Storage").foregroundStyle(macBlue); Spacer(minLength: 8); RowChevron() }.contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("upgrade.storage")
             } header: { Text("What takes the space") } footer: {
                 Text("Nothing in these is removed from here: what is safe to delete in them is yours to decide.")
             }

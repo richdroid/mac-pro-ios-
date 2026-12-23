@@ -2514,8 +2514,7 @@ struct LimitsSection: View {
             if model.apiSetup { APIKeyRow().transition(.opacity) }
             // The week's one model, said here rather than as a card of one row further down (UsageDetail).
             if let only = UsageDetail.models(u).first, UsageDetail.models(u).count == 1 {
-                // Its tokens are the Last 7 days figure beside the dial, so only what that figure doesn't say (polish 12-15).
-                Text("\(modelName(only.key)) · \(only.value.messages.formatted()) replies in 7 days")
+                Text("\(modelName(only.key)) · \(Format.count(only.value.tokens)) tokens · \(only.value.messages.formatted()) replies in 7 days")
                     .font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(2)
             }
     }
@@ -2689,7 +2688,7 @@ struct MacOSPage: View {
                 Section { HStack { ProgressView(); Text("Connecting…").foregroundStyle(.secondary) } }
             }
         } right: {
-            // A version the Upgrade card or Details already names as waiting isn't listed again among the updates.
+            // The version the Upgrade card or Details names as waiting, for when Software Update itself lists none.
             UpdatesView(model: model, embedded: true, said: upgradeShown ? upgrade.value?.target?.version : (shown ?? model.status).flatMap { UpgradeTab($0).held })
             UpgradeLog(model: model, inPlace: true)
         }
