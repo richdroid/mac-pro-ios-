@@ -15,7 +15,7 @@ let heat = MediaItem(title: "Heat", id: "tt7654320")
 @MainActor var keep: [TVModel] = []
 @MainActor func world(_ session: TVStatus.Session? = nil) -> TVModel {
     let m = TVModel(); TVModel.current?.callOff(); TVModel.current = m; keep.append(m)
-    TVBridge.tv = TVStatus(session: session); TVBridge.sends = []; TVBridge.saysGot = true; HandFeel.felt = []
+    TVBridge.tv = TVStatus(session: session); TVBridge.sends = []; TVBridge.saysGot = true; HandFeel.felt = []; HandLog.lines = []
     // The TV as it stood before he threw: read a moment ago.
     m.status = TVBridge.tv; if m.status?.session != nil { m.status?.session?.sampledAt = Date().timeIntervalSince1970 * 1000 - 500 }
     NextUp.shared.series = nil; NextUp.metas = [:]; PlayedStream.files = [:]
@@ -139,7 +139,7 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
             say("player"); TVBridge.tv = TVStatus(session: film(playing: true)); say("playing"); return ["ok": true, "token": "s0"]
         }
         check(starts == 2 && out(m) == "landed", "F1: another film's ending under the same token never takes his throw's place (\(TVBridge.sends.count) sends, \(out(m)))")
-        check(!HandLog.lines.contains { $0.contains("the line went after it had played") } || out(m) == "landed", "F1: nor is it taken as played")
+        check(!HandLog.lines.contains { $0.contains("the line went after it had played") }, "F1: nor is it taken as played")
     }
     do {
         // The same status over his own film, his line lost: the reading that names it lands it, once.
@@ -274,16 +274,22 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
         _ = world()
         let a = StremioStream(token: "s0", description: "A.1080p"), b = StremioStream(token: "s1", description: "B.1080p"), uhd = StremioStream(token: "s2", description: "C.2160p", quality: "4K"), hd = StremioStream(token: "s3", description: "D.720p", quality: "720p")
         let list = [a, b, uhd, hd]
-        check(ShelfSend.best(list)?.token == "s0", "the first 1080p first")
-        check(ShelfSend.best(list, avoid: ["s0", "s1"])?.token == "s3", "both 1080p failed: 720p, not 4K")
-        check(TitleState.preferred(list, key: "", avoid: ["s0", "s1"])?.token == "s3", "and so on the title page, after a failure")
-        check(ShelfSend.best([uhd, a])?.token == "s0", "4K at the top of the list: 1080p all the same")
-        check(ShelfSend.best(list, avoid: ["s0", "s1", "s3"])?.token == "s2", "only 4K left: 4K")
-        check(ShelfSend.best([uhd])?.token == "s2", "nothing but 4K: 4K")
+        // The table the Mac's own choice is held to as well (pick-cases.json, beside this file).
+        let table = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments.last!)))) as? [String: Any]
+        let cases = table?["cases"] as? [[String: Any]] ?? []
+        check(cases.count >= 19, "the table of cases is there (\(cases.count))")
+        for c in cases {
+            let rows = (c["list"] as? [String] ?? []).map { r -> StremioStream in
+                let p = r.components(separatedBy: " ")
+                return StremioStream(token: p[0], description: "Harbour.Lights.2019." + p[0], quality: p[1], dubbed: p.dropFirst(2).contains("d"), stalled: p.dropFirst(2).contains("s") ? true : nil)
+            }
+            PlayedStream.files = [:]
+            if let l = c["last"] as? String { PlayedStream.set("tt9000001/", "Harbour.Lights.2019." + l) }
+            let got = TitleState.preferred(rows, key: "tt9000001/", avoid: Set(c["avoid"] as? [String] ?? []))?.token
+            check(got == c["pick"] as? String, "the TV's stream, \(c["what"] ?? ""): \(got ?? "none")")
+        }
         var unnamed = uhd; unnamed.quality = nil; unnamed.name = "4K HDR"
         check(ShelfSend.best([unnamed, hd])?.token == "s3", "4K known by its name alone")
-        PlayedStream.set("tt7654320/", "C.2160p")
-        check(TitleState.preferred(list, key: "tt7654320/")?.token == "s2", "the 4K he used last for this film is still his")
         let m = world(); TVBridge.answer = { s, say in say("got"); say("playing"); return ["ok": true, "token": "s2"] }
         Thrower.sendStream(m, item: heat, stream: uhd, list: list, velocity: .zero, picked: true); await m.shelfStart?.value
         check(TVBridge.sends.first?.body["token"] as? String == "s2", "a 4K row he picks goes as he picked it")

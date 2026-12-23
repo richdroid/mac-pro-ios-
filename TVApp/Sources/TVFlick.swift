@@ -77,10 +77,12 @@ struct StremioStream: Decodable, Identifiable, Hashable {
     // Not a stream yet: the Mac picks it from the title (play-stream `pick`), for a throw whose list wasn't in hand.
     static let pick: StremioStream = try! JSONDecoder().decode(StremioStream.self, from: Data(#"{"token":"","addon":"","name":"","description":""}"#.utf8))
     var isPick: Bool { token.isEmpty }
-    // More than 1080 lines, by the Mac's word for its quality, else by its name.
-    var over1080: Bool {
+    // Where it stands among those the TV may be given without his choosing (ShelfSend.best): the size by the Mac's word for its
+    // quality, else by its name; a dub after every original.
+    var tvStep: Int {
         let q = ((quality ?? "").isEmpty ? name : quality!).lowercased()
-        return q.contains("4k") || q.contains("uhd") || q.contains("2160") || q.contains("1440")
+        let size = ["2160", "4k", "uhd", "1440"].contains { q.contains($0) } ? 2 : q.contains("1080") ? 0 : q.contains("720") ? 1 : 3
+        return size + (dubbed == true ? 4 : 0)
     }
     // "2.1 GB · Ready now". Where it came from is added only to tell apart two rows that would otherwise read the same.
     var size: String? { gb.flatMap { $0 > 0 ? ($0 < 1 ? "\(Int($0 * 1024)) MB" : String(format: "%.1f GB", $0)) : nil } }
@@ -566,13 +568,15 @@ struct ShelfFlick: ViewModifier {
 @MainActor enum ShelfSend {
     // The one title (imdb/video) the next send starts over rather than resuming.
     static var restart: String?
-    // Best: the top one of 1080p or less that hasn't failed, isn't stalled and isn't a dub, else a dub of that size. 4K only
-    // when nothing up to 1080p is left to try (Richard, 11-13: "1080p for tv"; gate A on r34: after two 1080p streams had
-    // failed the page offered 18 GB of 4K HDR over a 720p one). A 4K row he picks himself never comes through here.
+    // Best, for the TV: in the original language first, 1080p ("1080p for tv", Richard, 11-13), then 720p, 4K, and below 720p;
+    // then a dub, by the same sizes. Within each, the list's own order. One that failed lately only when nothing else is left.
+    // (A dub at any size came before the original in 4K for an hour: a Russian 480p was offered beside it, gate B on r35, D1.)
+    // The Mac chooses by the same table (ci/start-tests/pick-cases.json). A row he picks himself never comes through here.
     static func best(_ found: [StremioStream], avoid: Set<String> = []) -> StremioStream? {
         let left = found.filter { !avoid.contains($0.token) }
-        let fresh = left.filter { $0.stalled != true }, fits = fresh.filter { !$0.over1080 }
-        return fits.first { $0.dubbed != true } ?? fits.first ?? fresh.first { $0.dubbed != true } ?? fresh.first ?? left.first { !$0.over1080 } ?? left.first
+        let fresh = left.filter { $0.stalled != true }
+        // `min` keeps the first of equals.
+        return (fresh.isEmpty ? left : fresh).enumerated().min { ($0.element.tvStep, $0.offset) < ($1.element.tvStep, $1.offset) }?.element
     }
     // The film, or the episode the card names: what can be sent without a page. A show not at an episode needs its page.
     static func ref(_ item: MediaItem, _ source: MediaSource) -> (type: String, imdb: String, video: String)? {
