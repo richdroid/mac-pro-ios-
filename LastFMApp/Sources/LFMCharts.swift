@@ -93,10 +93,19 @@ enum Period: Hashable, Sendable {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var stamp = 0       // the history's size when the cache was made
     @ObservationIgnored private var day = LocalDay.today    // the day it was made on: tomorrow "7 days" are other days
+    @ObservationIgnored private var topped = 0      // the history's size when the short stretches were last counted again
     private func freshen() {
         let read = HistorySync.shared.read
-        guard abs(read - stamp) > 3 || day != LocalDay.today else { return }
-        cache = [:]; bumpCache = [:]; stamp = read; day = LocalDay.today; generation += 1
+        guard abs(read - stamp) > 3 || day != LocalDay.today else { topUp(read); return }
+        cache = [:]; bumpCache = [:]; stamp = read; topped = read; day = LocalDay.today; generation += 1
+    }
+    // A song or two since: the charts stay up, but the short stretches are counted again behind them, so "7 days" here is never
+    // a play or two short of Start's week tile, which counts each play as it comes. (A few thousand plays: milliseconds.)
+    private func topUp(_ read: Int) {
+        guard read != topped, !cache.isEmpty else { return }
+        topped = read
+        let k = kind
+        for p in [Period.days(1), .days(7), .days(30)] where cache[key(p, k)] != nil && figured(p) { Task { await compute(p, k, again: true) } }
     }
     // Back in the app on another day: a chart left open on last night's days (the Start tile beside it counting today's) is
     // worked out again. Nothing if he hasn't been in Charts, or it is the same day.
@@ -182,9 +191,9 @@ enum Period: Hashable, Sendable {
         Task { await compute(p, k) }
     }
 
-    private func compute(_ p: Period, _ k: Kind) async {
+    private func compute(_ p: Period, _ k: Kind, again: Bool = false) async {
         let ck = key(p, k)
-        if cache[ck] != nil { return }
+        if cache[ck] != nil, !again { return }
         computing.insert(ck)
         defer { computing.remove(ck) }
         let sync = HistorySync.shared
@@ -367,6 +376,7 @@ struct ChartsTab: View {
                                 HStack(alignment: .bottom, spacing: S.gap) {
                                     W8DropDown(header: "", items: pages, selection: Binding(get: { m.period }, set: { m.period = $0 }), label: { $0.name }, aim: "stretch")
                                     anyWeek(words: true, height: 34)
+                                    reportWord(height: 34)
                                 }
                                 .zIndex(2)
                                 kindPicker
@@ -424,7 +434,7 @@ struct ChartsTab: View {
                       // Run 165 review (#52): folded, "any time" went under the kinds but the accessory stayed one 44 pt row
                       // high, so the pivot's cut sliced the key across its middle: an empty half-box, his only folded door
                       // to the presets and a custom range. Two rows get two rows' height.
-                      accessoryHeight: kindStacked ? 44 + S.pair * 2 + 44 : 44,
+                      accessoryHeight: kindStacked ? 44 + S.pair * 2 + 48 : 48,
                       panels: pages.enumerated().map { i, p in
                           Panel(i, p.name.lowercased()) {
                               // Lazy: built a first screen at a time (every stretch's page is built at rest).
@@ -519,9 +529,8 @@ struct ChartsTab: View {
     // open on the right, under Back); with no room for the key whole beside the kinds, "any time" goes under them.
     private var kindRow: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: S.gap) { kindPicker; anyWeek(words: true) }
-            HStack(spacing: S.gap) { kindPicker; anyWeek(words: false) }
-            VStack(alignment: .leading, spacing: S.pair * 2) { kindPicker; anyWeek(words: true) }
+            HStack(spacing: S.gap) { kindPicker; anyWeek(words: true); reportWord() }
+            VStack(alignment: .leading, spacing: S.pair * 2) { kindPicker; HStack(spacing: S.gap) { anyWeek(words: true); reportWord() } }
         }
         // Which form it took, by its height (two rows stand ~92 pt, one 44): the pivot sizes its accessory from it.
         .onGeometryChange(for: Bool.self) { $0.size.height > 64 } action: { if kindStacked != $0 { kindStacked = $0 } }
@@ -529,17 +538,31 @@ struct ChartsTab: View {
     }
 
     // Words only, lowercase, regular (fidelity-audit-1214 F10/F18: the narrow form was an SF calendar glyph).
-    private func anyWeek(words: Bool, height: CGFloat = 44) -> some View {
-        Button { open.weeks() } label: {
-            Text(words ? "any time" : "any").padding(.horizontal, 12)
-            .font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(1).fixedSize()
+    // Beside "report" it is that word's size, as "chart" and "report" are on its own page; it was 44 high at 15.
+    private func anyWeek(words: Bool, height: CGFloat = 48) -> some View {
+        Button { open.weeks() } label: { rowWord(words ? "any time" : "any", height) }
+            .buttonStyle(Press())
+            .modifier(FilmAim(name: "any-time"))
+            .accessibilityLabel("Any time")
+    }
+    // The stretch he is on, whichever it is (a preset, a week, any days), as a report: its place is beside the way to choose one
+    // (his ruling of 12-16: charts, collages and reports take any stretch). On "world" there is no stretch of his to report.
+    private func reportWord(height: CGFloat = 48) -> some View {
+        let world = !pane && page >= pages.count
+        return Button { AnyDays.report(on: m.period, open) } label: { rowWord("report", height) }
+            .buttonStyle(Press())
+            .modifier(FilmAim(name: "chart-report"))
+            .opacity(world ? 0 : 1).allowsHitTesting(!world).accessibilityHidden(world)
+            .accessibilityLabel("Report on \(m.period.name.lowercased())")
+    }
+    // A word button (20 pt, 48 high, 24 at each side); open flat, beside a drop-down, as tall as it (34 at 15, as "share" is).
+    private func rowWord(_ t: String, _ height: CGFloat) -> some View {
+        Text(t).padding(.horizontal, height < 44 ? 12 : 24)
+            .font(height < 44 ? .zune(.subheadline) : .zune(size: 20)).foregroundStyle(.white).lineLimit(1).fixedSize()
             .frame(height: height)
             .wpButton()
-            // (Still 44 pt to the finger where it is drawn 34 high, a Windows 8 button beside its drop-down.)
-            .padding(.vertical, (44 - height) / 2).contentShape(Rectangle()).padding(.vertical, (height - 44) / 2)
-        }
-        .buttonStyle(Press())
-        .accessibilityLabel("Any time")
+            // (Still 44 pt to the finger where it is drawn 34 high.)
+            .padding(.vertical, max(0, (44 - height) / 2)).contentShape(Rectangle()).padding(.vertical, min(0, (height - 44) / 2))
     }
 
     // Open flat: the stretches in the same glass bar as every other choice (a past week among them once chosen),
@@ -893,7 +916,7 @@ struct WeekPicker: View {
                         Panel(2, "weeks") {
                             VStack(alignment: .leading, spacing: 0) {
                                 ForEach(years, id: \.self) { yy in yearRow(yy, weeks: byYear[yy]?.count ?? 0, on: yy == y) }
-                                if m.weeks.isEmpty { WPDots().padding(.top, S.head) }
+                                if m.weeks.isEmpty { noWeeks.padding(.top, S.head) }
                             }
                             .padding(.horizontal, S.margin)
                         },
@@ -917,7 +940,7 @@ struct WeekPicker: View {
                                 SectionHead(text: String(y)).padding(.horizontal, S.margin).padding(.top, y == years.first ? 0 : S.section).padding(.bottom, S.head)
                                 ForEach(byYear[y] ?? []) { w in WeekRow(w: w) { m.period = .week(w); dismiss() } .padding(.horizontal, S.margin) }
                             }
-                            if m.weeks.isEmpty { WPDots().padding(.top, S.head) }
+                            if m.weeks.isEmpty { noWeeks.padding(.top, S.head) }
                         }
                         .padding(.bottom, S.section)
                     }
@@ -931,7 +954,28 @@ struct WeekPicker: View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
         }
-        .task { if m.weeks.isEmpty { m.weeks = await ChartWeek.load() } }
+        .task { await ask() }
+    }
+    // Last.fm's list of weeks didn't come, and none was kept: said, with a way to ask again, never dots for ever.
+    @State private var away = false
+    private func ask() async {
+        guard m.weeks.isEmpty else { return }
+        away = false
+        m.weeks = await ChartWeek.load()
+        if !Task.isCancelled, m.weeks.isEmpty { away = true }
+    }
+    @ViewBuilder private var noWeeks: some View {
+        if away {
+            VStack(alignment: .leading, spacing: S.head) {
+                Text(Net.shared.online ? "Last.fm isn't answering, so its weeks aren't here. Every stretch above still works." : "You're offline, so Last.fm's weeks aren't here. Every stretch above still works.")
+                    .font(.zune(size: 19)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
+                Button { Task { await ask() } } label: {
+                    Text("try again").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
+                }
+                .buttonStyle(Press())
+            }
+            .padding(.horizontal, pane ? 0 : S.margin)
+        } else { WPDots() }
     }
     // A year on the left pane: large and thin, its weeks beside it; the chosen one lit with a bar at its edge.
     private func yearRow(_ y: Int, weeks: Int, on: Bool) -> some View {
