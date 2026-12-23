@@ -980,5 +980,73 @@ do {
     check(R.rest(209, scrolled: 0) == 209 && R.rest(209, scrolled: 230) == 209 && R.rest(-500, scrolled: 1500) == 1000 && R.rest(40, scrolled: 900) == 940, "rows: where a row rests, read with its page scrolled")
 }
 
+// The bar's place for a page's first frame and after a return (run 198: walk-start-portrait, dots-return-portrait).
+do {
+    typealias B = BarRule
+    let up = CGSize(width: 669, height: 951), flat = CGSize(width: 951, height: 669), folded = CGSize(width: 466, height: 678), photo = CGSize(width: 678, height: 466)
+    let rest = CGRect(x: 0, y: 31.5, width: 669, height: 44), large = CGRect(x: 0, y: 31.5, width: 669, height: 96), column = CGRect(x: 610, y: 0, width: 68, height: 466)
+    check(B.read(rest, window: up, sides: 0) == .across(rest), "bar: read at rest")
+    check(B.read(large, window: up, sides: 0) == .across(rest), "bar: just out of hiding, at a large title's height, it is the same place", "\(B.read(large, window: up, sides: 0))")
+    check(B.read(column, window: up, sides: 0) == .unsound && B.read(column, window: photo, sides: 68) == .side, "bar: still a column in an upright window is no reading")
+    check(B.read(rest, window: flat, sides: 0) == .unsound && B.read(CGRect(x: 0, y: -60, width: 669, height: 44), window: up, sides: 0) == .unsound && B.read(.zero, window: up, sides: 0) == .unsound, "bar: another window's, off the screen, none")
+    check(B.workedOut(window: up, sides: 0, top: 31.5) == rest && B.workedOut(window: folded, sides: 68, top: 0) == nil && B.workedOut(window: flat, sides: 68, top: 0) == nil, "bar: where it must be")
+    // The window as each step has it, the bar's frame then, and what the page is told: always the resting place.
+    var p = BarPlaces()
+    func ask(_ laid: CGSize, held: Bool, window: CGSize, bar: CGRect, sides: CGFloat) -> CGRect? {
+        p.place("\(laid)", held: held) { if case .across(let f) = B.read(bar, window: window, sides: sides) { return f }; return B.workedOut(window: laid, sides: sides, top: 31.5) }
+    }
+    check(ask(up, held: false, window: up, bar: large, sides: 0) == rest, "bar: the first page of a first launch stands in its place")
+    check(p.read("\(up)", rest) == (news: true, wrong: nil), "bar: at rest nothing moves")
+    for n in 1...4 {
+        // Left: the system photographs it lying down and standing up; back: the bar a column for a moment yet.
+        check(ask(up, held: true, window: photo, bar: column, sides: 68) == rest && ask(up, held: false, window: up, bar: column, sides: 0) == rest, "bar: return \(n), the same place")
+        check(p.read("\(up)", rest) == (news: false, wrong: nil), "bar: return \(n), nothing moves at rest")
+    }
+    // Left upright, back open flat, left again, back upright.
+    check(ask(flat, held: false, window: flat, bar: column, sides: 68) == nil && p.read("\(flat)", nil) == (news: true, wrong: nil) && ask(up, held: true, window: photo, bar: column, sides: 68) == rest && ask(up, held: false, window: up, bar: large, sides: 0) == rest, "bar: a return in another posture and back")
+    // Never read before the first photograph: still not taken from it; and a page told wrong is told again.
+    var q = BarPlaces()
+    let first = q.place("u", held: false) { rest }
+    check(q.place("u", held: true) { nil } == first && q.read("u", CGRect(x: 0, y: 40, width: 669, height: 44)).wrong == .some(rest), "bar: held, what it was told; at rest, put right")
+}
+
+// Home's kept picture (run 198, open flat: launch-home-open).
+do {
+    typealias H = HomePictureRule
+    check(H.refusal(songKnown: false, covers: 0, signs: 0, sinceCover: 9) != nil, "picture: never before anything is known, though nothing is on its way")
+    check(H.refusal(songKnown: true, covers: 0, signs: 0, sinceCover: 9) == nil && H.refusal(songKnown: true, covers: 0, signs: 0, sinceCover: .infinity) == nil, "picture: a whole Home")
+    check(H.refusal(songKnown: true, covers: 0, signs: 0, sinceCover: 0.2) != nil, "picture: not through a cover's fade")
+    var covers = Coming(), signs = Coming()
+    func ok(_ t: Double) -> Bool { H.refusal(songKnown: true, covers: covers.count(t, within: H.cover), signs: signs.count(t, within: H.sign), sinceCover: t - covers.lastEnd) == nil }
+    let a = covers.begin(10), b = covers.begin(10)
+    check(!ok(12), "picture: a cover still coming stands in its way")
+    covers.end(a, 12); check(!ok(14), "picture: nor with one of two in")
+    // (The same end for a cover that came and one asked for that there is none of.)
+    covers.end(b, 14); check(ok(15), "picture: asked for, and there is none: no hindrance")
+    covers.end(b, 15); covers.end(b, 15); let c = covers.begin(20)
+    check(!ok(21), "picture: put down three times, the next one still counts")
+    check(ok(51), "picture: one that never says it is done stops counting"); covers.end(c, 60)
+    let s1 = signs.begin(60); check(!ok(62), "picture: a tile just come up on its sign may yet have its picture")
+    check(ok(81), "picture: a tile whose design is its sign does not hold it up for good")
+    signs.end(s1, 82); signs.end(s1, 82)
+    // Taken off Start and put back, ten times over: as many up as down.
+    for i in 0..<10 { let x = signs.begin(90 + Double(i)); signs.end(x, 90.5 + Double(i)) }
+    check(signs.count(101, within: H.sign) == 0 && covers.count(101, within: H.cover) == 0 && ok(101), "picture: nothing left behind")
+}
+
+// A turn of the phone: which changes are one, and the page's ground without its words.
+do {
+    typealias T = TurnRule
+    let up = CGSize(width: 669, height: 951), flat = CGSize(width: 951, height: 669), folded = CGSize(width: 466, height: 678), side = CGSize(width: 678, height: 466)
+    check(T.quarter(up, flat) && T.quarter(flat, up) && T.quarter(folded, side), "turn: upright, flat, folded on its side")
+    check(!T.quarter(up, folded) && !T.quarter(up, side) && !T.quarter(folded, flat) && !T.quarter(up, CGSize(width: 669, height: 600)), "turn: a fold, a keyboard are none")
+    // Brown, lighter at the foot, a third of it white words and a cover.
+    var px: [UInt8] = []
+    for y in 0..<40 { for x in 0..<30 { px += x % 3 == 0 || (x < 6 && y > 30) ? [255, 255, 255, 255] : y < 20 ? [40, 20, 20, 255] : [60, 30, 30, 255] } }
+    let g = T.ground(px, width: 30, height: 40, cols: 3, rows: 4)
+    check(g.count == 48 && Array(g[0..<3]) == [40, 20, 20] && Array(g[44..<47]) == [60, 30, 30], "turn: the ground, no words", "\(g)")
+    check(T.ground([], width: 30, height: 40, cols: 3, rows: 4).isEmpty, "turn: no picture, no ground")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

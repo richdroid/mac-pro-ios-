@@ -471,9 +471,9 @@ struct ArtView: View {
             // The old picture stays until the new one is here (never blanked to the stand-in on a new ref).
             // (Counted while it is on its way: the launch's kept picture of Home stays until Home's own covers are in, and
             // the warm-ups wait for them. LFMLaunch.swift, ArtWait.)
-            ArtWait.begin()
+            let wait = ArtWait.begin()
             let got = await ArtStore.shared.image(ref, px: px)
-            ArtWait.end()
+            ArtWait.end(wait)
             if let i = got { swap(to: i, from: had) }
             else if had != nil { withAnimation(.linear(duration: W8.fadeOut)) { image = nil } }
         }
