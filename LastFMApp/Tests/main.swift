@@ -104,6 +104,38 @@ do {
     check(ScrobbleRules.window(600) == 300 && ScrobbleRules.window(60) == 90, "window: half the length, at least 90 s")
 }
 
+// 12-23, the week as he lives it (~/.local/share/rotfix/asks-audit-1223.md).
+do {
+    // The phone restarted: iOS hands the library over in part. The songs left out keep their counts, so when they are back
+    // their new plays are found, all of them, and nothing old is taken for new.
+    let kept: [UInt64: Int] = [1: 4, 2: 9, 3: 2]
+    let part = ScrobbleRules.counts(kept: kept, read: [song(1, plays: 5, lastAgo: 900)])
+    check(part == [1: 5, 2: 9, 3: 2], "library: a look cut short keeps the counts it left out", "\(part)")
+    let back = [song(1, plays: 5, lastAgo: 900), song(2, plays: 11, lastAgo: 300), song(3, plays: 2, lastAgo: 7200)]
+    let found = ScrobbleRules.caughtUp(back, before: part, now: now, queue: [], sent: [])
+    check(found.map(\.item) == [2, 2], "library: and their two new plays are both found", "\(found.map(\.item))")
+    let lost = ScrobbleRules.caughtUp(back, before: [1: 5], now: now, queue: [], sent: [])
+    check(lost.map(\.item).sorted() == [2, 3], "library control: counts taken from the short look lose a play and invent one", "\(lost.map(\.item))")
+
+    // An evening with no network, eight songs: the wait stays a minute; Last.fm's own failures still double.
+    for c in [-1009, -1005, -1020, -999] { check(ScrobbleRules.phoneSide(c), "offline: \(c) is the phone's side") }
+    check(!ScrobbleRules.phoneSide(-1001) && !ScrobbleRules.phoneSide(-1011), "offline: a timeout or a bad answer is Last.fm's")
+    check(ScrobbleRules.phoneWait == 60, "offline: a minute, not a doubling wait")
+
+    // What waits goes when its time comes, not with the next song that counts.
+    let t = Int(now.timeIntervalSince1970)
+    let one = PendingScrobble(artist: "a", title: "t", album: "", albumArtist: "", started: t - 900, duration: 200, how: "live", item: 1)
+    var held = one; held.notBefore = t + 600
+    check(ScrobbleRules.due([one], retryAt: nil, now: now), "due: something waits and nothing holds it")
+    check(!ScrobbleRules.due([one], retryAt: now.addingTimeInterval(30), now: now), "due: not before the time it was said to go")
+    check(ScrobbleRules.due([one], retryAt: now, now: now), "due: at that time")
+    check(!ScrobbleRules.due([], retryAt: nil, now: now) && !ScrobbleRules.due([held], retryAt: nil, now: now), "due: never for an empty queue, or one held for tomorrow")
+
+    // The look before a send: never blind while Last.fm or the network is away; not stopped for ever by a private profile.
+    check(ScrobbleRules.waitsForTheLook(apiCode: nil) && ScrobbleRules.waitsForTheLook(apiCode: 11) && ScrobbleRules.waitsForTheLook(apiCode: 29), "look: no answer, nothing sent blind")
+    check(!ScrobbleRules.waitsForTheLook(apiCode: 17), "look: a private profile doesn't stop the send")
+}
+
 // The live watch (LivePlay): one reading a second, as the scrobbler's ticker gives them.
 func live(_ length: Double, at t0: Date = now) -> LivePlay {
     LivePlay(item: 7, artist: "Charli xcx", title: "360", album: "Brat", albumArtist: "Charli xcx", duration: length,

@@ -110,6 +110,8 @@ private struct WaitingList: View {
                 #endif
             } else if !sc.ready, !LastFM.shared.mock {
                 PressNote.show("Last.fm needs you to connect again. Nothing is lost.")
+            } else if !Net.shared.online {
+                PressNote.show("You're offline. They're kept, and go by themselves once you're connected.")
             } else {
                 PressNote.show("Last.fm didn't answer. They're kept" + (sc.retryAt.map { ", and go by themselves at " + $0.formatted(date: .omitted, time: .shortened).plainSpaces + "." } ?? "."))
             }
@@ -118,6 +120,7 @@ private struct WaitingList: View {
     private func why(_ now: Int) -> String {
         if !sc.enabled { return "Scrobbling is off: these go when it's on again." }
         if !sc.ready, !LastFM.shared.mock { return "Not connected to Last.fm: these go once you connect." }
+        if !Net.shared.online { return "You're offline: these go by themselves once you're connected." }
         if let r = sc.retryAt, r > Date() { return "Last.fm didn't answer. Trying again at " + r.formatted(date: .omitted, time: .shortened).plainSpaces + "." }
         if sc.queue.allSatisfy({ ($0.notBefore ?? 0) > now }) { return "Last.fm's daily limit is reached: these go tomorrow." }
         return sc.sending ? "Sending to Last.fm." : "These go with the next scrobble, or now."
@@ -237,7 +240,7 @@ struct ScrobbleSettingsPage: View {
                 SectionHead(text: "account")
                 row(title: "Last.fm", value: accountLine) {
                     switch account.state {
-                    case .signedIn: Button("disconnect") { account.signOut() }
+                    case .signedIn: Button("disconnect") { account.signOut(byHim: true) }
                     case .signedOut, .waiting: EmptyView()
                     case .noSecret: EmptyView()
                     }
