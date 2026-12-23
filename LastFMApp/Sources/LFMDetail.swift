@@ -944,7 +944,7 @@ struct TrackPage: View {
             }
             // Live only while it's still the song on now and Last.fm is answering: the page was opened on a snapshot, and
             // it said "Now playing" with live bars long after the song had ended.
-            let live = s.nowPlaying && !Store.shared.trouble && Store.shared.nowPlaying.map { $0.artist == s.artist && $0.title == s.title } == true
+            let live = s.nowPlaying && !Store.shared.trouble && Store.shared.nowPlaying.map { Names.now($0.artist) == Names.now(s.artist) && $0.title == s.title } == true
             if live || s.date != nil {
                 HStack(spacing: 7) {
                     if live {

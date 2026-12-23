@@ -190,6 +190,15 @@ struct Profile: Sendable, Equatable {
         // The build's mock makes its listening history off the main thread, while the first frame draws.
         if LastFM.shared.mock { Task.detached(priority: .userInitiated) { _ = MockLastFM.shared.profileName } }
         sync.onProgress = { [weak self] in self?.workInsights() }
+        // Artists renamed to Last.fm's names for them (LFMNames.swift): what was worked out under the old ones is worked
+        // out again, the day's deep look too (after the one under way, if there is one).
+        sync.onNames = { [weak self] in
+            self?.workInsights(now: true)
+            Task { [weak self] in
+                for _ in 0..<90 where self?.deepTask != nil { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+                self?.workDeep(force: true)
+            }
+        }
         LengthFill.shared.onChange = { [weak self] in self?.workToday(); self?.workDeep(force: true) }
     }
 

@@ -68,7 +68,9 @@ struct PinRef: Codable, Hashable, Sendable {
         case .track: return .track(Scrobble.song(artist: artist, title: title, album: album, image: image))
         }
     }
-    var id: String { "\(kind.rawValue)|\(artist.lowercased())|\(album.lowercased())|\(title.lowercased())" }
+    // (By the name the artist's plays are kept under, Names: a pin made from the list of what he just played and the same
+    // artist's row in the Library are one pin, whichever name each came with.)
+    var id: String { "\(kind.rawValue)|\(Names.now(artist).lowercased())|\(album.lowercased())|\(title.lowercased())" }
     var ref: ArtRef { ArtRef(artist: artist, album: kind == .artist ? (album.isEmpty ? "" : album) : album, url: image) }
     var label: String { kind == .artist ? artist : kind == .album ? album : title }
 }
@@ -631,7 +633,7 @@ struct TopArtistLiveTile: View {
             let cover = ArtRef(artist: a.name, album: a.album, url: a.image)
             // Without a photo, another record of theirs than the one on the now tile beside it.
             let pic = ArtistPhotos.shared.plain(a.name)
-                ?? store.recent.first { $0.artist == a.name && !$0.album.isEmpty && $0.art.key != store.shown?.art.key && $0.art.key != cover.key }?.art ?? cover
+                ?? store.recent.first { Names.now($0.artist) == a.name && !$0.album.isEmpty && $0.art.key != store.shown?.art.key && $0.art.key != cover.key }?.art ?? cover
             LiveTile(id: "topArtist", name: "top artist", motion: .peek, fill: tileColor(cover),
                      w8Face: W8Face(icon: "star", header: a.name, body: "\(number(a.plays)) plays this week" + (w.count > 1 ? "\nthen \(w[1].name)" : ""), picture: true, backdrop: pic)) {
                 TileCover(ref: pic, px: 600)

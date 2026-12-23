@@ -21,6 +21,7 @@ enum LibShelf: Int, CaseIterable, Sendable {
     private(set) var loved: [Loved] = Loved.kept()
     private(set) var lovedPlays: [String: Int] = [:]
     @ObservationIgnored private var stamp: [Kind: Int] = [:]
+    @ObservationIgnored private var edition: [Kind: Int] = [:]
     // Each shelf's count and its first rows as last worked out, kept on disk: the library's first frame shows them, never
     // a spinner, while the shelves are worked out again behind (gate 3).
     private(set) var preview: [Kind: [Entry]] = [:]
@@ -68,7 +69,9 @@ enum LibShelf: Int, CaseIterable, Sendable {
     // Worked out when first shown, and again when the history has grown since.
     func load(_ k: Kind) {
         let read = HistorySync.shared.read
-        guard !loading.contains(k), lists[k] == nil || abs((stamp[k] ?? 0) - read) > 50 else { return }
+        // (Or artists have been renamed to Last.fm's names for them since: HistorySync.edition.)
+        let names = HistorySync.shared.edition
+        guard !loading.contains(k), lists[k] == nil || abs((stamp[k] ?? 0) - read) > 50 || edition[k] != names else { return }
         loading.insert(k)
         Task {
             let db = HistoryDB.reader
@@ -92,6 +95,7 @@ enum LibShelf: Int, CaseIterable, Sendable {
             }
             lists[k] = got
             stamp[k] = read
+            edition[k] = names
             loading.remove(k)
             keep()
         }
@@ -123,7 +127,7 @@ enum LibShelf: Int, CaseIterable, Sendable {
 extension HistoryDB {
     func lovedPlays(_ list: [(String, String)]) -> [String: Int] {
         var out: [String: Int] = [:]
-        for (a, t) in list { rows("SELECT COUNT(*) FROM plays WHERE artist = ? AND track = ?", [a, t]) { out["\(a)|\(t)"] = int($0, 0) } }
+        for (a, t) in list { rows("SELECT COUNT(*) FROM plays WHERE artist = ? AND track = ?", [now(a), t]) { out["\(a)|\(t)"] = int($0, 0) } }
         return out
     }
 }

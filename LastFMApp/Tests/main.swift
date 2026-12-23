@@ -531,6 +531,113 @@ do {
     sqlite3_close(w)
 }
 
+// One name per artist, as Last.fm has it (LFMNames.swift). The rule first: only names Last.fm's own list lacks, only
+// when the counts add up to Last.fm's exactly.
+do {
+    let history = ["Alpha": 1200, "ALPHA (live)": 345, "Beta": 40, "beta": 2, "Gamma feat. X": 7, "Delta": 5, "Odd": 3, "Lone": 9, "Chi": 4]
+    let lastfm = ["Alpha": 1545, "Beta": 42, "Gamma": 7, "Delta": 5, "Omega": 13, "Lone 2": 10]
+    let answers = ["ALPHA (live)": "Alpha", "beta": "Beta", "Gamma feat. X": "Gamma", "Odd": "", "Lone": "Lone 2", "Chi": "Psi"]
+    let plan = Names.plan(history: history, lastfm: lastfm, answers: answers)
+    let pairs = plan.pairs.map { $0.was + ">" + $0.now }.sorted()
+    check(pairs == ["ALPHA (live)>Alpha", "Gamma feat. X>Gamma", "beta>Beta"], "names: the three whose counts add up are renamed", "\(pairs)")
+    check(plan.expect == ["Alpha": 1545, "Beta": 42, "Gamma": 7], "names: each to Last.fm's own count", "\(plan.expect)")
+    let left = Dictionary(uniqueKeysWithValues: plan.left.map { ($0.name, $0.why) })
+    check(left["Odd"] != nil && left["Lone"]?.contains("add up") == true && left["Chi"]?.contains("does not have") == true && left.count == 3,
+          "names: no answer, counts that do not add up (9 against 10), and a name Last.fm's list lacks are left", "\(left)")
+    check(!pairs.contains { $0.hasPrefix("Delta") }, "names: a name Last.fm's list has is never asked about")
+    // (Controls: one play more or less at Last.fm and the pair is not taken; an answer not yet asked is waited for.)
+    var off = lastfm; off["Alpha"] = 1544
+    check(!Names.plan(history: history, lastfm: off, answers: answers).pairs.contains { $0.now == "Alpha" }, "names: one play short at Last.fm and nothing is renamed to that name")
+    var two = history; two["Alpha II"] = 5; var twoL = lastfm; twoL["Alpha"] = 1550
+    var twoA = answers
+    check(!Names.plan(history: two, lastfm: twoL, answers: twoA).pairs.contains { $0.now == "Alpha" }, "names: a second name not asked about yet holds its group back")
+    twoA["Alpha II"] = "Alpha"
+    check(Names.plan(history: two, lastfm: twoL, answers: twoA).pairs.filter { $0.now == "Alpha" }.count == 2, "names: and once it is answered both go together")
+    check(Names.plan(history: history, lastfm: lastfm, answers: ["Odd": "Odd"]).pairs.isEmpty, "names: its own name back is no other name")
+}
+
+// Then the file: all of it or nothing, each play's first name beside it, later plays following, the two weeks read again
+// compared by the names they were sent under, and everything put back.
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lfm-names-\(ProcessInfo.processInfo.processIdentifier)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var said: [String] = []
+    HistoryFile.listen { said.append($0) }
+    let w = HistoryFile.openWriter(dir.appendingPathComponent("h.sqlite").path)
+    func n(_ sql: String) -> Int { HistoryFile.number(w, sql) ?? -1 }
+    func dump() -> [String] { (Names.texts(w, "SELECT uts, artist, album, track FROM plays ORDER BY uts, artist, track") ?? []).map { $0.joined(separator: "|") } }
+    var rows: [Row] = []
+    for i in 0..<30 { rows.append(Row(uts: 1000 + i * 200, artist: i % 3 == 0 ? "ALPHA (live)" : "Alpha", album: i % 2 == 0 ? "One" : "", track: "t\(i % 7)", image: i % 2 == 0 ? "http://x/one.jpg" : nil)) }
+    for i in 0..<5 { rows.append(Row(uts: 9000 + i * 200, artist: "Gamma feat. X", album: "G", track: "g\(i)", image: "http://x/g.jpg")) }
+    for i in 0..<4 { rows.append(Row(uts: 12000 + i * 200, artist: "Lone", album: "", track: "l\(i)", image: nil)) }
+    HistoryFile.exec(w, "BEGIN"); let first = HistoryFile.put(w, rows, names: [:]); HistoryFile.exec(w, "COMMIT")
+    check(first.added == 39 && first.refused == 0 && n("SELECT COUNT(*) FROM spelled") == 0, "names: plays kept with no names renamed are kept as sent")
+    Names.run(w, "INSERT INTO durations(artist, track, secs) VALUES('ALPHA (live)', 't0', 200)")
+    Names.run(w, "INSERT INTO filled(artist, album) VALUES('ALPHA (live)', 'One')")
+    Names.run(w, "INSERT INTO meta(k, v) VALUES('canon', 'x')")
+    let before = dump(), changes = HistoryFile.changes(w) ?? -1
+    let pairs = [(was: "ALPHA (live)", now: "Alpha"), (was: "Gamma feat. X", now: "Gamma")]
+    // (Controls first: a count that is not Last.fm's, and two plays that would become one, change nothing at all.)
+    check(!Names.rename(w, pairs, expect: ["Alpha": 31, "Gamma": 5]) && dump() == before && n("SELECT COUNT(*) FROM spelled") == 0 && n("SELECT COUNT(*) FROM names") == 0
+          && HistoryFile.changes(w) == changes && n("SELECT COUNT(*) FROM meta WHERE k = 'canon'") == 1, "names: a count that is not Last.fm's and nothing is renamed, nothing at all changed")
+    Names.run(w, "INSERT INTO plays(uts, artist, album, track, day, hour, month) VALUES(1000, 'Alpha', 'One', 't0', 0, 0, 0)")
+    let clash = dump()
+    check(!Names.rename(w, pairs, expect: ["Alpha": 31, "Gamma": 5]) && dump() == clash, "names: the same song at the same second under both names and nothing is renamed")
+    Names.run(w, "DELETE FROM plays WHERE uts = 1000 AND artist = 'Alpha'")
+    check(dump() == before, "names: (the file as it was before the controls)")
+    check(Names.rename(w, pairs, expect: ["Alpha": 30, "Gamma": 5]), "names: renamed when every count is Last.fm's")
+    check(n("SELECT COUNT(*) FROM plays") == 39 && n("SELECT COUNT(*) FROM plays WHERE artist = 'Alpha'") == 30 && n("SELECT COUNT(*) FROM plays WHERE artist IN ('ALPHA (live)', 'Gamma feat. X')") == 0
+          && n("SELECT COUNT(*) FROM plays WHERE artist = 'Gamma'") == 5, "names: as many plays as before, under Last.fm's names")
+    check(n("SELECT COUNT(*) FROM spelled") == 15 && n("SELECT COUNT(*) FROM spelled WHERE was = 'ALPHA (live)' AND artist = 'Alpha'") == 10, "names: each renamed play has the name it was sent under beside it")
+    check(n("SELECT COUNT(*) FROM art WHERE artist = 'Alpha' AND album = 'One'") == 1 && n("SELECT COUNT(*) FROM art WHERE artist = 'Gamma'") == 1
+          && n("SELECT COUNT(*) FROM durations WHERE artist = 'Alpha' AND track = 't0'") == 1 && n("SELECT COUNT(*) FROM filled WHERE artist = 'Alpha'") == 1, "names: covers, lengths and filled albums follow")
+    check(HistoryFile.changes(w) == changes + 1 && n("SELECT COUNT(*) FROM meta WHERE k = 'canon'") == 0, "names: counted as a change, and what was kept for the day from the old names is dropped")
+    check(Names.applied(w) ?? [:] == ["ALPHA (live)": "Alpha", "Gamma feat. X": "Gamma"], "names: the renamed names are known", "\(String(describing: Names.applied(w)))")
+    // The two weeks read again: Last.fm sends the names as they were sent; that is what is held.
+    check(HistoryFile.holds(w, from: 0, to: 99999, rows) == true, "names: the plays as Last.fm sends them again are the plays kept")
+    check(HistoryFile.holds(w, from: 0, to: 99999, rows.map { $0.artist == "ALPHA (live)" ? Row(uts: $0.uts, artist: "Alpha", album: $0.album, track: $0.track, image: nil) : $0 }) == false,
+          "names: (control) the same plays sent under the new name are a change")
+    // Plays that come later.
+    let later = [Row(uts: 20000, artist: "ALPHA (live)", album: "Two", track: "t0", image: "http://x/two.jpg"), Row(uts: 20200, artist: "Alpha", album: "Two", track: "t1", image: nil),
+                 Row(uts: 20400, artist: "Lone", album: "", track: "l9", image: nil)]
+    let map = Names.applied(w) ?? [:]
+    HistoryFile.exec(w, "BEGIN"); let more = HistoryFile.put(w, later, names: map); HistoryFile.exec(w, "COMMIT")
+    check(more.added == 3 && n("SELECT COUNT(*) FROM plays WHERE artist = 'ALPHA (live)'") == 0 && n("SELECT COUNT(*) FROM plays WHERE artist = 'Alpha'") == 32
+          && n("SELECT COUNT(*) FROM spelled WHERE uts = 20000 AND was = 'ALPHA (live)'") == 1 && n("SELECT COUNT(*) FROM spelled") == 16
+          && n("SELECT COUNT(*) FROM art WHERE artist = 'Alpha' AND album = 'Two'") == 1, "names: a later play under a renamed name is kept under the new one, its own beside it")
+    HistoryFile.exec(w, "BEGIN"); let again = HistoryFile.put(w, later, names: map); HistoryFile.exec(w, "COMMIT")
+    check(again.added == 0 && n("SELECT COUNT(*) FROM plays") == 42, "names: and the same play sent again is not kept twice")
+    check(HistoryFile.holds(w, from: 0, to: 99999, rows + later) == true, "names: later plays too are held as sent")
+    HistoryFile.exec(w, "BEGIN"); let bare = HistoryFile.put(w, [Row(uts: 30000, artist: "ALPHA (live)", album: "", track: "t0", image: nil)], names: [:]); HistoryFile.exec(w, "COMMIT")
+    check(bare.added == 1 && n("SELECT COUNT(*) FROM plays WHERE artist = 'ALPHA (live)'") == 1, "names: (control) without the names in hand the play is kept as sent")
+    // A name kept apart by mistake is renamed again at the next look; what a love sends is the name last scrobbled.
+    check(Names.rename(w, [(was: "ALPHA (live)", now: "Alpha")], expect: ["Alpha": 33]) && n("SELECT COUNT(*) FROM spelled") == 17, "names: a play that slipped in under the old name is renamed at the next look")
+    let sent = Names.lastSent(w) ?? [:]
+    check(sent[Names.song("Alpha", "t0")] == "ALPHA (live)" && sent[Names.song("Alpha", "t1")] == nil && sent[Names.song("Gamma", "g0")] == "Gamma feat. X",
+          "names: a song is loved under the name its latest play was sent with", "\(sent)")
+    // Last.fm later files the new name under yet another: the plays follow, and keep the name they were first sent under.
+    check(Names.rename(w, [(was: "Alpha", now: "Alpha!")], expect: ["Alpha!": 33]), "names: a name renamed again")
+    check(n("SELECT COUNT(*) FROM spelled WHERE artist = 'Alpha!' AND was = 'ALPHA (live)'") == 12 && n("SELECT COUNT(*) FROM spelled WHERE artist = 'Alpha!' AND was = 'Alpha'") == 21
+          && (Names.applied(w) ?? [:])["ALPHA (live)"] == "Alpha!", "names: each play still has its first name, and the first names now go to the latest one")
+    check(HistoryFile.holds(w, from: 0, to: 99999, rows + later + [Row(uts: 30000, artist: "ALPHA (live)", album: "", track: "t0", image: nil)]) == true, "names: and the plays are still held as Last.fm sends them")
+    // A name Last.fm lists apart again: no more plays are renamed from it.
+    Names.stop(w, was: "Gamma feat. X")
+    check((Names.applied(w) ?? [:])["Gamma feat. X"] == nil && n("SELECT COUNT(*) FROM plays WHERE artist = 'Gamma'") == 5, "names: a name listed apart again renames no more plays; the ones renamed stay")
+    // Put back.
+    let gen = Names.generation
+    check(Names.undo(w), "names: put back")
+    let back = dump()
+    let want = (before + ["20000|ALPHA (live)|Two|t0", "20200|Alpha|Two|t1", "20400|Lone||l9", "30000|ALPHA (live)||t0"]).sorted()
+    check(back.sorted() == want, "names: every play is back under the name it was sent with", "\(Set(back).symmetricDifference(Set(want)).sorted().prefix(4))")
+    check(n("SELECT COUNT(*) FROM spelled") == 0 && (Names.applied(w) ?? ["x": "y"]).isEmpty && n("SELECT COUNT(*) FROM meta WHERE k = 'names' AND v = 'off'") == 1 && Names.generation == gen + 1,
+          "names: nothing is renamed any more, and the renaming is off until asked for again")
+    check(Names.answers(w)?["ALPHA (live)"]?.now == "Alpha!", "names: Last.fm's answers are kept")
+    check(!said.contains { $0.contains("refused") } , "names: nothing was refused along the way but the two controls", "\(said.filter { $0.contains("refused") })")
+    sqlite3_close(w)
+    HistoryFile.listen { _ in }
+}
+
 // The catch-up (HistorySync.catchUp, CatchUpRun): three weeks away, 1,500 plays on eight pages, newest first, and the
 // request for page 3 fails once. The way it was (the mark is the newest play in the file) never asks for pages 3 to 8
 // again; with the mark kept apart, and moved only by a whole catch-up, the next one brings them all.

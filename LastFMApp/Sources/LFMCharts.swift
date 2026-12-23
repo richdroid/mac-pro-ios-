@@ -92,6 +92,7 @@ enum Period: Hashable, Sendable {
     @ObservationIgnored private var bumpCache: [Kind: ([Entry], [[String: Int]], [(Int, Int)])] = [:]
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var stamp = 0       // the history's size when the cache was made
+    @ObservationIgnored private var edition = 0     // and how many times artists had been renamed (HistorySync.edition)
     @ObservationIgnored private var emptyRemote: Set<String> = []
     @ObservationIgnored private(set) var arrived: [String: Date] = [:]
     // Until when a chart's parts made now still enter (they were made because it just came), for the page on screen.
@@ -109,14 +110,14 @@ enum Period: Hashable, Sendable {
     func warm() {
         guard figured(period) else { return }
         let read = HistorySync.shared.read
-        if abs(read - stamp) > 3 { cache = [:]; bumpCache = [:]; stamp = read; generation += 1 }
+        if abs(read - stamp) > 3 || edition != HistorySync.shared.edition { cache = [:]; bumpCache = [:]; stamp = read; edition = HistorySync.shared.edition; generation += 1 }
         ensure(period)
     }
 
     func appear() {
         // Kept for a while: worked out again only when the history has grown by a song or two.
         let read = HistorySync.shared.read
-        if abs(read - stamp) > 3 { cache = [:]; bumpCache = [:]; stamp = read; generation += 1 }
+        if abs(read - stamp) > 3 || edition != HistorySync.shared.edition { cache = [:]; bumpCache = [:]; stamp = read; edition = HistorySync.shared.edition; generation += 1 }
         // Last.fm's own charts that came back empty (most often it didn't answer) are asked again on the next visit.
         for k in emptyRemote { cache[k] = nil }
         emptyRemote = []
@@ -198,7 +199,7 @@ enum Period: Hashable, Sendable {
             // 0 plays, 0 artists, 0 albums, 0 songs" for a whole launch beside 822 plays on the artists' page; the history's
             // file had refused the question, and the empty answer was kept as the chart). A question that got no answer is
             // asked again, the page still showing the chart as being worked out; nothing is kept until one comes.
-            // All time, as last counted, at once (KeptCharts): on his 225,959 plays it was counted afresh at every launch, 1.2 to
+            // All time, as last counted, at once (KeptCharts): on a history of some 226,000 plays it was counted afresh at every launch, 1.2 to
             // 3.8 s behind a bare header. It is counted again behind what is shown only when something it is made of has changed
             // (the plays, the lengths known, the day its arrows look back from); the mark is read before the count, so a play
             // that lands between the two is counted again next time rather than missed.
@@ -210,9 +211,10 @@ enum Period: Hashable, Sendable {
                     cache[ck] = (kept.entries, kept.summary)
                     arrived[ck] = Date()
                     if period == p, kind == k { show(ck) }
+                    LaunchLog.mark("chart all \(k.noun): kept shown")
                 }
                 mark = await db.known { $0.chartStamp() } ?? nil
-                if let kept, let mark, kept.stamp == mark { return }
+                if let kept, let mark, kept.stamp == mark { LaunchLog.mark("chart all \(k.noun): kept is current"); return }
             }
             var r: ([Entry], ChartSummary)?
             var tries = 0
@@ -227,7 +229,10 @@ enum Period: Hashable, Sendable {
             }
             guard let r else { return }
             list = r.0; sum = r.1
-            if let mark { let keep = KeptChart(stamp: mark, entries: r.0, summary: r.1); Task.detached(priority: .utility) { KeptCharts.write(k, keep) } }
+            if let mark {
+                LaunchLog.mark("chart all \(k.noun): counted" + (cache[ck] != nil ? " again" : ""))
+                let keep = KeptChart(stamp: mark, entries: r.0, summary: r.1); Task.detached(priority: .utility) { KeptCharts.write(k, keep) }
+            }
         } else {
             var week: ChartWeek?
             if case .week(let x) = p { week = x }

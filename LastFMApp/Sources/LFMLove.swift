@@ -39,11 +39,14 @@ import MediaPlayer
     }
     // Loved as Last.fm last said: his recent plays' flag, else his loved list.
     static func known(_ artist: String, _ title: String) -> Bool {
-        let k = Store.key(artist, title)
+        let k = key(artist, title)
         if let r = Store.shared.recent.first(where: { Store.key($0.artist, $0.title) == k }) , r.loved { return true }
         return Loved.kept().contains { Store.key($0.artist, $0.title) == k }
     }
-    static func key(_ artist: String, _ title: String) -> String { Store.key(artist, title) }
+    // A song of an artist whose plays are kept under Last.fm's name for them (Names) is loved, and its heart kept, under
+    // the name it was last scrobbled with: what a row of his history sent before the plays were renamed, and what the
+    // list of what he just played still says.
+    static func key(_ artist: String, _ title: String) -> String { Store.key(Names.sent(artist, title), title) }
     func loved(_ artist: String, _ title: String, fallback: Bool) -> Bool { set[Self.key(artist, title)] ?? fallback }
     // When he last pressed this song's heart, here or on the widget.
     func pressed(_ artist: String, _ title: String) -> Double? { when[Self.key(artist, title)] }
@@ -51,6 +54,7 @@ import MediaPlayer
     // The heart fills at the press; the send follows, one at a time; when Last.fm refuses or doesn't answer it goes back to
     // what Last.fm last confirmed, on the widget too, with a short note.
     func toggle(_ artist: String, _ title: String, from was: Bool) {
+        let artist = Names.sent(artist, title)
         let k = Self.key(artist, title)
         let now = !was
         #if canImport(UIKit)

@@ -30,7 +30,7 @@ extension HistoryDB {
         var out: [Entry] = []
         for (artist, title, image) in loved {
             var e: Entry?
-            rows("SELECT COUNT(*), MAX(uts), MAX(album) FROM plays WHERE artist = ? AND track = ?", [artist, title]) { s in
+            rows("SELECT COUNT(*), MAX(uts), MAX(album) FROM plays WHERE artist = ? AND track = ?", [now(artist), title]) { s in
                 let n = int(s, 0), l = int(s, 1)
                 if n > 0, l < quietSince { e = Entry(kind: .tracks, artist: artist, album: text(s, 2), track: title, plays: n, image: image, last: l) }
             }

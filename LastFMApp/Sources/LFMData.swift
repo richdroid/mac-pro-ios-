@@ -101,13 +101,14 @@ extension HistoryDB {
         defer { sqlite3_finalize(p) }
         sqlite3_exec(db, "BEGIN", nil, nil, nil)
         for (a, t, s) in list where s > 20 && s < 3600 {
-            sqlite3_reset(p); bind(p, [a, t, s]); sqlite3_step(p)
+            // (Under the name the artist's plays are kept with: a length is found by it.)
+            sqlite3_reset(p); bind(p, [now(a), t, s]); sqlite3_step(p)
         }
         sqlite3_exec(db, "COMMIT", nil, nil, nil)
     }
     func markFilled(_ artist: String, _ album: String) {
         guard let p = prepare("INSERT OR IGNORE INTO filled(artist, album) VALUES(?,?)") else { return }
-        bind(p, [artist, album]); sqlite3_step(p); sqlite3_finalize(p)
+        bind(p, [now(artist), album]); sqlite3_step(p); sqlite3_finalize(p)
     }
     // His most played albums whose track lengths haven't been asked for yet.
     func albumsToFill(limit: Int) -> [(String, String)] {
@@ -210,7 +211,10 @@ extension HistoryDB {
     func story(artist: String, album: String? = nil, track: String? = nil, median: Int) -> Story {
         var st = Story()
         var whereSQL = "artist = ?"
-        var binds: [Any] = [artist]
+        // Asked under the name his plays are kept with (HistoryDB.now); the rows it gives keep the name the page was opened
+        // with, as before.
+        let kept = now(artist)
+        var binds: [Any] = [kept]
         if let album { whereSQL += " AND album = ?"; binds.append(album) }
         if let track { whereSQL += " AND track = ?"; binds.append(track) }
         rows("SELECT COUNT(*), MIN(uts), MAX(uts) FROM plays WHERE \(whereSQL)", binds) { s in
@@ -231,14 +235,14 @@ extension HistoryDB {
         st.rank = counts.count - Self.firstAbove(st.plays, in: counts) + 1; st.of = counts.count
         if track == nil {
             if let album {
-                rows("SELECT track, COUNT(*) c FROM plays WHERE artist = ? AND album = ? GROUP BY track ORDER BY c DESC", [artist, album]) { s in
+                rows("SELECT track, COUNT(*) c FROM plays WHERE artist = ? AND album = ? GROUP BY track ORDER BY c DESC", [kept, album]) { s in
                     st.top.append(Entry(kind: .tracks, artist: artist, album: album, track: text(s, 0), plays: int(s, 1)))
                 }
             } else {
-                rows("SELECT track, MAX(album), COUNT(*) c FROM plays WHERE artist = ? GROUP BY track ORDER BY c DESC LIMIT 10", [artist]) { s in
+                rows("SELECT track, MAX(album), COUNT(*) c FROM plays WHERE artist = ? GROUP BY track ORDER BY c DESC LIMIT 10", [kept]) { s in
                     st.top.append(Entry(kind: .tracks, artist: artist, album: text(s, 1), track: text(s, 0), plays: int(s, 2), rank: st.top.count + 1))
                 }
-                rows("SELECT album, COUNT(*) c, MIN(uts) FROM plays WHERE artist = ? AND album != '' GROUP BY album ORDER BY c DESC LIMIT 12", [artist]) { s in
+                rows("SELECT album, COUNT(*) c, MIN(uts) FROM plays WHERE artist = ? AND album != '' GROUP BY album ORDER BY c DESC LIMIT 12", [kept]) { s in
                     st.albums.append(Entry(kind: .albums, artist: artist, album: text(s, 0), track: "", plays: int(s, 1), first: int(s, 2)))
                 }
                 for i in st.albums.indices { st.albums[i].image = artURL(artist, st.albums[i].album) }
@@ -281,12 +285,20 @@ extension HistoryDB {
     // His plays of each name in a list (an artist's top tracks on Last.fm, similar artists), by name, case aside.
     func playsOf(artists: [String]) -> [String: Int] {
         var out: [String: Int] = [:]
-        for a in artists { rows("SELECT COUNT(*) FROM plays WHERE artist = ? COLLATE NOCASE", [a]) { out[a.lowercased()] = int($0, 0) } }
+        for a in artists {
+            rows("SELECT COUNT(*) FROM plays WHERE artist = ? COLLATE NOCASE", [a]) { out[a.lowercased()] = int($0, 0) }
+            // A name whose plays are kept under another (Names): those are his plays of it too.
+            if let b = nowAnyCase(a) { rows("SELECT COUNT(*) FROM plays WHERE artist = ? COLLATE NOCASE", [b]) { out[a.lowercased(), default: 0] += int($0, 0) } }
+        }
         return out
     }
     func playsOf(artist: String, tracks: [String]) -> [String: Int] {
         var out: [String: Int] = [:]
-        for t in tracks { rows("SELECT COUNT(*) FROM plays WHERE artist = ? COLLATE NOCASE AND track = ? COLLATE NOCASE", [artist, t]) { out[t.lowercased()] = int($0, 0) } }
+        let other = nowAnyCase(artist)
+        for t in tracks {
+            rows("SELECT COUNT(*) FROM plays WHERE artist = ? COLLATE NOCASE AND track = ? COLLATE NOCASE", [artist, t]) { out[t.lowercased()] = int($0, 0) }
+            if let other { rows("SELECT COUNT(*) FROM plays WHERE artist = ? COLLATE NOCASE AND track = ? COLLATE NOCASE", [other, t]) { out[t.lowercased(), default: 0] += int($0, 0) } }
+        }
         return out
     }
     // The most played album of a week (the week list's covers).
