@@ -13,8 +13,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+# A commit tagged [beside] runs beside the newest run instead of ending it: for the jobs of a run that found no machine (12-23).
 concurrency:
-  group: lastfm
+  group: ${{ contains(github.event.head_commit.message, '[beside]') && format('lastfm-{0}', github.run_id) || 'lastfm' }}
   cancel-in-progress: true
 jobs:
   # A commit tagged [hub probe] runs only this: what DeviceHub shows on the runner and whether a fold lands, in about
