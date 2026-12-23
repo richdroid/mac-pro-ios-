@@ -28,6 +28,7 @@ films_warm() {
 # launches write to: Start said it had nothing pinned, a tile was pinned, and Start opened again with it. One line in
 # films-POSTURE.txt, proven or not.
 pin_proof() {
+  stopped && return 0
   local f=dist/launch-$1.txt first last made
   first=$(grep -m1 ' start: ' "$f" 2>/dev/null); last=$(grep ' start: ' "$f" 2>/dev/null | tail -1); made=$(grep -m1 ' tile pinned ' "$f" 2>/dev/null)
   if [ "$(grep -c ' start: ' "$f" 2>/dev/null)" -ge 2 ] && echo "$first" | grep -q 'nothing pinned' && [ -n "$made" ] && echo "$last" | grep -q ', pinned '; then
@@ -183,11 +184,17 @@ films_typing_ready() {
 # A typing film, then what the app said of it, into lands.txt beside the taps: the letters it put in and what the field
 # held at the end, or that the field was lost under the keyboard (an error: that is the fault the film is for).
 film_typed() {
-  film "$@"
+  film "$@" || { stopped && return 1; }
   local said; said=$(grep -hE "type demo: (typed|FIELD LOST|no field)" dist/hitches-$1.txt 2>/dev/null | tail -1)
   case "$said" in
     *"field kept"*) echo "TYPED $1: ${said#*type demo: }" >> dist/lands.txt;;
     *) echo "::error::TYPING FILM $1: ${said:-the app said nothing of the typing}"; echo "TYPED WRONG $1: ${said:-nothing said}" >> dist/lands.txt;;
+  esac
+  # The ask's row over the keyboard, as the app measured it (AboveKeyboard): said for every keyboard, whole or not.
+  case "$1" in type-ask*)
+    said=$(grep -hoE "ask row .*" dist/hitches-$1.txt 2>/dev/null | tail -1)
+    case "$said" in *"whole above the keyboard"*) echo "ASK $1: $said" >> dist/lands.txt;;
+      *) echo "::error::ASK BOX $1: ${said:-the app said nothing of it}"; echo "ASK WRONG $1: ${said:-nothing said}" >> dist/lands.txt;; esac;;
   esac
 }
 
@@ -404,4 +411,6 @@ films_publish() {
   (cd dist && zip -q ../films-logs-$P.zip films.log publish.log lands.txt launch-*.txt hitches-*.txt home-offset.txt stalls-*.txt stalls-read.txt stacks-*.txt 2>/dev/null || zip -q ../films-logs-$P.zip /dev/null)
   upload hitches-$P.txt motion-$P.txt films-logs-$P.zip films-$P.txt
   films_merge films; films_merge hitches; films_merge crashes
+  # What there is has been published; a filming that was stopped ends the job as failed, saying why.
+  if stopped; then echo "::error::$(cat dist/stopped.txt)"; return 1; fi
 }
