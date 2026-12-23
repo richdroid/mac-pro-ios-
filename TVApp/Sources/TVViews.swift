@@ -757,7 +757,7 @@ struct Page<C: View>: View {
         // two steps, the field over a header for a frame, then a 47 pt jump).
         .animation(.easeOut(duration: 0.25), value: tab == 6 && hSize == .compact && model.typingIn != nil)
         .topShade()
-        .background { PageGround(tab: tab) }
+        .background { PageGround(tab: tab, pushed: pushed) }
         // Over the art too, so the strip round the bars beside or under a flick's page is black like the page's own foot,
         // never a lighter band of the tab's art (open upright, under the tab bar).
         .modifier(UnderFlickGround(warms: alwaysInline))
@@ -803,8 +803,11 @@ private struct PathWatch: View {
 private struct PageGround: View {
     @Environment(TVModel.self) private var model
     let tab: Int
+    // Whether a page is on the tab's own: the last one leaving takes its ground along as it goes. Held until it had gone, the
+    // tab came back over the page's dark wall for a quarter of a second (gate A on r33: next-back-folded 22.533-22.778 s).
+    let pushed: Bool
     var body: some View {
-        let art = model.titleGrounds.last(where: { $0.tab == tab })?.art
+        let art = pushed ? model.titleGrounds.last(where: { $0.tab == tab })?.art : nil
         ZStack {
             Ambience()
             // A title page open: behind the lip, the page's own plain top colour (TitleGround.base), so lip and page are one ground.
