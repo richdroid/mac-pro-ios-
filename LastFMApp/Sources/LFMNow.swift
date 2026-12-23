@@ -11,7 +11,7 @@ struct TodayFigures: View {
         VStack(alignment: .leading, spacing: S.inner) {
             VStack(alignment: .leading, spacing: S.pair) {
                 Counting(today.count, key: "today").font(.zune(size: 64, .thin)).monospacedDigit().foregroundStyle(.white)
-                Text(today.count == 1 ? "play" : "plays").font(.zune(.title3, .light)).foregroundStyle(S.soft)
+                Text(today.count == 1 ? "play" : "plays").font(.zune(size: 20)).foregroundStyle(Z.subtle)
             }
             .accessibilityElement(children: .combine)
             FigureGrid(items: [
@@ -42,9 +42,10 @@ ArtView(s.art, px: 300, corner: 10).frame(width: 80).zoomSource("last|\(s.id)")
                         Text(when(s.date))
                     }
                     .lineLimit(1)
-                    .font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85))
+                    // (The same three sizes as now playing's "played 2 min ago" and a list's row.)
+                    .font(.zune(size: 18)).textCase(.lowercase).foregroundStyle(Z.subtle)
                     Text(s.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(2)
-                    Text(s.artist).font(.zune(.body)).foregroundStyle(S.soft).lineLimit(2)
+                    Text(s.artist).font(.zune(size: 19)).foregroundStyle(Z.subtle).lineLimit(2)
                 }
                 Spacer(minLength: 0)
             }
@@ -566,6 +567,7 @@ struct RecentSection: View {
     // The last song is already the card above (nothing playing): the list starts at the one before it.
     var skipFirst = false
     @State private var open: Set<String> = []
+    @Environment(\.w8Section) private var w8
     private var store: Store { Store.shared }
     private enum Item: Identifiable {
         case one(Scrobble), run([Scrobble])
@@ -596,7 +598,9 @@ struct RecentSection: View {
             // ("recent" stood here under "all plays" and over "today": three heads for one list.)
             if skipFirst { SectionHead(text: "earlier", restatesHub: true).padding(.bottom, S.head) }
             ForEach(days, id: \.self) { day in
-                Text(dayName(day)).font(.zune(size: 25.333, .light)).foregroundStyle(Z.subtle)
+                // A day heads its plays as a group's name: PhoneTextGroupHeaderStyle, 32 px Semilight in the subtle colour (it was
+                // 25, under the 30 of the names below it); open flat the section header's own size.
+                Text(dayName(day)).font(.zuneLower(size: w8 ? 27 * W8.unit : S.large)).foregroundStyle(Z.subtle)
                     .padding(.top, day == days.first ? 0 : S.section).padding(.bottom, S.row / 2)
                 ForEach(items(groups[day] ?? [])) { item in
                     switch item {
@@ -611,7 +615,8 @@ struct RecentSection: View {
                     }
                 }
             }
-            if store.loadingMore { ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, 16) }
+            // The phone's dots, as every other wait (it was iOS's spinner).
+            if store.loadingMore { WPDots().padding(.top, S.inner) }
         }
         .padding(.horizontal, S.margin)
     }
