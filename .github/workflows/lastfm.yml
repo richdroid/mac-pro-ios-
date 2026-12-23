@@ -2,8 +2,11 @@ name: Last.fm app
 # The Last.fm app alone, on its own branch (never main): built unsigned for the iPhone, then shot and filmed in the
 # simulator's Duo on the bundled mock (no key in CI), folded, open upright (the posture Richard holds) and open flat.
 # Published to the lastfm-latest release; nothing else is touched.
-# Two jobs: the shots (every posture, published as soon as they're taken), then the films on a runner of their own, so
-# a gate never waits on the films and a slow or stuck film can't cost the shots (run 35 lost 118 of them that way).
+# Jobs (12-23): the build, then side by side the shots and one films job per posture (upright, folded, open), each on a
+# runner of its own with its own time limit, publishing its own zip and films-POSTURE.txt as it finishes. One films job
+# for all three ran out at 170 minutes with only the folded films made (run 180), and the shots took an hour before it
+# could begin. A commit tagged [only upright] (or folded, or open; more than one may be given) films those alone;
+# [films only] skips the shots, [no films] the films.
 on:
   push:
     branches: [lastfm]
@@ -81,14 +84,26 @@ jobs:
           grep -E '^== |^template|prof mode|mode .* (works|failed)|rc [0-9]+ after' dist/prof-probe.log dist/prof-records.txt 2>/dev/null | cut -c1-300 >> prof-probe.txt
           release
           upload dist/prof-env.txt dist/prof-records.txt dist/prof-probe.log prof-probe.txt
-  shots:
+  build:
     if: ${{ !contains(github.event.head_commit.message, '[hub probe]') && !contains(github.event.head_commit.message, '[prof probe]') }}
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 45
+    outputs:
+      postures: ${{ steps.pick.outputs.postures }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # Which postures are filmed: all three, upright (his main one) first, or those a commit names.
+      - name: Pick the postures
+        id: pick
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          p=""
+          for q in upright folded open; do case "$MSG" in *"[only $q]"*) p="$p\"$q\",";; esac; done
+          [ -z "$p" ] && p='"upright","folded","open",'
+          echo "postures=[${p%,}]" >> "$GITHUB_OUTPUT"
       # Scrobbling's rules on their own (LastFMApp/Tests): a failing case stops the build.
       - name: Scrobble rules tests
         run: ci/lfm-rules-test.sh
@@ -117,6 +132,7 @@ jobs:
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
           # The simulator build for the films job, kept as a zip (ditto keeps the bundle whole).
           ditto -c -k --keepParent build-sim/Build/Products/Release-iphonesimulator/LastFM.app LastFM-sim.zip
+          ditto -c -k --keepParent build-sim/Build/Products/Debug-iphonesimulator/GalleryLastFM.app Gallery-sim.zip
       # A build that fails says why where the lead can read it without a token: its log on the release.
       # The phone's build at once (2026-11-26): an instrumented build reaches him without waiting ~70 min for the shots.
       - name: Publish the ipa early
@@ -141,11 +157,33 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: lastfm-sim
-          path: LastFM-sim.zip
+          path: |
+            LastFM-sim.zip
+            Gallery-sim.zip
           retention-days: 2
+      # Every run's own crash list, begun empty here, so an old run's can never stand for this one's (180-182 left 179's up).
+      - name: Begin this run's lists
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . ci/lfm-sim.sh
+          echo "$GITHUB_SHA crashes run $GITHUB_RUN_NUMBER: films not finished yet" > crashes.txt
+          echo "$GITHUB_SHA films run $GITHUB_RUN_NUMBER: none finished yet" > films.txt
+          release; upload crashes.txt films.txt
+  shots:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' && !contains(github.event.head_commit.message, '[films only]') }}
+    runs-on: xcode-27
+    timeout-minutes: 125
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: lastfm-sim
       - name: Shots
-        # A commit tagged [films only] (a crash hunt in the films) skips the shots and keeps the last run's on the release.
-        if: ${{ !contains(github.event.head_commit.message, '[films only]') }}
         continue-on-error: true
         # Shots only, no films: about 40 minutes.
         timeout-minutes: 95
@@ -153,12 +191,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set +e
+          mkdir -p dist
+          ditto -x -k LastFM-sim.zip sim-app; ditto -x -k Gallery-sim.zip sim-app
           exec > >(tee dist/sim.log) 2>&1
           . ci/lfm-sim.sh
-          sim_setup build-sim/Build/Products/Release-iphonesimulator/LastFM.app
+          sim_setup sim-app/LastFM.app
           ZIP=shots.zip
           # The widgets: every family, look and state, drawn by the gallery as sheets.
-          xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/GalleryLastFM.app
+          xcrun simctl install "$DEVICE" sim-app/GalleryLastFM.app
           xcrun simctl launch "$DEVICE" local.macpro.GalleryLastFM -sheets YES
           sleep 40
           G=$(xcrun simctl get_app_container "$DEVICE" local.macpro.GalleryLastFM data 2>/dev/null) && cp "$G"/Documents/sheets/*.png dist/ 2>/dev/null
@@ -272,7 +312,7 @@ jobs:
           C=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null) && cp "$C/Library/Caches/launch-log.txt" dist/launch.log 2>/dev/null
           ls dist | grep -c png
       - name: Publish shots
-        if: ${{ always() && !contains(github.event.head_commit.message, '[films only]') }}
+        if: always()
         timeout-minutes: 15
         env:
           GH_TOKEN: ${{ github.token }}
@@ -280,7 +320,7 @@ jobs:
           set +e
           . ci/lfm-sim.sh
           (cd dist && zip -qr ../shots.zip . -i '*.png' || zip -q ../shots.zip /dev/null)
-          (cd dist && zip -qr ../apps.zip . -i '*.ipa' '*.log' || zip -q ../apps.zip /dev/null)
+          (cd dist && zip -qr ../apps.zip . -i '*.log' || zip -q ../apps.zip /dev/null)
           # The status only after a real upload, and never "success" without pictures (run 155: cancelled mid-shots, its
           # status read "success" over a 22-byte empty shots.zip).
           n=$(unzip -l shots.zip 2>/dev/null | grep -c '\.png$')
@@ -290,11 +330,16 @@ jobs:
           echo "$GITHUB_SHA $st run $GITHUB_RUN_NUMBER ($n shots)" > status.txt
           upload status.txt
   films:
-    # After the shots, on the build they made; never holding them up.
-    needs: shots
-    if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[hub probe]') && !contains(github.event.head_commit.message, '[prof probe]') }}
+    # One job per posture, side by side, on the build job's app; the shots hold none of them up.
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' && !contains(github.event.head_commit.message, '[no films]') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        posture: ${{ fromJSON(needs.build.outputs.postures) }}
+    name: films (${{ matrix.posture }})
     runs-on: xcode-27
-    timeout-minutes: 230
+    timeout-minutes: 175
     steps:
       - uses: actions/checkout@v4
         with:
@@ -304,293 +349,26 @@ jobs:
           name: lastfm-sim
       - name: Films
         continue-on-error: true
-        # Run 37 reached 75 minutes in the upright films (the posture changes take a minute each on the runner). Run 113 ran
-        # out at 125 during the open-flat films (home-open-pan, home-open-back, now-open-drift never filmed).
-        timeout-minutes: 170
+        timeout-minutes: 135
         env:
           GH_TOKEN: ${{ github.token }}
+          POSTURE: ${{ matrix.posture }}
         run: |
           set +e
           mkdir -p dist
           exec > >(tee dist/films.log) 2>&1
           ditto -x -k LastFM-sim.zip sim-app
           . ci/lfm-sim.sh
-          # Run 115's films were cancelled before they published (12-04): the diagnostic films and the scroll repeats in
-          # the other postures (run 41/44 hunts, links, polls) now run only with ALL_FILMS=1; every turn, pan, edit and
-          # posture film stays.
-          extra() { [ "${ALL_FILMS:-0}" = 1 ] && "$@"; return 0; }
-          sim_setup sim-app/LastFM.app
-          ZIP=film-shots.zip
-          date
-          folded
-          # The first launch: the whole history read in, filmed on You, slowed so it can be seen; then read in full at
-          # normal speed for the films after it.
-          STEPS="shot:6 shot:8 shot:8" film sync 1 34 -tab 0 -fresh YES -mockSyncSlow YES -pose sync
-          shot films-ready 1 40 -tab 0
-          shot films-ready-discover 1 20 -tab 3
-          # Time Profiler first, on the fresh simulator, as probe 171 recorded all three (run 165 review items 1, 6 and 8:
-          # the open-flat Start → now playing wait, the fold stall and the launch black, named rather than guessed; this Mac
-          # can't profile). Run 172 recorded them after 100 minutes of films and two of three never finished: walk-hub-open
-          # hung after "ending recording" and the launch never began, each killed after 676 s. Shorter recordings (less to
-          # write), ten minutes' grace for the launch only (it took over 256 s to write in probe 170), and each published the
-          # moment it is reduced. dist/prof-NAME.txt: tables, the app's logs, the top frames, the main thread's busy stretches.
-          . ci/lfm-prof.sh
-          export PROF_MODE=sim PROF_GRACE=420
-          date
-          # The launch first, on its own (run 175: recorded third it never began and both tries were killed, rc 137): an
-          # 8 s window holds App.init to the first frame (4.3-6.9 s on CI), and less to write; 5 minutes' grace.
-          PROF_GRACE=300 heavy_launch prof-launch 1 8 -tab 0
-          prof_pub prof-launch
-          date
-          # Run 178: the app's log put the fold at 42 s, 36 s after the recording began (the posture step waited on Device
-          # Hub), so the 26 s recording ended before it and the profile held no fold at all. 56 s now.
-          STEPS="shot:2 landscape:4 shot:2 portrait:6 shot:2" heavy_motion prof-posture-home 1 56 -hub home
-          prof_pub prof-posture-home
-          flat
-          Y=0.55 STEPS="shot:3 tap=0.2,0.5:1 shot:3 shot:3" heavy_motion prof-walk-hub-open 3 12 -hub home
-          prof_pub prof-walk-hub-open
-          # The upright first tap (run 178 review: tap-to-motion 471 -> 755 -> 649 ms over runs 175/176/178, and no stacks for
-          # it): tap-artist-portrait's tap, recorded on the fresh simulator as probe 177 tried (its attach hung there; the
-          # films' attach recorded all three above on run 178). Its whole hitch log (hitches-prof-tapU.txt, films-logs.zip)
-          # has the "moves at" line with the main thread's CPU.
-          upright
-          STEPS="aim=row1,0.4,0.75:6 shot:2 shot:2" heavy_motion prof-tapU 3 30 -tab 1 -kind 0
-          prof_pub prof-tapU
-          folded
-          date
-          folded
-          # Which moving thing costs the frames (run 41): his page at rest with a song on, then with nothing on, then today. Their frame times go up at once, before the long films.
-          STEPS="shot:14" extra film rest-all 1 16 -tab 0
-          STEPS="shot:14" extra film rest-idle 1 16 -tab 0 -playing NO
-          STEPS="shot:14" extra film rest-today 1 16 -tab 0 -panel 1
-          for f in dist/hitches-rest-*.txt; do echo "== $f"; cat "$f"; done > hitches-rest.txt
-          [ -s hitches-rest.txt ] && { release; gh release upload lastfm-latest hitches-rest.txt --clobber || echo "rest upload failed"; }
-          # The pivots: Charts' stretches and the Library's shelves, swiped through and back; You across its sections.
-          STEPS="sideslow:6 shot:2 side:2 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:1 sideback:2 sideback:2 shot:2" film pan-start 1 28 -tab 0
-          Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:1 sideback:2 sideback:2 shot:2" film pivot-charts 1 26 -tab 1
-          Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 shot:2" film pivot-library 1 24 -tab 2
-          # F11 (12-15): Library's "search" row opens its own page, the keyboard up on arrival; Back by the strip's.
-          STEPS="tap=0.15,0.19:6 shot:2 shot:3 edgeslow:3 shot:2" film search-push 1 20 -tab 2
-          STEPS="slow:10 shot:2 fling:2 shot:2 fling:2 shot:2 pull:2 flingback:2 flingback:2" film scroll-now 1 26 -tab 0 -panel 1
-          # Today scrolled with one thing off at a time (the cover wall, the drifting name): which one costs the frames
-          # that scroll-now-idle does not lose (run 44 gate, blocker 6).
-          STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2" extra film scroll-now-nowall 1 18 -tab 0 -panel 1 -off wall
-          STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2" extra film scroll-now-nodrift 1 18 -tab 0 -panel 1 -off drift
-          STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 slow:2 shot:2" extra film scroll-now-idle 1 20 -tab 0 -panel 1 -playing NO
-          STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2 flingback:2 flingback:2" film scroll-you 1 30 -tab 0
-          STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2 flingback:2 flingback:2" film scroll-story 1 34 -tab 0 -panel 3
-          STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2" extra film scroll-lately 1 22 -tab 0 -panel 2
-          # A widget's link into the app while it's open: to a section, then to an artist's page. The simulator asks
-          # "Open in Rotation?" for a link from outside: Open is tapped (left up, it sat over every later shot in run 18).
-          TX=0.57 TY=0.51 LINK="rotation://lately" STEPS="link:6 shot:1 tap:2 shot:3" extra film link-lately 1 14 -tab 0
-          TX=0.57 TY=0.51 LINK="rotation://artist?name=Glass%20Harbor" STEPS="link:6 tap:2 shot:4" extra film link-artist 1 16 -tab 1
-          STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2 flingback:2" film scroll-charts 1 28 -tab 1
-          STEPS="slow:7 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 edge:2 shot:2" film artist-scroll 1 26 -tab 0 -pose artist
-          STEPS="shot:12 shot:12" extra film live 1 30 -tab 0 -panel 1 -mockAdvance 11
-          # The Zune pass (11-24): home's menu turnstiles out and the hub turns in; Back by its button, then by a slow drag
-          # from the edge; now playing's pivot swiped through; Back by the edge from a pivot hub (never the pivot turning).
-          # The WP7 pass (11-25): home is a panorama of live tiles. A square tile tapped (everything turnstiles out, the
-          # hub turns in), Back; the now-playing tile; the panorama swiped through its four sections and back; the tiles
-          # left to turn on their own for 16 s; a pivot swiped round past its last page to its first (WP7's wrap).
-          STEPS="shot:4 tap=0.25,0.70:2 shot:1 shot:2 tap=0.895,0.29:2 shot:1 shot:2" film home-tap 1 18 -hub home
-          STEPS="tap=0.25,0.70:6 shot:2 edgeslow:1 shot:1 shot:3" film home-swipe 1 18 -hub home
-          STEPS="tap=0.3,0.45:6 shot:2 tap=0.895,0.29:2 shot:2" film home-now 1 16 -hub home
-          Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:1 sideback:2 sideback:2 shot:2" film home-pan 1 26 -hub home
-          # The ring (build 82+): from "on repeat" one more swipe on to "start", then back past it to "on repeat"; the title
-          # leaves and comes back round, the background swings back, never a blank stretch.
-          Y=0.6 EXPECT="1 1 1 1 -1 -1" STEPS="side:6 side:2 side:2 shot:1 side:2 shot:2 sideback:2 shot:2 sideback:2 shot:2" film home-wrap 1 24 -hub home
-          STEPS="shot:8 shot:8" film home-tiles 1 22 -hub home
-          # The collage's size picker (Richard, 12-04): WP7's ListPicker growing in place, 7 × 7 chosen, shrinking back.
-          STEPS="shot:3 shot:2 shot:4" film collage-pick 1 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
-          # The peek (Richard, 12-04): the menu scrolled, then start again: the menu peeking in at the edge is back at its top;
-          # a tap on the peek brings the menu in (never a tap on what it shows).
-          X=0.4 Y=0.6 STEPS="side:6 shot:1 fling:2 shot:1 sideback:2 shot:2 tap=0.88,0.55:2 shot:2" film home-peek 1 22 -hub home
-          # A drag up and down on the menu peeking in beside start: nothing scrolls (only the section at rest scrolls).
-          X=0.9 STEPS="shot:4 fling:2 shot:2 flingback:2 shot:2" film home-peek-drag 1 16 -hub home
-          Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-wrap 1 22 -hub profile
-          Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 shot:2" film pivot-now 1 26 -hub nowPlaying
-          Y=0.6 STEPS="side:6 shot:2 edgeslow:2 shot:1 shot:3" film edge-back-pivot 1 18 -hub discover
-          # The films the run 39 review found missing. Opened a second time: whole in its first frame, nothing arriving.
-          STEPS="shot:8 relaunch:2 shot:1 shot:2 shot:4" film launch-warm 1 30 -tab 0
-          # Two swipes a fifth of a second apart, there and back: the second is never thrown back.
-          Y=0.6 STEPS="side2:6 shot:2 side2:2 shot:2 sideback2:2 shot:2 sideback2:2 shot:2" film pivot-quick 1 24 -tab 1
-          # A poll every 2 s and a new song every 5, under a finger that never stops: no row moves but by the finger.
-          STEPS="slow:6 slow:1 slow:1 fling:1 slow:1 flingback:1 slow:1 shot:2" extra film scroll-poll 1 20 -tab 0 -panel 1 -pollEvery 2 -mockAdvance 5
-          # Last.fm saying nothing is on for one poll in three: the song and its section's name stay as they are.
-          STEPS="shot:8 shot:4 shot:4 shot:4 shot:4" extra film live-gap 1 30 -tab 0 -panel 1 -mockGap YES -pollEvery 3
-          # A page opened by a tap on a row (an artist, an album, a song), and Back by its button; then by a slow drag
-          # from the edge, held most of the way across.
-          STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-artist 1 18 -tab 1 -kind 0
-          STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-album 1 18 -tab 1 -kind 1
-          STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-track 1 18 -tab 1 -kind 2
-          STEPS="aim=row1,0.4,0.75:7 shot:3 edgeslow:1 shot:1 shot:3" film back-swipe-slow 1 20 -tab 1 -kind 0
-          # Build 84: a list flung to its foot and pushed past it, WP7's squeeze at the end (at most 8 %).
-          STEPS="slow:6 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 shot:1 push:2 shot:2" film scroll-foot 1 24 -tab 1
-          early films-folded
-          # Turned on what's playing and on an artist's page, as on You.
-          STEPS="landscape:6 shot:2 portrait:6 shot:2" film posture-now 1 22 -tab 0 -panel 1
-          STEPS="landscape:8 shot:2 portrait:6 shot:2" film posture-artist 1 24 -tab 0 -pose artist
-          # Postures changed live. Folded on You, turned sideways and back: the outer display filmed.
-          STEPS="landscape:6 shot:2 portrait:6 shot:2" extra film posture-outer 1 22 -tab 0
-          # Folded on Start (home's panorama), turned sideways and back (11-27: "when I fold in app").
-          STEPS="shot:4 landscape:6 shot:2 portrait:6 shot:2" film posture-home 1 24 -hub home
-          # Start, his own (11-30): held to edit, "today" dragged to where "profile" is, made wide, then done.
-          STEPS="shot:5 hold=0.53,0.68:1 shot:2 tap=0.84,0.89:2 shot:3 tap=0.02,0.62:2 shot:3" film start-edit 1 26 -hub home
-          # Folded, WP8's badges: a tile held (badges on it), dragged left, the edit state ended by a tap off the tiles.
-          STEPS="shot:5 hold=0.53,0.68:1 shot:2 move=0.53,0.68,0.2,0.68:1 shot:2 tap=0.02,0.62:2 shot:3" film start-move 1 22 -hub home
-          # Pin to Start from an item's own menu (Richard, 12-08: "how it would act on like the native operating system … there
-          # shouldn't be like a button"): on "on repeat" (one swipe back round the ring) the first artist held: the page zooms
-          # to 0.94 and dims, WP7's ContextMenu edge grows and unfolds under the tile, "pin to start" tapped; then a tap off a
-          # second menu (it closes at once, the page zooms back); back to start and down to its end: the artist's tile there.
-          Y=0.6 STEPS="shot:5 sideback:2 shot:1 hold=0.27,0.47:1 shot:1 shot:1 tap=0.3,0.72:2 shot:1 hold=0.73,0.47:1 shot:1 tap=0.5,0.12:1 shot:1 side:2 shot:1 fling:1 fling:1 fling:1 shot:3" film pin-cover 1 34 -hub home
-          # 12-10, function first ("make rotation actually work"): Start walked, each tile opened and Back by its button: now
-          # playing, profile, today; then down Start, the next two rows opened the same way.
-          STEPS="shot:6 tap=0.45,0.48:2 shot:3 tap=0.895,0.29:2 shot:2 tap=0.25,0.78:2 shot:3 tap=0.895,0.29:2 shot:2 tap=0.66,0.78:2 shot:3 tap=0.895,0.29:2 shot:2 fling:2 shot:2 tap=0.25,0.7:2 shot:3 tap=0.895,0.29:2 shot:2 tap=0.7,0.7:2 shot:3 tap=0.895,0.29:2 shot:3" film walk-start 1 70 -hub home
-          # 12-09 (fable-audit fixes 7, 10): a song held in History: "love" above "pin to start"; then a pull at the top of the
-          # list (slow replies: WP's dots across the top after half a second).
-          STEPS="shot:6 hold=0.4,0.42:1 shot:1 shot:2 tap=0.2,0.577:2 shot:2 hold=0.4,0.42:1 shot:2 tap=0.5,0.12:1 shot:2 pulllong:2 shot:1 shot:1 shot:2" film hold-song 1 32 -hub history -panel 1 -mockSyncSlow YES
-          # 12-16 (#69): the same hold, "tag" third in the menu (love, pin to start, tag), tapped: the tags page turns in.
-          STEPS="shot:6 hold=0.4,0.42:1 shot:1 shot:1 tap=0.2,0.765:2 shot:2 shot:2 tap=0.1,0.69:2 shot:1 tap=0.1,0.69:2 shot:2" film hold-tag 1 26 -hub history -panel 1
-          # #61: the any-time page, "yesterday" tapped: Charts shows that day as a pivot page of its own (chart and collage).
-          STEPS="shot:7 tap=0.3,0.39:2 shot:2 shot:3" film any-days 1 18 -tab 1 -pose weeks
-          # A word of home's menu held: "unpin from start" (every hub is on Start already), tapped; its tile leaves Start.
-          Y=0.6 STEPS="shot:5 side:2 shot:1 hold=0.2,0.41:1 shot:1 shot:1 tap=0.3,0.56:2 shot:1 sideback:2 shot:3" film pin-word 1 24 -hub home
-          # Opened upright on Charts and scrolled, turned flat, half folded, flat again, upright: the inner display filmed
-          # from open (recording it folded gives an empty film).
-          upright
-          STEPS="slow:6 shot:2 landscape:6 shot:2 partial:6 shot:2 open:6 shot:2 portrait:6 shot:2" film posture-inner 3 44 -tab 1
-          # Start open upright, turned flat (the W8 hub), half folded, flat, upright: each posture's own layout, on its
-          # start, nothing left of the one before and nothing under the side strip (11-27).
-          upright
-          STEPS="shot:4 landscape:6 shot:2 partial:6 shot:2 open:6 shot:2 portrait:6 shot:2" film posture-home-inner 3 44 -hub home
-          # Home folded and opened upright again, the move he makes most (audit 2026-11-28): the inner display filmed, dark
-          # while folded; home must come back at its start (ci/home-offset.py).
-          upright
-          STEPS="shot:4 closed:6 shot:2 open:8 shot:2 portrait:6 shot:3" film posture-unfold-home 3 36 -hub home
-          # Open upright: the films the gate reads in that posture.
-          upright
-          STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 pull:2 flingback:2" extra film scroll-now-portrait 3 20 -tab 0 -panel 1
-          STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2" extra film scroll-story-portrait 3 26 -tab 0 -panel 3
-          Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 sideback:2 shot:2" film pivot-charts-portrait 3 18 -tab 1
-          STEPS="sideslow:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" extra film pan-name-portrait 3 20 -tab 0 -mockName midnightsignal
-          STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" extra film scroll-charts-portrait 3 26 -tab 1
-          Y=0.6 STEPS="side2:6 shot:2 sideback2:2 shot:2" extra film pivot-quick-portrait 3 16 -tab 1
-          STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-portrait 3 20 -tab 1 -kind 0
-          # First and second visit in one launch (run 179 review #33c): row 1's artist, Back by the bar's button, then row 2's
-          # artist; the two "moves at" lines (visit 1, visit 2) separate first-time cost from the page's own.
-          STEPS="aim=row1,0.4,0.75:7 shot:2 tap=0.06,0.04:2 shot:1 aim=row2,0.4,0.8:3 shot:2" film tap-twice-portrait 3 24 -tab 1 -kind 0
-          # Open upright, Start walked: now playing, profile, today, each opened and Back by the bar's button.
-          STEPS="shot:6 tap=0.45,0.58:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.25,0.86:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.7,0.86:2 shot:3 tap=0.06,0.04:2 shot:3" film walk-start-portrait 3 44 -hub home
-          # The collage's size upright: WP7's ListPicker, grown in place, the last size the stretch fills chosen.
-          STEPS="shot:3 shot:2 shot:4" film collage-pick-portrait 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
-          # #61 (run 165 review, owed): a custom from-to used, not posed: "any time" upright, the stretch's "chart" tapped (its
-          # own named pivot), Back by the bar's button, then "report" (the report for that stretch).
-          STEPS="shot:7 tap=0.10,0.92:1 shot:3 shot:2 tap=0.06,0.04:2 shot:2 tap=0.27,0.92:2 shot:3 shot:3" film range-custom-portrait 3 30 -tab 1 -pose weeks
-          STEPS="shot:8 relaunch:2 shot:1 shot:2 shot:4" extra film launch-warm-portrait 3 30 -tab 0
-          STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-portrait 3 16 -hub charts
-          Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-now-portrait 3 18 -hub nowPlaying
-          Y=0.6 EXPECT="1 1 1 1 -1 -1" STEPS="side:6 side:2 side:2 shot:1 side:2 shot:2 sideback:2 shot:2 sideback:2 shot:2" film home-wrap-portrait 3 24 -hub home
-          early films-upright
-          # Open flat, two panes.
-          flat
-          X=0.72 STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2" extra film scroll-story-open 3 18 -tab 0 -panel 3
-          X=0.72 STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-now-open 3 18 -tab 0
-          X=0.72 STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2" extra film scroll-charts-open 3 18 -tab 1
-          X=0.72 STEPS="slow:7 shot:2 fling:2 shot:2 edge:2 shot:2" film artist-scroll-open 3 20 -tab 0 -pose artist
-          STEPS="tap=0.72,0.62:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-open 3 20 -tab 1 -kind 0
-          STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-open 3 16 -hub discover
-          # Build 84, open flat (Windows 8's hub): its entrance, panned through every group to both ends, a flick and its
-          # settle, a short drag; the pan bar at the foot only while it moves.
-          Y=0.55 STEPS="shot:3 side:2 side:2 shot:1 side:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 sideback:2 shot:1 flick:2 shot:2 sideshort:2 shot:3" film home-open-pan 3 40 -hub home
-          # Home's hero to now playing and a slow Back: home whole under the finger, never bare.
-          STEPS="shot:5 tap=0.3,0.5:2 shot:1 shot:2 edgeslow:3 shot:1 shot:3" film home-open-back 3 24 -hub home
-          # Windows 8.1's Start open flat (Richard, 12-04): its entrance column by column, then held on the start group while the
-          # live tiles peek on WinJS's 2 s curve; one pan right to the start group first.
-          Y=0.55 STEPS="shot:2 shot:2 side:2 shot:6 shot:8 shot:6" film home-open-tiles 3 30 -hub home
-          # The collage's size open flat: Windows 8's drop-down tapped open (over its field, inside the screen), the last size
-          # tapped, closed. Aimed where the app says the field and the last size are (run 174: the fixed (0.13, 0.89) fell on
-          # the collage's covers once the pose scrolled the collage to the section's top, and opened an artist).
-          STEPS="shot:4 aim=picker,0.13,0.89:2 shot:2 aim=picker-last,0.13,0.80:2 shot:3" film collage-pick-open 3 16 -tab 1 -kind 0 -pose collage
-          # #61 open flat: the any-time hub's custom section, "chart" then (after Back) "report".
-          STEPS="shot:7 tap=0.507,0.564:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2 tap=0.621,0.564:2 shot:3 shot:3" film range-custom-open 3 30 -tab 1 -pose weeks
-          # Open flat, Windows 8.1's flyout: a chart row held on Charts' hub (its second section), "Pin to Start" under it.
-          STEPS="shot:4 hold=0.70,0.45:1 shot:2 shot:2 tap=0.5,0.08:1 shot:2" film pin-open 3 16 -hub charts
-          # Start's edit state open flat: the now-playing tile held, W8.1's check corner on it and its bar at the foot.
-          # Open flat, the hub walked: the hero (now playing), then "this week" (the report hub: no freeze, run 144 blocker 1)
-          # and library on Start, each opened and Back by the strip's.
-          Y=0.55 STEPS="shot:5 tap=0.2,0.5:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.73,0.33:2 shot:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.9,0.6:2 shot:3 tap=0.948,0.22:2 shot:3" film walk-hub-open 3 44 -hub home
-          # 12-09: W8.1's own customise bar (commands named, colour and done at the right), resize's flyout of the four sizes.
-          STEPS="shot:4 hold=0.8,0.35:1 shot:3 tap=0.14,0.92:2 shot:2 tap=0.16,0.62:2 shot:3" film start-edit-open 3 20 -hub home
-          # Windows 8.1's semantic zoom (#36): zoomed out at 6 s (as a pinch would), then a group tapped to zoom back in there.
-          STEPS="shot:7 shot:2 tap=0.62,0.5:2 shot:1 shot:3" film semantic-zoom 3 18 -hub home -zoomOut YES
-          # The case run 164 failed and run 165 never filmed (#36): the "menu" group chosen zoomed out, landing at the hub's margin.
-          STEPS="shot:7 shot:2 tap=0.70,0.45:2 shot:1 shot:3" film semantic-zoom-menu 3 18 -hub home -zoomOut YES
-          # 12-09 (fable-audit fix 3): pages open flat are Windows 8.1 hubs: Charts panned through its sections and back.
-          Y=0.6 STEPS="ready=charts-list:1 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-charts-open 3 22 -hub charts
-          Y=0.6 STEPS="ready=hub-profile:3 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-profile-open 3 18 -hub profile
-          # The same pans with the background's pattern off (-w8BgOff): what the pattern costs a pan, against home-open-pan.
-          Y=0.55 STEPS="shot:3 side:2 side:2 shot:1 sideback:2 sideback:2 shot:2" film home-open-pan-nobg 3 26 -hub home -w8BgOff YES
-          # Now playing open flat, held: the artist's picture drifting, slow.
-          STEPS="shot:6 shot:8" film now-open-drift 3 18 -hub nowPlaying
-          date
-          # A film the app died in (dist/crashed.txt): its crash reports read while the app is still installed, the app's
-          # files as they were, then the app installed afresh and Charts filmed open flat again (build 89: every flat film
-          # after the first death died too, ever sooner; was it something kept on disk?).
-          crash_reports
-          if [ -s dist/crashed.txt ]; then
-            C=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null) && (cd "$C" && find . -type f -exec ls -la {} + > "$GITHUB_WORKSPACE/dist/crash/container.txt" 2>&1)
-            xcrun simctl uninstall "$DEVICE" $APP; xcrun simctl install "$DEVICE" sim-app/LastFM.app
-            X=0.72 STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2" film diag-fresh-charts 3 18 -tab 1
-            crash_reports
-          fi
-          # Published here, small and at once: the publish step's 2 GB of films can use up its time first (run 91).
-          mkdir -p dist/crash; cp dist/crashed.txt dist/crash/ 2>/dev/null
-          (cd dist/crash && zip -q "$GITHUB_WORKSPACE/crash-logs.zip" * 2>/dev/null) || zip -q crash-logs.zip /dev/null
-          echo "$GITHUB_SHA crashes run $GITHUB_RUN_NUMBER: $(cat dist/crashed.txt 2>/dev/null | tr '\n' ' ')" > crashes.txt
-          release; upload crash-logs.zip crashes.txt
-          # The simulator stopped before any film is shrunk: shrinking beside it failed with "Cannot Decode" (runs 34, 35).
-          xcrun simctl shutdown "$DEVICE"
+          . ci/lfm-films.sh
+          films_run "$POSTURE"
       - name: Publish films
         if: always()
-        timeout-minutes: 40
+        timeout-minutes: 35
         env:
           GH_TOKEN: ${{ github.token }}
+          POSTURE: ${{ matrix.posture }}
         run: |
           set +e
           . ci/lfm-sim.sh
-          mkdir -p dist
-          # The films' stills first, so they're up whatever happens to the films.
-          (cd dist && zip -qr ../film-shots.zip . -i '*.png' || zip -q ../film-shots.zip /dev/null)
-          release
-          upload film-shots.zip
-          swiftc -O -o /tmp/lfm-shrink ci/lfm-shrink.swift 2>&1 | tail -3
-          # 20 minutes for all the shrinking, two at a time; then whatever is left is kept as filmed if under 80 MB.
-          bash ci/lfm-shrink-all.sh dist small 1200 2 | tee dist/publish.log
-          (cd small && ls -la >> ../dist/publish.log)
-          (cd small && zip -q0 ../films-upright.zip *-portrait*.mp4 lfm-posture-*.mp4 2>/dev/null; zip -q0 ../films-flat.zip *-open*.mp4 2>/dev/null; ls *.mp4 2>/dev/null | grep -v -e '-portrait' -e '-open' -e '^lfm-posture-' | zip -q0 ../films.zip -@ 2>/dev/null)
-          for z in films.zip films-upright.zip films-flat.zip; do [ -f $z ] || zip -q $z /dev/null; done
-          ls -la films*.zip | tee -a dist/publish.log
-          UPFAIL=""; upload films.zip films-upright.zip films-flat.zip || UPFAIL=" UPLOAD-FAILED"
-          # Last, so a gate knows these films are this run's: what went up, and the films' logs.
-          (echo "$GITHUB_SHA films run $GITHUB_RUN_NUMBER$UPFAIL"; cd small && ls -la *.mp4 2>/dev/null) > films.txt
-          # The app's own frame times, film by film: every film's line of totals in one file, the second-by-second logs
-          # in the zip. A film missing from hitches.txt has no evidence of its smoothness.
-          for f in dist/hitches-*.txt; do [ -f "$f" ] && echo "$(basename "$f" .txt | sed 's/^hitches-//') $(head -1 "$f")"; done > hitches.txt
-          # Home back at its start after every size change: each posture film's last still against its first.
-          python3 -m pip install --quiet --break-system-packages pillow numpy 2>/dev/null || python3 -m pip install --quiet pillow numpy 2>/dev/null || true
-          python3 ci/home-offset.py dist posture-home posture-home-inner posture-unfold-home || true
-          # What filled each stall, the app's frames named against the build (LFMStalls.swift, ci/lfm-stall-stacks.py).
-          # The simulator runtime's own libraries name UIKit's, SwiftUI's and the rest's frames too (run 174: the first fold's
-          # 2.4 s soft link and the first tap's build were unnamed system offsets), and each film gets its own stalls read
-          # (stacks-NAME.txt: the across-all summary kept only the 12 longest, all launch and fold stalls).
-          export SIM_ROOT=$(xcrun simctl list runtimes -j 2>/dev/null | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; print(r[-1]["bundlePath"]+"/Contents/Resources/RuntimeRoot" if r else "")' 2>/dev/null)
-          echo "stall names from runtime: $SIM_ROOT"
-          ls dist/stalls-*.txt >/dev/null 2>&1 && python3 ci/lfm-stall-stacks.py sim-app/LastFM.app dist/stalls-*.txt > dist/stalls-read.txt 2>&1 || true
-          for f in dist/stalls-*.txt; do [ -f "$f" ] || continue; n=$(basename "$f" .txt | sed 's/^stalls-//'); [ "$n" = read ] && continue; perl -e 'alarm shift; exec @ARGV' 300 python3 ci/lfm-stall-stacks.py sim-app/LastFM.app "$f" > dist/stacks-$n.txt 2>&1 || true; done
-          [ -f dist/home-offset.txt ] && cat dist/home-offset.txt >> films.txt
-          # Run 178: every stacks-NAME.txt held only "timeout: command not found" (the runner has no GNU timeout; perl's alarm
-          # above), and the run's profiles were overwritten on the release by a probe that finished later: this run's
-          # profiles (text and raw export) go in its own logs too.
-          (cd dist && zip -q ../films-logs.zip films.log publish.log hitches-*.txt home-offset.txt stalls-*.txt stalls-read.txt stacks-*.txt prof-*.txt xml-prof-*.xml.gz 2>/dev/null || zip -q ../films-logs.zip /dev/null)
-          upload hitches.txt films-logs.zip
-          upload films.txt
+          . ci/lfm-films.sh
+          films_publish "$POSTURE"

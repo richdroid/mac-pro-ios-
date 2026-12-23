@@ -1,0 +1,201 @@
+# The films, one function per posture (12-23), sourced by the films jobs of .github/workflows/lastfm.yml after ci/lfm-sim.sh.
+# Each job films its own posture on a simulator of its own and publishes its own zip, frame times, crash list and
+# films-POSTURE.txt as it finishes; films.txt, hitches.txt and crashes.txt are then put together from those of the same commit.
+# Trimmed 12-23: the Time Profiler recordings (every film's stalls are already named by stalls-read.txt), the scroll and link
+# repeats, and films that showed what another shows (home-swipe, home-now, home-pan beside home-wrap, home-peek-drag, tap-track,
+# pan-name, home-open-pan-nobg). What each film is for: /tmp/rot183-claims.md and warden-checklist.md.
+
+films_run() {
+  sim_setup sim-app/LastFM.app
+  ZIP=film-shots-$1.zip
+  date
+  case $1 in
+    upright) films_upright;;
+    folded) films_folded;;
+    open) films_open;;
+  esac
+  date
+  films_after $1
+}
+
+# The history read in full and Discover's first list, before anything is filmed.
+films_warm() {
+  shot films-ready $1 40 -tab 0
+  shot films-ready-discover $1 20 -tab 3
+}
+
+# Open upright, the posture he holds: judged first.
+films_upright() {
+  upright
+  films_warm 3
+  # The first tap (#35, #25, #26, #34, #33): the artist's name flies from its row to the title's place; Back by a slow drag.
+  STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-portrait 3 20 -tab 1 -kind 0
+  # First and second visit in one launch: row 1's artist, Back by the bar's button, row 2's artist.
+  STEPS="aim=row1,0.4,0.75:7 shot:2 tap=0.06,0.04:2 shot:1 aim=row2,0.4,0.8:3 shot:2" film tap-twice-portrait 3 24 -tab 1 -kind 0
+  STEPS="aim=row1,0.4,0.75:7 shot:2 tap=0.06,0.04:2 shot:2" film tap-album-portrait 3 16 -tab 1 -kind 1
+  # Friends' listening as recommendations (#109): Discover turned back to "friends", down the page, a row's Apple Music.
+  Y=0.6 STEPS="shot:8 sideback:1 shot:3 slow:1 shot:2 fling:1 shot:2 flingback:2 aim=apple1,0.9,0.4:2 shot:3" film friends-walk-portrait 3 34 -hub discover
+  # The heart (#69, the 12-22 audit): loved and unloved quickly, then a send that fails: put back with its note.
+  STEPS="aim=heart,0.55,0.35:6 aim=heart,0.55,0.35:1 aim=heart,0.55,0.35:1 shot:1 shot:3" film love-portrait 3 18 -tab 0 -pose track
+  STEPS="aim=heart,0.55,0.35:6 shot:1 shot:1 shot:3" film love-fails-portrait 3 16 -tab 0 -pose track -mockLoveFail YES
+  # The page's title tapped after a scroll: back to the top (#48).
+  STEPS="fling:7 fling:1 shot:2 tap=0.3,0.085:2 shot:2" film top-tap-portrait 3 18 -tab 1
+  # A tag added and taken off (#69).
+  STEPS="shot:7 aim=tag1,0.2,0.4:1 shot:2 aim=tag1,0.2,0.4:1 shot:2" film tag-portrait 3 16 -tab 0 -pose tags
+  Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 sideback:2 shot:2" film pivot-charts-portrait 3 18 -tab 1
+  Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-now-portrait 3 18 -hub nowPlaying
+  STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-charts-portrait 3 26 -tab 1
+  # The ring, and a minute of Start's tiles turning (#110, #28): a still every 5 s.
+  Y=0.6 EXPECT="1 1 1 1 -1 -1" STEPS="side:6 side:2 side:2 shot:1 side:2 shot:2 sideback:2 shot:2 sideback:2 shot:2" film home-wrap-portrait 3 24 -hub home
+  STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-tiles-portrait 3 64 -hub home
+  STEPS="shot:6 tap=0.45,0.58:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.25,0.86:2 shot:3 tap=0.06,0.04:2 shot:2 tap=0.7,0.86:2 shot:3 tap=0.06,0.04:2 shot:3" film walk-start-portrait 3 44 -hub home
+  STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-portrait 3 16 -hub charts
+  STEPS="shot:3 shot:2 shot:4" film collage-pick-portrait 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
+  STEPS="shot:7 tap=0.10,0.92:1 shot:3 shot:2 tap=0.06,0.04:2 shot:2 tap=0.27,0.92:2 shot:3 shot:3" film range-custom-portrait 3 30 -tab 1 -pose weeks
+  # Start's edit state upright: a tile held, dragged, made another size, done (#62).
+  STEPS="shot:5 hold=0.53,0.72:1 shot:2 move=0.53,0.72,0.2,0.72:1 shot:2 aim=badge-size,0.6,0.86:2 shot:3 tap=0.02,0.62:2 shot:3" film start-edit-portrait 3 30 -hub home
+  # Postures changed live, the inner display filmed (#40, #41).
+  STEPS="slow:6 shot:2 landscape:6 shot:2 partial:6 shot:2 open:6 shot:2 portrait:6 shot:2" film posture-inner 3 44 -tab 1
+  upright
+  STEPS="shot:4 landscape:6 shot:2 partial:6 shot:2 open:6 shot:2 portrait:6 shot:2" film posture-home-inner 3 44 -hub home
+  upright
+  STEPS="shot:4 closed:6 shot:2 open:8 shot:2 portrait:6 shot:3" film posture-unfold-home 3 36 -hub home
+}
+
+# Folded, Windows Phone 7 and 8.
+films_folded() {
+  folded
+  STEPS="shot:6 shot:8 shot:8" film sync 1 34 -tab 0 -fresh YES -mockSyncSlow YES -pose sync
+  films_warm 1
+  STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-artist 1 18 -tab 1 -kind 0
+  STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-album 1 18 -tab 1 -kind 1
+  STEPS="shot:4 tap=0.25,0.70:2 shot:1 shot:2 tap=0.895,0.29:2 shot:1 shot:2" film home-tap 1 18 -hub home
+  STEPS="aim=row1,0.4,0.75:7 shot:3 edgeslow:1 shot:1 shot:3" film back-swipe-slow 1 20 -tab 1 -kind 0
+  STEPS="shot:4 landscape:6 shot:2 portrait:6 shot:2" film posture-home 1 24 -hub home
+  STEPS="landscape:6 shot:2 portrait:6 shot:2" film posture-now 1 22 -tab 0 -panel 1
+  STEPS="landscape:8 shot:2 portrait:6 shot:2" film posture-artist 1 24 -tab 0 -pose artist
+  folded
+  STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-tiles 1 64 -hub home
+  Y=0.6 STEPS="shot:8 sideback:1 shot:3 slow:1 shot:2 fling:1 shot:2 aim=apple1,0.8,0.4:2 shot:3" film friends-walk 1 30 -hub discover
+  STEPS="aim=heart,0.5,0.4:6 aim=heart,0.5,0.4:1 aim=heart,0.5,0.4:1 shot:1 shot:3" film love 1 18 -tab 0 -pose track
+  STEPS="aim=heart,0.5,0.4:6 shot:1 shot:1 shot:3" film love-fails 1 16 -tab 0 -pose track -mockLoveFail YES
+  STEPS="fling:7 fling:1 shot:2 tap=0.3,0.085:2 shot:2" film top-tap 1 18 -tab 1
+  STEPS="sideslow:6 shot:2 side:2 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:1 sideback:2 sideback:2 shot:2" film pan-start 1 28 -tab 0
+  Y=0.6 EXPECT="1 1 1 1 -1 -1" STEPS="side:6 side:2 side:2 shot:1 side:2 shot:2 sideback:2 shot:2 sideback:2 shot:2" film home-wrap 1 24 -hub home
+  X=0.4 Y=0.6 STEPS="side:6 shot:1 fling:2 shot:1 sideback:2 shot:2 tap=0.88,0.55:2 shot:2" film home-peek 1 22 -hub home
+  Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:1 sideback:2 sideback:2 shot:2" film pivot-charts 1 26 -tab 1
+  Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 shot:2" film pivot-library 1 24 -tab 2
+  Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 shot:2" film pivot-now 1 26 -hub nowPlaying
+  Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-wrap 1 22 -hub profile
+  Y=0.6 STEPS="side2:6 shot:2 side2:2 shot:2 sideback2:2 shot:2 sideback2:2 shot:2" film pivot-quick 1 24 -tab 1
+  Y=0.6 STEPS="side:6 shot:2 edgeslow:2 shot:1 shot:3" film edge-back-pivot 1 18 -hub discover
+  STEPS="tap=0.15,0.19:6 shot:2 shot:3 edgeslow:3 shot:2" film search-push 1 20 -tab 2
+  STEPS="slow:10 shot:2 fling:2 shot:2 fling:2 shot:2 pull:2 flingback:2 flingback:2" film scroll-now 1 26 -tab 0 -panel 1
+  STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2 flingback:2 flingback:2" film scroll-you 1 30 -tab 0
+  STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2 flingback:2 flingback:2" film scroll-story 1 34 -tab 0 -panel 3
+  STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2 flingback:2" film scroll-charts 1 28 -tab 1
+  STEPS="slow:7 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 edge:2 shot:2" film artist-scroll 1 26 -tab 0 -pose artist
+  STEPS="slow:6 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 shot:1 push:2 shot:2" film scroll-foot 1 24 -tab 1
+  STEPS="shot:8 relaunch:2 shot:1 shot:2 shot:4" film launch-warm 1 30 -tab 0
+  STEPS="shot:3 shot:2 shot:4" film collage-pick 1 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
+  STEPS="shot:5 hold=0.53,0.68:1 shot:2 tap=0.84,0.89:2 shot:3 tap=0.02,0.62:2 shot:3" film start-edit 1 26 -hub home
+  STEPS="shot:5 hold=0.53,0.68:1 shot:2 move=0.53,0.68,0.2,0.68:1 shot:2 tap=0.02,0.62:2 shot:3" film start-move 1 22 -hub home
+  Y=0.6 STEPS="shot:5 sideback:2 shot:1 hold=0.27,0.47:1 shot:1 shot:1 tap=0.3,0.72:2 shot:1 hold=0.73,0.47:1 shot:1 tap=0.5,0.12:1 shot:1 side:2 shot:1 fling:1 fling:1 fling:1 shot:3" film pin-cover 1 34 -hub home
+  STEPS="shot:6 tap=0.45,0.48:2 shot:3 tap=0.895,0.29:2 shot:2 tap=0.25,0.78:2 shot:3 tap=0.895,0.29:2 shot:2 tap=0.66,0.78:2 shot:3 tap=0.895,0.29:2 shot:2 fling:2 shot:2 tap=0.25,0.7:2 shot:3 tap=0.895,0.29:2 shot:2 tap=0.7,0.7:2 shot:3 tap=0.895,0.29:2 shot:3" film walk-start 1 70 -hub home
+  STEPS="shot:6 hold=0.4,0.42:1 shot:1 shot:2 tap=0.2,0.577:2 shot:2 hold=0.4,0.42:1 shot:2 tap=0.5,0.12:1 shot:2 pulllong:2 shot:1 shot:1 shot:2" film hold-song 1 32 -hub history -panel 1 -mockSyncSlow YES
+  STEPS="shot:6 hold=0.4,0.42:1 shot:1 shot:1 tap=0.2,0.765:2 shot:2 shot:2 tap=0.1,0.69:2 shot:1 tap=0.1,0.69:2 shot:2" film hold-tag 1 26 -hub history -panel 1
+  STEPS="shot:7 tap=0.3,0.39:2 shot:2 shot:3" film any-days 1 18 -tab 1 -pose weeks
+  Y=0.6 STEPS="shot:5 side:2 shot:1 hold=0.2,0.41:1 shot:1 shot:1 tap=0.3,0.56:2 shot:1 sideback:2 shot:3" film pin-word 1 24 -hub home
+  # The date picker used (#61): a year, a month, a day, then its tick.
+  STEPS="shot:6 fling:1 shot:2 tap=0.5,0.62:1 shot:2 shot:2" film date-pick 1 18 -tab 0 -pose date
+  # The song on this phone: pause, then next (#70).
+  STEPS="shot:6 aim=pause,0.45,0.8:1 shot:2 aim=pause,0.45,0.8:1 shot:2" film transport 1 16 -tab 0 -panel 1 -mockHere YES
+  # Reduce Motion (#31): a page opened and Start at rest, everything faded or still.
+  xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+  STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:2" film reduce-tap 1 16 -tab 1 -kind 0
+  STEPS="shot:6 shot:6 shot:6" film reduce-tiles 1 22 -hub home
+  xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool false
+}
+
+# Open flat, Windows 8.1.
+films_open() {
+  flat
+  films_warm 3
+  # The press, the hub's exit and the page's entrance (#33, #34, #37, #38).
+  STEPS="aim=row1,0.72,0.62:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-open 3 20 -tab 1 -kind 0
+  STEPS="shot:5 tap=0.3,0.5:2 shot:1 shot:2 edgeslow:3 shot:1 shot:3" film home-open-back 3 24 -hub home
+  Y=0.55 STEPS="shot:5 tap=0.2,0.5:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.73,0.33:2 shot:2 shot:3 tap=0.948,0.22:2 shot:2 tap=0.9,0.6:2 shot:3 tap=0.948,0.22:2 shot:3" film walk-hub-open 3 44 -hub home
+  # W8.1's live tiles for a minute (#110, #28).
+  Y=0.55 STEPS="shot:3 side:2 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-open-tiles 3 66 -hub home
+  Y=0.6 STEPS="ready=hub-discover:3 shot:2 side:2 shot:2 side:2 shot:2 side:2 shot:2 shot:2" film friends-walk-open 3 26 -hub discover
+  STEPS="aim=heart,0.28,0.24:6 aim=heart,0.28,0.24:1 aim=heart,0.28,0.24:1 shot:1 shot:3" film love-open 3 18 -tab 0 -pose track
+  STEPS="aim=heart,0.28,0.24:6 shot:1 shot:1 shot:3" film love-fails-open 3 16 -tab 0 -pose track -mockLoveFail YES
+  STEPS="shot:7 shot:2 tap=0.62,0.5:2 shot:1 shot:3" film semantic-zoom 3 18 -hub home -zoomOut YES
+  STEPS="shot:7 shot:2 tap=0.70,0.45:2 shot:1 shot:3" film semantic-zoom-menu 3 18 -hub home -zoomOut YES
+  Y=0.55 STEPS="shot:3 side:2 side:2 shot:1 side:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 sideback:2 shot:1 flick:2 shot:2 sideshort:2 shot:3" film home-open-pan 3 40 -hub home
+  Y=0.6 STEPS="ready=charts-list:1 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-charts-open 3 22 -hub charts
+  Y=0.6 STEPS="ready=hub-profile:3 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-profile-open 3 18 -hub profile
+  STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-open 3 16 -hub discover
+  X=0.72 STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-now-open 3 18 -tab 0
+  X=0.72 STEPS="slow:7 shot:2 fling:2 shot:2 edge:2 shot:2" film artist-scroll-open 3 20 -tab 0 -pose artist
+  STEPS="shot:4 aim=picker,0.13,0.89:2 shot:2 aim=picker-last,0.13,0.80:2 shot:3" film collage-pick-open 3 16 -tab 1 -kind 0 -pose collage
+  STEPS="shot:7 tap=0.507,0.564:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2 tap=0.621,0.564:2 shot:3 shot:3" film range-custom-open 3 30 -tab 1 -pose weeks
+  STEPS="shot:4 hold=0.70,0.45:1 shot:2 shot:2 tap=0.5,0.08:1 shot:2" film pin-open 3 16 -hub charts
+  STEPS="shot:4 hold=0.8,0.35:1 shot:3 tap=0.14,0.92:2 shot:2 tap=0.16,0.62:2 shot:3" film start-edit-open 3 20 -hub home
+  STEPS="shot:6 shot:8" film now-open-drift 3 18 -hub nowPlaying
+  X=0.72 STEPS="fling:7 fling:1 shot:2 tap=0.15,0.13:2 shot:2" film top-tap-open 3 18 -tab 1
+  STEPS="shot:6 fling:1 shot:2 tap=0.5,0.62:1 shot:2 shot:2" film date-pick-open 3 18 -tab 0 -pose date
+}
+
+# A film the app died in (dist/crashed.txt): its reports read while the app is still installed; this posture's crash list
+# written every run, empty or not; the simulator shut down before any film is shrunk.
+films_after() {
+  crash_reports
+  mkdir -p dist/crash; cp dist/crashed.txt dist/crash/ 2>/dev/null
+  if [ -s dist/crashed.txt ]; then
+    local C; C=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null) && (cd "$C" && find . -type f -exec ls -la {} + > "$GITHUB_WORKSPACE/dist/crash/container.txt" 2>&1)
+  fi
+  (cd dist/crash && zip -q "$GITHUB_WORKSPACE/crash-logs-$1.zip" * 2>/dev/null) || zip -q crash-logs-$1.zip /dev/null
+  echo "$GITHUB_SHA crashes run $GITHUB_RUN_NUMBER $1 ($(ls dist/lfm-*.mp4 2>/dev/null | wc -l | tr -d ' ') films): $(cat dist/crashed.txt 2>/dev/null | tr '\n' ' ')" > crashes-$1.txt
+  release; upload crash-logs-$1.zip crashes-$1.txt
+  xcrun simctl shutdown "$DEVICE"
+}
+
+# One list out of the three postures', this commit's only (the others' may be an older run's, or not up yet).
+films_merge() {
+  local what=$1 p
+  mkdir -p merge; rm -f merge/$what-*.txt
+  for p in upright folded open; do
+    if [ -f "$what-$p.txt" ]; then cp "$what-$p.txt" merge/; else gh release download lastfm-latest -p "$what-$p.txt" -D merge --clobber 2>/dev/null; fi
+    [ -f merge/$what-$p.txt ] && head -1 merge/$what-$p.txt | grep -q "$GITHUB_SHA" && cat merge/$what-$p.txt
+  done > $what.txt
+  [ -s $what.txt ] && upload $what.txt
+}
+
+films_publish() {
+  local P=$1 Z f n z
+  case $P in upright) Z=films-upright.zip;; folded) Z=films.zip;; open) Z=films-flat.zip;; esac
+  mkdir -p dist small
+  # The step may have been cut at its limit before films_after: the crash list is written all the same.
+  [ -f crashes-$P.txt ] || { echo "$GITHUB_SHA crashes run $GITHUB_RUN_NUMBER $P (films cut at the limit): $(cat dist/crashed.txt 2>/dev/null | tr '\n' ' ')" > crashes-$P.txt; release; upload crashes-$P.txt; }
+  (cd dist && zip -qr ../film-shots-$P.zip . -i '*.png' || zip -q ../film-shots-$P.zip /dev/null)
+  release
+  upload film-shots-$P.zip
+  swiftc -O -o /tmp/lfm-shrink ci/lfm-shrink.swift 2>&1 | tail -3
+  bash ci/lfm-shrink-all.sh dist small 1200 3 | tee dist/publish.log
+  (cd small && ls -la >> ../dist/publish.log; zip -q0 ../$Z *.mp4 2>/dev/null)
+  [ -f $Z ] || zip -q $Z /dev/null
+  UPFAIL=""; upload $Z || UPFAIL=" UPLOAD-FAILED"
+  (echo "$GITHUB_SHA films run $GITHUB_RUN_NUMBER $P$UPFAIL"; cat dist/lands.txt 2>/dev/null; cd small && ls -la *.mp4 2>/dev/null) > films-$P.txt
+  { echo "$GITHUB_SHA hitches run $GITHUB_RUN_NUMBER $P"; for f in dist/hitches-*.txt; do [ -f "$f" ] && echo "$(basename "$f" .txt | sed 's/^hitches-//') $(head -1 "$f")"; done; } > hitches-$P.txt
+  # Tap to first motion and to the page, film by film, where they can be read at a glance.
+  { echo "$GITHUB_SHA motion run $GITHUB_RUN_NUMBER $P"; grep -H -E 'turn .*(answers|moves|lands)|posture (fade|still up|turn done)|tile flip|love ' dist/hitches-*.txt 2>/dev/null | sed 's#^dist/hitches-##'; } > motion-$P.txt
+  python3 -m pip install --quiet --break-system-packages pillow numpy 2>/dev/null || python3 -m pip install --quiet pillow numpy 2>/dev/null || true
+  [ $P = upright ] && { python3 ci/home-offset.py dist posture-home-inner posture-unfold-home || true; }
+  export SIM_ROOT=$(xcrun simctl list runtimes -j 2>/dev/null | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; print(r[-1]["bundlePath"]+"/Contents/Resources/RuntimeRoot" if r else "")' 2>/dev/null)
+  ls dist/stalls-*.txt >/dev/null 2>&1 && python3 ci/lfm-stall-stacks.py sim-app/LastFM.app dist/stalls-*.txt > dist/stalls-read.txt 2>&1 || true
+  for f in dist/stalls-*.txt; do [ -f "$f" ] || continue; n=$(basename "$f" .txt | sed 's/^stalls-//'); [ "$n" = read ] && continue; perl -e 'alarm shift; exec @ARGV' 300 python3 ci/lfm-stall-stacks.py sim-app/LastFM.app "$f" > dist/stacks-$n.txt 2>&1 || true; done
+  (cd dist && zip -q ../films-logs-$P.zip films.log publish.log lands.txt hitches-*.txt home-offset.txt stalls-*.txt stalls-read.txt stacks-*.txt 2>/dev/null || zip -q ../films-logs-$P.zip /dev/null)
+  upload hitches-$P.txt motion-$P.txt films-logs-$P.zip films-$P.txt
+  films_merge films; films_merge hitches; films_merge crashes
+}
