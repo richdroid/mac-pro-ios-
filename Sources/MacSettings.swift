@@ -26,7 +26,10 @@ struct MacSettings: View {
     @State private var logSending = false
     @State private var logSent: String?
     @State private var customBudget = false
-    @State private var budgetDraft = 200.0
+    // What he types, as he types it: a number field only gave its value up on leaving it, so Save kept the old one.
+    @State private var budgetDraft = ""
+    private var budgetTyped: Double? { Double(budgetDraft.replacingOccurrences(of: ",", with: ".")).flatMap { $0 > 0 ? $0 : nil } }
+    @FocusState private var budgetFocused: Bool
     static let budgets: [Double] = [50, 100, 200, 500]
     var version: String {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -76,20 +79,37 @@ struct MacSettings: View {
             Picker("Temperature unit", selection: $celsius) { Text("Fahrenheit").tag(false); Text("Celsius").tag(true) }
             Picker("Live figures", selection: $liveEvery) { Text("Every second").tag(1.0); Text("Every 2 seconds").tag(2.0); Text("Every 5 seconds").tag(5.0) }
             Picker("Everything else", selection: $fullEvery) { Text("Every 10 seconds").tag(10.0); Text("Every 30 seconds").tag(30.0); Text("Every minute").tag(60.0) }
-            // The API dial on the Claude tab fills against this. Picked, not typed, so there's no keyboard to get stuck with.
-            Picker("Monthly API budget", selection: Binding(get: { apiBudget }, set: { v in
-                if v < 0 { budgetDraft = apiBudget; customBudget = true } else { apiBudget = v }
+            // The API dial on the Claude tab fills against this. Picked; Custom opens a dollars field under the picker
+            // (flatten 12-22: it was an alert over the picker's menu).
+            Picker("Monthly API budget", selection: Binding(get: { customBudget ? -1 : apiBudget }, set: { v in
+                withAnimation(Motion.quick) {
+                    if v < 0 { budgetDraft = ""; customBudget = true; RowSeen.shared.show("budget", y: nil, after: 0.3) } else { apiBudget = v; customBudget = false }
+                }
             })) {
-                ForEach(Self.budgets, id: \.self) { Text(LimitsSection.money($0)).tag($0) }
-                if !Self.budgets.contains(apiBudget) { Text(LimitsSection.money(apiBudget)).tag(apiBudget) }
+                ForEach(Self.budgets, id: \.self) { Text(LimitsSection.dollars($0)).tag($0) }
+                if !Self.budgets.contains(apiBudget) { Text(LimitsSection.dollars(apiBudget)).tag(apiBudget) }
                 Text("Custom…").tag(-1.0)
             }
-            .alert("Monthly API budget", isPresented: $customBudget) {
-                TextField("Dollars", value: $budgetDraft, format: .number).keyboardType(.decimalPad)
-                Button("Save") { if budgetDraft > 0 { apiBudget = budgetDraft } }
-                Button("Cancel", role: .cancel) {}
-            } message: { Text("In dollars, for the API dial on the Claude tab.") }
             .id("claude")
+            if customBudget {
+                HStack(spacing: 10) {
+                    Text("Dollars a month")
+                    TextField("Dollars", text: $budgetDraft, prompt: Text(apiBudget.formatted()))
+                        .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                        .focused($budgetFocused).clearOfKeyboard("budget")
+                        .accessibilityIdentifier("budget.field")
+                    Button("Save") {
+                        if let v = budgetTyped { apiBudget = v }
+                        budgetFocused = false
+                        withAnimation(Motion.quick) { customBudget = false }
+                    }
+                    .rowCapsule()
+                    .disabled(budgetTyped == nil)
+                    .accessibilityIdentifier("budget.save")
+                }
+                .transition(.opacity)
+                .id("budget")
+            }
         }
     }
     // How it behaves and where it connects: on the right open flat.
@@ -152,7 +172,7 @@ struct MacSettings: View {
     }
     // Open flat, a pane each side of the hinge like the other tabs: one column ran every card, the colour swatches too,
     // across the fold (designer, 2026-11-11).
-    func list(_ side: Side) -> some View {
+    func list(_ side: Side, _ proxy: ScrollViewProxy) -> some View {
         List {
             heading(side != .right)
             if side != .right { looks }
@@ -162,6 +182,7 @@ struct MacSettings: View {
         // Settings sat 10 pt high folded and 30 pt low upright against Connections).
         .contentMargins(.top, 4 + PaneHeading.roomAbove(statusBarTop), for: .scrollContent)
         .scrollsUnder(side == .right ? 1 : 0)
+        .modifier(ShowsRows(proxy: proxy))
     }
     // Behind the gear on Status since the Console took a tab (Richard, 2026-11-13: "consolidate or move settings if need
     // be"): pushed there with the system's Back; a stack of its own only if shown alone.
@@ -169,16 +190,16 @@ struct MacSettings: View {
     var content: some View {
         ScrollViewReader { proxy in
             Group {
-                if panes { FoldSplit { list(.left) } right: { list(.right) } }
-                else { list(.all) }
+                if panes { FoldSplit { list(.left, proxy) } right: { list(.right, proxy) } }
+                else { list(.all, proxy) }
             }
             .task {
-                // The build's shots of the lower half, with the budget picker, and of its Custom alert.
+                // The build's shots of the lower half, with the budget picker, and of its Custom field.
                 let pose = UserDefaults.standard.string(forKey: "pose") ?? ""
                 guard pose == "settings-lower" || pose == "budget-custom" else { return }
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 proxy.scrollTo("claude", anchor: .center)
-                if pose == "budget-custom" { try? await Task.sleep(nanoseconds: 600_000_000); budgetDraft = apiBudget; customBudget = true }
+                if pose == "budget-custom" { try? await Task.sleep(nanoseconds: 600_000_000); budgetDraft = ""; customBudget = true }
             }
         }
         .screenCover(isPresented: $connecting) { SignInView().environmentObject(model) }

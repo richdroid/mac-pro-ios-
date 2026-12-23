@@ -935,6 +935,8 @@ enum BackFinder {
             if isTab, onScreen, !tabs.contains(where: { $0.1.contains(CGPoint(x: r.midX, y: r.midY)) }) {
                 tabs.append(((v.accessibilityLabel ?? v.accessibilityIdentifier ?? name).replacingOccurrences(of: " ", with: "_"), r))
             }
+            // A bar's own button by its words ("spot bar.Open_on_Mac"): the simulator's tree never lists a navigation bar's.
+            if name.contains("BarButton"), onScreen, let l = v.accessibilityLabel, l.count > 1 { spots["bar." + l.replacingOccurrences(of: " ", with: "_")] = r }
             if (isBack || name.contains("BarButton")) && seen.count < 40 {
                 seen.append(String(format: "%@ id=%@ label=%@ %.0f,%.0f %.0fx%.0f", name, v.accessibilityIdentifier ?? "-", v.accessibilityLabel ?? "-", r.minX, r.minY, r.width, r.height))
             }

@@ -11,7 +11,13 @@ struct Status: Decodable {
     // The Mac's graphics cards (two on this Mac Pro): how busy each is, and its video memory. Nil from a bridge older than 12-08.
     struct GPUCard: Decodable, Hashable { let busy: Double; var vramUsed: Double?; var vramTotal: Double? }
     struct GPU: Decodable, Hashable { let gpus: [GPUCard]; let total: Double }
-    struct App: Decodable, Identifiable { let name: String; let pid: Int; let cpu: Double?; let mem: Double?; var id: Int { pid } }
+    // hidden and bundle from a bridge of 12-21 on (nil before): the row's Hide or Show, never offered for the Mac's own
+    // Console and Hub (local.macpro.*), which the Mac keeps up.
+    struct App: Decodable, Identifiable {
+        let name: String; let pid: Int; let cpu: Double?; let mem: Double?; var hidden: Bool?; var bundle: String?
+        var id: Int { pid }
+        var hideable: Bool { hidden != nil && !(bundle ?? "").hasPrefix("local.macpro.") }
+    }
     struct Process: Decodable, Identifiable { let pid: Int; let cpu: Double; let mem: Double; let name: String; var id: Int { pid } }
     struct Peer: Decodable, Identifiable { let name: String; let os: String; let online: Bool; var id: String { name } }
     struct Tailscale: Decodable { let state: String; let name: String?; let peers: [Peer] }
@@ -57,6 +63,13 @@ struct Status: Decodable {
         var icon: String?
         // His three apps come from TestFlight now (state "testflight"): the build waiting there, when there is one.
         var tfBuild: String? = nil
+        // Getting it ready for this iPhone (12-23): "ready", "working", "signin", "waiting" (until nextAt, ms) or "failed",
+        // in words, and what had to be left out of it. Missing from an older Mac.
+        struct Ready: Decodable, Equatable { let state: String; var say: String?; var nextAt: Double?; var left: [String]? }
+        var sign: Ready? = nil
+        // Sent to this iPhone (ms) and not seen on it since; and one he added himself, last, whatever its build.
+        var sentAt: Double? = nil
+        var picked: Bool? = nil
         var id: String { file.isEmpty ? name : file }
         var testFlight: Bool { state == "testflight" }
         // A TestFlight build newer than the one on the phone, if any.
@@ -68,17 +81,22 @@ struct Status: Decodable {
         }
     }
     struct SeedStatus: Decodable {
-        let reachable: Bool; let via: String; let checkedAt: Double; let seeding: String; let fetch: Fetch?; let apps: [SeedApp]
-        init(reachable: Bool, via: String, checkedAt: Double, seeding: String, fetch: Fetch?, apps: [SeedApp]) {
+        // Apple's sign-in on the Mac, which new apps are signed with: "ok", "expired" or "out"; the apps waiting on it, by
+        // name; and how far a sign-in under way has got ("idle", "working", "code", "failed"). Nil from an older Mac.
+        struct Apple: Decodable, Equatable { let state: String; var blocks: String?; var step: String?; var say: String?; var needed: Bool { state != "ok" } }
+        let reachable: Bool; let via: String; let checkedAt: Double; let seeding: String; let fetch: Fetch?; let apps: [SeedApp]; let apple: Apple?
+        init(reachable: Bool, via: String, checkedAt: Double, seeding: String, fetch: Fetch?, apps: [SeedApp], apple: Apple? = nil) {
+            self.apple = apple
             self.reachable = reachable; self.via = via; self.checkedAt = checkedAt; self.seeding = seeding; self.fetch = fetch
             self.apps = Self.merged(apps)
         }
-        private enum CodingKeys: String, CodingKey { case reachable, via, checkedAt, seeding, fetch, apps }
+        private enum CodingKeys: String, CodingKey { case reachable, via, checkedAt, seeding, fetch, apps, apple }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             self.init(reachable: try c.decode(Bool.self, forKey: .reachable), via: try c.decode(String.self, forKey: .via),
                       checkedAt: try c.decode(Double.self, forKey: .checkedAt), seeding: try c.decode(String.self, forKey: .seeding),
-                      fetch: try c.decodeIfPresent(Fetch.self, forKey: .fetch), apps: try c.decode([SeedApp].self, forKey: .apps))
+                      fetch: try c.decodeIfPresent(Fetch.self, forKey: .fetch), apps: try c.decode([SeedApp].self, forKey: .apps),
+                      apple: (try? c.decodeIfPresent(Apple.self, forKey: .apple)) ?? nil)
         }
         // One row per app, whatever put it on the phone (Richard, 2026-11-25: Rotation listed twice, "Build 45" from a
         // sideloaded copy and "Build 39 is ready · Update" for an older one). The Mac reports a copy under another bundle
@@ -104,7 +122,7 @@ struct Status: Decodable {
                     out[j].phoneBuild = newest(out[j].phoneBuild, a.build)
                 } else { otherAt[key(a)] = out.count; out.append(a) }
             }
-            for i in out.indices where out[i].own && ["update", "waiting"].contains(out[i].state) {
+            for i in out.indices where out[i].own && out[i].picked != true && ["update", "waiting"].contains(out[i].state) {
                 // Waiting with nothing known of the phone stays waiting; a known build at or above the Mac's is current.
                 if let mac = num(out[i].build), let phone = num(out[i].phoneBuild), mac <= phone { out[i].state = "current" }
             }
@@ -227,44 +245,16 @@ extension Status.Memory: Equatable {}
 extension Status.Network: Equatable {}
 extension Status.History: Equatable {}
 extension Status.Temp: Equatable {}
+extension Status.Alert: Equatable {}
 // Compared, so a pushed page that shows one app or one session redraws only when that changes, never for a reading.
 extension Status.SeedApp: Equatable {}
 extension Status.SeedStatus: Equatable {}
 extension Status.Fetch: Equatable {}
 
-enum APIError: LocalizedError {
-    // notOwner: the Tailscale door's 403. It has no sign-in (the access code is the public link's), and the bridge gave it
-    // for a moment after a restart or a failed `tailscale status` (11-25), so it's a missed answer, never "Sign in".
-    // status: the bridge answered with something other than 200, said by what that code means and what to do about it
-    // (errsweep 11-28: a bare "unexpected reply" said neither).
-    case signInNeeded, message(String), badResponse, notOwner, status(Int)
-    var errorDescription: String? {
-        switch self {
-        case .signInNeeded: return "Sign in to the Mac Pro."
-        case .message(let m): return m
-        case .badResponse: return "The Mac answered in a way this version can’t read. Update Mac Pro in TestFlight, or restart the Mac dashboard under Connections."
-        case .notOwner: return "The Mac didn’t recognise this iPhone’s Tailscale account."
-        case .status(let code): return Self.say(code)
-        }
-    }
-    static func say(_ code: Int) -> String {
-        switch code {
-        case 401: return "Sign in to the Mac Pro."
-        case 403: return "The Mac didn’t recognise this iPhone’s Tailscale account."
-        case 404: return "The Mac can’t do that yet. Restart the Mac dashboard under Connections to load its newest version."
-        case 503: return "The Mac dashboard is restarting. Try again in a moment."
-        case 502, 504: return "The Mac couldn’t get that answer in time. Try again in a moment."
-        case 500...599: return "The Mac ran into a problem answering. Try again; if it keeps happening, restart the Mac dashboard under Connections."
-        case 0: return "The Mac’s answer was cut off. Try again in a moment."
-        default: return "The Mac turned that down. Try again in a moment."
-        }
-    }
-}
-
 // Talks to the dashboard. The Tailscale address needs no login; the public link uses the access code.
 struct API {
     let base: URL
-    var session: URLSession = .shared
+    var session: Wire = .shared
 
     private func request(_ path: String, method: String = "GET") -> URLRequest {
         var r = URLRequest(url: URL(string: path, relativeTo: base)!)
@@ -357,9 +347,7 @@ struct API {
         let (data, response) = try await session.data(for: r)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         if code == 200 { return data }
-        let err = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-        if code == 401 { throw APIError.signInNeeded }
-        throw err.map(APIError.message) ?? APIError.status(code)
+        throw APIError.reply(code, data)
     }
 
     // Hands an app package to the Mac's library, ready to seed.
@@ -371,7 +359,7 @@ struct API {
         r.timeoutInterval = 600
         let (data, response) = try await session.upload(for: r, fromFile: file)
         if (response as? HTTPURLResponse)?.statusCode == 200 { return }
-        throw APIError.message((try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? "The Mac refused that file.")
+        throw APIError.reply((response as? HTTPURLResponse)?.statusCode ?? 0, data)
     }
 
     // A small file from the Mac, such as an app's icon.
@@ -433,11 +421,32 @@ struct API {
         let (data, response) = try await session.data(for: r)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 { throw APIError.signInNeeded }
-        if code == 404 { throw APIError.message("The Mac’s bridge can’t sign Claude in yet.") }
+        if code == 404 { throw APIError.message("The Mac dashboard can’t sign Claude in yet. Restart it under Connections.") }
         if let a = try? JSONDecoder().decode(ClaudeLogin.self, from: data) { return a }
         throw APIError.status(code)
     }
     func action(_ name: String, _ body: [String: Any] = [:]) async throws { try await post("/api/action/\(name)", body: body) }
+    // Hide or show one app on the Mac: the bridge's own reading after it (12-21, his ruling on Show: it brings the
+    // app in front of the Console, which then leaves it there). Read whatever the status: a show that isn't in front is
+    // HTTP 500 with its reason, and with the Mac's display asleep (his usual) {asleep: true}: shown, in front once it
+    // wakes. An older bridge answers only {ok}: hidden and frontmost nil then.
+    struct AppVisibility: Decodable { var ok: Bool?; var hidden: Bool?; var frontmost: Bool?; var asleep: Bool?; var error: String? }
+    func appVisibility(_ show: Bool, pid: Int) async throws -> AppVisibility {
+        var r = request("/api/action/" + (show ? "app-show" : "app-hide"), method: "POST")
+        r.setValue("\(base.scheme ?? "https")://\(base.host ?? "")\(base.port.map { ":\($0)" } ?? "")", forHTTPHeaderField: "Origin")
+        r.setValue("1", forHTTPHeaderField: "x-dash")
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try JSONSerialization.data(withJSONObject: ["pid": pid])
+        let (data, response) = try await session.data(for: r)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 { throw APIError.signInNeeded }
+        if var a = try? JSONDecoder().decode(AppVisibility.self, from: data), a.ok != nil || a.error != nil {
+            if code != 200 { a.ok = false }
+            return a
+        }
+        if code == 200 { return AppVisibility(ok: true) }
+        throw APIError.status(code)
+    }
     // Where the Mac sends this iPhone's notifications, or `off` to have it forget.
     func pushToken(_ token: String, bundle: String, celsius: Bool, off: Bool) async throws {
         try await post("/api/push/token", body: ["app": "macpro", "bundle": bundle, "token": token, "celsius": celsius, "off": off])
@@ -447,14 +456,20 @@ struct API {
 
     // Secrets are encrypted here, to a one-time offer from the Mac, before they leave the phone.
     func sendSealed(_ name: String, secret: String, extra: [String: Any] = [:]) async throws {
-        let (data, _) = try await session.data(for: request("/api/seal"))
+        let (data, resp) = try await session.data(for: request("/api/seal"))
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw APIError.reply(code, data) }
         guard let offer = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let nonce = offer["nonce"] as? String, let jwk = offer["jwk"] as? [String: Any],
               let n = jwk["n"] as? String, let e = jwk["e"] as? String else { throw APIError.badResponse }
         let plain = try JSONSerialization.data(withJSONObject: ["secret": secret, "nonce": nonce])
         var body = extra
         body["sealed"] = try Sealer.encrypt(plain, modulus: n, exponent: e).base64EncodedString()
-        try await action(name, body)
+        do { try await action(name, body) }
+        // Sent, and no word back: it may well have been done, and a password typed twice goes wherever the Mac's typing
+        // then goes. Never "not typed", never "try again".
+        catch let e as URLError where [.timedOut, .networkConnectionLost].contains(e.code) { throw APIError.message(APIError.unsure) }
+        catch APIError.status(let c) where [502, 504].contains(c) { throw APIError.message(APIError.unsure) }
     }
 }
 

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 
@@ -45,6 +46,8 @@ final class StatusStore: ObservableObject {
 @MainActor
 final class NoticeStore: ObservableObject {
     @Published var problem: String?
+    // Why (LinkState): what the card offers with it. Tailscale is only worth opening when it may be the reason.
+    var why: LinkState = .away
     @Published var unreadable = false
     @Published var problemPutAway = false
     @Published var needsSignIn = false
@@ -70,11 +73,21 @@ final class NavStore: ObservableObject {
     @Published var macPage: MacPage?  // Everything on the Mac, or Restart the Mac, on the Control tab's stack
     @Published var settingsOpen = false  // Settings, behind the gear in every tab's bar
     @Published var settingsTab = 0  // the tab whose stack Settings is pushed on (the one the gear was tapped on)
-    // The Dashboard's own stack: the same pages, kept apart from Status's and Control's, so a page opened on one tab never
-    // turns up on the other's stack too (two pages pushed at once), and re-tapping either tab only closes its own.
-    @Published var dashHistory: HistoryMetric?
-    @Published var dashProcesses: ProcessSort?
-    @Published var dashPage: MacPage?
+    // Settings asked for at launch (an old link, widget or saved tab 9): set by the model before the first draw, and held
+    // here as navigation state, not by any one view. Every Status stack the layouts build reads it and shows Settings; a
+    // stack being taken down as the posture settles never clears it. Only his own act does: Back from Settings (a touch
+    // on the screen just before the stack let it go, TouchClock), Status tapped again, or a link to another page
+    // (12-21 gates A and B round 2: lifecycle-held, folded and open flat both landed on Status). Round 3: each Status stack
+    // starts with Settings already on its path (NavigationStack(path:)), never pushed after it drew: pushed from the root's
+    // task it never showed in any posture (CI 6d7ccad tab9, tab9-portrait, tab9-open on Status).
+    @Published var settingsAtLaunch = false { didSet { Self.atLaunch = settingsAtLaunch } }
+    // The same, for a Status stack being built (its first path is read in its init, before it draws).
+    static var atLaunch = false
+    func settingsShown(on tab: Int) -> Bool { (settingsOpen && settingsTab == tab) || (tab == 0 && settingsAtLaunch) }
+    // Status's own page (Everything, macOS & updates…), kept apart from Control's, so a page opened on one tab never turns
+    // up on the other's stack too, and re-tapping either tab only closes its own. (The Dashboard's stacks went with
+    // flatten 12-22: no door on the Dashboard pushed them.)
+    @Published var statusPage: MacPage?
 }
 
 @MainActor
@@ -102,10 +115,10 @@ final class AppModel: ObservableObject {
         get { statusStore.status }
         set { statusStore.status = newValue; seedStore.set(newValue?.iosApps); sessionStore.set(newValue?.claude.sessions ?? []) }
     }
-    // Can't reach the Mac: said only once it has failed to answer for 8 s straight, and never in the first 6 s back in
-    // front (Tailscale wakes up after the app does), so one missed reading or the bridge restarting never flips the app to
-    // unreachable (Richard, 2026-11-10, of the TV app: "cant reach the mac is tailscale on keeps happening"). An answer
-    // the app couldn't read isn't the Mac being away and never counts. Every view that says it reads this (or Reach).
+    // What stands between the app and the Mac, once something has for 25 s and never in the first 25 s back in front
+    // (MacReach.swift): "Can't reach the Mac" only when nothing there answers and its door doesn't open; its dashboard
+    // restarting, or the Mac being too busy, are said as that (2026-11-10, of the TV app: "cant reach the mac is
+    // tailscale on keeps happening").
     var problem: String? { get { notice.problem } set { notice.problem = newValue } }
     // The Mac answered, but with a status this build can't read (the bridge changes daily; one renamed field was
     // enough). It's reachable, so not `problem`; but nothing on screen is live, and the app says so instead of freezing
@@ -125,12 +138,12 @@ final class AppModel: ObservableObject {
     // The open pages, by their old names: read and set through the model, published only by `nav`.
     // History, processes and the Mac's pages open on the stack of the tab in front: the Dashboard's own, or else Status's
     // and Control's.
-    var history: HistoryMetric? { get { tab == 6 ? nav.dashHistory : nav.history } set { if tab == 6 { nav.dashHistory = newValue } else { nav.history = newValue } } }
-    var processes: ProcessSort? { get { tab == 6 ? nav.dashProcesses : nav.processes } set { if tab == 6 { nav.dashProcesses = newValue } else { nav.processes = newValue } } }
+    var history: HistoryMetric? { get { nav.history } set { nav.history = newValue } }
+    var processes: ProcessSort? { get { nav.processes } set { nav.processes = newValue } }
     var sessionScreen: Status.Session? { get { nav.sessionScreen } set { nav.sessionScreen = newValue } }
     var appHistory: String? { get { nav.appHistory } set { nav.appHistory = newValue } }
     // The Mac's pages open on Status's own stack from Status (its chip, Fans & heat, Storage), else on Control's.
-    var macPage: MacPage? { get { tab == 0 ? nav.dashPage : nav.macPage } set { if tab == 0 { nav.dashPage = newValue } else { nav.macPage = newValue } } }
+    var macPage: MacPage? { get { tab == 0 ? nav.statusPage : nav.macPage } set { if tab == 0 { nav.statusPage = newValue } else { nav.macPage = newValue } } }
     // A page asked for before its tab has been on screen (a launch straight onto a page: a notification tapped, the
     // build's -openHistory) is pushed once the tab has drawn. Pushed at once, the tab underneath was never drawn until
     // Back first showed it, and it arrived late and in pieces, open flat a pane at a time (designer, CI 1b744be).
@@ -148,6 +161,15 @@ final class AppModel: ObservableObject {
     private var posedSession = false
     private var pendingSession: String?
     private var lastData: Data?
+    // The last status the Mac sent and when it was asked for, kept even while a scroll holds it back from the screen: what
+    // a press is judged by, since `status` can be one from before it (gate B 12-23 N4).
+    private(set) var latest: (status: Status, asked: Date)?
+    // The Mac's status, only if it was asked for after `since`; nil while it hasn't answered.
+    func reading(since: Date) async -> Status? {
+        await refresh()
+        guard let l = latest, l.asked > since else { return nil }
+        return l.status
+    }
     // The tab chosen to open on in Settings, or else the one last used.
     // 9 was the Settings tab until 2026-11-13; it's behind the gear on Status now, and a 9 from an old link, widget or the
     // last tab used opens it there.
@@ -156,7 +178,7 @@ final class AppModel: ObservableObject {
     @Published var tab = AppModel.firstTab == 3 ? 2 : AppModel.firstTab == 9 || AppModel.firstTab == 4 ? 0 : AppModel.firstTab {
         didSet {
             if tab == 9 { tab = 0; nav.settingsTab = 0; nav.settingsOpen = true }
-            if tab == 4 { tab = 0; nav.dashPage = .macos }
+            if tab == 4 { tab = 0; nav.statusPage = .macos }
             if tab != oldValue {
                 tabSince = Date(); Self.arrivedAt = Date()
                 UserDefaults.standard.set(tab, forKey: "lastTab"); UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.leftAtKey)
@@ -196,14 +218,16 @@ final class AppModel: ObservableObject {
     // The macOS page, on Status's stack (its row there), from a link, Handoff or another page.
     func showMacOS() {
         if nav.settingsTab == 0 { nav.settingsOpen = false }
+        nav.settingsAtLaunch = false
         nav.history = nil; nav.processes = nil
-        tab = 0; nav.dashPage = .macos
+        tab = 0; nav.statusPage = .macos
     }
     // Kept in the Keychain too, so a reinstall finds it (SavedAddress).
     @Published var address: String { didSet { SavedAddress.save(address); liveStore.live = nil; lastData = nil; IconCache.api = api } }
 
     var api: API { API(base: URL(string: address) ?? URL(string: "https://invalid.invalid")!) }
     private var loops: [Task<Void, Never>] = []
+    private var linkWatch: Any?
 
     // The Mac bakes its address into the build when it collects it, so it never has to live in the source.
     init() {
@@ -217,13 +241,21 @@ final class AppModel: ObservableObject {
         if UserDefaults.standard.integer(forKey: "startTab") == 3 { UserDefaults.standard.set(2, forKey: "startTab") }
         if UserDefaults.standard.integer(forKey: "startTab") == 9 { UserDefaults.standard.set(0, forKey: "startTab") }
         if UserDefaults.standard.integer(forKey: "startTab") == 4 { UserDefaults.standard.set(0, forKey: "startTab") }
-        if Self.firstTab == 9 { nav.settingsTab = 0; nav.settingsOpen = true }
+        // Settings at launch is pushed by Status's stack once it is on screen (StackPages): pushed from here, before the
+        // window drew, it came up a black page without its bar (CI 42052bf tab9). No timer (12-21: the 4 s one ran out
+        // before open flat's stack settled, CI 529b347 tab9-open on Status): it stays asked for until he leaves Settings
+        // himself, so every Status stack the open layouts build again pushes it.
+        nav.settingsAtLaunch = Self.firstTab == 9
         let h = UserDefaults.standard.string(forKey: "openHistory").flatMap(HistoryMetric.named)
         let p = UserDefaults.standard.string(forKey: "openProcesses").flatMap(ProcessSort.init(rawValue:))
         // The build's shots of the Control tab's pushed pages (health, a fix under way, back from a restart, the checks).
         let page: MacPage? = ["health", "healthmemory", "healthbad", "healthone", "healthprograms", "healthprograms2", "healthprogramsforce", "healthfixing", "healthback", "healthstuck"].contains(pose) || pose == "didntconfirm" ? .health : ["restart", "restartred"].contains(pose) ? .restart : MacPage.consolePosed(pose) ?? (Self.firstTab == 4 ? .macos : nil)
         if Self.reopen { history = h; processes = p; reopenForShots() }
         else if h != nil || p != nil || page != nil { whenDrawn { [weak self] in self?.history = h; self?.processes = p; self?.macPage = page } }
+        Reach.shared.note = { SwipeLog.note("link: \($0)") }
+        linkWatch = Reach.shared.$state.removeDuplicates().dropFirst().sink { [weak self] s in self?.link(s) }
+        // The phone changed networks, or Tailscale came on: asked again at once, on new connections (Wire).
+        PhonePath.shared.watch { [weak self] in guard let self, !self.loops.isEmpty else { return }; self.start() }
         // The build's shot of the unreachable card, as it is said now.
         if pose == "unreachable" { problem = Phrase.macAway }
         // The build's shot of the Connection sheet.
@@ -244,6 +276,8 @@ final class AppModel: ObservableObject {
         Task { await ConsoleRemote.shared.refresh(self) }
         Task { await ConsoleSummary.shared.readAll(api) }
         Task { if let r = try? await api.macHealth() { HealthSummary.shared.set(r) } }
+        // What the Mac is playing, read as the app opens: the Dashboard's card arrives with it.
+        if MacMusicStore.shared.available, MacConsole.pose.isEmpty { Task { await MacMusicStore.shared.read(self) } }
     }
     // What's on screen is only the last the Mac sent: it can't be reached, or won't answer without its code.
     var stale: Bool { problem != nil || needsSignIn || unreadable }
@@ -375,7 +409,7 @@ final class AppModel: ObservableObject {
                     if self?.screenOpen != true { asked = await self?.refreshUnlessOut() ?? true }
                     // Asked again every 2 s while it isn't answering, said or not (as the Chumby's app does, 2026-11-12);
                     // and in a second when it stood down for another ask, so it never waits a whole interval on that one.
-                    let wait = !asked ? 1 : self?.problem != nil || Reach.shared.failing ? min(MacPrefs.fullEvery, 2) : MacPrefs.fullEvery
+                    let wait = !asked ? 1 : Reach.shared.state == .restarting ? min(MacPrefs.fullEvery, 1) : self?.problem != nil || Reach.shared.failing ? min(MacPrefs.fullEvery, 2) : MacPrefs.fullEvery
                     try? await Task.sleep(nanoseconds: Self.rest(wait, since: began))
                 }
             },
@@ -390,15 +424,34 @@ final class AppModel: ObservableObject {
     nonisolated static func rest(_ every: Double, since: Date) -> UInt64 {
         UInt64(max(every * 0.2, every - Date().timeIntervalSince(since)) * 1e9)
     }
-    // One missed answer from the Mac: unreachable once they've run 25 s with nothing between (Reach). The last readings
-    // stay on screen through it and after: blanked, the tiles fell back to the older full status (Richard, 2026-11-12).
-    private func missed(since started: Date) {
-        guard Reach.shared.miss(started: started), problem == nil else { return }
-        // The card at the top of every tab arrives in one animated move, as it leaves: put in at once, the whole page under
-        // it dropped by the card's height in one frame, and rose again when the Mac answered.
-        withAnimation(Motion.quick) { problem = Phrase.macAway }
-        // A new run of misses says it again, whatever was put away before.
-        problemPutAway = false
+    // What the link says, as it changes (Reach): the card at the top of every tab, with why. The last readings stay on
+    // screen through it and after: blanked, the tiles fell back to the older full status (2026-11-12).
+    private func link(_ s: LinkState) {
+        guard pose != "unreachable" else { return }
+        switch s {
+        case .live:
+            // Anything the Mac answered puts it back within reach. Its readings being late is a matter for the readings.
+            guard problem != nil, notice.why != .slow else { return }
+            withAnimation(Motion.quick) { problem = nil }
+            Task { await refresh() }
+        case .waiting, .slow: break
+        case .busy, .restarting, .stranger, .offline, .away: say(s, s.words)
+        }
+    }
+    private func say(_ s: LinkState, _ words: String) {
+        guard problem != words else { return }
+        // A new run of misses says it again, whatever was put away before; a change of reason within one doesn't.
+        if problem == nil { problemPutAway = false }
+        notice.why = s
+        // The card arrives in one animated move, as it leaves: put in at once, the whole page under it dropped by the
+        // card's height in one frame, and rose again when the Mac answered.
+        withAnimation(Motion.quick) { problem = words }
+    }
+    // The Mac is there (its live figures or another page's reading land) but the full status hasn't come for a minute:
+    // what's on screen is not now, and no longer passes for it.
+    private var statusMisses = MissClock()
+    private func statusMissed() {
+        if statusMisses.miss(), statusMisses.running >= 60, Reach.shared.why == .slow, problem == nil { say(.slow, "The Mac is on, but its readings are late.") }
     }
 
     func refreshLive() async {
@@ -406,12 +459,12 @@ final class AppModel: ObservableObject {
         // Also while the Mac counts as away: its live figures are the quickest sign it's back (a 6 s ask, every second),
         // where the full status could sit 25 s on a request sent while the link was down.
         // Status, or a history opened from the Dashboard (its own stack), whose figure is the live one too.
-        guard tab == 0 || (tab == 6 && nav.dashHistory != nil), !address.isEmpty else { return }
+        guard tab == 0, !address.isEmpty else { return }
         // A reading that failed to come back drops the last one, so the tiles fall back to the full status
         // rather than holding an old number over newer ones.
         // Missed once, the last reading stays: it's dropped only when the Mac counts as unreachable (missed).
+        // (Wire tells Reach of each answer and each miss.)
         let l: LiveStatus
-        let asked = Date()
         do { l = try await api.live() }
         catch {
             // An answer this build can't read is the Mac there, as it is for the full status. It counted as a miss, once
@@ -419,11 +472,9 @@ final class AppModel: ObservableObject {
             // and back again at the next, for as long as that lasted (CI 1b744be against a stand-in Mac with no live
             // figures: the red card on and off every 10 s; the brief's "cause unproven" flash).
             if Task.isCancelled { return }
-            if error is DecodingError { Reach.shared.hit(); SwipeLog.note("live unread") } else { SwipeLog.note("live missed: \(error)"); missed(since: asked) }
+            SwipeLog.note(error is DecodingError ? "live unread" : "live missed: \(error)")
             return
         }
-        Reach.shared.hit()
-        if problem != nil, pose != "unreachable" { problem = nil; Task { await refresh() } }
         // Not while a page is moving under his finger: a row changing height mid-bounce snaps the page back.
         if parks { heldLive = l; return }
         if liveStore.live != l { SwipeLog.note("live landed"); liveStore.live = l }
@@ -444,14 +495,14 @@ final class AppModel: ObservableObject {
     }
     func refresh() async {
         if address.isEmpty { if !needsSignIn { needsSignIn = true }; return }
-        let asked = Date()
+        let asked = Date(), sent = asked
         do {
             let data = try await api.statusData()
             // It answered: reachable, whatever it said. Fresh only once what it said has been read (below). The Live dot
             // beats for it, but not under his finger: the beat is an animation in the top row, worked out each frame
             // while the page scrolls (status-smooth-1129); the next answer at rest beats it.
             // (Readings that land while the page moves wait for it to settle; see `parks`.)
-            Reach.shared.hit()
+            statusMisses.hit()
             if problem != nil, pose != "unreachable" { withAnimation(Motion.quick) { problem = nil } }
             if needsSignIn { withAnimation(Motion.quick) { needsSignIn = false } }
             func markFresh() { unread = 0; pulse.lastFresh = pose == "unreachable" ? Date().addingTimeInterval(-25) : Date(); if !ScrollHold.holding { pulse.beats &+= 1 }; if !gotFresh { gotFresh = true; prefetchDashboard() }; if unreadable != (pose == "unreadable") { withAnimation(Motion.quick) { unreadable = pose == "unreadable" } } }
@@ -461,7 +512,7 @@ final class AppModel: ObservableObject {
                 Task { try? await Task.sleep(nanoseconds: 1_500_000_000); apiSetup = true }
             }
             // The same answer as last time changes nothing on screen, so nothing is redrawn for it.
-            if data == lastData, status != nil { markFresh(); openPending(); return }
+            if data == lastData, status != nil { if let l = latest { latest = (l.status, asked) }; markFresh(); openPending(); return }
             let file = Self.cacheFile
             let asked = CFAbsoluteTimeGetCurrent()
             let decoded = try await Task.detached(priority: .userInitiated) {
@@ -474,6 +525,7 @@ final class AppModel: ObservableObject {
             markFresh()
             var fresh = decoded
             Self.applyPose(pose, to: &fresh)
+            latest = (fresh, sent)
             // The build's shot of a session's own page, opened as from the Claude tab.
             // (Also "sessionstale", its screen no longer coming, and "sessionfail", a message that didn't get through.)
             // Once: taken back with Back in the build's film, the page stays closed.
@@ -516,7 +568,7 @@ final class AppModel: ObservableObject {
         } catch {
             lastData = nil
             SwipeLog.note("status missed: \(error)")
-            missed(since: asked)
+            statusMissed()
         }
     }
 
@@ -630,16 +682,109 @@ final class AppModel: ObservableObject {
     // Nil when it worked, or what went wrong in plain words: the Mac out of reach reads the way it does everywhere, never
     // as the system's "The request timed out."
     func run(_ name: String, _ body: [String: Any] = [:]) async -> String? {
-        do { try await api.action(name, body); await refresh(); return nil }
+        do { try await api.action(name, body); await refreshed(within: 3); return nil }
         catch { return Self.say(error) }
+    }
+    // The status read again after a press, for up to `seconds`: the Mac has already said the press is done, so a slow
+    // reading never keeps its key waiting (it lands by itself when it comes).
+    private func refreshed(within seconds: Double) async {
+        final class Landed { var yet = false }
+        let landed = Landed(), until = Date().addingTimeInterval(seconds)
+        Task { await refresh(); landed.yet = true }
+        while !landed.yet, Date() < until { try? await Task.sleep(nanoseconds: 50_000_000) }
+    }
+    // The macOS update check, the same from both of its rows. The Mac's yes only says it was asked (its launchctl starts
+    // nothing while a check already runs), so "checking" is said when its log moves and "checked" when its status line is
+    // written anew; neither within 20 s, that is what's said.
+    enum UpdateCheck {
+        case idle, asking, asked, running, installing, checked, quiet
+        var words: String {
+            switch self {
+            case .idle: return "Check for updates"
+            case .asking: return "Asking the Mac…"
+            case .asked: return "Asked. Waiting for the Mac to start…"
+            case .running: return "The Mac is checking now"
+            case .installing: return "The Mac is installing an update"
+            case .checked: return "The Mac has just checked"
+            case .quiet: return "Asked, but nothing new has started. A check may already be running."
+            }
+        }
+        var waiting: Bool { self == .asking || self == .asked || self == .running }
+    }
+    func runUpdateCheck(_ show: (UpdateCheck) -> Void) async -> String? {
+        show(.asking)
+        let pressed = Date()
+        // What its log and status line say now, from a reading no older than a few seconds, so an old one isn't taken for news.
+        if (latest?.asked ?? .distantPast) < pressed.addingTimeInterval(-15) { await refresh() }
+        var before = (latest?.status ?? status)?.upgrade
+        do { try await api.action("upgrade-run") } catch { show(.idle); return "The check didn’t start: " + Self.say(error) }
+        let asked = Date()
+        show(.asked)
+        var heard = false, running = false
+        // A check that installs something can take the Mac away for a while; the page itself says that then.
+        while Date().timeIntervalSince(asked) < 180 {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if let now = await reading(since: asked)?.upgrade {
+                heard = true
+                // With nothing known from before the press, its first word is what the next ones are held against.
+                guard let was = before else { before = now; continue }
+                if now.status != was.status { show(now.status.lowercased().contains("installing") ? .installing : .checked); break }
+                if !running, now.log != was.log { running = true; show(.running) }
+            }
+            if !running, Date().timeIntervalSince(asked) > 20 {
+                guard heard else { show(.idle); return "The Mac was asked at \(pressed.formatted(date: .omitted, time: .shortened)), but hasn’t answered since." }
+                show(.quiet); break
+            }
+        }
+        try? await Task.sleep(nanoseconds: 6_000_000_000)
+        show(.idle)
+        return nil
+    }
+    // An app asked to quit. The Mac's yes only says it was asked, so what happened is read from its list of open apps,
+    // from readings asked for after the press: gone, still there after about 9 s, or no such reading came.
+    enum QuitResult {
+        case gone, running, unheard, refused(String)
+        func words(_ name: String) -> String? {
+            switch self {
+            case .gone: return nil
+            case .running: return "\(name) is still running."
+            case .unheard: return "The Mac was asked to quit \(name), but hasn’t answered since."
+            case .refused(let why): return "\(name) didn’t quit: " + why
+            }
+        }
+    }
+    func quitApp(_ a: Status.App, force: Bool = false) async -> QuitResult {
+        // With no answer it may have been asked all the same: its list says (it read "Didn't quit" of an app that had gone).
+        do { try await api.action(force ? "app-kill" : "app-quit", ["pid": a.pid]) } catch { if !MacReply.unheard(error) { return .refused(Self.brief(error) ?? "the Mac said no") } }
+        let asked = Date()
+        var heard = false
+        for _ in 0..<9 {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard let now = await reading(since: asked) else { continue }
+            heard = true
+            if !now.apps.contains(where: { $0.pid == a.pid && $0.mem != nil }) { return .gone }
+        }
+        return heard ? .running : .unheard
     }
     func runSealed(_ name: String, secret: String, extra: [String: Any] = [:]) async -> String? {
-        do { try await api.sendSealed(name, secret: secret, extra: extra); await refresh(); return nil }
+        do { try await api.sendSealed(name, secret: secret, extra: extra); await refreshed(within: 3); return nil }
         catch { return Self.say(error) }
     }
+    // Why, in a few words for a line on a row; nil when the Mac only said no.
+    nonisolated static func brief(_ error: Error) -> String? {
+        if MacFiles.unreachable(error), let u = error as? URLError { let l = Reach.last; return MacReply.missedBriefly(u.code, why: l.why, heard: l.heard) }
+        if case APIError.status = error { return nil }
+        let t = say(error)
+        return t.hasSuffix(".") ? String(t.dropLast()) : t
+    }
     // Never the system's own words ("The data couldn’t be read because it is missing."): what failed, and what to do.
+    // "Can’t reach the Mac" only when that is what's known: a press that timed out against a Mac that answered something
+    // else a moment ago says it wasn't answered in time.
     nonisolated static func say(_ error: Error) -> String {
-        if MacFiles.unreachable(error) { return Phrase.macAway }
+        if MacFiles.unreachable(error), let u = error as? URLError {
+            let l = Reach.last
+            return MacReply.missed(u.code, why: l.why, heard: l.heard)
+        }
         if error is DecodingError { return APIError.badResponse.localizedDescription }
         if let u = error as? URLError {
             switch u.code {
@@ -707,41 +852,4 @@ final class Drafts: ObservableObject {
     static let shared = Drafts()
     @Published var typed = ""
     @Published var macPassword = ""
-}
-
-// Whether the Mac counts as unreachable yet, for the model and for each page that reads from the Mac on its own: a run
-// of failures 25 s long from the first failing request's start, with nothing answered between. Over Tailscale on
-// cellular the first answers after opening can take many seconds; 8 s said "Can't reach the Mac" at a Mac that was there
-// (Richard, 2026-11-12; the Chumby app's rule, 2026-11-11). Until then nothing is said and nothing dims.
-@MainActor final class Reach {
-    static let shared = Reach()
-    static let after: TimeInterval = 25
-    private var since: Date?
-    private var count = 0
-    private(set) var foregroundAt = Date()
-    // Something has gone unanswered since the last answer: asked again sooner, said nothing yet.
-    var failing: Bool { since != nil }
-    func cameForward() { foregroundAt = Date(); since = nil; count = 0 }
-    func hit() { since = nil; count = 0 }
-    // A miss; true once they add up to unreachable: two unanswered in a row as well as 25 s, and never inside the first
-    // 25 s back in front.
-    func miss(started: Date = Date()) -> Bool {
-        let now = Date()
-        if since == nil { since = max(started, foregroundAt) }
-        count += 1
-        return count >= 2 && now.timeIntervalSince(since!) >= Self.after && now.timeIntervalSince(foregroundAt) >= Self.after
-    }
-}
-// The same rule for a page's own reading (a history, the processes, a session's screen): its misses, counted from its
-// first, with the app's grace after coming back to the front.
-struct MissClock {
-    private var since: Date?
-    private var count = 0
-    mutating func hit() { since = nil; count = 0 }
-    @MainActor mutating func miss() -> Bool {
-        let now = Date()
-        if since == nil { since = now }
-        count += 1
-        return count >= 2 && now.timeIntervalSince(since!) >= Reach.after && now.timeIntervalSince(Reach.shared.foregroundAt) >= Reach.after
-    }
 }

@@ -98,8 +98,11 @@ struct HistoryView: View {
         _points = State(initialValue: kept)
         _loaded = State(initialValue: !kept.isEmpty)
     }
-    @State private var hours = 24
+    // 24 hours to start; the build's shots name another with -historyHours (never set on the phone).
+    @State private var hours = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["historyHours"] == nil ? 24 : UserDefaults.standard.integer(forKey: "historyHours")
     @State private var picked: Date?
+    // The chart's width (the plot's: no figures down the side), for which time labels fit (HistoryAxis).
+    @State private var plotWidth: Double = 330
 
     struct Mark: Identifiable { let date: Date; let value: Double; let run: Int; var peak: Double?; var id: Date { date } }
 
@@ -157,10 +160,15 @@ struct HistoryView: View {
             Text("1 hour").tag(1); Text("6 hours").tag(6); Text("24 hours").tag(24)
         }
         .pickerStyle(.segmented).labelsHidden()
+        // Each segment's place for the build's film (-findBack YES only): the label tap can't reach a segment.
+        .overlay {
+            HStack(spacing: 0) { ForEach([1, 6, 24], id: \.self) { h in Color.clear.findSpot("range.\(h)") } }.allowsHitTesting(false)
+        }
     }
     var chart: some View {
         // The line ends where the header's "Now" is: the live reading, not the last bucket's average (designer, 2026-11-11).
         let list = marks + nowMark, domain = Date().addingTimeInterval(-Double(hours) * 3600)...Date()
+        let axis = HistoryAxis.ticks(domain: domain, hours: hours, width: plotWidth, measure: HistoryChartAxis.width)
         return Chart {
             ForEach(list) { m in
                 AreaMark(x: .value("Time", m.date), y: .value(metric.title, m.value), series: .value("Run", "\(m.run)"), stacking: .unstacked)
@@ -206,20 +214,39 @@ struct HistoryView: View {
                 AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in AxisGridLine().foregroundStyle(.white.opacity(0.1)) }
             }
         }
+        // Round clock times, every one with its line and, where it fits, its label centred under it (HistoryAxis): the
+        // automatic ticks counted odd minutes from the period's start ("11:19 PM, 11:34 PM, 11:49 PM") and left the line
+        // nearest now unlabelled (12-22: "the times r seemingly random"). The last-tenth rule went with the value
+        // axis's figures (12-12).
+        // Each label is drawn here, centred on its line (gate 12-22: the system's AxisValueLabel starts at the line, so
+        // "12 PM" read 1.3 hours late on 24 hours folded), and the fit test measures it in the same font.
         .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 4)) { v in
-                AxisGridLine().foregroundStyle(.white.opacity(0.06))
-                // None in the last tenth of the period, where a time sat on the value axis's bottom figure.
-                if let d = v.as(Date.self), d < domain.upperBound.addingTimeInterval(-Double(hours) * 360) {
-                    AxisValueLabel(format: hours == 1 ? Date.FormatStyle.dateTime.hour().minute() : Date.FormatStyle.dateTime.hour())
-                }
+            AxisMarks(values: axis.map(\.date)) { _ in
+                AxisGridLine().foregroundStyle(.white.opacity(0.16))
+                AxisTick(centered: true, length: 5, stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(.white.opacity(0.4))
             }
         }
+        .chartOverlay(alignment: .topLeading) { proxy in
+            GeometryReader { g in
+                if let plot = proxy.plotFrame {
+                    let f = g[plot]
+                    ForEach(axis.filter { $0.label != nil }, id: \.date) { t in
+                        if let x = proxy.position(forX: t.date) {
+                            Text(t.label ?? "").font(HistoryChartAxis.font).foregroundStyle(.secondary).fixedSize()
+                                .position(x: f.minX + x, y: f.maxY + 7 + HistoryChartAxis.lineHeight / 2)
+                        }
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+        }
+        .padding(.bottom, 9 + HistoryChartAxis.lineHeight)
+        .onGeometryChange(for: Double.self) { $0.size.width } action: { plotWidth = $0 }
         .overlay {
             if points.isEmpty {
                 if failed {
                     ContentUnavailableView {
-                        Label(Phrase.macAway, systemImage: "wifi.exclamationmark")
+                        AwayLabel()
                     } actions: {
                         Button("Try again") { Task { await load() } }.buttonStyle(.bordered)
                     }
@@ -255,11 +282,13 @@ struct HistoryView: View {
                 .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+    @State private var processesIn = false
     @ViewBuilder var processes: some View {
-        if let sort = ProcessSort(metric: metric) { ProcessesLink(sort: sort) }
+        if let sort = ProcessSort(metric: metric) { ProcessesCard(model: model, sort: sort) { if !processesIn { processesIn = true } } }
         // The graphics cards live on the processor's page, there when he looks and out of the way on Status (Richard,
         // 2026-12-09: "have the gpu stuff in a different place thats more like hidden … so i can look whenever its applicable").
-        if metric == .cpu { GraphicsCard() }
+        // With the processes, never before them: drawn first, they pushed it down (gate A 12-23 #8).
+        if metric == .cpu, processesIn { GraphicsCard() }
     }
     var body: some View {
         let _ = SwipeLog.mark("history body")
@@ -304,7 +333,6 @@ struct HistoryView: View {
         .animation(.easeOut(duration: 0.2), value: hours)
         .animation(Motion.quick, value: stale)
         .onChange(of: marksKey, initial: true) { _, k in marksCache = (k, computeMarks()) }
-        .modifier(ProcessesOverHistory(model: model, nav: model.nav))
         .task {
             // A new reading arrives once a minute. Until the first one gets through, it keeps trying every few seconds.
             while !Task.isCancelled {
@@ -568,5 +596,20 @@ private struct YScale: ViewModifier {
     let zero: Bool
     func body(content: Content) -> some View {
         if let top { content.chartYScale(domain: 0...top) } else { content.chartYScale(domain: .automatic(includesZero: zero)) }
+    }
+}
+
+// The time labels' font, and a label's width in it, so the axis keeps only labels that fit as drawn.
+enum HistoryChartAxis {
+    static let font = Font.caption2
+    #if canImport(UIKit)
+    static var uiFont: UIFont { UIFont.preferredFont(forTextStyle: .caption2) }
+    static var lineHeight: Double { uiFont.lineHeight }
+    #else
+    static var uiFont: NSFont { NSFont.preferredFont(forTextStyle: .caption2) }
+    static var lineHeight: Double { uiFont.ascender - uiFont.descender + uiFont.leading }
+    #endif
+    static func width(_ s: String) -> Double {
+        (s as NSString).size(withAttributes: [.font: uiFont]).width.rounded(.up)
     }
 }

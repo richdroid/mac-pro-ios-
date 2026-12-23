@@ -108,7 +108,7 @@ struct MacNotifsView: View {
                 }
                 if let failure { Section { FailText(failure) } }
             } else if !feed.away {
-                Section { HStack { ProgressView(); Text("Reading the Mac’s screen…").foregroundStyle(.secondary) } }
+                Section { ReadingRow("Reading the Mac’s screen…", why: feed.noReading) }
             }
         } right: {
             // Open flat, the right pane holds what the list's footer says and Dismiss All beside the list; it was left

@@ -343,7 +343,7 @@ struct CleanupRow: View {
                 let (e, n) = try await model.api.mp("clean", [item.id], dryRun: true)
                 if e.ok == false || n == nil || !MPActionRow.wouldDo(e.say) { withAnimation(Motion.quick) { answer = e }; return }
                 asking = (e.say ?? "remove it", n!)
-            } catch { failure = MacFiles.unreachable(error) ? Phrase.macAway : AppModel.say(error) }
+            } catch { failure = AppModel.say(error) }
         }
     }
     func run(_ nonce: String) {
@@ -365,9 +365,14 @@ struct CleanupRow: View {
 
 struct UpgradeView: View {
     let model: AppModel
+    // On the macOS & updates page (flatten 12-22): its sections only, all together at the top of that page's list, with
+    // what takes the space and every part checked opening in place (they swapped this page for Storage and Everything).
+    var embedded = false
+    @State private var partsOpen = false
     @ObservedObject private var feed = ConsoleSummary.shared.upgrade
     @State private var checks: MacReport?
     @State private var checking = false
+    @State private var checkFail: String?
     @State private var password = ""
     @State private var sending = false
     @State private var started: String?
@@ -407,7 +412,8 @@ struct UpgradeView: View {
                 }
             }
             .padding(.vertical, 4)
-            LabeledContent("Running", value: "macOS \(f.current)")
+            // Merged, the version running is Details' to say (gate 12-22: three times on one page).
+            if !embedded { LabeledContent("Running", value: "macOS \(f.current)") }
             if let t = f.target { LabeledContent("Waiting", value: t.label ?? "macOS \(t.version)") }
         }
     }
@@ -437,6 +443,7 @@ struct UpgradeView: View {
                     HStack { Text("Open Storage").foregroundStyle(macBlue); Spacer(minLength: 8); RowChevron() }.contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("upgrade.storage")
             } header: { Text("What takes the space") } footer: {
                 Text("Nothing in these is removed from here: what is safe to delete in them is yours to decide.")
             }
@@ -476,7 +483,12 @@ struct UpgradeView: View {
                     }
                     .padding(.leading, 40)
                 }
-                if !red.isEmpty { Button { Task { await check() } } label: { Label("Check again", systemImage: "arrow.clockwise") }.disabled(checking) }
+                if !red.isEmpty {
+                    Button { Task { await check(asked: true) } } label: {
+                        HStack { Label(checking ? "Checking…" : "Check again", systemImage: "arrow.clockwise"); if checking { Spacer(minLength: 8); ProgressView().controlSize(.small) } }
+                    }.disabled(checking)
+                }
+                if let checkFail { FailText(checkFail) }
             }
         } header: { Text("Before installing") }
         Section {
@@ -485,10 +497,21 @@ struct UpgradeView: View {
             step(6, s[5], f.phase == "patching" ? "Root patches going back on\(f.patches?.thisBuild.map { " for build \($0)" } ?? ""). A second restart if they need it." : f.phase == "done" ? "Root patches on for this build." : "After the restart the root patches go back on, with a second restart if they need it.")
             step(7, s[6], f.phase == "done" ? "Every part checked and running." : "Then every part of the Mac is checked and brought up, each by name.")
             if f.underWay || f.phase == "done" {
-                Button { model.macPage = .health } label: {
-                    HStack { Text("Everything on the Mac").foregroundStyle(macBlue); Spacer(minLength: 8); RowChevron() }.contentShape(Rectangle())
+                if embedded {
+                    // Every part of the Mac by name, in place (it swapped this page for Everything).
+                    Button { withAnimation(Motion.quick) { partsOpen.toggle() } } label: {
+                        HStack { Text("Everything on the Mac").foregroundStyle(macBlue); Spacer(minLength: 8)
+                            Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).animation(Motion.quick) { $0.rotationEffect(.degrees(partsOpen ? 180 : 0)) } }.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("upgrade.parts")
+                    if partsOpen { EverythingParts(model: model) }
+                } else {
+                    Button { model.macPage = .health } label: {
+                        HStack { Text("Everything on the Mac").foregroundStyle(macBlue); Spacer(minLength: 8); RowChevron() }.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         } header: { Text("Install") } footer: {
             if f.phase == "ready" || f.phase == "room" || f.phase == "held" { Text("Never automatic from here: nothing installs until you hold the key. Your password is sealed on this iPhone, used once on the Mac and forgotten.") }
@@ -518,6 +541,7 @@ struct UpgradeView: View {
         else {
             SecureField("Mac password", text: $password).textContentType(.oneTimeCode).autocorrectionDisabled().submitLabel(.done)
                 .disabled(f.phase != "ready")
+                .clearOfKeyboard("upgrade.password").id("upgrade.password")
             HoldKey(title: "Hold to install and restart", busy: sending) { go() }
                 .disabled(waits != nil || sending)
                 .listRowSeparator(.hidden)
@@ -526,10 +550,13 @@ struct UpgradeView: View {
         }
     }
 
-    func check() async {
+    // Asked by him: a check that couldn't run says so and leaves the last one's rows (they went, with no word why).
+    func check(asked: Bool = false) async {
         if let p = posed { checks = UpgradeFeed.posedChecks(red: p.checksRed); return }
-        checking = true; defer { checking = false }
-        checks = try? await model.api.macChecks()
+        checking = true; checkFail = nil
+        defer { checking = false }
+        do { checks = try await model.api.macChecks() }
+        catch { if asked { checkFail = "Not checked: " + AppModel.say(error) } else { checks = nil } }
     }
     func go() {
         let p = password; password = ""
@@ -544,34 +571,65 @@ struct UpgradeView: View {
         }
     }
 
+    // The first section carries the page's reads and the anchor "Start again" scrolls to: on a group of sections in a
+    // list a modifier lands on each one (a loop per section).
+    @ViewBuilder var leftSections: some View {
+        if let f = feed.value {
+            let s = f.steps(checksRed: !red.isEmpty || publicLink, checked: checks != nil && !checking)
+            standing(f).modifier(UpgradeLoop(on: embedded, run: loop)).id("upgrade")
+            if f.phase != "idle" && f.phase != "done" && !(away && f.underWay) { room(f, s) }
+        } else if let why = feed.refused {
+            Section { Text(why).foregroundStyle(.secondary) }.modifier(UpgradeLoop(on: embedded, run: loop)).id("upgrade")
+        } else if feed.unsupported {
+            Section { Text("The Mac dashboard doesn’t report upgrades yet. It will once it restarts.").foregroundStyle(.secondary) }
+                .modifier(UpgradeLoop(on: embedded, run: loop)).id("upgrade")
+        } else {
+            Section { HStack { ProgressView(); Text("Asking the Mac where the upgrade stands…").foregroundStyle(.secondary) } }
+                .modifier(UpgradeLoop(on: embedded, run: loop)).id("upgrade")
+        }
+    }
+    func loop() async {
+        if let p = posed { feed.set(p.feed); await check(); return }
+        while !Task.isCancelled {
+            if !model.screenOpen { await feed.read(model.api) }
+            if checks == nil, feed.value?.phase == "ready" { await check() }
+            try? await Task.sleep(nanoseconds: UInt64((feed.value?.underWay == true ? 5 : 15) * 1e9))
+        }
+    }
+    @ViewBuilder var restSections: some View {
+        if let f = feed.value, f.phase != "idle" {
+            rest(f, f.steps(checksRed: !red.isEmpty || publicLink, checked: checks != nil && !checking))
+                .disabled(away)
+        }
+    }
     var body: some View {
-        let f = feed.value
-        ConsolePage(title: "Upgrade", place: "macupgrade", away: false, lastRead: feed.lastRead) {
-            if let f {
-                let s = f.steps(checksRed: !red.isEmpty || publicLink, checked: checks != nil && !checking)
-                standing(f)
-                if f.phase != "idle" && f.phase != "done" && !(away && f.underWay) { room(f, s) }
-            } else if feed.unsupported {
-                Section { Text("The Mac’s bridge doesn’t report upgrades yet. It does after its next restart.").foregroundStyle(.secondary) }
+        Group {
+            if embedded {
+                // Every step together, so the install is never split around This Mac.
+                leftSections
+                restSections
             } else {
-                Section { HStack { ProgressView(); Text("Asking the Mac where the upgrade stands…").foregroundStyle(.secondary) } }
-            }
-        } right: {
-            if let f, f.phase != "idle" {
-                rest(f, f.steps(checksRed: !red.isEmpty || publicLink, checked: checks != nil && !checking))
-                    .disabled(away)
-            }
-            UpgradeLog(model: model)
-        }
-        .onChange(of: feed.value?.download?.percent, initial: true) { _, p in DownloadClock.shared.note(p) }
-        .taskInFront {
-            if let p = posed { feed.set(p.feed); await check(); return }
-            while !Task.isCancelled {
-                if !model.screenOpen { await feed.read(model.api) }
-                if checks == nil, feed.value?.phase == "ready" { await check() }
-                try? await Task.sleep(nanoseconds: UInt64((feed.value?.underWay == true ? 5 : 15) * 1e9))
+                ConsolePage(title: "Upgrade", place: "macupgrade", away: false, lastRead: feed.lastRead) {
+                    leftSections
+                } right: {
+                    restSections
+                    UpgradeLog(model: model)
+                }
             }
         }
+        .modifier(UpgradeLoop(on: !embedded, run: loop))
+    }
+}
+// The Upgrade page's reads: on the page itself, or embedded on its first section only.
+struct UpgradeLoop: ViewModifier {
+    let on: Bool
+    let run: () async -> Void
+    func body(content: Content) -> some View {
+        if on {
+            content
+                .onChange(of: ConsoleSummary.shared.upgrade.value?.download?.percent, initial: true) { _, p in DownloadClock.shared.note(p) }
+                .taskInFront { await run() }
+        } else { content }
     }
 }
 
@@ -580,25 +638,45 @@ struct UpgradeView: View {
 // the Mac's status as it lands; while the Mac is restarting it is the last one it gave.
 struct UpgradeLog: View {
     let model: AppModel
+    // On the macOS & updates page: Show all lengthens the log in place to every line, as rows of the page itself (gate
+    // 12-22: a second box, scrolling on its own under the preview, showed the newest lines twice; before the flatten a
+    // full-screen cover over the page).
+    var inPlace = false
     @State private var log = ""
     @State private var full = false
     // The newest lines, drawn plainly: the Updates page's LogPreview parks the lines that don't fit 5000 pt above
     // itself, which inside a List row left the row, and at the page's foot the whole page, blank (CI 017ec21).
     static let shown = 12
-    var lines: [String] { Array(log.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.map(LogPreview.short).suffix(Self.shown)) }
+    var allLines: [String] { log.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.map(LogPreview.short) }
+    // The lines on show in blocks of 40, one row each, so a long log is laid out as it scrolls into view.
+    var blocks: [[String]] {
+        let l = inPlace && full ? allLines : Array(allLines.suffix(Self.shown))
+        return stride(from: 0, to: l.count, by: 40).map { Array(l[$0..<min($0 + 40, l.count)]) }
+    }
+    func block(_ b: [String]) -> some View {
+        VStack(alignment: .leading, spacing: LogPreview.gap) {
+            ForEach(b.indices, id: \.self) { i in
+                Text(b[i]).font(.system(.footnote, design: .monospaced)).foregroundStyle(UpdateLog.tone(b[i]))
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
     var body: some View {
         Section {
             if log.isEmpty {
                 Text("The Mac hasn’t sent its update log yet.").foregroundStyle(.secondary)
-            } else {
-                let all = lines
-                VStack(alignment: .leading, spacing: LogPreview.gap) {
-                    ForEach(all.indices, id: \.self) { i in
-                        Text(all[i]).font(.system(.footnote, design: .monospaced)).foregroundStyle(UpdateLog.tone(all[i]))
-                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+            } else if inPlace {
+                let bs = blocks
+                ForEach(bs.indices, id: \.self) { i in
+                    block(bs[i])
+                        .padding(.top, i == 0 ? 6 : 0).padding(.bottom, i == bs.count - 1 ? 6 : 0)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: LogPreview.gap, trailing: 20))
                 }
+                .accessibilityIdentifier("upgrade.log")
+            } else {
+                block(Array(allLines.suffix(Self.shown)))
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
                 .onTapGesture { full = true }
@@ -612,12 +690,65 @@ struct UpgradeLog: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Log")
                 Spacer()
-                if !log.isEmpty { Button("Show all") { full = true }.textCase(nil).foregroundStyle(macBlue) }
+                if !log.isEmpty, !inPlace || allLines.count > Self.shown {
+                    Button(inPlace && full ? "Show less" : "Show all") {
+                        // Plainly: the first block of lines is one List cell, which may not grow under an animation (OpensInPlace).
+                        full = inPlace ? !full : true
+                    }
+                        .textCase(nil).foregroundStyle(macBlue).accessibilityIdentifier("upgrade.log.toggle")
+                }
             }
             .onReceive(model.statusStore.$status) { st in
                 let l = st?.upgrade.log.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if l != log { log = l }
             }
-        } footer: { if !log.isEmpty { Text("The update service’s own lines, newest at the foot; tap for all of them. Red is a failure, green a step done.") } }
+        } footer: {
+            if !log.isEmpty { Text(inPlace ? "The update service’s own lines, newest at the foot. Red is a failure, green a step done." : "The update service’s own lines, newest at the foot; tap for all of them. Red is a failure, green a step done.") }
+        }
+    }
+}
+
+// Every part of the Mac by name with its dot and line, in place under the Install steps (flatten 12-22: a link swapped
+// the page for Everything). As the Mac last said, with the same Fix a part the Mac can bring up has on Everything.
+struct EverythingParts: View {
+    let model: AppModel
+    @ObservedObject private var health = HealthSummary.shared
+    // The Mac's answer to a fix pressed here, until the next report.
+    @State private var fresh: MacReport?
+    @State private var fixing: String?
+    @State private var fail: String?
+    var body: some View {
+        let r = fresh ?? health.last
+        ForEach(MacGroup.groups(for: r?.parts.map(\.part) ?? MacParts.health)) { g in
+            let ps = g.parts.compactMap { id in r?.parts.first { $0.part == id } }
+            let bad = ps.first(where: \.bad)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Circle().fill(r == nil ? Color(white: 0.4) : bad != nil ? Color.red : Color.green).frame(width: 8, height: 8)
+                    Text(g.name).font(.subheadline)
+                    Spacer(minLength: 8)
+                    Text(r == nil ? "Not known" : (bad ?? ps.first).map { MacGroup.human(g, $0) } ?? "Running")
+                        .font(.footnote).foregroundStyle(bad != nil ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary)).multilineTextAlignment(.trailing)
+                }
+                // A part the Mac can fix keeps its Fix here, as on Everything (gate 12-22: the list in place had lost it).
+                if let p = ps.first(where: { $0.bad && MacParts.fixable.contains($0.part) }) {
+                    Button { fix(g.id) } label: {
+                        HStack(spacing: 6) { Text(MacGroup.fixLabel(p.part)); if fixing == g.id { ProgressView().controlSize(.small) } }
+                    }
+                    .buttonStyle(TintCapsule(tint: macBlue)).disabled(fixing != nil)
+                    .padding(.leading, 16)
+                    .accessibilityIdentifier("upgrade.fix.\(g.id)")
+                }
+            }
+        }
+        if let fail { FailText(fail) }
+    }
+    func fix(_ id: String) {
+        fixing = id; fail = nil
+        Task {
+            do { let rep = try await model.api.macBringUp(); fresh = rep }
+            catch { fail = MacFiles.unreachable(error) ? "The Mac stopped answering while fixing. It may still be working." : AppModel.say(error) }
+            fixing = nil
+        }
     }
 }

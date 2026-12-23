@@ -14,7 +14,7 @@ import UIKit
 //   macproapp://status[/temps[/<sensor>]]   Status; a sensor's day
 //   macproapp://disk                        the disk's day
 //   macproapp://health[/<part>]             Everything on the Mac
-//   macproapp://control[/<section>]         Control; links, fans, updates, storage, startup, restart
+//   macproapp://control[/<section>]         Control; links, fans, updates, storage, startup, restart, downloads, desktop, documents
 //   macproapp://macos                       the macOS page, on Status (a tab until 2026-11-28)
 //   macproapp://claude[/signin]             the Claude tab; with its sign-in sheet over it (12-12)
 enum MacDeepLink {
@@ -36,6 +36,8 @@ enum MacDeepLink {
         case "disk":
             model.tab = 0; model.history = .disk
         case "health", "everything":
+            // The part it names, open on the page.
+            MacHealthView.asked = parts.first
             model.tab = 5; model.macPage = .health
         case "control":
             // The Mac's pages are Control's (the Dashboard is the remote for the Mac's screen, 2026-11-21).
@@ -49,6 +51,11 @@ enum MacDeepLink {
             case "health": model.macPage = .health
             case "restart": model.macPage = .restart
             case "actions": model.macPage = .actions
+            case "files", "downloads": model.macPage = .files
+            case "desktop": model.macPage = .desktop
+            case "documents": model.macPage = .documents
+            // The Console's Processes: a page of Status here (it landed on Control's own list).
+            case "processes": model.tab = 0; model.processes = .cpu
             default: model.macPage = nil
             }
         case "macos", "updates":
@@ -82,9 +89,9 @@ final class ScreenHandoff {
     // Where the phone was as Screen opened, in the links' words.
     static func context(_ model: AppModel) -> [String: String] {
         let names = [0: "status", 1: "apps", 2: "claude", 5: "control", 6: "console"]
-        var c: [String: String] = ["tab": model.nav.settingsOpen && model.nav.settingsTab == model.tab ? "settings" : names[model.tab] ?? "status"]
+        var c: [String: String] = ["tab": model.nav.settingsShown(on: model.tab) ? "settings" : names[model.tab] ?? "status"]
         // The macOS page is still "macos" to the Console, as when it was a tab.
-        if model.tab == 0, model.nav.dashPage == .macos { c["tab"] = "macos" }
+        if model.tab == 0, model.nav.statusPage == .macos { c["tab"] = "macos" }
         else if let p = model.macPage { c["item"] = p.rawValue }
         else if let h = model.history { c["item"] = h.key }
         else if let s = model.sessionScreen { c["item"] = s.name }

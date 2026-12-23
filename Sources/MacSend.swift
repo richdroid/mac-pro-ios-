@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 // whole file in memory, with real progress, a done tick, and a reason with Try again when it fails.
 
 // One file in ~/Downloads/From iPhone, as /api/files/recent lists it (newest first).
-struct SentFile: Decodable, Identifiable, Hashable {
+struct SentFile: Codable, Identifiable, Hashable {
     let name: String
     let size: Double
     let at: Double
@@ -33,14 +33,16 @@ enum MacFiles {
     }
     // What the Mac's refusal says, in his words.
     static func reason(_ code: Int, _ data: Data) -> String {
-        let said = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+        let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let said = [o?["error"], o?["say"]].compactMap { $0 as? String }.first { !$0.isEmpty }
         switch code {
         case 404 where said?.contains("Tailscale") == true: return "The Mac takes files over Tailscale only. Turn Tailscale on and try again."
-        case 404: return "This Mac doesn’t take files yet. Its Mac dashboard needs updating."
+        case 404 where said == nil: return "This Mac doesn’t take files yet. Its Mac dashboard needs updating."
         case 413: return "That file is too big for the Mac to take."
         case 401: return "The Mac didn’t accept this iPhone. Open the Mac Pro app and sign in."
-        // The Tailscale door has no sign-in: its 403 is Tailscale not saying who this iPhone is (11-25).
-        case 403: return "The Mac didn’t recognise this iPhone’s Tailscale account. Try again in a moment."
+        // The Tailscale door has no sign-in: its 403 is Tailscale not saying who this iPhone is (11-25), as it can't for a
+        // moment after the Mac's dashboard restarts. (One with a reason in it is the dashboard's own answer.)
+        case 403 where said == nil: return "The Mac isn’t letting this iPhone in yet, as it does for a moment after its dashboard restarts. Try again in a minute."
         default: return said.map { $0.hasSuffix(".") ? $0 : $0 + "." } ?? "The Mac couldn’t save it (error \(code))."
         }
     }

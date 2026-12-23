@@ -82,6 +82,18 @@ struct ClaudeSignInRows: View {
     }
 }
 
+// Whether a sheet is wider than it is tall, the keyboard's height left out of it. Open upright the keyboard leaves it wider
+// than tall: the sheet went to its two halves with the first tap in a box, the box was made anew without his finger in it,
+// and the keyboard went again, so nothing could be typed (film land-apple, 12-23). A keyboard only ever takes height, so it is
+// judged by the tallest the sheet has been at this width; a new width (a fold, a turn) starts afresh, as PaneReader does.
+struct SheetPosture {
+    private var width: CGFloat = 0, tallest: CGFloat = 0
+    init() {}
+    private func height(_ s: CGSize) -> CGFloat { abs(s.width - width) > 1 ? s.height : max(tallest, s.height) }
+    func wide(_ s: CGSize) -> Bool { s.width > height(s) }
+    mutating func saw(_ s: CGSize) { tallest = height(s); width = s.width }
+}
+
 struct ClaudeSignInSheet: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -99,6 +111,7 @@ struct ClaudeSignInSheet: View {
     @State private var restarted = false
     @State private var slow = false
     @State private var flat = false
+    @State private var posture = SheetPosture()
     @FocusState private var typing: Bool
 
     private var valid: Bool { ClaudeCode.clean(code) != nil }
@@ -110,7 +123,7 @@ struct ClaudeSignInSheet: View {
                 // Open flat the sheet spans the hinge: what it says in the left pane, what to do in the right, nothing on
                 // the fold (checklist 26, as Settings does it).
                 Group {
-                    if let fold = Self.fold(g) {
+                    if let fold = Self.fold(g, posture) {
                         HStack(spacing: 0) {
                             // The bar's centred title would sit on the hinge: the left pane carries the name instead.
                             Form {
@@ -126,8 +139,7 @@ struct ClaudeSignInSheet: View {
                         Form { info; actions }
                     }
                 }
-                .onAppear { flat = Self.fold(g) != nil }
-                .onChange(of: g.size) { _, _ in flat = Self.fold(g) != nil }
+                .onChange(of: g.size, initial: true) { _, s in posture.saw(s); flat = Self.fold(g, posture) != nil }
             }
             .navigationTitle(flat ? "" : "Sign in to Claude")
             .navigationBarTitleDisplayMode(.inline)
@@ -149,8 +161,8 @@ struct ClaudeSignInSheet: View {
     }
 
     // Where the hinge is, in the sheet's own space, when the sheet lies across it (open flat); nil otherwise.
-    static func fold(_ g: GeometryProxy) -> CGRect? {
-        guard g.size.width > g.size.height else { return nil }
+    static func fold(_ g: GeometryProxy, _ posture: SheetPosture) -> CGRect? {
+        guard posture.wide(g.size) else { return nil }
         #if os(iOS)
         if #available(iOS 27.1, *), let c = g.reservedRegions(kind: .division, options: .includeInactive).first?.frame, c.minX > 150, c.maxX < g.size.width - 150 {
             return c.insetBy(dx: -max(0, 24 - c.width / 2), dy: 0)

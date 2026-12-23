@@ -32,7 +32,8 @@ extension API {
         let (d, resp) = try await session.data(for: r)
         let h = resp as? HTTPURLResponse
         if let e = try? JSONDecoder().decode(MPEnvelope.self, from: d), e.ok != nil || e.say != nil { return (e, h?.value(forHTTPHeaderField: "X-MP-Nonce")) }
-        if h?.statusCode == 404 { return (MPEnvelope(ok: false, say: "The Mac doesn’t know how to do Mac Pro actions yet."), nil) }
+        if MacReply.older(h?.statusCode ?? 0, d) { return (MPEnvelope(ok: false, say: "The Mac doesn’t know how to do Mac Pro actions yet."), nil) }
+        if let code = h?.statusCode, code != 200 { throw APIError.reply(code, d) }
         throw APIError.badResponse
     }
     // Whether this Mac's bridge has /api/mp: its own refusal of a made-up action, without running anything.
@@ -141,7 +142,7 @@ struct MPActionRow: View {
                     // Nothing to ask about ("Nothing to clean."), or a refusal: that answer is the outcome.
                     if e.ok == false || n == nil || !Self.wouldDo(e.say) { withAnimation(Motion.quick) { answer = e }; return }
                     asking = (e.say ?? "go ahead", n!)
-                } catch { failure = MacFiles.unreachable(error) ? Phrase.macAway : AppModel.say(error) }
+                } catch { failure = AppModel.say(error) }
             }
         } else { run(nonce: nil) }
     }

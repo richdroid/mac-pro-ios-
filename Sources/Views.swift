@@ -3,12 +3,14 @@ import SwiftUI
 import WidgetKit
 #if canImport(UIKit)
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 #endif
 
 @main
 struct MacProApp: App {
     @StateObject private var model = AppModel()
     @Environment(\.scenePhase) private var phase
+    @State private var awaySince: Date?
     #if canImport(UIKit)
     // Only for the notification token iOS hands to an app delegate.
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
@@ -20,7 +22,20 @@ struct MacProApp: App {
                 .otaOffer(model)
                 .preferredColorScheme(.dark)   // black, like the machine and the web dashboard
                 .onChange(of: phase) { _, p in
-                    if p == .active { Reach.shared.cameForward(); model.start(); PushToken.share(model.api) } else { model.stop(); UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: AppModel.leftAtKey) }
+                    // Back from being away: on new connections, the old ones may be dead and a request on one waits out its
+                    // whole limit. (A glance at Control Center only makes it inactive, and changes nothing.)
+                    if p == .background { awaySince = Date() }
+                    if p == .active, let a = awaySince {
+                        awaySince = nil
+                        if Date().timeIntervalSince(a) > 5 {
+                            Wire.shared.renew()
+                            // Whether the music is still on, whatever tab is up: "Playing on …" goes with it.
+                            if MacMusicStore.shared.available, MacConsole.pose.isEmpty { Task { await MacMusicStore.shared.read(model) } }
+                        }
+                    }
+                    // Coming to the front is arriving, as a tab coming forward is: the first readings are simply there, not
+                    // rolled in while the page is still being drawn.
+                    if p == .active { AppModel.arrivedAt = Date(); Reach.shared.cameForward(); model.start(); PushToken.share(model.api) } else { model.stop(); UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: AppModel.leftAtKey) }
                     #if os(iOS)
                     if p == .background { AlertWatch.shared.scheduleRefresh(); WidgetCenter.shared.reloadAllTimelines() }
                     #endif
@@ -68,7 +83,7 @@ struct MacProApp: App {
         // Usage near its limit: the Claude tab, scrolled to the usage.
         // Claude needs signing in (claude-auth.js): the Claude tab, with the sign-in sheet over it.
         if id.hasPrefix("claude:") { model.tab = 2; model.claudeSignIn = true; return }
-        if id.hasPrefix("session:") { model.openSession(key: String(id.dropFirst(8))) } else if id.hasPrefix("usage:") { model.show(tab: 3) } else if id == "ios:waiting" { model.tab = 1 } else { model.tab = 0 }
+        if id.hasPrefix("session:") { model.openSession(key: String(id.dropFirst(8))) } else if id.hasPrefix("usage:") || id.hasPrefix("credits:") { model.show(tab: 3) } else if id == "ios:waiting" { model.tab = 1 } else { model.tab = 0 }
     }
     // The build's tour of the five tabs (-pose tour), once the Mac has first answered, so each first visit draws the tab
     // whole and its cost is read off the log: Status first, then the Dashboard, the rest, and all of them again.
@@ -100,7 +115,7 @@ enum TransitionTour {
         }
         guard model.pose == "transitions" else { return }
         let steps: [(Double, () -> Void)] = [
-            (3.0, { model.history = .cpu }), (5.0, { model.processes = .cpu }), (7.0, { model.processes = nil }), (8.5, { model.history = nil }),
+            (3.0, { model.history = .cpu }), (5.0, { model.history = nil }), (6.5, { model.processes = .cpu }), (8.5, { model.processes = nil }),
             (10.0, { model.tab = 2 }), (11.0, { model.openSession(key: "chumby") }), (13.0, { model.sessionScreen = nil }),
             (14.5, { model.tab = 0 }), (15.5, { model.openScreen() }), (18.5, { model.screenOpen = false }),
         ]
@@ -381,6 +396,61 @@ struct LogsHeight: ViewModifier {
     }
 }
 
+// Brings a row to where it can be seen: a text field clear of the keyboard, the answer to a press clear of the tab bar.
+@MainActor @Observable final class RowSeen {
+    static let shared = RowSeen()
+    // `y` nil: only as far as it takes to have the row whole on screen, and not at all if it already is.
+    struct Ask: Equatable { var id: String; var y: CGFloat?; var n: Int }
+    private(set) var ask: Ask?
+    // How much of the window the keyboard covers.
+    private(set) var keyboard: CGFloat = 0
+    func show(_ id: String, y: CGFloat?, after: Double) {
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(after * 1e9))
+            ask = Ask(id: id, y: y, n: (ask?.n ?? 0) + 1)
+        }
+    }
+    private init() {
+        #if canImport(UIKit)
+        let c = NotificationCenter.default
+        for n in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
+            _ = c.addObserver(forName: n, object: nil, queue: .main) { note in
+                let hides = note.name == UIResponder.keyboardWillHideNotification
+                let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+                MainActor.assumeIsolated {
+                    guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+                    let h = hides ? 0 : max(0, w.bounds.maxY - w.convert(end, from: w.screen.coordinateSpace).minY)
+                    if h != RowSeen.shared.keyboard { RowSeen.shared.keyboard = h }
+                }
+            }
+        }
+        #endif
+    }
+}
+// On a page's list. In two panes the lists never made room for the keyboard themselves (gate A 12-23 #2: open flat, the
+// budget field and its Save sat under the keypad), so they are given it.
+struct ShowsRows: ViewModifier {
+    @Environment(\.paneLayout) private var panes
+    let proxy: ScrollViewProxy
+    func body(content: Content) -> some View {
+        content
+            .contentMargins(.bottom, panes && RowSeen.shared.keyboard > 0 ? RowSeen.shared.keyboard + 12 : nil, for: .scrollContent)
+            .onChange(of: RowSeen.shared.ask) { _, a in
+                guard let a else { return }
+                withAnimation(Motion.quick) { proxy.scrollTo(a.id, anchor: a.y.map { UnitPoint(x: 0.5, y: $0) }) }
+            }
+    }
+}
+// A text field on a page: once it has the keyboard, its row (`row`, the list row's id) comes up clear of it.
+struct ClearOfKeyboard: ViewModifier {
+    let row: String
+    @FocusState private var typing: Bool
+    func body(content: Content) -> some View {
+        content.focused($typing).onChange(of: typing) { _, on in if on { RowSeen.shared.show(row, y: 0.3, after: 0.45) } }
+    }
+}
+extension View { func clearOfKeyboard(_ row: String) -> some View { modifier(ClearOfKeyboard(row: row)) } }
+
 struct KeepsPlace: ViewModifier {
     @Environment(\.paneLayout) private var panes
     @Environment(\.compactWindow) private var compactWindow
@@ -392,6 +462,7 @@ struct KeepsPlace: ViewModifier {
     @State private var own = Own()
     func body(content: Content) -> some View {
         content
+            .modifier(ShowsRows(proxy: proxy))
             .environment(\.placePage, page)
             // The line is just under the bars over the page: the scroll view's top in the window plus its top inset.
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY + $0.safeAreaInsets.top + 8 } action: { PlaceLines.set(page, $0) }
@@ -501,7 +572,13 @@ struct FailText: View {
     }
 }
 
-// A pushed page reads from the Mac on its own. When the Mac stops answering (8 s of misses, MissClock), the page says so
+// Why something hasn't come, where it would be (Reach.why): the Mac out of reach, restarting, or only slow with this.
+struct AwayLabel: View {
+    @ObservedObject private var reach = Reach.shared
+    var body: some View { Label(reach.why.words, systemImage: reach.why.symbol) }
+}
+
+// A pushed page reads from the Mac on its own. When its readings stop (25 s of misses, MissClock), the page says so
 // in one line with how old what it shows is, dims it, and takes nothing that would act on it: a session could be answered
 // or a process quit against a screen that was minutes old and looked live (audit, 2026-11-10).
 struct StaleLine: View {
@@ -512,7 +589,9 @@ struct StaleLine: View {
     }
     var body: some View {
         TimelineView(.periodic(from: .now, by: 5)) { c in
-            Label(lastRead.map { "Last read \(Self.ago($0, now: c.date)) · \(Phrase.macAwayShort)" } ?? Phrase.macAway, systemImage: "wifi.exclamationmark")
+            // Why, as it stands now: the Mac gone, its dashboard restarting, or only slow with this page.
+            let why = Reach.shared.why
+            Label(lastRead.map { "Last read \(Self.ago($0, now: c.date)) · \(why.short)" } ?? why.words, systemImage: why.symbol)
                 .font(.footnote.weight(.medium)).foregroundStyle(.orange).monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -572,17 +651,15 @@ struct RootView: View {
             // here too, which swapped the page for the tab's top with no motion at all (Richard, 2026-11-10: "press the
             // button again it jankily goes back no animation"). Only a tab already at its start is rebuilt at the top.
             let n = model.nav
-            let open = (n.settingsOpen && n.settingsTab == t) || (t == 0 && (n.history != nil || n.processes != nil || n.dashPage != nil)) || (t == 1 && n.appHistory != nil) || (t == 2 && n.sessionScreen != nil) || (t == 5 && n.macPage != nil)
-                || (t == 6 && (n.dashHistory != nil || n.dashProcesses != nil || n.dashPage != nil))
+            let open = n.settingsShown(on: t) || (t == 0 && (n.history != nil || n.processes != nil || n.statusPage != nil)) || (t == 1 && n.appHistory != nil) || (t == 2 && n.sessionScreen != nil) || (t == 5 && n.macPage != nil)
             if open {
                 if n.settingsOpen && n.settingsTab == t { n.settingsOpen = false }
-                if t == 0 { n.history = nil; n.processes = nil; n.dashPage = nil }
+                // Status tapped again on the Settings asked for at launch: his own act, so it's asked for no more.
+                if t == 0 { n.settingsAtLaunch = false }
+                if t == 0 { n.history = nil; n.processes = nil; n.statusPage = nil }
                 if t == 1 { n.appHistory = nil }
                 if t == 2 { n.sessionScreen = nil }
                 if t == 5 { n.macPage = nil }
-                // The Dashboard's page goes back the way Back takes it; rebuilt instead, its stack lost the page with
-                // no motion and pushed it again at once, as the page was still asked for.
-                if t == 6 { n.dashHistory = nil; n.dashProcesses = nil; n.dashPage = nil }
             } else {
                 resets[t, default: 0] += 1
             }
@@ -598,8 +675,15 @@ struct RootView: View {
         let model = self.model
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            for _ in 0..<40 where model.status == nil || NavTransit.shared.active || ScrollHold.holding { try? await Task.sleep(nanoseconds: 250_000_000) }
-            guard model.status != nil, model.macPage == nil, !NavTransit.shared.active, UIApplication.shared.applicationState == .active else { return }
+            // And not while he's at it: the page takes the main thread for 0.2 to 0.6 s as it's made (CI, 12-03: 222 ms and a
+            // 425 ms turn, 3 s after launch, just as a first scroll begins). Once nothing has touched the screen for 5 s and
+            // the app has been in front as long; if that never comes, the first push makes the page itself, as it did.
+            @MainActor func quiet() -> Bool {
+                model.status != nil && !NavTransit.shared.active && !ScrollHold.holding && TouchClock.down == 0
+                    && Date().timeIntervalSince(TouchClock.last) > 5 && Date().timeIntervalSince(AppModel.arrivedAt) > 5
+            }
+            for _ in 0..<480 where !quiet() { try? await Task.sleep(nanoseconds: 250_000_000) }
+            guard quiet(), model.macPage == nil, UIApplication.shared.applicationState == .active else { return }
             PageWarm.run("macos", [AnyView(MacOSPage(model: model).environmentObject(model).environmentObject(model.notice)
                 .environmentObject(model.liveStore).environmentObject(model.liveStore.display))])
         }
@@ -633,7 +717,7 @@ struct RootView: View {
         // The Mac's Console follows the page he's on (MacFollow).
         .background { MacFollower(nav: model.nav) }
         // NavTransit watches every push and pop from the first (it holds a page's layout under the edge swipe).
-        .onAppear { _ = NavTransit.shared; BackFinder.start(); MacPrefs.shareWithWidgets(); AppBadge.set(updateCount); ShotWindow.apply(); warmMacOS() }
+        .onAppear { _ = NavTransit.shared; TouchClock.install(); BackFinder.start(); MacPrefs.shareWithWidgets(); AppBadge.set(updateCount); ShotWindow.apply(); warmMacOS() }
         // And on the app's icon on the home screen, like the App Store's.
         .onChange(of: updateCount) { _, n in AppBadge.set(n) }
         .onChange(of: accent) { _, _ in MacPrefs.shareWithWidgets() }
@@ -643,13 +727,6 @@ struct RootView: View {
         .screenCover(isPresented: $model.signInSheet) { SignInView().environmentObject(model) }
         // Claude's sign-in, up here for the same reason: a fold mid-sign-in keeps the code and the step.
         .sheet(isPresented: $model.claudeSignIn) { ClaudeSignInSheet().environmentObject(model) }
-        // Up here, so unfolding doesn't close it and lose what's typed.
-        .sheet(isPresented: $model.signingIn) {
-            LoginSheet { u, p in
-                let filled = u.isEmpty ? p : u + "\t" + p
-                return await model.runSealed("type-text", secret: filled, extra: ["enter": true])
-            }
-        }
     }
 }
 
@@ -730,6 +807,15 @@ struct RowChevron: View {
         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3))
     }
 }
+// The mark at the end of a row that opens in place under itself: a down chevron that turns up when open, the one expand
+// convention in the app (gate A 12-22 #9: a right chevron means a push in iOS).
+struct ExpandChevron: View {
+    let open: Bool
+    var body: some View {
+        Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3))
+            .rotationEffect(.degrees(open ? 180 : 0))
+    }
+}
 
 // A device's name as a word: its first letter capitalised, except names Apple spells its own way ("iphone" → "iPhone",
 // "ipad-2" → "iPad-2"), which keep that spelling (designer, 2026-11-11, amending the capitals ruling).
@@ -765,7 +851,7 @@ struct Notice: View {
         } else if let p = model.problem, !model.problemPutAway {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 8) {
-                    Label(p, systemImage: "wifi.exclamationmark").foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
+                    Label(p, systemImage: noticeState.why.symbol).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
                     // One ✕, full strength, a 44 pt target: put away, the card comes back with the next run of misses.
                     Button { withAnimation(Motion.quick) { model.problemPutAway = true } } label: {
                         Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(.primary).frame(width: 44, height: 30).contentShape(Rectangle())
@@ -773,7 +859,7 @@ struct Notice: View {
                     .buttonStyle(.plain).accessibilityLabel("Dismiss")
                 }
                 HStack(spacing: 10) {
-                    Button("Open Tailscale") { if let u = URL(string: "tailscale://") { openURL(u) } }.buttonStyle(.bordered)
+                    if noticeState.why.checkTailscale { Button("Open Tailscale") { if let u = URL(string: "tailscale://") { openURL(u) } }.buttonStyle(.bordered) }
                     Button {
                         Task { retrying = true; await model.refresh(); retrying = false }
                     } label: {
@@ -801,7 +887,12 @@ struct Screen<Content: View>: View {
     let content: (Status, Side) -> Content
     init(tab: Int, title: String, listed: Bool = true, @ViewBuilder content: @escaping (Status, Side) -> Content) {
         self.tab = tab; self.title = title; self.listed = listed; self.content = content
+        _launchPath = State(initialValue: tab == 0 && NavStore.atLaunch ? [.settings] : [])
     }
+    // Settings asked for at launch, as this stack's first path (NavStore.settingsAtLaunch): the stack is built with it
+    // open, Status under it for the system Back. A stack the layouts build again starts the same way.
+    @State private var launchPath: [LaunchPage]
+    @State private var launchRepairs = 0
     // The status this tab shows. Taken from the store (never watched through the model, whose every landing redrew the whole
     // app), and only while this is the tab in front: a tab behind takes the latest as it comes forward.
     @State private var shown: Status?
@@ -841,8 +932,6 @@ struct Screen<Content: View>: View {
             .listSectionSpacing(tab == 0 ? .custom(28) : .default)
             .scrollsUnder(side == .right ? 1 : 0)
             .keepsPlace("tab\(tab)", proxy)
-            // His own scroll ends a pending music link (above).
-            .onScrollPhaseChange { _, p in if p == .interacting, tab == 6, model.musicShown < model.musicAsked { model.musicShown = model.musicAsked } }
             // No pull to refresh: every figure follows the Mac by itself (each second on Status, every 10 seconds
             // otherwise, and at once on opening a tab), so pulling only ever showed what was already there (Richard,
             // 2026-11-07: the display key "should self update not requiring refresh which u can take the function out").
@@ -859,45 +948,15 @@ struct Screen<Content: View>: View {
                 model.usageShown = model.usageAsked
                 withAnimation(Motion.quick) { proxy.scrollTo("usage", anchor: .top) }
             }
-            // The music controls (a music notification tapped): to the Music section once it is there, once per ask.
+            // The music controls (a music notification tapped). Music leads the Dashboard, so at the top it is already there
+            // and nothing moves (gate A 12-23 #7: the page, its card on screen, jumped up and lost its title, a scroll from
+            // when Music was at the foot); left scrolled down, the page goes back to its top.
             .task(id: model.musicAsked) {
                 guard tab == 6, side != .left, model.musicAsked > model.musicShown else { return }
-                // Kept until the card is there (gate on f4a4099: a 13 s cold start used the ask up on a page without the
-                // card, and the Dashboard stayed at its top). Two minutes at most; a tab change cancels it.
-                // Dropped the moment he scrolls the page himself or leaves the tab (gate on 031c831: two minutes later it
-                // would have scrolled the page under his finger), and landed without animation: on a cold start the page
-                // and the card arrive together, and an animated scroll stalled and jumped there.
-                // Used up only by his own scroll, by leaving the Dashboard, or by landing; a task cancelled as the page
-                // rebuilds leaves it for the next run (gate on bd3da2f: folded, the other-device film never landed).
-                let ask = model.musicAsked
-                // Looked for every 50 ms (it was 250 ms, then 300 ms more: the Dashboard's top showed for ~1.8 s before the
-                // jump to the card, gate on macpro-airplay-1205).
-                // And for the session's first read: landing before it found the idle rows, or no row yet, and the page
-                // stayed at its top (CI 811d410, open flat, with the link handed over at launch).
-                for _ in 0..<2400 where !MacMusicStore.shared.available || MacMusicStore.shared.s == nil || (shown ?? model.status) == nil {
-                    try? await Task.sleep(nanoseconds: 50_000_000)
-                    if Task.isCancelled || model.musicShown >= ask { return }
-                    if model.tab != 6 { model.musicShown = ask; return }
-                }
-                guard !Task.isCancelled, model.musicShown < ask, MacMusicStore.shared.available else { return }
-                try? await Task.sleep(nanoseconds: 50_000_000)
-                guard !Task.isCancelled, model.musicShown < ask else { return }
-                model.musicShown = ask
+                model.musicShown = model.musicAsked
                 MusicLog.note("landing")
-                // Twice: the first jump lands on the list's estimated row heights (folded, the card stopped half way
-                // down, gate on bd3da2f); the second, once those rows are laid out, puts the card's top at the page top.
-                var still = Transaction(); still.disablesAnimations = true
-                withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
-                try? await Task.sleep(nanoseconds: 120_000_000)
-                withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
-                // The card not on screen yet (a cold start still building the page): again, for up to 1.5 s more.
-                for _ in 0..<10 where !MacMusicStore.shared.cardSeen {
-                    try? await Task.sleep(nanoseconds: 150_000_000)
-                    if Task.isCancelled || model.tab != 6 { return }
-                    withTransaction(still) { proxy.scrollTo("mac-music", anchor: .top) }
-                }
+                guard PlaceKeeper.page("tab6").y > 8 else { return }
+                withAnimation(Motion.quick) { proxy.scrollTo("pagetop", anchor: .top) }
             }
             // The This Mac card's readings (MacConsole.swift, ConsoleSummary), from the Control tab's list itself: hung off a
             // card down the page, a List never drew it until scrolled to, so the card came in late and the shots scrolled
@@ -908,7 +967,7 @@ struct Screen<Content: View>: View {
                 // apps (his 2026-11-07 screenshot), Claude to the usage.
                 // And of a state that sits down the page: Force Quit's question hangs off Apps' open apps, the secret being
                 // typed is in Control's Passwords, Claude's service card is at the foot of its pane.
-                if let (t, to) = ["forcequit": (1, "open"), "appsfail": (1, "open"), "controlbusy": (5, "typebox"), "claudecard": (2, "cc-restart"), "macpower": (5, "macctl"), "oldbridge": (5, "power"), "music": (6, "mac-music"), "macosrow": (0, "mac-macos")][model.pose], t == tab {
+                if let (t, to) = ["forcequit": (1, "open"), "apps": (1, "open"), "appsfail": (1, "open"), "controlbusy": (5, "typebox"), "claudecard": (2, "cc-restart"), "macpower": (5, "macctl"), "oldbridge": (5, "power"), "music": (6, "mac-music"), "macosrow": (0, "mac-macos"), "sound": (5, "sound")][model.pose], t == tab {
                     for _ in 0..<60 where model.status == nil { try? await Task.sleep(nanoseconds: 250_000_000) }
                     // The This Mac card is drawn only once its first reads land: waited for, or the scroll found nothing
                     // and the open portrait and folded shots never showed it (CI d9c229c).
@@ -916,7 +975,10 @@ struct Screen<Content: View>: View {
                     if to == "mac-music" { for _ in 0..<40 where !MacMusicStore.shared.available { try? await Task.sleep(nanoseconds: 250_000_000) } }
                     if to == "macctl" { for _ in 0..<40 where ConsoleSummary.shared.links.value == nil { try? await Task.sleep(nanoseconds: 250_000_000) } }
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    proxy.scrollTo(to, anchor: .top)
+                    // The Sound card whole, clear of the bar at the top (gate 12-14).
+                    proxy.scrollTo(to, anchor: to == "sound" ? UnitPoint(x: 0.5, y: 0.35) : .top)
+                    // A list's first scroll lands on estimated heights far down Control; the second lands true.
+                    if to == "sound" { for _ in 0..<2 { try? await Task.sleep(nanoseconds: 1_000_000_000); proxy.scrollTo(to, anchor: UnitPoint(x: 0.5, y: 0.35)) } }
                     return
                 }
                 guard model.pose != "scrolled" || tab == 0 else {
@@ -988,7 +1050,7 @@ struct Screen<Content: View>: View {
     }
     var body: some View {
         let _ = SwipeLog.mark("screen \(tab) body")
-        NavigationStack {
+        NavigationStack(path: $launchPath) {
             Group {
                 if listed {
                     if panes { FoldSplit { list(.left) } right: { list(.right) } }
@@ -1018,7 +1080,18 @@ struct Screen<Content: View>: View {
             .toolbarVisibility(.visible, for: .navigationBar)
             .settingsItem { model.nav.settingsTab = tab; model.nav.settingsOpen = true }
             .modifier(StackPages(tab: tab, model: model, nav: model.nav))
+            .navigationDestination(for: LaunchPage.self) { _ in MacSettings(pushed: true) }
         }
+        // Back from it: his own act when a finger was just on the screen (TouchClock), and asked for no more. Let go of
+        // with no touch (a layout settling), it's put back, a few times at most.
+        .onChange(of: launchPath) { old, new in
+            guard tab == 0, new.isEmpty, !old.isEmpty, model.nav.settingsAtLaunch else { return }
+            if TouchClock.recent || launchRepairs >= 3 { model.nav.settingsAtLaunch = false; return }
+            launchRepairs += 1
+            Task { @MainActor in await Task.yield(); if model.nav.settingsAtLaunch, launchPath.isEmpty { launchPath = [.settings] } }
+        }
+        // Status tapped again, or a link elsewhere: the request ends, and its Settings goes back the way Back takes it.
+        .onReceive(model.nav.$settingsAtLaunch) { on in if !on, !launchPath.isEmpty { launchPath = [] } }
         .onReceive(model.statusStore.$status) { take($0) }
         // Come back to with something added or gone while away (an alert, a sensor, a process): it moves in, not in one frame.
         .onChange(of: model.tab) { _, t in
@@ -1061,49 +1134,54 @@ struct StackPages: ViewModifier {
     let tab: Int
     let model: AppModel
     @ObservedObject var nav: NavStore
+    // Which of a tab's stacks is in the window: the last to come to the front. A stack the open layouts took down never
+    // closes Settings on the one that replaced it (12-21, tab9-open).
+    @State private var token = UUID()
+    @MainActor static var live: [Int: UUID] = [:]
+    private var settingsPresented: Binding<Bool> {
+        Binding(get: { nav.settingsOpen && nav.settingsTab == tab }, set: { if !$0, nav.settingsTab == tab, Self.live[tab].map({ $0 == token }) ?? true { nav.settingsOpen = false } })
+    }
     func body(content: Content) -> some View {
         content
             // Status's histories and processes, or the Dashboard's own (NavStore keeps the two stacks apart).
-            .navigationDestination(item: tab == 0 ? $nav.history : tab == 6 ? $nav.dashHistory : Binding<HistoryMetric?>.constant(nil)) { HistoryView(metric: $0).environment(\.onDashboard, tab == 6) }
+            .navigationDestination(item: tab == 0 ? $nav.history : Binding<HistoryMetric?>.constant(nil)) { HistoryView(metric: $0) }
             // Settings, behind the gear in the bar, on the stack of the tab it was opened from.
-            .navigationDestination(isPresented: Binding(get: { nav.settingsOpen && nav.settingsTab == tab }, set: { if !$0, nav.settingsTab == tab { nav.settingsOpen = false } })) { MacSettings(pushed: true) }
-            // All processes, from the tab itself; from a history, that page opens them over itself.
-            .navigationDestination(item: tab == 0 && nav.history == nil ? $nav.processes : tab == 6 && nav.dashHistory == nil ? $nav.dashProcesses : Binding<ProcessSort?>.constant(nil)) { ProcessesView(first: $0, model: model) }
+            .navigationDestination(isPresented: settingsPresented) {
+                MacSettings(pushed: true).onAppear { Self.live[tab] = token }
+            }
+            .task {
+                Self.live[tab] = token
+                TouchClock.install()
+            }
+            // All processes, from Status itself (a history lists its own processes on its page: flatten 12-22).
+            .navigationDestination(item: tab == 0 && nav.history == nil ? $nav.processes : Binding<ProcessSort?>.constant(nil)) { ProcessesView(first: $0, model: model) }
             .navigationDestination(item: tab == 2 ? $nav.sessionScreen : Binding<Status.Session?>.constant(nil)) { SessionTerminal(session: $0, model: model) }
             .navigationDestination(item: tab == 1 ? $nav.appHistory : Binding<String?>.constant(nil)) { AppPage(file: $0, model: model) }
             // Everything on the Mac, or Restart the Mac, from the Control tab.
             // Everything on the Mac and its other pages: Control's, or the Dashboard's own.
-            .navigationDestination(item: tab == 5 ? $nav.macPage : tab == 0 ? $nav.dashPage : Binding<MacPage?>.constant(nil)) { p in
+            .navigationDestination(item: tab == 5 ? $nav.macPage : tab == 0 ? $nav.statusPage : Binding<MacPage?>.constant(nil)) { p in
                 Group { switch p {
                 case .health: MacHealthView(model: model)
-                case .restart: MacRestartView(model: model)
+                case .restart: MacHealthView(model: model, toRestart: true)
                 // The Mac as a control surface (MacConsole.swift).
                 case .links: LinksView(model: model)
                 case .fans: FansView(model: model)
-                case .updates: UpdatesView(model: model)
+                case .updates: MacOSPage(model: model)
                 case .storage: StorageView(model: model)
                 case .startup: StartupView(model: model)
                 case .actions: MacActionsView(model: model)
-                case .upgrade: UpgradeView(model: model)
+                case .upgrade: MacOSPage(model: model)
                 // The macOS page, from its row on Status (it was a tab until 2026-11-28).
                 case .macos: MacOSPage(model: model)
                 case .notifications: MacNotifsView(model: model)
+                // Downloads on the Mac (MacFilesPage.swift), from Control's Files card.
+                case .files: MacFilesView(model: model, folder: .root("downloads"))
+                case .desktop: MacFilesView(model: model, folder: .root("desktop"))
+                case .documents: MacFilesView(model: model, folder: .root("documents"))
                 } }
             }
     }
 }
-// Processes over a history, the same way, on the stack the history is on.
-struct ProcessesOverHistory: ViewModifier {
-    let model: AppModel
-    @ObservedObject var nav: NavStore
-    @Environment(\.onDashboard) private var dash
-    func body(content: Content) -> some View {
-        content.navigationDestination(item: dash ? $nav.dashProcesses : $nav.processes) { ProcessesView(first: $0, model: model) }
-    }
-}
-// A page pushed on the Dashboard's stack (NavStore's dash pages), not Status's or Control's.
-private struct OnDashboardKey: EnvironmentKey { static let defaultValue = false }
-extension EnvironmentValues { var onDashboard: Bool { get { self[OnDashboardKey.self] } set { self[OnDashboardKey.self] = newValue } } }
 
 // The Mac's jobs and its restart, on Control with the other things done by hand.
 struct RunOnMacSection: View {
@@ -1181,11 +1259,19 @@ struct WebTile: View {
         let big = Font.system(size: 26, weight: .semibold).monospacedDigit()
         let small = Font.system(size: 17, weight: .semibold)
         let (number, unit) = Self.split(value)
-        return RollingFigure(number: number, unit: unit, numberFont: big, unitFont: small, roll: roll)
+        return RollingFigure(number: number, unit: unit, numberFont: big, unitFont: small, roll: roll, drawn: figureInk)
             .accessibilityElement(children: .ignore).accessibilityLabel(value)
     }
     // How a new reading comes in: rolled on a short ease, but simply there mid-slide or on arriving (below).
-    var roll: Animation? { NavTransit.shared.active || AppModel.justArrived ? nil : .easeOut(duration: 0.2) }
+    var roll: Animation? { NavTransit.shared.active || AppModel.justArrived || LiveMotion.still ? nil : .easeOut(duration: 0.2) }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    #if canImport(UIKit)
+    private var figureInk: RollInk? { .figure(26, .semibold) }
+    private var detailInk: RollInk? { .text(.footnote, .regular, typeSize, .secondaryLabel) }
+    #else
+    private var figureInk: RollInk? { nil }
+    private var detailInk: RollInk? { nil }
+    #endif
     var face: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 5) {
@@ -1231,7 +1317,7 @@ struct WebTile: View {
             // (designer gate on polish-1127). Kept by place, as the figure's forms are, so a new line rolls rather than cuts.
             // One line (Status's four): the line alone, as the figure (above).
             Group {
-                if details.isEmpty { Text(detail).lineLimit(1) }
+                if details.isEmpty { RollingFigure(number: detail, unit: "", numberFont: .footnote.monospacedDigit(), unitFont: .footnote, roll: roll, drawn: detailInk).lineLimit(1).accessibilityElement(children: .ignore).accessibilityLabel(detail) }
                 else {
                     ViewThatFits(in: .horizontal) {
                         let lines = Self.distinct([detail] + details)
@@ -1247,7 +1333,7 @@ struct WebTile: View {
                 // Only a picture here: a touch on it belongs to the page's scrolling or opens the full history.
                 // Sliding along by each second's sample, as the figure rolls (never mid-slide or on arriving). Drawn and slid
                 // by Core Animation (LiveSpark), never by SwiftUI frame by frame.
-                LiveSpark(values: spark, top: top, slide: NavTransit.shared.active || AppModel.justArrived ? nil : min(MacPrefs.liveEvery, 2))
+                LiveSpark(values: spark, top: top, slide: NavTransit.shared.active || AppModel.justArrived || LiveMotion.still ? nil : min(MacPrefs.liveEvery, 2))
                     .frame(height: 42).padding(.top, 8)
             }
         }
@@ -1271,13 +1357,23 @@ struct WebTile: View {
     }
 }
 
-struct LiveTiles: View {
+struct LiveTiles: View, Equatable {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var store: LiveStore
-    let s: Status
+    // The status's own figures, shown only until the first live reading; the live ones come from the store.
+    struct Kept: Equatable {
+        let cpu: Status.CPU, mem: Status.Memory, net: Status.Network, hist: Status.History, load: [Double]
+        init(_ s: Status) { cpu = s.cpu; mem = s.mem; net = s.net; hist = s.hist; load = s.load }
+    }
+    let kept: Kept
+    // Live readings are coming: a whole status landing then changes nothing here, and leaves the tiles alone, where it had
+    // all four worked out again in the turn that also redraws the page (every 10 s).
+    let live: Bool
+    init(s: Status, live: Bool) { kept = Kept(s); self.live = live }
+    nonisolated static func == (a: Self, b: Self) -> Bool { (a.live && b.live) || (a.live == b.live && a.kept == b.kept) }
     var body: some View {
         let _ = SwipeLog.mark("tiles body")
-        let cpu = store.live?.cpu ?? s.cpu, mem = store.live?.mem ?? s.mem, net = store.live?.net ?? s.net, h = store.live?.hist ?? s.hist, load = store.live?.load ?? s.load
+        let cpu = store.live?.cpu ?? kept.cpu, mem = store.live?.mem ?? kept.mem, net = store.live?.net ?? kept.net, h = store.live?.hist ?? kept.hist, load = store.live?.load ?? kept.load
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 WebTile(title: "CPU", value: "\(cpu.total)%", detail: String(format: "Load %.2f", load.first ?? 0), spark: h.cpu, top: 100, read: { "\(Int($0))%" }, open: { model.history = .cpu })
@@ -1291,7 +1387,20 @@ struct LiveTiles: View {
     }
 }
 
-// One dial per sensor: the number and how far the ticks reach say it all.
+// A live figure's font and colour as UIKit has them, for the roll that Core Animation moves (DigitRoll).
+struct RollInk {
+    #if canImport(UIKit)
+    let font: UIFont
+    var color: UIColor = .label
+    // As Font.system(size:weight:).monospacedDigit().
+    static func figure(_ size: CGFloat, _ weight: UIFont.Weight) -> RollInk { RollInk(font: .monospacedDigitSystemFont(ofSize: size, weight: weight)) }
+    // As Font.system(style).weight(weight).monospacedDigit(), at the text size he has chosen.
+    static func text(_ style: UIFont.TextStyle, _ weight: UIFont.Weight, _ size: DynamicTypeSize, _ color: UIColor = .label) -> RollInk {
+        let at = UIFont.preferredFont(forTextStyle: style, compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))).pointSize
+        return RollInk(font: .monospacedDigitSystemFont(ofSize: at, weight: weight), color: color)
+    }
+    #endif
+}
 // A live figure and its unit side by side, the unit kept clear of the digits while they roll. In an HStack of their own the
 // unit jumped to the new width while the old digits were still rolling out, over the last of them (designer gate 2 on
 // chumby-fix-1127, "100%" to "99%"). Losing a digit, the number's slot holds the wider width for the roll, then the
@@ -1303,31 +1412,72 @@ struct RollingFigure: View {
     let numberFont: Font
     let unitFont: Font
     let roll: Animation?
+    // The number's font and colour for UIKit: given, the roll is drawn once and moved by Core Animation (DigitRoll), with
+    // the number itself put away while it runs; not given, it's SwiftUI's numericText, drawn again on every frame of it.
+    let drawn: RollInk?
     @State private var shown: String
     @State private var slot: String
     @State private var step = 0
-    init(number: String, unit: String, numberFont: Font, unitFont: Font, roll: Animation?) {
-        self.number = number; self.unit = unit; self.numberFont = numberFont; self.unitFont = unitFont; self.roll = roll
+    @State private var rolling: Rolling?
+    // Kept once it has rolled, so the view that rolls it is made once.
+    @State private var rolled = false
+    init(number: String, unit: String, numberFont: Font, unitFont: Font, roll: Animation?, drawn: RollInk? = nil) {
+        self.number = number; self.unit = unit; self.numberFont = numberFont; self.unitFont = unitFont; self.roll = roll; self.drawn = drawn
         _shown = State(initialValue: number); _slot = State(initialValue: number)
     }
+    struct Rolling: Equatable { var id: Int; var from: String; var to: String }
     static let room = 0.15
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             ZStack(alignment: .leading) {
                 // The slot: never drawn, only its width taken, so the unit waits for the roll.
                 Text(slot).font(numberFont).hidden()
+                #if canImport(UIKit)
+                if let drawn {
+                    Text(shown).font(numberFont).contentTransition(.identity)
+                        .opacity(rolling == nil ? 1 : 0)
+                        .overlay {
+                            if rolled {
+                                DigitRoll(step: rolling.map { DigitRoll.Step(id: $0.id, from: $0.from, to: $0.to) }, font: drawn.font, color: drawn.color)
+                                    .allowsHitTesting(false).accessibilityHidden(true)
+                            }
+                        }
+                } else {
+                    Text(shown).font(numberFont).contentTransition(.numericText())
+                }
+                #else
                 Text(shown).font(numberFont).contentTransition(.numericText())
+                #endif
             }
             if !unit.isEmpty { Text(unit).font(unitFont) }
         }
         .onChange(of: number) { _, new in land(new) }
     }
+    // The new number in, rolled: with numericText on `roll`'s ease, or drawn (DigitRoll), its end put back to the plain
+    // figure once every digit is at rest.
+    private func put(_ new: String, _ roll: Animation) {
+        #if canImport(UIKit)
+        if drawn != nil {
+            let mine = step, from = shown
+            guard from != new else { return }
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { rolled = true; rolling = Rolling(id: mine, from: from, to: new); shown = new }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(DigitRoll.length(from, new) * 1e9))
+                guard rolling?.id == mine else { return }
+                withTransaction(t) { rolling = nil }
+            }
+            return
+        }
+        #endif
+        withAnimation(roll) { shown = new }
+    }
     private func land(_ new: String) {
         step += 1
         let mine = step
-        guard let roll else {
+        guard let roll, !LiveMotion.still else {
             var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { shown = new; slot = new }
+            withTransaction(t) { shown = new; slot = new; rolling = nil }
             return
         }
         if new.count > shown.count {
@@ -1336,11 +1486,11 @@ struct RollingFigure: View {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(Self.room * 1e9))
                 guard step == mine else { return }
-                withAnimation(roll) { shown = new }
+                put(new, roll)
             }
         } else {
             // Losing one, or the same width: the roll first in the slot as it was, then the unit eases in.
-            withAnimation(roll) { shown = new }
+            put(new, roll)
             guard slot != new else { return }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 200_000_000)
@@ -1350,29 +1500,43 @@ struct RollingFigure: View {
         }
     }
 }
-struct TempDials: View {
+// One dial per sensor: the number and how far the ticks reach say it all.
+struct TempDials: View, Equatable {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var store: LiveStore
-    let s: Status
+    @Environment(\.dynamicTypeSize) private var typeSize
+    #if canImport(UIKit)
+    private var ink: RollInk? { .text(.body, .semibold, typeSize) }
+    #else
+    private var ink: RollInk? { nil }
+    #endif
+    // The status's sensors: with every one of them in the live readings, only which there are matters here (as LiveTiles).
+    let kept: [Status.Temp]?
+    let live: Bool
+    init(s: Status, live: [Status.Temp]?) {
+        kept = s.temps
+        self.live = live.map { l in (s.temps ?? []).allSatisfy { t in l.contains { $0.name == t.name } } } ?? false
+    }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.live == b.live && (a.kept == b.kept || (a.live && a.kept?.map(\.name) == b.kept?.map(\.name))) }
     var body: some View {
         let _ = SwipeLog.mark("dials body")
         // The status's sensors, with the live reading's figures: a live reading with fewer (or none) never takes a row away.
         let live = store.live?.temps ?? []
-        let temps = (s.temps ?? live).map { t in live.first { $0.name == t.name } ?? t }
+        let temps = (kept ?? live).map { t in live.first { $0.name == t.name } ?? t }
         let hottest = temps.max { $0.c < $1.c }?.name
         // Laid out in the one pass from the width it is given (EvenGrid): read back with onGeometryChange, the grid was
         // three across for its first frame each time it was built, then four, and the page grew and shrank by a row.
         EvenGrid(spacing: 12, rowSpacing: 16) {
             ForEach(temps) { t in
                 VStack(spacing: 6) {
-                    ArcGauge(Heat.level(t.c), heat: true, ticks: 32, length: 7, width: 2.2) {
+                    LiveDial(ArcGauge(Heat.level(t.c), heat: true, ticks: 32, length: 7, width: 2.2) {
                         // The degree sign beside the number, not in it, as the tiles' units (a sensor going from 100° to 99°).
                         // Rolled to each reading, as the tiles' figures; simply there on arriving or mid-slide.
                         let font = Font.system(.body).weight(.semibold).monospacedDigit()
                         RollingFigure(number: "\(Heat.shown(t.c))", unit: "°", numberFont: font, unitFont: font,
-                                      roll: NavTransit.shared.active || AppModel.justArrived ? nil : .easeOut(duration: 0.25))
+                                      roll: NavTransit.shared.active || AppModel.justArrived ? nil : .easeOut(duration: 0.25), drawn: ink)
                             .accessibilityElement(children: .ignore).accessibilityLabel("\(Heat.shown(t.c))°")
-                    }
+                    })
                     // The hottest sensor's name stands out, so the one to watch is found at a glance (Richard, 2026-11-12:
                     // "iterate on the features u removed and make it even better").
                     Text(t.name).font(.caption2.weight(t.name == hottest && temps.count > 1 ? .semibold : .regular))
@@ -1472,10 +1636,21 @@ struct TempsHeader: View {
     var body: some View { Text("Temperatures") }
 }
 
-struct Hero: View {
+struct Hero: View, Equatable {
     @EnvironmentObject private var noticeState: NoticeStore  // redrawn when the Mac's reachability changes (not through the model)
     @EnvironmentObject var model: AppModel
-    let s: Status
+    // Only what it says, so a landing that changes none of it leaves the picture alone.
+    let macos: String, up: String
+    let alerts: [Status.Alert]?
+    let healthBad: Int?
+    // Read off the model as it draws; here so a landing in which only one of these changed still draws it.
+    let fresh: Bool, route: String
+    init(s: Status, model: AppModel) {
+        macos = s.macos; up = Format.span(s.uptime); alerts = s.alerts; healthBad = s.healthBad; fresh = model.gotFresh; route = model.route
+    }
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.macos == b.macos && a.up == b.up && a.alerts == b.alerts && a.healthBad == b.healthBad && a.fresh == b.fresh && a.route == b.route
+    }
     // One hero in every posture: the big centred portrait, its name, the subtitle and the chips, as open upright shows it.
     // The 11-21 folded form (a 72 pt portrait beside the name) looked off-centre and small (Richard, 2026-11-28: "it's how
     // the mac pro thing looks off centered and small"); on 11-27 he had already called a small one "too small".
@@ -1489,9 +1664,9 @@ struct Hero: View {
                 .background(EllipticalGradient(colors: [.white.opacity(0.18), .clear], center: .center, startRadiusFraction: 0.02, endRadiusFraction: 0.5).frame(width: 190, height: 148))
                 .accessibilityLabel("Mac Pro, Late 2013")
             Text("Mac Pro").font(.system(size: 28, weight: .bold)).padding(.top, 6)
-            Text("Late 2013 · macOS \(s.macos) · up \(Format.span(s.uptime))").font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            Text("Late 2013 · macOS \(macos) · up \(up)").font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             // Claude's usage running out isn't the Mac being unwell: it has its banner row, and stays out of this.
-            HeroChips(alerts: s.alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" }, healthBad: s.healthBad, offline: model.stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
+            HeroChips(alerts: alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" }, healthBad: healthBad, offline: model.stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
                 model.macPage = .health
             }
             .padding(.top, 9)
@@ -1580,7 +1755,7 @@ struct HeroChips: View {
                     // The dot beats each time the Mac answers.
                     chip({
                         Circle().fill(Color.green).frame(width: 9, height: 9)
-                            .keyframeAnimator(initialValue: 1.0, trigger: pulse.beats) { dot, k in dot.scaleEffect(k).opacity(2 - k) } keyframes: { _ in
+                            .keyframeAnimator(initialValue: 1.0, trigger: LiveMotion.still ? 0 : pulse.beats) { dot, k in dot.scaleEffect(k).opacity(2 - k) } keyframes: { _ in
                                 KeyframeTrack {
                                     CubicKeyframe(1.45, duration: 0.15)
                                     CubicKeyframe(1.0, duration: 0.34)
@@ -1601,6 +1776,8 @@ struct QuickActions: View {
     var displayOn: Bool?
     var displayOff = false
     @State private var done: Set<String> = []
+    // Sent and not answered yet: a spinner in the circle and no second press (audit 12-22: Copy waited up to 8 s in silence).
+    @State private var busy: Set<String> = []
     @State private var fails: [String: String] = [:]
     @State private var successes = 0
     @State private var failures = 0
@@ -1615,13 +1792,15 @@ struct QuickActions: View {
     func button(_ id: String, _ icon: String, _ title: String, waits: Bool? = nil, _ action: @escaping () -> Void) -> some View {
         // They all need the Mac, so they wait, dimmed, while it can't be reached. The dim is in the face's own colours,
         // the same values Display uses, so the system's disabled dimming isn't stacked on top.
-        Button(action: action) { face(id, icon, title, waits: waits ?? model.stale) }.buttonStyle(FlatStyle()).disabled(waits ?? model.stale)
+        Button(action: action) { face(id, icon, title, waits: waits ?? model.stale) }.buttonStyle(FlatStyle()).disabled((waits ?? model.stale) || busy.contains(id))
     }
     func face(_ id: String, _ icon: String, _ title: String, waits: Bool) -> some View {
         let dim = waits ? offlineDim : 1
         return VStack(spacing: 6) {
             Image(systemName: done.contains(id) ? "checkmark" : icon).font(.system(size: 20)).foregroundStyle(.white.opacity(dim))
                 .contentTransition(.symbolEffect(.replace))
+                .opacity(busy.contains(id) ? 0 : 1)
+                .overlay { if busy.contains(id) { ProgressView().tint(.white).accessibilityLabel("Waiting for the Mac") } }
                 .frame(width: 52, height: 52).background(Color(white: 0.16).opacity(dim), in: Circle())
             Text(title).font(.caption2).foregroundStyle(.secondary.opacity(dim)).lineLimit(1).minimumScaleFactor(0.8)
             if let f = fails[id] {
@@ -1640,8 +1819,11 @@ struct QuickActions: View {
             DisplayHoldButton(statusOn: displayOn, statusOff: displayOff).disabled(model.stale)
             button("copy", "doc.on.doc", "Copy from Mac") {
                 fails["copy"] = nil
+                busy.insert("copy")
                 Task {
-                    guard let t = try? await model.api.clipboard() else { fail("copy", Phrase.macAway); return }
+                    defer { busy.remove("copy") }
+                    let t: String
+                    do { t = try await model.api.clipboard() } catch { fail("copy", AppModel.say(error)); return }
                     // The Mac only hands over text: a copied picture or file reads as nothing, so "empty" would be wrong.
                     if t.isEmpty { fail("copy", "No text on the Mac’s clipboard"); return }
                     #if canImport(UIKit)
@@ -1659,9 +1841,11 @@ struct QuickActions: View {
                 #else
                 let t = ""
                 #endif
+                if t.isEmpty { fail("send", "Nothing copied on this iPhone"); return }
+                busy.insert("send")
                 Task {
-                    if t.isEmpty { fail("send", "Nothing copied on this iPhone"); return }
-                    do { try await model.api.setClipboard(t); succeed("send") } catch { fail("send", Phrase.macAway) }
+                    defer { busy.remove("send") }
+                    do { try await model.api.setClipboard(t); succeed("send") } catch { fail("send", AppModel.say(error)) }
                 }
             }
         }
@@ -1703,10 +1887,10 @@ struct StatusTab: View {
         // page while the first answer comes over a slow link (Richard, 2026-11-12: "it was slightly darkened"). The chip
         // says how old they are until then.
         let dim = model.stale ? staleDim : 1
-        Section { LiveTiles(s: s).opacity(dim).place("tiles") }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+        Section { LiveTiles(s: s, live: model.liveStore.live != nil).equatable().opacity(dim).place("tiles") }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         if showTemps, let temps = s.temps, !temps.isEmpty {
             Section {
-                TempDials(s: s).opacity(dim).place("temps")
+                TempDials(s: s, live: model.liveStore.live?.temps).equatable().opacity(dim).place("temps")
                 // The fans are driven where their heat is read.
                 Button { model.macPage = .fans } label: {
                     HStack { Text("Fans & heat").foregroundStyle(Color.primary); Spacer(); RowChevron() }.contentShape(Rectangle())
@@ -1806,9 +1990,10 @@ struct StatusTab: View {
         let _ = SwipeLog.mark("status tab body")
         if side != .right {
             // Updates waiting are the number on the Apps tab, not a problem with the Mac.
-            if let alerts = s.alerts?.filter({ $0.id != OTAInstaller.alertID }), !alerts.isEmpty { AlertBanner(alerts: alerts) }
+            // The disk is told by the orange indicator only, never a banner (2026-12-17: "im sick of the disk popup in app … keep it to the orange indicator").
+            if let alerts = s.alerts?.filter({ $0.id != OTAInstaller.alertID && $0.kind != "disk" }), !alerts.isEmpty { AlertBanner(alerts: alerts) }
             MacNotifsRow(count: s.macNotifications ?? 0)
-            Section { Hero(s: s).place("top") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden)
+            Section { Hero(s: s, model: model).equatable().place("top") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden)
             if showQuick { Section { QuickActions(displayOn: s.displayOn, displayOff: s.screen == "display off").place("quick") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden) }
         }
         if side != .left { graphics }
@@ -1821,30 +2006,64 @@ struct AppsTab: View {
     @State private var pending: Status.App?
     // What didn't happen, under the row it happened on (the app's one way of saying a failure, FailText), gone after a
     // few seconds; it was a modal "That did not work" alert here and nowhere else (2026-11-18, consistency).
-    @State private var failed: (key: String, text: String)?
+    // Done (a tick, in grey), not known (a question mark, in grey), or not done (red).
+    enum Said { case done, unknown, failed }
+    @State private var failed: (key: String, text: String, how: Said)?
     @State private var fails = 0
-    func say(_ key: String, _ text: String?) {
+    func say(_ key: String, _ text: String?, _ how: Said = .failed) {
         guard let text else { return }
-        withAnimation(Motion.quick) { failed = (key, text) }; fails += 1
+        withAnimation(Motion.quick) { failed = (key, text, how) }; if how != .done { fails += 1 }
         // The build's posed failure stays up: folded, the open apps are drawn only once scrolled to, and the shot was
         // taken before the failure was said, or after it had gone (designer gate, 2026-11-19).
         if model.pose == "appsfail" { return }
-        Task { try? await Task.sleep(nanoseconds: 6_000_000_000); if failed?.text == text { withAnimation(Motion.quick) { failed = nil } } }
+        Task { try? await Task.sleep(nanoseconds: how == .done ? 3_000_000_000 : 6_000_000_000); if failed?.text == text { withAnimation(Motion.quick) { failed = nil } } }
     }
     // Quitting, the way the Processes page does it: asked to close first, and Force Quit offered only for an app that
     // was asked and stayed. The two were offered side by side in one alert here (audit, 2026-11-10).
     @State private var forcing: Status.App?
     @State private var working: Int?
+    // Launch another app: the one asked for, until the Mac has it open or says why not.
+    @State private var launching: String?
+    func launch(_ name: String) async {
+        guard launching == nil else { return }
+        withAnimation(Motion.quick) { launching = name; if failed?.key == "launch" { failed = nil } }
+        // The row he pressed holds the answer, so it stays in sight: brought up clear of the tab bar now, and again once
+        // the new app's own row has pushed it down (gate A 12-23 #4: neither "Safari is open" nor VLC's refusal could be seen).
+        RowSeen.shared.show("launch", y: 0.7, after: 0)
+        defer { withAnimation(Motion.quick) { launching = nil }; RowSeen.shared.show("launch", y: 0.7, after: 0.35) }
+        // What was open just before, only from a reading of the last few seconds: against an old one, an app opened since
+        // looked like the one he asked for.
+        let pressed = Date()
+        let before = model.latest.flatMap { $0.asked > pressed.addingTimeInterval(-15) ? Set($0.status.apps.map(\.pid)) : nil }
+        var opening = AppOpening(name, before: before)
+        // With no answer to the press it may have opened all the same: the Mac's list tells.
+        do { try await model.api.action("app-open", ["name": name]) } catch { if !MacReply.unheard(error) { say("launch", opening.words(.refused(AppModel.brief(error)))); return } }
+        // Open once it's among the Mac's open apps, in a reading asked for after the press; never on the Mac's yes alone,
+        // and never on a reading from before it (`reading` gives none while the Mac doesn't answer).
+        let asked = Date()
+        var heard = false
+        for i in 0..<10 {
+            // A Mac that says nothing at all is given about 25 s, not ten full waits (film land-open-unheard: "Opening…" for 48 s).
+            if !heard, Date().timeIntervalSince(asked) > 20 { break }
+            if i > 0 { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+            guard let now = await model.reading(since: asked) else { continue }
+            heard = true
+            if opening.isIn(now.apps.filter { $0.mem != nil }.map { .init(name: $0.name, bundle: $0.bundle ?? "", pid: $0.pid) }) { say("launch", opening.words(.open), .done); return }
+        }
+        // Neither open nor failed as far as anyone knows: said so, with a question mark, not a tick.
+        say("launch", opening.words(heard ? .unlisted : .unheard), .unknown)
+    }
+    // A hide or show out to the Mac (its own state: the Quit capsule's spinner is for quitting only).
+    @State private var hiding: Int?
     func quit(_ a: Status.App, force: Bool) async {
         working = a.pid; defer { working = nil }
-        if let e = await model.run(force ? "app-kill" : "app-quit", ["pid": a.pid]) { say("\(a.pid)", "Didn’t quit: " + e); return }
-        // The Mac gives it a few seconds, and so does this: gone from the list says it quit.
-        for _ in 0..<5 {
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            await model.refresh()
-            if !(model.status?.apps.contains { $0.pid == a.pid && $0.mem != nil } ?? false) { return }
+        // Gone from the Mac's own list, read after the press, says it quit.
+        switch await model.quitApp(a, force: force) {
+        case .gone: return
+        case .running: if force { say("\(a.pid)", "\(a.name) is still running.") } else { forcing = a }
+        case .unheard: say("\(a.pid)", "Asked; the Mac hasn’t answered", .unknown)
+        case .refused(let why): say("\(a.pid)", "Didn’t quit: " + why)
         }
-        if force { say("\(a.pid)", "\(a.name) is still running.") } else { forcing = a }
     }
     let s: Status
     var side: Side = .all
@@ -1879,15 +2098,86 @@ struct AppsTab: View {
         default: "app"
         }
     }
-    static func figures(_ a: Status.App) -> String {
+    // The row's glyph, name and figures (one box for every row; the Mac doesn't send its apps' icons, designer gate 11-19).
+    @ViewBuilder func appLabel(_ a: Status.App) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: Self.symbol(a.name)).font(.body).foregroundStyle(macBlue).frame(width: 26, height: 22)
+            let said = failed.flatMap { $0.key == "\(a.pid)" ? $0 : nil }
+            VStack(alignment: .leading) {
+                // Never cut (gate B 12-22 #3: "the cut off text is awful"): the name wraps. The figures are always one line,
+                // drawn smaller where it is long, so showing or hiding an app and a busy moment never change the
+                // row's height (gate A 12-23 #5: Chrome's row grew as it was shown and pushed the list down).
+                Text(a.name).lineLimit(2).fixedSize(horizontal: false, vertical: true).foregroundStyle(.primary)
+                // Whole, always: the CPU was left out of a long one, folded (gate A 12-23, second list: nothing is dropped); it
+                // is drawn a little smaller instead.
+                Text(Self.figures(a, screenOn: s.displayOn != false)).lineLimit(1).allowsTightening(true).minimumScaleFactor(0.7)
+                    .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .opacity(said == nil ? 1 : 0)
+            // What a press did, whole, under the name for a few seconds: grey when it worked, red when it didn't. Drawn over
+            // the row's own words and into the room above and below them, so two lines of it never move a row.
+            .overlay(alignment: .leading) {
+                if let said {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(a.name).lineLimit(2).foregroundStyle(.primary)
+                        Text(said.text).font(.footnote).foregroundStyle(said.how == .failed ? Color.red : Color.secondary).lineLimit(2).minimumScaleFactor(0.8)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+    // Hide or Show one app on the Mac; the next reading carries its new state into the menu.
+    // Never dims the rows while it waits (the label stays as it is; a second press while one is out does nothing).
+    // Show brings the app in front of the Console, which leaves it there until he hides or quits it (12-21). Done
+    // is said only when the Mac's answer confirms it (gate B 12-21 round 2: the Mac said ok whatever happened): its own
+    // {hidden, frontmost}, or from an older bridge, its next readings for up to about 4 s.
+    func setHidden(_ a: Status.App, _ hide: Bool) async {
+        guard hiding == nil else { return }
+        hiding = a.pid; defer { hiding = nil }
+        let answer: API.AppVisibility
+        do { answer = try await model.api.appVisibility(!hide, pid: a.pid) }
+        catch { say("\(a.pid)", (hide ? "Didn’t hide: " : "Didn’t show: ") + (AppModel.brief(error) ?? "the Mac said no")); return }
+        let done = hide ? "Hidden on the Mac" : "On screen on the Mac"
+        let notDone = hide ? "Didn’t hide: it’s still on screen on the Mac" : "Didn’t show: it’s still hidden on the Mac"
+        // The Mac's display asleep (his usual): shown, and in front once it wakes. Said plainly, in grey; never "On screen".
+        if !hide, answer.asleep == true, answer.hidden == false { await model.refresh(); say("\(a.pid)", "Shown; the Mac’s screen is off", .done); return }
+        if answer.ok == false { await model.refresh(); say("\(a.pid)", (hide ? "Didn’t hide: " : "Didn’t show: ") + (answer.error ?? "the Mac said no")); return }
+        if let h = answer.hidden {
+            // "On screen" only on ok and in front (an older answer without frontmost: not hidden is enough).
+            let confirmed = hide ? h : (!h && answer.frontmost != false)
+            await model.refresh()
+            say("\(a.pid)", confirmed ? done : notDone, confirmed ? .done : .failed)
+            return
+        }
+        for i in 0..<6 {
+            await model.refresh()
+            if let now = model.status?.apps.first(where: { $0.pid == a.pid }) {
+                if now.hidden == hide { say("\(a.pid)", done, .done); return }
+            } else if i > 0 {
+                return  // quit meanwhile: its row is gone
+            }
+            try? await Task.sleep(nanoseconds: 700_000_000)
+        }
+        say("\(a.pid)", notDone)
+    }
+    // Hidden is the rule on his Mac (the Console hides what isn't in use), so a hidden app's row reads as any other; the one
+    // he has shown says "On screen" (12-21), or "Shown" while the Mac's display is off (nothing is on screen
+    // then; it comes up in front on the wake). The Console and an older Mac's rows say neither.
+    static func figures(_ a: Status.App, screenOn: Bool = true) -> String {
         let mem = Format.memory(a.mem ?? 0), cpu = a.cpu ?? 0
-        return cpu >= 1 ? "\(mem) · \(Int(cpu.rounded()))% CPU" : mem
+        let f = cpu >= 1 ? "\(mem) · \(Int(cpu.rounded()))% CPU" : mem
+        return a.hideable && a.hidden == false ? (screenOn ? "On screen · " : "Shown · ") + f : f
     }
     var body: some View {
         if side != .right {
             // Updates first, as in the App Store, then what's on the iPhone.
             // Updates are for apps he added himself; his own three come from TestFlight, which updates them (2026-11-10).
             if let seed = s.iosApps {
+                AppleSignInSection(seed: seed)
                 if seed.apps.contains(where: { $0.own && !$0.testFlight }) { UpdatesSection(seed: seed) }
                 SeedSection(seed: seed)
             }
@@ -1902,21 +2192,26 @@ struct AppsTab: View {
                     // dim grey ✕ read as unavailable though it worked (Richard, 2026-11-07: "the greyed out xs when they r
                     // seemingly actionable r confusing and fucked"). Never a swipe (no swipe-to-delete on glass cards).
                     HStack(spacing: 12) {
-                        // A glyph like every other row's: the Mac doesn't send its apps' icons, so each app has a symbol of its
-                        // own, in one box (designer gate, 2026-11-19).
-                        Image(systemName: Self.symbol(a.name)).font(.body).foregroundStyle(macBlue).frame(width: 26, height: 22)
-                        VStack(alignment: .leading) {
-                            // One line each, so the CPU figure coming and going with each reading never changes the row's height.
-                            Text(a.name).lineLimit(1)
-                            // A quit that didn't happen is said in red in the figures' own place for a few seconds, so the
-                            // rows never move (designer gate, 2026-11-18).
-                            if let f = failed, f.key == "\(a.pid)" {
-                                Text(f.text).font(.footnote).foregroundStyle(.red).lineLimit(1).minimumScaleFactor(0.85).transition(.opacity)
-                            } else {
-                                Text(Self.figures(a)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-                            }
-                        }
+                        appLabel(a)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("apps.row.\(a.name)")
                         Spacer(minLength: 8)
+                        // Show or Hide on the Mac as a capsule beside Quit (flatten 12-22: it was the only item of a menu
+                        // behind the row). The Mac's own Console and Hub, and an older Mac that doesn't say what's
+                        // hidden, have none.
+                        if a.hideable {
+                            let hidden = a.hidden == true
+                            // One width for both words, so the capsule never moves on a toggle (gate A 12-22 #6).
+                            Button { Task { await setHidden(a, !hidden) } } label: {
+                                ZStack { Text("Show").hidden(); Text("Hide").hidden(); Text(hidden ? "Show" : "Hide") }
+                            }
+                                .rowCapsule(prominent: false)
+                                .opacity(hiding == a.pid ? 0 : 1)
+                                .overlay { if hiding == a.pid { ProgressView() } }
+                                .disabled(hiding != nil && hiding != a.pid)
+                                .accessibilityLabel(hidden ? "Show \(a.name) on the Mac" : "Hide \(a.name) on the Mac")
+                                .accessibilityIdentifier("apps.\(hidden ? "show" : "hide").\(a.name)")
+                        }
                         // The button stays mounted while the quit is in flight, so the questions hung off it can present.
                         Group {
                             Button("Quit") { pending = a }
@@ -1941,13 +2236,28 @@ struct AppsTab: View {
                 }
                 // The last row of the open apps' own card, as Add an app is the last row of the iPhone's apps above: a
                 // card of one row of its own was drawn as a lone capsule under the list (2026-11-18, streamlining).
+                Group {
+                // On its way: the row says so in its own place, and there's nothing to press until the Mac has answered.
+                if let launching {
+                    Label { Text("Opening \(launching)…").lineLimit(1) } icon: { ProgressView() }
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("apps.launching")
+                } else {
                 Menu {
                     // What isn't already open, the Mac's own apps included (Terminal, Calendar and the rest).
-                    ForEach(s.installed.filter { n in !open.contains { $0.name == n } }, id: \.self) { name in Button { Task { say("launch", await model.run("app-open", ["name": name]).map { "\(name) didn’t open: " + $0 }) } } label: { Label(name, systemImage: Self.symbol(name)) } }
+                    ForEach(s.installed.filter { n in !open.contains { $0.name == n } }, id: \.self) { name in Button { Task { await launch(name) } } label: { Label(name, systemImage: Self.symbol(name)) } }
                 } label: {
                     // Its failure in the label's place for a few seconds, likewise.
-                    if let f = failed, f.key == "launch" { Label(f.text, systemImage: "exclamationmark.circle").foregroundStyle(.red).lineLimit(1) }
+                    if let f = failed, f.key == "launch" {
+                        Label(f.text, systemImage: f.how == .done ? "checkmark" : f.how == .unknown ? "questionmark.circle" : "exclamationmark.circle")
+                            // A colour of its own: "secondary" in a menu's label is the link blue, dimmed (2.4 to 1).
+                            .foregroundStyle(f.how == .failed ? Color.red : Color(white: 0.78))
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    }
                     else { Label("Launch another app", systemImage: "plus.square.on.square") }
+                }
+                .accessibilityIdentifier("apps.launch")
+                }
                 }
                 .place("launch")
             }
@@ -1968,6 +2278,31 @@ struct ClaudeTab: View {
     @State private var restarting: String?
     @State private var sessionNote: String?
     @State private var rcFail: String?
+    // Asked, then back up: the row waits, then ticks (audit 12-22: it could be pressed twice and never said it was done).
+    @State private var rcBusy = false
+    @State private var rcDone = false
+    func restartRemote() async {
+        guard !rcBusy else { return }
+        withAnimation(Motion.quick) { rcBusy = true; rcDone = false; rcFail = nil }
+        let e = await model.run("rc-restart")
+        var up = false
+        if e == nil {
+            // The Mac starts it again by itself within seconds; done is said on its own word that it's running.
+            let asked = Date()
+            for _ in 0..<10 where !up {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                // Only a reading asked for since counts: the last one kept says "running" from before.
+                up = await model.reading(since: asked)?.claude.remoteControl == true
+            }
+        }
+        withAnimation(Motion.quick) {
+            rcBusy = false; rcDone = up
+            rcFail = e.map { "Not restarted: " + $0 } ?? (up ? nil : "Stopped, and not back yet. The Mac keeps trying by itself.")
+        }
+        guard up else { return }
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        withAnimation(Motion.quick) { rcDone = false }
+    }
     let s: Status
     var side: Side = .all
     init(_ s: Status, side: Side = .all) { self.s = s; self.side = side }
@@ -2019,17 +2354,28 @@ struct ClaudeTab: View {
                 StateRow(label: "Restarts by itself", good: s.claude.keepAlive, value: s.claude.keepAlive ? "On" : "Off").place("cc-restart")
                 StateRow(label: "Desktop app", good: s.claude.desktop, value: s.claude.desktop ? "Running" : "Stopped")
                 LabeledContent("Version", value: s.claude.version.replacingOccurrences(of: " (Claude Code)", with: ""))
-                LabeledContent("Its service on the Mac", value: sentenceCase(s.claude.service ?? "Unknown"))
+                // Claude's own status page (status.claude.com's description, read by the Mac every 2 min), not a service on
+                // the Mac as the row said; a dot like the rows above it, green while every part is up (polish 12-15).
+                if let sv = s.claude.service, !sv.isEmpty, !["unknown", "unreachable"].contains(sv.lowercased()) {
+                    StateRow(label: "Claude’s status", good: sv.lowercased() == "all systems operational", value: sentenceCase(sv))
+                } else { LabeledContent("Claude’s status", value: "Not read") }
                 if let a = s.claude.auth, a.state != "unknown" { ClaudeSignInRows(auth: a) }
                 Link(destination: URL(string: "https://claude.ai/code")!) {
                     HStack { Text("Open in the Claude app"); Spacer(); Image(systemName: "arrow.up.forward").font(.footnote.weight(.semibold)) }
                 }
                 // Each question hangs off the button that asked it, so it points at what was tapped.
-                Button("Restart Claude remote sessions") { confirm = true }
+                Button { confirm = true } label: {
+                    HStack {
+                        Text("Restart Claude remote sessions")
+                        Spacer(minLength: 8)
+                        if rcBusy { ProgressView() }
+                        else if rcDone { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.green).accessibilityLabel("Restarted") }
+                    }
+                }
+                    .disabled(rcBusy)
                     .confirmationDialog("Restart Claude remote sessions?", isPresented: $confirm, titleVisibility: .visible) {
                         Button("Restart", role: .destructive) {
-                            rcFail = nil
-                            Task { rcFail = await model.run("rc-restart") }
+                            Task { await restartRemote() }
                         }
                     } message: { Text("Connected sessions drop briefly, then reconnect.") }
                 if let rcFail { FailText(rcFail) }
@@ -2080,6 +2426,8 @@ struct LimitsSection: View {
     var budget: Double { savedBudget > 0 ? savedBudget : MacPrefs.apiBudget }
     // Whole dollars once it's big enough that cents would crowd the dial.
     static func money(_ v: Double) -> String { v.formatted(.currency(code: "USD").precision(.fractionLength(v >= 100 ? 0 : 2))) }
+    // A budget, whole dollars without cents: "$75.00" stood beside "$200".
+    static func dollars(_ v: Double) -> String { v == v.rounded() ? v.formatted(.currency(code: "USD").precision(.fractionLength(0))) : money(v) }
     // A Mac that has answered and still has nothing to say about the API (an older one) gets no dial for it, rather than
     // a grey placeholder that never fills in.
     var showsAPI: Bool { Self.showsAPI(s, model) }
@@ -2130,7 +2478,7 @@ struct LimitsSection: View {
             // when the numbers come.
             let a = api ?? .placeholder, spent = a.month?.cost ?? 0, v = spent / budget
             // Spent, by Anthropic's own word: the key has stopped working until the credit renews (2026-11-06).
-            let title = a.outOfCredit ? Text("Credit used up").foregroundStyle(.red) : Text("API of \(Self.money(budget))")
+            let title = a.outOfCredit ? Text("Credit used up").foregroundStyle(.red) : Text("API of \(Self.dollars(budget))")
             dial(min(v, 1), tint: Self.level(v), title: title, line: Text(renews)) {
                 Text(a.month.map { Self.money($0.cost) } ?? "–").font(.system(.title3, design: .rounded).weight(.semibold)).monospacedDigit()
                     .minimumScaleFactor(0.6).lineLimit(1).padding(.horizontal, 10)
@@ -2325,38 +2673,27 @@ struct MacOSPage: View {
     @Environment(\.paneLayout) private var panes
     @State private var shown: Status?
     static let title = "macOS"
-    func heading(_ side: Side) -> some View {
-        HStack(alignment: .center) {
-            Text(Self.title).font(.largeTitle.weight(.bold)).lineLimit(1)
-            Spacer(minLength: 8)
-        }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .opacity(side == .right ? 0 : 1)
-            .accessibilityHidden(side == .right)
-            .accessibilityAddTraits(.isHeader)
-            .padding(.top, (statusBarTop < 20 ? 14 : 0) + 2).padding(.bottom, 2)
-    }
-    func page(_ side: Side) -> some View {
-        VStack(spacing: 12) {
-            if side != .all { heading(side) }
-            if side != .right, Notice.shows(model) {
-                Notice().frame(maxWidth: .infinity, alignment: .leading).padding(16).background(cardFill, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
-            }
-            if let s = shown ?? model.status { UpgradeTab(s, side: side) }
-            else if side != .right, !Notice.shows(model) { HStack { ProgressView(); Text("Connecting…").foregroundStyle(.secondary) }.frame(maxHeight: .infinity) }
-        }
-        .modifier(PageLead(on: side != .right))
-        .environment(\.handTitle, side == .all ? AnyView(heading(side)) : nil)
-    }
+    @ObservedObject private var upgrade = ConsoleSummary.shared.upgrade
+    // "Start again" on a given-up install: the Upgrade steps shown at the top, and the page taken there.
+    @State private var startAgain = false
+    var upgradeShown: Bool { upgrade.value?.pending == true || upgrade.value?.underWay == true || startAgain || UpgradeFeed.posed(model.pose) != nil }
+    // macOS & updates, one page (flatten 12-22): it was three that handed him back and forth, macOS on Status's stack, Updates
+    // and Upgrade on Control's, two of their links changing the tab under him. Whichever door opened it, it's pushed on that
+    // tab's own stack. While an upgrade waits or runs it leads with Upgrade (its steps, Make room, the password and Hold
+    // to install), then This Mac, the updates (macOS, the patcher, Homebrew, the apps that update themselves) and the log.
     var body: some View {
-        Group {
-            if panes { FoldSplit { page(.left) } right: { page(.right) } } else { page(.all) }
+        ConsolePage(title: Self.title, place: "macos", away: model.stale, lastRead: model.pulse.lastFresh, startAt: startAgain ? "upgrade" : nil) {
+            if upgradeShown { UpgradeView(model: model, embedded: true) }
+            if let s = shown ?? model.status {
+                UpgradeTab(s, side: .all, inList: true, upgradeBeside: upgradeShown) { withAnimation(Motion.quick) { startAgain = true } }
+            } else if !model.stale {
+                Section { HStack { ProgressView(); Text("Connecting…").foregroundStyle(.secondary) } }
+            }
+        } right: {
+            // The version the Upgrade card or Details names as waiting, for when Software Update itself lists none.
+            UpdatesView(model: model, embedded: true, said: upgradeShown ? upgrade.value?.target?.version : (shown ?? model.status).flatMap { UpgradeTab($0).held })
+            UpgradeLog(model: model, inPlace: true)
         }
-        .holdsWhileMoving("macos")
-        .modifier(TabBarFade())
-        .background(groupedBackground.ignoresSafeArea())
-        .topEdge()
-        .pushedTitle(Self.title)
         .onReceive(model.statusStore.$status) { s in
             guard let s else { return }
             if model.statusStore.moves { withAnimation(Motion.quick) { shown = s } } else { shown = s }
@@ -2371,11 +2708,28 @@ struct UpgradeTab: View {
     @State private var agentFail: String?
     @State private var agentPassword = ""
     @State private var confirmRun = false
+    @State private var checkRun = AppModel.UpdateCheck.idle
     @State private var trailingInset: CGFloat = 0
     @Environment(\.handTitle) private var handTitle
     let s: Status
     var side: Side = .all
-    init(_ s: Status, side: Side = .all) { self.s = s; self.side = side }
+    // The merged macOS & updates page (flatten 12-22): its cards as rows of that page's list, and Start again shows the
+    // Upgrade steps at the top of it.
+    var inList = false
+    // The Upgrade card is on the same page, saying the patcher's version and what waits: Details doesn't say them again
+    // (gate 12-22: the merged page said each two or three times).
+    var upgradeBeside = false
+    var startAgain: () -> Void = {}
+    init(_ s: Status, side: Side = .all, inList: Bool = false, upgradeBeside: Bool = false, startAgain: @escaping () -> Void = {}) {
+        self.s = s; self.side = side; self.inList = inList; self.upgradeBeside = upgradeBeside; self.startAgain = startAgain
+    }
+    @ViewBuilder var listBody: some View {
+        // The insets on the rows, not the sections: on a section they took its heading to the edge too (gate A 12-23 #10,
+        // "This Mac" and "Details" 20 pt left of the page's other headings).
+        Section { summary.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden) } header: { Text("This Mac") }
+        if s.agentStale { Section { agent }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden) }
+        Section { facts.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden) } header: { Text("Details") }
+    }
     var onTahoe: Bool { (Int(s.macos.split(separator: ".").first ?? "") ?? 0) >= 26 }
     // The update service's status line comes as a log line: "2026-11-04 03:30:15 healthy: macos 26.7.2 (25g332), oclp …".
     // The card says only its word ("Healthy"), with when it was checked under it; the versions are already on the line below.
@@ -2532,10 +2886,12 @@ struct UpgradeTab: View {
     // round arrow on the summary, which read as a refresh against staleness (designer, 2026-11-11).
     var factRows: [(String, String)] {
         let patchedAt: String = s.oclp.patchedAt.isEmpty ? "Not yet" : (Format.stamp(s.oclp.patchedAt).map(Format.when) ?? s.oclp.patchedAt)
-        var rows: [(String, String)] = [("Running", "\(s.macos) (\(s.build))"), ("OpenCore Legacy Patcher", oclp), ("Root patches for", patchedFor), ("Patched", patchedAt)]
+        var rows: [(String, String)] = [("Running", "\(s.macos) (\(s.build))")]
+        if !upgradeBeside { rows.append(("OpenCore Legacy Patcher", oclp)) }
+        rows += [("Root patches for", patchedFor), ("Patched", patchedAt)]
         // "Newest macOS: 26.7.3 (25G342), waiting for patches" was cut with an ellipsis folded (CI f3a3118): the label says
         // the waiting, the value only the version.
-        if let held { rows.append(("Waiting for patches", held)) }
+        if let held, !upgradeBeside { rows.append(("Waiting for patches", held)) }
         return rows
     }
     var facts: some View {
@@ -2549,7 +2905,8 @@ struct UpgradeTab: View {
             // above says "until you start it", so the way to start it is here (gate on macpro-polish-1202).
             if s.upgrade.installed, let b = blocked {
                 Divider().padding(.horizontal, 20)
-                Button { model.tab = 5; model.macPage = .upgrade } label: {
+                // To the Upgrade section on this same page (flatten 12-22: it changed the tab to Control's Upgrade page).
+                Button { startAgain() } label: {
                     HStack { Text("Start \(b.version) again").foregroundStyle(macBlue); Spacer(minLength: 8); RowChevron() }
                         .padding(.horizontal, 20).padding(.vertical, 12).contentShape(Rectangle())
                 }
@@ -2558,13 +2915,25 @@ struct UpgradeTab: View {
             }
             if s.upgrade.installed {
                 Divider().padding(.horizontal, 20)
+                // The page's one update check, saying plainly that it can restart the Mac (gate 12-22: a second, "Check
+                // now", six rows away asked Software Update only).
                 Button { confirmRun = true } label: {
-                    Text("Check for updates").foregroundStyle(macBlue).frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20).padding(.vertical, 12).contentShape(Rectangle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(checkRun.words).foregroundStyle(checkRun == .idle ? AnyShapeStyle(macBlue) : AnyShapeStyle(Color(white: 0.78))).fixedSize(horizontal: false, vertical: true)
+                            if checkRun.waiting { Spacer(minLength: 8); ProgressView().controlSize(.small) }
+                        }
+                        Text("This may restart the Mac").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.vertical, 12).contentShape(Rectangle())
                 }
+                .accessibilityIdentifier("macos.check")
                 .buttonStyle(.plain)
+                // Takes no press while it answers, but isn't "disabled": that dimmed the answer itself.
+                .allowsHitTesting(checkRun == .idle)
                 .confirmationDialog("Check for updates now?", isPresented: $confirmRun, titleVisibility: .visible) {
-                    Button("Check now") { fail = nil; Task { fail = await model.run("upgrade-run") } }
+                    Button("Check now") { fail = nil; Task { fail = await model.runUpdateCheck { s in withAnimation(Motion.quick) { checkRun = s } } } }
                 } message: { Text("This may restart the Mac.") }
                 // The build's shot of the question.
                 .task { if model.pose == "upgradeask" { try? await Task.sleep(nanoseconds: 1_500_000_000); confirmRun = true } }
@@ -2610,6 +2979,9 @@ struct UpgradeTab: View {
     // The same edges as the system's list cards on every other tab: 20 pt in from the leading side, out to the trailing
     // edge of the space, and in the right pane open, from its leading edge.
     var body: some View {
+        if inList { listBody } else { pageBody }
+    }
+    @ViewBuilder var pageBody: some View {
         switch side {
         case .all:
             // Sections 26 pt apart, the other pages' heading rhythm (designer gate, 2026-11-13: 19 pt here against 34 pt on
@@ -2866,7 +3238,9 @@ struct ControlTab: View {
             let e = await work()
             busy.remove(key)
             // Said with what it was that didn't happen: a bare "Can’t reach the Mac" under a red row read as another row.
-            if let e { withAnimation(Motion.quick) { fails[key] = Self.undone(key) + e }; return }
+            // With no answer it isn't known, and "Not typed" would be a guess.
+            let unsure = e == APIError.unsure || e?.hasPrefix("The Mac didn’t answer") == true
+            if let e { withAnimation(Motion.quick) { fails[key] = unsure ? e : Self.undone(key) + e }; return }
             withAnimation(Motion.quick) { _ = ticked.insert(key) }
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             withAnimation(Motion.quick) { _ = ticked.remove(key) }
@@ -2916,8 +3290,18 @@ struct ControlTab: View {
     var displayOn: Bool { s.displayOn ?? (s.screen != "display off") }
     var typingReady: Bool { s.macLogin || s.typing == "trusted" }
 
+    // One column (open portrait, folded): the login with Open Screen first, as before the flatten (gate 12-22: folded it
+    // fell under the fold), then the Mac's upkeep and what's run by hand, then files, passwords, sound, services and reach
+    // (flatten 12-22: Upkeep was four to six screens down in open portrait). Open flat: the login, upkeep, the runs and
+    // passwords on the left; files, sound, services and reach on the right.
     var body: some View {
-        if side != .right {
+        switch side {
+        case .all: login; UpkeepSection(s: s); RunOnMacSection(); SendSection(route: model.route); passwords; MacSoundSection(); services; reach
+        case .left: login; UpkeepSection(s: s); RunOnMacSection(); passwords
+        case .right: SendSection(route: model.route); MacSoundSection(); services; reach
+        }
+    }
+    @ViewBuilder var login: some View {
             Section {
                 if s.macLogin {
                     // The dot in the icon box the rows under it use, so the card's three names share one edge (designer
@@ -2941,7 +3325,7 @@ struct ControlTab: View {
                         } message: { Text("After its next restart, the Mac waits at the login window until you log in again from here.") }
                     failLine("forget")
                 } else {
-                    SecureField("Mac password", text: $drafts.macPassword).textContentType(.password)
+                    SecureField("Mac password", text: $drafts.macPassword).textContentType(.password).clearOfKeyboard("mac.password").id("mac.password")
                     actButton("Log in", "login") {
                         let p = drafts.macPassword; drafts.macPassword = ""
                         act("login") { await model.runSealed("mac-login", secret: p) }
@@ -2953,18 +3337,20 @@ struct ControlTab: View {
                 // As in build 276 (Richard, 2026-11-12: "there should be plenty of info and such everywhere and functions").
                 Text(s.macLogin ? "It stays logged in after restarts." : "Used once to log in, then saved in the Mac’s keychain. Forget password removes it.")
             }
-            SendSection(route: model.route)
+    }
+    @ViewBuilder var passwords: some View {
             Section {
-                Button { model.signingIn = true } label: { Label("Fill a saved login", systemImage: "key.fill") }
-                    .disabled(!typingReady)
-                    .id("typebox")
-                    .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
+                LoginRows(ready: typingReady) { u, p in
+                    let filled = u.isEmpty ? p : u + "\t" + p
+                    return await model.runSealed("type-text", secret: filled, extra: ["enter": true])
+                }
                 if typingReady {
                     HStack(spacing: 10) {
                         Group {
                             if reveal { TextField("Type a secret", text: $drafts.typed).autocorrectionDisabled().textInputAutocapitalization(.never) }
                             else { SecureField("Type a secret", text: $drafts.typed) }
                         }
+                        .clearOfKeyboard("typebox")
                         Button { reveal.toggle() } label: { Image(systemName: reveal ? "eye.slash" : "eye").foregroundStyle(.secondary) }
                             .buttonStyle(.plain).accessibilityLabel(reveal ? "Hide what’s typed" : "Show what’s typed")
                         Button {
@@ -2984,6 +3370,7 @@ struct ControlTab: View {
                         .buttonStyle(.plain).foregroundStyle(ticked.contains("type") ? Color.green : drafts.typed.isEmpty ? Color.secondary : macBlue)
                         .disabled(drafts.typed.isEmpty || busy.contains("type")).accessibilityLabel(busy.contains("type") ? "Typing on the Mac" : "Type on Mac")
                     }
+                    .id("typebox")
                     Toggle("Press Return afterward", isOn: $pressReturn)
                     failLine("type")
                 } else {
@@ -2992,8 +3379,9 @@ struct ControlTab: View {
             } header: { Text("Passwords") } footer: {
                 Text("Click the field on the Mac first. Saved logins stay on this iPhone behind Face ID.")
             }
-        }
-        if side != .left {
+    }
+    // The Mac's output, volume and mute are MacSoundSection, whether or not music plays (macpro-remote-1214).
+    @ViewBuilder var services: some View {
             if let list = s.services {
                 Section("Services") {
                     ForEach(list) { v in
@@ -3017,6 +3405,8 @@ struct ControlTab: View {
                     }
                 }
             }
+    }
+    @ViewBuilder var reach: some View {
             // The devices on his Tailscale and the public link, one card: each was a section of one row, which the system
             // draws as a capsule beside the rounded cards (designer, 2026-11-11: merge lone rows where they belong).
             Section {
@@ -3029,10 +3419,6 @@ struct ControlTab: View {
             } header: { Text("Reaching the Mac") } footer: {
                 if !s.publicUrl.isEmpty { Text("The public link changes whenever the Mac restarts.") }
             }
-            // The Mac's pages, each with how it stands, then what's run by hand: its jobs and its restart.
-            UpkeepSection(s: s)
-            RunOnMacSection()
-        }
     }
 }
 
@@ -3216,17 +3602,27 @@ struct SeedSection: View {
     @State private var linking = false
     @State private var link = ""
     @State private var uploading = false
-    // What went wrong, said in the row it happened to.
-    @State private var rowFail: [String: String] = [:]
     // The TestFlight tip, shown once until he puts it away.
     @AppStorage("tfAutoTipDone") private var autoTipDone = false
     @State private var addFail: String?
+    // A link on its way to the Mac: its button waits and can't be pressed again.
+    @State private var getting = false
     @ObservedObject private var ota = OTAInstaller.shared
 
     static func daysLeft(_ a: Status.SeedApp) -> Int? {
         a.expires > 0 ? Int(ceil((a.expires / 1000 - Date().timeIntervalSince1970) / 86400)) : nil
     }
     func daysLeft(_ a: Status.SeedApp) -> Int? { Self.daysLeft(a) }
+    func getLink() {
+        let u = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !u.isEmpty, !getting else { return }
+        addFail = nil; getting = true
+        Task {
+            addFail = await model.run("ios-fetch", ["url": u])
+            getting = false
+            if addFail == nil { link = ""; withAnimation(Motion.quick) { linking = false } }
+        }
+    }
     // How long the signature has left, in words, from the real end of its profile (a year, signed with his paid team), and
     // only once it's within a month: "340 days left" on every row was noise. Coloured only once it needs him.
     static func left(_ days: Int) -> (String, Color)? {
@@ -3247,32 +3643,10 @@ struct SeedSection: View {
         if OTAInstaller.isThisApp(a), a.build == OTAInstaller.thisBuild, ["waiting", "update"].contains(a.state) {
             return ("Build \(a.build)" + (daysLeft(a).flatMap(Self.left).map { " · " + $0.0 } ?? ""), .secondary)
         }
-        switch a.state {
-        case "installing": return ("Installing build \(a.build)…", .secondary)
-        case "waiting" where otaLink(a) != nil:
-            return ota.wasOpened(a) ? ("Build \(a.build) sent to this iPhone", .secondary) : ("Build \(a.build) is ready", .secondary)
-        case "waiting": return ("Build \(a.build) installs on home Wi-Fi", .secondary)
-        case "failed": return ("\(build) · Install failed", .red)
-        case "missing": return ("Not on this iPhone", .orange)
-        case "update": return ("Build \(a.build) is ready", .secondary)
-        case "external": return ("Installed outside the Mac", .secondary)
-        case "unknown": return (build, .secondary)
-        default:
-            guard let days = daysLeft(a), let l = Self.left(days) else { return (build, .secondary) }
-            return (days > 0 ? "\(build) · \(l.0)" : "\(build) · Expired", l.1)
-        }
-    }
-    // A newer build signed for this iPhone installs over the air, at home or away: the Mac's link, opened here.
-    func otaLink(_ a: Status.SeedApp) -> URL? {
-        guard a.own, ["waiting", "update"].contains(a.state), let s = a.ota, !s.isEmpty,
-              !(OTAInstaller.isThisApp(a) && a.build == OTAInstaller.thisBuild) else { return nil }
-        return URL(string: s)
-    }
-    // Renewal is automatic, so a button only when something needs doing.
-    func needsHand(_ a: Status.SeedApp) -> Bool {
-        if ["missing", "update", "failed"].contains(a.state) { return true }
-        if let d = daysLeft(a) { return d <= 1 }
-        return false
+        // Everything else by the one rule (InstallStand): what the Mac has, what the phone has, and what's in the way.
+        if a.state == "external" { return ("Installed outside the Mac", .secondary) }
+        let st = a.stand(in: seed)
+        return (st.line, st.tone.color)
     }
     var body: some View {
         // Updates have their own section above, App Store style; here, what's on the iPhone.
@@ -3291,28 +3665,13 @@ struct SeedSection: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(a.name).font(.headline)
                         Text(l.0).font(.subheadline).foregroundStyle(l.1).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                        if !a.message.isEmpty { Text(a.message).font(.footnote).foregroundStyle(.secondary).lineLimit(3) }
-                        if let f = rowFail[a.id] { Text(f).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+                            .contentTransition(.numericText()).animation(Motion.fade, value: l.0)
+                        if a.testFlight { if !a.message.isEmpty { Text(a.message).font(.footnote).foregroundStyle(.secondary).lineLimit(3) } }
+                        else if a.own { InstallNote(app: a, stand: a.stand(in: seed)) }
                     }
                     Spacer(minLength: 8)
-                    if ota.current?.file == a.id { ProgressView().frame(width: 84) }
-                    else if otaLink(a) != nil, !ota.wasOpened(a) {
-                        // The way in now: a filled capsule, the one thing on the row to tap.
-                        Button("Install") { ota.install([a]) }
-                            .rowCapsule()
-                            .disabled(ota.running)
-                            .accessibilityLabel("Install \(a.name) build \(a.build)")
-                    }
-                    // At home the Mac installs it straight away. Away, every app gets its over-the-air link once the Mac has
-                    // signed it, so until then there's nothing to press (the footer says it's on its way).
-                    else if a.own, needsHand(a), seed.reachable {
-                        Button(a.state == "missing" ? "Install" : a.state == "update" ? "Update" : "Renew") {
-                            rowFail[a.id] = nil
-                            Task { rowFail[a.id] = await model.run("ios-seed", ["file": a.file]) }
-                        }
-                        .rowCapsule(prominent: false)
-                        .disabled(!seed.seeding.isEmpty)
-                    }
+                    // Install, Update, Sign In or Try Again: the one thing his tap can do, at home or away.
+                    if a.own, !a.testFlight { InstallKey(app: a, stand: a.stand(in: seed), seeding: !seed.seeding.isEmpty) }
                 }
                 .padding(.vertical, 6)
                 // In its own colours: the list's button style tints its whole label, and .primary resolved to that tint
@@ -3351,42 +3710,56 @@ struct SeedSection: View {
                 }
                 .place("testflight")
             }
-            Menu {
-                Button { picking = true } label: { Label("From Files", systemImage: "folder") }
-                Button { linking = true } label: { Label("From a link", systemImage: "link") }
-            } label: {
-                // On the apps' grid: the plus in the icons' column, the words where the names start (they began 35 pt
-                // short of them).
+            // Two rows, both seen (flatten 12-22: a menu held them, and the link was an alert over it): Files opens the
+            // system picker; the link is typed in a field that opens under its row.
+            let busy = uploading || seed.fetch?.state == "working"
+            Button { picking = true } label: {
+                // On the apps' grid: the plus in the icons' column, the words where the names start.
                 HStack(spacing: 14) {
-                    Image(systemName: "plus").font(.title3.weight(.semibold)).frame(width: 58)
-                    Text(uploading ? "Sending to the Mac…" : "Add an app")
-                    if uploading || seed.fetch?.state == "working" { Spacer(); ProgressView() }
+                    Image(systemName: "folder.badge.plus").font(.title3.weight(.semibold)).frame(width: 58)
+                    Text(uploading ? "Sending to the Mac…" : "Add from Files")
+                    if uploading { Spacer(); ProgressView() }
                 }
             }
             .place("add")
-            .disabled(uploading || seed.fetch?.state == "working")
+            .disabled(busy)
+            // What opens under the row is brought on screen: folded it opened below the edge, and only the chevron moved.
+            Button { withAnimation(Motion.quick) { linking.toggle() }; if linking { RowSeen.shared.show("add.row", y: nil, after: 0.3) } } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: "link.badge.plus").font(.title3.weight(.semibold)).frame(width: 58)
+                    Text(seed.fetch?.state == "working" ? "Getting it on the Mac…" : "Add from a link")
+                    Spacer()
+                    if seed.fetch?.state == "working" { ProgressView() } else { ExpandChevron(open: linking) }
+                }
+            }
+            .disabled(busy)
+            .accessibilityIdentifier("add.link")
+            if linking {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        TextField("https://…/app.ipa", text: $link)
+                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .submitLabel(.go).onSubmit(getLink)
+                            .clearOfKeyboard("add.row")
+                            .accessibilityIdentifier("add.link.field")
+                        Button("Get", action: getLink).rowCapsule().disabled(link.trimmingCharacters(in: .whitespaces).isEmpty || getting)
+                            .opacity(getting ? 0 : 1).overlay { if getting { ProgressView() } }
+                            .accessibilityIdentifier("add.link.get")
+                    }
+                    Text("A link to an app’s .ipa file. The Mac downloads it and installs it here.").font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding(.leading, 72)
+                .transition(.opacity)
+                .id("add.row")
+            }
             if let f = seed.fetch, f.state == "failed" { Text(f.message).font(.footnote).foregroundStyle(.red) }
             if let addFail { FailText(addFail) }
         } header: { Text("On this iPhone") } footer: {
-            // Said only when it matters. The Mac signs every app ahead of time with his developer team, his own and any he
-            // adds, and each installs over the air from anywhere; an app away from home without its link yet is still
-            // being signed. Then one quiet line about where added apps come from.
+            // One quiet line about where added apps come from. (An app still being got ready says so in its own row.)
             VStack(alignment: .leading, spacing: 6) {
-                if !seed.reachable, seed.apps.contains(where: { $0.own && needsHand($0) && otaLink($0) == nil }) {
-                    Text("Still being signed on the Mac. Install will be ready in a minute.")
-                }
                 Text("An app you add runs as one of your own, so add only apps from places you trust.")
             }
         }
-        .alert("Add from a link", isPresented: $linking) {
-            TextField("https://…/app.ipa", text: $link).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Get") {
-                addFail = nil
-                let u = link
-                Task { addFail = await model.run("ios-fetch", ["url": u]); if addFail == nil { link = "" } }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("A link to an app’s .ipa file. The Mac downloads it and installs it here.") }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
             guard case .success(let url) = result else { return }
             Task {
@@ -3422,21 +3795,26 @@ struct ShareSheet: View { let url: URL; var body: some View { Text(url.lastPathC
 // Rows going up under the clock fade out just above the page's own top, so nothing reads crisp under the status bar,
 // now that no bar is drawn there. Fixed to the safe area, never moved with the scroll, so it costs a scroll nothing.
 // Only where the status bar is across the top (folded, it's in the side bar and there's nothing to fade under).
+// Drawn over the page in its own background colour, not as a mask. A mask has everything under it drawn into a picture of
+// its own first, the whole display's worth, again on every frame anything in it changes or scrolls, and there were two, one
+// inside the other, even in the postures where they faded nothing. The page's background is behind the fade either way, so
+// it is the same picture (off-screen bench, status-1223: no value of any pixel more than 1 of 255 apart; 4.2 to 1.7 ms a
+// scrolled frame with the charts kept).
 struct StatusBarFade: ViewModifier {
     @State private var top: CGFloat = 0
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
-            .mask {
+            .overlay {
                 if top > 20 {
                     VStack(spacing: 0) {
-                        Color.clear.frame(height: top - 12)
-                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
-                        Color.black
+                        groupedBackground.frame(height: top - 12)
+                        LinearGradient(colors: [groupedBackground, groupedBackground.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                        Spacer(minLength: 0)
                     }
                     .ignoresSafeArea()
-                } else {
-                    Color.black.ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
             }
     }
@@ -3447,17 +3825,62 @@ struct TabBarFade: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { foot = $0 }
-            .mask {
+            .overlay {
                 if foot > 40 {
                     VStack(spacing: 0) {
-                        Color.black
-                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
-                        Color.clear.frame(height: foot)
+                        Spacer(minLength: 0)
+                        LinearGradient(colors: [groupedBackground.opacity(0), groupedBackground], startPoint: .top, endPoint: .bottom).frame(height: 18)
+                        groupedBackground.frame(height: foot)
                     }
                     .ignoresSafeArea()
-                } else {
-                    Color.black.ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
             }
     }
 }
+
+// The pages a stack can start with: Settings, asked for at launch.
+enum LaunchPage: Hashable { case settings }
+
+// When a finger was last on the screen, for telling his own Back from a stack the layouts let go of (StackPages, the
+// Settings asked for at launch). A watcher on the window that never recognises anything, holds no touch back and
+// cancels none.
+@MainActor enum TouchClock {
+    private(set) static var last: Date = .distantPast
+    private(set) static var down = 0
+    private(set) static var watching = false
+    // A finger down now, or lifted under 2 s ago: Back's pop or an edge swipe's settle ends well inside that. With no
+    // watcher on the window (none yet), every let-go counts as his, as before: Back must never bring Settings back.
+    static var recent: Bool { !watching || down > 0 || Date().timeIntervalSince(last) < 2 }
+    static func note(down d: Int) { down = max(0, d); last = Date() }
+    static func install() {
+        #if canImport(UIKit)
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for w in scene.windows where !(w.gestureRecognizers ?? []).contains(where: { $0 is TouchWatch }) {
+                let g = TouchWatch(target: nil, action: nil)
+                g.cancelsTouchesInView = false; g.delaysTouchesBegan = false; g.delaysTouchesEnded = false
+                g.delegate = g
+                w.addGestureRecognizer(g)
+            }
+            if scene.windows.contains(where: { ($0.gestureRecognizers ?? []).contains { $0 is TouchWatch } }) { watching = true }
+        }
+        #endif
+    }
+}
+#if canImport(UIKit)
+final class TouchWatch: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private var held = 0
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { held += touches.count; TouchClock.note(down: held) }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) { TouchClock.note(down: held) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+    private func lift(_ touches: Set<UITouch>) {
+        held = max(0, held - touches.count)
+        TouchClock.note(down: held)
+        if held == 0 { state = .failed }
+    }
+    override func reset() { super.reset(); held = 0 }
+}
+#endif

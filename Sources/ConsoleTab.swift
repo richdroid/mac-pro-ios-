@@ -86,10 +86,10 @@ extension API {
     }
     // nil: this Mac's bridge has no Console routes yet (404).
     func consoleState() async throws -> ConsoleState? {
-        let (d, resp) = try await session.data(for: consoleRequest("/api/mac/console"))
+        let (d, resp) = try await session.data(for: consoleRequest("/api/mac/console", timeout: 8))
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 404 { return nil }
-        guard code == 200 else { throw SendError.say(MacFiles.reason(code, d)) }
+        if MacReply.older(code, d) { return nil }
+        guard code == 200 else { throw APIError.reply(code, d) }
         return try JSONDecoder().decode(ConsoleState.self, from: d)
     }
     struct ConsoleAnswer: Decodable { let ok: Bool?; let acked: Bool?; let error: String?; let say: String?; let console: ConsoleState? }
@@ -101,8 +101,8 @@ extension API {
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             let a = try? JSONDecoder().decode(ConsoleAnswer.self, from: d)
             if code == 200, a?.ok == true { return (nil, a?.console, a?.say) }
-            return (a?.error ?? MacFiles.reason(code, d), a?.console, nil)
-        } catch { return (MacFiles.unreachable(error) ? Phrase.macAway : AppModel.say(error), nil, nil) }
+            return (a?.error.map(APIError.plain) ?? AppModel.say(APIError.reply(code, d)), a?.console, nil)
+        } catch { return (AppModel.say(error), nil, nil) }
     }
 }
 
@@ -116,6 +116,8 @@ final class ConsoleRemote: ObservableObject {
     @Published var state: ConsoleState? = ConsoleRemote.kept
     @Published var read = ConsoleRemote.kept != nil
     @Published var unsupported = false
+    // The Mac answered, and said why it can't be driven from here ("That only works through Tailscale.").
+    @Published var whyNot: String?
     // The button waiting for the Console's answer, and what it said when it said no.
     @Published var busy: String?
     @Published var fail: (key: String, text: String)?
@@ -153,6 +155,10 @@ final class ConsoleRemote: ObservableObject {
         let name = cmd == "page" ? ConsolePlace.pages.first { $0.id == id }?.name : ConsolePlace.boards.first { $0.id == id }?.name
         return "\(name ?? "It") is up · the display is off"
     }
+    // Not heard from for a few seconds: what the card says is the Mac's last word (12-23: "On the Mac’s screen" stayed
+    // green for half a minute of silence).
+    @Published var quiet = false
+    private var heardAt = Date.distantPast
     // Counted when the Console's answer comes: the Dashboard's done and warn haptics (manifesto, haptic vocabulary).
     @Published var answered = 0
     @Published var refused = 0
@@ -164,15 +170,23 @@ final class ConsoleRemote: ObservableObject {
         }
         do {
             let s = try await model.api.consoleState()
+            heardAt = Date(); if quiet { quiet = false }
             // Each set only when it changes: every set redraws the Dashboard, and this runs every 3 s while it's in front.
             if unsupported != (s == nil) { unsupported = s == nil }
+            if whyNot != nil { whyNot = nil }
             if !read { read = true }
             if state != s {
                 state = s
                 if let s, let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: "consoleState") }
             }
         } catch is CancellationError {
-        } catch { if !read { read = true } }
+        } catch APIError.message(let why) {
+            if !read { read = true }
+            if whyNot != why { whyNot = why }
+        } catch {
+            if !read { read = true }
+            if !quiet, Date().timeIntervalSince(heardAt) > 8 { quiet = true }
+        }
     }
     // Only while the Dashboard is the tab in front (duoTabFront, which the tab view hands each tab), read at
     // once as it comes back, as the system's TabView restarted it.
@@ -328,7 +342,7 @@ enum MacFollow {
     // The Console page for where he is, or nil where there's none to follow to (the Dashboard itself, Settings, Control's
     // own list, a restart).
     @MainActor static func page(tab: Int, nav n: NavStore) -> String? {
-        if n.settingsOpen && n.settingsTab == tab { return nil }
+        if n.settingsShown(on: tab) { return nil }
         func of(_ p: MacPage?) -> String? {
             switch p {
             case .health: "everything"
@@ -341,7 +355,7 @@ enum MacFollow {
         }
         func of(_ h: HistoryMetric?) -> String { h?.kind == .temperature ? "temps" : "overview" }
         switch tab {
-        case 0: return n.processes != nil ? "processes" : n.dashPage == .macos ? "updates" : n.dashPage != nil ? of(n.dashPage) : of(n.history)
+        case 0: return n.processes != nil ? "processes" : n.statusPage == .macos ? "updates" : n.statusPage != nil ? of(n.statusPage) : of(n.history)
         case 1, 2: return "activity"
         case 5: return of(n.macPage)
         default: return nil

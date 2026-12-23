@@ -155,24 +155,43 @@ struct TVGlance: Decodable, Equatable {
 // What the Mac said an action did: done with its words, or why not.
 struct MacActionResult: Decodable, Equatable {
     var ok: Bool?; var say: String?; var error: String?; var pending: Bool?; var command: String?
+    // No answer came: whether it happened isn't known, and the next reading is what tells.
+    var unheard = false
+    // The music session as it stands after the press, where the route sends it.
+    var session: MacSession?
+    // The volume as the Mac set it, with its own time for it (/api/mac/music/volume).
+    var volume: MacSession.Volume?
+    // The answer's code and the reason the Mac's dashboard gave with a refusal, for the few that act on them.
+    var code: Int?; var reason: String?
+    enum CodingKeys: String, CodingKey { case ok, say, error, pending, command, session, volume, reason }
+    init(ok: Bool? = nil, say: String? = nil, error: String? = nil, pending: Bool? = nil, command: String? = nil, unheard: Bool = false) {
+        self.ok = ok; self.say = say; self.error = error; self.pending = pending; self.command = command; self.unheard = unheard
+    }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        ok = try? c.decodeIfPresent(Bool.self, forKey: .ok); say = try? c.decodeIfPresent(String.self, forKey: .say); error = try? c.decodeIfPresent(String.self, forKey: .error)
+        pending = try? c.decodeIfPresent(Bool.self, forKey: .pending); command = try? c.decodeIfPresent(String.self, forKey: .command); session = try? c.decodeIfPresent(MacSession.self, forKey: .session)
+        volume = try? c.decodeIfPresent(MacSession.Volume.self, forKey: .volume); reason = try? c.decodeIfPresent(String.self, forKey: .reason)
+    }
     var done: Bool { ok == true }
 }
 
 extension API {
-    // A feed, or nil when this Mac's bridge doesn't have it (404: an older bridge).
+    // A feed, or nil when this Mac's bridge doesn't have it (an older bridge). A 404 that says why is the Mac's answer, not
+    // an older Mac's: a folder deleted there read "needs an update to show its files" (12-23).
     func macFeed<T: Decodable>(_ path: String, timeout: TimeInterval = 20) async throws -> T? {
         var r = URLRequest(url: URL(string: path, relativeTo: base)!)
         r.timeoutInterval = timeout
         r.cachePolicy = .reloadIgnoringLocalCacheData
         let (d, resp) = try await session.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 404 { return nil }
-        if code == 401 { throw APIError.signInNeeded }
-        if code == 403 { throw APIError.notOwner }
-        guard code == 200 else { throw APIError.status(code) }
+        if MacReply.older(code, d) { return nil }
+        // (A fault of the dashboard's own is a reading missed, by its number: the next one may well come.)
+        guard code == 200 else { throw code >= 500 ? APIError.status(code) : APIError.reply(code, d) }
         let v = try JSONDecoder().decode(T.self, from: d)
         // Kept, so the page (and the Dashboard's tile) opens on what the Mac last said, then quietly updates.
-        if !path.contains("?") { FeedCache.save(path, d) }
+        // (?fresh is the same feed read anew, so it is kept as the feed's last word too.)
+        if !path.contains("?") || path.hasSuffix("?fresh") { FeedCache.save(path.replacingOccurrences(of: "?fresh", with: ""), d) }
         return v
     }
     // An action. Only a request that never got an answer throws; a refusal comes back as the Mac's reason.
@@ -186,14 +205,36 @@ extension API {
         r.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (d, resp) = try await session.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 404, (try? JSONDecoder().decode(MacActionResult.self, from: d))?.error == nil { return MacActionResult(ok: false, error: "The Mac doesn’t know how to do that yet.") }
+        if MacReply.older(code, d) { return MacActionResult(ok: false, error: "The Mac doesn’t know how to do that yet.") }
         var a = (try? JSONDecoder().decode(MacActionResult.self, from: d)) ?? MacActionResult(ok: false, error: code == 200 ? APIError.badResponse.localizedDescription : APIError.say(code))
-        if code != 200 { a.ok = false; if a.error == nil { a.error = a.say ?? APIError.say(code) } }
+        if code != 200 {
+            a.ok = false
+            // The dashboard restarting, or a fault of its own, in words of ours; a refusal in the Mac's.
+            a.error = a.error == nil && a.say != nil && !Wire.noDashboard(code, d) ? a.say : AppModel.say(APIError.reply(code, d))
+        }
+        a.code = code
+        a.error = a.error.map(APIError.plain); a.say = a.say.map(APIError.plain)
         return a
+    }
+    // The same, with a request that never got its answer put into words too, for a press that says what came of it.
+    func macTell(_ path: String, _ body: [String: Any], timeout: TimeInterval = 60) async -> MacActionResult {
+        do { return try await macDo(path, body, timeout: timeout) }
+        catch { return MacActionResult(ok: false, error: AppModel.say(error), unheard: MacFiles.unreachable(error)) }
     }
 }
 
 // One feed read every few seconds while its page is up: what it last said, when, and whether the Mac has gone quiet.
+// A page's row before its first reading: waiting for it, or why it isn't coming.
+struct ReadingRow: View {
+    let words: String
+    var why: String?
+    init(_ words: String, why: String?) { self.words = words; self.why = why }
+    var body: some View {
+        if let why { Text(why).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("feed.refused") }
+        else { HStack { ProgressView(); Text(words).foregroundStyle(.secondary) } }
+    }
+}
+
 // The last answer of each of the Mac's feeds, on disk in Caches (nothing personal beyond what Status's cache holds).
 nonisolated enum FeedCache {
     static let dir: URL = {
@@ -214,37 +255,66 @@ final class FeedReader<T: Decodable & Equatable>: ObservableObject {
     @Published var away = false
     // This Mac's bridge has no such feed.
     @Published var unsupported = false
+    // The Mac answered, and said why not ("That only works through Tailscale."): shown where the reading would be.
+    @Published var refused: String?
+    // Nothing to wait for: what to say in place of "Reading…".
+    var noReading: String? { refused ?? (unsupported && value == nil ? "The Mac’s dashboard doesn’t report this yet. It needs an update." : nil) }
     let path: String
     private var misses = MissClock()
+    private var missed = false
+    // The first reading lands as it is, with no fade over the waiting card (the Sound card's slider showed two thumbs
+    // crossing, 12-21).
+    private let firstStill: Bool
+    // Every reading lands as it is: its rows are whole cards in one List cell, which may not grow under an animation.
+    private let still: Bool
     // What the Mac last said, at once: a page or tile drawn with a dash or "Reading…" and filled a second later read as
     // the app loading (designer gate, 2026-11-18; the 11-11 rule: the last reading at once, refreshed quietly).
-    init(_ path: String) {
+    // seedInPose: the build's posed launches keep the last reading too (the Sound card, whose films came up empty).
+    init(_ path: String, seedInPose: Bool = false, firstStill: Bool = false, still: Bool = false) {
         self.path = path
-        if MacConsole.pose.isEmpty, let d = FeedCache.load(path) { value = try? JSONDecoder().decode(T.self, from: d) }
+        self.still = still
+        self.firstStill = firstStill
+        if MacConsole.pose.isEmpty || seedInPose, let d = FeedCache.load(path) { value = try? JSONDecoder().decode(T.self, from: d) }
     }
     func set(_ v: T) { value = v; lastRead = Date(); away = false }
-    func read(_ api: API, query: String = "") async {
+    // Each reading is numbered: one that lands after a newer one is dropped, so a slow answer never puts an old volume
+    // or output back.
+    private var seq = 0, applied = 0
+    // Whether the Mac answered this ask.
+    @discardableResult func read(_ api: API, query: String = "") async -> Bool {
+        seq += 1; let mine = seq
         do {
             let v: T? = try await api.macFeed(path + query)
-            misses.hit(); away = false
-            guard let v else { unsupported = true; return }
+            guard mine > applied else { return true }
+            applied = mine
+            misses.hit(); missed = false; away = false
+            if refused != nil { refused = nil }
+            guard let v else { unsupported = true; return true }
             unsupported = false
-            if v != value { withAnimation(Motion.quick) { value = v } }
+            if still || (value == nil && firstStill) { if v != value { value = v } } else if v != value { withAnimation(Motion.quick) { value = v } }
             lastRead = Date()
+            return true
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {
         } catch is DecodingError {
             // An answer this build can't read is a bridge that doesn't have the feed in this shape: not shown.
             unsupported = value == nil
+        } catch APIError.message(let why) {
+            if refused != why { refused = why }
+            // With an earlier reading on show, it is an old one from here on.
+            if value == nil { misses.hit(); away = false } else if misses.miss() { away = true }
         } catch {
+            missed = true
             if misses.miss() { away = true }
         }
+        return false
     }
-    func loop(_ model: AppModel, every: Double) async {
+    func loop(_ model: AppModel, every: Double, query: String = "") async {
         while !Task.isCancelled {
             // Not under the Mac's screen, which has the link to itself while it's open.
-            if !model.screenOpen { await read(model.api) }
-            try? await Task.sleep(nanoseconds: UInt64((away ? min(every, 4) : every) * 1e9))
+            if !model.screenOpen { await read(model.api, query: query) }
+            // One that didn't come is asked for again soon, not a whole turn later.
+            try? await Task.sleep(nanoseconds: UInt64((away || missed ? min(every, 3) : every) * 1e9))
         }
     }
 }
@@ -299,6 +369,9 @@ extension MacPage {
         case "startup", "startupconfirm": return .startup
         case "actions": return .actions
         case "notifs", "notifsempty": return .notifications
+        case "files", "filesfolder", "filesfetch": return .files
+        case "filesdesktop": return .desktop
+        case "filesdocuments": return .documents
         case let p where p.hasPrefix("upgrade-"): return .upgrade
         default: return nil
         }
@@ -310,17 +383,21 @@ extension MacPage {
 @MainActor
 final class ConsoleSummary: ObservableObject {
     static let shared = ConsoleSummary()
-    let links = FeedReader<LinksFeed>("/api/mac/links")
+    let links = FeedReader<LinksFeed>("/api/mac/links", still: true)
     let fans = FeedReader<FansFeed>("/api/mac/fans")
     let temps = FeedReader<TempsFeed>("/api/mac/temps")
     let updates = FeedReader<UpdatesFeed>("/api/mac/updates")
     let storage = FeedReader<StorageFeed>("/api/mac/storage")
-    let startup = FeedReader<StartupFeed>("/api/mac/startup")
+    let startup = FeedReader<StartupFeed>("/api/mac/startup", still: true)
     // The TV, for the Dashboard's tile (Richard, 2026-11-13: "integrate all work into it including chumby and google tv status").
     let tv = FeedReader<TVGlance>("/api/tv/status")
     // The macOS upgrade as steps, for the Dashboard's card and the Updates tile (MacUpgrade.swift).
     let upgrade = FeedReader<UpgradeFeed>("/api/mac/upgrade")
-    @Published var mp = false
+    // Kept from the last answer, so Control's Actions row is there when the page arrives instead of landing a second
+    // later above Restart and pushing the page down (gate 12-22).
+    @Published var mp = UserDefaults.standard.bool(forKey: "consoleHasActions") {
+        didSet { if mp != oldValue { UserDefaults.standard.set(mp, forKey: "consoleHasActions") } }
+    }
     func readAll(_ api: API) async {
         // Asked again until it answers: a Mac away at the first look mustn't hide Actions for good.
         if !mp { let m = await api.mpAvailable(); if m != mp { mp = m } }
@@ -442,48 +519,66 @@ struct LinkRow: View {
         default: return "circle"
         }
     }
-    var facts: [String] {
-        var f: [String] = []
-        if let e = link.endpoint, !e.isEmpty { f.append(e) }
-        if let u = link.uptime { f.append("up \(Format.span(u))") }
-        if let p = link.pid { f.append("process \(p)") }
-        if let x = link.lastExit, !link.up { f.append("last \(MacConsole.exitText(x))") }
+    // Opened, a row says since when it has run, then the address, the process, the last stop and the last error, all on the
+    // one tap as in build 344 (they went under a second, "Details", on 12-23).
+    var since: String? {
+        guard link.up, let u = link.uptime else { return nil }
+        let d = Date().addingTimeInterval(-u), cal = Calendar.current
+        let time = d.formatted(date: .omitted, time: .shortened)
+        let from = u < 120 ? "Started just now" : cal.isDateInToday(d) ? "Running since \(time)" : cal.isDateInYesterday(d) ? "Running since yesterday, \(time)"
+            : "Running since \(d.formatted(.dateTime.month(.abbreviated).day())), \(time)"
+        return u < 120 ? from : "\(from) · up \(Format.span(u))"
+    }
+    var facts: [(String, String)] {
+        var f: [(String, String)] = []
+        if let e = link.endpoint, !e.isEmpty { f.append(("Address", e)) }
+        if let p = link.pid { f.append(("Process", "\(p)")) }
+        if let x = link.lastExit, !link.up { f.append(("Last stop", MacConsole.exitText(x))) }
+        if let e = link.lastError { f.append(("Last error" + (e.t.map { ", " + Format.ago(ms: $0) } ?? ""), e.text)) }
         return f
     }
     // Addresses, processes, the last error and the Mac's note only on a tap: he reads the state first, the parts behind it
     // when he asks (designer gate, 2026-11-13: "ports, pids and addresses go behind a tap").
     @State private var open = false
     var actions: [String] { (link.can ?? []).filter { $0 != "bringup" } }
-    var more: Bool { !facts.isEmpty || link.lastError != nil || link.note != nil || link.reason != nil || !actions.isEmpty }
+    var more: Bool { !facts.isEmpty || since != nil || link.note != nil || link.reason != nil || !actions.isEmpty }
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: Self.symbol(link.id)).foregroundStyle(.secondary).frame(width: 26).padding(.top, 1)
-            VStack(alignment: .leading, spacing: 3) {
+            // No spacing of its own: what opens brings its room with it, so a shut row is as tall as it was.
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline) {
                     // The separator starts under the name, on every row (CI d9c229c: Chumby proxy's ran full width).
-                    Text(link.name)
+                    Text(link.name).accessibilityIdentifier("link.\(link.id)")
                     Spacer(minLength: 8)
                     HStack(spacing: 6) { Circle().fill(color).frame(width: 8, height: 8); Text(stateWord) }.font(.footnote).foregroundStyle(.secondary)
-                    if more { Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3)).rotationEffect(.degrees(open ? 180 : 0)) }
+                    if more { Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3)).animation(Motion.quick) { $0.rotationEffect(.degrees(open ? 180 : 0)) } }
                 }
-                if let d = link.plainDetail, d != stateWord { Text(d).font(.footnote).foregroundStyle(link.down ? Color.red : Color.secondary).fixedSize(horizontal: false, vertical: true) }
-                if open {
-                    if !facts.isEmpty { Text(facts.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true) }
-                    if let r = link.reason { Text(r).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-                    if let e = link.lastError {
-                        Text("Last error\(e.t.map { " " + Format.ago(ms: $0) } ?? ""): \(e.text)").font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                if let d = link.plainDetail, d != stateWord { Text(d).font(.footnote).foregroundStyle(link.down ? Color.red : Color.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 3) }
+                OpensInPlace(open) {
+                    if let since { Text(since).font(.footnote).foregroundStyle(.secondary).monospacedDigit().padding(.top, 3) }
+                    if let r = link.reason { Text(r).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, since == nil ? 3 : 0) }
+                    if let n = link.note { Text(n).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, since == nil && link.reason == nil ? 3 : 0) }
+                    ForEach(facts, id: \.0) { f in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(f.0).font(.caption).foregroundStyle(.secondary)
+                            Text(f.1).font(.footnote).monospacedDigit().fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        }
+                        .padding(.top, 5)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("link.\(link.id).fact.\(f.0.prefix(10))")
                     }
-                    if let n = link.note { Text(n).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 }
                 // Only what went wrong: a success shows in the row's own state and line, so saying it again was noise
                 // (designer, CI d9c229c), and a failure the row's line already says isn't repeated.
-                if let outcome, !outcome.done, outcome.error != link.detail { OutcomeLine(result: outcome) }
+                if let outcome, !outcome.done, outcome.error != link.detail { OutcomeLine(result: outcome).padding(.top, 3) }
                 // A link that is up keeps its Restart behind the row's tap; one that isn't shows its action at once.
-                if !actions.isEmpty, open || !link.up || busy || asked != nil {
+                OpensInPlace(!actions.isEmpty && (open || !link.up || busy || asked != nil)) {
                     let can = actions
                     HStack(spacing: 8) {
                         ForEach(can, id: \.self) { a in
                             Button(Self.actionName(a, link)) { act(a) }.buttonStyle(.bordered).controlSize(.small).disabled(busy)
+                                .accessibilityIdentifier("link.\(link.id).\(a)")
                                 .modifier(FilmTarget(on: MacConsole.pose == "linkrestartfilm" && link.id == "public" && a == "restart"))
                                 .confirmationDialog("\(Self.actionName(a, link)) \(link.name)?", isPresented: Binding(get: { asked == a }, set: { if !$0, asked == a { dismiss() } }), titleVisibility: .visible) {
                                     Button(Self.actionName(a, link), role: .destructive) { confirm(a) }
@@ -492,7 +587,7 @@ struct LinkRow: View {
                         }
                         if busy { ProgressView().controlSize(.small) }
                     }
-                    .padding(.top, 4)
+                    .padding(.top, 7)
                 }
             }
         }
@@ -501,8 +596,8 @@ struct LinkRow: View {
         .onAppear { if asked != nil || (MacConsole.pose == "linkrestartfilm" && link.id == "public") { open = true } }
         .onChange(of: asked) { _, a in if a != nil { open = true } }
         // The build's film of a row opening: the bridge's, a few seconds after the page is up.
-        .task { if MacConsole.pose == "linkopenfilm", link.id == "bridge" { try? await Task.sleep(nanoseconds: 3_000_000_000); withAnimation(.snappy(duration: 0.25)) { open = true } } }
-        .onTapGesture { if more { withAnimation(.snappy(duration: 0.25)) { open.toggle() } } }
+        .task { if MacConsole.pose == "linkopenfilm", link.id == "bridge" { try? await Task.sleep(nanoseconds: 3_000_000_000); open = true } }
+        .onTapGesture { if more { open.toggle() } }
         .accessibilityAction(named: open ? "Fewer details" : "More details") { open.toggle() }
         .modifier(OwnSeparator(first: first))
     }
@@ -536,7 +631,7 @@ struct FilmTarget: ViewModifier {
 
 struct LinksView: View {
     let model: AppModel
-    @StateObject private var feed = FeedReader<LinksFeed>("/api/mac/links")
+    @StateObject private var feed = FeedReader<LinksFeed>("/api/mac/links", still: true)
     @State private var busy: Set<String> = []
     @State private var outcomes: [String: MacActionResult] = [:]
     @State private var asking: (link: MacLink, action: String)?
@@ -566,6 +661,7 @@ struct LinksView: View {
                    confirm: { a in asking = nil; run(l, a) },
                    dismiss: { asking = nil },
                    question: { Self.question(l, $0) })
+                .frame(maxHeight: .infinity, alignment: .top)
                 .place(l.id)
                 .ownSeparatorRow()
             }
@@ -601,7 +697,7 @@ struct LinksView: View {
                 }
             }
         } else if feed.value == nil, !feed.away {
-            Section { HStack { ProgressView(); Text("Reading the links…").foregroundStyle(.secondary) } }
+            Section { ReadingRow("Reading the links…", why: feed.noReading) }
         }
     }
     var body: some View {
@@ -690,7 +786,7 @@ struct LinksView: View {
                 bridgeRestartAt = nil
                 shown = back ? MacActionResult(ok: true, say: "The Mac dashboard restarted and is answering") : MacActionResult(ok: false, error: "The Mac dashboard hasn’t come back within a minute. Check Everything.")
             }
-            withAnimation(Motion.quick) { outcomes[l.id] = shown }
+            outcomes[l.id] = shown
             await feed.read(model.api, query: "?fresh")
         }
     }
@@ -822,8 +918,8 @@ struct FansView: View {
                 }
             }
             fanControl(f.control)
-        } else if fans.unsupported == false, !fans.away {
-            Section { HStack { ProgressView(); Text("Reading the fan…").foregroundStyle(.secondary) } }
+        } else if !fans.away {
+            Section { ReadingRow("Reading the fan…", why: fans.noReading) }
         }
     }
     // The slowest speed: how slow the fan may go, never how fast. Automatic is always there and needs no asking, nor does
@@ -978,22 +1074,68 @@ struct CommandRow: View {
 
 struct UpdatesView: View {
     let model: AppModel
+    // On the macOS & updates page (flatten 12-22): its sections only, the install being that page's own Upgrade steps.
+    var embedded = false
+    // On that page, the version already named as waiting above (the Upgrade card's, or Details'): not listed again.
+    var said: String? = nil
     @StateObject private var feed = FeedReader<UpdatesFeed>("/api/mac/updates")
     @State private var checking = false
     @State private var askBrew = false
     @State private var brewOutcome: MacActionResult?
+    @State private var brewAsked = false
 
+    // Asked, and what came of it, from the Mac's own word: its time of the last check moves only once Apple has answered.
+    @State private var checked: String?
+    @State private var checkFail: String?
+    private func checkNow() {
+        guard !checking else { return }
+        checking = true; checkFail = nil
+        let before = feed.value?.macos.checkedAt ?? 0
+        Task {
+            let asked = Date()
+            var heard = false, answer: String?
+            // softwareupdate takes the Mac seconds, up to three minutes; its page reads on meanwhile.
+            while Date().timeIntervalSince(asked) < 190, !Task.isCancelled {
+                // Asked until the Mac has taken it (an ask under way takes in a second one), then only looked at.
+                let landed = await feed.read(model.api, query: heard ? "" : "?check=1")
+                if landed, let m = feed.value?.macos {
+                    heard = true
+                    if m.error != nil, m.checking != true { break }   // said on its own line
+                    if (m.checkedAt ?? 0) > before, m.checking != true { answer = m.pending?.isEmpty == false ? "Checked: an update is waiting" : "Checked: nothing new"; break }
+                } else if !heard, Date().timeIntervalSince(asked) > 45 { break }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+            withAnimation(Motion.quick) {
+                checking = false; checked = answer
+                if !heard { checkFail = "Not checked: the Mac didn’t answer. Try again in a moment." }
+                else if answer == nil, feed.value?.macos.error == nil { checkFail = "The Mac was asked, but Apple hasn’t answered it yet." }
+            }
+            guard answer != nil else { return }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            withAnimation(Motion.quick) { checked = nil }
+        }
+    }
+    // The Mac's own line on the risk; on the macOS page, without its sentence sending him to the macOS page.
+    private func risk(_ m: UpdatesFeed.MacOS) -> String {
+        let t = Self.plain(m.risk ?? "A macOS update removes the OpenCore root patches.")
+        guard embedded else { return t }
+        return t.components(separatedBy: ". ").filter { !$0.contains("macOS page") && !$0.contains("macOS tab") }.joined(separator: ". ").trimmingCharacters(in: CharacterSet(charactersIn: ". ")) + ". Installed from here, they’re put back after."
+    }
     // One name for it on every page (designer gate, 2026-11-14: "OCLP" here, the full name beside it).
     static func plain(_ t: String) -> String { t.replacingOccurrences(of: "OCLP", with: "OpenCore Legacy Patcher") }
     @ViewBuilder var macosSection: some View {
         if let u = feed.value {
             let m = u.macos
+            // Every row the Updates page had, on this page too (12-23): what is installed, what waits, the risk, and Check now,
+            // which only looks and never restarts the Mac. Merged, they had gone as said elsewhere on the page.
+            let pending = m.pending ?? []
             Section {
                 LabeledContent("Installed", value: "macOS \(m.current)")
-                if let p = m.pending {
-                    // A plain state word, not a green sentence.
-                    if p.isEmpty { LabeledContent("Update waiting", value: "None") }
-                    ForEach(p) { x in
+                if m.pending != nil {
+                    // A plain state word, not a green sentence. With nothing from Software Update, what the Upgrade card or
+                    // Details names as waiting, so "None" never sits under "Waiting 26.7.3".
+                    if pending.isEmpty { LabeledContent("Update waiting", value: said.map { "macOS \($0)" } ?? "None") }
+                    ForEach(pending) { x in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(x.label)
                             Text([x.version.map { "Version \($0)" }, x.size, x.restart == true ? "restarts the Mac" : nil].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
@@ -1003,23 +1145,45 @@ struct UpdatesView: View {
                     HStack { ProgressView().controlSize(.small); Text("Asking Apple…").foregroundStyle(.secondary) }
                 }
                 if let e = m.error { FailText("The last check didn’t finish: \(e)") }
-                LabeledContent("Installs by itself", value: m.autoInstall == true ? "Yes" : "No")
-                Button {
-                    checking = true
-                    Task { await feed.read(model.api, query: "?check=1"); try? await Task.sleep(nanoseconds: 1_000_000_000); checking = false }
-                } label: { HStack { Text(m.checking == true || checking ? "Checking…" : "Check now"); Spacer(); if m.checking == true || checking { ProgressView().controlSize(.small) } } }
-                .disabled(m.checking == true || checking)
-                // Only with something to install: with nothing waiting it led nowhere (designer, CI d9c229c).
-                if m.pending?.isEmpty == false {
-                    Button { model.macPage = nil; model.showMacOS() } label: { HStack { Text("Install from the macOS page"); Spacer(); RowChevron() } }
+                LabeledContent("Installs by itself", value: byItself(m.autoInstall == true))
+                Button { checkNow() } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(m.checking == true || checking ? "Checking…" : checked ?? "Check now").foregroundStyle(checked == nil && !checking && m.checking != true ? AnyShapeStyle(macBlue) : AnyShapeStyle(.secondary))
+                            Spacer()
+                            if m.checking == true || checking { ProgressView().controlSize(.small) }
+                        }
+                        Text("Asks Apple what’s new. Never restarts the Mac.").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
                 }
-            } header: { Text("macOS") } footer: {
+                .buttonStyle(.plain)
+                .allowsHitTesting(m.checking != true && !checking && checked == nil)
+                .accessibilityIdentifier("macos.checknow")
+                if let checkFail { FailText(checkFail) }
+                // Only with something to install: with nothing waiting it led nowhere (designer, CI d9c229c).
+                if m.pending?.isEmpty == false, !embedded {
+                    Button { model.macPage = .macos } label: { HStack { Text("Install from the macOS page"); Spacer(); RowChevron() } }
+                }
+            } header: { Text(embedded ? "macOS updates" : "macOS") } footer: {
                 // The one footnote on the page, and only when an update is waiting: the risk is about installing it.
-                if m.pending?.isEmpty == false { Text(Self.plain(m.risk ?? "")) }
+                if !pending.isEmpty || said != nil { Text(risk(m)) }
             }
+        } else if !feed.away, embedded {
+            // The two cards' own shapes while the first reading comes, so the log under them stays put (gate A 12-23 #10).
+            Section {
+                if let why = feed.noReading { Text(why).foregroundStyle(.secondary) } else { LabeledContent("Installs by itself", value: "Yes").redacted(reason: .placeholder) }
+            } header: { Text("macOS updates") }
         } else if !feed.away {
-            Section { HStack { ProgressView(); Text("Reading what’s installed…").foregroundStyle(.secondary) } }
+            Section { ReadingRow("Reading what’s installed…", why: feed.noReading) }
+        } else if embedded {
+            // Something always there on the merged page, to carry its reads (see body).
+            Section { AwayLabel().foregroundStyle(.secondary) } header: { Text("macOS updates") }
         }
+    }
+    func loop() async {
+        if MacConsole.pose == "updateswaiting" { feed.set(Self.posed); return }
+        await feed.loop(model, every: 15)
     }
     @ViewBuilder var oclpSection: some View {
         if let o = feed.value?.oclp {
@@ -1041,7 +1205,17 @@ struct UpdatesView: View {
             }
         }
     }
+    // The Mac's own nightly update service installs, whatever macOS's switch says: "No" sat under "The 3:30 AM install
+    // failed, 2 of 4 tries" (gate A 12-23 #10).
+    func byItself(_ macOS: Bool) -> String {
+        guard embedded, let up = model.status?.upgrade, up.installed else { return macOS ? "Yes" : "No" }
+        // Given up, by the service's own status line or the upgrade's: the card above says "Not tried again until you start it".
+        return up.status.uppercased().contains("BLOCKED") || ConsoleSummary.shared.upgrade.value?.agent?.blocked == true ? "Not until you start it" : "Each night, 3:30 AM"
+    }
     @ViewBuilder var brewSection: some View {
+        if feed.value == nil, !feed.away, feed.noReading == nil, embedded {
+            Section("Apps that update themselves") { LabeledContent("Tailscale", value: "1.0.0").redacted(reason: .placeholder) }
+        }
         if let u = feed.value {
             if let b = u.brew {
                 Section {
@@ -1053,10 +1227,15 @@ struct UpdatesView: View {
                     if let j = b.job, j.state == "running" { HStack { ProgressView().controlSize(.small); Text("Upgrading…").foregroundStyle(.secondary) } }
                     else if let j = b.job { OutcomeLine(result: MacActionResult(ok: j.state == "done", say: j.say, error: j.say)) }
                     if let list = b.outdated, !list.isEmpty, b.job?.state != "running" {
-                        Button("Upgrade \(list.count == 1 ? list[0].name : "\(list.count) packages")…") { askBrew = true }
+                        Button { askBrew = true } label: {
+                            HStack { Text("Upgrade \(list.count == 1 ? list[0].name : "\(list.count) packages")…"); if brewAsked { Spacer(minLength: 8); ProgressView().controlSize(.small) } }
+                        }
+                            .disabled(brewAsked)
                             .confirmationDialog("Upgrade Homebrew’s packages?", isPresented: $askBrew, titleVisibility: .visible) {
                                 Button("Upgrade") {
+                                    brewAsked = true; brewOutcome = nil
                                     Task {
+                                        defer { brewAsked = false }
                                         do { brewOutcome = try await model.api.macDo("/api/mac/updates/brew", ["confirm": true]) }
                                         catch { brewOutcome = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer; it’s not known whether the upgrade started." : AppModel.say(error)) }
                                         await feed.read(model.api)
@@ -1078,16 +1257,22 @@ struct UpdatesView: View {
         }
     }
     var body: some View {
-        ConsolePage(title: "Updates", place: "macupdates", away: feed.away, lastRead: feed.lastRead) {
-            macosSection
-        } right: {
-            oclpSection
-            brewSection
+        Group {
+            if embedded {
+                // The reads ride on the first section alone: on a group of sections a modifier lands on each one.
+                macosSection.taskInFront { await loop() }
+                oclpSection
+                brewSection
+            } else {
+                ConsolePage(title: "Updates", place: "macupdates", away: feed.away, lastRead: feed.lastRead) {
+                    macosSection
+                } right: {
+                    oclpSection
+                    brewSection
+                }
+            }
         }
-        .taskInFront {
-            if MacConsole.pose == "updateswaiting" { feed.set(Self.posed); return }
-            await feed.loop(model, every: 15)
-        }
+        .modifier(OptionalTask(on: !embedded, run: loop))
     }
     static let posed = UpdatesFeed(t: 0, macos: .init(current: "26.7.2 (25G332)", checkedAt: Date().timeIntervalSince1970 * 1000 - 2 * 3_600_000, checking: false, pending: [.init(label: "macOS Tahoe 26.7.3", version: "26.7.3", size: "1.9 GB", restart: true)], error: nil, autoInstall: false, command: "softwareupdate --install --all --restart", risk: "A macOS update removes the OpenCore root patches. Updates go through the macOS page, which patches again after."),
                                    oclp: .init(installed: "3.0.0", latest: "3.0.0-rc.5", latestPre: true, newer: false, patchedFor: "26.7.2", patchedAt: nil, patches: "HEALTHY: macOS 26.7.2 (25G332), OCLP 3.0.0", healthy: true, command: "open -a OpenCore-Patcher"),
@@ -1179,7 +1364,7 @@ struct StorageView: View {
                 }
             } header: { Text("Volumes") }
         } else if !feed.away {
-            Section { HStack { ProgressView(); Text("Reading the disks…").foregroundStyle(.secondary) } }
+            Section { ReadingRow("Reading the disks…", why: feed.noReading) }
         }
     }
     @ViewBuilder var home: some View {
@@ -1264,7 +1449,7 @@ struct StartupRow: View {
     }
     static func word(_ a: String) -> String { ["start": "Start", "stop": "Stop", "restart": "Restart", "enable": "Enable", "disable": "Disable"][a] ?? a }
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 Text(Self.name(item)).lineLimit(2)
                 Spacer(minLength: 8)
@@ -1277,21 +1462,22 @@ struct StartupRow: View {
             // A second line only for what "Running" doesn't say: a running item's "Kept running · starts at login" repeated it
             // (designer gate, 2026-11-14), so a running one has none here and the facts come on its tap.
             let plain = item.running ? "" : [item.keepAlive == true ? "Meant to keep running" : nil, item.runAtLoad == true ? "starts at login" : nil, item.lastExit.flatMap { $0 != 0 ? "last \(MacConsole.exitText($0))" : nil }].compactMap { $0 }.joined(separator: " · ")
-            if !plain.isEmpty { Text(plain.prefix(1).uppercased() + plain.dropFirst()).font(.footnote).foregroundStyle(.secondary) }
+            if !plain.isEmpty { Text(plain.prefix(1).uppercased() + plain.dropFirst()).font(.footnote).foregroundStyle(.secondary).padding(.top, 3) }
             // The Mac's own label, its command line and process number only on a tap.
-            if open {
+            OpensInPlace(open) {
+                Color.clear.frame(height: 0)
                 if item.running { let w = [item.keepAlive == true ? "Kept running" : nil, item.runAtLoad == true ? "starts at login" : nil].compactMap { $0 }.joined(separator: " · "); if !w.isEmpty { Text(w.prefix(1).uppercased() + w.dropFirst()).font(.footnote).foregroundStyle(.secondary) } }
                 Text(item.label).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 if let p = item.program, !p.isEmpty { Text(p).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(3) }
-                if let pid = item.pid { Text("Process \(pid)").font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
+                if let pid = item.pid { Text(verbatim: "Process \(pid)").font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
             }
-            if let outcome { OutcomeLine(result: outcome) }
-            if open, !item.mine, let c = item.command {
-                Text("Changing it needs the Mac’s password, at the Mac.").font(.footnote).foregroundStyle(.secondary)
-                CommandRow(command: c)
+            if let outcome { OutcomeLine(result: outcome).padding(.top, 3) }
+            OpensInPlace(open && !item.mine && item.command != nil) {
+                Text("Changing it needs the Mac’s password, at the Mac.").font(.footnote).foregroundStyle(.secondary).padding(.top, 3)
+                if let c = item.command { CommandRow(command: c) }
             }
             // The actions come with the tap, not thirteen capsules at once.
-            if !actions.isEmpty, open || busy || asked != nil || askedAgain != nil {
+            OpensInPlace(!actions.isEmpty && (open || busy || asked != nil || askedAgain != nil)) {
                 HStack(spacing: 8) {
                     ForEach(actions, id: \.self) { a in
                         Button(Self.word(a)) { ask(a) }.buttonStyle(.bordered).controlSize(.small).disabled(busy)
@@ -1306,12 +1492,12 @@ struct StartupRow: View {
                     }
                     if busy { ProgressView().controlSize(.small) }
                 }
-                .padding(.top, 3)
+                .padding(.top, 6)
             }
         }
         .padding(.vertical, 3)
         .contentShape(Rectangle())
-        .onTapGesture { withAnimation(.snappy(duration: 0.25)) { open.toggle() } }
+        .onTapGesture { open.toggle() }
         .onChange(of: asked) { _, a in if a != nil { open = true } }
         .onAppear { if asked != nil { open = true } }
         .accessibilityAction(named: open ? "Fewer details" : "More details") { open.toggle() }
@@ -1320,7 +1506,7 @@ struct StartupRow: View {
 
 struct StartupView: View {
     let model: AppModel
-    @StateObject private var feed = FeedReader<StartupFeed>("/api/mac/startup")
+    @StateObject private var feed = FeedReader<StartupFeed>("/api/mac/startup", still: true)
     @State private var busy: Set<String> = []
     @State private var outcomes: [String: MacActionResult] = [:]
     @State private var asking: (item: StartupItem, action: String)?
@@ -1352,7 +1538,7 @@ struct StartupView: View {
                     Text("Stop lasts until the next login; Disable keeps it from starting at login. What this app reaches the Mac through, and what keeps the Mac awake, can’t be stopped from here.")
                 }
             } else if !feed.away {
-                Section { HStack { ProgressView(); Text("Reading what starts with the Mac…").foregroundStyle(.secondary) } }
+                Section { ReadingRow("Reading what starts with the Mac…", why: feed.noReading) }
             }
         } right: {
             if feed.value != nil {
@@ -1388,7 +1574,7 @@ struct StartupView: View {
             do { r = try await model.api.macDo("/api/mac/startup/action", ["label": i.label, "action": a, "confirm": true, "confirmProtected": protectedOK]) }
             catch { r = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer, so it’s not known whether that happened. This page checks again by itself." : AppModel.say(error)) }
             busy.remove(i.label)
-            withAnimation(Motion.quick) { outcomes[i.label] = r }
+            outcomes[i.label] = r
             await feed.read(model.api, query: "?fresh")
         }
     }
@@ -1408,4 +1594,13 @@ struct StartupView: View {
             StartupItem(label: "com.dortania.opencore-legacy-patcher.auto-patch", kind: "agent", domain: "system", path: "/Library/LaunchAgents/com.dortania.opencore-legacy-patcher.auto-patch.plist", program: "/Library/Application Support/Dortania/OpenCore-Patcher.app/Contents/MacOS/OpenCore-Patcher --patch_sys_vol", loaded: true, pid: nil, lastExit: 0, runAtLoad: true, keepAlive: false, interval: nil, disabled: false, protected: nil, editable: false, command: "sudo launchctl bootout gui/501/com.dortania.opencore-legacy-patcher.auto-patch"),
         ])
     }()
+}
+
+// A page's reads, unless it's embedded in another page that runs them on one of its sections.
+struct OptionalTask: ViewModifier {
+    let on: Bool
+    let run: () async -> Void
+    func body(content: Content) -> some View {
+        if on { content.taskInFront { await run() } } else { content }
+    }
 }

@@ -56,6 +56,10 @@ const consoleState = { running: true, frontmost: true, fullscreen: true, page: '
 let filmAt = 0, filmAsked = 0, cycleAt = 0, cycleAsked = 0;
 const clocks = {};
 let pressed9061 = { n: 0, playing: true, vol: 50, lyricsOff: false, pos: 74, posAt: 0 }, last9061 = 0;   // back to the first song after 8 s without a read (a new film)
+const coverAsked = { n: 0, at: 0 }, soundNow = { level: 62, muted: false, out: '' };
+// 12-11, Keep Playing on Mac: 9071 AirPlay paused in the session (a FaceTime call), the Mac takes it on a press and hands it
+// back on the next; 9072 the Mac already playing it. Back to the start after 8 s without a read (a new film).
+let tk9071 = { mode: 'paused', at: 0, pos: 83.4 }, last9071 = 0;   // back to the first song after 8 s without a read (a new film)
 module.exports = (q, s) => {
   const u = new URL(q.url, 'http://x');
   // Music on the Mac (the Dashboard's Music section), one state per port (ci/mock-chumby.js listens on each):
@@ -63,7 +67,11 @@ module.exports = (q, s) => {
   // 9064 lyrics on, a long real song title, and a press the Mac takes 40 s to answer ("Asking the Mac…");
   // 9065 lyrics off, and a press the Mac refuses (its answer in the footer); 9066 below. Any other port: lyrics off.
   const mp = q.socket.localPort;
-  if (mp === 9061 && u.pathname === '/api/mac/music/session') { if (Date.now() - last9061 > 8000) pressed9061 = { n: 0, playing: true, vol: 50, lyricsOff: false, pos: 74, posAt: Date.now() }; last9061 = Date.now(); }
+  if (mp === 9061 && u.pathname === '/api/mac/music/session') { if (Date.now() - last9061 > 8000) pressed9061 = { n: 0, playing: true, vol: 50, lyricsOff: false, pos: 74, posAt: Date.now() }; last9061 = Date.now();
+    // Round 6: End Session ends it, as the Mac does: disconnecting for 1.5 s, ended with the speaker free, then nothing playing.
+    const e = pressed9061.ended && Date.now() - pressed9061.ended;
+    if (e && q.method === 'GET') { s.end(JSON.stringify(e < 1500 ? { on: false, phase: 'ending', ending: { why: 'asked', speaker: 'HK Invoke_C20142' } } : e < 12000 ? { on: false, phase: 'ended', ended: { why: 'asked', speaker: 'HK Invoke_C20142', speakerFree: true, ago: Math.round(e / 1000) } } : { on: false, phase: 'idle' })); return true; }
+  }
   const tick9061 = () => { const t = Date.now(); if (pressed9061.playing && pressed9061.posAt) pressed9061.pos += (t - pressed9061.posAt) / 1000; pressed9061.posAt = t; };
   if (mp === 9061) tick9061();
   const lyricsOn = mp >= 9061 && mp <= 9064;
@@ -87,18 +95,46 @@ module.exports = (q, s) => {
   const sessionNow = {
     // 12-02: as the bridge answers now for AirPlay from his iPhone: the Console's own lyrics (phase "airplay"), the
     // phone's remote offered (play/pause and skips reach it), the Mac's volume set by the phone's.
-    9061: on({ song: { ...song, title: pressed9061.n ? 'Second Song' : song.title, artist: pressed9061.n ? 'Another Artist' : song.artist, cover: pressed9061.n ? 'http://127.0.0.1:9002/poster.png' : song.cover, position: +pressed9061.pos.toFixed(1), playing: pressed9061.playing }, phase: 'airplay', music: 'airplay', lyrics: false, lyricsOff: pressed9061.lyricsOff, airplay: true, remote: true, sender: 'An iPhone', volume: { level: pressed9061.vol, of: 'mac' } }),
+    9061: on({ song: { ...song, title: pressed9061.n ? 'Second Song' : song.title, artist: pressed9061.n ? 'Another Artist' : song.artist, cover: pressed9061.n ? 'http://127.0.0.1:9002/poster.png' : song.cover, position: +pressed9061.pos.toFixed(1), playing: pressed9061.playing }, phase: 'airplay', music: 'airplay', lyrics: false, lyricsOff: pressed9061.lyricsOff, airplay: true, remote: true, sender: 'An iPhone', volume: { level: pressed9061.vol, of: 'mac' }, ...(pressed9061.speakerOff ? { speakerConnected: false, speakerState: 'released' } : {}) }),
     9062: on({ phase: 'connecting', elapsed: 4, speakerConnected: false, speakerState: 'connecting', music: null, lyrics: false, song: { ...song, position: 3 } }),
     9063: on({ phase: 'lyrics', speakerConnected: false, speakerState: 'off', speakerSay: 'Couldn’t reach HK Invoke_C20142: it’s off, out of range or playing for another device.' }),
     9064: on({ song: { ...song, title: 'Everything Now (Continued) [Live at Madison Square Garden, New York, 2018] – 2024 Remaster', artist: 'Arcade Fire', cover: 'http://127.0.0.1:9002/square.png' } }),   // a pale cover (12-05 gate: white type on a light sleeve)
     9065: on({ song: { ...song, playing: false }, phase: 'lyrics' }),
     9067: { on: false, phase: 'ended', ended: { why: 'the AirPlay session closed', speaker: 'HK Invoke_C20142', speakerFree: true, ago: 3 } },
+    // 9091 (12-14): a cover the Mac fails twice before it has it, as it did for his AirPlay songs; the card must get it.
+    9091: on({ song: { ...song, cover: '/api/mac/airplay/cover?flaky=1' } }),
     9068: on({ phase: 'airplay', music: 'airplay', lyrics: false, airplay: true, remote: false, sender: 'Living Room iPad', volume: { level: 50, of: 'mac' } }),
   }[mp] || { on: false, phase: 'idle' };
   // 9069: a whole session in about a minute, for the film: connecting 0–8 s, finding the song 8–12, lyrics 12–55,
   // ending 55–59, ended after.
   // 9070: nothing playing for 15 s, a session with lyrics 15–40 s, then nothing again: the Dashboard's Music rows come
   // in and go, for the Mac Pro film (gate on macpro-polish-1202).
+  if (u.pathname === '/api/mac/airplay/cover' && mp === 9091) {
+    if (Date.now() - coverAsked.at > 30000) coverAsked.n = 0;
+    coverAsked.at = Date.now();
+    if (++coverAsked.n <= 2) { s.statusCode = 503; s.end(); return true; }
+    require('http').get('http://127.0.0.1:9002/art.png', r => { s.setHeader('content-type', 'image/png'); r.pipe(s); }).on('error', () => { s.statusCode = 502; s.end(); });
+    return true;
+  }
+  if (mp === 9071 || mp === 9072) {
+    if (mp === 9071 && u.pathname === '/api/mac/music/session' && Date.now() - last9071 > 8000) tk9071 = { mode: 'paused', at: Date.now(), pos: 83.4 };
+    if (mp === 9071 && u.pathname === '/api/mac/music/session') last9071 = Date.now();
+    const st9071 = mp === 9072 ? { mode: 'mac', at: (clocks[mp] || { t0: Date.now() }).t0, pos: 83.4 } : tk9071;
+    const pos = st9071.pos + (st9071.mode === 'paused' ? 0 : (Date.now() - st9071.at) / 1000);
+    const tsong = { title: 'Sk8er Boi', artist: 'Avril Lavigne', duration: 204, cover: 'http://127.0.0.1:9002/art.png', position: +pos.toFixed(1) };
+    if (u.pathname === '/api/mac/music/session' && q.method === 'GET') {
+      const v = st9071.mode === 'mac'
+        ? on({ phase: 'playing', music: 'playing', lyrics: false, airplay: false, remote: false, sender: 'An iPhone', song: { ...tsong, playing: true, from: 'mac' }, volume: { level: 62, of: 'mac' }, takeover: { title: 'Sk8er Boi', artist: 'Avril Lavigne', storeId: '1440840000', since: st9071.at }, canTakeover: false })
+        : on({ phase: 'airplay', music: 'airplay', lyrics: false, airplay: true, remote: true, sender: 'An iPhone', song: { ...tsong, playing: st9071.mode === 'phone', from: 'airplay' }, volume: { level: 62, of: 'mac' }, takeover: null, canTakeover: st9071.mode === 'paused' });
+      s.end(JSON.stringify(v)); return true;
+    }
+    if (q.method === 'POST' && mp === 9071 && u.pathname === '/api/mac/music/takeover') {
+      console.log('mac music takeover'); setTimeout(() => { tk9071 = { mode: 'mac', at: Date.now(), pos }; s.end(JSON.stringify({ ok: true, say: '“Sk8er Boi” plays on the Mac from 1:23.' })); }, 2200); return true;
+    }
+    if (q.method === 'POST' && u.pathname === '/api/mac/music/handback') {
+      console.log('mac music handback'); setTimeout(() => { if (mp === 9071) tk9071 = { mode: 'phone', at: Date.now(), pos }; s.end(JSON.stringify({ ok: true, say: 'The Mac paused.', title: 'Sk8er Boi', artist: 'Avril Lavigne', position: +pos.toFixed(2), storeId: '1440840000' })); }, 600); return true;
+    }
+  }
   if (u.pathname === '/api/mac/music/session' && q.method === 'GET' && mp === 9070) {
     if (!cycleAt || Date.now() - cycleAsked > 60000) cycleAt = Date.now(); cycleAsked = Date.now();
     const t = (Date.now() - cycleAt) / 1000;
@@ -123,6 +159,13 @@ module.exports = (q, s) => {
       setTimeout(() => s.end(JSON.stringify({ ok: true, via: 'sender' })), 400); });
     return true;
   }
+  // Round 6: the speaker let go (and connected again), and End Session, change what 9061 says. 9065 refuses both.
+  if (q.method === 'POST' && (u.pathname === '/api/mac/music/speaker' || u.pathname === '/api/mac/music/session') && mp === 9061) {
+    let b = ''; q.on('data', c => b += c); q.on('end', () => { let j = {}; try { j = JSON.parse(b); } catch {}
+      if (u.pathname.endsWith('speaker')) pressed9061.speakerOff = j.on === false; else if (j.on === false) pressed9061.ended = Date.now();
+      console.log('mac music', u.pathname.split('/').pop(), j.on); setTimeout(() => s.end(JSON.stringify({ ok: true })), 900); });
+    return true;
+  }
   // 9061's volume and Lyrics as the bridge keeps them (12-05): each send is logged, so the film's log shows how often the
   // slider sent while it moved.
   if (q.method === 'POST' && (u.pathname === '/api/mac/music/volume' || u.pathname === '/api/mac/music/lyrics') && mp === 9061) {
@@ -137,10 +180,14 @@ module.exports = (q, s) => {
     s.end(JSON.stringify({ ok: true })); return true;
   }
   if (u.pathname === '/api/mac/music/now') { if (mp === 9066) { setTimeout(() => s.end(JSON.stringify(musicNow)), 8000); return true; } s.end(JSON.stringify(musicNow)); return true; }
-  if (u.pathname === '/api/mac/audio') { s.end(JSON.stringify({ outputs: [{ id: 'hk', name: 'HK Invoke_C20142', connected: lyricsOn && mp !== 9063 }, { id: 'mbp', name: 'Mac Pro Speakers', connected: false }], preferred: 'hk' })); return true; }
+  // 12-14: as the bridge answers now, with kinds, the current output and the volume (Control's Sound card).
+  if (u.pathname === '/api/mac/audio') { const hk = lyricsOn && mp !== 9063; s.end(JSON.stringify({ outputs: [{ id: 'hk', name: 'HK Invoke_C20142', kind: 'bluetooth', paired: true, connected: hk || soundNow.out === 'hk', current: (hk || soundNow.out === 'hk') && soundNow.out !== 'mbp' }, { id: 'mbp', name: 'Mac Pro Speakers', kind: 'builtin', connected: true, current: !(hk || soundNow.out === 'hk') || soundNow.out === 'mbp' }], preferred: 'hk', volume: { level: soundNow.level, muted: soundNow.muted } })); return true; }
+  // Picking an output (12-22 flatten: each output is a row): switched after a short wait, as the Mac does, and back 20 s later so later shots see the usual outputs.
+  if (q.method === 'POST' && u.pathname === '/api/mac/audio/select') { let b = ''; q.on('data', c => { b += c; }); q.on('end', () => { let j = {}; try { j = JSON.parse(b); } catch {} soundNow.out = j.id || ''; setTimeout(() => { soundNow.out = ''; }, 20000); setTimeout(() => s.end(JSON.stringify({ ok: true, done: true })), 900); }); return true; }
+  if (q.method === 'POST' && u.pathname === '/api/mac/audio/volume') { let b = ''; q.on('data', c => { b += c; }); q.on('end', () => { let j = {}; try { j = JSON.parse(b); } catch {} if (j.level != null) soundNow.level = j.level; if (typeof j.muted === 'boolean') soundNow.muted = j.muted; setTimeout(() => s.end(JSON.stringify({ ok: true, volume: { level: soundNow.level, muted: soundNow.muted } })), 250); }); return true; }
   if (q.method === 'POST' && (u.pathname === '/api/mac/music/session' || u.pathname.startsWith('/api/mac/audio/'))) {
     if (mp === 9064) { setTimeout(() => s.end(JSON.stringify({ ok: true })), 40000); return true; }
-    if (mp === 9065) { s.end(JSON.stringify({ ok: false, say: 'Apple Music didn’t open on the Mac. Try again in a moment.' })); return true; }
+    if (mp === 9065) { s.end(JSON.stringify({ ok: false, say: 'The Mac didn’t end it. Try again.' })); return true; }
     s.end(JSON.stringify({ ok: true })); return true;
   }
   if (u.pathname === '/api/mac/console' && q.method === 'GET') { s.end(JSON.stringify(lyricsOn ? { ...consoleState, frontmost: false } : consoleState)); return true; }
@@ -207,6 +254,9 @@ module.exports = (q, s) => {
   if (q.method === 'POST' && u.pathname.startsWith('/api/mac/') && u.pathname.endsWith('/action')) { s.end(JSON.stringify({ ok: true, say: 'Restarted (now process 51234)' })); return true; }
   const f = feeds[u.pathname];
   if (!f) return false;
-  s.end(JSON.stringify(f()));
+  const v = f();
+  // 9026's nightly install has given up (its status line says BLOCKED), so its upgrade says the same.
+  if (mp === 9026 && u.pathname === '/api/mac/upgrade') v.agent = { ...v.agent, attempts: 4, blocked: true };
+  s.end(JSON.stringify(v));
   return true;
 };

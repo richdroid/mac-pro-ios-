@@ -16,12 +16,16 @@ final class AppSends: ObservableObject {
     let queue = SendQueue(base: { URL(string: SavedAddress.value).flatMap { $0.host == nil ? nil : $0 } })
     @Published var recent: [SentFile] = []
     @Published var recentFailed = false
+    private static let recentKey = "files-recent"
     private var misses = MissClock()
     #if canImport(UIKit)
     private var background: UIBackgroundTaskIdentifier = .invalid
     #endif
     private var watching: Any?
     private init() {
+        // Sent recently as last read, so Control arrives whole: read only after it opened, the card landed late and pushed
+        // Passwords and Sound 250 pt down (gate 12-15, sound-portrait 11.8 s).
+        if let d = FeedCache.load(Self.recentKey), let r = try? JSONDecoder().decode([SentFile].self, from: d) { recent = r }
         // A sent file joins the recent list once its tick has been seen; its row then leaves the sends in flight.
         queue.onSent = { [weak self] job in
             Task { @MainActor in
@@ -46,7 +50,10 @@ final class AppSends: ObservableObject {
 
     func loadRecent() async {
         guard let base = queue.base() else { return }
-        do { recent = try await MacFiles.recent(base); misses.hit(); recentFailed = false }
+        do {
+            let r = try await MacFiles.recent(base); misses.hit(); recentFailed = false
+            if r != recent { recent = r; if let d = try? JSONEncoder().encode(r) { FeedCache.save(Self.recentKey, d) } }
+        }
         catch is CancellationError {}
         catch { if misses.miss() { recentFailed = true } }
     }
@@ -142,8 +149,22 @@ struct SendSection: View {
                 SendJobRow(job: job, retry: { queue.retry(job) }, tint: macBlue, remove: { withAnimation(Motion.quick) { queue.remove(job) } })
                     .transition(.opacity)
             }
-        } header: { Text("Send to Mac") } footer: {
-            Text("Files land in Downloads › From iPhone on the Mac. In other apps, Share › Send to Mac Pro does the same.")
+            // The other way: the Mac's Downloads, Desktop and Documents, each file to look at or share on the iPhone
+            // (macpro-remote-1214), as Finder's sidebar has them.
+            ForEach(MacFolder.places, id: \.id) { p in
+                Button { model.macPage = p.id == "desktop" ? .desktop : p.id == "documents" ? .documents : .files } label: {
+                    HStack {
+                        Label { Text(p.name).foregroundStyle(Color.primary) } icon: { Image(systemName: p.symbol) }
+                        Spacer(minLength: 8)
+                        RowChevron()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .disabled(route == "public link")
+                .accessibilityIdentifier("files.open.\(p.id)")
+            }
+        } header: { Text("Files") } footer: {
+            Text("Sent files land in Downloads › From iPhone on the Mac. In other apps, Share › Send to Mac Pro does the same.")
         }
         // Only while Control is the tab in front (CI 1bed5e1: three /api/files/recent in 40 s on Status after a visit).
         .taskInFront {
@@ -156,7 +177,7 @@ struct SendSection: View {
         if !sends.recent.isEmpty || sends.recentFailed {
             Section {
                 if sends.recentFailed && sends.recent.isEmpty {
-                    Label(Phrase.macAway, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary)
+                    AwayLabel().foregroundStyle(.secondary)
                 }
                 ForEach(showAll ? sends.recent : Array(sends.recent.prefix(4))) { f in recentRow(f) }
                 if sends.recent.count > 4 {
