@@ -1151,7 +1151,7 @@ struct BioPage: View {
         if !like.isEmpty { list("more like them", like) }
     }
     private func list(_ head: String, _ es: [Entry]) -> some View {
-        VStack(alignment: .leading, spacing: S.pair) {
+        VStack(alignment: .leading, spacing: S.head) {
             SectionHead(text: head)
             VStack(spacing: 0) { ForEach(es) { e in EntryRow(e: e, showRank: false, context: "bio", trailing: e.plays > 0 ? nil : " ") } }
         }

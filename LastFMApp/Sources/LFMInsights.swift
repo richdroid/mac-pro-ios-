@@ -568,7 +568,7 @@ private struct YearBlock: View {
                             .frame(width: 96, height: 96).zoomSource("year|\(year.year)")
                         VStack(alignment: .leading, spacing: S.pair) {
                             Text(current ? "so far, the year of" : "the year of").font(.zune(size: 15)).foregroundStyle(S.soft)
-                            Text(lead.name).font(.zune(size: 26, .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
+                            Text(lead.name).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
                             Text("\(plays(lead.plays)) of \(number(year.plays))").font(.zune(size: 15)).monospacedDigit().foregroundStyle(S.soft)
                         }
                         Spacer(minLength: 0)

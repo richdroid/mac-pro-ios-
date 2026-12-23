@@ -175,7 +175,7 @@ enum DiscoverParts {
                          + (m.recs.isEmpty || m.day == 0 ? " New ones come when it's back." : " These are from \(dayName(LocalDay.date(m.day)))."))
                         .font(.zune(size: 19)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
                     Button { m.appear() } label: {
-                        Text(m.working ? "asking…" : "try again").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 20).frame(height: 44).wpButton()
+                        Text(m.working ? "asking…" : "try again").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
                     }
                     .buttonStyle(Press())
                     .disabled(m.working)

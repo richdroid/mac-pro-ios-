@@ -487,7 +487,7 @@ struct ChartsTab: View {
                 VStack(alignment: .leading, spacing: S.head) {
                     TroubleNote(nothing: true)
                     Button { m.again() } label: {
-                        Text("try again").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 20).frame(height: 44).wpButton()
+                        Text("try again").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
                     }
                     .buttonStyle(Press())
                 }
