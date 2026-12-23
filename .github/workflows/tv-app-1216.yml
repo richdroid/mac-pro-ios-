@@ -9,8 +9,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+# A commit tagged [only open] or [only closed] films that part alone; [beside] runs beside the newest run instead of
+# ending it: for a part that found no machine (12-23).
 concurrency:
-  group: tv-app-1216
+  group: ${{ contains(github.event.head_commit.message, '[beside]') && format('tv-app-1216-{0}', github.run_id) || 'tv-app-1216' }}
   cancel-in-progress: true
 jobs:
   sweep:
@@ -19,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [open, closed]
+        part: ${{ fromJSON(contains(github.event.head_commit.message, '[only open]') && '["open"]' || contains(github.event.head_commit.message, '[only closed]') && '["closed"]' || '["open","closed"]') }}
     runs-on: xcode-27
     timeout-minutes: 150
     steps:
