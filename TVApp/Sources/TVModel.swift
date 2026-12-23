@@ -506,8 +506,9 @@ final class TVModel {
     // The song's name dims and its bar goes to the start at the press, until the TV names another song (or says this one
     // began again, as previous does part-way in). Nothing on the phone answered for 1.5 to 4 s before, which asked for a
     // second press, and that skipped two (audit 12-22, item 1). Every press still sends its own key, so two on purpose skip
-    // two: the hold then waits for as many changes as there were presses, or for a change and 1.5 s with no other press.
-    struct Skip { let began: Date; var last: Date; var presses: Int; var seen: Int; var was: TVStatus.Music }
+    // two: the hold then waits for as many changes as there were presses, or for a change and 1.5 s with no other press and
+    // 1.2 s with no other change, so the song in the middle of two presses isn't lit for a moment (gates A and B on r31).
+    struct Skip { let began: Date; var last: Date; var presses: Int; var seen: Int; var was: TVStatus.Music; var changed = Date.distantPast }
     private(set) var skipping: Skip?
     private static func songKey(_ m: TVStatus.Music) -> String { m.title + "\u{1}" + m.artist }
     // Answers which hold the press belongs to, so a key that fails takes back only its own press.
@@ -519,23 +520,27 @@ final class TVModel {
         PicLog.note("skip held from \(m.title)")
         // Read again soon and often until the song changes: at about 0.5, 1 and 2 s, then once a second.
         Task { [weak self] in
-            for wait in [0.5, 0.6, 0.9, 1.0, 1.0, 1.0, 1.0] {
+            var wait = 0.5
+            while true {
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                 guard let self, self.skipping?.began == now else { return }
                 await self.load()
+                wait = min(1, wait + 0.2)
             }
-            // A reading held for the new cover is on its way in: let it land.
-            for _ in 0..<15 { if self?.turning == true { try? await Task.sleep(nanoseconds: 100_000_000) } }
-            // A press made late in all this gets its own time.
-            while let last = self?.skipping?.last, Date().timeIntervalSince(last) < 5 {
-                guard self?.skipping?.began == now else { return }
-                try? await Task.sleep(nanoseconds: 700_000_000)
-                await self?.load()
+        }
+        // Let go 6.5 s after the last press on the clock alone: a reading that hangs (8 s each) held the dim for up to a
+        // minute (gate B on r31, later 7).
+        Task { [weak self] in
+            while let k = self?.skipping, k.began == now {
+                let left = 6.5 - Date().timeIntervalSince(k.last)
+                guard left > 0 else { break }
+                try? await Task.sleep(nanoseconds: UInt64(min(left, 1) * 1_000_000_000) + 1_000_000)
             }
+            await self?.turnLanded()
             guard let self, let k = self.skipping, k.began == now else { return }
             self.skipping = nil
             PicLog.note("skip let go, no other song")
-            if k.seen == 0, self.reachable { self.say("Still the same song"); Haptic.fire(.warn) }
+            if k.seen == 0 { self.noteUnanswered(self.heardSince(k.last) ? "Still the same song" : nil) }
         }
         return now
     }
@@ -556,53 +561,149 @@ final class TVModel {
             let due = k.was.position + (k.was.playing ? m.sampledAt - k.was.sampledAt : 0)
             changed = m.sampledAt > k.was.sampledAt && m.position < due - 2500
         }
-        if changed { k.was = m; k.seen += 1 }
+        if changed { k.was = m; k.seen += 1; k.changed = Date() }
         guard k.seen > 0 else { return }
-        if k.seen >= k.presses || Date().timeIntervalSince(k.last) > 1.5 {
+        if k.seen >= k.presses || (Date().timeIntervalSince(k.last) > 1.5 && Date().timeIntervalSince(k.changed) > 1.2) {
             skipping = nil
             PicLog.note("skip landed on \(m.title)")
         } else if changed { skipping = k }
     }
 
+    // MARK: what a press may say about the TV
+    // When the last reading that heard from the TV was asked for. A note that says what the TV did needs one asked for since
+    // the press, and not long before the note: with the key through and the readings lost, "The TV is still on" was a guess
+    // (gate B on r31, B2).
+    @ObservationIgnored private var tvReadAt = Date.distantPast
+    private func heardSince(_ d: Date) -> Bool { tvReadAt > d && Date().timeIntervalSince(tvReadAt) < 6 }
+    // A press's hold run out: what the TV is known to be doing, or that it can't be reached, in the Remote's own words for
+    // that. Nothing more where the lip is saying so already.
+    private func noteUnanswered(_ known: String?) {
+        Haptic.fire(.warn)
+        if let known { say(known) } else if reachable, status?.online != false { say("Can’t reach the TV right now") }
+    }
+    // A reading held for its picture is on its way in: let it land before saying what the TV did.
+    private func turnLanded() async {
+        for _ in 0..<25 { guard turning else { return }; try? await Task.sleep(nanoseconds: 100_000_000) }
+    }
+
     // MARK: Power by the Remote's name, held from the press
-    // The state asked for stands from the press ("Turning off…", the light round the key) until the TV agrees, or 10 s on
-    // the note that it didn't (25 s when the television itself has to come on, which takes a Sony 12 to 20 s). Before, the
-    // press had only its tap, and nothing on the phone changed until a later poll (audit 12-22, item 2).
-    struct PowerAsk: Equatable { let on: Bool; let at: Date }
+    // The state asked for stands from the press ("Turning off…", the light round the key) until the TV agrees, or the note
+    // that it didn't. Before, the press had only its tap, and nothing on the phone changed until a later poll (audit 12-22,
+    // item 2). One state for every key that asks it: Power, the lip's Wake key and the pad's "Switch to Google TV".
+    struct PowerAsk: Equatable {
+        // `here`: the television is on another input, and Power means "put the TV on this", not off (the CEC ruling; the
+        // Mac does the same). As "off", the phone said "Turning off…" and then "The TV is still on" while the television came to Google TV
+        // (gate B on r31, B1).
+        enum Want { case off, on, here }
+        let at: Date
+        // Not known yet: pressed on an old reading, held until the TV's own word says which it means.
+        var want: Want?
+        var sent: Date?
+        var words: String? {
+            switch want {
+            case .off: return "Turning off…"
+            case .on: return "Waking the TV…"
+            case .here: return "Switching…"
+            case nil: return nil
+            }
+        }
+    }
     private(set) var powerAsk: PowerAsk?
     // The television black, whichever way: the box asleep, or the television off over HDMI-CEC ("Asleep" both).
     static func isOff(_ s: TVStatus) -> Bool { s.screen == "asleep" || s.away == .off }
-    // `felt`: the key pressed has given its own tap already (the lip's).
-    func pressPower(felt: Bool = false) {
+    // The Remote's picture black by what the TV said last: asleep, off, or on another input.
+    var pictureBlack: Bool { !staleStatus && status.map(Self.isBlack) == true }
+    static func isBlack(_ s: TVStatus) -> Bool { s.screen == "asleep" || s.away != nil }
+    static func powerWant(_ s: TVStatus) -> PowerAsk.Want {
+        if isOff(s) { return .on }
+        if case .elsewhere = s.away { return .here }
+        // Still coming on: a press now is an impatient one, never "off" (the Mac leaves it alone too, 11-14).
+        return s.comingOn ? .on : .off
+    }
+    // `want`: what the key itself says ("Wake the TV", "Switch to Google TV"); Power's own depends on the TV. `felt`: the key
+    // pressed has given its tap already (the lip's).
+    func pressPower(_ want: PowerAsk.Want? = nil, felt: Bool = false) {
         // Asked already: the light round the key is the answer to a second press.
         guard powerAsk == nil else { return }
-        let off = status.map(Self.isOff) ?? false, asleep = status?.screen == "asleep"
-        let ask = PowerAsk(on: off, at: Date())
-        powerAsk = ask
-        PicLog.note("power asked \(ask.on ? "on" : "off")")
-        // The box is up and only the television is off: brought on as the pad's Wake key and the lip's do it.
-        if off && !asleep { if !felt { tick() }; post("tv-on") } else { key(off ? "wake" : "sleep") }
-        let wait: TimeInterval = off && (!asleep || status?.cec?.enabled == true) ? 25 : 10
+        if !felt { tick() }
+        let at = Date()
+        powerAsk = PowerAsk(at: at)
+        if let want { sendPower(want, status) }
+        // Only on a reading from the last few seconds of this visit. Pressed on last night's "Asleep" with the TV on, it sent wake and
+        // then said so with the done tap (gate B on r31, B3): held instead, lit, until the first reading, under a second as a rule.
+        else if !staleStatus, let s = status, s.online, tvReadAt >= foregroundAt, at.timeIntervalSince(tvReadAt) < 5 { sendPower(Self.powerWant(s), s) }
+        else { PicLog.note("power waits for the TV's own word") }
         Task { [weak self] in
-            while Date().timeIntervalSince(ask.at) < wait {
-                try? await Task.sleep(nanoseconds: 800_000_000)
-                guard let self, self.powerAsk == ask else { return }
+            while true {
+                guard let self, self.powerAsk?.at == at else { return }
                 await self.load()
+                try? await Task.sleep(nanoseconds: self.powerAsk?.want == nil ? 200_000_000 : 800_000_000)
             }
-            guard let self, self.powerAsk == ask else { return }
+        }
+        // On the clock alone, so a reading that hangs can't hold it.
+        Task { [weak self] in
+            while let self, let ask = self.powerAsk, ask.at == at {
+                let left = self.powerLimit(ask) - Date().timeIntervalSince(ask.sent ?? ask.at)
+                guard left > 0 else { break }
+                try? await Task.sleep(nanoseconds: UInt64(min(left, 1) * 1_000_000_000) + 1_000_000)
+            }
+            await self?.turnLanded()
+            guard let self, let ask = self.powerAsk, ask.at == at else { return }
             self.powerAsk = nil
             PicLog.note("power let go, the TV didn't")
-            // Out of reach, the Mac or the TV, is said by its own note.
-            if self.reachable, self.offlineSince == nil, self.status?.online == true { self.say(ask.on ? "The TV is still asleep" : "The TV is still on"); Haptic.fire(.warn) }
+            guard let want = ask.want, let sent = ask.sent, self.heardSince(sent), let s = self.status else { self.noteUnanswered(nil); return }
+            switch want {
+            case .off: self.noteUnanswered("The TV is still on")
+            // Coming on, and slow about it: the lip goes on saying so by itself ("Waking the TV…").
+            case .on: if !s.comingOn { self.noteUnanswered("The TV is still asleep") }
+            case .here:
+                if case .elsewhere(let name) = s.away { self.noteUnanswered("The TV is still on \(name ?? "another input")") }
+                else if !s.comingOn { self.noteUnanswered("The TV didn’t switch") }
+            }
         }
     }
+    // How long an ask is held: 5 s for the TV's first word (a press isn't acted on much later than it was made); 10 s for the box; 12 s to
+    // change input; 25 s for a television that has to come on, which takes a Sony 12 to 20 s, and 40 s once it says it is.
+    private func powerLimit(_ ask: PowerAsk) -> TimeInterval {
+        switch ask.want {
+        case nil: return 5
+        case .off: return 10
+        case .on, .here:
+            if status?.comingOn == true { return 40 }
+            return ask.want == .here ? 12 : status?.cec?.enabled == true ? 25 : 10
+        }
+    }
+    private func sendPower(_ want: PowerAsk.Want, _ s: TVStatus?) {
+        powerAsk?.want = want; powerAsk?.sent = Date()
+        PicLog.note("power asked \(want)")
+        switch want {
+        case .off: key("sleep", felt: true)
+        // The box is up and only the television is off: brought on over HDMI-CEC. On its way already: nothing to send.
+        case .on: if s?.comingOn == true { return } else if s?.away == .off { post("tv-on") } else { key("wake", felt: true) }
+        // Never the sleep key: if the television had come over by itself meanwhile, that would turn it off.
+        case .here: post("tv-on")
+        }
+    }
+    // The TV's own word, for a press that waited for it.
+    private func decidePower(_ s: TVStatus) {
+        guard let ask = powerAsk, ask.want == nil else { return }
+        sendPower(Self.powerWant(s), s)
+    }
     private func settlePower(_ s: TVStatus) {
-        guard let ask = powerAsk, s.online, Self.isOff(s) != ask.on, !(ask.on && s.comingOn) else { return }
+        guard let want = powerAsk?.want, s.online else { return }
+        let there: Bool
+        switch want {
+        case .off: there = Self.isOff(s)
+        case .on: there = !Self.isOff(s) && !s.comingOn
+        // The box named as what's on, not only no word of another input (the Mac stops passing an old word on).
+        case .here: there = s.screen != "asleep" && s.away == nil && !s.comingOn && s.cec?.input == "box"
+        }
+        guard there else { return }
         powerAsk = nil
-        PicLog.note("power landed \(ask.on ? "on" : "off")")
+        PicLog.note("power landed \(want)")
         Haptic.fire(.done)
         #if canImport(UIKit)
-        UIAccessibility.post(notification: .announcement, argument: ask.on ? "The TV is on" : "The TV is asleep")
+        UIAccessibility.post(notification: .announcement, argument: want == .off ? "The TV is asleep" : want == .here ? "The TV is on Google TV" : "The TV is on")
         #endif
     }
     // What a play key should say: the press, while it's held, else what the TV reports.
@@ -897,6 +998,7 @@ final class TVModel {
     }
     private func reload(polled: Bool = false) async {
         guard let u = url("/api/tv/status") else { return }
+        let askedAt = Date()
         var r = URLRequest(url: u); r.timeoutInterval = 8; r.cachePolicy = .reloadIgnoringLocalCacheData
         guard let (d, resp) = try? await URLSession.shared.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200 else { missed(); return }
         // Decoded off the main thread, as the browse rows are: the whole status every second on the main actor was a bite
@@ -913,6 +1015,7 @@ final class TVModel {
         let wasFailing = failingSince != nil
         failingSince = nil
         if !reachable { reachedAt = Date(); reachable = true }
+        if s.online { tvReadAt = askedAt; decidePower(s) }
         #if os(iOS)
         if wasFailing { live.retryNow() }
         // The Now Playing card follows on its own, one reading after another, never ahead of the page: awaited here, a
@@ -932,7 +1035,8 @@ final class TVModel {
         #endif
         // Polled while a page is moving: kept until it settles (releaseHeld), so nothing changes height under his finger.
         // Never the first answer since launch (every page is waiting on it), and never one with nothing shown yet.
-        if polled, !unchanged, !staleStatus, status != nil, s != status, ScrollHold.holding { SwipeLog.note("status held"); heldStatus = (d, s); return }
+        // Nor while a press waits for the TV's answer: this may be it.
+        if polled, !unchanged, !staleStatus, status != nil, s != status, powerAsk == nil, skipping == nil, ScrollHold.holding { SwipeLog.note("status held"); heldStatus = (d, s); return }
         if heldStatus != nil { heldStatus = nil; SwipeLog.note("held status landed") } else if !unchanged, s != status { SwipeLog.note("status landed") }
         Timing.measure("publish status") { publish(s, data: d) }
     }
@@ -1071,7 +1175,8 @@ final class TVModel {
         // live screen, which is stopped while a film plays, so the reading waits for that stream's first frame too, at most
         // its time. Landed at once, the wall cleared and the transport dimmed in the reading's frame while the picture still
         // showed Heat and only turned a step later (gate A on r14, A: film to home, folded 32.412-32.698 s, upright 17.908 s).
-        let screen = needsScreen(key, cold: cold)
+        // Not when it goes black: there is no frame to wait for, and nothing of the screen is shown.
+        let screen = !Self.isBlack(s) && needsScreen(key, cold: cold)
         // Opening, only a missing picture holds the first reading (at most 0.6 s): its wall follows by itself, fading, and
         // every page is waiting on that reading.
         // Except the first reading turning what's on (a kept song's cover to the home screen): it goes through the turn too,
@@ -1390,17 +1495,18 @@ final class TVModel {
     }
     // Each key leaves the moment it's pressed, numbered, and the Mac plays them in that order. Waiting for each answer
     // before sending the next made a quick run of presses reach the TV a round trip late per press.
-    func key(_ name: String, long: Bool = false, repeating: Bool = false) {
+    // `felt`: the press has had its tap already.
+    func key(_ name: String, long: Bool = false, repeating: Bool = false, felt: Bool = false) {
         lastKeyAt = Date(); lastTouch = Date()
         // Home, Back or anything else pressed after a tile: the ring goes back to what the TV says is in front.
         if openingApp != nil { openingApp = nil }
-        if !repeating { Haptic.fire(long ? .thunk : .tap) }
+        if !repeating && !felt { Haptic.fire(long ? .thunk : .tap) }
         // A hold can't get ahead of the connection, so lifting your finger stops the TV promptly.
         if repeating && repeatPending { return }
         // What this press shows ahead of the TV, taken back if the key doesn't get through.
         let skip = !long && !repeating && (name == "next" || name == "previous") ? holdSkip() : nil
         let play = ["play", "pause", "resume"].contains(name) ? playHeld?.at : nil
-        let power = name == "sleep" || name == "wake" ? powerAsk : nil
+        let power = name == "sleep" || name == "wake" ? powerAsk?.at : nil
         keySeq += 1
         guard var r = request("key", ["key": name, "long": long, "repeat": repeating, "seq": keySeq, "session": Self.keySession]) else { return }
         r.timeoutInterval = 3
@@ -1419,7 +1525,7 @@ final class TVModel {
                 // a ⏯ left saying the press sent the opposite the next time (audit 12-22, item 3).
                 if let play, self.playHeld?.at == play { self.playHeld = nil }
                 if let skip { self.undoSkip(skip) }
-                if let power, self.powerAsk == power { self.powerAsk = nil }
+                if let power, self.powerAsk?.at == power { self.powerAsk = nil }
                 self.say("The TV didn’t get that"); Haptic.fire(.warn)
                 // An answer that only came too late still shows: what the TV really did is read straight away.
                 if play != nil || skip != nil || power != nil { await self.load() }
@@ -1459,14 +1565,21 @@ final class TVModel {
     @ObservationIgnored private var mirrorSoon: Task<Void, Never>?
     // Nothing is said when it works: what changes on the TV, or on the button pressed, says that. Only a failure is told.
     func post(_ path: String, _ body: [String: Any] = [:]) {
-        guard let r = request(path, body) else { return }
+        guard var r = request(path, body) else { return }
         lastTouch = Date()
+        // Power's ask to the television: the Mac answers it at once, so a later word than this is a lost one, and by then the
+        // ask's own note has been said.
+        let ask = path == "tv-on" ? powerAsk?.at : nil
+        if ask != nil { r.timeoutInterval = 8 }
         Task {
             let result = try? await URLSession.shared.data(for: r)
             if (result?.1 as? HTTPURLResponse)?.statusCode != 200 {
                 // An app that didn't open doesn't keep the ring.
                 if path == "open" { openingApp = nil }
-                if path == "tv-on" { powerAsk = nil }
+                if let ask {
+                    guard powerAsk?.at == ask else { return }
+                    powerAsk = nil; Haptic.fire(.warn)
+                }
                 say("The TV didn’t get that")
             }
             else { try? await Task.sleep(nanoseconds: 800_000_000); await load() }

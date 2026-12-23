@@ -167,8 +167,9 @@ struct TVActionSections: View {
     @Environment(TVModel.self) var model
     var body: some View {
         GlassSection(header: "On the TV") {
-            // The one TV setting he goes looking for, a tap away rather than two pages down.
-            SettingsAction(title: "Start the screensaver", icon: "photo", done: "Open on the TV") { try await TVBridge.post("settings-page", ["page": "screensaver"]) }
+            // The one TV setting he goes looking for, a tap away rather than two pages down. Named for what it does: the Mac opens
+            // the screensaver's own settings on the TV, it doesn't start it (gate B on r31: "Start…" answered "Open on the TV").
+            SettingsAction(title: "Screensaver settings", icon: "photo", done: "Open on the TV") { try await TVBridge.post("settings-page", ["page": "screensaver"]) }
             // The card's heading says where, so the words needn't (gate 276, second pass). Home screen settings is in TV
             // settings with the TV's other settings screens (third pass): what's here happens at once.
             SettingsAction(title: "Refresh recommendations", icon: "arrow.clockwise", done: "Refreshing on the TV") { try await TVBridge.post("refresh") }

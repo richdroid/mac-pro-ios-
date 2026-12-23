@@ -334,7 +334,6 @@ struct RootView: View {
         // What follows the status lives in small views of its own, so only they redraw when it changes.
         .background { StatusFollower(playingSymbol: $playingSymbol) }
         // The Mac out of reach is the lip's to say ("Reconnecting…"); a pill here covered every page's title (tv-pass-1122).
-        .overlay(alignment: .bottom) { ToastBubble() }
         .onAppear { BackFinder.start(); followRequest(); poseForShots(); TabTour.run(UserDefaults.standard.string(forKey: "tourTabs").map { $0.split(separator: ",").compactMap { Int($0) } } ?? [3, 0, 6]) { SpeedMark.begin("tab \($0)"); model.tab = $0 } }
         // Stremio's home, where Continue watching comes from, is asked for at launch, so every page shows the same row.
         .task {
@@ -353,7 +352,11 @@ struct RootView: View {
 
 extension View {
     // Dimmed and still in its place while the TV sleeps: a key that does nothing then never looks live.
-    func sleepDim(_ on: Bool) -> some View { opacity(on ? 0.35 : 1).allowsHitTesting(!on).accessibilityHidden(on) }
+    // On the turn's curve and frame by frame with the pad, the picture and the wall: a bare opacity cut four keys to dim while
+    // the film still stood, and lit them before the rest came on (gate A on r31, 2).
+    func sleepDim(_ on: Bool) -> some View {
+        modifier(TurnOpacity(p: on ? 0.35 : 1)).settledAnimation(PictureTurn.curve, value: on, evenQuiet: true).allowsHitTesting(!on).accessibilityHidden(on)
+    }
 }
 
 // Whether the tab a view is on is the one in front: what must stop when he leaves a tab (the TV's live picture, the
@@ -404,16 +407,59 @@ private struct StatusFollower: View {
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
-private struct ToastBubble: View {
+// A short note, where no key and no tab is, and letting every touch through. It sat over the page's foot, on the transport
+// folded and on the tab bar upright, across the very keys it was about (gate A on r31, 1). Its places:
+// - on every tab but the Remote, in the lip, in its words' place (Lip);
+// - on the Remote, the middle of the picture, clear of the name at its top and the bar at its foot;
+// - on a page over the Remote (Settings, all apps, the episodes), which has neither, at the top right beside the page's name;
+// - searching folded with the keyboard up, when the lip has stepped aside, on the keyboard's top edge.
+struct NoteBubble: View {
     @Environment(TVModel.self) var model
+    var on = true
     var body: some View {
         ZStack {
-            if let t = model.toast {
-                Text(t).font(.subheadline.weight(.semibold)).padding(.horizontal, 18).padding(.vertical, 11)
-                    .glassEffect(.regular, in: Capsule()).padding(.bottom, 24).transition(.scale(scale: 0.9).combined(with: .opacity))
+            if on, let t = model.toast {
+                Text(t).font(.subheadline.weight(.semibold)).foregroundStyle(.white).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.85)
+                    .padding(.horizontal, 18).padding(.vertical, 11)
+                    // Dark enough to be read on any picture, not see-through glass.
+                    .background(.black.opacity(0.78), in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.14)) }
+                    .id(t).transition(.opacity)
             }
         }
-        .animation(TVLook.press, value: model.toast)
+        .animation(.easeOut(duration: 0.18), value: model.toast)
+        .allowsHitTesting(false)
+        // Read out as it is said (TVModel.say).
+        .accessibilityHidden(true)
+    }
+}
+// The note over a page on the Remote's own stack, or over the episodes, where the picture it would sit on is covered.
+private struct RemoteCoveredNote: View {
+    let pushed: Bool
+    @ObservedObject private var panel = EpisodesPanel.shared
+    var body: some View { NoteBubble(on: pushed || panel.open).padding(.trailing, 20).padding(.leading, 20).padding(.top, 4) }
+}
+
+// What stands for a song, or any one thing, changed for the next in its place on the turn's curve: the old out over the first
+// half, the new in over the second, as the words on the Remote's picture are.
+struct TurnInPlace<Content: View>: View {
+    let id: String
+    var alignment: Alignment = .topLeading
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        ZStack(alignment: alignment) { content().id(id).transition(.wordsTurn) }
+            .settledAnimation(PictureTurn.curve, value: id, evenQuiet: true)
+    }
+}
+// A song's cover, changed as the Remote's picture is (pictureSwap): in the update that brings the song, never by a load of its
+// own. The model's turn has waited for it (TVModel.turnHolds).
+struct TurnCover: View {
+    let url: URL?
+    let blank: Color
+    var body: some View {
+        ZStack {
+            Art(url: url) { $0.resizable().scaledToFill() } placeholder: { blank }.id(url).transition(.pictureSwap)
+        }
+        .settledAnimation(PictureTurn.curve, value: url, evenQuiet: true)
     }
 }
 
@@ -630,6 +676,9 @@ struct Page<C: View>: View {
         }
         }
         .task { await ShotPages.open(tab: tab, model: model) { push($0) } }
+        // A note where this page has neither the lip nor the Remote's picture to say it (NoteBubble).
+        .overlay(alignment: .topTrailing) { if tab == 0 { RemoteCoveredNote(pushed: pushed) } }
+        .overlay(alignment: .bottom) { if tab == 6 { NoteBubble(on: hSize == .compact && model.typingIn != nil).padding(.bottom, 8) } }
         // The Remote's whole tab ignores the keyboard, not just the Remote under its name: the Remote moved 44 to 61 pt for
         // a frame as the keyboard came (gate on c6da256), so something above it took the keyboard's room.
         .ignoresSafeArea(tab == 0 ? .keyboard : [], edges: .bottom)
@@ -1108,6 +1157,9 @@ struct MirrorView: View {
     // The picture drawn, which only moves on to a new one once it's loaded, then fades in over what was there: the
     // flicked poster gives way to the TV's own without a frame of empty glass between. Unset until first drawn.
     @State private var drawn: URL??
+    // The black over the picture has finished coming in: only then may what is under it change.
+    @State private var blackWhole = false
+    private static let blackTurn: UInt64 = 600_000_000
     // Which of the pictures below is up, apart from the poster itself (that's `film`).
     var look: Int {
         if !model.mirrorLive { return 0 }
@@ -1133,7 +1185,10 @@ struct MirrorView: View {
         // everything else (gate A on r14, A: film to home, folded 32.507 -> 32.580 s). The model's turn has waited for the
         // live screen's first frame. Only while the show on is looked up does the last picture stay (see the task).
         let toScreen = next == nil && !lookingUp
-        let film = bare || toScreen ? nil : next.flatMap { ImageStore.shared.ready($0) ? $0 : nil } ?? (drawn ?? next)
+        // Going black (asleep, off, another input): what was drawn stays until the black over it is whole, so a film goes
+        // straight to black, never by way of the TV's home screen (gate A on r31, 2).
+        let goingBlack = model.pictureBlack && !blackWhole
+        let film = goingBlack ? (drawn ?? next) : bare || toScreen ? nil : next.flatMap { ImageStore.shared.ready($0) ? $0 : nil } ?? (drawn ?? next)
         // What the picture is drawn from, for the build's logs (gate brief r12, A: the folded cold open's cut had no trace).
         let source: String = {
             func name(_ u: URL?) -> String { u.map { $0.lastPathComponent.isEmpty ? $0.absoluteString : $0.lastPathComponent } ?? "none" }
@@ -1145,7 +1200,7 @@ struct MirrorView: View {
         }()
         ZStack {
             Color.black.opacity(0.35).zIndex(-2)
-            if bare {
+            if bare && !goingBlack {
                 TitleCard(title: model.status?.session?.showName ?? model.nowMusic?.title ?? "")
                     .transition(.pictureSwap)
             } else if let film {
@@ -1202,6 +1257,11 @@ struct MirrorView: View {
         .onChange(of: source, initial: true) { was, now in
             PicLog.note("picture \(was == now ? "first" : was) -> \(now)" + PicLog.state(model))
         }
+        .task(id: model.pictureBlack) {
+            guard model.pictureBlack else { blackWhole = false; return }
+            try? await Task.sleep(nanoseconds: Self.blackTurn)
+            if !Task.isCancelled { blackWhole = true }
+        }
         .task(id: self.film) {
             let next = self.film
             let asked = Date()
@@ -1211,6 +1271,12 @@ struct MirrorView: View {
                 return
             }
             guard next != current else { PictureTurn.shared.set(false); return }
+            // Under the black, once it is whole (goingBlack).
+            if model.pictureBlack, !blackWhole {
+                PictureTurn.shared.set(false)
+                try? await Task.sleep(nanoseconds: Self.blackTurn)
+                if Task.isCancelled { return }
+            }
             // New art on its way: the words on the picture wait for it (HeldWords). Not after a turn that ran out of time: those
             // words have landed with the title card standing in.
             PictureTurn.shared.set(next != nil && next != model.turnBare && ImageStore.shared.cached(next!) == nil)
@@ -1257,6 +1323,18 @@ private struct HalfFade: ViewModifier, Animatable {
     var animatableData: Double { get { p } set { p = newValue } }
     func body(content: Content) -> some View { content.opacity(min(1, max(0, 2 * p - 1))) }
 }
+// The black over the Remote's picture, coming in and going; what is written on it is read off the same number (AfterBlack).
+private struct BlackTurn: ViewModifier, Animatable {
+    var p: Double
+    var animatableData: Double { get { p } set { p = newValue } }
+    func body(content: Content) -> some View { content.environment(\.blackTurn, p).opacity(min(1, max(0, p))) }
+}
+private struct AfterBlack: ViewModifier {
+    @Environment(\.blackTurn) private var p
+    func body(content: Content) -> some View { content.opacity(min(1, max(0, 2 * p - 1))) }
+}
+private struct BlackTurnKey: EnvironmentKey { static let defaultValue = 1.0 }
+private extension EnvironmentValues { var blackTurn: Double { get { self[BlackTurnKey.self] } set { self[BlackTurnKey.self] = newValue } } }
 // The new words: seen from 0.3 of the turn's curve, whole at its end.
 private struct WordsIn: ViewModifier, Animatable {
     var p: Double
@@ -1289,6 +1367,8 @@ extension AnyTransition {
     // The bar and its times: strictly out over the first half and in over the second, so two knobs never stand side by side
     // (gate A on r14, A), on the reading's own transaction as the words are.
     static var barTurn: AnyTransition { .modifier(active: HalfFade(p: 0), identity: HalfFade(p: 1)) }
+    // What is laid on the pad's dial (Wake, Switch to Google TV): in once the pad's own keys have gone, and out before they come.
+    static var padTurn: AnyTransition { .modifier(active: HalfFade(p: 0), identity: HalfFade(p: 1)) }
     // A chip on the title page, with nothing to keep step with: its own curve, the old out over its first 70 % and the new in
     // over its last 70 %, the same eased fade each way. Strict halves left both at nothing at the middle, a bare poster
     // between "Loading…" and "Playing on the TV"; here they cross at about 30 % each, laid over each other in place.
@@ -1575,7 +1655,9 @@ struct DPad: View {
                     }
                     arrow("chevron.down", "down", "Down", side)
                 }
-                .opacity(bare ? 0 : 1)
+                // Out over the turn's first half, what is laid on the dial in over its second (padTurn): "Wake the TV" was printed
+                // across the white centre as the two crossfaded (gate A on r31, 2).
+                .modifier(HalfFade(p: bare ? 0 : 1))
             }
             .frame(width: d, height: d)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1688,6 +1770,8 @@ struct RemoteTab: View {
         // appears late and pushes the title up (r19).
         if let st = model.starting, !st.played { return ([st.title] + (st.line.map { [String($0.prefix { $0 != "·" }).trimmingCharacters(in: .whitespaces)] } ?? [])).joined(separator: " · ") }
         guard !model.staleStatus, let s = model.status else { return "Connecting…" }
+        // Power pressed: what was asked for, as the lip and the picture say it, until the TV agrees.
+        if let w = model.powerAsk?.words { return w }
         // The wake button says the rest.
         if s.screen == "asleep" { return "Asleep" }
         // The box is up but the television isn't showing it (HDMI-CEC): that is what's true, not what the box has on.
@@ -1785,6 +1869,16 @@ struct RemoteTab: View {
                         Color.black
                         VStack(spacing: 8) {
                             Image(systemName: unreachable ? "wifi.slash" : away?.glyph ?? "moon.fill").font(.system(size: 26, weight: .medium)).foregroundStyle(.white.opacity(0.55))
+                                // Power pressed: what was asked for, under a glyph that stays where it is.
+                                .overlay(alignment: .top) {
+                                    if !unreachable, let w = model.powerAsk?.words {
+                                        Text(w).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+                                            .fixedSize().offset(y: 38).transition(.opacity)
+                                    }
+                                }
+                                .animation(.easeOut(duration: 0.15), value: model.powerAsk?.words)
+                                // Seen once the picture under it has gone, not through it.
+                                .modifier(AfterBlack())
                             // Out of reach, said in words where he is looking (whole-app review 12-11: a black box with a
                             // glyph and every key grey said nothing). Asleep or off, the wake key says the rest.
                             if unreachable {
@@ -1803,10 +1897,13 @@ struct RemoteTab: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: TVLook.card, style: .continuous))
-                    .transition(.opacity)
+                    .transition(.modifier(active: BlackTurn(p: 0), identity: BlackTurn(p: 1)))
                 }
             }
-            .settledAnimation(.easeInOut(duration: 0.3), value: dark)
+            // The one curve of the page's turn, with the keys, the pad and the wall.
+            .settledAnimation(PictureTurn.curve, value: dark, evenQuiet: true)
+            // What a press came to, over the middle of the picture: no key is there (NoteBubble).
+            .overlay { NoteBubble().padding(.horizontal, 14) }
             // One door each way: the eye at the picture's corner hides it, and the one key on the hidden picture shows it.
             // A held menu on the picture offered both a second time (the 2026-11-10 logic pass).
             .opacity(model.flickHandoff ? 0 : 1)
@@ -1842,7 +1939,7 @@ struct RemoteTab: View {
                 // The whole ring is the key: the glyph over the words, never cut. "Waking the TV…" with the light running round
                 // it after a press; still asleep 10 s on, it says so (tv-pass-1122).
                 // Asked on by the power key by the Remote's name too: one state, said in both places.
-                let waking = wakeWords == .waking || model.powerAsk?.on == true, stuck = !waking && wakeWords == .stuck
+                let waking = wakeWords == .waking || model.powerAsk?.want == .on, stuck = !waking && wakeWords == .stuck
                 Group {
                     GeometryReader { g in
                         let d = min(g.size.width, g.size.height)
@@ -1863,9 +1960,9 @@ struct RemoteTab: View {
             }
             .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Circle()).accessibilityLabel("Wake the TV")
             .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
-            .transition(.opacity.combined(with: .scale(scale: 0.9)))
-        } else if let away, !unreachable {
-            TelevisionKey(away: away).transition(.opacity.combined(with: .scale(scale: 0.9)))
+            .transition(.padTurn)
+        } else if away != nil, !unreachable {
+            TelevisionKey().transition(.padTurn)
         }
     }
     // The two rows of keys, on the Remote's one column: five equal places across exactly the column's width, the keys
@@ -1928,7 +2025,7 @@ struct RemoteTab: View {
             // Awake, the key's words go with it: put to sleep again within 40 s, it came back saying "Still asleep. Try
             // again" (gate of 80d0ecb).
             .onChange(of: wakeShown) { _, shown in if !shown { wakeTimer?.cancel(); wakeWords = nil } }
-            .settledAnimation(.easeInOut(duration: 0.25), value: asleep || away != nil)
+            .settledAnimation(PictureTurn.curve, value: asleep || away != nil, evenQuiet: true)
     }
     // Only when the music is what's on: a song's player beside a film's was two now-playings on one TV.
     // Dimmed and out of reach with every other key while the TV can't be reached (its ▶ stayed bright and live, r32).
@@ -2213,15 +2310,15 @@ struct RemoteTab: View {
     // What's on, written on the picture: its name and line at the top, the bar with its times at the foot. Not while typing.
     @ViewBuilder func pictureWords(bar: Bool) -> some View {
         let now = TVNow.read(model)
-        // Going to sleep by the power key, that is what's written, whatever was on ("Turning off…").
-        let goingOff = model.powerAsk?.on == false
-        let named = ([.video, .music, .starting].contains(now.kind) || goingOff) && !dark
+        // Power pressed, what was asked for is what's written, whatever was on ("Turning off…").
+        let asked = model.powerAsk?.words != nil
+        let named = ([.video, .music, .starting].contains(now.kind) || asked) && !dark
         ZStack {
             if named {
                 // The words change with the picture, not before it: "Heat" and its times were written over the last show's art
                 // while Heat's poster loaded (gate A on r8, A: 21.645 s upright, 26.303 s folded). Held while the picture
                 // waits for its new art (PictureTurn), at most 1.5 s.
-                HeldWords(title: now.title, line: goingOff ? nil : model.status?.session?.episodeLine ?? now.line)
+                HeldWords(title: now.title, line: asked ? nil : model.status?.session?.episodeLine ?? now.line)
                 .skipDim(now.kind == .music)
                 .foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 4)
                 .padding(.horizontal, 14).padding(.top, 10)
@@ -4693,18 +4790,32 @@ struct RemotePowerKey: View {
     @Environment(TVModel.self) private var model
     @Environment(\.paneLayout) private var panes
     var body: some View {
-        let off = model.status.map(TVModel.isOff) ?? false
         let ask = model.powerAsk
+        let label: String = {
+            if let ask {
+                switch ask.want {
+                case .off: return "Turning the TV off"
+                case .on: return "Waking the TV"
+                case .here: return "Switching to Google TV"
+                case nil: return "Power, asking the TV"
+                }
+            }
+            switch model.status.map(TVModel.powerWant) {
+            case .on: return "Wake the TV"
+            case .here: return "Switch to Google TV"
+            default: return "Put the TV to sleep"
+            }
+        }()
         Button { model.pressPower() } label: {
             Image(systemName: "power").font(.system(size: 17, weight: .semibold)).foregroundStyle(ask == nil ? .white : TVLook.accent)
                 .frame(width: 44, height: 44).background(.white.opacity(0.12), in: Circle()).contentShape(Circle())
                 // The light round it from the press until the TV agrees, as round the pad's Wake key. Inside its edge: the
                 // system's top bar cuts what runs past an item.
                 .overlay { if ask != nil { LoadingRing(radius: 20).padding(2).transition(.opacity) } }
-                .animation(.easeOut(duration: 0.15), value: ask)
+                .animation(.easeOut(duration: 0.15), value: ask == nil)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(ask.map { $0.on ? "Waking the TV" : "Turning the TV off" } ?? (off ? "Wake the TV" : "Put the TV to sleep"))
+        .accessibilityLabel(label)
     }
 }
 
@@ -4835,6 +4946,9 @@ extension View { func skipDim(_ on: Bool = true) -> some View { modifier(SkipDim
                 switch what {
                 case "next", "previous": model.key(what)
                 case "power": model.pressPower()
+                case "switch": model.pressPower(.here)
+                case "startover": StremioBack.press(model)
+                case "settings": model.tab = 9
                 case "play": model.togglePlay(shown: model.shownPlaying(model.videoIsCurrent ? model.status?.session?.playing : model.nowMusic.flatMap(model.songPlaying)))
                 case "shuffle": QueueStore.shared.setShuffle(!QueueStore.shared.shuffle)
                 case "remove": QueueStore.shared.remove(0)

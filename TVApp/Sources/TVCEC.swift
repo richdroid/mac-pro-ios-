@@ -10,20 +10,17 @@ import SwiftUI
 // - what's playing is paused where it is when the television goes off or to another input (the Mac again).
 
 // The one key over the pad while the television is on another input. It says what it's doing from the press on, until
-// the television's own word changes the page under it (twelve seconds at most, then it offers itself again). Its glass
-// keeps the width of its longer words, so nothing but the words changes.
+// the television's own word changes the page under it (twelve seconds at most, then it offers itself again, with a note).
+// The same ask as Power's by the Remote's name (TVModel.powerAsk), so either key pressed, this one, the lip and the picture
+// say one thing (gate B on r31, B1). Its glass keeps the width of its longer words, so nothing but the words changes.
 struct TelevisionKey: View {
     @Environment(TVModel.self) var model
-    let away: TVStatus.Away
-    @State private var asked = false
     private func words(_ t: String) -> some View {
         Label(t, systemImage: "rectangle.2.swap").font(.title3.weight(.semibold)).lineLimit(1)
     }
     var body: some View {
-        Button {
-            model.tick(); asked = true
-            model.post("tv-on")
-        } label: {
+        let asked = model.powerAsk?.want == .here
+        Button { model.pressPower(.here) } label: {
             ZStack {
                 words("Switch to Google TV").hidden()
                 words(asked ? "Switching…" : "Switch to Google TV").contentTransition(.opacity)
@@ -33,12 +30,6 @@ struct TelevisionKey: View {
         .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())
         .disabled(asked)
         .animation(.easeOut(duration: 0.2), value: asked)
-        .task(id: asked) {
-            guard asked else { return }
-            try? await Task.sleep(nanoseconds: 12_000_000_000)
-            if !Task.isCancelled { asked = false }
-        }
-        .onChange(of: away) { _, _ in asked = false }
     }
 }
 
