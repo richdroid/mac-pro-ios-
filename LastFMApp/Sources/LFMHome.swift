@@ -40,7 +40,7 @@ struct HomeView: View {
         // turn of the posture while a hub covers it), home is first seen under a Back, and there it must be whole at rest:
         // its parts waited at -80 degrees for the swipe to end, so the Back showed the bare ground and an edge-on title,
         // then home cut in (gate on build 83, open flat).
-        .environment(\.turnstileArrived, Home.launchedDeep || !FirstFrames.launching)
+        .environment(\.turnstileArrived, Home.launchedWhole || !FirstFrames.launching)
         // Open flat, Windows 8's hub ground: one flat dark colour behind the groups (Xbox Music 8.1's), the imagery carried by
         // the hero (lastfm.md §30.6). Folded and upright the panorama draws its own picture.
         // Open flat and sideways, Windows 8's coloured Start (W8Background); folded and upright WP7's black.
@@ -205,17 +205,18 @@ private struct MetroHub: View {
                     .onScrollGeometryChange(for: PanBar.Spot.self) { g in
                         PanBar.Spot(x: g.contentOffset.x, content: g.contentSize.width, view: g.containerSize.width)
                     } action: { _, v in PanBar.shared.spot = v }
-                    // Windows 8.1's semantic zoom (fable-audit-1209 fix 14): pinch the hub closed and it cross-fades (167 ms) to
-                    // its sections as tiles in a row; a tap pans to that section and zooms back in.
+                    // Windows 8.1's semantic zoom (fable-audit-1209 fix 14): pinch the hub closed and it zooms (333 ms, SemanticZoom.curve) to
+                    // its sections as tiles; a tap pans to that section and zooms back in.
                     .simultaneousGesture(MagnifyGesture().onEnded { v in
-                        if v.magnification < 0.85, !StartLayout.shared.editing { withAnimation(.linear(duration: W8.crossFade)) { zoomedOut = true } }
+                        if v.magnification < 0.85, !StartLayout.shared.editing { withAnimation(SemanticZoom.curve) { zoomedOut = true } }
                     })
+                    .scaleEffect(zoomedOut ? SemanticZoom.factor : 1)
                     .opacity(zoomedOut ? 0 : 1)
                     // The build's film of the zoom (-zoomOut YES; CI's touch tool can't pinch): zoomed out 6 s in, as a pinch would.
                     .task {
                         guard UserDefaults.standard.bool(forKey: "zoomOut") else { return }
                         try? await Task.sleep(nanoseconds: 6_000_000_000)
-                        withAnimation(.linear(duration: W8.crossFade)) { zoomedOut = true }
+                        withAnimation(SemanticZoom.curve) { zoomedOut = true }
                     }
                     .overlay {
                         if zoomedOut {
@@ -243,7 +244,7 @@ private struct MetroHub: View {
                                                   top: contentTop + sub, view: AnyView(artists(t, gap))),
                             ])) { picked in
                                 let id = picked == "z-tiles" ? "z-menu" : picked
-                                withAnimation(.linear(duration: W8.crossFade)) { zoomedOut = false }
+                                withAnimation(SemanticZoom.curve) { zoomedOut = false }
                                 // The group lands at the hub's left margin, as 8.1's Start lands a group chosen zoomed out (run 164
                                 // review, blocker 10: scrolled to its leading edge, "menu" sat against the screen's edge with
                                 // "charts" and "library" clipped). The hero, first, lands at the start.
@@ -251,7 +252,7 @@ private struct MetroHub: View {
                                 else if let x = spots.x[id] { withAnimation(W8.decelerate(0.367)) { pan.scrollTo(x: max(0, x - left)) } }
                                 else { withAnimation(W8.decelerate(0.367)) { proxy.scrollTo(id, anchor: .leading) } }
                             }
-                            .transition(.opacity.combined(with: .scale(scale: 1.15)))
+                            .transition(.opacity.combined(with: .scale(scale: 1 / SemanticZoom.factor)))
                         }
                     }
                     }
@@ -273,7 +274,7 @@ private struct MetroHub: View {
     // A group: its header (Windows 8's subheader, 20 pt Light), then its items.
     // A group: its header (Windows 8's subheader, 20 pt Light; one that opens a page carries the chevron), then its items.
     // `tilesEnter`: its tiles enter column by column themselves (StartGrid), so only the header enters with the group.
-    private func group<C: View>(_ name: String, _ i: Int, _ sub: CGFloat, _ u: CGFloat, key: String? = nil, opens: (Hub, Int?)? = nil, tilesEnter: Bool = false, @ViewBuilder _ c: () -> C) -> some View {
+    private func group<C: View>(_ name: String, _ i: Int, _ sub: CGFloat, _ u: CGFloat, key: String? = nil, opens: (Hub, Int?)? = nil, tilesEnter: Bool = false, @ViewBuilder _ c: @escaping () -> C) -> some View {
         let head = HStack(alignment: .firstTextBaseline, spacing: 8 * u) {
             Text(name).font(.zuneLower(size: 27 * u)).foregroundStyle(.white).lineLimit(1).fixedSize()
             // Windows 8.1's interactive HubSection header carries a chevron after its name (Segoe UI Symbol E26B; SF stand-in).
@@ -285,7 +286,7 @@ private struct MetroHub: View {
         return VStack(alignment: .leading, spacing: 0) {
             if let o = opens, let key { Button { go(key, o.0, o.1) } label: { head.contentShape(Rectangle()) }.buttonStyle(W8Press()) }
             else { head.modifier(EnterPage(index: tilesEnter ? i : -1, u: u)) }
-            c().modifier(TurnstileOut(index: key.map { Home.order($0) } ?? -1, count: Home.count))
+            WarmPart(i) { c() }.modifier(TurnstileOut(index: key.map { Home.order($0) } ?? -1, count: Home.count))
         }
         .modifier(EnterPage(index: tilesEnter ? -1 : i, u: u))
     }
@@ -452,59 +453,39 @@ private struct PanIndicator: View {
         #endif
         return true
     }
+    // Waits (ten seconds at most) until nothing has been touched for a second and nothing moves; false if it never came.
+    static func rest(pushed: Bool = false) async -> Bool {
+        for _ in 0..<40 {
+            if Task.isCancelled { return false }
+            if quiet(pushed: pushed) { return true }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        return false
+    }
+    // Now playing, his most opened (and open flat Start's hero), then his pages, then the home a fold to landscape will show:
+    // built for real, off screen, a part at a time (OffscreenWarm). The other hubs are not drawn any more: an ImageRenderer
+    // makes nothing of a page that lives in a scroll view, so all it did was resolve their types, on the main thread (run 179:
+    // 241 samples of the stalls), and that is done off it now (LFMTypeWarm.swift).
     static func run(pane: Bool) async {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         #if canImport(UIKit)
-        for _ in 0..<20 where !quiet() { try? await Task.sleep(nanoseconds: 250_000_000) }
+        guard await rest(), HomeLeave.shared.chosen == nil else { return }
         // No library preload and no effects warm any more (run 176: neither shortened what it was for — the first fold kept
         // its stall, start-edit kept its Metal pipeline compile, 357 of 396 samples — and both ran in the first seconds of
         // every film, where the early taps land: range-custom-portrait's first tap came at 1.0 s, beside "warm libraries
         // 467 ms", and moved at 1135 ms).
-        if quiet() { OffscreenWarm.snapshots() }
-        #endif
-        let order: [Hub] = pane ? [.nowPlaying, .profile, .charts, .library, .discover, .history, .scrobbling]
-                                : [.nowPlaying, .profile, .charts, .library, .discover, .history, .scrobbling]
-        for h in order where !done.contains("\(h.rawValue)|\(pane)") {
-            // Only while home is at rest, in front, and no finger is on the glass or was in the last second: an edge swipe
-            // Back to home let go while a hub was drawn here lost its last 18 % in one frame (run 137 edge-back-open: this
-            // ImageRenderer inside the 885 ms stall at the release).
-            for _ in 0..<40 {
-                if quiet() { break }
-                try? await Task.sleep(nanoseconds: 250_000_000)
-            }
-            guard !Task.isCancelled, HomeLeave.shared.chosen == nil else { return }
-            guard quiet() else { continue }
-            let hub = HubView(hub: h, panel: nil).environment(\.paneLayout, pane)
-            #if canImport(UIKit)
-            if h == .nowPlaying {
-                // Now playing, his most opened (and open flat Start's hero): built for real, off screen. Run 172 walk-hub-open
-                // still stood 2.2 s at the tap (stall 2,377 ms in swift_conformsToProtocol) with it "warmed": an ImageRenderer
-                // draws no UIKit-backed view (a ScrollView, the pivot's pages, the W8 hub's pan), so the hub's whole body,
-                // which lives inside them, was never resolved. A hosting controller never put in the window builds it all.
-                OffscreenWarm.host("hub \(h.rawValue)\(pane ? " w8" : "")", hub)
-            } else { render(hub, pane: pane) }
-            #else
-            render(hub, pane: pane)
-            #endif
-            done.insert("\(h.rawValue)|\(pane)")
-            if h == .profile { await Totals.warm() }
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            // His pages (an artist, an album, a song) next, once now playing is ready.
-            if h == .nowPlaying { await DetailWarm.run(pane: pane) }
+        OffscreenWarm.snapshots()
+        let key = "\(Hub.nowPlaying.rawValue)|\(pane)"
+        if !done.contains(key), await rest(), HomeLeave.shared.chosen == nil {
+            let hub = HubView(hub: .nowPlaying, panel: nil).environment(\.paneLayout, pane)
+            if await OffscreenWarm.host("hub nowPlaying\(pane ? " w8" : "")", hub, parts: 4) { done.insert(key) }
         }
-        #if canImport(UIKit)
+        await DetailWarm.run(pane: pane)
+        if !Task.isCancelled { await Totals.warm() }
         // Last, folded or upright: the home a fold to landscape will show (Windows 8's hub), so the first fold doesn't
         // resolve its types inside the turn.
         if !pane { await HomeFormWarm.run() }
         #endif
-    }
-    private static func render<V: View>(_ v: V, pane: Bool) {
-        let b = Win.bounds.size
-        let size = pane && b.width > 100 ? b : CGSize(width: 390, height: 844)
-        let r = ImageRenderer(content: v.environment(\.turnstileArrived, true).environment(\.offscreen, true)
-            .frame(width: size.width, height: size.height))
-        r.scale = 0.05
-        _ = r.cgImage
     }
 }
 
@@ -522,11 +503,7 @@ private struct PanIndicator: View {
         let routes: [(String, Route)] = [("artist", .artist(ChartsModel.shared.entries.first(where: { $0.kind == .artists })?.artist ?? s.artist)),
                                           ("album", .album(s.artist, s.album)), ("track", .track(s))]
         for (name, r) in routes where !done.contains("\(name)|\(pane)") {
-            for _ in 0..<40 {
-                if HubWarm.quiet(pushed: true) { break }
-                try? await Task.sleep(nanoseconds: 250_000_000)
-            }
-            guard !Task.isCancelled, HubWarm.quiet(pushed: true) else { return }
+            guard await HubWarm.rest(pushed: true) else { return }
             #if canImport(UIKit)
             // Built with his story in it (run 178, stalls-tap-artist-portrait t 13.80, the first tap's 546 ms page build:
             // 38 of 124 samples resolving types, swift_conformsToProtocol and getTypeByMangledName; t 14.34, 236 ms in the
@@ -554,8 +531,10 @@ private struct PanIndicator: View {
                 case .track(let t): TrackPage(s: t)
                 }
             }
-            OffscreenWarm.host("page \(name)\(pane ? " w8" : "")", page.environment(\.paneLayout, pane), title: !pane)
+            let whole = await OffscreenWarm.host("page \(name)\(pane ? " w8" : "")", page.environment(\.paneLayout, pane), title: !pane, parts: 3, pushed: true)
             lent?()
+            // A finger came down in the middle of it: left for the next rest, and no page after it either.
+            guard whole else { return }
             #endif
             done.insert("\(name)|\(pane)")
             try? await Task.sleep(nanoseconds: 400_000_000)
@@ -577,10 +556,9 @@ private struct PanIndicator: View {
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
         guard !Task.isCancelled, HubWarm.quiet(), Date().timeIntervalSince(TouchClock.shared.lastTouch) > 2 else { return }
-        done = true
         let b = Win.bounds.size
         let size = CGSize(width: max(b.width, b.height), height: min(b.width, b.height))
-        OffscreenWarm.host("home w8", MetroHub(go: { _, _, _ in }).environment(\.paneLayout, true), size: size)
+        done = await OffscreenWarm.host("home w8", MetroHub(go: { _, _, _ in }).environment(\.paneLayout, true), size: size, parts: 4)
     }
 }
 
@@ -606,12 +584,17 @@ private struct PanIndicator: View {
         DispatchQueue.main.async { a?.removeFromSuperview(); b?.removeFromSuperview() }
         HitchLog.shared.note(String(format: "warm snapshots %.0f ms", ms))
     }
-    static func host<V: View>(_ name: String, _ v: V, title: Bool = false, size given: CGSize? = nil) {
+    // A part at a time (#42: a page built whole held the main thread 100-430 ms on CI, and a finger that came down in it
+    // waited it out): first the page's frame, then each of its parts (WarmPart: a hub's sections, a page's head and rest),
+    // one turn of the main thread each, with the touches heard in between. The first touch ends it, half built. True when
+    // the whole page was made.
+    static func host<V: View>(_ name: String, _ v: V, title: Bool = false, size given: CGSize? = nil, parts: Int, pushed: Bool = false) async -> Bool {
         let size = given ?? Win.bounds.size
         guard size.width > 100, size.height > 100,
-              let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
-        let t0 = CACurrentMediaTime()
-        let h = UIHostingController(rootView: v.environment(\.turnstileArrived, true).environment(\.offscreen, true)
+              let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return false }
+        let stage = WarmStage()
+        var t0 = CACurrentMediaTime()
+        let h = UIHostingController(rootView: v.environment(\.turnstileArrived, true).environment(\.offscreen, true).environment(\.warmStage, stage)
             .frame(width: size.width, height: size.height))
         h.safeAreaRegions = []
         h.view.frame = CGRect(origin: .zero, size: size)
@@ -622,18 +605,45 @@ private struct PanIndicator: View {
         h.view.accessibilityElementsHidden = true
         h.view.alpha = 0.01
         win.insertSubview(h.view, at: 0)
-        h.view.setNeedsLayout(); h.view.layoutIfNeeded()
+        defer { h.view.removeFromSuperview() }
+        var took: [Double] = []
+        for part in 0...parts {
+            if part > 0 {
+                // Its last part drawn, and any touch that waited behind it heard.
+                try? await Task.sleep(nanoseconds: 20_000_000)
+                guard !Task.isCancelled, HubWarm.quiet(pushed: pushed) else {
+                    HitchLog.shared.note("warm \(name) stopped at part \(part) of \(parts)")
+                    return false
+                }
+                t0 = CACurrentMediaTime()
+                stage.shown = part
+            }
+            h.view.setNeedsLayout(); h.view.layoutIfNeeded()
+            took.append((CACurrentMediaTime() - t0) * 1000)
+        }
         // Where a page's title lies at this size, so continuum can fly the tapped name to it before the page is built.
         if title, let t = TitleMarkView.find(in: h.view), PushTurn.titleGuess[PushTurn.sizeKey(win.bounds.size)] == nil {
             PushTurn.titleGuess[PushTurn.sizeKey(win.bounds.size)] = t.convert(t.bounds, to: nil)
         }
-        let ms = (CACurrentMediaTime() - t0) * 1000
-        // Its first commit drawn, then let go.
-        DispatchQueue.main.async { h.view.removeFromSuperview() }
-        HitchLog.shared.note(String(format: "warm %@ %.0f ms", name, ms))
+        HitchLog.shared.note(String(format: "warm %@ %.0f ms, longest part %.0f ms (%@)", name, took.reduce(0, +), took.max() ?? 0, took.map { String(format: "%.0f", $0) }.joined(separator: " ")))
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        return true
     }
 }
 #endif
+
+// How much of a page being made off screen has been made so far; nil on screen, where every part is there from the start.
+@MainActor @Observable final class WarmStage { var shown = 0 }
+private struct WarmStageKey: EnvironmentKey { static let defaultValue: WarmStage? = nil }
+extension EnvironmentValues { var warmStage: WarmStage? { get { self[WarmStageKey.self] } set { self[WarmStageKey.self] = newValue } } }
+// One part of a page (the first is 0): simply its content on screen, and off screen held back until its turn comes.
+struct WarmPart<C: View>: View {
+    let index: Int
+    @ViewBuilder let content: () -> C
+    @Environment(\.warmStage) private var stage
+    init(_ index: Int, @ViewBuilder _ content: @escaping () -> C) { self.index = index; self.content = content }
+    var body: some View { if stage.map({ $0.shown > index }) ?? true { content() } }
+}
 
 // The panorama between a finger's touch and its rest (the landing included): a tap let go then is never an opening.
 @MainActor enum HomeSwipe { static var moving = false }
@@ -647,6 +657,15 @@ enum Home {
     static var count: Int { keys.count }
     // The app came up on a hub (a build's pose, a link at launch): home is first seen under a Back, never turning in.
     static let launchedDeep = !RootView.posed().isEmpty
+    // ...or on the picture of home as it was last seen (LFMLaunch.swift): home is already there, so it never turns in.
+    @MainActor static var launchedWhole: Bool {
+        #if canImport(UIKit)
+        if launchedDeep { return true }
+        return LaunchPicture.shown
+        #else
+        return launchedDeep
+        #endif
+    }
     static func order(_ k: String) -> Int { keys.firstIndex(of: k) ?? 0 }
 }
 
@@ -696,7 +715,9 @@ private struct HomePanorama: View {
                 let T = min(300, max(112, min(W * 186.667 / 480, H * 186.667 / 800)))
                 let m = Self.metrics(T)
                 let across = TopBar.across()
-                let tray = across?.maxY ?? insets.top
+                // Under the status line itself (WP7's title began under its 32 px tray), not under the empty row the system keeps
+                // for Back, which home never shows: the window's own inset has no bar in it.
+                let tray = min(across?.maxY ?? insets.top, Win.top ?? insets.top)
                 // The tallest letters' tops (l, f, t) just under the tray, as WP7's sat under its 32 px tray; folded there is
                 // no tray at the top (the status is in the side strip), so they sit 20 pt under the bare edge, where WP7's
                 // did (Richard's shot, 11-27: "last.fm" cut off at the top: the x-height was placed and the ascenders rose
@@ -1456,12 +1477,17 @@ struct W8Hub: View {
     let sections: [Panel]
     // Each section's width in u (a list wants more than a column of figures).
     var width: (Int) -> CGFloat = { _ in 480 }
+    // The section it opens on (Discover's "friends" from its tile, or the page he was on before unfolding), at the hub's margin.
+    var start: Int? = nil
     @Environment(\.restSide) private var restSide
     @State private var rest = RestInsets()
     // The strip's foot read again once the push has placed the bar's buttons (read in the first body it was often unread).
     @State private var stripFoot: CGFloat?
     @State private var hubX: CGFloat = 0
     @State private var panFrom: CGFloat?
+    // The page's name tapped: every section back to its top and the hub to its start (#48, as the names do folded and upright).
+    @State private var toTop = 0
+    @State private var place = ScrollPosition(edge: .leading)
     var body: some View {
         GeometryReader { out in
             let insets = rest.read(out.safeAreaInsets, held: restSide)
@@ -1481,6 +1507,7 @@ struct W8Hub: View {
                 let foot = max(50 * u, insets.bottom + 24)
                 let sub = 44 * u
                 ZStack(alignment: .topLeading) {
+                    ScrollViewReader { across in
                     ScrollView(.horizontal) {
                         HStack(alignment: .top, spacing: (compact ? 56 : 80) * u) {
                             // Two sections or fewer: both whole on the screen at rest, never the last one's controls cut by
@@ -1506,9 +1533,11 @@ struct W8Hub: View {
                                     ScrollViewReader { proxy in
                                     ScrollView(.vertical) {
                                         // The pages were written with a 24 pt margin of their own: the section's edge is its column's.
-                                        p.content.padding(.horizontal, -S.margin).padding(.bottom, foot)
+                                        WarmPart(sections.firstIndex { $0.id == p.id } ?? 0) { p.content }.padding(.horizontal, -S.margin).padding(.bottom, foot)
                                             .frame(width: w, alignment: .topLeading)
+                                            .overlay(alignment: .top) { Color.clear.frame(height: 1).id("w8.top") }
                                     }
+                                    .onChange(of: toTop) { _, _ in withAnimation(W8.decelerate(W8.enterContentMove)) { proxy.scrollTo("w8.top", anchor: .top) } }
                                     // A build's pose scrolled to inside its section, as Page does (run 165 review, #61:
                                     // lfm-range-collage-open.png was the same picture as lfm-range-open.png, the collage
                                     // below the section's fold). Never on the phone (Pose.anchor is nil there).
@@ -1524,6 +1553,7 @@ struct W8Hub: View {
                                     .environment(\.w8Section, true)
                                 }
                                 .frame(width: w, alignment: .topLeading)
+                                .id("w8s\(p.id)")
                             }
                         }
                         .padding(.leading, left)
@@ -1532,6 +1562,7 @@ struct W8Hub: View {
                         .frame(height: H, alignment: .topLeading)
                     }
                     .scrollIndicators(.hidden)
+                    .scrollPosition($place)
                     .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in hubX = x }
                     .onScrollPhaseChange { old, ph in
                         Store.shared.scrolling = ph != .idle
@@ -1554,14 +1585,28 @@ struct W8Hub: View {
                     // Open flat the strip is the screen's edge for the hub: its sections fade out before the whole strip column,
                     // not only its top box (run 157 early review: a third section's words under Back and down the strip).
                     .mask { StripMask(width: insets.trailing > 0 ? insets.trailing + 8 : 0, height: insets.trailing > 0 ? 4000 : 0) }
+                    .onAppear {
+                        guard let start, start > 0, sections.contains(where: { $0.id == start }) else { return }
+                        let w = min(width(start) * u, g.size.width - left - 40 * u)
+                        var t = Transaction(); t.disablesAnimations = true
+                        withTransaction(t) { across.scrollTo("w8s\(start)", anchor: UnitPoint(x: left / max(1, g.size.width - w), y: 0)) }
+                    }
+                    }
                     // The system's Back swipe starts at the left edge: a strip there the hub never takes.
                     Color.clear.contentShape(Rectangle())
                         .frame(width: insets.leading + 24).frame(maxHeight: .infinity)
                         .accessibilityHidden(true)
                     Text(title.lowercased()).font(.zuneLower(size: headSize)).tracking(-0.5)
                         .foregroundStyle(.white).lineLimit(1).fixedSize()
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            #if canImport(UIKit)
+                            HitchLog.shared.note("title tapped, to the top")
+                            #endif
+                            toTop &+= 1
+                            withAnimation(W8.decelerate(W8.enterContentMove)) { place.scrollTo(edge: .leading) }
+                        }
                         .padding(.leading, left - 2).offset(y: headTop)
-                        .allowsHitTesting(false)
                         .accessibilityAddTraits(.isHeader)
                 }
             }
@@ -1600,37 +1645,56 @@ private struct SemanticZoom: View {
     let left: CGFloat
     let faces: [Face]
     let go: (String) -> Void
-    // Windows 8.1's zoomed-out Start: every group drawn as it is, all at one scale, side by side across the screen, each
-    // named under it (run 173 review, #36: "start" was six small tiles, nothing like the group; "menu" a list of words with
-    // "history" cut by the caption; now playing a third of the height). The real groups are drawn here, scaled as one, so
-    // the miniatures are the groups themselves and their sizes keep their proportions; the row runs from the hub's margin
-    // to the right edge's margin, as tall as that allows (60 % of the screen at most).
-    // Run 174 review (#36): the row stood ~35 % of the height in the middle of an empty screen, the captions on three
-    // baselines (each group centred on its own height), and the menu's tile list had no caption. Now the groups are drawn
-    // as the hub lays them (each at its own top), at one scale that gives the row Windows 8.1's zoomed-out height (two thirds of
-    // the screen with the names), panning across if they run past the edge as 8.1's does; every name on one baseline
-    // under the lowest group; every column named.
+    // WinJS SemanticZoom.js (54-80, 88-102; animation-sources B12): both views scale and cross-fade for 333 ms, ease in-out, the
+    // one in front down to 0.65 ("value used by the shell") as the other comes from the same step nearer.
+    static let factor: CGFloat = 0.65
+    static let curve: Animation = .easeInOut(duration: 0.333)
+    // Windows 8.1's zoomed-out Start shows the whole of it: every group as it is, all at one scale, each named under it. One
+    // row at the full height ran its last groups off the right edge and left the lower 40 % of the screen empty (run 179,
+    // #36); so the groups wrap, in order, into as many rows as let them be drawn largest with every one on the screen.
+    // A wide screen takes two rows of three; the rows fill the height under the hub's title.
+    static func rows(_ widths: [CGFloat], height: CGFloat, room: CGSize, gap: CGFloat, rowGap: CGFloat, caption: CGFloat) -> (breaks: [Range<Int>], k: CGFloat) {
+        let n = widths.count
+        guard n > 0, height > 0 else { return ([], 1) }
+        var best: (breaks: [Range<Int>], k: CGFloat) = ([0..<n], 0)
+        for bits in 0..<(1 << (n - 1)) {
+            var rows: [Range<Int>] = [], from = 0
+            for i in 1...n where i == n || bits & (1 << (i - 1)) != 0 { rows.append(from..<i); from = i }
+            let r = CGFloat(rows.count)
+            let band: CGFloat = (room.height - rowGap * (r - 1)) / r
+            let tall: CGFloat = (band - caption) / height
+            var wide: CGFloat = 1
+            for row in rows {
+                var sum: CGFloat = 0
+                for i in row { sum += widths[i] }
+                let clear: CGFloat = room.width - gap * CGFloat(row.count - 1)
+                wide = min(wide, clear / max(1, sum))
+            }
+            let k: CGFloat = min(tall, wide)
+            if k > best.k { best = (rows, k) }
+        }
+        return best
+    }
     var body: some View {
         GeometryReader { g in
-            let gap = 48 * u
-            let capH = 44 * u
-            // Measured from the highest group's top, so the band itself fills the row (no empty hub top above it).
-            let top0 = faces.map(\.top).min() ?? 0
-            let bottom = max(1, (faces.map { $0.top + $0.size.height }.max() ?? 1) - top0)
-            let k = max(0.1, (g.size.height * 0.66 - capH) / bottom)
-            ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: gap) {
-                    ForEach(faces, id: \.id) { f in group(f, k: k, slot: bottom * k, top0: top0) }
+            let gap = 36 * u, rowGap = 22 * u, caption = 38 * u
+            let top = 128 * u
+            let room = CGSize(width: max(100, g.size.width - left - 88 * u), height: max(100, g.size.height - top - 30 * u))
+            let h = max(1, faces.map(\.size.height).max() ?? 1)
+            let fit = Self.rows(faces.map(\.size.width), height: h, room: room, gap: gap, rowGap: rowGap, caption: caption)
+            VStack(alignment: .leading, spacing: rowGap) {
+                ForEach(Array(fit.breaks.enumerated()), id: \.offset) { _, row in
+                    HStack(alignment: .top, spacing: gap) {
+                        ForEach(faces[row], id: \.id) { f in group(f, k: fit.k, slot: h * fit.k, top0: f.top) }
+                    }
                 }
-                .padding(.leading, left).padding(.trailing, 72 * u)
-                .frame(minHeight: g.size.height, alignment: .center)
             }
-            .scrollIndicators(.hidden)
+            .padding(.leading, left).padding(.top, top)
         }
     }
     private func group(_ f: Face, k: CGFloat, slot: CGFloat, top0: CGFloat) -> some View {
         Button { go(f.id) } label: {
-            VStack(alignment: .leading, spacing: 10 * u) {
+            VStack(alignment: .leading, spacing: 4 * u) {
                 f.view
                     .frame(width: f.size.width, height: f.size.height, alignment: .topLeading)
                     .scaleEffect(k, anchor: .topLeading)
@@ -1641,7 +1705,7 @@ private struct SemanticZoom: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 // 8.1's zoomed-out group names: Segoe UI Light, larger than a tile's name, under each group, one baseline.
-                Text(f.name).font(.w8UI(26 * u, .light)).foregroundStyle(.white).lineLimit(1).fixedSize()
+                Text(f.name).font(.w8UI(24 * u, .light)).foregroundStyle(.white).lineLimit(1).fixedSize().frame(height: 34 * u, alignment: .top)
             }
             .contentShape(Rectangle())
         }

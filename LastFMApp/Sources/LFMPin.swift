@@ -133,7 +133,9 @@ extension Route {
             // showed a shrunken Back beside the real one; hiding the bar for a picture of the whole stack (2c75454) still
             // drew it in run 139 (hold-song-8/-10), so the picture is now of the page's own view.
             let page = nav.topViewController?.view ?? nav.view!
-            guard let snap = page.snapshotView(afterScreenUpdates: true) else { return }
+            // (As it is on the screen, as every push's picture is: asking for a fresh drawing first held the main thread up to
+            // 210 ms with the finger still down, run 180 hold-song 52.9.)
+            guard let snap = page.snapshotView(afterScreenUpdates: false) else { return }
             let holder = UIView(frame: nav.view.bounds)
             holder.backgroundColor = .black
             holder.isUserInteractionEnabled = false
@@ -278,12 +280,7 @@ extension PinItem {
             let what: AppleMusic.What = p.kind == .artist ? .artist : p.kind == .album ? .album : .song
             let title = p.kind == .album ? p.album : p.title
             out.append(("play in apple music", "Play in Apple Music", {
-                Task { @MainActor in
-                    let u = await AppleMusic.shared.link(what, artist: p.artist, title: title)
-                    #if canImport(UIKit)
-                    _ = await UIApplication.shared.open(u)
-                    #endif
-                }
+                MusicWay.shared.open(what, artist: p.artist, title: title)
             }))
         }
         return out
@@ -326,14 +323,14 @@ struct PinMenuLayer: View {
         .ignoresSafeArea()
         .allowsHitTesting(menu.open != nil)
         // What a pin from a page said (StartReveal, below).
-        .overlay(alignment: .top) { PinToast() }
+        .overlay(alignment: .bottom) { PinToast() }
     }
 }
 
 // MARK: - What follows a pin
 
 // On Windows Phone, pinning left the app and showed Start at the new tile (ShellTile.Create); W8.1 stayed where it was. Here:
-// pinned from home, home lands on Start with the new tile in view; pinned from a page deeper in, a line at the top says it is
+// pinned from home, home lands on Start with the new tile in view; pinned from a page deeper in, a line at the foot says it is
 // done, and home is found at the new tile when he comes back to it.
 @MainActor @Observable final class StartReveal {
     static let shared = StartReveal()
@@ -416,15 +413,15 @@ struct PinMenuLayer: View {
     }
 }
 
-// The same band as the note under a press that failed (PressNote): the accent across the very top, one line, gone by itself.
+// The same band as the note under a press that failed (PressNote), without its warning buzz: the accent across the foot, one line, gone by itself.
 private struct PinToast: View {
     var body: some View {
         Group {
             if let s = StartReveal.shared.said {
                 Text("\(s.name.lowercased()) is on start").font(.zune(size: 19)).foregroundStyle(.white).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, S.margin).padding(.vertical, 12)
-                    .background { Rectangle().fill(S.accent).ignoresSafeArea(edges: [.top, .horizontal]) }
+                    .padding(.horizontal, S.margin).padding(.vertical, 14)
+                    .background { Rectangle().fill(S.accent).ignoresSafeArea(edges: [.bottom, .horizontal]) }
                     .transition(.opacity)
             }
         }

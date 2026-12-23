@@ -97,6 +97,7 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         pan.delegate = self
         pan.maximumNumberOfTouches = 1
         view.addGestureRecognizer(pan)
+        NotificationCenter.default.addObserver(self, selector: #selector(holdEnded), name: PostureHold.ended, object: nil)
         let c = Catch()
         c.down = { [weak self] in self?.catchLanding() }
         c.up = { [weak self] in self?.letGoOfCatch() }
@@ -130,6 +131,10 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         // Sideways and short, home is Windows 8's hub, never the panorama: a size it is about to be thrown away at is never
         // laid out (run 172: the panorama was laid out at the turned size inside the turn, then replaced).
         if geo != nil, g.W > g.H, g.H < 500 { return }
+        // Nor one it only passes through while a fold holds the app at its old size (PostureStill): the still is over it.
+        // (Kept and taken when the hold ends, should nothing newer have come by then.)
+        if geo != nil, geo != g, PostureHold.shared.frozen != nil { held = { [weak self] in self?.update(geo: g, background: background, title: title, sections: sections) }; return }
+        held = nil
         // Made again after launch (a turn back from the sideways hub, a fold): only the section at rest and the one peeking in
         // are made now, the others one at a time once it is on screen (run 172, prof-posture-home: viewIsAppearing laid out
         // all four, 271 ms of the turn's 837 ms layout).
@@ -141,6 +146,7 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         if geo == nil { p = CGFloat(page) * g.sec }
         geo = g
         if bgHost == nil {
+            HomeRest.page = page
             bgHost = newHost(background, in: view)
             titleHost = newHost(title, in: clip)
             // The background, then the title, then the sections (as home's ZStack was); the two behind take no touches.
@@ -210,6 +216,9 @@ struct PanoramaStrip: UIViewControllerRepresentable {
     // Every part placed for the geometry, and each hosted view laid out at once at its size. Laid out by bounds and position
     // (anchor at the top left): a frame under a transform is undefined.
     private var laidIn: CGSize?
+    private var held: (() -> Void)?
+    @objc private func holdEnded() { DispatchQueue.main.async { [weak self] in self?.held?() } }
+    private var laidGeo: PanoGeo?
     private func layAll(_ g: PanoGeo, _ why: String) {
         // Sized through UIView's own bounds, never the layer's: a hosting view learns its new size only from its view's
         // bounds, so set on the layer a section kept the size it was first drawn at, and after a turn or a fold (home made
@@ -220,6 +229,9 @@ struct PanoramaStrip: UIViewControllerRepresentable {
             v.layer.anchorPoint = .zero
             v.bounds = CGRect(origin: .zero, size: r.size); v.layer.position = r.origin
         }
+        // Laid out already, in the window, for exactly this (the launch lays home out by its first update and again as it
+        // appears; run 180: 360 samples of layAll in the stalls): nothing to do again.
+        if laidIn == view.bounds.size, laidGeo == g, view.window != nil, why != "update" { return }
         lay(bgHost?.view, CGRect(x: 0, y: 0, width: g.bgSide, height: g.H))
         lay(clip, CGRect(x: 0, y: 0, width: max(1, g.W - g.trailing), height: g.H))
         if g.box.width > 0, g.box.height > 0 {
@@ -235,7 +247,7 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         apply(p, span: (p, p))
         // Laid out at once only at the size it is drawn at, never at a turn's passing size.
         if view.window != nil, abs(view.bounds.width - g.W) < 1, abs(view.bounds.height - g.H) < 1 {
-            laidIn = view.bounds.size
+            laidIn = view.bounds.size; laidGeo = g
             let live = hosts.enumerated().filter { staged[$0.offset] == nil }.map { $0.element.view as UIView? }
             for v in ([bgHost?.view, titleHost?.view] + live).compactMap({ $0 }) { v.setNeedsLayout(); v.layoutIfNeeded() }
         }
@@ -448,6 +460,7 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         // Back on the ring's first turn at rest, so the numbers never grow.
         if let g = geo { let r = q(p); if abs(r - p) > 0.5 { p = r; apply(p, span: (p, p)) }; page = Int((r / max(g.sec, 1)).rounded()) % g.count }
         activate()
+        HomeRest.page = page
         let ms = releasedAt > 0 ? (CACurrentMediaTime() - releasedAt) * 1000 : 0
         let line = String(format: "land %d drag %.2f v %.2f settle_ms %.0f pano %d", steps, drag, v, ms, page)
         HitchLog.shared.note(line)

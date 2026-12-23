@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 // What Last.fm knows about an artist, album or track beyond his own plays: its listeners and plays everywhere, its
 // tags, its words, what's like it, and its top tracks. Asked when a page opens; kept a day.
@@ -111,14 +111,39 @@ extension TrackInfo {
 // A cover for an artist he may never have played: his own most played album when he has, else the artist's top album
 // on Last.fm (asked once, kept a month).
 enum ArtistArt {
+    // The covers found for artists he hasn't played, by name: album, address. On disk, for when Last.fm can't be asked.
+    @MainActor private static let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(LastFM.shared.mock ? "artist-covers-mock.json" : "artist-covers.json")
+    @MainActor private static var kept: [String: [String]] = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: [String]].self, from: $0) } ?? [:]
+    @MainActor private static var saving: Task<Void, Never>?
+    @MainActor private static func keep(_ name: String, _ album: String, _ url: String) {
+        let k = name.lowercased()
+        guard kept[k] != [album, url] else { return }
+        if kept.count > 1500 { kept.removeAll() }
+        kept[k] = [album, url]
+        guard saving == nil else { return }
+        saving = Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            saving = nil
+            let all = kept, to = file
+            Task.detached(priority: .utility) { if let d = try? JSONEncoder().encode(all) { try? d.write(to: to, options: .atomic) } }
+        }
+    }
+    @MainActor static func known(_ name: String) -> ArtRef? { kept[name.lowercased()].flatMap { $0.count == 2 ? ArtRef(artist: name, album: $0[0], url: $0[1]) : nil } }
     static func ref(_ name: String) async -> ArtRef {
         if let c = await HistoryDB.reader.cover(of: name), c.url != nil { return ArtRef(artist: name, album: c.album, url: c.url) }
         if let j = try? await LastFM.shared.call("artist.gettopalbums", ["artist": name, "limit": "2", "autocorrect": "1"], fresh: 30 * 86400) {
             for a in j["topalbums"]["album"].array {
                 let album = a["name"].text
-                if !album.isEmpty, album != "(null)" { return ArtRef(artist: name, album: album, url: Scrobble.bestImage(a["image"])) }
+                if !album.isEmpty, album != "(null)" {
+                    let r = ArtRef(artist: name, album: album, url: Scrobble.bestImage(a["image"]))
+                    if let u = r.url { await MainActor.run { keep(name, album, u) } }
+                    return r
+                }
             }
+            return ArtRef(artist: name, album: "", url: nil)
         }
+        // Last.fm away: the cover this artist was last seen with (12-23, thing 7: with it down every pick was a grey disc).
+        if let k = await MainActor.run(body: { kept[name.lowercased()] }), k.count == 2 { return ArtRef(artist: name, album: k[0], url: k[1]) }
         return ArtRef(artist: name, album: "", url: nil)
     }
 }
@@ -133,18 +158,21 @@ actor AppleMusic {
         if let d = try? Data(contentsOf: file), let m = try? JSONDecoder().decode([String: String].self, from: d) { known = m.compactMapValues(URL.init(string:)) }
     }
     enum What: String { case artist = "musicArtist", album, song }
-    func link(_ what: What, artist: String, title: String = "") async -> URL {
+    // `now`: he is waiting on it (a press), so it goes straight out and gives up after two seconds, never behind the paced
+    // look-ups of the pages (1.5 s apart each).
+    func link(_ what: What, artist: String, title: String = "", now: Bool = false) async -> URL {
         let key = "\(what.rawValue)|\(artist.lowercased())|\(title.lowercased())"
         if let u = known[key] { return u }
         let term = title.isEmpty ? artist : "\(artist) \(title)"
         let search = URL(string: "https://music.apple.com/search?term=" + (term.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")) ?? ""))!
         guard !LastFM.shared.mock else { return search }
-        let slot = max(Date(), next); next = slot.addingTimeInterval(1.5)
+        let slot = now ? Date() : max(Date(), next); if !now { next = slot.addingTimeInterval(1.5) }
         let wait = slot.timeIntervalSinceNow
-        if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+        if wait > 0, !now { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
         var c = URLComponents(string: "https://itunes.apple.com/search")!
         c.queryItems = [URLQueryItem(name: "term", value: term), URLQueryItem(name: "entity", value: what.rawValue), URLQueryItem(name: "limit", value: "5")]
-        guard let (d, _) = try? await URLSession.shared.data(from: c.url!), let o = try? JSONSerialization.jsonObject(with: d) else { return search }
+        var req = URLRequest(url: c.url!); if now { req.timeoutInterval = 2 }
+        guard let (d, _) = try? await URLSession.shared.data(for: req), let o = try? JSONSerialization.jsonObject(with: d) else { return search }
         let want = artist.lowercased()
         let hits = J(o)["results"].array
         let hit = hits.first { $0["artistName"].text.lowercased() == want && (title.isEmpty || ($0[what == .song ? "trackName" : "collectionName"].text.lowercased().hasPrefix(title.lowercased()))) }
@@ -154,6 +182,61 @@ actor AppleMusic {
         known[key] = u
         if let d = try? JSONEncoder().encode(known.mapValues(\.absoluteString)) { try? d.write(to: file, options: .atomic) }
         return u
+    }
+}
+
+// A press on "play in Apple Music" (a row's ring, a hold menu's command): the ring fills at the press, Apple's store is asked
+// for the thing itself for two seconds at most (else the search for it opens), and offline it says so rather than doing
+// nothing or opening an empty Apple Music.
+@MainActor @Observable final class MusicWay {
+    static let shared = MusicWay()
+    private(set) var opening: String?
+    static func key(_ what: AppleMusic.What, _ artist: String, _ title: String) -> String { "\(what.rawValue)|\(artist)|\(title)" }
+    func open(_ what: AppleMusic.What, artist: String, title: String = "") {
+        let k = Self.key(what, artist, title), name = title.isEmpty ? artist : title
+        guard opening != k else { return }
+        withAnimation(.linear(duration: 0.08)) { opening = k }
+        #if canImport(UIKit)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        HitchLog.shared.note("apple music press")
+        #endif
+        Task {
+            defer { if opening == k { withAnimation(.linear(duration: W8.fadeOut)) { opening = nil } } }
+            guard Net.shared.online else {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                PressNote.show("You're offline. Apple Music opens \(name) once you're connected.")
+                return
+            }
+            let u = await AppleMusic.shared.link(what, artist: artist, title: title, now: true)
+            #if canImport(UIKit)
+            if !(await UIApplication.shared.open(u)) { PressNote.show("Apple Music didn't open.") }
+            #else
+            _ = u
+            #endif
+        }
+    }
+}
+
+// The way to Apple Music at a row's end: the play button Windows Phone 7's Music hub set beside every artist, album and song
+// in its lists (a white ring, 2 px, the triangle in it), here opening it in Apple Music. (Before: a bare Apple glyph, then
+// nothing but the hold menu.) Filled while it is opening.
+struct PlayRing: View {
+    let what: AppleMusic.What
+    let artist: String
+    var title = ""
+    var body: some View {
+        let on = MusicWay.shared.opening == MusicWay.key(what, artist, title)
+        Button { if PinMenu.shared.swallowsTap() { return }; MusicWay.shared.open(what, artist: artist, title: title) } label: {
+            Image(systemName: "play.fill").font(.system(size: 12)).offset(x: 1)
+                .foregroundStyle(on ? .black : .white)
+                .frame(width: 34, height: 34)
+                .background { if on { Circle().fill(.white) } }
+                .overlay { Circle().strokeBorder(.white, lineWidth: 2) }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(Tilt())
+        .accessibilityLabel("Play \(title.isEmpty ? artist : title) in Apple Music")
     }
 }
 

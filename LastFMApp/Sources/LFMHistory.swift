@@ -32,10 +32,13 @@ actor HistoryDB {
         return dir.appendingPathComponent(LastFM.shared.mock ? "history-mock.sqlite" : "history.sqlite")
     }
 
-    init(reader: Bool = false) {
-        isReader = reader
-        // Opened on its first question, once the writer has made the file.
-        if reader { return }
+    // Both kinds are opened on their first question, on the actor's own thread (#42: the writer opened its file, with its
+    // journal and eight indexes to look over, where it was first named, on the main thread inside the launch: 228 samples in
+    // HistoryDB.init across run 180's stalls). Nothing can be asked before it is open: every question goes through prepare().
+    init(reader: Bool = false) { isReader = reader }
+    private var opened = false
+    private func openWriter() {
+        opened = true
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = Self.url
@@ -61,7 +64,8 @@ actor HistoryDB {
     }
 
     func prepare(_ sql: String) -> OpaquePointer? {
-        if db == nil, isReader {
+        if !isReader { if !opened { openWriter() } }
+        else if db == nil {
             var h: OpaquePointer?
             if sqlite3_open_v2(Self.url.path, &h, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK { db = h } else { sqlite3_close(h) }
         }
@@ -120,6 +124,19 @@ actor HistoryDB {
         sqlite3_step(d); sqlite3_finalize(d)
         insert(rs)
         return count() - before
+    }
+    // What the first read had reached when the app was last open.
+    struct Standing: Sendable { var complete = false, pin = 0, total = 0, coveredFrom = Int.max, read = 0; var done: [Bool]?; var years: [Int: Int] = [:] }
+    func standing() -> Standing {
+        var k = Standing()
+        k.complete = meta("complete") == "1"
+        k.pin = Int(meta("pin") ?? "") ?? 0
+        k.total = Int(meta("total") ?? "") ?? 0
+        k.coveredFrom = Int(meta("coveredFrom") ?? "") ?? .max
+        k.done = meta("done").map { $0.map { $0 == "1" } }
+        let cal = Calendar.current
+        for (d, n) in dayCounts() { k.read += n; k.years[cal.component(.year, from: LocalDay.date(d)), default: 0] += n }
+        return k
     }
     func count() -> Int { var n = 0; rows("SELECT COUNT(*) FROM plays") { n = int($0, 0) }; return n }
     func newest() -> Int? { var n: Int?; rows("SELECT MAX(uts) FROM plays") { n = sqlite3_column_type($0, 0) == SQLITE_NULL ? nil : int($0, 0) }; return n }
@@ -235,20 +252,20 @@ actor HistoryDB {
 
     private func load() async {
         LaunchLog.mark("history load")
-        let db = HistoryDB.shared
-        complete = await db.meta("complete") == "1"
-        pin = Int(await db.meta("pin") ?? "") ?? 0
-        total = Int(await db.meta("total") ?? "") ?? 0
-        coveredFrom = Int(await db.meta("coveredFrom") ?? "") ?? .max
-        if let d = await db.meta("done") { done = d.map { $0 == "1" } }
-        read = await db.count()
-        if read > 0 { years = Dictionary(grouping: await db.dayCounts(), by: { Calendar.current.component(.year, from: LocalDay.date($0.key)) }).mapValues { $0.reduce(0) { $0 + $1.value } } }
-        if complete { coveredFrom = 0 }
+        // Everything read and added up on the database's own thread, then set here in one step (#42: seven trips between it
+        // and the main thread, each waiting its turn behind the launch, and thousands of days turned into years in between).
+        let k = await HistoryDB.shared.standing()
+        complete = k.complete; pin = k.pin; total = k.total
+        coveredFrom = k.complete ? 0 : k.coveredFrom
+        if let d = k.done { done = d }
+        read = k.read
+        if k.read > 0 { years = k.years }
         save()
         LaunchLog.mark("history loaded")
     }
 
-    private func parse(_ j: J) -> [Row] {
+    // Off the main thread: two hundred plays a page, up to sixty pages in a re-read (#42).
+    private nonisolated static func parse(_ j: J) async -> [Row] {
         j["recenttracks"]["track"].array.compactMap { t in
             guard !t["@attr"]["nowplaying"].bool, let uts = t["date"]["uts"].int else { return nil }
             return Row(uts: uts, artist: t["artist"]["name"].string ?? t["artist"].text, album: t["album"].text, track: t["name"].text, image: Scrobble.bestImage(t["image"]))
@@ -275,7 +292,7 @@ actor HistoryDB {
             total = j["recenttracks"]["@attr"]["total"].int ?? 0
             done = [Bool](repeating: false, count: max(pages, 0))
             await db.setMeta("pin", "\(pin)"); await db.setMeta("total", "\(total)")
-            if pages > 0 { await take(1, parse(j)) }
+            if pages > 0 { await take(1, await Self.parse(j)) }
             // An account with no plays yet has nothing to read: read in full now, not "reading your history" for ever
             // (with no pages the read could never be called done).
             if pages == 0 {
@@ -295,7 +312,7 @@ actor HistoryDB {
                         var tries = 0
                         while true {
                             if let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "\(p)", "to": "\(self.pin)"], keep: false, lane: .background) {
-                                await self.take(p, self.parse(j)); self.stuckSince = nil; break
+                                await self.take(p, await Self.parse(j)); self.stuckSince = nil; break
                             }
                             tries += 1
                             self.stuck()
@@ -349,7 +366,7 @@ actor HistoryDB {
         var page = 1
         while page < 50 {
             guard let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "\(page)", "from": "\(newest + 1)"], keep: false, lane: .background) else { return }
-            let rows = parse(j)
+            let rows = await Self.parse(j)
             read += await db.insert(rows)
             let pages = j["recenttracks"]["@attr"]["totalPages"].int ?? 1
             if page >= pages || rows.isEmpty { break }
@@ -369,7 +386,7 @@ actor HistoryDB {
         var page = 1
         while page < 60 {
             guard let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "\(page)", "from": "\(since)", "to": "\(to)"], keep: false, lane: .background) else { return }
-            let rows = parse(j)
+            let rows = await Self.parse(j)
             all += rows
             let pages = j["recenttracks"]["@attr"]["totalPages"].int ?? 1
             if page >= pages || rows.isEmpty { break }

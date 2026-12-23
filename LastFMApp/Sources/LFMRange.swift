@@ -30,12 +30,15 @@ struct AnyDays: View {
         VStack(alignment: .leading, spacing: 0) {
             if part == .all { SectionHead(text: "any days").padding(.bottom, S.head) }
             if part != .custom {
-                // His presets (12-16, "Presets + custom"): the rolling ones Charts also has as pivot pages, then the calendar
-                // ones it can't (run 164 review: past day, 12 months and all time were only Charts' pivots).
+                // His presets (12-16, "Presets + custom"), shortest first (12-23: "past day" stood fourth, under "november"):
+                // the rolling ones Charts also has as pivot pages, with the calendar ones it can't have among them.
+                let r = Period.rolling
+                if let day = r.first { rolling(day) }
                 quick("yesterday") { LocalDay.span(LocalDay.today - 1, LocalDay.today - 1, now: now) }
                 quick("the past 3 days") { LocalDay.span(LocalDay.today - 2, LocalDay.today, now: now) }
+                ForEach(Array(r.dropFirst().prefix(2)), id: \.self) { p in rolling(p) }
                 quick(Self.lastMonthName) { LocalDay.lastMonth(now: now) }
-                ForEach(Period.rolling, id: \.self) { p in rolling(p) }
+                ForEach(Array(r.dropFirst(3)), id: \.self) { p in rolling(p) }
             }
             if part != .stretches { custom }
         }
@@ -52,10 +55,20 @@ struct AnyDays: View {
                 dateRow("to", toDay, false)
             }
             HStack(spacing: S.gap) {
-                wordButton("chart") { chart(chosen, name: chosenName) }
-                wordButton("report") { let c = chosen; open.span(c.from, c.to, chosenName) }
+                wordButton("chart") { let n = chosenName; go { chart($0, name: n) } }
+                wordButton("report") { let n = chosenName; go { open.span($0.from, $0.to, n) } }
             }
             .padding(.top, S.head)
+        }
+    }
+    // The days he chose, opened once it's known he played something in them: never an empty chart or a report of noughts.
+    // (A look in his own history, a few milliseconds; while the history is still being read it opens, and says so there.)
+    private func go(_ then: @escaping ((from: Int, to: Int)) -> Void) {
+        let c = chosen
+        Task {
+            if HistorySync.shared.complete, await HistoryDB.pages.between(c.from, c.to) == 0 {
+                PressNote.show("You played nothing then. Try other days.")
+            } else { then(c) }
         }
     }
     private func rolling(_ p: Period) -> some View {
@@ -65,6 +78,7 @@ struct AnyDays: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(Press())
+        .modifier(FilmAim(name: "preset-" + p.name.replacingOccurrences(of: " ", with: "-")))
     }
 
     private var chosen: (from: Int, to: Int) { LocalDay.span(fromDay, toDay, now: now) }
@@ -96,6 +110,7 @@ struct AnyDays: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(Press())
+        .modifier(FilmAim(name: "preset-" + name.replacingOccurrences(of: " ", with: "-")))
     }
 
     // "from dec 3": WP's DatePicker as it sits on a page, its header small and subtle and its value in a box; tapped, WP's
@@ -121,6 +136,7 @@ struct AnyDays: View {
                 .padding(.horizontal, 24).frame(height: 48).wpButton()
         }
         .buttonStyle(Press())
+        .modifier(FilmAim(name: "range-" + word))
     }
 }
 
@@ -180,9 +196,9 @@ struct DatePickPage: View {
                     Text("done").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 28).frame(height: 48).wpButton()
                 }
                 .buttonStyle(Press())
+                .modifier(FilmAim(name: "date-done"))
                 .padding(.horizontal, S.margin)
             }
-            .padding(.top, S.head)
         }
         .background(Color.black)
     }
@@ -195,7 +211,12 @@ struct WPDatePicker: View {
     @Environment(\.pageWidth) private var pageWidth
     // The cell for the page's width (less its margins): the three columns fill it, as the Toolkit's page does (run 164
     // review: upright the picker took three quarters of the width).
-    private var cellGuess: CGFloat { min(210, max(80, (pageWidth - 2 * S.margin - 24) / 3)) }
+    // Folded, a little less than the width, so three rows and "done" under them end on the screen (12-23: run 181 cut "done" at
+    // the foot; the picker starts under Back there, at 229 pt).
+    private var cellGuess: CGFloat {
+        let wide = min(210, max(80, (pageWidth - 2 * S.margin - 24) / 3)), h = Win.bounds.height
+        return pageWidth < 560 && h > 400 ? min(wide, max(80, (h - StripBox.folded - S.section - 48 - S.section - 12) / 3)) : wide
+    }
     // Five rows where they fit under the page's head with "done" still on the screen, else three, the chosen row in the
     // middle either way (upright five 200 pt rows ran the chosen month off the foot: "december" cut).
     private var rows: Int {
@@ -341,6 +362,7 @@ struct W8DateField: View {
 struct W8Month: View {
     @Binding var day: Int
     let from: Bool
+    @Environment(\.pageWidth) private var pageWidth
     var body: some View {
         let p = LocalDay.parts(day)
         let first = LocalDay.key(year: p.year, month: p.month, day: 1)
@@ -354,17 +376,23 @@ struct W8Month: View {
         let lo = min(day, other), hi = max(day, other)
         let today = LocalDay.today
         let names = cal.veryShortStandaloneWeekdaySymbols
-        let cell: CGFloat = 52, gap: CGFloat = 4
+        // Seven across the section, whatever its width (at 52 pt each the last column was cut in half open flat).
+        let gap: CGFloat = 4
+        let cell: CGFloat = min(52, max(36, ((pageWidth - 2 * S.margin - 6 * gap) / 7).rounded(.down)))
         VStack(alignment: .leading, spacing: 12) {
             Text("\(cal.monthSymbols[p.month - 1].lowercased()) \(String(p.year))").font(.w8UI(28, .light)).foregroundStyle(.white)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: gap), count: 7), alignment: .leading, spacing: gap) {
-                ForEach(0..<7, id: \.self) { i in
+                // Each kind of cell its own ids: a lazy grid takes one id once, and 0 to 6 were the weekday names, the blanks and
+                // the first days all at once, so the 1st to the 7th of every month were never drawn and couldn't be chosen.
+                ForEach((0..<7).map { "w\($0)" }, id: \.self) { w in
+                    let i = Int(w.dropFirst()) ?? 0
                     Text(names[(i + cal.firstWeekday - 1) % 7].lowercased()).font(.w8UI(13)).foregroundStyle(Z.subtle)
                         .frame(width: cell, alignment: .leading)
                 }
-                ForEach(0..<lead, id: \.self) { _ in Color.clear.frame(width: cell, height: cell) }
-                ForEach(0..<n, id: \.self) { i in
-                    let k = first + i
+                ForEach((0..<lead).map { "b\($0)" }, id: \.self) { _ in Color.clear.frame(width: cell, height: cell) }
+                ForEach((0..<n).map { "d\(first + $0)" }, id: \.self) { d in
+                    let k = Int(d.dropFirst()) ?? first
+                    let i = k - first
                     let plays = days[k] ?? 0
                     let ahead = k > today
                     Button { if !ahead { day = k } } label: {

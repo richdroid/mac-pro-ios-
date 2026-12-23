@@ -26,12 +26,14 @@ extension Z {
     // easings.net's easeOutExpo, 5 % steeper, off most in the turnstile's large-angle frames.
     static func easeOut(_ d: Double = 0.35) -> Animation { .timingCurve(0.17, 1, 0.42, 1, duration: d) }
     static func easeIn(_ d: Double = 0.25) -> Animation { .timingCurve(0.62, 0, 0.84, 0.04, duration: d) }
-    static let feather = 0.05
-    // How long home's turnstile out spreads its parts' starts over, first to last (the tapped one). 0.06 s, so the
+    // The feathered turnstile's steps, one item after another (Windows Phone Toolkit, TurnstileFeatherEffect.cs): forward out 50 ms,
+    // forward in 40, backward out 40, backward in 50.
+    static let feather = 0.05, featherIn = 0.04
+    // No source: own. How long home's turnstile out spreads its parts' starts over, first to last (the tapped one). 0.06 s, so the
     // tapped part is gone 0.31 s after the tap and the hub is pushed then (gate on build 71: 420 ms of wait and a bare
     // backdrop before the hub turned in).
     static let leaveSpread = 0.06
-    // Home waits this long after a tap before the hub is pushed: the tapped part's swing (0.25 s, ease in) all but over.
+    // No source: own. Home waits this long after a tap before the hub is pushed: the tapped part's swing (0.25 s, ease in) all but over.
     static let leaveWait = 0.3
 
     #if canImport(UIKit)
@@ -62,7 +64,7 @@ struct HubPivot: View {
         if pane {
             // Open flat, a Windows 8.1 hub: the hub's name as the page header, its pages as sections side by side
             // (fable-audit-1209 fix 3).
-            W8Hub(title: title ?? hubName ?? Home.title, sections: panels)
+            W8Hub(title: title ?? hubName ?? Home.title, sections: panels, start: page)
         } else if pane, panels.count > 1, let first = panels.first {
             FoldSplit {
                 Page {
@@ -129,7 +131,8 @@ struct AppTitle: View {
 }
 
 // Turnstile forward in [S4]: the page swings in about its left edge from −80° to flat in 0.35 s with exponential ease
-// out; its parts feathered one after another 50 ms apart (recalled), so the page assembles from the hinge. Once per
+// out; its parts feathered one after another 40 ms apart about an axis 0.2 of their width to the left (Windows Phone Toolkit,
+// TurnstileFeatherEffect.cs), so the page assembles from the hinge. Once per
 // arrival: a return by Back finds it as it was.
 struct TurnstileIn: ViewModifier {
     let index: Int
@@ -146,13 +149,13 @@ struct TurnstileIn: ViewModifier {
         // No fade: WP7 cuts opacity in at 0.01 s, and a page held at 0 through a busy first frame showed as a blank page
         // under its head (gate 3: now playing empty for a second).
         content
-            .rotation3DEffect(.degrees(on ? 0 : -80), axis: (x: 0, y: 1, z: 0), anchor: .leading, perspective: on ? 0 : 0.55)
+            .rotation3DEffect(.degrees(on ? 0 : -80), axis: (x: 0, y: 1, z: 0), anchor: UnitPoint(x: -0.2, y: 0.5), perspective: on ? 0 : 0.55)
             .onAppear {
                 guard !shown, Date() <= until else { return }
                 // Begun once the page's first frames are on screen: begun in the same update as a hub's first build, the
                 // swing was mostly over by the time that frame landed, and the turnstile read as a cut (run 63 gate).
                 // Not at launch: there the screen must be whole in its first frame (launch-warm), as it was.
-                let swing = { withAnimation(Z.easeOut(0.35).delay(Double(index) * Z.feather)) { shown = true } }
+                let swing = { withAnimation(Z.easeOut(0.35).delay(Double(index) * Z.featherIn)) { shown = true } }
                 if FirstFrames.launching { swing() } else { FirstFrames.shared.after(swing) }
             }
     }
@@ -250,6 +253,7 @@ struct TurnstileOut: ViewModifier {
     }
 }
 extension HomeLeave {
+    // No source for these four: the word's lift ~0.1 s is measured from a film of WP7's music hub (study §3), the rest own.
     nonisolated static let liftTime = 0.12
     nonisolated static let wordLead = 0.03
     nonisolated static let tileHold = 0.1
@@ -266,7 +270,18 @@ extension HomeLeave {
 // scroll or a move of more than a few points lets the tilt go).
 struct Tilt: ButtonStyle {
     var depth: CGFloat = 0.955
-    func makeBody(configuration: Configuration) -> some View { TiltBody(label: configuration.label, pressed: configuration.isPressed) }
+    func makeBody(configuration: Configuration) -> some View { PressBody(label: configuration.label, pressed: configuration.isPressed) }
+}
+// The press of the posture he holds: WP7's tilt folded and upright; open flat Windows 8.1's pointerDown and Start's tip (W8TiltPress).
+private struct PressBody<L: View>: View {
+    let label: L
+    let pressed: Bool
+    @Environment(\.w8Section) private var section
+    @Environment(\.w8Mode) private var tile
+    @Environment(\.paneLayout) private var pane
+    var body: some View {
+        if section || tile || pane { W8TiltBody(label: label, pressed: pressed) } else { TiltBody(label: label, pressed: pressed) }
+    }
 }
 private struct TiltBody<L: View>: View {
     let label: L
@@ -296,7 +311,10 @@ private struct TiltBody<L: View>: View {
             .scaleEffect(on ? sink : 1)
             // The press tips the side under the finger in: a rotation about the axis at right angles to the finger's offset.
             .rotation3DEffect(.radians(on ? 0.3 * off : 0), axis: (x: -dy, y: dx, z: 0), perspective: on ? 0.5 : 0)
-            .animation(on ? .easeOut(duration: 0.05) : .easeOut(duration: 0.1).delay(travelled ? 0 : 0.2), value: on)
+            // The return is the toolkit's LogarithmicEase, ln(t + 1) / ln 2, over 100 ms after 200 ms (TiltEffect.cs), fitted.
+            .animation(on ? .easeOut(duration: 0.05) : .timingCurve(0.29, 0.418, 0.64, 0.74, duration: 0.1).delay(travelled ? 0 : 0.2), value: on)
+            // Reduce Motion: nothing tips; it dims while held, so a press is still answered.
+            .opacity(still && (pressed || touching) && !travelled ? 0.6 : 1)
             #if canImport(UIKit)
             // A UIKit recogniser that recognises beside everything and never cancels the button's touch.
             .gesture(TouchDown(down: { at = $0; travelled = false; touching = true }, moved: { travelled = true }, up: { touching = false }))
@@ -532,9 +550,12 @@ struct WPPaging: ScrollTargetBehavior {
     }
     // The landing's curve: WP7's exponent-6 ease (0.17, 1, 0.42, 1) when the finger was fast or unknown; its first control point moved out
     // as the release slows, so the landing opens at about the finger's own speed (at most 0.6: a gentle ease out).
-    struct Curve { let x1: Double; let duration: Double }
+    // A name tapped has no finger's speed to carry on: the page comes in as Windows Phone 8.1's pivot turned it (WinJS
+    // slideLeftIn: 350 ms, cubic-bezier(0.17, 0.79, 0.215, 1.0025)). A page let go under the finger lands on the app's own curve
+    // (no source found for WP's; the study measured the change at 0.4-0.5 s).
+    struct Curve { let x1: Double; var y1 = 1.0; var x2 = 0.42; var y2 = 1.0; let duration: Double }
     static func curve(distance d: CGFloat, velocity v: CGFloat?) -> Curve {
-        guard let v, d > 1 else { return Curve(x1: 0.17, duration: duration) }
+        guard let v, d > 1 else { return Curve(x1: 0.17, y1: 0.79, x2: 0.215, y2: 1.0025, duration: duration) }
         // Opening slope of (x1, 1, 0.42, 1) is 1 / x1 of the mean speed d / T.
         let T = duration
         let mean = Double(d) / T
@@ -553,7 +574,7 @@ struct WPPaging: ScrollTargetBehavior {
     }
     private func begin(id: Int, from: CGFloat, to x: CGFloat, curve: Curve) {
         guard let sv = scroll, running?.id == id else { return }
-        starts?(x, .timingCurve(curve.x1, 1, 0.42, 1, duration: curve.duration))
+        starts?(x, .timingCurve(curve.x1, curve.y1, curve.x2, curve.y2, duration: curve.duration))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { [weak self] in
@@ -568,7 +589,7 @@ struct WPPaging: ScrollTargetBehavior {
         a.fromValue = from
         a.toValue = x
         a.duration = curve.duration
-        a.timingFunction = CAMediaTimingFunction(controlPoints: Float(curve.x1), 1, 0.42, 1)
+        a.timingFunction = CAMediaTimingFunction(controlPoints: Float(curve.x1), Float(curve.y1), Float(curve.x2), Float(curve.y2))
         a.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         sv.layer.add(a, forKey: "land")
         CATransaction.commit()
@@ -975,7 +996,7 @@ struct AppBar<Buttons: View>: View {
                     Text("•••").font(.system(size: 12, weight: .bold)).tracking(1.5).foregroundStyle(.white)
                         .frame(width: 48, height: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Tilt())
                 .padding(.trailing, 4)
                 .offset(x: t)
                 .accessibilityLabel(open ? "Hide the button names" : "Show the button names")
@@ -1089,6 +1110,14 @@ enum Win {
         UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.bounds ?? .zero
         #else
         .zero
+        #endif
+    }
+    // The status line's height: the window's own top inset, no navigation bar in it. Nil before there is a window.
+    @MainActor static var top: CGFloat? {
+        #if canImport(UIKit)
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top
+        #else
+        nil
         #endif
     }
     // How far below this reader's frame the window goes on: the foot it must still cover.
@@ -1262,12 +1291,11 @@ private struct Compressed: ViewModifier {
     let ends: ScrollEnds
     func body(content: Content) -> some View {
         let p = ends.pull
-        // The near edge moves the pull's distance; everything between it and the far edge is squeezed (never past a
-        // fifth: a long pull flattens no more). The same modifiers at rest, as nothing (one structure: a pull's start
+        // The near edge moves the pull's distance; everything between it and the far edge is squeezed. The same modifiers at rest, as nothing (one structure: a pull's start
         // never rebuilds the list).
         let span = p.by > 0 ? max(p.far, 1) : max(p.height - p.far, 1)
-        // Build 81 pass (gate on 78: the list squashed to 80 % in film, a squash rather than WP7's slight compression):
-        // half the pull's share of the span, never past 8 %.
+        // No source: own (the toolkit's LongListSelector.cs names the compression states and gives no figure). Half the pull's
+        // share of the span, never past 8 % (gate on 78: squashed to 80 % it read as a squash, not WP7's slight compression).
         let s = p.by == 0 ? 1 : max(0.92, 1 - 0.5 * abs(p.by) / span)
         content
             .scaleEffect(x: 1, y: s, anchor: UnitPoint(x: 0.5, y: min(1, p.far / max(p.height, 1))))
@@ -1417,7 +1445,7 @@ struct WPListPicker<T: Hashable>: View {
                             .padding(.horizontal, 10)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(Tilt())
                     .modifier(FilmAim(name: demo && t == items.last ? "picker-last" : ""))
                     .accessibilityAddTraits(t == selection ? .isSelected : [])
                 }
@@ -1526,7 +1554,7 @@ struct W8DropDown<T: Hashable>: View {
                                     .background(t == selection ? accent : Color.white)
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(W8Press())
                             .modifier(FilmAim(name: demo && t == items.last ? "picker-last" : ""))
                         }
                     }

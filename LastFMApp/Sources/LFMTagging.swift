@@ -6,9 +6,13 @@ import SwiftUI
 // .addTags and .removeTag, signed); the check goes back with the warning haptic if Last.fm refuses.
 @MainActor @Observable final class TagEditor {
     let ref: PinRef
-    private(set) var mine: [String] = []          // his tags on it, as Last.fm has them, plus what he changed here
+    // Rows stay where they are while the page is up: only the check changes, so a second press on a tag never lands on the
+    // one that moved up into its place.
+    private(set) var yours: [String] = []         // his tags on it as Last.fm had them, then the new ones he typed
     private(set) var suggested: [String] = []     // his most used tags, then Last.fm's top tags for it, not already his
+    private(set) var on: Set<String> = []         // the ones checked now
     private(set) var loaded = false
+    private(set) var failed = false
     init(ref: PinRef) { self.ref = ref }
 
     private var prefix: String { ref.kind == .artist ? "artist" : ref.kind == .album ? "album" : "track" }
@@ -30,39 +34,65 @@ import SwiftUI
         let theirs = (jc?["toptags"]["tag"].array ?? []).prefix(15).map { Self.clean($0["name"].text) }
         var seen = Set(have), out: [String] = []
         for t in his + theirs where !t.isEmpty && seen.insert(t).inserted { out.append(t) }
-        withAnimation(.linear(duration: W8.fadeIn)) { mine = have; suggested = out; loaded = true }
+        withAnimation(.linear(duration: W8.fadeIn)) {
+            // What he pressed while it was being asked stands.
+            on = Set(have).union(on.filter { queues[$0]?.wanted == true }).subtracting(queues.filter { !$0.value.wanted }.keys)
+            yours = have + yours.filter { !seen.contains($0) }
+            suggested = out; loaded = true; failed = ja == nil
+        }
         PushTurn.shared.pageReady()
     }
 
-    func has(_ t: String) -> Bool { mine.contains(t) }
+    func has(_ t: String) -> Bool { on.contains(t) }
 
+    // One queue for each tag (Settle, LFMSettle.swift), as the heart's: the check changes at the press, one send at a time,
+    // and back to what Last.fm last confirmed, with a short note, when a send fails.
+    @ObservationIgnored private var queues: [String: Settle] = [:]
     func toggle(_ raw: String) {
         let t = Self.clean(raw)
         guard !t.isEmpty else { return }
-        let adding = !has(t)
-        apply(t, adding)
+        let was = has(t)
         #if canImport(UIKit)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        HitchLog.shared.note("tag press \(was ? "off" : "on")")
         #endif
-        if LastFM.shared.mock { return }
+        var q = queues[t] ?? Settle(was)
+        let send = q.press(!was)
+        queues[t] = q
+        apply(t, !was)
+        guard let send else { return }
         Task {
-            guard let sk = LFMAccount.shared.sessionKey else { apply(t, !adding); warn(); return }
-            var p = params; p["sk"] = sk
-            if adding { p["tags"] = t } else { p["tag"] = t }
-            do { _ = try await LFMSigned.call(prefix + (adding ? ".addTags" : ".removeTag"), p, post: true) }
-            catch { apply(t, !adding); warn() }
+            var next: Bool? = send
+            while let to = next {
+                var trouble: Error?
+                do { try await self.send(t, to) } catch { trouble = error }
+                guard var q = queues[t] else { return }
+                let r = q.answered(trouble == nil)
+                queues[t] = q
+                if r.failed {
+                    apply(t, q.confirmed)
+                    PressNote.show(t + (to ? " wasn't added. " : " wasn't taken off. ") + Trouble.why(trouble))
+                }
+                next = r.send
+            }
         }
     }
-    private func apply(_ t: String, _ on: Bool) {
+    private func send(_ t: String, _ on: Bool) async throws {
+        if LastFM.shared.mock {
+            let fails = UserDefaults.standard.bool(forKey: "mockLoveFail") || UserDefaults.standard.bool(forKey: "mockDown")
+            try? await Task.sleep(nanoseconds: fails ? 1_600_000_000 : 350_000_000)
+            if fails { throw LFMError.http(503) }
+            return
+        }
+        guard let sk = LFMAccount.shared.sessionKey else { throw LFMError.noKey }
+        var p = params; p["sk"] = sk
+        p[on ? "tags" : "tag"] = t
+        _ = try await LFMSigned.call(prefix + (on ? ".addTags" : ".removeTag"), p, post: true)
+    }
+    private func apply(_ t: String, _ to: Bool) {
         withAnimation(.easeOut(duration: 0.2)) {
-            if on { if !mine.contains(t) { mine.append(t) }; suggested.removeAll { $0 == t } }
-            else { mine.removeAll { $0 == t }; if !suggested.contains(t) { suggested.insert(t, at: 0) } }
+            if to { on.insert(t); if !yours.contains(t), !suggested.contains(t) { yours.append(t) } } else { on.remove(t) }
         }
-    }
-    private func warn() {
-        #if canImport(UIKit)
-        UINotificationFeedbackGenerator().notificationOccurred(.warning)
-        #endif
     }
 }
 
@@ -102,8 +132,24 @@ struct TagEditPage: View {
         }
         return out
     }
+    private var none: String? {
+        !ed.loaded ? nil : ed.failed ? "Last.fm isn't answering, so your tags on it can't be read. A new one is still sent." : "No tags of yours on it yet."
+    }
     private var yours: some View {
-        VStack(alignment: .leading, spacing: S.section) { newRow; section(nil, ed.mine, empty: ed.loaded ? "No tags of yours on it yet." : nil) }
+        VStack(alignment: .leading, spacing: S.section) {
+            // What is being tagged, its picture and where it's from: open flat the column under the box stood empty.
+            HStack(alignment: .top, spacing: S.gap + 4) {
+                ArtView(ref.ref, px: 500, corner: 0).frame(width: 132, height: 132)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(ref.kind == .artist ? "artist" : ref.kind == .album ? "album" : "song").font(.zune(size: 15)).foregroundStyle(Z.subtle)
+                    if ref.kind != .artist { Text(ref.artist).font(ListItem.title(true)).foregroundStyle(.white).lineLimit(2) }
+                    if ref.kind == .track, !ref.album.isEmpty { Text(ref.album).font(ListItem.line(true)).foregroundStyle(Z.subtle).lineLimit(2) }
+                }
+            }
+            .padding(.horizontal, S.margin)
+            newRow
+            section(nil, ed.yours, empty: none)
+        }
     }
     private var newRow: some View {
         HStack(spacing: S.gap) {
@@ -130,7 +176,7 @@ struct TagEditPage: View {
                     HubTitle(text: "tags", size: 72)
                 }
                 newRow
-                section("yours", ed.mine, empty: ed.loaded ? "No tags of yours on it yet." : nil)
+                section("yours", ed.yours, empty: none)
                 if !ed.suggested.isEmpty { section("suggested", ed.suggested, empty: nil) }
             }
             // On the title line every pushed page shares (capsRow alone): the extra 12 pt stood REPORT and GLOW ~8 pt
@@ -149,7 +195,7 @@ struct TagEditPage: View {
             if tags.isEmpty {
                 if let empty { Text(empty).font(.zune(size: 20)).foregroundStyle(S.soft) } else { WPDots() }
             }
-            ForEach(tags, id: \.self) { t in row(t) }
+            ForEach(tags, id: \.self) { t in row(t).modifier(FilmAim(name: t == ed.suggested.first ? "tag1" : "")) }
         }
         .padding(.horizontal, S.margin)
     }

@@ -91,6 +91,8 @@ enum LFMSigned {
     enum State: Equatable { case noSecret, signedOut, waiting, signedIn(String) }
     private(set) var state: State = .signedOut
     private(set) var problem: String?
+    // A press that is out asking Last.fm: connecting (before Safari opens), then finishing. Its button says so at once.
+    private(set) var busy = false
     @ObservationIgnored private var token: String?
     @ObservationIgnored private var web: ASWebAuthenticationSession?
 
@@ -122,9 +124,11 @@ enum LFMSigned {
 
     // auth.getToken, his approval on last.fm in Safari, then auth.getSession for the key that lets the app write.
     func connect() {
-        guard state != .noSecret else { return }
+        guard state != .noSecret, !busy else { return }
         problem = nil
+        busy = true
         Task {
+            defer { busy = false }
             do {
                 let j = try await LFMSigned.call("auth.gettoken", [:], post: false)
                 guard let t = j["token"].string, let key = LFMSecret.key else { throw LFMError.shape }
@@ -138,16 +142,21 @@ enum LFMSigned {
                 s.presentationContextProvider = self
                 s.prefersEphemeralWebBrowserSession = false
                 web = s
-                s.start()
+                if !s.start() { throw LFMError.shape }
             } catch {
-                problem = "Last.fm didn't answer. Try again in a moment."
+                problem = Net.shared.online ? "Last.fm didn't answer. Try again in a moment." : "You're offline. Try again once you're connected."
+                state = .signedOut
                 refresh()
             }
         }
     }
     // Also tried on coming back to the app while waiting (he may approve in Safari itself).
     func finish() async {
-        guard let t = token else { return }
+        // Once at a time: Safari's own callback and the app coming back to the front both ask, and the second found the token
+        // already spent and wrote "couldn't finish" over a connection that had just been made.
+        guard let t = token, !finishing else { return }
+        finishing = true; busy = true
+        defer { finishing = false; busy = false }
         do {
             let j = try await LFMSigned.call("auth.getsession", ["token": t], post: false)
             guard let key = j["session"]["key"].string, let name = j["session"]["name"].string else { throw LFMError.shape }
@@ -164,8 +173,10 @@ enum LFMSigned {
             state = .signedOut
         }
     }
+    @ObservationIgnored private var finishing = false
     func signOut() {
         SessionKeychain.clear()
+        Loves.shared.signedOut()
         LastFMSigner.clear()
         state = .signedOut
     }
@@ -207,7 +218,15 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     }
     private(set) var log: [ScrobbleNote] = []
     private(set) var queue: [PendingScrobble] = []
-    private(set) var library: MPMediaLibraryAuthorizationStatus = MPMediaLibrary.authorizationStatus()
+    // As last known until iOS answers: asking it is a trip to another process (run 180: 145 of the 163 samples in
+    // Scrobbler.init, on the main thread as the app opened, up to 60 ms each launch), so it is asked off the main thread.
+    private(set) var library = MPMediaLibraryAuthorizationStatus(rawValue: UserDefaults.standard.integer(forKey: "scrobble.library")) ?? .notDetermined {
+        didSet { if library != oldValue { UserDefaults.standard.set(library.rawValue, forKey: "scrobble.library") } }
+    }
+    private nonisolated static func permission() async -> MPMediaLibraryAuthorizationStatus { MPMediaLibrary.authorizationStatus() }
+    // The log and the counts, written in order off the main thread (FileLane, LFMScrobbleRules.swift); the queue never waits for it.
+    @ObservationIgnored private let lane = FileLane("scrobble.files")
+    @ObservationIgnored private var fronted = false
     private(set) var lastCatchUp: Date?
     private(set) var sending = false
     // The song the system player has on, as the scrobbler tracks it.
@@ -250,6 +269,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
             let work = Task { @MainActor in
                 await Scrobbler.shared.catchUp()
                 await Scrobbler.shared.flush()
+                Scrobbler.shared.lane.drain()
                 // What was just sent shows on the Home Screen now, not at the widgets' next half-hourly reload (12-09).
                 WidgetCenter.shared.reloadAllTimelines()
                 Scrobbler.shared.schedule()
@@ -267,16 +287,20 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
 
     // The app came to the front.
     func start() {
-        library = MPMediaLibrary.authorizationStatus()
-        guard ready, library == .authorized else { return }
-        watch()
+        fronted = true
         Task {
+            let s = await Self.permission()
+            if s != library { library = s }
+            // Gone to the back while iOS answered: stop() has already closed the watch, so none is begun.
+            guard fronted, ready, s == .authorized else { return }
+            watch()
             await catchUp()
             await flush()
         }
     }
     // The app went to the back: what's played so far is counted where it stands, and a refresh is asked for.
     func stop() {
+        fronted = false
         if var l = live { l.pause(at: Date()); l.lapsed = true; live = l }
         ticker?.cancel(); ticker = nil
         for o in observers { NotificationCenter.default.removeObserver(o) }
@@ -286,6 +310,8 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         // The songs the live watch saw are in the library's counts already; the next catch-up starts after them.
         markCaughtUp(Date())
         schedule()
+        // The app may be closed from here on: what the lane still holds is written before it is.
+        lane.drain()
     }
     func connected() {
         // Nothing from before he connected is sent: the library's counts as they stand now are the starting point.
@@ -403,20 +429,15 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         // This play is in the counts now: the next catch-up never finds it again, whatever a pause or a seek did to the
         // library's last-played time (function-audit-1214 S1: a paused song was scrobbled live and again by catch-up).
         if how == "live" {
-            var c = loadCounts()
-            if !c.isEmpty { c[l.item] = ScrobbleRules.liveBaseline(stored: c[l.item], base: l.base); saveCounts(c) }
+            // (After the queue, which is on disk by now: closed between the two, the play is in the queue and catch-up, finding
+            // its count risen, sees it there.)
+            let (item, base, url) = (l.item, l.base, countsFile)
+            lane.step { PlayCounts.countLive(item, base: base, url) }
         }
     }
 
     // MARK: Catch-up from the library
 
-    private struct Counts: Codable { var plays: [String: Int] }
-    private func loadCounts() -> [UInt64: Int] {
-        guard let d = try? Data(contentsOf: countsFile), let c = try? JSONDecoder().decode(Counts.self, from: d) else { return [:] }
-        var out: [UInt64: Int] = [:]
-        for (k, v) in c.plays { if let id = UInt64(k) { out[id] = v } }
-        return out
-    }
     private nonisolated static func readLibrary() -> [LibraryPlay] {
         (MPMediaQuery.songs().items ?? []).compactMap { it in
             guard it.playCount > 0, let t = it.title, let a = it.artist ?? it.albumArtist else { return nil }
@@ -425,21 +446,20 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         }
     }
     private func snapshotCounts() async {
-        guard MPMediaLibrary.authorizationStatus() == .authorized else { return }
+        guard await Self.permission() == .authorized else { return }
         let items = await Task.detached(priority: .utility) { Self.readLibrary() }.value
         saveCounts(Dictionary(items.map { ($0.id, $0.plays) }) { a, _ in a })
     }
-    private func saveCounts(_ c: [UInt64: Int]) {
-        let s = Counts(plays: Dictionary(c.map { ("\($0.key)", $0.value) }) { a, _ in a })
-        if let d = try? JSONEncoder().encode(s) { try? d.write(to: countsFile, options: .atomic) }
-    }
+    private func saveCounts(_ c: [UInt64: Int]) { let url = countsFile; lane.step { PlayCounts.write(c, url) } }
     private func markCaughtUp(_ d: Date) { lastCatchUp = d; UserDefaults.standard.set(d, forKey: "scrobble.caught") }
 
     // Songs whose play count rose since the last look: one scrobble per new play, the newest stamped back from when it
     // was last played by its length, earlier ones a length apart before it. Last.fm takes nothing older than 14 days.
     func catchUp() async {
-        guard ready, MPMediaLibrary.authorizationStatus() == .authorized else { return }
-        let before = loadCounts()
+        guard ready, await Self.permission() == .authorized else { return }
+        // Read after everything the lane was given, so a play counted live a moment ago is in it.
+        let url = countsFile
+        let before = await lane.value { PlayCounts.read(url) }
         guard !before.isEmpty else { await snapshotCounts(); markCaughtUp(Date()); return }
         let items = await Task.detached(priority: .utility) { Self.readLibrary() }.value
         // Not twice what the live watch already queued or sent.
@@ -473,10 +493,27 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     @ObservationIgnored private var sentFrom: Int?
     // When a failed send is tried again (shown in the log's "waiting" list), observed so the line updates.
     private(set) var retryAt: Date? = UserDefaults.standard.object(forKey: "scrobble.retryAt") as? Date
-    // "send now" (warden #96): the back-off waived, everything waiting sent at once.
-    func sendNow() async {
+    // "send now" (warden #96): the back-off waived, everything waiting sent at once. True once nothing that may go is left:
+    // Last.fm took it (or said it has it), never merely asked.
+    func sendNow() async -> Bool {
+        if LastFM.shared.mock { return await mockSend() }
+        // A send already under way is waited for, not mistaken for one that failed.
+        var waits = 0
+        while sending, waits < 150 { try? await Task.sleep(nanoseconds: 200_000_000); waits += 1 }
         retryAt = nil; UserDefaults.standard.removeObject(forKey: "scrobble.retryAt")
         await flush()
+        return ScrobbleRules.batch(queue, now: Int(Date().timeIntervalSince1970)).isEmpty
+    }
+    // The build's film of it: a second's wait, then taken, or (-mockSendFail YES) not.
+    private func mockSend() async -> Bool {
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        if UserDefaults.standard.bool(forKey: "mockSendFail") { retryAt = Clock.now.addingTimeInterval(600); return false }
+        let now = Clock.now.timeIntervalSince1970
+        for p in queue.sorted(by: { $0.started < $1.started }) {
+            log.insert(ScrobbleNote(at: now, played: Double(p.started), artist: p.artist, title: p.title, album: p.album, kind: .scrobbled, how: p.how), at: 0)
+        }
+        queue = []; retryAt = nil
+        return true
     }
     @ObservationIgnored private var failures = UserDefaults.standard.integer(forKey: "scrobble.failures")
     private func failed() {
@@ -591,8 +628,10 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         if n.kind == .nowPlaying || n.kind == .scrobbled { Task { await Store.shared.refresh() } }
         log.insert(n, at: 0)
         if log.count > 400 { log.removeLast(log.count - 400) }
-        if let d = try? JSONEncoder().encode(log) { try? d.write(to: logFile, options: .atomic) }
+        let all = log
+        lane.write(logFile) { try? JSONEncoder().encode(all) }
     }
+    // Written there and then, before anything else says its plays are dealt with (FileLane, LFMScrobbleRules.swift).
     private func saveQueue() { if let d = try? JSONEncoder().encode(queue) { try? d.write(to: queueFile, options: .atomic) } }
 
     // What the log says today.
@@ -612,7 +651,12 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         let playing = player?.playbackState == .playing
         var f = PlayingFacts(at: Date().timeIntervalSince1970, title: l.title, artist: l.artist, album: l.album, started: l.started.timeIntervalSince1970,
                              duration: l.duration, playing: playing)
+        // The widget's own heart first, so its newer word is never written over with an older one.
+        Loves.shared.absorb()
         f.loved = Loves.shared.loved(l.artist, l.title, fallback: Loves.known(l.artist, l.title))
+        f.lovedAt = Loves.shared.pressed(l.artist, l.title)
+        // The same song still on (a pause, a resume): the figures already known stay with it.
+        if let was = PlayingFacts.read(), was.title == f.title, was.artist == f.artist { f.listeners = was.listeners; f.scrobbles = was.scrobbles; f.yours = was.yours }
         if let art = item?.artwork?.image(at: CGSize(width: 240, height: 240)) {
             f.cover = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 240)).jpegData(withCompressionQuality: 0.72) { _ in art.draw(in: CGRect(x: 0, y: 0, width: 240, height: 240)) }
         }
@@ -621,7 +665,9 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         // Last.fm's figures for it: everyone's listeners and his plays.
         Task {
             guard let j = try? await LastFM.shared.call("track.getinfo", ["artist": l.artist, "track": l.title, "autocorrect": "1"], fresh: 3600) else { return }
-            var g = base
+            // Into what is there now, never the copy taken before the wait: a heart pressed meanwhile (here or on the widget)
+            // stays as pressed, and another song that has come on keeps its own figures.
+            guard var g = PlayingFacts.read(), g.title == base.title, g.artist == base.artist else { return }
             g.listeners = j["track"]["listeners"].int
             g.scrobbles = j["track"]["playcount"].int
             g.yours = j["track"]["userplaycount"].int

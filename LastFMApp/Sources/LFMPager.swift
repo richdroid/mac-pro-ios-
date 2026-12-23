@@ -13,6 +13,8 @@ struct Panel: Identifiable {
     let content: AnyView
     init<V: View>(_ id: Int, _ header: String, @ViewBuilder _ content: () -> V) {
         self.id = id; self.header = header; self.content = AnyView(content())
+        // Its types, hidden behind the AnyView from the launch's walk of them, resolved off the main thread (LFMTypeWarm.swift).
+        if Thread.isMainThread { MainActor.assumeIsolated { TypeWarm.also(V.self) } }
     }
 }
 
@@ -38,6 +40,9 @@ struct Panel: Identifiable {
     // A landing runs: the scroll's own reports are ignored (it reports its target at once), and the names keep the page
     // they were counted from, so the landing only slides and fades them (no name changes place in its frames).
     @ObservationIgnored private(set) var landing = false
+    // A finger has the page, or it is landing: only then does a page coming in trail its edge (PivotTrail).
+    private(set) var moving = false
+    func track(_ on: Bool) { if moving != on { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { moving = on } } }
     var heldBase: Int?
     // How a pager works out its names' position from an offset (set by the pager; the panorama has no names).
     @ObservationIgnored var fAt: ((CGFloat) -> CGFloat)?
@@ -50,10 +55,9 @@ struct Panel: Identifiable {
         let target = fAt?(x)
         // Held only for a landing of a page or less (a name tapped two along is laid out round it, as before).
         if let t = target, abs(t - f) <= 1.0001 { heldBase = Int(min(f, t).rounded(.down)) }
-        withAnimation(curve) {
-            self.x = x
-            if let t = target { self.f = t }
-        }
+        withAnimation(curve) { self.x = x }
+        // The names on the pivot's own time: 250 ms, CSS ease-out, whatever the page's (WinJS Pivot.js, the header slide).
+        withAnimation(PivotHeaders.slide) { if let t = target { self.f = t } }
     }
     private func landingEnds() {
         guard landing else { return }
@@ -64,6 +68,7 @@ struct Panel: Identifiable {
             heldBase = nil
             if x != now { x = now }
             if let g = fAt { let v = g(now); if f != v { f = v } }
+            if phase == .idle { moving = false }
         }
     }
     // The carousel's page in its middle slot, and that slot (a pivot that wraps rests on slot 1).
@@ -78,7 +83,7 @@ struct Panel: Identifiable {
     @ObservationIgnored private(set) var decided = false
     // The finger's speed at this touch's release (points a second), handed to the landing once, then forgotten.
     @ObservationIgnored var releaseVelocity: CGFloat?
-    func began() { startX = offset; startT = Date().timeIntervalSinceReferenceDate; release = nil; decided = false; releaseVelocity = nil; samples.removeAll(keepingCapacity: true) }
+    func began() { startX = offset; startT = Date().timeIntervalSinceReferenceDate; release = nil; decided = false; releaseVelocity = nil; samples.removeAll(keepingCapacity: true); track(true) }
     @ObservationIgnored private var startT: Double = 0
     // Where the finger had the page over the last moments of the drag, for its own velocity: UIKit's at the lift is 0 when
     // the finger pauses before it lifts (profile runs 10 and 11: the folded flick read 0 page/s and sprang back, though
@@ -110,6 +115,7 @@ struct Panel: Identifiable {
     // "land N": where a swipe came to rest against where it began, in pages, with the drag and the release velocity
     // (pages and pages a second) and the milliseconds from release to rest.
     func rested(w: CGFloat, slots: Int) {
+        track(false)
         #if canImport(UIKit)
         guard let s = startX else { return }
         startX = nil
@@ -126,14 +132,27 @@ struct Panel: Identifiable {
     }
 }
 
+// A page coming in trails the finger's page by a tenth of its distance from rest and closes up as it lands (own: no source for the
+// tenth; the WP7 study saw the new page's rows arrive behind its edge). Read from the pager's own place and landed on the page's
+// curve: until run 182 it was read from the scroll's geometry, which is at the target the moment the finger lifts (the landing is
+// the render server's), so at every release the page coming in jumped up to 28 pt sideways before it slid (#44).
+// Windows Phone 8.1's rows in three groups 200, 400 and 600 px behind (WinJS slideLeftIn) are not used: they start as the page
+// turns, and here the page is already under the finger with its rows in view, which would all jump.
+private struct PivotTrail: ViewModifier {
+    let motion: PagerMotion
+    let slot: Int
+    let width: CGFloat
+    func body(content: Content) -> some View {
+        content.offset(x: motion.moving ? max(0, min(width, CGFloat(slot) * width - motion.x)) * 0.1 : 0)
+    }
+}
+
 // The landing's haptic, alone in a view of its own, so a tick redraws nothing else.
 struct PagerTick: View {
     let motion: PagerMotion
     var body: some View { Color.clear.frame(width: 0, height: 0).sensoryFeedback(.tick, trigger: motion.landed).accessibilityHidden(true) }
 }
 
-// The pager's visible window, named for its pages' trail (a global: read in a nonisolated visualEffect).
-let pagerViewport = "pager-viewport"
 struct Pager: View {
     enum Look { case pivot }
     let look: Look
@@ -277,6 +296,7 @@ struct Pager: View {
                             Group {
                                 if ready.contains(slot.key) || n == 1, panels.indices.contains(slot.page) {
                                     panel(panels[slot.page], head, cut, bars.bottom, pw, side)
+                                        .modifier(PivotTrail(motion: motion, slot: order.firstIndex(of: slot) ?? 0, width: W))
                                 } else { Color.clear }
                             }
                             .environment(\.turnstileUntil, born.addingTimeInterval(1.2))
@@ -287,10 +307,6 @@ struct Pager: View {
                     .background(alignment: .topLeading) { FastSettle(lander: motion.lander, pivot: true) }
                 }
                 .scrollTargetBehavior(WPPaging(width: W, count: slotCount, motion: motion))
-                // The visible window, for the incoming page's trail (panel's visualEffect): measured in the scroll's own
-                // `.scrollView` space the page at rest read one slot over, so folded every page sat 0.1 x W = 42 pt right of
-                // its names (fidelity-audit-1214 F1; run 142 lfm-charts "798" at 66 pt under "week" at 24).
-                .coordinateSpace(.named(pagerViewport))
                 .scrollPosition($pos)
                 .defaultScrollAnchor(UnitPoint(x: slotCount > 1 ? CGFloat(mid) / CGFloat(slotCount - 1) : 0, y: 0))
                 .scrollIndicators(.hidden)
@@ -432,6 +448,7 @@ struct Pager: View {
         let x = CGFloat(s) * W
         prime(W)
         let v = motion.releaseVelocity; motion.releaseVelocity = nil
+        motion.track(true)
         if !motion.lander.land(to: x, velocity: v, done: { settle(W) }) {
             withAnimation(Z.easeOut(0.35)) { pos.scrollTo(x: x) } completion: { settle(W) }
         }
@@ -496,12 +513,6 @@ struct Pager: View {
                 // scroll was an offscreen pass in every frame, folds and turns included.
             .padding(.top, cut)
             .contentMargins(.bottom, foot, for: .scrollContent)
-            // WP7's pivot: the page's rows trail its edge as it comes in and lead it as it goes ("the new page's rows arrive
-            // moving from the right and settle with the headers", study §3), a tenth of its distance from rest. A transform
-            // from the scroll's geometry: no body runs for it.
-            // Only the page coming in, and only behind its edge (audit item 6): rows led the leaving page by a tenth too, and
-            // the two pages' rows were drawn over each other mid-swipe ("Elec|rizons", pivot-charts 22.9 s).
-            .visualEffect { c, g in c.offset(x: max(0, g.frame(in: .named(pagerViewport)).minX) * 0.1) }
             // A scroll bar only at a real edge of the screen (Richard, 11-26 on build 81 open flat: "the way this scroll bar
             // is placed is retarded"): a pane's edge is the seam, so open flat none.
             // Folded the side strip owns the right edge: a bar there ran down beside the clock (his song page, 11-27).
@@ -564,6 +575,8 @@ private struct PivotHeaders: View {
     var beside: Bool = false
     let choose: (Int) -> Void
     static let gap: CGFloat = 22
+    // WinJS Pivot.js: every header slides at once, 250 ms, ease-out.
+    static let slide = Animation.timingCurve(0, 0, 0.58, 1, duration: 0.25)
     // WP7's pivot names: 64 px Semilight on a 480 px screen (recalled), here 58 pt for four or fewer; past four (WP7's
     // limit) a step smaller.
     // WP's pivot header runs off the edge with the current name and one or two more, never a row of tabs

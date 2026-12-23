@@ -44,7 +44,6 @@ struct ScrobbleLogPage: View {
                 BigFigures(items: [
                     (number(sc.todayCount), "scrobbled today"),
                     (number(sc.queue.count), "waiting to send"),
-                    (sc.lastCatchUp.map { $0.formatted(date: .omitted, time: .shortened).plainSpaces } ?? "–", "library checked"),
                 ]).padding(.horizontal, S.margin)
                 if !sc.enabled {
                     Text("Scrobbling is off. Turn it on in settings.").font(.zune(.body)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin)
@@ -55,7 +54,11 @@ struct ScrobbleLogPage: View {
             // Only what was really sent: never ticks under "waiting" or "connect" (gate 1, item 12).
             if account.signedIn, !sc.log.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {
+                    // (The check of his library was a third big figure, alone on a row of its own folded and open flat.)
                     SectionHead(text: "latest")
+                    if let c = sc.lastCatchUp {
+                        Text("library checked at " + c.formatted(date: .omitted, time: .shortened).plainSpaces).font(.zune(size: 18.667)).monospacedDigit().foregroundStyle(Z.subtle)
+                    }
                     LazyVStack(spacing: 0) { ForEach(sc.log.prefix(150)) { n in LogRow(n: n) } }
                 }
                 .padding(.horizontal, S.margin)
@@ -77,26 +80,39 @@ private struct WaitingList: View {
             Text(why(now)).font(.zune(size: 20)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(list.prefix(50), id: \.self) { p in
-                    HStack(alignment: .firstTextBaseline, spacing: S.gap) {
-                        Text(Date(timeIntervalSince1970: TimeInterval(p.started)).formatted(date: .omitted, time: .shortened).plainSpaces)
-                            .font(.zune(.subheadline)).monospacedDigit().foregroundStyle(Z.subtle).lineLimit(1).frame(width: 66, alignment: .leading)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(p.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(1)
-                            Text(p.artist + ((p.notBefore ?? 0) > now ? " · tomorrow" : "")).font(.zune(size: 18.667)).foregroundStyle(Z.subtle).lineLimit(1)
-                        }
-                    }
-                    .padding(.vertical, 6)
+                    PlayedRow(title: p.title, line: p.artist, mark: (p.notBefore ?? 0) > now ? "tomorrow" : nil) { RowTime(at: TimeInterval(p.started)) }
                 }
             }
-            Button {
-                sending = true
-                Task { await sc.sendNow(); sending = false }
-            } label: {
+            Button { send() } label: {
                 Text(sending ? "sending…" : "send now").font(.zune(size: 20)).foregroundStyle(.white)
                     .padding(.horizontal, 24).frame(height: 48).wpButton()
+                    .opacity(sending ? 0.6 : 1)
             }
             .buttonStyle(Press())
-            .disabled(sending || !(sc.ready || LastFM.shared.mock))
+            .modifier(FilmAim(name: "send-now"))
+            .disabled(sending)
+        }
+    }
+    // Pressed: "sending…" at once. What went leaves this list and stands in "latest" as scrobbled once Last.fm has taken it,
+    // never before. What didn't is still here, with a note that says why.
+    private func send() {
+        guard sc.enabled else { PressNote.show("Scrobbling is off. Turn it on in settings, then these can go."); return }
+        guard sc.ready || LastFM.shared.mock else { PressNote.show("Last.fm needs you to connect again, in settings."); return }
+        sending = true
+        Task {
+            let sent = await sc.sendNow()
+            sending = false
+            if sent, !sc.queue.isEmpty {
+                PressNote.show("Last.fm's daily limit is reached. These go tomorrow.")
+            } else if sent {
+                #if canImport(UIKit)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                #endif
+            } else if !sc.ready, !LastFM.shared.mock {
+                PressNote.show("Last.fm needs you to connect again. Nothing is lost.")
+            } else {
+                PressNote.show("Last.fm didn't answer. They're kept" + (sc.retryAt.map { ", and go by themselves at " + $0.formatted(date: .omitted, time: .shortened).plainSpaces + "." } ?? "."))
+            }
         }
     }
     private func why(_ now: Int) -> String {
@@ -133,36 +149,39 @@ private struct LiveSong: View {
     private func clock(_ s: Double) -> String { String(format: "%d:%02d", Int(s) / 60, Int(s) % 60) }
 }
 
+// The time a play began, where a cover stands in the lists that have one.
+private struct RowTime: View {
+    let at: TimeInterval
+    var body: some View {
+        Text(Date(timeIntervalSince1970: at).formatted(date: .omitted, time: .shortened).plainSpaces)
+            .font(.zune(.subheadline)).monospacedDigit().foregroundStyle(Z.subtle).lineLimit(1).minimumScaleFactor(0.8)
+    }
+}
+
 private struct LogRow: View {
     let n: ScrobbleNote
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: S.gap) {
-            Text(Date(timeIntervalSince1970: n.played).formatted(date: .omitted, time: .shortened).plainSpaces)
-                .font(.zune(.subheadline)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 66, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                // Two lines before a name is cut (run 172 review: open flat "Open Wat…" beside "now playing").
-                Text(n.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.9)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(n.artist + (n.how == "caught up" ? " · caught up" : "")).font(.zune(.subheadline)).foregroundStyle(Z.subtle).lineLimit(1)
-                if let d = n.detail, n.kind != .duplicate { Text(d).font(.zune(.footnote)).foregroundStyle(.white.opacity(0.45)).lineLimit(1) }
-            }
-            .layoutPriority(1)
-            Spacer(minLength: 0)
-            mark.fixedSize()
+        // Words, lowercase, WP's subtle line (fidelity-audit-1214 F3/F18: no tracked capitals, no SF glyphs); scrobbled in the
+        // accent, lifted a little so its light strokes read on the ground. One that wasn't taken says why in that same place.
+        PlayedRow(title: n.title, line: n.artist + (n.how == "caught up" ? " · caught up" : ""), mark: why ?? state,
+                  markTint: n.kind == .scrobbled ? S.accent.mix(with: .white, by: 0.3) : n.kind == .nowPlaying ? .white : Z.subtle) {
+            RowTime(at: n.played)
         }
-        .padding(.vertical, 8)
         .accessibilityElement(children: .combine)
     }
-    @ViewBuilder private var mark: some View {
+    // ("skipped before half way", "too old for Last.fm": said once, not under "skipped" and "not taken" as well.)
+    private var why: String? {
+        guard let d = n.detail, !d.isEmpty, n.kind != .duplicate, n.kind != .scrobbled, n.kind != .nowPlaying else { return nil }
+        return d.prefix(1).lowercased() + d.dropFirst()
+    }
+    private var state: String {
         switch n.kind {
-        // Words, lowercase, WP's subtle 18.667 (fidelity-audit-1214 F3/F18: no tracked capitals, no SF glyphs); scrobbled
-        // in the accent.
-        case .scrobbled: Text("scrobbled").font(.zune(size: 18.667)).foregroundStyle(Z.accent)
-        case .nowPlaying: Text("now playing").font(.zune(size: 18.667)).foregroundStyle(.white.opacity(0.8))
-        case .duplicate: Text("already there").font(.zune(size: 18.667)).foregroundStyle(Z.subtle)
-        case .tooShort: Text("skipped").font(.zune(size: 18.667)).foregroundStyle(Z.subtle)
-        case .ignored, .failed: Text("not taken").font(.zune(size: 18.667)).foregroundStyle(Z.subtle)
-        case .queued: Text("waiting").font(.zune(size: 18.667)).foregroundStyle(Z.subtle)
+        case .scrobbled: return "scrobbled"
+        case .nowPlaying: return "now playing"
+        case .duplicate: return "already there"
+        case .tooShort: return "skipped"
+        case .ignored, .failed: return "not taken"
+        case .queued: return "waiting"
         }
     }
 }
@@ -176,7 +195,7 @@ private struct ConnectBlock: View {
             Text("Scrobble what you play in Apple Music: live while the app is open, and caught up from your library's play counts when it opens again.")
                 .font(.zune(.body)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
             Button { account.connect() } label: {
-                Text(account.state == .waiting ? "Finish in Safari, then come back" : "Connect Last.fm")
+                Text(account.busy ? "connecting…" : account.state == .waiting ? "Finish in Safari, then come back" : "Connect Last.fm")
                     .font(.zune(.body)).foregroundStyle(.white)
                     .padding(.horizontal, 20).frame(minHeight: 44)
             }
@@ -189,6 +208,8 @@ private struct ConnectBlock: View {
 }
 
 struct ScrobbleSettingsPage: View {
+    @Environment(\.pageWidth) private var pageWidth
+    @Environment(\.w8Section) private var w8
     @Bindable private var sc = Scrobbler.shared
     private var account: LFMAccount { LFMAccount.shared }
     var body: some View {
@@ -230,19 +251,25 @@ struct ScrobbleSettingsPage: View {
             .padding(.horizontal, S.margin)
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "how it works")
-                // Two lines, the rest behind "more" (run 157 early review: six paragraphs read as a wall).
-                MoreText(text: [
+                // Folded a few lines and the rest behind "more" (run 157 early review: six paragraphs read as a wall); upright
+                // and open flat there is half a page for it (12-23: settings stood half empty under a "more").
+                let how = [
                     "A song counts once it has played half its length or four minutes, whichever comes first, and it is longer than 30 seconds.",
                     "While the app is closed, iOS doesn't let it listen. When it opens again, or refreshes in the background, it reads your library's play counts and scrobbles what played, timed from when each song last played.",
                     "While it's closed, a song only counts once it plays to the end: one you skip after half way isn't scrobbled, and Last.fm isn't told what's playing now.",
                     "Songs played outside your library, like radio, can only be scrobbled while the app is open.",
                     "Background refresh needs Background App Refresh on, and Low Power Mode off. Otherwise what played is sent the next time you open it.",
                     "Before sending, it checks what Last.fm already has at that time, so nothing is counted twice if another app scrobbles too.",
-                ].joined(separator: "\n\n"))
+                ]
+                if pageWidth >= 560 || w8 {
+                    VStack(alignment: .leading, spacing: S.gap) {
+                        ForEach(how, id: \.self) { Text($0).font(.zune(.body)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true) }
+                    }
+                } else { MoreText(text: how.joined(separator: "\n\n")) }
             }
             .padding(.horizontal, S.margin)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Tilt())
     }
     private var libraryOK: Bool { LastFM.shared.mock ? account.signedIn : Scrobbler.shared.library == .authorized }
     private var accountLine: String {
@@ -259,9 +286,6 @@ struct ScrobbleSettingsPage: View {
         case .denied, .restricted: return "Off in Settings"
         default: return "Not asked yet"
         }
-    }
-    private func line(_ t: String) -> some View {
-        Text(t).font(.zune(.body)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
     }
     private func row<B: View>(title: String, value: String, @ViewBuilder button: () -> B) -> some View {
         HStack(spacing: S.gap) {

@@ -15,7 +15,9 @@ enum LocalDay {
     }
     static func date(_ key: Int) -> Date {
         let utc = Date(timeIntervalSince1970: TimeInterval(key) * 86400)
-        return utc.addingTimeInterval(-TimeInterval(TimeZone.current.secondsFromGMT(for: utc)))
+        // The offset at that midnight itself, not at midnight in Greenwich: east of it, on the day the clocks change, those differ.
+        let near = utc.addingTimeInterval(-TimeInterval(TimeZone.current.secondsFromGMT(for: utc)))
+        return utc.addingTimeInterval(-TimeInterval(TimeZone.current.secondsFromGMT(for: near)))
     }
     // The calendar month of a day (year × 12 + month), by arithmetic (Hinnant's civil-from-days), cheap enough per play.
     static func month(_ key: Int) -> Int {

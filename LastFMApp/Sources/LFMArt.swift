@@ -75,6 +75,9 @@ final class ArtStore: @unchecked Sendable {
         }
     }
 
+    // How much of it to keep decoded (MemoryBudget): lowered, what is over goes at once.
+    func keep(megabytes: Int) { images.totalCostLimit = megabytes * 1024 * 1024 }
+
     // Only what's in memory: for a view's first frame, so a cover seen before is there at once, never faded in again.
     func cached(_ ref: ArtRef, px: Int) -> CGImage? { images.object(forKey: "\(ref.key)@\(px)" as NSString)?.image }
     // The largest other size of it already decoded (the sizes the app draws covers at), for a first frame.
@@ -166,10 +169,24 @@ final class ArtStore: @unchecked Sendable {
             tries.append(u)
         }
         for u in tries { if let d = await fetch(u) { return d } }
-        if let u = await storeArt(ref) { return await fetch(px <= 300 ? u.replacingOccurrences(of: "1000x1000bb", with: "300x300bb") : u) }
-        return nil
+        if let u = await storeArt(ref), let d = await fetch(px <= 300 ? u.replacingOccurrences(of: "1000x1000bb", with: "300x300bb") : u) { return d }
+        // Nothing came (Last.fm or the network gone): this picture as kept at any other size, sharper or softer, before a
+        // stand-in (the warden's ten, 7: grey discs with Last.fm down for covers the phone already had).
+        return kept(ref)
     }
 
+    // Any copy of a picture on the disk: the other sizes of Last.fm's address, Apple's, then the one kept under the album.
+    private func kept(_ ref: ArtRef) -> Data? {
+        var tries: [String] = []
+        if let u = ref.url {
+            if let r = u.range(of: #"/i/u/[^/]+/"#, options: .regularExpression) { for s in ["770x0", "300x300", "ar0"] { tries.append(u.replacingCharacters(in: r, with: "/i/u/\(s)/")) } }
+            tries.append(u)
+        }
+        if let u = lock.withLock({ itunes[ref.key] }), !u.isEmpty { tries += [u, u.replacingOccurrences(of: "1000x1000bb", with: "300x300bb")] }
+        tries.append("album:" + ref.key)
+        for u in tries { if let d = try? Data(contentsOf: file(u)) { return d } }
+        return nil
+    }
     private func file(_ url: String) -> URL { dir.appendingPathComponent(SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined().prefix(40).description) }
     private func fetch(_ url: String) async -> Data? {
         let f = file(url)
@@ -274,9 +291,10 @@ final class ArtStore: @unchecked Sendable {
         case tinted(Palette.RGB)         // now playing over the artist's photo: the photo in the cover's colour
         var tag: String {
             switch self {
-            case .muted: return "muted"
-            case .duotone: return "duo"
-            case .tinted(let c): return String(format: "duo-%02x%02x%02x", Int(c.r * 255), Int(c.g * 255), Int(c.b * 255))
+            // (2: the lettering taken out and bright pictures held down, 12-23; the looks kept on disk before are not used.)
+            case .muted: return "muted2"
+            case .duotone: return "duo2"
+            case .tinted(let c): return String(format: "duo2-%02x%02x%02x", Int(c.r * 255), Int(c.g * 255), Int(c.b * 255))
             }
         }
     }
@@ -290,10 +308,13 @@ final class ArtStore: @unchecked Sendable {
             return img
         }
         guard let big = await image(ref, px: 1000) else { return nil }
-        var ci = CIImage(cgImage: big)
+        // An artist's photo as it is; a cover without its lettering (Self.calm).
+        var ci = ref.isPhoto ? CIImage(cgImage: big) : CIImage(cgImage: calm(ref, big))
+        // Out of the lock while it draws: the lock is also the palettes', which the main thread reads.
+        let context = lock.withLock { self.context }
         switch t {
         case .muted:
-            ci = ci.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.6])
+            ci = Self.capped(ci.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.6]), context: context, luma: Self.groundLuma)
         case .duotone, .tinted:
             var v = (palette(ref) ?? Palette.from(name: ref.artist + ref.album)).vivid
             if case .tinted(let given) = t { v = given }
@@ -302,8 +323,10 @@ final class ArtStore: @unchecked Sendable {
                 .applyingFilter("CIColorMatrix", parameters: [
                     "inputRVector": CIVector(x: c.r, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: c.g, z: 0, w: 0),
                     "inputBVector": CIVector(x: 0, y: 0, z: c.b, w: 0)])
+            // Now playing's words lie straight on it: a yellow or white cover's colour is held down as well.
+            ci = Self.capped(ci, context: context, luma: Self.groundLuma * 0.85)
         }
-        guard let out = lock.withLock({ context.createCGImage(ci, from: ci.extent) }).map(Self.ready) else { return nil }
+        guard let out = context.createCGImage(ci, from: ci.extent).map(Self.ready) else { return nil }
         images.setObject(CGImageBox(out), forKey: "\(ref.key)@\(t.tag)" as NSString, cost: out.bytesPerRow * out.height)
         let m = NSMutableData()
         if let dest = CGImageDestinationCreateWithData(m, "public.jpeg" as CFString, 1, nil) {
@@ -312,8 +335,35 @@ final class ArtStore: @unchecked Sendable {
         }
         return out
     }
+    // A cover for a ground, its title gone (12-23, thing 2: "Tender Horizons" stood readable behind Home's title, "rizons"
+    // behind Back on every hub). No blur, which he turned down on 11-25: every stroke thinner than about 4 % of the cover is
+    // closed over with what's round it (openings and closings in growing steps, so a letter goes before its neighbours can
+    // run together), and the shapes and colours of the picture stay where they were, with their edges. Tried on the mock's 80
+    // covers. Half size (it only ever lies under a wash), once per cover, off the main thread, shared by both looks.
+    private func calm(_ ref: ArtRef, _ img: CGImage) -> CGImage {
+        let key = "\(ref.key)@calm" as NSString
+        if let c = images.object(forKey: key)?.image { return c }
+        let side = CGFloat(max(img.width, img.height, 1)), k = min(1, 500 / side)
+        let e = CGRect(x: 0, y: 0, width: (CGFloat(img.width) * k).rounded(.down), height: (CGFloat(img.height) * k).rounded(.down))
+        // The radii as shares of the picture's side, so a small cover loses its letters and not its shapes.
+        let unit = max(e.width, e.height) / 500
+        var ci = CIImage(cgImage: img).transformed(by: CGAffineTransform(scaleX: k, y: k)).clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 1.2 * unit])
+        for r in [2.0, 4, 7, 11].map({ $0 * unit }) {
+            ci = ci.applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: r])
+                .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: r * 2])
+                .applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: r])
+        }
+        ci = ci.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 2.5 * unit]).cropped(to: e)
+        let context = lock.withLock { self.context }
+        guard let out = context.createCGImage(ci, from: e) else { return img }
+        images.setObject(CGImageBox(out), forKey: key, cost: out.bytesPerRow * out.height)
+        return out
+    }
     static let backdropLuma = 0.12
-    private static func capped(_ img: CIImage, context: CIContext) -> CIImage {
+    // A white or pastel cover held down to a mid tone before the page's wash, so white words read on it as on any other.
+    static let groundLuma = 0.4
+    private static func capped(_ img: CIImage, context: CIContext, luma backdropLuma: Double = backdropLuma) -> CIImage {
         let avg = img.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: img.extent)])
         var px = [UInt8](repeating: 0, count: 4)
         context.render(avg, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
@@ -340,13 +390,14 @@ struct TreatedArt: View {
     }
     @ViewBuilder private var fallback: some View {
         switch treat {
-        case .muted: ArtView(ref, px: 1000, corner: 0).saturation(0.6)
+        // Its smallest size, too soft for a title to be read, for the moment before the baked one is in.
+        case .muted: ArtView(ref, px: 96, corner: 0).saturation(0.6)
         case .duotone, .tinted:
             let v: Color = {
                 if case .tinted(let c) = treat { return c.color }
                 return (ArtStore.shared.palette(ref) ?? Palette.from(name: ref.artist + ref.album)).vivid.color
             }()
-            ArtView(ref, px: 1000, corner: 0).grayscale(1).colorMultiply(v.mix(with: .white, by: 0.15))
+            ArtView(ref, px: 96, corner: 0).grayscale(1).colorMultiply(v.mix(with: .white, by: 0.15))
         }
     }
     var body: some View {
@@ -428,9 +479,18 @@ struct ArtView: View {
             let p = Palette.from(name: ref.artist + ref.album)
             ZStack {
                 LinearGradient(colors: [p.vivid.color.opacity(0.85), p.deep.color], startPoint: .topLeading, endPoint: .bottomTrailing)
-                GeometryReader { g in
-                    Image(systemName: "opticaldisc").resizable().scaledToFit().foregroundStyle(.white.opacity(0.16))
-                        .frame(width: g.size.width * 0.42).position(x: g.size.width / 2, y: g.size.height / 2)
+                // No picture: the name on its own colour, as Windows Phone's music and people tiles stood without one (12-23,
+                // thing 7: "never a disc"). Only once it's known there is none to come (no address), so a list whose covers
+                // are on their way never flashes names; too small for words, the colour alone.
+                if ref.url == nil {
+                    GeometryReader { g in
+                        if g.size.width >= 60 {
+                            Text((ref.album.isEmpty ? ref.artist : ref.album).lowercased()).font(.zune(size: max(12, g.size.width * 0.17), .light)).foregroundStyle(.white.opacity(0.9))
+                                .lineLimit(3).minimumScaleFactor(0.6).multilineTextAlignment(.leading)
+                                .padding(g.size.width * 0.07)
+                                .frame(width: g.size.width, height: g.size.height, alignment: .bottomLeading)
+                        }
+                    }
                 }
             }
         }

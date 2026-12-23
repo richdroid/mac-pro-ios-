@@ -49,6 +49,8 @@ struct Opens<C: View>: View {
     @ViewBuilder let label: () -> C
     @Environment(\.openRoute) private var open
     @State private var where_ = FrameBox()
+    // Where the label draws the name, if it says (fliesName, LFMFlight.swift).
+    @State private var name_ = NameSpot()
     var body: some View {
         Button {
             // The lift of a hold that opened its menu opens nothing (LFMPin.swift).
@@ -57,13 +59,18 @@ struct Opens<C: View>: View {
             // blocker 2: on a slow host a pan pushed an album).
             if TouchClock.shared.swiped || TouchClock.shared.held() { return }
             if case .artist(let a) = route, let seed { Seed.art[a] = seed }
+            if case .album(let a, let l) = route, let seed, seed.url != nil { Seed.art[a + "|" + l] = seed }
             // The row itself lifts out as the page grows in (continuum, LFMTransit.swift).
             #if canImport(UIKit)
             let f = where_.frame
             if f.width > 0, f.height > 0, f.height < 240 { PushTurn.shared.continuumFrom = f }
+            // Folded and upright its name flies to the page's title (LFMFlight.swift); open flat the row sinks under the finger.
+            if f.width > 0, name_.rect.width > 4, !name_.text.isEmpty {
+                PushTurn.shared.continuumName = NameFlight.Source(rect: name_.rect.offsetBy(dx: f.minX, dy: f.minY), text: name_.text, size: name_.size, weight: name_.weight)
+            }
             #endif
             open(Go(route: route, zoom: zoom))
-        } label: { label().contentShape(Rectangle()).background(FrameProbe(box: where_).allowsHitTesting(false).accessibilityHidden(true)) }
+        } label: { label().environment(\.nameSpot, name_).coordinateSpace(.named(opensSpace)).contentShape(Rectangle()).background(FrameProbe(box: where_).allowsHitTesting(false).accessibilityHidden(true)) }
             .buttonStyle(Press())
             // Press and hold: its menu, "pin to start" (WP7's ContextMenu; Richard, 12-08).
             .pinsToStart(.page(route.pin(seed: seed))) { label() }
@@ -103,14 +110,15 @@ struct MoveMark: View {
             case nil: EmptyView()
             }
         }
-        .font(.zune(.footnote, .semibold)).monospacedDigit().foregroundStyle(.white)
+        .font(.zune(.footnote)).monospacedDigit().foregroundStyle(S.soft)
     }
 }
 
-// New to a chart or to him: small bold capitals in white, as Zune marks a thing (never a solid white block).
+// New to a chart or to him: the word, small, lowercase, in the subtle grey (12-23, thing 8: it was the only bold in the app,
+// in capitals nobody sourced).
 struct NewMark: View {
     var body: some View {
-        Text("New").textCase(.uppercase).font(.zuneCaps(.caption2, .heavy)).tracking(0.8).foregroundStyle(.white).fixedSize()
+        Text("new").font(.zune(.footnote)).foregroundStyle(S.soft).fixedSize()
             .accessibilityLabel("New")
     }
 }
@@ -140,14 +148,96 @@ enum ListItem {
     static func art(_ w8: Bool) -> CGFloat { w8 ? S.art : 60 }
 }
 
+// A name in a list: one line at the list's size, a step smaller (WP's 25.333 px) when it is long, and only then two lines, so
+// rows keep one height and a name is never cut (12-23, #116: "Winter Mirrors" wrapped at 32 px and every such row stood a
+// line taller than the ones round it).
+struct RowName: View {
+    let text: String
+    let w8: Bool
+    init(_ text: String, w8: Bool) { self.text = text; self.w8 = w8 }
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(text).font(ListItem.title(w8)).lineLimit(1)
+            Text(text).font(small).lineLimit(1)
+            Text(text).font(small).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
+        }
+        .foregroundStyle(.white)
+        // What flies to the page's title when the row is tapped (LFMFlight.swift).
+        .fliesName(text, size: w8 ? 22 : 30)
+    }
+    private var small: Font { w8 ? .zune(size: 19, .light) : .zune(size: 25.333, .light) }
+}
+
+// A play in a list, the same everywhere one is listed: History's day and all plays, a friend's lately, the scrobble log and
+// what waits, his loved songs (Richard, 11-13: "spacin in what played … horrific"; #116: run 181 had rows of 72, 67.4, 67.2
+// and 64 pt with covers of 60 and 52 and names of 30, 25 and 20). One measure, WP's two-line list item (F2, animation and
+// type notes): the cover (or the time) 60 pt from the page's margin, 12 pt to the name, the name 30 over one line of 19 in
+// the subtle grey, 6 pt above and below, so rows stand 72 pt apart.
+// The time or state ends the row at the right margin; folded, where the side strip stands at the right, it follows the artist on
+// the line under the name instead, so a list never has a column of times running under Back.
+struct PlayedRow<Lead: View>: View {
+    @Environment(\.w8Section) private var w8
+    @Environment(\.stripInset) private var strip
+    let title: String
+    let line: String
+    var mark: String? = nil
+    var markTint: Color = Z.subtle
+    var loved = false
+    // "more" / "less": an album's run, opening in place.
+    var more: String? = nil
+    // Among a page's first rows, which may stand beside the strip's clock and Back.
+    var high = false
+    // Folded, whether the time or state goes on the line at all (a loved song's date gives way to his plays there).
+    var foldsMark = true
+    @ViewBuilder let lead: () -> Lead
+    var body: some View {
+        let beside = strip > 0
+        HStack(spacing: S.gap) {
+            lead().frame(width: ListItem.art(w8), alignment: .leading)
+            VStack(alignment: .leading, spacing: 0) {
+                RowName(title, w8: w8)
+                HStack(spacing: 0) {
+                    Text(line.isEmpty ? " " : line).foregroundStyle(Z.subtle).lineLimit(1)
+                    if beside, foldsMark, let mark { Text("  " + mark).foregroundStyle(markTint).lineLimit(1).fixedSize() }
+                }
+                .font(ListItem.line(w8)).monospacedDigit()
+            }
+            .layoutPriority(1)
+            Spacer(minLength: 0)
+            if loved { Image(systemName: "heart.fill").font(.system(size: 12)).foregroundStyle(S.accent).accessibilityLabel("Loved") }
+            if !beside, let mark { Text(mark).font(ListItem.line(w8)).monospacedDigit().foregroundStyle(markTint).lineLimit(1).fixedSize() }
+            if let more { Text(more).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1).fixedSize() }
+        }
+        .frame(maxWidth: .infinity, minHeight: ListItem.art(w8), alignment: .leading)
+        .modifier(HighRow(on: high && beside))
+        .padding(.vertical, S.row / 2)
+        .contentShape(Rectangle())
+    }
+}
+private struct HighRow: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View { if on { content.clearOfBox() } else { content } }
+}
+
 struct EntryRow: View {
     @Environment(\.w8Section) private var w8
+    @Environment(\.stripInset) private var strip
+    private var inLine: Bool { strip > 0 && trailing != nil && trailing != "new" }
     let e: Entry
     var showRank = true
     var context = "row"
     var trailing: String? = nil       // replaces the plays on the right (a date, when sorted by one)
     var peak: Int? = nil              // the list's most played: with it, each row draws its plays as a bar against that
+    var music = false                 // the way to Apple Music at its end (Discover's rows)
     var body: some View {
+        if music {
+            HStack(spacing: 4) {
+                row
+                PlayRing(what: e.kind == .artists ? .artist : e.kind == .albums ? .album : .song, artist: e.artist, title: e.kind == .artists ? "" : e.title)
+            }
+        } else { row }
+    }
+    private var row: some View {
         Opens(route: e.route, zoom: "\(context)|\(e.id)", seed: e.art) {
             HStack(spacing: S.gap) {
                 if showRank {
@@ -161,8 +251,17 @@ struct EntryRow: View {
                 ArtView(e.art, px: 156, corner: 6).frame(width: ListItem.art(w8)).zoomSource("\(context)|\(e.id)")
                 VStack(alignment: .leading, spacing: 0) {
                     // Two lines before a name is ever cut short (review 2026-11-14, item 6: run 144 cut "Glass Har…" at WP's 32 px).
-                    Text(e.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.leading)
-                    if e.kind != .artists { Text(e.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
+                    RowName(e.title, w8: w8)
+                    // Folded, what a list says instead of plays ("last 2019", a date) follows the artist on this line, as the
+                    // played lists' times do (PlayedRow): at the right it left the names too little room beside the strip.
+                    if inLine, let trailing {
+                        HStack(spacing: 0) {
+                            if e.kind != .artists { Text(e.artist + "  ").lineLimit(1) }
+                            Text(trailing).lineLimit(1).fixedSize()
+                        }
+                        .font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle)
+                    }
+                    else if e.kind != .artists { Text(e.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
                     else if let s = e.secs { Text(duration(s)).font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle).lineLimit(1) }
                     if let peak, peak > 0, e.plays > 0 {
                         // His plays as a bar in the cover's colour against the list's most played: the row's width shows
@@ -178,12 +277,12 @@ struct EntryRow: View {
                 .layoutPriority(1)
                 Spacer(minLength: 8)
                 // His plays, the number alone (the list says what it counts); sorted by a date, the date leads.
-                VStack(alignment: .trailing, spacing: S.pair / 2) {
+                if !inLine { VStack(alignment: .trailing, spacing: S.pair / 2) {
                     Text(trailing ?? number(e.plays)).font(.zune(.title3, .light)).monospacedDigit().foregroundStyle(.white)
                     if trailing != nil, e.plays > 0 { Text(plays(e.plays)).font(.zune(.caption)).monospacedDigit().foregroundStyle(S.soft) }
                 }
                 .fixedSize()
-                .accessibilityLabel(trailing.map { "\($0), \(plays(e.plays))" } ?? plays(e.plays))
+                .accessibilityLabel(trailing.map { "\($0), \(plays(e.plays))" } ?? plays(e.plays)) }
             }
             .padding(.vertical, S.row / 2)
         }
@@ -228,7 +327,7 @@ struct Panorama: View {
                     }
                 }
                 .padding(.bottom, ranks ? S.gap : S.pair)
-                Text(e.title).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2, reservesSpace: true)
+                Text(e.title).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(2, reservesSpace: true).fliesName(e.title, size: 15, .regular)
                 Text(caption(e)).font(.zune(.footnote)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1)
             }
             .frame(width: side, alignment: .leading)
@@ -274,7 +373,7 @@ struct Segments<T: Hashable>: View {
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Tilt())
                 .id(t)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
@@ -295,19 +394,48 @@ struct Tide: View {
             let last = LocalDay.month(LocalDay.today)
             let span = max(last - first + 1, 2)
             let vals = (0..<span).map { Double(months[first + $0] ?? 0) }
-            let peak = max(vals.max() ?? 1, 1)
             let busiest = vals.indices.max { vals[$0] < vals[$1] } ?? 0
             VStack(alignment: .leading, spacing: S.pair * 2) {
                 Canvas { ctx, size in
                     let mid = size.height / 2
-                    func x(_ i: Int) -> CGFloat { CGFloat(i) / CGFloat(span - 1) * size.width }
-                    func h(_ v: Double) -> CGFloat { max(0.6, CGFloat(sqrt(v / peak)) * (size.height / 2 - 2)) }
-                    var p = Path()
-                    p.move(to: CGPoint(x: 0, y: mid - h(vals[0])))
-                    for i in 1..<span { p.addLine(to: CGPoint(x: x(i), y: mid - h(vals[i]))) }
-                    for i in stride(from: span - 1, through: 0, by: -1) { p.addLine(to: CGPoint(x: x(i), y: mid + h(vals[i]))) }
-                    p.closeSubpath()
-                    ctx.fill(p, with: .linearGradient(Gradient(colors: [tint.opacity(0.95), tint.opacity(0.55)]), startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: size.width, y: 0)))
+                    // Each swell in the middle of its own stretch, the shore drawn as a curve through them, coming to a point at
+                    // both ends inside the frame (12-23, thing 5: the last point sat on the frame's edge, so a big month now
+                    // was a spike cut in half). A second band inside at half its depth, brighter, so it reads as water.
+                    let slot = size.width / CGFloat(span)
+                    func x(_ i: Int) -> CGFloat { (CGFloat(i) + 0.5) * slot }
+                    // Where a month has under 11 pt of the width, a swell is several months together, their plays a month on the
+                    // average, counted back from now so the newest is whole: a needle a month wide said nothing.
+                    let per = max(1, Int((11 / max(slot, 0.5)).rounded(.up)))
+                    var swells: [(x: CGFloat, v: Double)] = []
+                    var end = span
+                    while end > 0 {
+                        let from = max(0, end - per)
+                        var sum = 0.0
+                        for i in from..<end { sum += vals[i] }
+                        swells.insert((x: CGFloat(from + end) / 2 * slot, v: sum / Double(end - from)), at: 0)
+                        end = from
+                    }
+                    let most = max(swells.map(\.v).max() ?? 1, 0.01)
+                    func h(_ v: Double) -> CGFloat { max(0.8, CGFloat(sqrt(v / most)) * (size.height / 2 - 3)) }
+                    func band(_ k: CGFloat) -> Path {
+                        var top: [CGPoint] = [CGPoint(x: 0, y: mid)]
+                        for w in swells { top.append(CGPoint(x: w.x, y: mid - h(w.v) * k)) }
+                        top.append(CGPoint(x: size.width, y: mid))
+                        func curve(_ p: inout Path, _ pts: [CGPoint]) {
+                            for i in 1..<pts.count {
+                                let a = pts[i - 1], b = pts[i], c = (a.x + b.x) / 2
+                                p.addCurve(to: b, control1: CGPoint(x: c, y: a.y), control2: CGPoint(x: c, y: b.y))
+                            }
+                        }
+                        var p = Path()
+                        p.move(to: top[0])
+                        curve(&p, top)
+                        curve(&p, top.reversed().map { CGPoint(x: $0.x, y: size.height - $0.y) })
+                        p.closeSubpath()
+                        return p
+                    }
+                    ctx.fill(band(1), with: .color(tint.opacity(0.62)))
+                    ctx.fill(band(0.5), with: .color(tint.mix(with: .white, by: 0.18)))
                     // Year lines, faint.
                     for i in 0..<span where (first + i) % 12 == 0 {
                         ctx.stroke(Path { $0.move(to: CGPoint(x: x(i), y: 0)); $0.addLine(to: CGPoint(x: x(i), y: size.height)) }, with: .color(.white.opacity(0.09)), lineWidth: 1)
@@ -322,22 +450,25 @@ struct Tide: View {
     }
 }
 
-// The ways out: Apple Music, then Last.fm.
+// The ways out: Apple Music, then Last.fm, as Windows Phone's buttons (they were iOS's glass capsules inside a Windows page).
+// Apple Music answers at the press (MusicWay); it waited, unseen, until its address had been looked up.
 struct WaysOut: View {
-    let apple: URL?
+    let what: AppleMusic.What
+    let artist: String
+    var title = ""
     let lastfm: URL?
     @Environment(\.openURL) private var openURL
     var body: some View {
-        VStack(spacing: S.gap) {
-            if let apple {
-                Button { openURL(apple) } label: { Label("Open in Apple Music", systemImage: "music.note").frame(maxWidth: .infinity) }
-                    .buttonStyle(.glassProminent).tint(S.accent).controlSize(.large)
-            }
+        let on = MusicWay.shared.opening == MusicWay.key(what, artist, title)
+        HStack(spacing: S.gap) {
+            Button { MusicWay.shared.open(what, artist: artist, title: title) } label: { word(on ? "opening…" : "play in apple music") }.buttonStyle(Press())
             if let lastfm {
-                Button { openURL(lastfm) } label: { Label("Open on Last.fm", systemImage: "arrow.up.right").frame(maxWidth: .infinity) }
-                    .buttonStyle(.glass).controlSize(.large)
+                Button { if Net.shared.online { openURL(lastfm) } else { PressNote.show("You're offline. Last.fm opens once you're connected.") } } label: { word("last.fm") }.buttonStyle(Press())
             }
         }
+    }
+    private func word(_ t: String) -> some View {
+        Text(t).font(.zune(size: 20)).foregroundStyle(.white).lineLimit(1).padding(.horizontal, 20).frame(height: 48).wpButton()
     }
 }
 

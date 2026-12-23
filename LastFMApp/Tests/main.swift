@@ -289,6 +289,40 @@ do {
     check(LocalDay.parts(LocalDay.key(year: 2026, month: 3, day: 8)) == (2026, 3, 8), "picker: the spring-forward day")
 }
 
+// The files behind the scrobbler (FileLane, 12-23): written off the main thread, in the order asked for, the newest
+// contents last, all of it on disk after a drain, and a live play in the counts before the next catch-up reads them.
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lane-\(getpid())")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let log = dir.appendingPathComponent("log.json"), counts = dir.appendingPathComponent("counts.json")
+    let lane = FileLane("test")
+    for i in 0..<200 { lane.write(log) { Data("\(i)".utf8) } }
+    lane.drain()
+    check((try? String(contentsOf: log, encoding: .utf8)) == "199", "files: the newest contents are the ones kept")
+    // Counts taken, a play counted live, then read: the read is after both, whatever thread asked.
+    let taken: [UInt64: Int] = [1: 4, 2: 9]
+    lane.step { PlayCounts.write(taken, counts) }
+    lane.step { PlayCounts.countLive(1, base: 4, counts) }
+    let got = DispatchSemaphore(value: 0)
+    nonisolated(unsafe) var before: [UInt64: Int] = [:]
+    Task { before = await lane.value { PlayCounts.read(counts) }; got.signal() }
+    got.wait()
+    check(before == [1: 5, 2: 9], "files: catch-up reads the counts after a live play is in them", "\(before)")
+    // So the same play, its library count now risen, is not found a second time; without the step it would be.
+    let lib = [song(1, plays: 5, lastAgo: 60), song(2, plays: 9, lastAgo: 9000)]
+    check(ScrobbleRules.caughtUp(lib, before: before, now: now, queue: [], sent: []).isEmpty, "files: a play counted live is not caught up again")
+    check(ScrobbleRules.caughtUp(lib, before: taken, now: now, queue: [], sent: []).count == 1, "files: control, the counts before it would send it twice")
+    // Closed after the queue was written and before the counts were: the play is in the queue, and catch-up sees it there.
+    let started = Int(now.timeIntervalSince1970) - 60 - 210
+    let held = [PendingScrobble(artist: "Charli xcx", title: "Club classics 1", album: "Brat", albumArtist: "Charli xcx", started: started, duration: 210, how: "live", item: 1)]
+    check(ScrobbleRules.caughtUp(lib, before: taken, now: now, queue: held, sent: []).isEmpty, "files: closed between the queue and the counts, the play is still sent once")
+    // Counts never taken: a live play doesn't begin them (the first look must take every song's).
+    let none = dir.appendingPathComponent("none.json")
+    PlayCounts.countLive(3, base: 0, none)
+    check(PlayCounts.read(none).isEmpty, "files: a live play never begins the counts by itself")
+    try? FileManager.default.removeItem(at: dir)
+}
+
 // Taste (a friend's page): alike lists score high, unrelated ones zero, one shared obsession doesn't make a match.
 do {
     let me = [("Charli xcx", 900), ("Caroline Polachek", 400), ("SOPHIE", 300), ("Kate Bush", 50)]
@@ -299,6 +333,59 @@ do {
     check(TasteMatch.word(0.7) == "super" && TasteMatch.word(0.2) == "medium" && TasteMatch.word(0.01) == "very low", "taste: the tasteometer's words")
     check(TasteMatch.shared(me, [("kate bush", 100), ("SOPHIE", 10), ("Slayer", 3)]) == ["SOPHIE", "Kate Bush"], "taste: shared artists, case aside, most shared first")
     check(TasteMatch.score([], me) == 0, "taste: an empty list scores zero")
+}
+
+
+// #61: a custom range over a clock change. New York, 2026: forward on March 8, back on November 1.
+do {
+    func uts(_ y: Int, _ mo: Int, _ d: Int, _ h: Int) -> Int {
+        var c = DateComponents(); c.year = y; c.month = mo; c.day = d; c.hour = h
+        return Int(Calendar(identifier: .gregorian).date(from: c)!.timeIntervalSince1970)
+    }
+    let end = uts(2026, 12, 22, 21)
+    func key(_ mo: Int, _ d: Int) -> Int { LocalDay.key(year: 2026, month: mo, day: d) }
+    let spring = LocalDay.span(key(3, 8), key(3, 8), now: end), fall = LocalDay.span(key(11, 1), key(11, 1), now: end)
+    check(spring.from == uts(2026, 3, 8, 0) && spring.to == uts(2026, 3, 9, 0) && spring.to - spring.from == 23 * 3600, "clock change: the spring day is its own 23 hours", "\(spring)")
+    check(fall.from == uts(2026, 11, 1, 0) && fall.to == uts(2026, 11, 2, 0) && fall.to - fall.from == 25 * 3600, "clock change: the autumn day is its own 25 hours", "\(fall)")
+    let across = LocalDay.span(key(10, 30), key(11, 3), now: end)
+    check(across.from == uts(2026, 10, 30, 0) && across.to == uts(2026, 11, 4, 0), "clock change: a range across it is midnight to midnight")
+    check(LocalDay.key(across.to - 1) == key(11, 3) && LocalDay.key(across.to) == key(11, 4), "clock change: the last second is the last day's, the next is the day after's")
+    check((0..<25).allSatisfy { LocalDay.key(fall.from + $0 * 3600) == key(11, 1) }, "clock change: every hour of the 25 is that day")
+    let days = Set((0..<400).map { LocalDay.key(Int(LocalDay.date(key(1, 1) + $0).timeIntervalSince1970)) - $0 })
+    check(days == [key(1, 1)], "clock change: every midnight of a year is its own day")
+    setenv("TZ", "Australia/Sydney", 1); NSTimeZone.resetSystemTimeZone()
+    let syd = LocalDay.key(year: 2026, month: 10, day: 4)
+    check(LocalDay.hour(Int(LocalDay.date(syd).timeIntervalSince1970)) == 0, "clock change: midnight in Sydney the day it springs forward")
+    setenv("TZ", "America/New_York", 1); NSTimeZone.resetSystemTimeZone()
+}
+
+// The heart and the tags (Settle): one send at a time, the last press last, back to what was confirmed.
+do {
+    var s = Settle(false)
+    check(s.press(true) == true && s.sending == true, "settle: a press goes out at once")
+    check(s.press(false) == nil && s.press(true) == nil, "settle: presses while one is out wait for it")
+    var r = s.answered(true)
+    check(r.send == nil && !r.failed && s.confirmed && s.settled, "settle: love, unlove, love ends loved with one send")
+    _ = s.press(false); _ = s.press(true); _ = s.press(false)
+    r = s.answered(true)
+    check(r.send == nil && !s.confirmed && s.settled, "settle: the last press is the one that stands")
+    _ = s.press(true); r = s.answered(false)
+    check(r.failed && !s.wanted && s.settled, "settle: a failure goes back to the confirmed state")
+    s = Settle(false)
+    _ = s.press(true); _ = s.press(false)
+    r = s.answered(false)
+    check(r.send == false && !r.failed, "settle: a failed love he has taken back is still taken back on Last.fm")
+    r = s.answered(false)
+    check(!r.failed && !s.wanted, "settle: nothing to say when the end is where it began")
+    s = Settle(false)
+    _ = s.press(true); _ = s.press(false); _ = s.answered(true)
+    r = s.answered(false)
+    check(r.failed && s.wanted, "settle: the second send failing goes back to the first, which arrived")
+    s = Settle(false); _ = s.press(true); s.heard(false)
+    r = s.answered(true)
+    check(r.send == false, "settle: the widget's newer word is sent after the one that was out")
+    s = Settle(false); s.heard(true)
+    check(s.confirmed && s.settled && s.press(true) == nil, "settle: the widget's word is confirmed already")
 }
 
 print("\(passed) passed, \(failed) failed")

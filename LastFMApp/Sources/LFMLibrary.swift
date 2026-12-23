@@ -227,7 +227,7 @@ struct LibraryTab: View {
                 .foregroundStyle(.white)
             if !m.query.isEmpty {
                 Button { m.query = "" } label: { Text("clear").font(.zune(size: 18)).foregroundStyle(Z.subtle).frame(minWidth: 44, minHeight: 44) }
-                    .buttonStyle(.plain)
+                    .buttonStyle(Tilt())
                     .accessibilityLabel("Clear")
             }
         }
@@ -286,26 +286,10 @@ struct LibraryTab: View {
         let n = m.lovedPlays["\(l.artist)|\(l.title)"]
         let s = Scrobble.song(artist: l.artist, title: l.title, album: "", image: l.image)
         return Opens(route: .track(s), zoom: "loved|\(s.id)") {
-            HStack(spacing: S.gap) {
-                ArtView(s.art, px: 156, corner: 6).frame(width: S.art).zoomSource("loved|\(s.id)")
-                VStack(alignment: .leading, spacing: S.pair / 2) {
-                    Text(l.title).font(.zune(.title3)).foregroundStyle(.white).lineLimit(2)
-                    Text(l.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(2)
-                }
-                Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: S.pair / 2) {
-                    Text(n.map(number) ?? "–").font(.zune(.body, .medium)).monospacedDigit().foregroundStyle(.white)
-                    HStack(spacing: 4) {
-                        Image(systemName: "heart.fill").font(.zune(size: 9)).foregroundStyle(S.accent)
-                        if let w = l.when { Text(ago(Int(w.timeIntervalSince1970))) }
-                    }
-                    .font(.zune(.caption)).foregroundStyle(S.soft)
-                }
-                .fixedSize()
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(n.map { "\($0) plays, " } ?? "")loved\(l.when.map { " " + ago(Int($0.timeIntervalSince1970)).lowercased() } ?? "")")
+            // Every played list's row (PlayedRow, #116): his plays with the artist, when he loved it at the end.
+            PlayedRow(title: l.title, line: l.artist + (n.map { " · " + plays($0) } ?? ""), mark: l.when.map { ago(Int($0.timeIntervalSince1970)).lowercased() }, foldsMark: false) {
+                ArtView(s.art, px: 156, corner: 6).zoomSource("loved|\(s.id)")
             }
-            .padding(.vertical, S.row / 2)
         }
         .accessibilityElement(children: .combine)
     }

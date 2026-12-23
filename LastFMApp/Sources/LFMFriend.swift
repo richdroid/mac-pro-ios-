@@ -27,18 +27,12 @@ struct FriendPage: View {
     @ViewBuilder private var lately: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             if recent.isEmpty { if loaded { note("Nothing played lately.") } else { WPDots() } }
-            ForEach(recent) { s in
+            ForEach(Array(recent.enumerated()), id: \.element.id) { i, s in
                 Opens(route: .track(s), seed: s.art) {
-                    HStack(spacing: S.gap) {
-                        ArtView(s.art, px: 156, corner: 0).frame(width: S.art, height: S.art)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(s.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(1)
-                            Text(s.nowPlaying ? "now · " + s.artist : s.artist).font(.zune(size: 18.667)).foregroundStyle(S.soft).lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
+                    // When, as his own history says it: the time today, the day before that.
+                    PlayedRow(title: s.title, line: s.artist, mark: s.nowPlaying ? "now" : s.date.map(Self.said), markTint: s.nowPlaying ? S.accent.mix(with: .white, by: 0.3) : Z.subtle, high: i < 3) {
+                        ArtView(s.art, px: 156, corner: 0)
                     }
-                    .padding(.vertical, 6)
-                    .contentShape(Rectangle())
                 }
             }
         }
@@ -63,7 +57,7 @@ struct FriendPage: View {
                         SectionHead(text: "you both play")
                         ForEach(both, id: \.self) { a in
                             Opens(route: .artist(a)) {
-                                Text(a.lowercased()).font(.zune(size: 32, .light)).foregroundStyle(.white).lineLimit(1)
+                                Text(a.lowercased()).font(.zune(size: 32, .light)).foregroundStyle(.white).lineLimit(1).fliesName(a.lowercased(), size: 32)
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4).contentShape(Rectangle())
                             }
                         }
@@ -72,6 +66,9 @@ struct FriendPage: View {
             } else if loaded { note("Not enough plays to compare yet.") } else { WPDots() }
         }
         .padding(.horizontal, S.margin)
+    }
+    private static func said(_ d: Date) -> String {
+        Calendar.current.isDate(d, inSameDayAs: Clock.now) ? d.formatted(date: .omitted, time: .shortened).plainSpaces : dayName(d)
     }
     private func note(_ t: String) -> some View { Text(t).font(.zune(size: 20)).foregroundStyle(S.soft) }
 
