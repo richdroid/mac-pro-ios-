@@ -271,6 +271,11 @@ enum TVBridge {
     struct DidNotStart: Error {}
     // An `again` about a send the Mac never saw: the first try was lost on the way, so it can go once as itself.
     struct Unseen: Error {}
+    // The start was given up on the TV because another app came up over it twice; and a throw whose title has no streams.
+    struct Covered: Error {}
+    struct NoStreams: Error {}
+    // The Mac answered and the TV did not (or would not): the Mac's own reason, e.g. tv-offline, tv-link, tv-slow.
+    struct TVDown: Error { let reason: String }
     // Too busy to answer in time. Asking again usually works.
     struct Slow: Error {}
     @discardableResult
@@ -288,6 +293,7 @@ enum TVBridge {
             throw retry ? Slow() as Error : Gone()
         }
         if code == 422, (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["failed"] as? String == "start" { throw DidNotStart() }
+        if code == 502 || code == 504 { throw TVDown(reason: (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["reason"] as? String ?? "tv-no-answer") }
         guard code == 200 else { throw TVIntentError.noAnswer }
         return d
     }

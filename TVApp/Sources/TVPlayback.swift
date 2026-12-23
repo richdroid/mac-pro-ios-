@@ -599,7 +599,7 @@ enum StremioBack {
         if q.held(for: s, at: now) == nil, s.playing, let t = s.sampledAt { at += max(0, now.timeIntervalSince1970 * 1000 - t) }
         at += q.offset(for: s)
         if at < 10000, let prev = NextUp.shared.previous {
-            model.flick(FlickTarget(item: prev, source: .stremio, ready: true, autoplay: true))
+            model.flick(FlickTarget(item: prev, source: .stremio, ready: true))
             return
         }
         // The bar is at the start the moment it's pressed, and held there until the player says where it landed.
@@ -877,20 +877,23 @@ struct EpisodeFlick: ViewModifier {
     // The still: its address and how wide the row draws it, 8 pt in from the row's leading edge, centred on its height.
     var still = ""
     var width: CGFloat = 112
+    // Where the still sits in the row when it isn't 8 pt in and centred (the title page's rows: 10 pt in, 10 pt down).
+    var lead: CGFloat = 8
+    var top: CGFloat? = nil
     var onThrow: (() -> Void)?
     var onTap: (() -> Void)?
     // The build's films: a row that isn't the one playing says where its still is, for a real finger to land on it.
     var reports = false
     @State private var place = FrameBox()
-    static func stillRect(_ row: CGRect?, _ width: CGFloat) -> CGRect {
+    static func stillRect(_ row: CGRect?, _ width: CGFloat, lead: CGFloat = 8, top: CGFloat? = nil) -> CGRect {
         guard let r = row else { return .zero }
         let h = width * 9 / 16
-        return CGRect(x: r.minX + 8, y: r.midY - h / 2, width: width, height: h)
+        return CGRect(x: r.minX + lead, y: top.map { r.minY + $0 } ?? r.midY - h / 2, width: width, height: h)
     }
     func body(content: Content) -> some View {
         if let item {
             content.measured(place)
-                .modifier(ShelfFlick(item: item, source: .stremio, width: width, rect: { [place] in Self.stillRect(place.rect, width) },
+                .modifier(ShelfFlick(item: item, source: .stremio, width: width, rect: { [place, lead, top] in Self.stillRect(place.rect, width, lead: lead, top: top) },
                                      onThrow: onThrow, onTap: onTap, still: still))
                 .task { await report() }
         } else { content }
@@ -1082,6 +1085,10 @@ enum StartingWords {
         switch s.phase {
         case nil: return "Sending…"
         case "waking": return "Waking the TV…"
+        // No word from the Mac yet, and the send is being tried again (startStream's watch).
+        case "reaching": return "Reaching the TV…"
+        // A plain send the Mac has passed on, until the TV's own reading shows it playing.
+        case "passed": return "Sent to the TV"
         case "player", "playing": return "Loading…"
         default:
             switch s.tryKind {
@@ -1096,6 +1103,8 @@ enum StartingWords {
         let inStep = now.timeIntervalSince(s.phaseAt)
         switch s.phase {
         case "waking": return "Waking the TV…"
+        case "reaching": return "Reaching the TV…"
+        case "passed": return "Sent to the TV"
         case "player":
             if inStep >= 8 { return "Still loading…" }
             return s.tryKind == "retry" ? "Loading the next stream…" : "Loading the stream…"
@@ -1260,8 +1269,10 @@ struct ShowEpisodes: View {
         EpisodePicker(episodes: meta.episodes, season: $season, current: s.current, currentLabel: "Playing",
                       after: nextUp.next?.stremioRef?.video, info: info, busy: busy, choose: { e in
             guard e.id != s.current else { picked(); return }
+            // A tap opens the episode as its card, with its streams; only a flick plays (R-TV-05, 11-07: "when in remite
+            // if i pick new content its always flicked"; the lead's ruling 12-23). Its still stays the thing to throw.
             busy = e.id
-            model.flick(FlickTarget(item: NextUp.item(s, e), source: .stremio, ready: true, autoplay: true))
+            model.flick(FlickTarget(item: NextUp.item(s, e), source: .stremio, ready: true))
             Task { try? await Task.sleep(nanoseconds: 250_000_000); busy = nil; picked() }
         }, flickItem: { NextUp.item(s, $0) }, part: part)
     }

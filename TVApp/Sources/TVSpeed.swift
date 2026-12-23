@@ -102,6 +102,20 @@ enum Prepare {
         last = (key, Date())
         Task { _ = try? await TVBridge.post("prepare", body, timeout: 20) }
     }
+    // A card under his finger on a shelf or in a list: the TV readies the stream a throw from here would send (the one he
+    // used last for this title, else the best), named by its token when the list is in hand; else the title and the file
+    // he used last, and the Mac readies its own pick, the same one its `pick` would play. Never wakes a sleeping box and
+    // never touches a TV that is playing (the Mac's rule for every prepare).
+    @MainActor static func card(_ item: MediaItem) {
+        guard let r = item.stremioRef, !item.isYouTube else { arm(); return }
+        var b: [String: Any] = ["type": r.type, "imdb": r.imdb]
+        let v = r.type == "series" ? r.video : r.imdb
+        if r.type == "series", let v { b["video"] = v }
+        let key = r.imdb + "/" + (r.type == "series" ? v ?? "" : "")
+        if let v, let list = StreamCache.shared.inHand(type: r.type, imdb: r.imdb, video: v), !list.isEmpty, let s = TitleState.preferred(list, key: key) { b["token"] = s.token }
+        else if let f = PlayedStream.file(key) { b["prefer"] = f }
+        arm(b)
+    }
 }
 
 // How long each part of a flick took, on this phone's clock, for the Mac's log (its `timing` route), so real flicks can be
@@ -176,6 +190,12 @@ final class FlickClock {
 // his to pick. Nil when the Mac didn't say (an older one).
 @MainActor enum TriedStreams { static var last: [String]? }
 extension TVBridge {
+    // Whether this Mac says "got" as a send arrives (seen once, and kept): then no word within a few seconds means the
+    // send never got there. An older Mac's first word comes only after its first look at the TV (0.4 to 1.0 s as a rule,
+    // 2.5 s at its slowest on record), so it is given longer.
+    @MainActor static var saysGot = UserDefaults.standard.bool(forKey: "macSaysGot") { didSet { if saysGot != oldValue { UserDefaults.standard.set(saysGot, forKey: "macSaysGot") } } }
+    // How long a send may go unanswered before it is taken as not having got there.
+    @MainActor static var firstWordWithin: Double { saysGot ? 3 : 5 }
     // The start of a stream, followed as the Mac reports it: a line as the TV wakes, as Stremio opens, as its player
     // comes up and as the film plays, then the answer. A Mac from before this answers once, at the end, in the old way,
     // and that's taken as it always was. Each line goes to `phase` as it comes; `opened` says which kind of answer it is.
@@ -201,7 +221,10 @@ extension TVBridge {
         for try await line in bytes.lines {
             let text = line.trimmingCharacters(in: .whitespaces)
             guard !text.isEmpty, let d = text.data(using: .utf8), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { continue }
-            if let p = j["phase"] as? String { await phase(p); continue }
+            // "got": the Mac's first word, written the moment the send arrives (bridge patch 1223) and before it has looked
+            // at the TV. It is no step of the start: it only says the send got there, in one trip's time, so a send that got
+            // nowhere is known in seconds (TVModel.startStream's watch) rather than at the request's own minute.
+            if let p = j["phase"] as? String { if p == "got" { await MainActor.run { saysGot = true } } else { await phase(p) }; continue }
             if j["ok"] as? Bool == true { return d }
             if j["error"] != nil || j["failed"] != nil {
                 // Every stream the Mac tried, kept for the flick to set apart; and a start called off (his own Home, another
@@ -210,10 +233,13 @@ extension TVBridge {
                 // Asked `again` about a send the Mac never saw (lost on the way out) while something else is its own: the
                 // flick may send it once as itself.
                 if j["error"] as? String == "Stopped", j["unseen"] as? Bool == true { throw Unseen() }
+                if j["error"] as? String == "Stopped", j["covered"] != nil { throw Covered() }
+                if j["failed"] as? String == "none" { throw NoStreams() }
                 if j["error"] as? String == "Stopped" { throw CancellationError() }
                 if j["retry"] as? Bool == true { throw Slow() }
-                if j["failed"] as? String == "gone" || j["gone"] as? Bool == true { throw Gone() }
-                throw TVIntentError.noAnswer
+                if j["failed"] as? String == "gone" || j["gone"] as? Bool == true || (j["error"] as? String ?? "").contains("has gone") { throw Gone() }
+                // The Mac was reached and the TV was not: its own reason kept (tv-offline, tv-link, tv-slow…).
+                throw TVDown(reason: j["reason"] as? String ?? "tv-no-answer")
             }
         }
         // Cut off before the answer.
@@ -226,6 +252,7 @@ extension TVBridge {
             throw retry ? Slow() as Error : Gone()
         }
         if code == 422, (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["failed"] as? String == "start" { throw DidNotStart() }
+        if code == 502 || code == 504 { throw TVDown(reason: (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["reason"] as? String ?? "tv-no-answer") }
         guard code == 200 else { throw TVIntentError.noAnswer }
         return d
     }

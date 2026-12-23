@@ -70,13 +70,16 @@ final class TVModel {
     // comes (the card's view gone mid-flight), so nothing waits on an animation's callback.
     @ObservationIgnored private var airborne: [() -> Void]?
     @ObservationIgnored private var airSerial = 0
-    func takeOff() {
+    func takeOff(flight: Double = 0) {
         if airborne == nil { airborne = [] }
         airSerial += 1
         let mine = airSerial, at = Date()
-        HandLog.note("take-off: the start's state waits for the landing")
+        // The fallback comes after this flight's own end, never inside it: flights run 0.16 to 0.45 s at his speed, and a
+        // fixed 300 ms changed a slow throw's state mid-air (gate 12-23).
+        let wait = max(0.3, flight + 0.12)
+        HandLog.note(String(format: "take-off: the start's state waits for the landing (flight %.0f ms, fallback at %.0f ms)", flight * 1000, wait * 1000))
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
             guard self.airSerial == mine, self.airborne != nil else { return }
             HandLog.note(String(format: "landing timer: state applied without the landing, %.0f ms after take-off", Date().timeIntervalSince(at) * 1000))
             self.touchedDown()
@@ -195,8 +198,9 @@ final class TVModel {
     // done with: the keyboard never stays up over what a search led to (Richard, 2026-11-05).
     func flick(_ target: FlickTarget) {
         Keyboard.dismiss()
-        // A key that says what it sends (next episode, the one before): sent as it is, no page, no tab change. The same
-        // key twice within three seconds is the same press.
+        // Sent as it is, no page, no tab change. No key in the app asks for this any more (12-23: a tap on an episode, and
+        // the next and previous keys, open the card with its streams, his 11-10 choice; only a flick plays). Kept for a
+        // caller that is itself a throw. The same one twice within three seconds is the same press.
         if target.autoplay {
             if let l = lastFlick, l.id == target.item.id, Date().timeIntervalSince(l.at) < 3 { return }
             lastFlick = (target.item.id, Date())
@@ -287,6 +291,15 @@ final class TVModel {
         // What the lip says in place of its own line: "Finding the stream…" while a shelf throw looks for one, and why it
         // failed when nothing could be sent.
         var note: String? = nil
+        // Failed for a reason that is no stream's fault, in plain words: the Mac was never reached (the phone away with
+        // Tailscale off, the Mac down), or something else came up over the start on the TV. The way on is then the same
+        // throw again, never "Choose another".
+        var againWhy: String? = nil
+        // A plain send (a YouTube video, a link): the app it lands in ("" when it can be any), and what the TV was
+        // playing as it left. Its landing is a reading taken after the send that shows that app playing this, or
+        // something new. Nil for a stream's start, which the Mac itself follows to its first frame.
+        var lands: String? = nil
+        var was: String = ""
     }
     var starting: Starting?
     // What to reopen for "Choose another", with the streams that didn't start set apart.
@@ -295,6 +308,9 @@ final class TVModel {
     // A shelf throw's request (startStream), kept so a newer start or the start called off ends it: its retries after a
     // dropped line never send an older title over a newer one.
     @ObservationIgnored var shelfStart: Task<Void, Never>?
+    // The last stream send as it was made (the title, the stream he chose, where it starts), for "Try again" after a send
+    // that never reached the Mac.
+    @ObservationIgnored var resend: (() -> Void)?
     // Whether a start is open now, by the model's own word and not by what is drawn (which may wait for a landing).
     @ObservationIgnored var startOpen = false
     func beginStart(_ s: Starting, target: FlickTarget) {
@@ -350,11 +366,64 @@ final class TVModel {
             landStart("the TV names it (late)")
         }
     }
+    // A plain send (a YouTube video, a link) the Mac has passed on. Nothing has said it plays yet: the lip says "Sent to
+    // the TV" and the TV is read each second until a reading taken since shows it playing (10 s at most). That reading is
+    // the landing, felt once with the lip's change. With no such reading it ends as sent: no landing is felt for something
+    // the TV never said (Richard, 12-22: say done only when it is; gate 12-23: "never a timer dressed as a landing").
+    func startSent() { whenLanded { [self] in startSentNow() } }
+    private func startSentNow() {
+        guard let st = starting, !st.played, !st.failed, st.lands != nil else { return }
+        startPhaseNow("passed")
+        let wait = UUID()
+        landWait = wait
+        Task {
+            for _ in 0..<10 {
+                await load()
+                guard landWait == wait, let st = starting, !st.played, !st.failed else { return }
+                if let s = status, names(s, st) {
+                    holdPlay(true)
+                    starting?.played = true
+                    landingDue = st.since
+                    landStart("the TV's reading shows it playing")
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            guard landWait == wait, starting != nil else { return }
+            HandLog.note("sent, and no reading showed it playing in 10 s: ended as sent, no landing felt")
+            landWait = nil; landingDue = nil; startOpen = false; startEndedAt = Date()
+            withAnimation(.easeOut(duration: 0.3)) { starting = nil }
+            if !mirrorLive { setMirror(true) }
+        }
+    }
+    // A song, album or station the Mac has passed to Mint: the landing is felt when Mint's own reading shows it playing
+    // (its name, or anything new, or playing where it wasn't), 6 s at most; else nothing is felt, since nothing said so.
+    func songSent(_ title: String, was: String, what: String) {
+        let since = Date()
+        Task {
+            for _ in 0..<6 {
+                await load()
+                if !staleStatus, let m = status?.music, m.playing, TVStatus.Session.sameName(m.title, title) || (m.title + "|" + m.artist) != was {
+                    HandFeel.landing(String(format: "%@: the TV plays it, %.2f s after the send", what, Date().timeIntervalSince(since)))
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            HandLog.note("\(what) sent, and the TV never showed it playing in 6 s: no landing felt")
+        }
+    }
     // The start the TV has said plays, waiting for a reading that names it.
     @ObservationIgnored private var landWait: UUID?
     // Whether a reading names this start: the same title (or show and episode) as the start's, read after it began. The
     // title page's chip turns on the same reading (isOnTV), so the two and the haptic are one beat.
+    static func mark(_ s: TVStatus.Session) -> String { s.pkg + "|" + s.description.joined(separator: "|") }
     private func names(_ s: TVStatus, _ st: Starting) -> Bool {
+        if let pkg = st.lands {
+            guard s == status, !staleStatus, let sess = s.session, sess.playing, pkg.isEmpty ? sess.pkg != "com.codex.musicwebtv" : sess.pkg == pkg,
+                  sess.sampledAt.map({ $0 / 1000 > st.since.timeIntervalSince1970 }) ?? true else { return false }
+            if !st.title.isEmpty, TVStatus.Session.sameName(sess.showName, st.title) { return true }
+            return Self.mark(sess) != st.was
+        }
         guard s == status, videoIsCurrent, let sess = s.session, sess.pkg == "com.stremio.one",
               sess.sampledAt.map({ $0 / 1000 > st.since.timeIntervalSince1970 }) ?? true else { return false }
         let sameTitle = TVStatus.Session.sameName(sess.showName, st.title) || sess.description.first.map { TVStatus.Session.sameName($0, st.title) } == true
@@ -411,6 +480,40 @@ final class TVModel {
             HandFeel.failed(reason)
             withAnimation(.easeOut(duration: 0.25)) { starting?.note = reason; starting?.failed = true }
         }
+    }
+    // The send never reached the Mac (startStream: no word from it, twice): said as that, on the lip where the card
+    // went, with the error's haptic. Nothing is set apart: the stream is as good as it was.
+    func startUnreached() { startStopped(Self.unreachedWord) }
+    static let unreachedWord = "Can’t reach the TV right now"
+    // The Mac was reached and the TV was not, or the line was lost after the start began: the Mac's own reason in his
+    // terms. No stream is at fault; the same throw is the way on.
+    func startTVDown(_ reason: String?) { startStopped(Self.downWord(reason)) }
+    static func downWord(_ reason: String?) -> String {
+        switch reason {
+        case "tv-link", "tv-link-starting": return "The Mac can’t reach the TV"
+        case "tv-slow": return "The TV was too slow to answer"
+        case "tv-refused": return "The TV didn’t take that"
+        case nil: return "Lost touch with the TV"
+        default: return "The TV isn’t answering"
+        }
+    }
+    // And a start the TV gave up because another app came up over it twice (a store's update sheet, a prompt): the Mac
+    // says so (`covered`, bridge patch 1223) where it used to end silently, as if he had called it off.
+    func startCovered() { startStopped(Self.coveredWord) }
+    static let coveredWord = "Something else is on the TV"
+    private func startStopped(_ why: String) {
+        whenLanded { [self] in
+            guard let st = starting, !st.failed, !st.played else { return }
+            landingDue = nil; landWait = nil
+            HandFeel.failed(why)
+            withAnimation(.easeOut(duration: 0.25)) { starting?.note = why; starting?.againWhy = why; starting?.failed = true }
+        }
+    }
+    // The same send once more, as it was.
+    func tryAgain() {
+        let again = resend
+        clearStart()
+        again?()
     }
     // Called off from the Remote (holding ⏯), or done with after a failure.
     func clearStart() {

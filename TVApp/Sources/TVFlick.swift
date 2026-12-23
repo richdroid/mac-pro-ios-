@@ -171,6 +171,28 @@ enum FlickReceipt {
         else { b["vx"] = 0.0; b["vy"] = -1.0; b["speed"] = 0.0 }
         return b
     }
+    // The throw's own time, so the TV's card and this one read as one motion (the contract, tv-flick-contract-1223.md):
+    // `flight`, the ms this card takes from his release to being wholly off the top of the phone; `sps`, how fast it
+    // leaves in screen-heights a second (a size the TV can use without knowing the phone's); `released`, when he let go by
+    // this phone's own clock. `stamped` adds `since`, the ms between the release and the request being built, both off
+    // this one clock, so the Mac can take what is already spent off the flight and tell the TV how long to hold its card:
+    // it comes up from the bottom edge there as this one goes off the top edge here.
+    @MainActor static func timed(_ b: [String: Any], flight: Double, speed: CGFloat) -> [String: Any] {
+        var b = b
+        guard flight > 0 else { return b }
+        b["flight"] = (flight * 1000).rounded()
+        let h = Hand.shared.screen.height
+        if h > 100 { b["sps"] = Double((max(speed, ThrowRules.floorSpeed) / h * 100).rounded() / 100) }
+        b["released"] = (CACurrentMediaTime() * 1000).rounded()
+        return b
+    }
+    static func stamped(_ b: [String: Any]) -> [String: Any] {
+        guard let at = b["released"] as? Double else { return b }
+        var b = b
+        b["since"] = max(0, min(5000, (CACurrentMediaTime() * 1000 - at).rounded()))
+        b["released"] = nil
+        return b
+    }
     // One lift at a time, and never the same one twice; the Mac keeps its own count too.
     @MainActor private static var lifted = ""
     @MainActor static func lift(_ b: [String: Any], lands: String?) {
@@ -203,7 +225,8 @@ enum FlickReceipt {
     }
 }
 // Whether the Mac had begun to answer a send, kept by the send itself: it runs on after the flick screen has closed.
-@MainActor final class HeardBox { var yes = false }
+// `unheard`: this try was given up on by the watch (no word from the Mac in time), not lost by the line itself.
+@MainActor final class HeardBox { var yes = false; var unheard = false }
 
 // The finger by the screen's own clock: every touch's timestamp and place (each coalesced sample too), from its
 // touch-down, read off the window's own event delivery before any gesture sees it. Nothing is added to the gesture
@@ -568,7 +591,10 @@ struct ShelfFlick: ViewModifier {
         else
         // Near the end, it starts over (the page's default there); otherwise it carries on where he was.
         if let p = progress(item) {
-            if p > 0.9, p < 0.99 { b["restart"] = true } else if p > 0.01, p < 0.97 { b["resume"] = (p * 1000).rounded() / 1000 }
+            // The same line as the page's "Resumes at…" (TitlePage.resumeWanted): up to 97 % it carries on where he was,
+            // and what the page says is what is sent (gate 12-23: the page said "Resumes at" to 97 % and this sent a
+            // restart past 90 %).
+            if p >= 0.97, p < 0.99 { b["restart"] = true } else if p > 0.01, p < 0.97 { b["resume"] = (p * 1000).rounded() / 1000 }
         }
         let spare = list.filter { $0.token != stream.token && !avoid.contains($0.token) && $0.quality == stream.quality && $0.stalled != true
             && (stream.dubbed == true || $0.dubbed != true) }.prefix(2).map(\.token)
@@ -579,7 +605,7 @@ struct ShelfFlick: ViewModifier {
 extension TVModel {
     // The start, the model's from the throw: the Remote shows it (poster, ring, phase) and follows it to playing, or dims
     // it with "Choose another", which opens the page at its streams. The request goes now.
-    func startStream(item: MediaItem, stream first: StremioStream, list: [StremioStream], receipt: [String: Any]?, velocity: CGSize) {
+    func startStream(item: MediaItem, stream first: StremioStream, list: [StremioStream], receipt: [String: Any]?, velocity: CGSize, avoid given: Set<String> = []) {
         guard let r = item.stremioRef else { return }
         let target = FlickTarget(item: item, source: .stremio)
         let lineage = target.lineage
@@ -587,12 +613,18 @@ extension TVModel {
         standIn(item.art)
         // This flick's own clock (FlickClock.begin came just before), never a later flick's.
         let clock = FlickClock.current
+        // The Mac's readings have been failing (25 s and more): the throw is still tried, never refused on old news (the
+        // app back from the background, the tailnet just up again), but the lip says what it is waiting on from the first
+        // moment, and one try decides it rather than two.
+        let doubted = !reachable
+        if doubted { startPhase("reaching") }
         // Kept by the model: a newer start, or this one called off, ends it, so no retry of it is ever sent after something
         // newer (it stops at the same points as the page's own request does on its cancel).
         shelfStart = Task { @MainActor in
             let owns = { self.startingTarget?.lineage == lineage }
             var stream = first, list = list
-            var avoid: Set<String> = [], resent = false, dropped = 0, plainOnce = false
+            // Streams that have already failed for this title (the page's set apart): never sent again as a fallback.
+            var avoid = given, resent = false, dropped = 0, plainOnce = false
             let heard = HeardBox()
             clock.mark("request")
             while true {
@@ -600,7 +632,7 @@ extension TVModel {
                 let built = CACurrentMediaTime()
                 var body = ShelfSend.body(item, stream, list, avoid: avoid)
                 // Stamped with the throw's lean and speed once already when it was taken (FlickAttempt.takeReceipt).
-                if let receipt { body["receipt"] = receipt["vy"] != nil ? receipt : FlickReceipt.thrown(receipt, velocity: velocity) }
+                if let receipt { body["receipt"] = FlickReceipt.stamped(receipt["vy"] != nil ? receipt : FlickReceipt.thrown(receipt, velocity: velocity)) }
                 // Every send after a dropped line asks how the first went (`again`): the Mac joins it if it's still
                 // starting, or answers again if it ended; whether or not a byte came back first, nothing starts twice.
                 if dropped > 0, !plainOnce { body["again"] = true }
@@ -614,7 +646,21 @@ extension TVModel {
                         self.startPhase(p)
                         if p == "playing" { clock.mark("playing"); self.startPlayed() }
                     }) }
-                    let answer = try await withTaskCancellationHandler { try await line.value } onCancel: { line.cancel() }
+                    // No word from the Mac within a few seconds of the send (3 s once it has been heard to say "got", 5 s for
+                    // an older one): the send didn't get there. The line is dropped and asked `again`, as any lost line,
+                    // and the lip says what it is waiting on, never "Sending…" for a minute (the request's own limit: the
+                    // phone on cellular with Tailscale off sat there silent, then blamed the stream).
+                    let limit = TVBridge.firstWordWithin
+                    let watch = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
+                        guard !Task.isCancelled, !heard.yes else { return }
+                        heard.unheard = true
+                        line.cancel()
+                    }
+                    defer { watch.cancel() }
+                    let answer: Data
+                    do { answer = try await withTaskCancellationHandler { try await line.value } onCancel: { line.cancel() } }
+                    catch { if heard.unheard, !Task.isCancelled { heard.unheard = false; throw URLError(.timedOut) }; throw error }
                     if Task.isCancelled { return }
                     if let j = try? JSONSerialization.jsonObject(with: answer) as? [String: Any] {
                         if j["alreadyOn"] as? Bool == true { clock.mark("already-on") }
@@ -640,6 +686,9 @@ extension TVModel {
                     if error is CancellationError || error is TVBridge.Unseen {
                         if owns() { clearStart() }; clock.mark("called-off"); clock.finished(); return
                     }
+                    // Ended on the TV by something that isn't him, or nothing to play at all: each said as what it is.
+                    if error is TVBridge.Covered { if owns() { startCovered() }; clock.mark("covered"); clock.finished(); return }
+                    if error is TVBridge.NoStreams { if owns() { failStart("No streams found") }; clock.mark("failed-no-streams"); clock.finished(); return }
                     // Gone: the list fetched afresh and the same file (or the next best) sent once more, silently.
                     if error is TVBridge.Gone, !resent {
                         resent = true
@@ -652,11 +701,32 @@ extension TVModel {
                         if Task.isCancelled { return }
                     }
                     // The line dropped, not the start: twice more, a moment apart, before that's believed.
-                    if error is URLError, dropped < 2 {
+                    // A send the Mac was never heard to take gets one more try, not two: nothing came back at all.
+                    if error is URLError, dropped < (heard.yes ? 2 : doubted ? 0 : 1) {
                         dropped += 1
                         clock.mark("line-lost")
+                        // Never heard from at all: the lip says what it is waiting on.
+                        if !heard.yes, owns() { startPhase("reaching") }
                         try? await Task.sleep(nanoseconds: UInt64(dropped) * 700_000_000)
                         continue
+                    }
+                    // The Mac was never heard from, twice over (about 7 s; 11 s with an older Mac): no stream is at fault, and none is set apart. Said
+                    // as what it is, with the way on (the same throw again), on the lip, the Remote and the title's page.
+                    if error is URLError, !heard.yes {
+                        clock.mark("unreached"); clock.finished()
+                        TriedStreams.last = nil
+                        if owns() { startUnreached() }
+                        return
+                    }
+                    // Only a stream that was tried and didn't start (the Mac's 422), or one that has gone from the list, is
+                    // set apart. Anything else is no stream's fault (the Mac reached but not the TV, the line lost after the
+                    // start began, an answer cut short): said as what it is, nothing struck, the same throw the way on.
+                    if !(error is TVBridge.DidNotStart || error is TVBridge.Gone) {
+                        let down = (error as? TVBridge.TVDown)?.reason
+                        clock.mark("tv-down" + (down.map { "-" + $0 } ?? "")); clock.finished()
+                        TriedStreams.last = nil
+                        if owns() { startTVDown(down) }
+                        return
                     }
                     clock.mark("failed"); clock.finished()
                     if error is TVBridge.DidNotStart, let stalled = TriedStreams.last { avoid.formUnion(stalled) } else { avoid.insert(stream.token) }

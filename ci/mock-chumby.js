@@ -922,6 +922,14 @@ function chumbyScene(q, s) {
 //                 may be sent. Status carries starting and lastStart, prepare answers {ok, awake, fresh}, and every send is
 //                 logged to /tmp/tv-flick-sends.log (GET /<scene>/reset clears it). bridgeon: the bridge finds it already
 //                 on and answers {ok, alreadyOn} at once; joined: the answer carries joined:true. Both are plain successes.
+//   /funreach /fcovered /ftvdown
+//                 Round 33. unreach: play-stream is taken and never answered, not a byte (the phone away with no way to the
+//                 Mac), while readings go on answering: the app's own watch must say "Reaching the TV…" and then "Can't
+//                 reach the TV right now", with the same send as the way on. tvdown: the Mac answers "got" and then that
+//                 the TV isn't answering (reason tv-offline): said as that, no stream set apart. covered: the start gets its player, another app comes up
+//                 over it twice, and the Mac ends it as {error:"Stopped", covered:"<package>"} (bridge patch 1223).
+//                 Every NDJSON start (but offline's and unreach's) opens with {"phase":"got"} the moment it arrives, as the
+//                 patched bridge does.
 //   /real         The real bridge's quirks, not the sample's perfect answers (Richard, 2026-11-05: bugs on his TV never
 //                 showed here). A Stremio episode playing from 0:00 with no length for its first 20 s, then the catalogue's
 //                 rounded 26 min against a real 21:55 (put right by the first seek); Mint's paused song still listed beside
@@ -933,7 +941,7 @@ function chumbyScene(q, s) {
 function tvPose(q, s) {
   const fs = require('fs');
   const json = v => { s.setHeader('content-type', 'application/json'); s.end(typeof v === 'string' ? v : JSON.stringify(v)); return true; };
-  const scene = (q.url.match(/^\/(tour|flickstream|blankbanner|cold|rtvoff|rtvwaking|rtvawayfilm|rtvaway|rcecoff|rasleep|roffline|ryoutubebare|ryoutube|rmintplain|rmidturn|rskip|rsame|rlost|rseeklost|rawaystuck|raway|rwakecec|rpressfail|rpowerstuck|rpowerslow|rpower|rsongend|rmint|rcycle|ridle|repisode|rfilm|rjoin|rstall|rnoruntime|realscrub|reallong|real|live|fnormal|fslow|ffail|foffline|falready|fbridgeon|fjoined|slowhome|slowdev|outage|fslowlist|freal|wsparse)(?=\/)/) || [])[1];
+  const scene = (q.url.match(/^\/(tour|flickstream|blankbanner|cold|rtvoff|rtvwaking|rtvawayfilm|rtvaway|rcecoff|rasleep|roffline|ryoutubebare|ryoutube|rmintplain|rmidturn|rskip|rsame|rlost|rseeklost|rawaystuck|raway|rwakecec|rpressfail|rpowerstuck|rpowerslow|rpower|rsongend|rmint|rcycle|ridle|repisode|rfilm|rjoin|rstall|rnoruntime|realscrub|reallong|real|live|fnormal|fslow|ffail|foffline|funreach|fcovered|ftvdown|falready|fbridgeon|fjoined|slowhome|slowdev|outage|fslowlist|freal|wsparse)(?=\/)/) || [])[1];
   if (scene) q.url = q.url.slice(scene.length + 1);
   const path = q.url.split('?')[0], query = new URL(q.url, 'http://x').searchParams;
   // /rmidturn (r26, gate A on r25: the mid-turn wait never logged): Heat, then the song for one reading only, then the home
@@ -1015,7 +1023,7 @@ function tvPose(q, s) {
   if (scene === 'reallong') { tvReal.known = false; tvReal.long = true; return tvReal(q, s, path, query, json); }
   // The real scene with the episode's length known from the start, for the shot of a drag along the bar with its bubble.
   if (scene === 'realscrub') { tvReal.known = true; tvReal.long = false; return tvReal(q, s, path, query, json); }
-  if (/^f(normal|real|slowlist|slow|fail|offline|already|bridgeon|joined)$/.test(scene || '')) return tvFlickStart(scene.slice(1), q, s, path, json);
+  if (/^f(normal|real|slowlist|slow|fail|offline|unreach|covered|tvdown|already|bridgeon|joined)$/.test(scene || '')) return tvFlickStart(scene.slice(1), q, s, path, json);
   // The prepare call's answer everywhere else too, in the bridge's own shape.
   if (q.method === 'POST' && path === '/api/tv/prepare') { let b = ''; q.on('data', c => b += c); q.on('end', () => { let v = {}; try { v = JSON.parse(b || '{}'); } catch {} json({ ok: true, awake: true, fresh: !!v.token }); }); return true; }
   // /slowdev: the box slow to answer (its readings take 4 s), so leaving Status or pushing Settings cuts a request short,
@@ -1182,7 +1190,7 @@ function tvFlickStart(kind, q, s, path, json) {
     if (t < 0 || (st.result && st.result !== 'ok')) v.app = 'com.google.android.tvlauncher';
     // A failing start (ffail) never reads as playing on its own clock: it ends in its error (12-15, gate A on bee4e25:
     // the status said playing at 3.2 s, before the 4 s failure, and the phone confirmed a start that failed).
-    else if (st.result === 'ok' || (t >= playAt && kind !== 'fail')) { v.app = 'com.stremio.one'; v.session = { ...film, playing: true, position: Math.round((st.resume || 0) * film.duration) + Math.max(0, t - playAt) }; }
+    else if (st.result === 'ok' || (t >= playAt && kind !== 'fail' && kind !== 'covered' && kind !== 'unreach' && kind !== 'tvdown')) { v.app = 'com.stremio.one'; v.session = { ...film, playing: true, position: Math.round((st.resume || 0) * film.duration) + Math.max(0, t - playAt) }; }
     else { v.app = t >= 2000 ? 'com.stremio.one' : 'com.google.android.tvlauncher'; v.starting = { imdb: 'tt7654320', token: st.token, phase: st.phase || 'awake', since: st.sent }; }
     if (st.result && now - st.endedAt < 30000) v.lastStart = { result: st.result, token: st.token, at: st.endedAt };
     return json(v);
@@ -1217,10 +1225,18 @@ function tvFlickStart(kind, q, s, path, json) {
   if (q.method === 'POST' && /^\/api\/tv\/(flick|open|stremio-open|film|send|mint-open|music|stop-playing)$/.test(path)) return read(b => { log(path.slice(8), b); if (path.endsWith('stop-playing')) { st.result = 'stopped'; st.endedAt = Date.now(); } json({ ok: true }); });
   if (q.method === 'POST' && path === '/api/tv/play-stream') return read(b => {
     log('play-stream', b);
+    // unreach: never answered and never begun. The socket is kept and nothing is written; the readings say nothing of it.
+    if (kind === 'unreach') return;
     const begun = Date.now(), tokens = [b.token, ...(Array.isArray(b.fallbacks) ? b.fallbacks : [])].filter(x => typeof x === 'string').slice(0, 3);
     Object.assign(st, { sent: begun, token: tokens[0] || '', result: '', endedAt: 0, phase: 'awake', resume: typeof b.resume === 'number' ? b.resume : 0 });
     const steps = [];
-    if (kind === 'fail') {
+    if (kind === 'tvdown') {
+      // The Mac is there and the TV is not (the bridge's own 502 line): its reason, 1.5 s in.
+      steps.push([1500, { error: 'The TV isn’t answering on the network', reason: 'tv-offline' }]);
+    } else if (kind === 'covered') {
+      steps.push([0, { phase: 'awake' }], [120, { phase: 'sent' }], [2000, { phase: 'player' }], [3400, { phase: 'covered' }], [3600, { phase: 'sent' }],
+        [6000, { error: 'Stopped', covered: 'com.android.vending', token: tokens[0] || '' }]);
+    } else if (kind === 'fail') {
       // Each stream tried in turn, the next one after a failed start, then given up.
       tokens.forEach((tok, n) => {
         const base = n * 2000;
@@ -1245,8 +1261,10 @@ function tvFlickStart(kind, q, s, path, json) {
       const last = steps[steps.length - 1];
       return setTimeout(() => { steps.forEach(([, v]) => finish(v)); json(last[1]); }, delay + last[0]);
     }
+    // The patched bridge's first word, in one trip's time (not in offline, which answers nothing for 2 s).
+    if (!delay) { s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' }); s.write(JSON.stringify({ phase: 'got', at: 0 }) + '\n'); }
     setTimeout(() => {
-      s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' });
+      if (delay) s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' });
       steps.forEach(([at, v]) => setTimeout(() => {
         finish(v);
         s.write(JSON.stringify({ ...v, at: Date.now() - begun }) + '\n');
