@@ -265,7 +265,7 @@ struct ArtistRec: View {
         .modifier(FilmAim(name: aim))
         .task(id: r.image) { if r.image == nil, found == nil { let a = await ArtistArt.ref(r.name); if a.url != nil { found = a } } }
         .card()
-        // A row that starts beside Back's box ends short of it (run 185, Opus 11: folded, the first row's play button stood
+        // A row that starts beside Back's box ends short of it (run 185, second review 11: folded, the first row's play button stood
         // under Back); the rows below it run to the page's edge as before.
         .clearOfBox()
         .accessibilityElement(children: .contain)

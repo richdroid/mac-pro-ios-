@@ -48,6 +48,7 @@ struct LFMEntry: TimelineEntry {
     // Now playing, Marvis-style: the song Apple Music has on (handed over by the app), its numbers on Last.fm.
     var fromMusic = false
     var loved: Bool?                  // the song on now, loved (from the app's or the heart's last word)
+    var loveArtist: String?           // the name that love is under, when not the player's (PlayingFacts.loveArtist)
     var listeners: Int?
     var everyone: Int?                // everyone's scrobbles of it
     var yours: Int?                   // his plays of it
@@ -165,6 +166,7 @@ enum WClient {
             if let c = f.cover { e.images["music:local"] = c }
             e.listeners = f.listeners; e.everyone = f.scrobbles; e.yours = f.yours
             e.loved = f.loved
+            e.loveArtist = f.loveArtist
             if f.duration > 0 { e.ends = Date(timeIntervalSince1970: f.started + f.duration) }
             seen.append(Date(timeIntervalSince1970: f.at) > Date().addingTimeInterval(-1800) ? Date() : Date(timeIntervalSince1970: f.at))
         } else if kind == "now" || kind == "streak" || kind == "week" {

@@ -186,7 +186,7 @@ struct W8Press: ButtonStyle {
 // Windows 8 Start's press (F22, warden #37): the tile sinks to WinJS's 97.5 % in 167 ms, the one press Windows 8.1's own
 // library gives (B6). Until run 185 it also tipped toward the finger (up to ~10 degrees at a corner, an angle with no source):
 // tipped, the half that went away from him passed behind Start's ground in the same space and was not drawn, so every
-// tile tapped open flat lost half of itself until the page left (run 185 review, Opus O1 / Fable O1, walk-hub-open 85.0,
+// tile tapped open flat lost half of itself until the page left (run 185 review, second review O1 / first review O1, walk-hub-open 85.0,
 // 137.67, 181.5). Nothing tips open flat now, here or in the picture PushTurn presses (pointerDown).
 struct W8TiltPress: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { W8TiltBody(label: configuration.label, pressed: configuration.isPressed) }

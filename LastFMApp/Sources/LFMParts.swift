@@ -616,7 +616,7 @@ struct CapsFade: ViewModifier {
     }
 }
 // Which of the hub's sections this is (0 the first; -1 outside a hub): a section enters whole, one step after the one before
-// it (WinJS enterPage; run 185 open flat, Opus O5: Charts' figures, then its second row of figures, then its list, each
+// it (WinJS enterPage; run 185 open flat, second review O5: Charts' figures, then its second row of figures, then its list, each
 // part by its own count, 0.65 s for a page that was all there).
 private struct W8SectionOrderKey: EnvironmentKey { static let defaultValue = -1 }
 extension EnvironmentValues {

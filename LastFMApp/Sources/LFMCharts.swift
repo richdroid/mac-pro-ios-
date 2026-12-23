@@ -50,7 +50,7 @@ enum Period: Hashable, Sendable {
 
 // ChartSummary, HistoryDB.chartWhole and the all-time chart kept across launches (KeptCharts): LFMData.swift.
 
-// Worked out ahead (run 185 open flat, Opus O5: opened from Home, Charts stood as its header alone for 1.1 s, and the
+// Worked out ahead (run 185 open flat, second review O5: opened from Home, Charts stood as its header alone for 1.1 s, and the
 // library as two of its four counts): the chart he will land on and his shelves, asked for once the launch is at rest and
 // only of plays already on the phone, so each page's first frame has them. Nothing on screen changes when they come.
 @MainActor enum PagesWarm {
@@ -92,12 +92,13 @@ enum Period: Hashable, Sendable {
     @ObservationIgnored private var bumpCache: [Kind: ([Entry], [[String: Int]], [(Int, Int)])] = [:]
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var stamp = 0       // the history's size when the cache was made
+    @ObservationIgnored private var edition = 0     // and how many times artists had been renamed (HistorySync.edition)
     @ObservationIgnored private var day = LocalDay.today    // the day it was made on: tomorrow "7 days" are other days
     @ObservationIgnored private var topped = 0      // the history's size when the short stretches were last counted again
     private func freshen() {
-        let read = HistorySync.shared.read
-        guard abs(read - stamp) > 3 || day != LocalDay.today else { topUp(read); return }
-        cache = [:]; bumpCache = [:]; stamp = read; topped = read; day = LocalDay.today; generation += 1
+        let read = HistorySync.shared.read, names = HistorySync.shared.edition
+        guard abs(read - stamp) > 3 || day != LocalDay.today || edition != names else { topUp(read); return }
+        cache = [:]; bumpCache = [:]; stamp = read; topped = read; day = LocalDay.today; edition = names; generation += 1
     }
     // A song or two since: the charts stay up, but the short stretches are counted again behind them, so "7 days" here is never
     // a play or two short of Start's week tile, which counts each play as it comes. (A few thousand plays: milliseconds.)
@@ -132,7 +133,8 @@ enum Period: Hashable, Sendable {
     }
 
     func appear() {
-        // Kept for a while: worked out again only when the history has grown by a song or two, or the day has turned.
+        // Kept for a while: worked out again only when the history has grown by a song or two, the day has turned, or
+        // artists have been renamed.
         freshen()
         // Last.fm's own charts that came back empty (most often it didn't answer) are asked again on the next visit.
         for k in emptyRemote { cache[k] = nil }
@@ -211,12 +213,12 @@ enum Period: Hashable, Sendable {
             let withPrev = sync.knows(from: w.prevFrom)
             var isAll = false
             if case .all = p { isAll = true }
-            // Not known is not none (run 185, finding 8a and Opus 1: the week's albums read "Nothing played in this stretch.
+            // Not known is not none (run 185, finding 8a and second review 1: the week's albums read "Nothing played in this stretch.
             // 0 plays, 0 artists, 0 albums, 0 songs" for a whole launch beside 822 plays on the artists' page; the history's
             // file had refused the question, and the empty answer was kept as the chart). A question that got no answer is
             // asked again, the page still showing the chart as being worked out; nothing is kept until one comes.
-            // All time, as last counted, at once (KeptCharts): on his 225,959 plays it was counted afresh at every launch, 1.2 to
-            // 3.8 s behind a bare header. It is counted again behind what is shown only when something it is made of has changed
+            // All time, as last counted, at once (KeptCharts): on a long history it was counted afresh at every launch, seconds
+            // behind a bare header. It is counted again behind what is shown only when something it is made of has changed
             // (the plays, the lengths known, the day its arrows look back from); the mark is read before the count, so a play
             // that lands between the two is counted again next time rather than missed.
             var mark: String?
@@ -227,9 +229,10 @@ enum Period: Hashable, Sendable {
                     cache[ck] = (kept.entries, kept.summary)
                     arrived[ck] = Date()
                     if period == p, kind == k { show(ck) }
+                    LaunchLog.mark("chart all \(k.noun): kept shown")
                 }
                 mark = await db.known { $0.chartStamp() } ?? nil
-                if let kept, let mark, kept.stamp == mark { return }
+                if let kept, let mark, kept.stamp == mark { LaunchLog.mark("chart all \(k.noun): kept is current"); return }
             }
             var r: ([Entry], ChartSummary)?
             var tries = 0
@@ -244,7 +247,10 @@ enum Period: Hashable, Sendable {
             }
             guard let r else { return }
             list = r.0; sum = r.1
-            if let mark { let keep = KeptChart(stamp: mark, entries: r.0, summary: r.1); Task.detached(priority: .utility) { KeptCharts.write(k, keep) } }
+            if let mark {
+                LaunchLog.mark("chart all \(k.noun): counted" + (cache[ck] != nil ? " again" : ""))
+                let keep = KeptChart(stamp: mark, entries: r.0, summary: r.1); Task.detached(priority: .utility) { KeptCharts.write(k, keep) }
+            }
         } else {
             var week: ChartWeek?
             if case .week(let x) = p { week = x }
@@ -342,7 +348,7 @@ struct ChartsTab: View {
     @State private var all = false
     // The kinds and "any time" on two rows (folded, no room beside Back for both): the pivot gives the accessory both rows.
     @State private var kindStacked = false
-    // The width the figures have: folded, the plays are set smaller so the largest count he has ("33,022") fits beside
+    // The width the figures have: folded, the plays are set smaller so the largest count (five figures) fits beside
     // the change unshrunk.
     @Environment(\.pageWidth) private var figuresWidth
     // The stretch it opens on, from the start: set in onAppear it came after the pager had fixed where it begins, and a
@@ -478,7 +484,7 @@ struct ChartsTab: View {
                 return
             }
             // Once a launch: this task begins again each time Charts comes back in front, so the pose opened "any time" again
-            // 2 s after every choice made on it, and no film ever showed the chosen stretch's chart at rest (run 185, Opus).
+            // 2 s after every choice made on it, and no film ever showed the chosen stretch's chart at rest (run 185, second review).
             guard Pose.name == "weeks", !Self.posedWeeks else { return }
             Self.posedWeeks = true
             try? await Task.sleep(nanoseconds: 2_000_000_000)

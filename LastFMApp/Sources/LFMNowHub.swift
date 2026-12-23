@@ -93,7 +93,7 @@ struct BigFigures: View {
     // A grid that always stands below Back's box (under the cover, or under a page's first grid) runs the page's width
     // folded, not short of the strip: "Mar 18, 2019" needs 162 pt a column, two of them 348, and short of the strip there
     // were 322, so rank, first played, last played and listening ran down one column with the right half of the page empty
-    // (run 185, Opus 11). The page's width is 418: two across. In the other postures nothing changes.
+    // (run 185, second review 11). The page's width is 418: two across. In the other postures nothing changes.
     var below = false
     @Environment(\.stripInset) private var strip
     @Environment(\.pageBleed) private var bleed

@@ -78,7 +78,7 @@ extension LocalDay {
     }
 }
 
-// THE RULE for "this week", "7 days", "30 days" and every "N months" (Richard's apps count as he lives; run 185, Opus 10: the
+// THE RULE for "this week", "7 days", "30 days" and every "N months" (Richard's apps count as he lives; run 185, second review 10: the
 // week tile said 817 and the report it opens 849, because one counted his days and the other rolled 7 x 24 hours back from
 // the second it was asked). Everywhere the app says a week or a number of days it means HIS DAYS: today so far and the
 // N - 1 whole days before it, from that first day's midnight on his own calendar. "dec 17 - dec 23" chosen by date and

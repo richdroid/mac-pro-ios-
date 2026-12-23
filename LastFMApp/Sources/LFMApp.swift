@@ -37,6 +37,8 @@ struct LastFMApp: App {
         Store.preload()
         // The scrobbler's catch-up on background refresh: registered before launch ends, as BGTaskScheduler asks.
         Scrobbler.registerBackground()
+        // "Love this song" in this process: the name a song's love is under, for songs not handed to the widget yet.
+        PlayingFacts.inApp = { Loves.name($0, $1) }
         // Open flat, Segoe UI rather than Zune's face (F14).
         Z.w8Now = { Thread.isMainThread ? MainActor.assumeIsolated { W8.on } : false }
         // The first page with a chart (a Canvas) made SwiftUI load Metal and open the GPU on the main thread, inside that

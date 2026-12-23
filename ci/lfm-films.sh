@@ -68,7 +68,7 @@ films_upright() {
   STEPS="aim=lib-search,0.3,0.19:7 shot:4 shot:5 aim=find1,0.4,0.4:1 shot:3 tap=0.06,0.04:2 shot:1 shot:3" film_typed type-search-portrait 3 34 -tab 2 -typeDemo glass
   STEPS="aim=tag-field,0.35,0.3:7 shot:4 shot:6 aim=tag-add,0.9,0.3:1 shot:1 shot:3" film_typed type-tag-portrait 3 30 -tab 0 -pose tags -typeDemo "night drive"
   STEPS="aim=ask-field,0.4,0.6:9 shot:4 shot:6 shot:3" film_typed type-ask-portrait 3 30 -tab 0 -panel 0 -pose ask -typeDemo "my top song"
-  # An artist he has never played, opened from Discover's first "for you" row (run 185, Opus 14: it opened on "yours" with
+  # An artist he has never played, opened from Discover's first "for you" row (run 185, second review 14: it opened on "yours" with
   # nothing under it): the page leads with Last.fm's songs, and nothing on it moves after it lands.
   STEPS="aim=rec1,0.3,0.3:8 shot:1 shot:2 shot:3 tap=0.06,0.04:2 shot:2" film new-artist-portrait 3 22 -hub discover
   # Last.fm gone (12-23 ship bar A9): Discover's pages from the phone's own copy, each saying so; a pull that brings nothing and
@@ -78,6 +78,11 @@ films_upright() {
   # The date picker used upright (#61): a month, a day, then done.
   STEPS="shot:6 tap=0.5,0.72:1 shot:2 aim=date-done,0.12,0.88:1 shot:3" film date-pick-portrait 3 18 -tab 0 -pose date
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 sideback:2 shot:2" film pivot-charts-portrait 3 18 -tab 1
+  # The all-time chart kept across launches (KeptCharts): counted once and kept, the app ended while the mock goes on playing
+  # (a song every 4 s, so the plays kept have changed), then opened again: the kept chart is there with the page, and the
+  # count behind it takes its place as a cut, no bare header and no blink. launch-charts-kept-portrait.txt says which it was:
+  # "chart all … kept shown", then "counted again" (or "kept is current" if nothing had changed).
+  STEPS="shot:8 relaunch:2 shot:1 shot:1 shot:2 shot:4" film charts-kept-portrait 3 24 -tab 1 -period 6 -mockAdvance 4
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-now-portrait 3 18 -hub nowPlaying
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-charts-portrait 3 26 -tab 1
   # A row pressed and let go (#37, #35): the tilt, then the name's flight. Then Back by the bar's button (#39).
