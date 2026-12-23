@@ -16,7 +16,8 @@ eq(s, S(line: "Build 31", act: .install("Install", strong: true)), "a first copy
 s = f { $0.state = "missing"; $0.hasLink = true; $0.reachable = true }
 eq([s.line], ["Not on this iPhone"], "missing"); eq(s.act, .install("Install", strong: true), "missing, over the air")
 s = f { $0.state = "missing"; $0.reachable = true }; eq(s.act, .wifi("Install"), "an older Mac at home still installs over Wi-Fi")
-s = f { $0.state = "waiting"; $0.phoneBuild = "24" }; eq(s, S(line: "Build 31 installs on home Wi\u{2011}Fi"), "an older Mac away from home says so, with no dead key")
+s = f { $0.state = "waiting"; $0.phoneBuild = "24" }; eq(s, S(line: "Build 31 installs on home Wi\u{2011}Fi", note: "Not ready to install from away yet. The button shows here when it is."), "an older Mac away from home says so, with no dead key")
+for st in ["unknown", "missing"] { s = f { $0.state = st }; eq(s.act, .none, "\(st): no key"); eq(s.note, "Not ready to install from away yet. The button shows here when it is.", "\(st), on an older Mac with no copy yet: never a row with neither a key nor a reason") }
 // Getting it ready, and what stops it.
 s = f { $0.state = "waiting"; $0.phoneBuild = "24"; $0.ready = "working" }; eq(s, S(line: "Build 24 → 31", act: .busy, note: "Getting it ready…"), "getting ready")
 s = f { $0.state = "waiting"; $0.phoneBuild = "24"; $0.ready = "signin"; $0.readySay = "Sign in to Apple again to get Lantern ready."; $0.appleOut = true }
@@ -39,6 +40,9 @@ s = f { $0.state = "current"; $0.phoneBuild = "31"; $0.hasLink = true; $0.sentAt
 s = f { $0.state = "update"; $0.phoneBuild = "24"; $0.hasLink = true; $0.wasOpened = true }; eq(s.act, .install("Update", strong: true), "the phone seen with the old build: Update again, whatever was tapped before")
 s = f { $0.state = "update"; $0.phoneBuild = "24"; $0.hasLink = true; $0.reachable = true; $0.message = "The last install didn’t finish on this iPhone." }
 eq(s, S(line: "Build 24 → 31", act: .install("Update", strong: true), note: "The last install didn’t finish on this iPhone.", noteBad: true), "sent, and the phone still on the old build: said")
+// The Mac's own word on an app, as build 344 showed it on every row, with nothing newer to install.
+s = f { $0.phoneBuild = "31"; $0.message = "Installed at home last night." }; eq(s, S(line: "Build 31", note: "Installed at home last night."), "its message, in grey")
+s = f { $0.state = "waiting"; $0.phoneBuild = "24"; $0.hasLink = true; $0.message = S.didNotWork }; eq(s, S(line: "Build 24 → 31", act: .install("Update", strong: true), note: S.didNotWork, noteBad: true), "a last install that failed, on an older Mac")
 // Renewing.
 s = f { $0.phoneBuild = "31"; $0.daysLeft = 340 }; eq(s, S(line: "Build 31"), "a year ahead says nothing")
 s = f { $0.phoneBuild = "31"; $0.daysLeft = 1; $0.hasLink = true }; eq(s, S(line: "Build 31 · 1 day left", tone: .orange, act: .install("Renew", strong: true)), "renewed from anywhere")

@@ -36,6 +36,7 @@ struct InstallStand: Equatable {
     // A second line, only when there's something to know; `bad` when it went wrong.
     var note: String?, noteBad = false
 
+    static let didNotWork = "The last install didn’t work."
     // Something newer than the phone has, or nothing on the phone yet.
     static func wants(_ f: Facts) -> Bool { ["waiting", "update", "missing", "unknown", "failed"].contains(f.state) }
     static func time(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
@@ -72,11 +73,17 @@ struct InstallStand: Equatable {
                 case "waiting"?: s.note = f.readySay + (f.nextAt.map { $0 > f.now ? " It tries again at \(time($0))." : " It’s trying again." } ?? ""); s.act = .again
                 case "failed"?: s.note = f.readySay; s.noteBad = true; s.act = .again
                 default:
-                    if f.reachable { s.act = .wifi(verb) } else if !["unknown", "missing"].contains(f.state) { s.line = "Build \(f.build) installs on home Wi\u{2011}Fi" }
+                    if f.reachable { s.act = .wifi(verb) }
+                    else {
+                        if !["unknown", "missing"].contains(f.state) { s.line = "Build \(f.build) installs on home Wi\u{2011}Fi" }
+                        // Away from home, with no copy to fetch and an older Mac that can't say how far it is: said on the
+                        // row itself (build 344 said "Still being signed on the Mac" under the whole list).
+                        s.note = "Not ready to install from away yet. The button shows here when it is."
+                    }
                 }
             }
             // The way in stays; what went wrong the last time is said under it.
-            if f.state == "failed" || !f.message.isEmpty, s.act != .signIn { s.note = f.message.isEmpty ? "The last install didn’t work." : f.message; s.noteBad = true }
+            if f.state == "failed" || !f.message.isEmpty, s.act != .signIn { s.note = f.message.isEmpty ? didNotWork : f.message; s.noteBad = true }
         } else if let at = f.sentAt, f.now.timeIntervalSince(at) < 86400 {
             // Gone to the phone, and the phone not asked since (it's away): sent is all that's known, so it can be sent again.
             s.line = "Build \(f.build) sent to this iPhone"
@@ -88,6 +95,8 @@ struct InstallStand: Equatable {
             if f.hasLink, d <= 7 { s.act = .install("Renew", strong: d <= 1) }
             else if d <= 1, f.reachable { s.act = .wifi("Renew") }
         }
+        // Whatever else the Mac has to say of it (build 344 showed it on every row).
+        if !wants(f), s.note == nil, !f.message.isEmpty { s.note = f.message }
         switch f.way {
         case .failed(let t)?: s.note = t; s.noteBad = true
         case .quiet(let t)?: s.note = t; s.noteBad = false

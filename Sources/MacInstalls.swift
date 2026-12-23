@@ -28,8 +28,8 @@ extension Status.SeedApp {
         f.daysLeft = SeedSection.daysLeft(self)
         f.ready = sign?.state; f.readySay = sign?.say ?? ""; f.left = sign?.left ?? []
         f.nextAt = sign?.nextAt.map { Date(timeIntervalSince1970: $0 / 1000) }
-        // An older Mac's message is its tool's own line: never shown.
-        f.message = message.hasPrefix("Error") ? "" : message
+        // An older Mac's message can be its tool's own line ("Error: Idevice error …"): what it means, in his words.
+        f.message = message.hasPrefix("Error") ? InstallStand.didNotWork : message
         f.sentAt = sentAt.map { Date(timeIntervalSince1970: $0 / 1000) }
         f.appleOut = seed?.apple?.needed ?? false; f.wasOpened = ota.wasOpened(self); f.way = ota.ways[id]
         return InstallStand.of(f)
@@ -126,6 +126,8 @@ struct AppleSignInSheet: View {
     @State private var code = ""
     @State private var texted = false
     @State private var note: String?
+    // This Mac can't say how a sign-in is going (its dashboard is from before 12-23): nothing is sent to it.
+    @State private var cannot = false
     @State private var flat = false
     @State private var watch: Task<Void, Never>?
     @FocusState private var focus: Field?
@@ -193,7 +195,7 @@ struct AppleSignInSheet: View {
                 #endif
                 if let note { FailText(note).accessibilityIdentifier("apple.note") }
             } footer: { Text("Used once, for this sign-in. Neither the Mac nor this iPhone keeps your password.") }
-            go("Sign In", email.contains("@") && !password.isEmpty, send)
+            go("Sign In", email.contains("@") && !password.isEmpty && !cannot, send)
         case .checking:
             Section { HStack(spacing: 12) { ProgressView(); Text("Asking Apple…").foregroundStyle(.secondary) }.frame(maxWidth: .infinity, minHeight: 60) }
         case .code:
@@ -224,24 +226,33 @@ struct AppleSignInSheet: View {
         let e = email.trimmingCharacters(in: .whitespaces)
         guard e.contains("@"), !password.isEmpty, step == .start else { return }
         let p = password; password = ""; texted = false; code = ""
-        ask("ios-login", e + "\n" + p)
+        ask("ios-login", e + "\n" + p, first: true)
     }
     private func sendCode() {
         let c = digits(code); guard c.count == 6, step == .code else { return }
         code = ""; ask("ios-code", c)
     }
     // Hands it over, then asks every second what Apple said, until Apple wants something of him or it's done.
-    private func ask(_ action: String, _ secret: String) {
+    private func ask(_ action: String, _ secret: String, first: Bool = false) {
         focus = nil; note = nil; step = .checking
         watch?.cancel()
         watch = Task { @MainActor in
-            do { try await model.api.sendSealed(action, secret: secret) }
+            do {
+                // Before a password goes anywhere: whether this Mac can say what comes of it. One that can't answered 404 to
+                // every look, and after 25 of them that read "The Mac stopped answering" (12-23).
+                if first { _ = try await model.api.appleSignIn() }
+                try await model.api.sendSealed(action, secret: secret)
+            } catch APIError.status(404) where first { older(); return }
             catch { fail(AppModel.say(error)); return }
             let began = Date(); var missed = 0
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 if Task.isCancelled { return }
-                guard let a = try? await model.api.appleSignIn() else { missed += 1; if missed > 25 { fail("The Mac stopped answering. Try again."); return }; continue }
+                let a: Status.SeedStatus.Apple
+                do { a = try await model.api.appleSignIn() }
+                catch APIError.status(404) { older(); return }
+                catch is DecodingError { older(); return }
+                catch { missed += 1; if missed > 25 { fail(AppModel.say(error)); return }; continue }
                 missed = 0
                 switch a.step {
                 case "code"?:
@@ -258,4 +269,5 @@ struct AppleSignInSheet: View {
         }
     }
     private func fail(_ s: String) { note = s; step = .start; Haptic.fire(.fail) }
+    private func older() { cannot = true; fail("The Mac can’t sign in to Apple from here yet: its dashboard needs an update first.") }
 }
