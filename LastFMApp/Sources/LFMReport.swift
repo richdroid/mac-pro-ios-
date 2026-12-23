@@ -34,9 +34,11 @@ struct ReportPage: View {
             Panel(0, "overview") {
                 if let r, r.plays == 0 { nothing } else if let r { FigureGrid(items: figures(r), size: 40).padding(.horizontal, S.margin) } else { WPDots().padding(.horizontal, S.margin) }
             },
-            Panel(1, "top") {
+            // One header a section (F13): "top artist", then "top album" and "top song" under it, as folded and upright. It was
+            // "top", with "artist" larger under it.
+            Panel(1, "") {
                 if let r {
-                    VStack(alignment: .leading, spacing: S.section) { lead("artist", r.artists.first, inTop: true); lead("album", r.albums.first, inTop: true); lead("song", r.tracks.first, inTop: true) }
+                    VStack(alignment: .leading, spacing: S.section) { lead("artist", r.artists.first); lead("album", r.albums.first); lead("song", r.tracks.first) }
                 }
             },
             Panel(2, days == 7 && !store.insights.discoveries.isEmpty ? "new to you" : "who else") {
@@ -64,6 +66,8 @@ struct ReportPage: View {
                     // before it would be cut (run 174 review, #52: "the past 3 d" still cut at the strip at 70 %).
                     HubTitle(text: name, size: 72, least: 0.52)
                 }
+                // (S.head from a title to what follows, on every pushed page: BioPage.)
+                .padding(.bottom, S.head - S.section)
                 if let r, r.plays == 0 { nothing } else if let r {
                     FigureGrid(items: figures(r), size: 40).clearOfStrip().padding(.horizontal, S.margin)
                     lead("artist", r.artists.first)
@@ -109,18 +113,18 @@ struct ReportPage: View {
         return out
     }
     // The one that led, large: its cover, its name, his plays.
-    // inTop: inside the open-flat hub's "top" section, the heads say only what (run 157 early review: "top" over "top artist").
-    @ViewBuilder private func lead(_ what: String, _ e: Entry?, inTop: Bool = false) -> some View {
+    @ViewBuilder private func lead(_ what: String, _ e: Entry?) -> some View {
         if let e {
             VStack(alignment: .leading, spacing: S.head) {
-                SectionHead(text: inTop ? what : "top " + what)
+                SectionHead(text: "top " + what)
                 Opens(route: e.route, seed: ArtRef(artist: e.artist, album: e.album, url: e.image)) {
                     HStack(spacing: S.gap) {
                         ArtView(ArtRef(artist: e.artist, album: e.album, url: e.image), px: 300, corner: 0).frame(width: 96, height: 96)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(e.title).font(.zuneLower(size: 30)).foregroundStyle(.white).lineLimit(2)
-                            if what != "artist" { Text(e.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1) }
-                            Text(plays(e.plays)).font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85))
+                            // (A list's second line, 19 or open flat 15; the plays too, which were the brighter of the two.)
+                            if what != "artist" { Text(e.artist).font(ListItem.line(pane)).foregroundStyle(Z.subtle).lineLimit(1) }
+                            Text(plays(e.plays)).font(ListItem.line(pane)).foregroundStyle(Z.subtle)
                         }
                         Spacer(minLength: 0)
                     }

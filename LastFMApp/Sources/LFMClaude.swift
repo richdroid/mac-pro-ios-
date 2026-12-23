@@ -244,7 +244,7 @@ struct TastePortrait: View {
             VStack(alignment: .leading, spacing: S.section) {
                 VStack(alignment: .leading, spacing: S.inner) {
                     ForEach(lines, id: \.self) { l in
-                        Text(l).font(.zune(size: 24, .light)).foregroundStyle(.white.opacity(0.94)).fixedSize(horizontal: false, vertical: true)
+                        Text(l).font(.zune(size: 22, .light)).foregroundStyle(.white.opacity(0.94)).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(.horizontal, S.margin)

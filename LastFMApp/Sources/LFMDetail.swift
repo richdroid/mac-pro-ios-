@@ -167,7 +167,9 @@ struct StoryFigures: View {
                         .opacity(st == nil ? 0 : 1)
                         .transaction { $0.animation = nil }
                 }
-                Text(st?.plays == 1 ? "your play" : "your plays").font(.zune(.title3, .light)).foregroundStyle(S.soft).opacity(st?.plays == 0 ? 0 : 1)
+                // PhoneTextSubtleStyle (20 px Regular, the subtle colour), as every label under a figure is Regular: under the
+                // big ones it was Light, and read fainter than the small figures' labels beside it.
+                Text(st?.plays == 1 ? "your play" : "your plays").font(.zune(size: 20)).foregroundStyle(Z.subtle).opacity(st?.plays == 0 ? 0 : 1)
             }
             // No fade of its own: the page sets it at once before its turn-in is pictured, and with WinJS's fadeIn when it
             // lands after (fidelity-audit-1214 F24: a 0.2 s fade here was mid-way when the turn-in's picture was taken 50 ms
@@ -774,7 +776,8 @@ struct AlbumPage: View {
     private var by: some View {
         Opens(route: .artist(artist)) {
             HStack(spacing: 6) {
-                Text(artist).font(.zune(.title2, .medium)).foregroundStyle(.white).lineLimit(2).fliesName(artist, size: 22, .medium)
+                // Light, as now playing says the same artist (F16); its flight to the title starts from the same letters.
+                Text(artist).font(.zune(.title2, .light)).foregroundStyle(.white).lineLimit(2).fliesName(artist, size: 22, .light)
             }
         }
         .accessibilityHint("Opens the artist")
@@ -931,7 +934,9 @@ struct TrackPage: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Opens(route: .artist(s.artist)) {
                     HStack(spacing: 6) {
-                        Text(s.artist).font(.zune(.title2, .medium)).foregroundStyle(.white).lineLimit(2).fliesName(s.artist, size: 22, .medium)
+                        // The song's artist, album and time as now playing sets them (F16: 22 Light, 20 Light subtle, 18 subtle):
+                        // they were 22, 17 and 15 in Regular here, one song in two hands.
+                        Text(s.artist).font(.zune(.title2, .light)).foregroundStyle(.white).lineLimit(2).fliesName(s.artist, size: 22, .light)
                     }
                 }
             }
@@ -939,7 +944,7 @@ struct TrackPage: View {
             if !s.album.isEmpty {
                 Opens(route: .album(s.artist, s.album)) {
                     HStack(spacing: 6) {
-                        Text(s.album).font(.zune(.body)).foregroundStyle(S.soft).fliesName(s.album, size: 17, .regular)
+                        Text(s.album).font(.zune(.title3, .light)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading).fliesName(s.album, size: 20, .light)
                     }
                 }
                 .accessibilityHint("Opens the album")
@@ -955,7 +960,7 @@ struct TrackPage: View {
                         Text("played \(dayName(d) == "today" ? "today" : dayName(d) == "yesterday" ? "yesterday" : dayName(d).lowercased()) at \(d.formatted(date: .omitted, time: .shortened).plainSpaces)")
                     }
                 }
-                .font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85)).padding(.top, S.pair)
+                .font(.zune(size: 18)).foregroundStyle(Z.subtle).padding(.top, S.pair)
             }
         }
     }
@@ -1011,6 +1016,10 @@ struct MoreText: View {
     @State private var whole = false
     @State private var full: CGFloat = 0
     @State private var short: CGFloat = 0
+    // Text to read is PhoneTextNormalStyle, 20 px, as the biography's own page sets the same words (17 here, 20 there); open
+    // flat, in a section's narrower column, as it was.
+    @Environment(\.w8Section) private var w8
+    private var face: Font { w8 ? .zune(.body) : .zune(scaled: 20, relativeTo: .body) }
     var body: some View {
         let cut = full > short + 1
         // It opens as a frame growing over words already in their places, and what is under it moves with the frame's
@@ -1022,18 +1031,18 @@ struct MoreText: View {
             else { whole = true; withAnimation(Ease.room) { more = true } }
         } label: {
             VStack(alignment: .leading, spacing: S.pair) {
-                Text(text).font(.zune(.body)).foregroundStyle(.white.opacity(0.9)).lineLimit(whole ? nil : 3).multilineTextAlignment(.leading)
+                Text(text).font(face).foregroundStyle(.white.opacity(0.9)).lineLimit(whole ? nil : 3).multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !whole { short = $0 } }
                     .background {
                         // The whole of it, measured unseen at the same width.
-                        Text(text).font(.zune(.body)).fixedSize(horizontal: false, vertical: true).hidden()
+                        Text(text).font(face).fixedSize(horizontal: false, vertical: true).hidden()
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { full = $0 }
                     }
                     .transaction { $0.animation = nil }
                     .frame(height: more ? full : (whole ? short : nil), alignment: .top)
                     .clipped()
-                if cut || more { Text(more ? "less" : "more").font(.zune(.subheadline)).foregroundStyle(.white).contentTransition(.identity).modifier(FilmAim(name: "more")) }
+                if cut || more { Text(more ? "less" : "more").font(.zune(size: w8 ? 15 : 18)).foregroundStyle(.white).contentTransition(.identity).modifier(FilmAim(name: "more")) }
             }
         }
         .buttonStyle(Tilt())
@@ -1051,6 +1060,7 @@ struct BioPage: View {
     @State private var cover: ArtRef?
     @State private var known: [Entry] = []
     @State private var like: [Entry] = []
+    @State private var noCover = false
     init(artist: String) { self.artist = artist; _cover = State(initialValue: Seed.art[artist] ?? ArtistPage.kept[artist]?.cover) }
     @Environment(\.paneLayout) private var pane
     var body: some View {
@@ -1066,10 +1076,12 @@ struct BioPage: View {
             .task { await load() }
         } else { phone }
     }
+    // (The words go on in the next column from the same line: " " keeps the header's place. With none the second column began
+    // beside "biography", 38 pt above the first one's words.)
     private var panels: [Panel] {
         let cols = text.map { Self.columns($0, height: Win.bounds.height) } ?? []
         guard !cols.isEmpty else { return [Panel(0, "biography") { WPDots().padding(.horizontal, S.margin) }] }
-        var out = cols.enumerated().map { i, c in Panel(i, i == 0 ? "biography" : "") { column(c, last: i == cols.count - 1).padding(.horizontal, S.margin) } }
+        var out = cols.enumerated().map { i, c in Panel(i, i == 0 ? "biography" : " ") { column(c, last: i == cols.count - 1).padding(.horizontal, S.margin) } }
         if !known.isEmpty { out.append(Panel(out.count, "best known songs") { rows(known) }) }
         if !like.isEmpty { out.append(Panel(out.count, "more like them") { rows(like) }) }
         return out
@@ -1136,7 +1148,7 @@ struct BioPage: View {
         let songs = Array(i.top.prefix(6))
         if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { text = words; known = songs } } else { text = words; known = songs }
         PushTurn.shared.pageReady()
-        if cover == nil { let c = await ArtistArt.ref(artist); if c.url != nil { withAnimation(.linear(duration: W8.fadeIn)) { cover = c } } }
+        if cover == nil { let c = await ArtistArt.ref(artist); withAnimation(.linear(duration: W8.fadeIn)) { if c.url != nil { cover = c } else { noCover = true } } }
         await ArtistPhotos.shared.prepare(artist)
         let mine = await HistoryDB.reader.playsOf(artist: artist, tracks: songs.map(\.track))
         let counts = await HistoryDB.reader.playsOf(artists: i.similar.prefix(6).map(\.name))
@@ -1159,27 +1171,38 @@ struct BioPage: View {
         }
         .padding(.horizontal, S.margin)
     }
-    @ViewBuilder private var picture: some View {
-        if let c = cover { ArtView(c, px: 1000, corner: 0).frame(width: 200, height: 200) }
+    // Its place held from the first frame (a faint square until it is known which cover, the artist's own colours if there is
+    // none), so the words under it never move.
+    private var picture: some View {
+        ZStack {
+            Rectangle().fill(.white.opacity(0.06))
+            if let c = cover { ArtView(c, px: 1000, corner: 0) } else if noCover { ArtView(ArtRef(artist: artist, album: "", url: nil), px: 1000, corner: 0) }
+        }
+        .frame(width: 200, height: 200)
     }
     private var phone: some View {
         Page(capsRow: true) {
-            VStack(alignment: .leading, spacing: S.section) {
+            // The title to what follows is S.head on every pushed page (an artist's, the any-time page): here, on the tags' page
+            // and on the report it was S.section, three times that.
+            VStack(alignment: .leading, spacing: S.head) {
                 VStack(alignment: .leading, spacing: 0) {
                     AppTitle(text: artist, besideBack: true)
                     HubTitle(text: "biography", size: 72)
                 }
-                if text != nil {
-                    VStack(alignment: .leading, spacing: S.inner) {
-                        picture
-                        paragraphs
+                VStack(alignment: .leading, spacing: S.section) {
+                    if text != nil {
+                        // Folded only the words, which run the page's width, wait for Back's foot: the picture, 200 pt at the
+                        // left, stands clear of it, and began 100 pt under the title with nothing between.
+                        VStack(alignment: .leading, spacing: S.inner) {
+                            picture
+                            paragraphs.belowStripBox()
+                        }
+                        .padding(.horizontal, S.margin)
+                        .transition(.opacity)
+                        after
+                    } else {
+                        WPDots().padding(.horizontal, S.margin)
                     }
-                    .padding(.horizontal, S.margin)
-                    .belowStripBox()
-                    .transition(.opacity)
-                    after
-                } else {
-                    WPDots().padding(.horizontal, S.margin)
                 }
             }
             // Open upright the small capitals on Back's row, as every capsRow page (run 164 review, #52).

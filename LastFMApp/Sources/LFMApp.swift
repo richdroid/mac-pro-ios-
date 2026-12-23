@@ -67,6 +67,8 @@ struct LastFMApp: App {
         Loves.shared.resume()
         if LFMAccount.shared.state == .waiting { Task { await LFMAccount.shared.finish() } }
         Scrobbler.shared.start()
+        // What was true when he left and may not be now: who is listening, and which days "7 days" are.
+        Friends.shared.returned(); ChartsModel.shared.returned()
         Task { await WidgetPush.register() }
     }
     var body: some Scene {
