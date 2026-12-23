@@ -99,6 +99,35 @@ enum HistoryFile {
     }
 }
 
+// One play as Last.fm gives it.
+struct Row: Sendable { let uts: Int; let artist: String; let album: String; let track: String; let image: String? }
+
+extension HistoryFile {
+    // How many times the plays kept have changed (meta "changes"; 0 in a file from before it was counted). What is counted
+    // from all of his plays and kept across launches (the all-time chart: 1.2 to 3.8 s on his 225,959 plays, at every launch)
+    // is counted again only when this has moved. nil when the file refused.
+    static func changes(_ db: OpaquePointer?) -> Int? { number(db, "SELECT COALESCE((SELECT CAST(v AS INTEGER) FROM meta WHERE k = 'changes'), 0)") }
+    // Said by whoever changes the plays, inside its own transaction.
+    @discardableResult static func changed(_ db: OpaquePointer?) -> Bool {
+        exec(db, "INSERT INTO meta(k, v) VALUES('changes', '1') ON CONFLICT(k) DO UPDATE SET v = CAST(CAST(v AS INTEGER) + 1 AS TEXT)")
+    }
+    // Whether the plays kept from one moment to another (both included) are exactly these: the same plays at the same
+    // seconds, with the same albums. nil when the file refused.
+    static func holds(_ db: OpaquePointer?, from: Int, to: Int, _ rs: [Row]) -> Bool? {
+        var s: OpaquePointer?
+        defer { sqlite3_finalize(s) }
+        guard db != nil, check(sqlite3_prepare_v2(db, "SELECT uts, artist, album, track FROM plays WHERE uts >= ? AND uts <= ?", -1, &s, nil), db, "holds a stretch") else { return nil }
+        sqlite3_bind_int64(s, 1, sqlite3_int64(from)); sqlite3_bind_int64(s, 2, sqlite3_int64(to))
+        func key(_ uts: Int, _ artist: String, _ album: String, _ track: String) -> String { "\(uts)\u{1}\(artist)\u{1}\(album)\u{1}\(track)" }
+        func text(_ i: Int32) -> String { sqlite3_column_text(s, i).map { String(cString: $0) } ?? "" }
+        var have = Set<String>()
+        var rc = sqlite3_step(s)
+        while rc == SQLITE_ROW { have.insert(key(Int(sqlite3_column_int64(s, 0)), text(1), text(2), text(3))); rc = sqlite3_step(s) }
+        guard check(rc, db, "holds a stretch") else { return nil }
+        return have == Set(rs.map { key($0.uts, $0.artist, $0.album, $0.track) })
+    }
+}
+
 // One catch-up (HistorySync.catchUp), its rules on their own so they can be tested: what has been played since the mark,
 // the newest play up to which every play is known to be kept.
 // The mark used to be "the newest play in the file", and the pages come newest first: with pages 1 and 2 kept and page 3

@@ -48,37 +48,7 @@ enum Period: Hashable, Sendable {
     static let rolling: [Period] = [.days(1), .days(7), .days(30), .days(90), .days(180), .days(365), .all]
 }
 
-struct ChartSummary: Sendable {
-    let plays: Int
-    let secs: Int?
-    let artists: Int, albums: Int, tracks: Int
-    let change: Double?        // plays against the stretch before
-}
-
-extension HistoryDB {
-    // A stretch's chart and its figures in one call on the actor: the top list with each name's move against the stretch
-    // before, the plays, listening time and counts, and the change in plays.
-    func chartWhole(_ k: Kind, _ w: (from: Int, to: Int, prevFrom: Int, prevTo: Int), withPrev: Bool, change wantChange: Bool) -> ([Entry], ChartSummary) {
-        let median = medianLength()
-        var list = top(k, from: w.from, to: w.to, limit: 100, median: median)
-        if withPrev {
-            let prev = ranks(k, from: w.prevFrom, to: w.prevTo, limit: 1000)
-            for i in list.indices {
-                if let r = prev[list[i].rankKey] { list[i].move = r > list[i].rank ? .up(r - list[i].rank) : r < list[i].rank ? .down(list[i].rank - r) : .same }
-                else { list[i].move = .new }
-            }
-        }
-        let t = time(from: w.from, to: w.to)
-        let d = distinct(from: w.from, to: w.to)
-        var change: Double?
-        if wantChange {
-            let before = between(w.prevFrom, w.prevTo)
-            if before > 0 { change = Double(t.plays - before) / Double(before) }
-        }
-        return (list, ChartSummary(plays: t.plays, secs: HistoryDB.listening(plays: t.plays, secs: t.secs, known: t.known, median: median),
-                                   artists: d.artists, albums: d.albums, tracks: d.tracks, change: change))
-    }
-}
+// ChartSummary, HistoryDB.chartWhole and the all-time chart kept across launches (KeptCharts): LFMData.swift.
 
 // Worked out ahead (run 185 open flat, Opus O5: opened from Home, Charts stood as its header alone for 1.1 s, and the
 // library as two of its four counts): the chart he will land on and his shelves, asked for once the launch is at rest and
@@ -176,14 +146,20 @@ extension HistoryDB {
         task?.cancel()
         task = Task {
             await compute(p, k)
-            guard !Task.isCancelled, period == p, kind == k, let hit = cache[ck] else { return }
-            // A list that comes where there was none fades into its place (WinJS fadeIn, 250 ms linear: animation-sources A38,
-            // B17); one that takes another's place is a cut, as the phone's was. It was iOS's spring, 0.3 s, which showed the
-            // old names through the new (12-23 rule: words are never cross-faded over other words).
-            if entries.isEmpty { withAnimation(.linear(duration: W8.fadeIn)) { entries = hit.0; summary = hit.1 } }
-            else { var tr = Transaction(); tr.disablesAnimations = true; withTransaction(tr) { entries = hit.0; summary = hit.1 } }
-            render()
+            guard !Task.isCancelled, period == p, kind == k else { return }
+            show(ck)
         }
+    }
+    // The chart kept for the stretch on screen, put on it (compute calls this too, for the all-time chart as last counted,
+    // before it counts again).
+    private func show(_ ck: String) {
+        guard let hit = cache[ck] else { return }
+        // A list that comes where there was none fades into its place (WinJS fadeIn, 250 ms linear: animation-sources A38,
+        // B17); one that takes another's place is a cut, as the phone's was. It was iOS's spring, 0.3 s, which showed the
+        // old names through the new (12-23 rule: words are never cross-faded over other words).
+        if entries.isEmpty { withAnimation(.linear(duration: W8.fadeIn)) { entries = hit.0; summary = hit.1 } }
+        else { var tr = Transaction(); tr.disablesAnimations = true; withTransaction(tr) { entries = hit.0; summary = hit.1 } }
+        render()
     }
 
     // A stretch's chart worked out ahead, without changing the one on screen.
@@ -222,6 +198,22 @@ extension HistoryDB {
             // 0 plays, 0 artists, 0 albums, 0 songs" for a whole launch beside 822 plays on the artists' page; the history's
             // file had refused the question, and the empty answer was kept as the chart). A question that got no answer is
             // asked again, the page still showing the chart as being worked out; nothing is kept until one comes.
+            // All time, as last counted, at once (KeptCharts): on his 225,959 plays it was counted afresh at every launch, 1.2 to
+            // 3.8 s behind a bare header. It is counted again behind what is shown only when something it is made of has changed
+            // (the plays, the lengths known, the day its arrows look back from); the mark is read before the count, so a play
+            // that lands between the two is counted again next time rather than missed.
+            var mark: String?
+            if isAll, sync.complete {
+                let kept = await KeptCharts.read(k)
+                guard cache[ck] == nil else { return }
+                if let kept {
+                    cache[ck] = (kept.entries, kept.summary)
+                    arrived[ck] = Date()
+                    if period == p, kind == k { show(ck) }
+                }
+                mark = await db.known { $0.chartStamp() } ?? nil
+                if let kept, let mark, kept.stamp == mark { return }
+            }
             var r: ([Entry], ChartSummary)?
             var tries = 0
             while r == nil {
@@ -235,6 +227,7 @@ extension HistoryDB {
             }
             guard let r else { return }
             list = r.0; sum = r.1
+            if let mark { let keep = KeptChart(stamp: mark, entries: r.0, summary: r.1); Task.detached(priority: .utility) { KeptCharts.write(k, keep) } }
         } else {
             var week: ChartWeek?
             if case .week(let x) = p { week = x }
@@ -243,10 +236,15 @@ extension HistoryDB {
             list = await RemoteChart.top(k, period: p.lastfm, week: week)
             if list.isEmpty { emptyRemote.insert(ck) }
         }
+        // (A chart counted again over its kept copy takes its place as it stands: it came when the copy did.)
+        let over = cache[ck] != nil
         cache[ck] = (list, sum)
         // When it came: a chart that comes while its page is already on screen enters as WP7's list does (ArrivesLate),
         // rather than cutting in on one frame (run 172 review item 9: a bare header 0.8 s, then figures and rows at once).
-        if !list.isEmpty { arrived[ck] = Date() }
+        if !list.isEmpty, !over { arrived[ck] = Date() }
+        // Counted again over the copy already on screen: the list he is looking at takes the new one (nobody else is waiting
+        // to put it there when the count was begun ahead, by ensure).
+        if over, period == p, kind == k { show(ck) }
     }
 
     func reloadBump() {
@@ -573,15 +571,20 @@ struct ChartsTab: View {
                         Text("plays").font(.zune(.title3, .light)).foregroundStyle(S.soft)
                     }
                     if let c = s.change {
+                        // A change that rounds to nothing is "level" over "with the week before", as the report and the tiles
+                        // say it (it read "↑ 0%").
+                        let level = Int((abs(c) * 100).rounded()) == 0
                         VStack(alignment: .leading, spacing: S.pair) {
                             HStack(spacing: 4) {
-                                Text(c >= 0 ? "↑" : "↓").font(.zune(.title3))
-                                Text("\(Int((abs(c) * 100).rounded()))%").font(.zune(size: 30, .light)).monospacedDigit()
+                                if level { Text("level").font(.zune(size: 30, .light)) } else {
+                                    Text(c >= 0 ? "↑" : "↓").font(.zune(.title3))
+                                    Text("\(Int((abs(c) * 100).rounded()))%").font(.zune(size: 30, .light)).monospacedDigit()
+                                }
                             }
                             .foregroundStyle(.white)
                             // One line on every page, so what follows sits at the same height on each ("against the
                             // 3 months before" wrapped and moved "top albums", run 32).
-                            Text("vs \(p.before)").font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
+                            Text((level ? "with " : "vs ") + p.before).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
                         }
                         .accessibilityElement(children: .combine)
                     }

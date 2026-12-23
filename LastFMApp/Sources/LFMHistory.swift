@@ -6,7 +6,7 @@ import SQLite3
 // first plays, eras) is worked out here from his own plays, never from a top list someone else ranked.
 private let TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-struct Row: Sendable { let uts: Int; let artist: String; let album: String; let track: String; let image: String? }
+// Row (one play as Last.fm gives it): LFMHistoryFile.swift.
 
 // LocalDay (days, hours and months on his calendar): LFMCalendar.swift.
 extension LocalDay {
@@ -117,23 +117,27 @@ actor HistoryDB {
         if !opened { open() }
         guard db != nil, HistoryFile.exec(db, "BEGIN IMMEDIATE") else { misses += 1; return 0 }
         let added = put(rs)
+        // The plays kept have changed (HistoryFile.changed): what was counted from all of them is counted again.
+        if added > 0, !HistoryFile.changed(db) { misses += 1 }
         if !HistoryFile.exec(db, "COMMIT") { misses += 1; sqlite3_exec(db, "ROLLBACK", nil, nil, nil); return 0 }
         return added
     }
-    // The rows themselves, inside whoever's transaction it is.
-    private func put(_ rs: [Row]) -> Int {
+    // The rows themselves, inside whoever's transaction it is (`plays: false`: only their covers' addresses).
+    private func put(_ rs: [Row], plays: Bool = true) -> Int {
         guard !rs.isEmpty, let p = prepare("INSERT OR IGNORE INTO plays(uts, artist, album, track, day, hour, month) VALUES(?,?,?,?,?,?,?)"),
               let a = prepare("INSERT OR IGNORE INTO art(artist, album, url) VALUES(?,?,?)") else { return 0 }
         defer { sqlite3_finalize(p); sqlite3_finalize(a) }
         var added = 0
         for r in rs {
-            sqlite3_reset(p)
-            sqlite3_bind_int64(p, 1, sqlite3_int64(r.uts))
-            sqlite3_bind_text(p, 2, r.artist, -1, TRANSIENT); sqlite3_bind_text(p, 3, r.album, -1, TRANSIENT); sqlite3_bind_text(p, 4, r.track, -1, TRANSIENT)
-            let day = LocalDay.key(r.uts)
-            sqlite3_bind_int64(p, 5, sqlite3_int64(day)); sqlite3_bind_int64(p, 6, sqlite3_int64(LocalDay.hour(r.uts))); sqlite3_bind_int64(p, 7, sqlite3_int64(LocalDay.month(day)))
-            let rc = sqlite3_step(p)
-            if rc == SQLITE_DONE { if sqlite3_changes(db) > 0 { added += 1 } } else { miss(rc, "keep a play") }
+            if plays {
+                sqlite3_reset(p)
+                sqlite3_bind_int64(p, 1, sqlite3_int64(r.uts))
+                sqlite3_bind_text(p, 2, r.artist, -1, TRANSIENT); sqlite3_bind_text(p, 3, r.album, -1, TRANSIENT); sqlite3_bind_text(p, 4, r.track, -1, TRANSIENT)
+                let day = LocalDay.key(r.uts)
+                sqlite3_bind_int64(p, 5, sqlite3_int64(day)); sqlite3_bind_int64(p, 6, sqlite3_int64(LocalDay.hour(r.uts))); sqlite3_bind_int64(p, 7, sqlite3_int64(LocalDay.month(day)))
+                let rc = sqlite3_step(p)
+                if rc == SQLITE_DONE { if sqlite3_changes(db) > 0 { added += 1 } } else { miss(rc, "keep a play") }
+            }
             if let u = r.image, !r.album.isEmpty {
                 sqlite3_reset(a)
                 sqlite3_bind_text(a, 1, r.artist, -1, TRANSIENT); sqlite3_bind_text(a, 2, r.album, -1, TRANSIENT); sqlite3_bind_text(a, 3, u, -1, TRANSIENT)
@@ -150,6 +154,13 @@ actor HistoryDB {
     // of it is refused the stretch stays as it was.
     @discardableResult func replace(from: Int, to: Int, with rs: [Row]) -> Int {
         if !opened { open() }
+        // Nearly every launch the two weeks read again are, play for play, the two weeks kept: then nothing is taken out and
+        // put back (it was some 800 rows and their four indexes rewritten at every launch, and it would count as a change to
+        // the history each time: HistoryFile.changed). Only a cover Last.fm has gained since is added.
+        if HistoryFile.holds(db, from: from, to: to, rs) == true {
+            if HistoryFile.exec(db, "BEGIN IMMEDIATE") { _ = put(rs, plays: false); if !HistoryFile.exec(db, "COMMIT") { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) } }
+            return 0
+        }
         let before = misses
         guard let n = HistoryFile.number(db, "SELECT COUNT(*) FROM plays"), HistoryFile.exec(db, "BEGIN IMMEDIATE") else { misses += 1; return 0 }
         if let d = prepare("DELETE FROM plays WHERE uts >= ? AND uts <= ?") {
@@ -159,6 +170,7 @@ actor HistoryDB {
             sqlite3_finalize(d)
         }
         _ = put(rs)
+        if !HistoryFile.changed(db) { misses += 1 }
         guard misses == before, let after = HistoryFile.number(db, "SELECT COUNT(*) FROM plays"), HistoryFile.exec(db, "COMMIT") else {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
             HistoryFile.say("history: a stretch read again was not kept; it stays as it was")
