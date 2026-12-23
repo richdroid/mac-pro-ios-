@@ -22,7 +22,9 @@ enum RingLink {
         guard let d = any as? [String: Any], d["over"] == nil, let name = d["name"] as? String else { return nil }
         return .init(name: name, sound: d["sound"] as? String ?? "", at: (d["at"] as? NSNumber)?.doubleValue ?? Date().timeIntervalSince1970,
                      snoozed: (d["snoozed"] as? NSNumber)?.boolValue ?? false, until: (d["until"] as? NSNumber)?.doubleValue,
-                     snooze: (d["snooze"] as? NSNumber)?.intValue)
+                     snooze: (d["snooze"] as? NSNumber)?.intValue,
+                     // 12-23: the Mac says it is the backup birdsong; kept, or the card went back to "Ringing" with a Snooze
+                     birdsong: (d["birdsong"] as? NSNumber)?.boolValue == true ? true : nil)
     }
     static func fromMac(_ any: Any?) async {
         guard let s = state(any) else { await ChumbyRingCard.over(); return }

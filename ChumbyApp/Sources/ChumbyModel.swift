@@ -92,6 +92,14 @@ final class ChumbyModel: ObservableObject {
     // Opens the ringing page for a tap on the ring's notification or card. With a reading seconds old in hand that says
     // nothing is ringing, there is no page to show: what was tapped is cleared away instead.
     func openRing(hint: ChumbyRingAttributes.ContentState?) {
+        // 12-23: the backup birdsong has no ringing page. Nothing can be snoozed, and its ring line is empty, which that
+        // page and the check below read as "nothing ringing": a tap on the birdsong's card cleared the card away while
+        // the room rang. Its own card on Home has the Stop, and the Chumby is asked at once whether it still plays.
+        if hint?.birdsong == true || birdsong != nil || ChumbyRingCard.birdsong {
+            birdsongAskUntil = Date().addingTimeInterval(6 * 60)
+            if tab != 0 { tab = 0 }
+            return
+        }
         if sys.ringing == nil, !unreachable, let seen = seenAt, Date().timeIntervalSince(seen) < 8, running {
             Task { await ChumbyRingCard.over() }
             return
@@ -1368,6 +1376,8 @@ final class ChumbyModel: ObservableObject {
     // The Chumby's backup birdsong, while it plays (ChumbyBirdsong.swift): only the 12-24 device build says so.
     @Published var birdsong: RingBirdsong?
     var birdsongQuietUntil = Date.distantPast
+    // The Mac's card or notice said the birdsong plays: the Chumby is asked about it until then, whatever is due.
+    var birdsongAskUntil = Date.distantPast
     // Which try an answer belongs to: only the newest one's counts.
     var toneAsk = 0
     @Published var pandoraStarting: NamedID?

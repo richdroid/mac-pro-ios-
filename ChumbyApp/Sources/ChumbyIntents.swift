@@ -392,6 +392,8 @@ enum ChumbyRingCard {
     // When the card says a snooze rings again, and this alarm's snooze length.
     static var again: Date? { all.first?.content.state.again }
     static var snooze: Int? { all.first?.content.state.snooze }
+    // 12-23: the card up now is the backup birdsong's (the Mac says so when it starts or changes the card).
+    static var birdsong: Bool { all.contains { $0.activityState == .active && $0.content.state.birdsong == true } }
     static var all: [Activity<ChumbyRingAttributes>] { Activity<ChumbyRingAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale } }
     static func over() async {
         // a card scheduled for a ring still to come isn't this ring's (RingLink.schedule)
@@ -459,12 +461,19 @@ enum ChumbyRingCard {
     // a reading older than that could be a copy from before the ring, and ends nothing.
     static func sweep(asOf: Date) async {
         let cut = asOf.timeIntervalSince1970 - 30
-        for a in Activity<ChumbyRingAttributes>.activities where a.activityState != .pending && a.content.state.at < cut && (a.content.state.until ?? 0) < cut { await a.end(nil, dismissalPolicy: .immediate) }
+        // 12-23: not the backup birdsong's card while it is live. "Nothing ringing" is what the Chumby's ring line says all
+        // through a birdsong, and the card's time is its alarm's, minutes back: opening the app swept the card away while
+        // the room rang. The Mac ends that card when the Chumby is quiet, and it goes stale by itself six minutes on.
+        func song(_ a: Activity<ChumbyRingAttributes>) -> Bool { a.activityState == .active && a.content.state.birdsong == true }
+        for a in Activity<ChumbyRingAttributes>.activities where a.activityState != .pending && !song(a) && a.content.state.at < cut && (a.content.state.until ?? 0) < cut { await a.end(nil, dismissalPolicy: .immediate) }
         let c = UNUserNotificationCenter.current()
         let old = await delivered().filter { n in
             let info = n.request.content.userInfo
             guard (info["alert"] as? String) == ChumbyRingActions.noticeID else { return false }
-            let at = ((info["ring"] as? [String: Any])?["at"] as? NSNumber)?.doubleValue ?? n.date.timeIntervalSince1970
+            let ring = info["ring"] as? [String: Any]
+            // (nor the birdsong's notice, for as long as a birdsong can last)
+            if (ring?["birdsong"] as? NSNumber)?.boolValue == true, n.date.timeIntervalSince1970 > cut - 330 { return false }
+            let at = (ring?["at"] as? NSNumber)?.doubleValue ?? n.date.timeIntervalSince1970
             return at < cut && n.date.timeIntervalSince1970 < cut
         }.map(\.request.identifier)
         if !old.isEmpty { c.removeDeliveredNotifications(withIdentifiers: old) }
@@ -475,6 +484,7 @@ enum ChumbyRingCard {
     static var name: String? { nil }
     static var again: Date? { nil }
     static var snooze: Int? { nil }
+    static var birdsong: Bool { false }
     static func handled() async {}
     static func pressing() async {}
     static func diag(_ fields: [String: Any]) async {}

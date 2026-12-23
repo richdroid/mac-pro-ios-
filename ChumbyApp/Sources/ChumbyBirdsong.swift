@@ -15,7 +15,7 @@ extension ChumbyModel {
         var misses = 0
         let posed = Self.pose.hasPrefix("birdsong")
         while !Task.isCancelled {
-            if let api, birdsong != nil || posed || (sys.ringing == nil && state.ringDue(within: Self.birdsongWindow)) {
+            if let api, birdsong != nil || posed || Date() < birdsongAskUntil || (sys.ringing == nil && state.ringDue(within: Self.birdsongWindow)) {
                 if let r = try? await api.raw("ring"), r.age < 30 {
                     misses = 0
                     let b = Date() < birdsongQuietUntil ? nil : RingBirdsong.playing(in: r.data)
