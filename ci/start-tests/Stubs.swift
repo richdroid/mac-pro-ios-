@@ -113,7 +113,7 @@ enum TVBridge {
     var starting: Starting?, startingTarget: FlickTarget?, startingAvoid: Set<String> = [], shelfStart: Task<Void, Never>?, resend: ((Resend) -> Void)?
     var status: TVStatus?, staleStatus = false, reachable = true, endedLost = false, startOpen = false, away = false, mirrorLive = true
     var heardAs: (imdb: String, video: String?, mark: String)?, failure: (id: UUID, at: Date)?, tvReadAt = Date.distantPast
-    var landedToken: String?, landWait: UUID?, landingDue: Date?, playedLineage: UUID?, readFirstFor: UUID?, startEndedAt = Date.distantPast, rejoinedAt = Date.distantPast
+    var landedToken: String?, landWait: UUID?, landingDue: Date?, playedLineage: UUID?, readFirstFor: UUID?, startEndedAt = Date.distantPast, rejoinedAt = Date.distantPast, landedAt = Date.distantPast
     var unheardEnd: (imdb: String, video: String?, token: String?, at: Date, item: MediaItem?, again: () -> Void)?
     var videoIsCurrent: Bool { status?.session != nil }
     static func mark(_ s: TVStatus.Session) -> String { s.description.joined() }

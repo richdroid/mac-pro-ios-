@@ -258,6 +258,37 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
         m.status = TVBridge.tv
         check(!m.names(TVBridge.tv, st), "H2: S1 E1 on the TV doesn't name a throw of S1 E12")
     }
+    // Round 36, from r35's films. The lip stood on "Playing" for good whenever the start was let go inside the landing's own 0.3 s
+    // animation: named by the TV's reading at once, it stays landed until that is over, then goes.
+    do {
+        let m = world()
+        TVBridge.answer = { s, say in say("got"); TVBridge.tv.session = film(playing: true); say("playing"); return ["ok": true, "token": "s0"] }
+        m.startStream(item: heat, stream: s0, list: [s0, s1], receipt: ["id": "flick-1"], velocity: .zero, again: false, thrownAt: Date(), byHand: true)
+        var landedFor = 0.0, seen: Date?
+        for _ in 0..<150 {
+            if m.starting?.landed == true { if seen == nil { seen = Date() }; landedFor = Date().timeIntervalSince(min(seen!, max(m.landedAt, seen!.addingTimeInterval(-1)))) } else if seen != nil { break }
+            await m.load(); try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        check(seen != nil && landedFor >= 0.33 && landedFor < 1.2, String(format: "the start is let go after the landing's animation, not inside it (%.2f s)", landedFor))
+        check(m.starting == nil && HandFeel.felt == ["landed"], "and it is let go, one landing felt")
+    }
+    // A row of the show's page thrown, E2 over E3 (r35's pagerow-throw): the TV's reading says E3 for 2.6 s after the Mac's word.
+    do {
+        let e3 = TVStatus.Session(playing: true, description: ["Sample Show"], show: "Sample Show", season: 2, episode: 3), m = world(e3)
+        func ep(_ n: Int) -> MediaItem { MediaItem(title: "Sample Show", subtitle: "S2 E\(n)", id: NextUp.link("tt1234567", "tt1234567:2:\(n)"), kind: "series") }
+        check(on(m, ep(3)), "pagerow: E3 is on before the throw")
+        TVBridge.answer = { s, say in say("got"); say("playing"); return ["ok": true, "token": "s0"] }
+        m.startStream(item: ep(2), stream: s0, list: [s0, s1], receipt: ["id": "flick-1"], velocity: .zero, again: false, thrownAt: Date(), byHand: true)
+        await m.shelfStart?.value
+        check(m.starting?.landed == true, "pagerow: landed on the Mac's word")
+        check(!on(m, ep(3)), "pagerow: from then on E3 is no longer said to be on")
+        try? await Task.sleep(nanoseconds: 2_100_000_000)
+        check(m.starting?.landed == true, "pagerow: the old episode in the reading doesn't end it (the lip said S2 E3)")
+        TVBridge.tv.session?.episode = 2; TVBridge.tv.session?.sampledAt = nil
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        check(m.starting == nil && on(m, ep(2)) && !on(m, ep(3)), "pagerow: the reading of E2 does, and E2 alone is on")
+        check(HandFeel.felt == ["landed"], "pagerow: one landing (\(HandFeel.felt))")
+    }
     // An episode the show's list lacks: the one he chose, never the one playing.
     do {
         let m = world(.init(playing: true, description: ["The Bear"], show: "The Bear", season: 2, episode: 3))

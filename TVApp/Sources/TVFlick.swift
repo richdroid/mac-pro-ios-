@@ -1038,7 +1038,11 @@ extension TVModel {
     var tall: CGFloat = 1
     private var edge: CGFloat?
     func gone() {
-        guard Self.on, phase == .flight, let r = drawn() else { return }
+        guard Self.on, phase == .flight else { return }
+        // Laid out now, on the main thread: SwiftUI draws a running animation off it, and the probe stayed where that began, so
+        // r35's shelf throws read 161 to 562 pt left on the screen while their films show the card gone whole.
+        if let root = probe?.window?.rootViewController?.view { root.setNeedsLayout(); root.layoutIfNeeded() }
+        guard let r = drawn() else { return }
         edge = r.midY + r.height / 2 * tall
     }
     func landed() {

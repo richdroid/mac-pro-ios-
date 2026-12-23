@@ -99,12 +99,21 @@ struct Lip: View {
     static let height: CGFloat = 56
     @State private var pull: CGFloat = 0
     @State private var place = FrameBox()
+    @State private var behind = 0
+    // The card's own moment on the lip. Playing already (a throw of what the TV had ready lands within a second), it gives way,
+    // and it is over with its start: a film that came on inside it went from "Playing" back to "Sending…" for 1.6 s (r35's
+    // shelf-pausedfront).
+    @MainActor static func landed(_ model: TVModel) -> (title: String, art: String, tint: Color?, at: Date)? {
+        guard !TVNow.heard(model), let l = Hand.shared.landed, l.at > model.startEndedAt else { return nil }
+        return l
+    }
     var body: some View {
         let _ = Timing.body("lip")
         let now = TVNow.read(model)
         let heard = TVNow.heard(model)
-        // Playing already (a throw of what the TV had ready lands within a second): the card's own moment on the lip gives way.
-        let landed = heard ? nil : Hand.shared.landed
+        let landed = Self.landed(model)
+        // Drawn again because the line under the title found this drawing behind the model (LipLine).
+        let _ = behind
         HStack(spacing: 12) {
             // Music on goes to Music's player, anything else to the Remote (12-16: the Music tab is back).
             Button { let to = now.kind == .music ? 2 : 0; if model.tab != to { model.tick(); model.tab = to } else if page { model.tick(); pagePush.pop() } } label: {
@@ -150,12 +159,7 @@ struct Lip: View {
                         // start long let go and the TV read every few seconds (gate A on r34).
                         else if now.kind == .video || landed != nil || now.line?.isEmpty == false {
                             let failed = model.starting?.failed == true
-                            let clock = now.kind == .video && landed == nil && !heard
-                            LipLine(said: clock ? nil : landed != nil && !starting ? "Sending…" : now.line ?? "",
-                                    key: "lip \(model.starting?.token ?? "") \(model.starting?.title ?? "")",
-                                    // A start's steps held 1.5 s each so each can be read (HeldWord); a failure, never.
-                                    hold: (starting || landed != nil) && !failed ? 1.5 : 0,
-                                    session: clock ? model.status?.session : nil, line: now.line, showing: model.tab == tab)
+                            LipLine(drawn: now, showing: model.tab == tab) { behind += 1 }
                                 .foregroundStyle(failed ? TVLook.away : starting || landed != nil ? TVLook.accent : .white.opacity(0.7))
                                 // Beside its key the reason is made to fit, never cut.
                                 .lineLimit(1).minimumScaleFactor(failed ? 0.75 : 1)
@@ -271,31 +275,44 @@ private struct LipKey: View {
     }
 }
 
-// The lip's second line. `said`: what a start or a landing says, each step held long enough to be read; nil, the TV's own
-// line: the episode and where it is, counted on between readings while it plays ("S9 E12 · 41 min left"). Its own small view,
-// so a tick redraws these few letters and nothing else.
+// The lip's second line: what a start or a landing says, each step held long enough to be read, else the TV's own line: the
+// episode and where it is, counted on between readings while it plays ("S9 E12 · 41 min left"). Its own small view, so a
+// tick redraws these few letters and nothing else.
+// It reads the model itself, twice a second, on a beat of its own: handed its words by the lip and ticked by a TimelineView, it
+// stood on "Playing" for good in 14 of r35's films, the start long let go. Each of those starts was let go inside the 0.3 s of the
+// landing's own animation (the ones let go later never stuck), and that one change was never drawn. Now the start stays till
+// that is over (landStart), and a drawing left behind is put right by the next beat, the lip's title and key with it.
 private struct LipLine: View {
     @Environment(TVModel.self) private var model
-    let said: String?
-    let key: String
-    let hold: TimeInterval
-    let session: TVStatus.Session?
-    let line: String?
+    // What the lip around this was drawn from.
+    let drawn: TVNow
     let showing: Bool
+    let behind: () -> Void
+    @State private var beat = 0
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { t in
-            // The time whole, always: the episode's line gives way first (gate 5, item 11: folded it read "1:…").
-            let time = said == nil ? clock(at: t.date) : nil
-            let word = said.map { $0.isEmpty ? "" : WordHolds.shared.word($0, key: key, hold: hold, now: t.date) } ?? [line].compactMap { $0?.isEmpty == false ? $0 : nil }.joined()
-            let _ = showing ? LipSays.note(word + (time.map { (word.isEmpty ? "" : " · ") + $0 } ?? "")) : ()
-            HStack(spacing: 0) {
-                if !word.isEmpty { Text(word + (time == nil ? "" : " · ")).truncationMode(.tail) }
-                if let time { Text(time).fixedSize() }
-            }
-            .font(.system(size: 14, weight: .medium)).monospacedDigit()
+        let _ = beat
+        let now = TVNow.read(model), landed = Lip.landed(model), starting = now.kind == .starting
+        let clocked = now.kind == .video && landed == nil && !TVNow.heard(model), at = Date()
+        // The time whole, always: the episode's line gives way first (gate 5, item 11: folded it read "1:…").
+        let time = clocked ? clock(model.status?.session, at: at) : nil
+        // A start's steps held 1.5 s each so each can be read (HeldWord); a failure, never.
+        let said = landed != nil && !starting ? "Sending…" : now.line ?? ""
+        let word = clocked || said.isEmpty ? said : WordHolds.shared.word(said, key: "lip \(model.starting?.token ?? "") \(model.starting?.title ?? "")",
+                                                                          hold: (starting || landed != nil) && model.starting?.failed != true ? 1.5 : 0, now: at)
+        let _ = showing ? LipSays.note(word + (time.map { (word.isEmpty ? "" : " · ") + $0 } ?? "")) : ()
+        HStack(spacing: 0) {
+            if !word.isEmpty { Text(word + (time == nil ? "" : " · ")).truncationMode(.tail) }
+            if let time { Text(time).fixedSize() }
+        }
+        .font(.system(size: 14, weight: .medium)).monospacedDigit()
+        .task { while !Task.isCancelled { try? await Task.sleep(nanoseconds: 500_000_000); beat &+= 1 } }
+        .onChange(of: beat) {
+            guard TVNow.read(model) != drawn else { return }
+            HandLog.note("lip drawn again: it was behind (\(drawn.title), \(drawn.line ?? "no line"))")
+            behind()
         }
     }
-    func clock(at date: Date) -> String? {
+    func clock(_ session: TVStatus.Session?, at date: Date) -> String? {
         guard let session, var ms = session.position else { return nil }
         let running = model.shownPlaying(session.playing) == true && session.playing
         if running, !model.staleStatus, let at = session.sampledAt { ms += max(0, min(120_000, date.timeIntervalSince1970 * 1000 - at)) }

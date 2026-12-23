@@ -266,6 +266,8 @@ struct RootView: View {
                     // tapped while Watch's covers were still grey, so the page opened on an empty poster box that the rig, not
                     // the app, had made; sheet-os 17.25 s).
                     else if let u = URL(string: item.art) { _ = await ImageStore.shared.load(u) }
+                    // "-pageOfOn YES": the page as it stands after a throw from it, the film on (a tap on its card goes to the Remote).
+                    if UserDefaults.standard.bool(forKey: "pageOfOn") { model.flick(FlickTarget(item: item, source: .stremio, ready: true)); return }
                     FlickCardButton.tap(model, item, .stremio, ready: pose == "flickdemo-stream" || pose.hasPrefix("flick-")); return
                 }
                 try? await Task.sleep(nanoseconds: 100_000_000)

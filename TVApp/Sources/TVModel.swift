@@ -238,6 +238,8 @@ final class TVModel {
     // own season and episode and show name (r19: a race offered to resume what was on). `episode` is Stremio's "tt…:s:e".
     func isOn(imdb: String, title: String, episode: String?) -> Bool {
         guard !staleStatus, videoIsCurrent, let s = status?.session, s.pkg == "com.stremio.one" else { return false }
+        // The Mac has said that a throw plays, and the reading is still of what was on before it: that is on no longer.
+        if let st = starting, st.landed, !st.failed, let r = startingTarget?.item.stremioRef, r.imdb != imdb || (r.type == "series" ? r.video : nil) != episode { return false }
         // One thing is on, and one thing only is marked as on: what the Mac said this session is, while the TV names it
         // otherwise, is that and no other (gate A on r34: Episodes 2 and 3 both marked).
         // A reading with a season and episode of its own decides alone.
@@ -430,6 +432,7 @@ final class TVModel {
         // the film, so nothing on screen goes back to what the TV had on before.
         withAnimation(.easeOut(duration: 0.3)) { starting?.landed = true }
         landedToken = st.token
+        landedAt = Date()
         feelLanding(String(format: "%@, %.0f ms after it was heard", word, Date().timeIntervalSince(heardAt) * 1000))
         let wait = UUID()
         landWait = wait
@@ -445,7 +448,9 @@ final class TVModel {
                 guard landWait == wait, let st = starting, st.played else { return }
                 if let s = status, names(s, st) { break }
                 if Date().timeIntervalSince(asked) > 1.5, !staleStatus, let now = status {
-                    if videoIsCurrent, let p = now.session, !p.showName.isEmpty { break }
+                    // Not on another episode of the very show he threw: that is the one before it, still in the TV's reading
+                    // (the lip went from "Playing" to the old episode for 0.9 s, r35's pagerow-throw).
+                    if videoIsCurrent, let p = now.session, !p.showName.isEmpty, !isEpisodeBefore(p, st) { break }
                     // Left already (Home on his remote): what the TV shows is what is said.
                     if now.session?.pkg != "com.stremio.one", now.app != "com.stremio.one" { break }
                 }
@@ -462,6 +467,10 @@ final class TVModel {
             HandLog.note("landed, and the TV names it otherwise: the start is over")
             landStart("the start is over")
         }
+    }
+    private func isEpisodeBefore(_ p: TVStatus.Session, _ st: Starting) -> Bool {
+        guard let line = st.line, let said = p.seasonEpisode, TVStatus.Session.sameName(p.showName, st.title) else { return false }
+        return !EpisodeRule.line(line, is: said)
     }
     @ObservationIgnored private var playedLineage: UUID?
     // The start the TV has been read for on the Mac's status, once each.
@@ -562,7 +571,16 @@ final class TVModel {
     // The token of the last start that ended by landing (not called off): a start can play and land in one update, and
     // the title page then sees it go from running to nothing, which must not read as called off.
     @ObservationIgnored var landedToken: String?
+    @ObservationIgnored private var landedAt = Date.distantPast
+    // Never inside the landing's own animation: "Playing" is there to be read first, and what changed under that animation was
+    // lost on the lip in 14 of r35's films (LipLine).
     private func landStart(_ why: String) {
+        let left = starting?.landed == true ? 0.4 - Date().timeIntervalSince(landedAt) : 0
+        if left > 0, let mine = landWait {
+            Task { try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000)); if landWait == mine { landStart(why) } }
+            return
+        }
+        HandLog.note("start let go: \(why)")
         landWait = nil
         landedToken = starting?.token
         feelLanding(why)
