@@ -692,12 +692,12 @@ struct Page<C: View>: View {
                 .onScrollGeometryChange(for: CGFloat.self) { min(12, max(0, $0.contentOffset.y + $0.contentInsets.top)) } action: { _, v in
                     if capsRow { caps.y = v }
                 }
-                .onChange(of: top) { _, _ in withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } }
-                .environment(\.pageToTop, { withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } })
+                .onChange(of: top) { _, _ in withAnimation(Ease.scroll) { proxy.scrollTo("top", anchor: .top) } }
+                .environment(\.pageToTop, { withAnimation(Ease.scroll) { proxy.scrollTo("top", anchor: .top) } })
                 // A build's pose scrolled to (open flat, his page's foot is in this pane).
                 .task {
                     guard let a = Pose.anchor else { return }
-                    for _ in 0..<3 { try? await Task.sleep(nanoseconds: 2_000_000_000); withAnimation(.smooth) { proxy.scrollTo(a, anchor: .top) } }
+                    for _ in 0..<3 { try? await Task.sleep(nanoseconds: 2_000_000_000); proxy.scrollTo(a, anchor: .top) }
                 }
             }
             // The page runs under the Duo's side strip (Richard, 12-08: "everything's pushed like to accommodate it"); a
