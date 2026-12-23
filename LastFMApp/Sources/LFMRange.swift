@@ -193,7 +193,7 @@ struct DatePickPage: View {
                     if from { RangeChoice.shared.fromDay = day } else { RangeChoice.shared.toDay = day }
                     dismiss()
                 } label: {
-                    Text("done").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 28).frame(height: 48).wpButton()
+                    Text("done").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
                 }
                 .buttonStyle(Press())
                 .modifier(FilmAim(name: "date-done"))

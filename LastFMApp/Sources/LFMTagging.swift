@@ -90,9 +90,8 @@ import SwiftUI
         _ = try await LFMSigned.call(prefix + (on ? ".addTags" : ".removeTag"), p, post: true)
     }
     private func apply(_ t: String, _ to: Bool) {
-        withAnimation(.easeOut(duration: 0.2)) {
-            if to { on.insert(t); if !yours.contains(t), !suggested.contains(t) { yours.append(t) } } else { on.remove(t) }
-        }
+        // A cut, as a WP toggle was: the tag is on or off in the frame of the tap (it was an iOS ease that cross-faded the two looks).
+        if to { on.insert(t); if !yours.contains(t), !suggested.contains(t) { yours.append(t) } } else { on.remove(t) }
     }
 }
 

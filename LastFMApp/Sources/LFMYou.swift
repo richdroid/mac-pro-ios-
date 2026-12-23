@@ -394,7 +394,8 @@ struct YearsSection: View {
                         }
                     }
                     .frame(height: 6)
-                    .animation(.smooth(duration: 0.6), value: sync.fraction)
+                    // The bar reaches each new figure on the phone's arriving curve (no source for a bar's own move).
+                    .animation(Z.easeOut(0.35), value: sync.fraction)
                     .accessibilityElement()
                     .accessibilityLabel("Reading your history")
                     .accessibilityValue("\(Int((sync.fraction * 100).rounded(.down))) percent")
@@ -435,7 +436,6 @@ struct YearsSection: View {
                     }
                     .frame(height: g.size.height, alignment: .bottom)
                     .animation(.easeOut(duration: 0.3), value: reached)
-                    .animation(.snappy(duration: 0.18), value: held)
                     .holdToScrub { pt in
                         guard let pt else { held = nil; return }
                         let i = Int(pt.x / max(w + gap, 1))

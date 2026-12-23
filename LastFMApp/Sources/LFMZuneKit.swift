@@ -963,7 +963,7 @@ struct LiveTile<Front: View, Back: View>: View {
                 withAnimation(.timingCurve(0.1, 0.9, 0.2, 1, duration: W8.peek)) { face += 1 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek) { turned?(0) }
                 // The name back once the words have gone below the foot.
-                DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek * 0.8) { withAnimation(.easeOut(duration: 0.2)) { peeking = false } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek * 0.8) { withAnimation(.linear(duration: W8.fadeIn)) { peeking = false } }
             }
             return
         }
@@ -1123,11 +1123,13 @@ struct TileGrid<Item: Identifiable, Cell: View>: View {
         let shown = all ? items : Array(items.prefix(cols * 2))
         VStack(alignment: .leading, spacing: S.gap) {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(w), spacing: S.gap, alignment: .top), count: cols), alignment: .leading, spacing: S.gap) {
-                ForEach(Array(shown.enumerated()), id: \.element.id) { k, e in cell(k, e, w) }
+                ForEach(Array(shown.enumerated()), id: \.element.id) { k, e in cell(k, e, w).transition(.opensInPlace) }
             }
             if items.count > cols * 2 {
-                Button { withAnimation(Z.easeOut(0.35)) { all.toggle() } } label: {
-                    Text(all ? "Show fewer" : "Show all \(items.count)").textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
+                // Room on Ease.room, the tiles fading in when it is made (A37; B18 open flat), as the lists that open in place;
+                // the button's words change in one frame (they were cross-faded on a 0.35 s ease, with the tiles).
+                Button { withAnimation(Ease.room) { all.toggle() } } label: {
+                    Text(all ? "Show fewer" : "Show all \(items.count)").contentTransition(.identity).textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
                         .frame(maxWidth: .infinity).frame(height: 44).wpButton()
                 }
                 .buttonStyle(Press())
@@ -1663,3 +1665,29 @@ struct W8DropDown<T: Hashable>: View {
 }
 
 enum PullRefresh { static let name = Notification.Name("rotation.pullRefresh") }
+
+// Motion that belongs to neither a page's turn nor a tap (the finish pass, 12-23: no iOS spring is left in what he sees
+// move; ~/.local/share/rotfix/animation-sources.md has each row's source).
+@MainActor enum Ease {
+    // Rows making room for a part that opens in place, and closing up after it. Open flat: WinJS's ExpandAnimation, the
+    // others move 367 ms on its curve (B18). Folded and upright no source has a row that opens; the toolkit's one thing
+    // that grows in place is the ListPicker, 0.2 s on ExponentialEase in-out 4 (A37), here as a cubic through its end
+    // slopes and its middle's.
+    // Under Reduce Motion nothing slides (animation-sources C2): the rows are in their new places in one frame.
+    static var room: Animation? { still ? nil : W8.on ? W8.decelerate(0.367) : .timingCurve(0.768, 0.057, 0.232, 0.943, duration: 0.2) }
+    // How long the part that opens waits for that room (B18: 200 ms; on the phone 150 ms, when its curve is 94 % done: own).
+    static var roomWait: Double { still ? 0 : W8.on ? 0.2 : 0.15 }
+    // A scroll the app makes for him (to a page's top): no source on either platform, so each one's arriving curve; open
+    // flat the time the hub's own title tap already took to its start (LFMHome.swift, W8.enterContentMove).
+    static var scroll: Animation? { still ? nil : W8.on ? W8.decelerate(W8.enterContentMove) : Z.easeOut(0.35) }
+    // Something of the app's own settling (the day's blocks): the phone's arriving curve, and nothing under Reduce Motion.
+    static func own(_ d: Double, after: Double = 0) -> Animation? { still ? nil : Z.easeOut(d).delay(after) }
+    static var still: Bool { UIAccessibilityReduceMotion.on }
+}
+extension AnyTransition {
+    // The part that opens in place fades in (167 ms linear, B18) once the rows below have made room, and is gone in one
+    // frame when it closes, before they close up: its words never show through words that are still moving.
+    @MainActor static var opensInPlace: AnyTransition {
+        .asymmetric(insertion: .opacity.animation(.linear(duration: W8.crossFade).delay(Ease.roomWait)), removal: .identity)
+    }
+}

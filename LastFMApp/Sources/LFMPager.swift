@@ -521,7 +521,7 @@ struct Pager: View {
             .environment(\.pageBleed, EdgeInsets(top: 0, leading: side.leading, bottom: 0, trailing: side.trailing - under))
             .environment(\.stripInset, under)
             .onScrollPhaseChange { _, new in Store.shared.scrolling = new != .idle }
-            .onChange(of: top &+ toTop) { _, _ in if page == p.id { withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } } }
+            .onChange(of: top &+ toTop) { _, _ in if page == p.id { withAnimation(Ease.scroll) { proxy.scrollTo("top", anchor: .top) } } }
             .task {
                 guard let a = Pose.anchor, page == p.id else { return }
                 for i in 0..<3 {
@@ -529,7 +529,7 @@ struct Pager: View {
                     // The ask box is the last thing on a page built as it is reached: down to the foot first, so it is
                     // there to scroll to (the pose had never pictured it).
                     if i == 0, a == "ask" { proxy.scrollTo("foot", anchor: .bottom) }
-                    withAnimation(.smooth) { proxy.scrollTo(a, anchor: .top) }
+                    proxy.scrollTo(a, anchor: .top)
                 }
             }
         }

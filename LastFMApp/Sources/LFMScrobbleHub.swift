@@ -229,6 +229,7 @@ struct ScrobbleSettingsPage: View {
                 }
                 .toggleStyle(WPToggle())
                 .disabled(!account.signedIn)
+                .modifier(FilmAim(name: "toggle"))
                 .clearOfStrip()
             }
             .padding(.horizontal, S.margin)

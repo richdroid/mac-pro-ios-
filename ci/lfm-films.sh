@@ -138,6 +138,21 @@ films_upright() {
   # The small capitals on Back's row as a pushed page's scroll starts (run 185 follow-up): they fade out over the
   # scroll's first points, never cut off whole in one frame, and are whole again when the page is back at its top.
   STEPS="shot:7 slow:1 shot:2 flingback:2 shot:2" film caps-scroll-portrait 3 18 -tab 0 -pose artist
+  # What opens in place, pressed at last (12-23, the finisher's round 3: no film had opened any of them). A song's "about"
+  # opened by "more" and closed by "less": a frame growing over words already set, what is under it moving with its edge
+  # (animation-sources A37 here; B18 open flat), no words melting into other words.
+  STEPS="shot:10 aim=more,0.5,0.3:1 shot:1 shot:2 aim=more,0.5,0.3:1 shot:1 shot:2" film more-portrait 3 20 -tab 0 -pose track -poseAt about
+  # "show all" under what search found (the keyboard put away by a pull first, so the button is clear of it), then the rows.
+  STEPS="aim=lib-search,0.3,0.19:7 shot:4 pull:5 shot:2 aim=find-all,0.5,0.55:1 shot:1 shot:2 slow:1 shot:2" film_typed show-all-portrait 3 28 -tab 2 -typeDemo glass
+  # "show all" under his eras, on the story.
+  STEPS="shot:9 aim=eras-all,0.5,0.8:1 shot:1 shot:2 slow:1 shot:2" film eras-all-portrait 3 18 -tab 0 -panel 3 -poseAt eras
+  # An album played through, in history: opened to its songs and closed.
+  STEPS="shot:6 aim=run1,0.5,0.16:1 shot:1 shot:2 aim=run1,0.5,0.16:1 shot:1 shot:2" film run-open-portrait 3 16 -hub history -panel 1
+  # A page left waiting (a biography whose answer is held 25 s), the app left and come back to: its dots run again, and the
+  # words fade in when they come.
+  STEPS="shot:6 shot:2 away:1 comeback:3 shot:1 shot:2 shot:3 shot:8" film dots-return-portrait 3 30 -tab 0 -pose bio -mockHold artist.getinfo
+  # The scrobbler's switch thrown off and on again (D3: 0.05 s, all but a cut). Last: the switch is a setting that is kept.
+  STEPS="shot:5 aim=toggle,0.5,0.25:1 shot:1 shot:1 aim=toggle,0.5,0.25:1 shot:1 shot:2" film switch-portrait 3 14 -hub scrobbling -panel 1 -scrobbleState connected
 }
 
 # The keyboard's first-use card ("Speed up your typing by sliding your finger across the letters", seen over the keys in run
@@ -230,6 +245,11 @@ films_folded() {
   xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool false
   STEPS="shot:5 aim=send-now,0.2,0.9:1 shot:1 shot:2 shot:2" film send-now 1 14 -hub scrobbling -scrobbleState connected -mockQueue YES
   STEPS="shot:5 aim=send-now,0.2,0.9:1 shot:1 shot:2 shot:5" film send-fails 1 18 -hub scrobbling -scrobbleState connected -mockQueue YES -mockSendFail YES
+  # What opens in place, folded (as films_upright's): a song's "about" by "more" and "less"; an album played through in
+  # history; a waiting page's dots after the app is left and come back to.
+  STEPS="shot:10 aim=more,0.5,0.4:1 shot:1 shot:2 aim=more,0.5,0.4:1 shot:1 shot:2" film more 1 20 -tab 0 -pose track -poseAt about
+  STEPS="shot:6 aim=run1,0.4,0.3:1 shot:1 shot:2 aim=run1,0.4,0.3:1 shot:1 shot:2" film run-open 1 16 -hub history -panel 1
+  STEPS="shot:6 shot:2 away:1 comeback:3 shot:1 shot:2 shot:3 shot:8" film dots-return 1 30 -tab 0 -pose bio -mockHold artist.getinfo
 }
 
 # Open flat, Windows 8.1.
@@ -277,6 +297,11 @@ films_open() {
   STEPS="shot:6 fling:1 shot:2 tap=0.5,0.62:1 shot:2 shot:2" film date-pick-open 3 18 -tab 0 -pose date
   STEPS="shot:5 aim=send-now,0.17,0.86:1 shot:1 shot:2 shot:2" film send-now-open 3 14 -hub scrobbling -scrobbleState connected -mockQueue YES
   STEPS="shot:6 aim=preset-the-past-3-days,0.2,0.34:1 shot:1 shot:3" film range-preset-open 3 16 -tab 1 -pose weeks
+  # What opens in place, open flat, where Windows 8.1 times it (B18: the others move for 367 ms, what is revealed fades in
+  # 167 ms after 200): a song's "about" by "more" and "less"; "show all" under what search found; an album played through.
+  STEPS="shot:7 aim=more,0.68,0.68:1 shot:1 shot:2 aim=more,0.68,0.68:1 shot:1 shot:2" film more-open 3 18 -tab 0 -pose track
+  X=0.42 STEPS="shot:8 aim=find-all,0.42,0.74:1 shot:1 shot:2 slow:1 shot:2" film show-all-open 3 18 -tab 2 -pose search
+  STEPS="shot:6 aim=run1,0.9,0.34:1 shot:1 shot:2 aim=run1,0.9,0.34:1 shot:1 shot:2" film run-open-open 3 16 -hub history -panel 1
 }
 
 # A film the app died in (dist/crashed.txt): its reports read while the app is still installed; this posture's crash list

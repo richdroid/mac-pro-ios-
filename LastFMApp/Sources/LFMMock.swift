@@ -535,7 +535,7 @@ final class MockLastFM: @unchecked Sendable {
                               "userloved": mine.first.map(loved) == true ? "1" : "0", "duration": "\(Self.length(title) * 1000)",
                               "artist": ["name": a.name], "album": ["title": al.name, "artist": a.name, "image": image(al.art)],
                               "toptags": ["tag": a.tags.map { ["name": $0] }],
-                              "wiki": ["summary": "\"\(title)\" is a song by \(a.name), first released in \(al.year). It became a quiet favourite on late-night radio, the song the band closes every show with, and the one most of their listeners found them through. <a href=\"https://www.last.fm\">Read more on Last.fm</a>"],
+                              "wiki": ["summary": "\"\(title)\" is a song by \(a.name), first released in \(al.year). It became a quiet favourite on late-night radio, the song the band closes every show with, and the one most of their listeners found them through. It was recorded in one take, late, with the room's hum left in; the band have said it is the only song of theirs they would not change a note of, and it has ended up on more of their listeners' mixes than any single they ever put out. <a href=\"https://www.last.fm\">Read more on Last.fm</a>"],
                               "url": "https://www.last.fm/music/\(a.name.replacingOccurrences(of: " ", with: "+"))"]]
         case "track.gettags", "album.gettags", "artist.gettags":
             // His own tags on it: one, on every other thing, for the tag page's "yours".

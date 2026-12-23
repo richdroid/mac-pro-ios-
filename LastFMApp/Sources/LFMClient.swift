@@ -237,7 +237,7 @@ actor LastFM {
             return J(o)
         }
         // (-mockDown YES: nothing kept either, so the build can shoot each screen's note for Last.fm gone.)
-        if fresh > 0, !UserDefaults.standard.bool(forKey: "mockDown"), let (d, when) = DiskCache.read(ck), Date().timeIntervalSince(when) < fresh, let o = try? JSONSerialization.jsonObject(with: d) { return J(o) }
+        if fresh > 0, Self.held != method, !UserDefaults.standard.bool(forKey: "mockDown"), let (d, when) = DiskCache.read(ck), Date().timeIntervalSince(when) < fresh, let o = try? JSONSerialization.jsonObject(with: d) { return J(o) }
         do {
             if let t = inFlight[ck] { return try await t.value }
             let t = Task { try await self.fetch(method, params, keep ? ck : nil, lane: lane) }
@@ -256,6 +256,8 @@ actor LastFM {
     // The build's two ways of Last.fm being gone: -mockDown YES with nothing kept either (each screen's own note), and
     // -mockAway YES with everything it had kept (what he would really see).
     static var bare: Bool { UserDefaults.standard.bool(forKey: "mockDown") }
+    // The films' held question (-mockHold artist.getinfo; the mock alone, never set on the phone): see fetch.
+    static let held = UserDefaults.standard.string(forKey: "mockHold")
     static var away: Bool { bare || UserDefaults.standard.bool(forKey: "mockAway") }
 
     private var waitingInteractive = 0
@@ -298,6 +300,9 @@ actor LastFM {
             // About a real reply's wait, or a slow one (-mockSyncSlow YES) so the build can film the history arriving: slow
             // enough that the read lasts the whole film (at 90 ms the reading card was gone by the first frame, run 32).
             try? await Task.sleep(nanoseconds: UserDefaults.standard.bool(forKey: "mockSyncSlow") ? 400_000_000 : 12_000_000)
+            // One question held (-mockHold artist.getinfo): asked afresh and answered 25 s late, so the build can film a page
+            // left waiting, the app left and come back to, and its dots running again.
+            if Self.held == method { try? await Task.sleep(nanoseconds: 25_000_000_000) }
             // Last.fm gone (-mockDown YES): every call fails, so the build can shoot the app's notes for it.
             if Self.away { throw LFMError.http(503) }
             let o = MockLastFM.shared.respond(method, params)
