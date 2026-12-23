@@ -2088,12 +2088,12 @@ struct AlarmEditor: View {
                 // A "just this once" goes back to the usual time rather than just going: deleting it alone would leave the
                 // usual one skipped, and neither would ring.
                 if let original, !calendarTemplate, JustOnce.isOne(original), let j = model.state.justOnce(), j.alarm.key == original.key, j.canUndo { Section {
-                    Button("Back to the usual time") {
+                    Button(j.original?.setOnce == true ? "Back to the time it’s set for" : "Back to the usual time") {
                         saving = true; problem = nil
                         Task { let why = await model.undoJustOnce(); saving = false; if let why { problem = why } else { finish() } }
                     }.foregroundStyle(.tint).disabled(saving)
                     // The section's only row (the pinned case with its note is the section above), so a solo card.
-                    .soloCard(note: "The usual alarm rings again and this one goes.")
+                    .soloCard(note: j.original?.setOnce == true ? "Your alarm rings at the time it’s set for and this one goes." : "The usual alarm rings again and this one goes.")
                 } }
                 else if nap, original != nil { Section {
                     // Calling the nap off, from its editor too; it goes without asking, since it was one tap to set.

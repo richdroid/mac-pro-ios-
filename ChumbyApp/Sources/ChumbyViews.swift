@@ -23,6 +23,7 @@ struct ChumbyApp: App {
         RingBackup.stopped = { name in await ChumbyBackupAlarm.shared.stopNow(name: name) }
         RingBackup.snoozed = { name, until in await ChumbyBackupAlarm.shared.snoozeNow(name: name, until: until) }
         RingBackup.stopSent = { name in ChumbyBackupAlarm.shared.stopUnconfirmed(name: name) }
+        RingBackup.stoppedAgain = { name in await ChumbyBackupAlarm.shared.stopAgainNow(name: name) }
     }
     var body: some Scene {
         WindowGroup {

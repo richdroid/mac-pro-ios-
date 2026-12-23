@@ -461,6 +461,9 @@ enum RingBackup {
     @MainActor static var stopped: (@MainActor @Sendable (String?) async -> String)?
     @MainActor static var snoozed: (@MainActor @Sendable (String?, Date) async -> String)?
     @MainActor static var stopSent: (@MainActor @Sendable (String?) -> Void)?
+    // The ring-again alarms alone (a Stop the Chumby didn't confirm).
+    @MainActor static var stoppedAgain: (@MainActor @Sendable (String?) async -> String)?
+    static func stopAgain(_ name: String?) async -> String { if let f = await stoppedAgain { return await f(name) }; return "no ring-again here" }
     static func stop(_ name: String?) async -> String { if let f = await stopped { return await f(name) }; return "no backup here" }
     static func snooze(_ name: String?, until: Date) async -> String { if let f = await snoozed { return await f(name, until) }; return "no backup here" }
     static func unconfirmed(_ name: String?) async -> String {
@@ -478,15 +481,7 @@ enum RingBackup {
 //  - two presses in a second (11-17 and 11-18: the card and the notification, or a press repeated) sent two taps.
 // Now one press is on its way at a time (a second joins it), and it is done when the Chumby itself says so: a reading of
 // what's ringing taken after the press shows nothing ringing (Stop) or the snooze with its own time (Snooze).
-enum RingOutcome: Equatable {
-    // The Chumby says it's done. `until`: when a snooze rings again, by the Chumby's own clock.
-    case confirmed(until: Double?)
-    // Nothing was ringing when it arrived (another press, or the Chumby's own button, got there first).
-    case nothingRinging
-    // The Chumby took it but hasn't said so yet (it said nothing within the wait, or its readings didn't come).
-    case unconfirmed
-    case failed(String)
-}
+// RingOutcome lives in ChumbyAPI.swift (12-22), so ci/chumby-tests.sh can test what a Stop ends by it.
 actor RingDesk {
     static let shared = RingDesk()
     // What's ringing, read for a confirmation: the Chumby's own a=ring (answers at once, never kept by the Mac; 11-18),
@@ -607,10 +602,15 @@ enum ChumbyRingActions {
     // What a press does to the phone's backup alarm, the same from every door. Stop: confirmed or nothing ringing, he is
     // awake and it goes (as on the app's page); unconfirmed, it goes once the Mac reports the ring over. Snooze: confirmed,
     // it moves to the snooze's end (the Chumby's own time) plus the delay. Anything else leaves it.
+    // Gate 12-22: a Stop pressed here ends the ring-again alarms whatever the Chumby answers (RingOutcome.stopEnds): a
+    // Chumby that crashed mid-ring must not ring him at +15 to +60 after his Stop. The card still says it didn't stop.
     static func backupAfter(_ out: RingOutcome, stop: Bool, name: String?) async -> String {
+        if stop, !out.stopEnds.backups, out.stopEnds.ringAgain {
+            let kept = out == .unconfirmed ? await RingBackup.unconfirmed(name) : "backup kept"
+            return kept + ", " + (await RingBackup.stopAgain(name))
+        }
         switch (out, stop) {
         case (.confirmed, true), (.nothingRinging, true): return await RingBackup.stop(name)
-        case (.unconfirmed, true): return await RingBackup.unconfirmed(name)
         case (.confirmed(let until), false):
             // the Chumby's own time; else the card's, if it is still ahead (one left from an earlier snooze is not); else the length
             let card = ChumbyRingCard.again.flatMap { $0 > Date() ? $0 : nil }

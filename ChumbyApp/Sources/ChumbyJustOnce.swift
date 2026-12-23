@@ -77,7 +77,7 @@ extension ChumbyModel {
             // pinned the skip to the wrong one (11-24).
             return "That calendar day couldn’t be found, so nothing was changed. Pull down on Alarms to update and try again."
         }
-        guard late >= 0 else { return "It can ring later than usual, not earlier. Nothing was changed." }
+        guard late >= 0 else { return original.setOnce ? "It can ring later than it’s set for, not earlier. Nothing was changed." : "It can ring later than usual, not earlier. Nothing was changed." }
         // Fresh from the Chumby: that ring is still ahead and not about to ring, and what the one skip is on now.
         var old: JustOnceNow?
         do {
@@ -123,7 +123,7 @@ extension ChumbyModel {
         // stops here, with the usual alarm untouched.
         guard let now = try? AlarmWriter.strict(await api.fresh("state")), now.alarms.contains(where: { $0.key == one.key && $0.isOn }) else {
             _ = await save(.delete(one))
-            return "The Chumby didn’t take the new time, so nothing was changed. Your usual alarm rings."
+            return "The Chumby didn’t take the new time, so nothing was changed. " + JustOnce.ringsAsSet(original)
         }
         // 3. The usual ring skipped, checked against the Chumby's own answer.
         if let why = await skipFor(original, due: due) {
@@ -182,7 +182,7 @@ extension ChumbyModel {
         // is harmless.) Then the one-off, if it's there, so it's as it was.
         await unskip(settle: false)
         if !there(s) {
-            if skipped(s) { return .failed("The Chumby didn’t take the new time, so the skip was taken back. Your usual alarm rings.") }
+            if skipped(s) { return .failed("The Chumby didn’t take the new time, so the skip was taken back. " + JustOnce.ringsAsSet(original)) }
             return .failed(lost ? ChumbyWords.notAnswering + ". Check the alarm before you sleep." : "The Chumby didn’t take the new time. Nothing was changed.")
         }
         if let why = await save(.delete(one)) { return .failed("The Chumby didn’t confirm the skip, so both will ring: \(why)") }
@@ -224,7 +224,7 @@ extension ChumbyModel {
         tick()
         guard let j = state.justOnce() else { return nil }
         // Once the usual time has gone by, there's nothing to go back to: removing this one would leave the night silent.
-        guard j.canUndo else { return "The usual time has already gone, so this one stays." }
+        guard j.canUndo else { return j.original?.setOnce == true ? "The time it was set for has already gone, so this one stays." : "The usual time has already gone, so this one stays." }
         if j.pinned {
             letGo("skip")
             let asked = deviceState.chumbyNow
@@ -323,6 +323,7 @@ struct JustOnceSheet: View {
     @State private var problem: String?
     @State private var loaded = false
     @State private var confirm = false
+    @State private var footScroll = ScrollPosition(edge: .top)
     var at: Date { due.addingTimeInterval(Double(minutes * 60)) }
     // How far it may go: his own alarms from the usual time to twelve hours on; a calendar day's from a few minutes from
     // now (never more than six hours early) to twelve hours on, and the calendar's own check keeps it before the event.
@@ -331,9 +332,10 @@ struct JustOnceSheet: View {
     // "25 min later than usual", "At its usual time"
     var offsetText: String {
         let d = minutes - usual
-        if d == 0 { return original.isCalendar ? "At the calendar’s time" : "At its usual time" }
+        let once = original.setOnce
+        if d == 0 { return original.isCalendar ? "At the calendar’s time" : once ? "At the time it’s set for" : "At its usual time" }
         let m = abs(d), words = m >= 60 ? "\(m / 60) h\(m % 60 > 0 ? " \(m % 60) min" : "")" : "\(m) min"
-        return "\(words) \(d > 0 ? "later" : "earlier") than usual"
+        return "\(words) \(d > 0 ? "later" : "earlier") than \(once ? "it’s set for" : "usual")"
     }
     func soundKey(_ a: Alarm) -> String { [a.type, a.arg, a.param, a.param_description, a.duration, a.snooze, a.auto_dismiss].joined(separator: "\u{1}") }
     // The same pill as the nap's lengths: outlined in the accent.
@@ -348,8 +350,23 @@ struct JustOnceSheet: View {
     var name: String { original.isCalendar ? String(original.name.dropFirst(Alarm.calendarPrefix.count)) : alarmLabel(original).capitalizedFirst }
     var body: some View {
         NavigationStack {
-            Form { sections.listRowBackground(GlassRow()) }
-                .seaList().background { SeaBackground().ignoresSafeArea() }
+            ScrollViewReader { scroll in
+                Form { sections.listRowBackground(GlassRow()) }
+                    .seaList()
+                    // For the shot (-pose justoncefoot, ported from chumby-again-1221): scrolled to its foot, so the footer
+                    // is in view: the Form to its bottom edge, then to the mark above the footer, then the edge again.
+                    .modifier(JustFootScroll(on: ChumbyModel.pose == "justoncefoot", position: $footScroll))
+                    .task {
+                        guard ChumbyModel.pose == "justoncefoot" else { return }
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        withAnimation(.snappy) { footScroll.scrollTo(edge: .bottom) }
+                        try? await Task.sleep(nanoseconds: 900_000_000)
+                        withAnimation(.snappy) { scroll.scrollTo("justfootrow", anchor: .top) }
+                        try? await Task.sleep(nanoseconds: 900_000_000)
+                        withAnimation(.snappy) { footScroll.scrollTo(edge: .bottom) }
+                    }
+            }
+                .background { SeaBackground().ignoresSafeArea() }
                 .navigationTitle("Just this once").navigationBarTitleDisplayMode(.inline)
                 // Edge to edge (fillCover, from Home and the editor), Cancel and Set in the Duo's side bar as the alarm
                 // editor's Cancel and Save are: the system's items, each with a glyph (2026-11-10).
@@ -389,7 +406,8 @@ struct JustOnceSheet: View {
                 Text(name).font(.custom("Trebuchet MS", size: 24).weight(.bold)).lineLimit(2)
                 // The alarm and its day, and the usual time once. The new time lives only in "Rings at", the picker
                 // under When: the hero said it too, so the sheet showed it twice (designer, 11-11).
-                Text("\(dayWord(due)) · usually \(due.addingTimeInterval(Double(usual * 60)).formatted(date: .omitted, time: .shortened))").foregroundStyle(.secondary)
+                // A one-time alarm has no "usually" (Richard 12-21: "usually doesnt make sense for a one time"): its set time.
+                Text("\(dayWord(due)) · \(original.setOnce ? "set for" : "usually") \(due.addingTimeInterval(Double(usual * 60)).formatted(date: .omitted, time: .shortened))").foregroundStyle(.secondary)
             }
             .padding(.vertical, 4)
         }
@@ -407,7 +425,8 @@ struct JustOnceSheet: View {
                 stepChip("+5 min", label: "Five minutes later") { step(5) }
                 stepChip("+10 min", label: "Ten minutes later") { step(10) }
                 // Always in its place (appearing, it squeezed +5 and +10 sideways), dimmed while it's already usual.
-                stepChip("Usual", label: "Back to the usual time") { Haptic.fire(.tick); withAnimation(.snappy) { minutes = usual } }
+                // A one-time alarm has no usual time (gate 12-22): its own set time.
+                stepChip(original.setOnce ? "Set time" : "Usual", label: original.setOnce ? "Back to the time it’s set for" : "Back to the usual time") { Haptic.fire(.tick); withAnimation(.snappy) { minutes = usual } }
                     .disabled(minutes == usual).opacity(minutes == usual ? 0.4 : 1)
                     .animation(.easeOut(duration: 0.15), value: minutes == usual)
             }
@@ -417,8 +436,14 @@ struct JustOnceSheet: View {
                 .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 11, trailing: 20))
         } header: { SectionHead(icon: "clock", text: "When") }
         Section { SoundRows(choice: $sound, alarm: $alarm) } header: { SectionHead(icon: "music.note", text: "Sound") }
-        Section {} footer: {
+        Section {
+            // The shot's own scroll mark (-pose justoncefoot only): a real row a Form can scroll to, right above the footer.
+            if ChumbyModel.pose == "justoncefoot" {
+                Color.clear.frame(height: 1).listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden).id("justfootrow")
+            }
+        } footer: {
             SectionFoot(original.isCalendar ? "Only that day’s alarm changes. The other days are as they were."
+                 : original.setOnce ? "For this ring only, and never earlier than it’s set for."
                  : "For this ring only, and never earlier than usual. It repeats as usual after.")
         }
     }
@@ -453,10 +478,17 @@ struct JustOnceSheet: View {
             if moving && minutes == 0 && soundKey(a) == soundKey(model.deviceState.alarms.first { $0.key == original.key } ?? original) { saving = false; dismiss(); return }
             let why = await model.justOnce(original, due: due, at: at, settings: a, replacing: replacing)
             saving = false
-            if let why { problem = moving ? "It’s back at its usual time. \(why)" : why } else { dismiss() }
+            if let why { problem = moving ? (original.setOnce ? "It’s back at the time it’s set for. \(why)" : "It’s back at its usual time. \(why)") : why } else { dismiss() }
         }
     }
 }
 
 // "today", "tomorrow", "Friday": the day in a sentence, a weekday keeping its capital (never "monday").
 func chumbyJustDay(_ d: Date) -> String { let w = dayWord(d); return w == "Today" || w == "Tomorrow" ? w.lowercased() : w }
+
+// The shot's scroll to the sheet's foot (-pose justoncefoot); the sheet he uses keeps its own plain scroll.
+private struct JustFootScroll: ViewModifier {
+    let on: Bool
+    @Binding var position: ScrollPosition
+    func body(content: Content) -> some View { if on { content.scrollPosition($position) } else { content } }
+}

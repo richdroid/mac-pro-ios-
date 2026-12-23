@@ -782,11 +782,13 @@ final class ChumbyModel: ObservableObject {
             case .unconfirmed:
                 // if the Mac reports the ring over within 3 minutes, this was his Stop and the backup goes then
                 ChumbyBackupAlarm.shared.stopUnconfirmed(name: was.components(separatedBy: "\t").dropFirst().first)
+                Task { _ = await ChumbyBackupAlarm.shared.stopAgainNow(name: was.components(separatedBy: "\t").dropFirst().first) }   // gate A 12-22: a Stop pressed here ends the repeats whatever the Chumby says
                 withAnimation(Self.ringSpring) { sys.ring = was }
                 fail("ring", Self.unconfirmed)
                 Task { await self.loadSys() }
                 return false
             case .failed(let why):
+                Task { _ = await ChumbyBackupAlarm.shared.stopAgainNow(name: was.components(separatedBy: "\t").dropFirst().first) }
                 withAnimation(Self.ringSpring) { sys.ring = was }
                 fail("ring", "Didn’t stop. \(why)")
                 return false

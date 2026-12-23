@@ -153,9 +153,12 @@ final class ChumbyBackupAlarm: ObservableObject {
     // The backup ringing again 15, 25, 35, 45 and 60 min in (BackupPlan.againLeads, 12-18): a lane per slot.
     private static let againKey = "backupAlarmsAgain"
     // 12-18 evening: the ring-again alarms are full-screen, against his 12-12 ruling (the card and notification, not full
-    // screen), so they wait behind this switch, OFF, until Richard says. Off, the lanes plan nothing and any held go.
+    // screen), so they waited behind this switch, OFF. 12-21 03:27Z, Richard, asked "Want new full-screen alarms on your
+    // phone at +15, 25, 35, 45 and 60 min, only while the Chumby is still ringing? … A Stop on the Chumby cancels them":
+    // "Turn repeats on". "Only while still ringing" means not after a Stop (lead, 12-22): a ring that plays out unheard
+    // keeps them. ON unless the key is set false (BackupPlan.againOn); off, the lanes plan nothing and any held go.
     static let againOnKey = "backupAgainOn"
-    static var againOn: Bool { UserDefaults.standard.bool(forKey: againOnKey) }
+    static var againOn: Bool { BackupPlan.againOn(stored: UserDefaults.standard.object(forKey: againOnKey)) }
     private static var againSlots: Range<Int> { BackupPlan.againLeads.indices }
     private func again(_ i: Int) -> [BackupPlan.Entry] {
         UserDefaults.standard.data(forKey: Self.againKey + String(i)).flatMap { try? JSONDecoder().decode([BackupPlan.Entry].self, from: $0) } ?? []
@@ -203,8 +206,14 @@ final class ChumbyBackupAlarm: ObservableObject {
             let e = BackupPlan.fromEnds(early, ends: ends, now: Date(), delay: 0, length: length)
             if !e.cancel.isEmpty || !e.add.isEmpty { await commit(e, keepOldOnFail: true, lane: .early, ends: true) }
             for i in Self.againSlots {
-                let a = BackupPlan.fromEnds(again(i), ends: ends, now: Date(), delay: 0, length: length)
+                // his Stop takes them and a snooze moves them; played out keeps them; "replaced" takes them
+                let a = BackupPlan.againFromEnds(again(i), ends: ends, now: Date(), length: length)
                 if !a.cancel.isEmpty || !a.add.isEmpty { await commit(a, keepOldOnFail: true, lane: .again(i), ends: true) }
+            }
+            // a snooze read from the Chumby leaves an alarm 90 s after its end, the +90 s one put back if it had given way
+            var seen = Set<Int>()
+            for ref in entries + againAll where ref.ringAt <= Date() && seen.insert(RingSchedule.minute(ref.ringAt)).inserted {
+                if let until = BackupPlan.snoozeUntil(ref, ends: ends) { await earlyBack(ref, until: until) }
             }
             let w = BackupPlan.fromEnds(shownList, ends: ends, now: Date(), delay: 0, length: length)
             if !w.cancel.isEmpty || !w.add.isEmpty { await commit(w, keepOldOnFail: true, lane: .shown, ends: true) }
@@ -228,7 +237,7 @@ final class ChumbyBackupAlarm: ObservableObject {
         queue { [self] in
             await commit(BackupPlan.handled(entries, now: Date(), name: name), ends: true)
             await commit(BackupPlan.handled(early, now: Date(), name: name), lane: .early, ends: true)
-            for i in Self.againSlots { await commit(BackupPlan.handled(again(i), now: Date(), name: name), lane: .again(i), ends: true) }
+            for i in Self.againSlots { await commit(BackupPlan.againHandled(again(i), now: Date(), name: name), lane: .again(i), ends: true) }
             await commit(BackupPlan.handled(shownList, now: Date(), name: name), lane: .shown, ends: true)
             await report()
         }
@@ -241,9 +250,44 @@ final class ChumbyBackupAlarm: ObservableObject {
             await commit(r, keepOldOnFail: true)
             await commit(BackupPlan.snoozed(early, now: Date(), name: name, until: until, delay: 0), keepOldOnFail: true, lane: .early)
             for i in Self.againSlots { await commit(BackupPlan.snoozed(again(i), now: Date(), name: name, until: until, delay: 0), keepOldOnFail: true, lane: .again(i)) }
+            await earlyBack(ringRef(name), until: until)
             await commit(BackupPlan.snoozed(shownList, now: Date(), name: name, until: until, delay: 0), lane: .shown)
             await report()
         }
+    }
+
+    // Gate 12-22: after any Snooze, an alarm 90 s past the snooze's end for that ring. `ref`: any alarm kept for the ring.
+    private func earlyBack(_ ref: BackupPlan.Entry?, until: Date) async {
+        guard let ref else { return }
+        let r = BackupPlan.earlyBack(early, ring: ref, until: until, now: Date())
+        if !r.add.isEmpty { await commit(r, lane: .early) }
+    }
+    private func ringRef(_ name: String?) -> BackupPlan.Entry? { BackupPlan.current(entries + early + againAll, now: Date(), name: name) }
+    // A Stop pressed here that the Chumby didn't confirm (it failed, or hasn't said): the ring-again alarms for the ring go
+    // all the same (gate 12-22); the +90 s and +5 min ones stay in case it still rings.
+    func stopAgainNow(name: String?) async -> String {
+        queue { [self] in
+            var gone = 0
+            for i in Self.againSlots {
+                let a = BackupPlan.againHandled(again(i), now: Date(), name: name)
+                gone += a.cancel.count
+                await commit(a, lane: .again(i), ends: true)
+            }
+            await report()
+            said = "\(gone) ring-again cancelled"
+        }
+        await settle()
+        return said
+    }
+    // The Mac saw these planned rings leave the Chumby's list (skipped or switched off there): their alarms go now, every
+    // lane, until a newer reading has them again (sync sets the rings afresh).
+    func dropRings(_ seconds: [Double]) async {
+        guard !seconds.isEmpty else { return }
+        queue { [self] in
+            if let w = wanted { wanted = BackupPlan.dropping(w, drop: seconds) }
+            await apply()
+        }
+        await settle()
     }
 
     // For a press made outside the app's page: the same, waited for, and said in words for the Mac's log ("ring: phone").
@@ -255,7 +299,7 @@ final class ChumbyBackupAlarm: ObservableObject {
             await commit(BackupPlan.handled(early, now: Date(), name: name), lane: .early, ends: true)
             var more: [BackupPlan.Entry] = []
             for i in Self.againSlots {
-                let a = BackupPlan.handled(again(i), now: Date(), name: name)
+                let a = BackupPlan.againHandled(again(i), now: Date(), name: name)
                 more += a.cancel
                 await commit(a, lane: .again(i), ends: true)
             }
@@ -273,6 +317,7 @@ final class ChumbyBackupAlarm: ObservableObject {
             await commit(r, keepOldOnFail: true)
             await commit(BackupPlan.snoozed(early, now: Date(), name: name, until: until, delay: 0), keepOldOnFail: true, lane: .early)
             for i in Self.againSlots { await commit(BackupPlan.snoozed(again(i), now: Date(), name: name, until: until, delay: 0), keepOldOnFail: true, lane: .again(i)) }
+            await earlyBack(ringRef(name), until: until)
             await commit(BackupPlan.snoozed(shownList, now: Date(), name: name, until: until, delay: 0), lane: .shown)
             await report()
             if let n = r.add.first { said = entries.contains(where: { $0.ringAt == n.ringAt && $0.fireAt == n.fireAt }) ? "backup moved to " + Self.clock(n.fireAt) : "backup move refused, kept" }
@@ -304,14 +349,15 @@ final class ChumbyBackupAlarm: ObservableObject {
         // The ring's own alarm, which shows the ring, ends with it either way (12-11).
         case .over(let at)?:
             if let n = takeStopSent() { handled(name: n.isEmpty ? nil : n) }
+            // the ring-again alarms keep going (lead's ruling 12-22): a ring over with no Stop is one he slept through
             queue { [self] in await commit(BackupPlan.ringOver(shownList, now: Date(), at: at), lane: .shown, ends: true); await report() }
         // stopped on the Chumby itself: the Mac read the hook's "stop" row for this ring (Richard, 11-19: yes, cancel it)
-        case .stopped(_, let at)?:
+        case .stopped(let name, let at)?:
             queue { [self] in
-                await commit(BackupPlan.stoppedRing(entries, now: Date(), at: at), ends: true)
-                await commit(BackupPlan.stoppedRing(early, now: Date(), at: at), lane: .early, ends: true)
-                for i in Self.againSlots { await commit(BackupPlan.stoppedRing(again(i), now: Date(), at: at), lane: .again(i), ends: true) }
-                await commit(BackupPlan.stoppedRing(shownList, now: Date(), at: at), lane: .shown, ends: true)
+                await commit(BackupPlan.stoppedRing(entries, now: Date(), at: at, name: name), ends: true)
+                await commit(BackupPlan.stoppedRing(early, now: Date(), at: at, name: name), lane: .early, ends: true)
+                for i in Self.againSlots { await commit(BackupPlan.againStopped(again(i), now: Date(), at: at), lane: .again(i), ends: true) }
+                await commit(BackupPlan.stoppedRing(shownList, now: Date(), at: at, name: name), lane: .shown, ends: true)
                 await report()
             }
         case .snoozed(let name, let until)?: snoozed(name: name, until: until)
@@ -366,14 +412,19 @@ final class ChumbyBackupAlarm: ObservableObject {
         queue { [self] in
             movedHere = false
             let now = Date(), until = now.addingTimeInterval(Double(minutes) * 60), sounding = Kit.alerting
-            let m = BackupPlan.snoozedHere(entries, sounding: sounding, now: now, until: until)
-            let e = BackupPlan.snoozedHere(early, sounding: sounding, now: now, until: until)
-            let a = Self.againSlots.map { BackupPlan.snoozedHere(again($0), sounding: sounding, now: now, until: until) }
+            // gate 12-22: the sounding alarm to the snooze's end, and every other alarm of that ring still to come past it,
+            // each by its own lead (one left where it was could ring inside the snooze)
+            let rings = BackupPlan.soundingRings(entries + early + againAll, sounding: sounding, now: now)
+            guard !rings.isEmpty else { return }
+            let m = BackupPlan.snoozedHereLane(entries, sounding: sounding, rings: rings, now: now, until: until, delay: delay)
+            let e = BackupPlan.snoozedHereLane(early, sounding: sounding, rings: rings, now: now, until: until, delay: 0)
+            let a = Self.againSlots.map { BackupPlan.snoozedHereLane(again($0), sounding: sounding, rings: rings, now: now, until: until, delay: 0) }
             guard !m.add.isEmpty || !e.add.isEmpty || a.contains(where: { !$0.add.isEmpty }) else { return }
             movedHere = true
             if !m.add.isEmpty { await commit(m, keepOldOnFail: true) }
             if !e.add.isEmpty { await commit(e, keepOldOnFail: true, lane: .early) }
             for (i, x) in zip(Self.againSlots, a) where !x.add.isEmpty { await commit(x, keepOldOnFail: true, lane: .again(i)) }
+            await earlyBack(BackupPlan.current(entries + early + againAll, now: Date(), name: nil), until: until)
             await report()
         }
         await settle()
@@ -584,7 +635,12 @@ struct BackupAlarmSettings: View {
     var denied: Bool { (enabled || showing) && backup.status == .denied }
     // Plainly, in the order it happens (gate 12-13: his Chumby gets louder at 90 seconds, its beep is only a last resort
     // when the music is silent; the iPhone rings at 90 seconds, then again at the time chosen here).
-    let order = "If it isn’t stopped, the Chumby gets louder and the iPhone rings at 90\u{00A0}seconds, then again at the time set here."
+    // 12-22: with the ring-again alarms on (as they are unless set off), the note names them too.
+    var order: String {
+        ChumbyBackupAlarm.againOn
+            ? "If it isn’t stopped, the Chumby gets louder and the iPhone rings at 90\u{00A0}seconds, then at the time set here, and again 15, 25, 35, 45 and 60\u{00A0}min in."
+            : "If it isn’t stopped, the Chumby gets louder and the iPhone rings at 90\u{00A0}seconds, then again at the time set here."
+    }
     // The second ring, said as minutes from the ring's start (the Chumby's escalation lead plus the delay, as BackupPlan
     // times it for a music alarm): "5 min in".
     func secondRing(_ d: Int) -> String { "\(backup.escalation.first / 60 + d)\u{00A0}min in" }

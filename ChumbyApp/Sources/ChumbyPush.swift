@@ -263,6 +263,8 @@ func chumbyWithin(_ seconds: Double, _ work: @escaping @Sendable () async -> Voi
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
         await RingLink.endWaiting(at: seconds)
         placed = ""
+        // gate 12-22: the ring's phone alarms (every lane, the ring-again ones too) go with its notice and card
+        await ChumbyBackupAlarm.shared.dropRings(seconds)
         await ChumbyRingCard.diag(["from": "plan", "press": "dropped by the Mac", "outcome": "\(ids.count) taken away", "ms": 0])
         replan()
         await tail?.value
