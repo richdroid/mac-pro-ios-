@@ -25,7 +25,14 @@ struct MacProApp: App {
                     // Back from being away: on new connections, the old ones may be dead and a request on one waits out its
                     // whole limit. (A glance at Control Center only makes it inactive, and changes nothing.)
                     if p == .background { awaySince = Date() }
-                    if p == .active, let a = awaySince { awaySince = nil; if Date().timeIntervalSince(a) > 5 { Wire.shared.renew() } }
+                    if p == .active, let a = awaySince {
+                        awaySince = nil
+                        if Date().timeIntervalSince(a) > 5 {
+                            Wire.shared.renew()
+                            // Whether the music is still on, whatever tab is up: "Playing on …" goes with it.
+                            if MacMusicStore.shared.available, MacConsole.pose.isEmpty { Task { await MacMusicStore.shared.read(model) } }
+                        }
+                    }
                     if p == .active { Reach.shared.cameForward(); model.start(); PushToken.share(model.api) } else { model.stop(); UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: AppModel.leftAtKey) }
                     #if os(iOS)
                     if p == .background { AlertWatch.shared.scheduleRefresh(); WidgetCenter.shared.reloadAllTimelines() }

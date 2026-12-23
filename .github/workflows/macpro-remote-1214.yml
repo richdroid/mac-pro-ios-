@@ -68,6 +68,9 @@ jobs:
           xcrun swiftc -swift-version 5 -parse-as-library Shared/Phrases.swift Sources/MacReach.swift ci/link-tests.swift -o /tmp/link-tests > dist/link-tests.log 2>&1 \
             && /tmp/link-tests >> dist/link-tests.log 2>&1 || echo "reachability tests failed" >> dist/PROBLEMS.txt
           cat dist/link-tests.log
+          xcrun swiftc -swift-version 5 -parse-as-library Sources/MusicRules.swift ci/music-tests.swift -o /tmp/music-tests > dist/music-tests.log 2>&1 \
+            && /tmp/music-tests >> dist/music-tests.log 2>&1 || echo "music tests failed" >> dist/PROBLEMS.txt
+          cat dist/music-tests.log
       - uses: actions/upload-artifact@v4
         with:
           name: macpro-sim
