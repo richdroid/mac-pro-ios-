@@ -1594,6 +1594,8 @@ struct W8Hub: View {
                                         Text(p.header).font(.zuneLower(size: 27 * u)).foregroundStyle(.white).lineLimit(1).fixedSize()
                                             .frame(height: sub, alignment: .topLeading)
                                             .accessibilityAddTraits(.isHeader)
+                                            // (" ", a column going on from the one before it: the header's line, empty.)
+                                            .accessibilityHidden(p.header == " ")
                                     }
                                     ScrollViewReader { proxy in
                                     ScrollView(.vertical) {
@@ -1623,6 +1625,7 @@ struct W8Hub: View {
                                     .frame(width: w, height: max(1, H - top - hsub))
                                     .environment(\.pageWidth, w + S.margin * 2)
                                     .environment(\.w8Section, true)
+                                    .environment(\.w8SectionTop, top + hsub)
                                     .environment(\.w8SectionOrder, sections.firstIndex { $0.id == p.id } ?? 0)
                                 }
                                 .frame(width: w, alignment: .topLeading)

@@ -713,7 +713,8 @@ func monthShort(_ m: Int) -> String {
 func dayLong(_ key: Int) -> String { LocalDay.date(key).formatted(.dateTime.weekday(.wide).month(.wide).day().year()) }
 func dateShort(_ uts: Int) -> String {
     let d = Date(timeIntervalSince1970: TimeInterval(uts))
-    return Calendar.current.isDate(d, equalTo: Clock.now, toGranularity: .year) ? d.formatted(.dateTime.month(.abbreviated).day()) : d.formatted(.dateTime.month(.abbreviated).day().year())
+    // (Lowercase, as every date the app sets: `ago`, LFMParts.swift.)
+    return (Calendar.current.isDate(d, equalTo: Clock.now, toGranularity: .year) ? d.formatted(.dateTime.month(.abbreviated).day()) : d.formatted(.dateTime.month(.abbreviated).day().year())).lowercased()
 }
 
 extension HistoryDB {
