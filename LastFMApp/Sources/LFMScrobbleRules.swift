@@ -40,6 +40,10 @@ enum ScrobbleRules {
     // library's later count of the same play land seconds apart; the same song played twice in a row lands a length apart.
     static func window(_ duration: Int?) -> Int { max((duration ?? 210) / 2, 90) }
 
+    // A length or a place in a song as the player gives it: a live station's can be endless, and between songs there is none
+    // (NaN). Either, made a whole number, stops the app; 0 is the player's own word for "not known".
+    static func seconds(_ s: Double) -> Double { s.isFinite ? min(max(0, s), 7 * 86400) : 0 }
+
     static func norm(_ s: String) -> String {
         s.lowercased().folding(options: [.diacriticInsensitive], locale: nil).replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: .whitespaces)
     }

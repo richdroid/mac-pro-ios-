@@ -29,6 +29,10 @@ enum LocalDay {
     }
 }
 
+// From one month or year to a later one, for a chart's ends. `a...b` stops the app when b comes before a, and the end here is
+// the phone's own clock: set back, or read in another time zone on New Year's Eve, it can stand before the newest play kept.
+extension LocalDay { static func through(_ a: Int, _ b: Int) -> ClosedRange<Int> { a...max(a, b) } }
+
 // Any stretch he chooses (Richard, 11-11: "u can do whatever like i just wanna pull from the past day or whatever").
 extension LocalDay {
     // From the first chosen day's midnight to the midnight after the last, either order; never past `now`.

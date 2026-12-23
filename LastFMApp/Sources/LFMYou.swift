@@ -167,7 +167,7 @@ struct PaceCard: View {
                 VStack(alignment: .leading, spacing: S.head) {
                 HStack(alignment: .top, spacing: S.figures) {
                     VStack(alignment: .leading, spacing: S.pair) {
-                        Counting(held.map { p.thisWeek[min($0, p.thisWeek.count - 1)] } ?? p.now, key: "week")
+                        Counting(held.flatMap { p.thisWeek.indices.contains($0) ? p.thisWeek[$0] : p.thisWeek.last } ?? p.now, key: "week")
                             .font(.zune(size: 40, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
                             .frame(height: 48, alignment: .bottom)
                         Text(held.map { "by \(Self.dayName($0))" } ?? "plays so far").font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1)
@@ -377,7 +377,7 @@ struct YearsSection: View {
         let cal = Calendar.current
         let first = store.profile.map { cal.component(.year, from: $0.registered) } ?? years.first ?? cal.component(.year, from: Clock.now)
         let last = cal.component(.year, from: Clock.now)
-        let all = Array(min(first, years.first ?? first)...last)
+        let all = Array(LocalDay.through(min(first, years.first ?? first), last))
         let peak = max(sync.years.values.max() ?? 1, 1)
         // The year the read has reached; every year before it is still to come.
         let reached = sync.complete || sync.coveredFrom == .max ? (sync.complete ? first : last + 1) : cal.component(.year, from: Date(timeIntervalSince1970: TimeInterval(sync.coveredFrom)))
@@ -515,7 +515,7 @@ struct ClockCard: View {
     private var store: Store { Store.shared }
     var body: some View {
         let i = store.insights
-        if i.hours.reduce(0, +) > 500 {
+        if i.hours.reduce(0, +) > 500, i.hours.count == 24, i.hoursWeek.count == 24 {
             let all = i.hours.map(Double.init), week = i.hoursWeek.map(Double.init)
             let sa = max(all.reduce(0, +), 1), sw = max(week.reduce(0, +), 1)
             let shareA = all.map { $0 / sa }, shareW = week.map { $0 / sw }

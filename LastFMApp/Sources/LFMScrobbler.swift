@@ -387,7 +387,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         guard let it = p.nowPlayingItem, let title = it.title, let artist = it.artist ?? it.albumArtist else { live = nil; handOff(); Store.shared.clearLocal(); return }
         let playing = p.playbackState == .playing
         live = Live(item: it.persistentID, artist: artist, title: title, album: it.albumTitle ?? "", albumArtist: it.albumArtist ?? "",
-                    duration: it.playbackDuration, started: Date().addingTimeInterval(-max(0, p.currentPlaybackTime)),
+                    duration: ScrobbleRules.seconds(it.playbackDuration), started: Date().addingTimeInterval(-ScrobbleRules.seconds(p.currentPlaybackTime)),
                     since: playing ? Date() : nil, position: p.currentPlaybackTime, base: it.playCount)
         if playing { nowPlaying() }
         handOff(item: it)
@@ -458,7 +458,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         (MPMediaQuery.songs().items ?? []).compactMap { it in
             guard it.playCount > 0, let t = it.title, let a = it.artist ?? it.albumArtist else { return nil }
             return LibraryPlay(id: it.persistentID, plays: it.playCount, last: it.lastPlayedDate, artist: a, title: t,
-                               album: it.albumTitle ?? "", albumArtist: it.albumArtist ?? "", duration: it.playbackDuration)
+                               album: it.albumTitle ?? "", albumArtist: it.albumArtist ?? "", duration: ScrobbleRules.seconds(it.playbackDuration))
         }
     }
     private func snapshotCounts() async {
@@ -721,9 +721,8 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
             if PlayingFacts.read() != nil { PlayingFacts.clear() }
             return
         }
-        let at = p.currentPlaybackTime
         handOff(Live(item: it.persistentID, artist: artist, title: title, album: it.albumTitle ?? "", albumArtist: it.albumArtist ?? "",
-                     duration: it.playbackDuration, started: Date().addingTimeInterval(at.isFinite ? -max(0, at) : 0), since: Date()), item: it, playing: true)
+                     duration: ScrobbleRules.seconds(it.playbackDuration), started: Date().addingTimeInterval(-ScrobbleRules.seconds(p.currentPlaybackTime)), since: Date()), item: it, playing: true)
     }
 
     // MARK: The build's log

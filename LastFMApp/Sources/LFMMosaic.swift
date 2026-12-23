@@ -100,7 +100,7 @@ struct FlipMosaic: View {
             ZStack(alignment: .topLeading) {
                 face(slots) { cell($0) }.offset(y: w8 ? -g.size.height * up : 0)
                 if w8, next.count == slots.count {
-                    face(slots) { picture(next[$0]) }.offset(y: g.size.height * (1 - up))
+                    face(slots) { picture(next.indices.contains($0) ? next[$0] : $0) }.offset(y: g.size.height * (1 - up))
                 }
             }
             .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)

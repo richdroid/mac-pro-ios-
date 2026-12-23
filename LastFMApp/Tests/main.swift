@@ -643,5 +643,20 @@ do {
     check([String]().firstOfEach(18, by: { $0 }).isEmpty, "covers: none of none")
 }
 
+// What stops an app outright (12-23): each of these ended it before.
+do {
+    check(ScrobbleRules.seconds(.infinity) == 0 && ScrobbleRules.seconds(.nan) == 0 && ScrobbleRules.seconds(-3) == 0, "stops: an endless station or no length is 0")
+    check(ScrobbleRules.seconds(212.4) == 212.4 && Int(ScrobbleRules.seconds(1e300)) == 7 * 86400, "stops: a real length stays, a mad one fits an Int")
+    // The clock set back behind the newest play: a chart of one month, never a range that runs backwards.
+    check(LocalDay.through(24_300, 24_290) == 24_300...24_300 && LocalDay.through(2018, 2026).count == 9, "stops: a stretch never runs backwards")
+    // An empty library, no counts, an empty queue, a library song with no length and no date.
+    let blank = LibraryPlay(id: 1, plays: 3, last: nil, artist: "", title: "", album: "", albumArtist: "", duration: ScrobbleRules.seconds(.nan))
+    check(ScrobbleRules.caughtUp([], before: [:], now: now, queue: [], sent: []).isEmpty && ScrobbleRules.caughtUp([blank], before: [:], now: now, queue: [], sent: []).isEmpty, "stops: nothing in, nothing out")
+    check(TasteMatch.shared([], []).isEmpty && TasteMatch.score([], [("a", 1)]) == 0, "stops: nobody's listening against somebody's")
+    // A name of 131 characters, and one of none, through the form and the signature.
+    let long = String(repeating: "ß é — ", count: 22).prefix(131).description
+    check(!ScrobbleRules.form(["artist": long, "album": ""]).isEmpty && ScrobbleRules.signatureBase(["artist": long], secret: "s").hasSuffix("s"), "stops: a 131-character name goes through")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
