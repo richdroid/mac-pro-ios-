@@ -124,7 +124,11 @@ struct Lip: View {
                             .foregroundStyle(now.kind == .asleep ? .white.opacity(0.6) : .white)
                         // The Mac out of reach (after its 25 s grace) is said here, in the lip's own line, calmly: never a pill
                         // over the page's title, never cut in (gate on 339958b).
-                        if !model.reachable, landed == nil, !starting {
+                        if Hand.shared.already != nil, landed == nil, !starting {
+                            Text("Already on the TV").font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.accent).lineLimit(1)
+                                .transition(.opacity)
+                        }
+                        else if !model.reachable, landed == nil, !starting {
                             Text("Can’t reach the TV").font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.away).lineLimit(1)
                                 .transition(.opacity)
                         }

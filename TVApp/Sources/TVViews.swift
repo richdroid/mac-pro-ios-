@@ -39,7 +39,11 @@ struct TVApp: App {
                 // update automatically").
                 .onChange(of: phase, initial: true) { _, p in
                     switch p {
-                    case .active: model.start(); TVNotify.shared.share()
+                    case .active:
+                        model.start(); TVNotify.shared.share()
+                        // The hand's haptics readied as the app comes to the front, a moment after its first frame: the
+                        // first throw of a launch, from a shelf, built them at the lift (gate 12-23, fix 7).
+                        Task { @MainActor in try? await Task.sleep(nanoseconds: 400_000_000); HandFeel.warm() }
                     case .background: model.background()
                     default: break
                     }
@@ -63,7 +67,7 @@ struct TVApp: App {
                             await model.load()
                             NextUp.shared.forgetAll(); NextUp.shared.follow(model.status)
                             for _ in 0..<30 where NextUp.shared.next == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
-                            if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true, autoplay: true)) }
+                            if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true)) }
                             else { model.say("Couldn’t find the next episode") }
                         }
                     }
@@ -319,6 +323,7 @@ struct RootView: View {
             // its place (gate on 624cef2). Every other tab keeps the system's room for its fields.
             .ignoresSafeArea(model.tab == 0 ? .keyboard : [], edges: .bottom)
             .onChange(of: model.tab) { was, t in
+                HandFeel.warm()
                 #if os(iOS)
                 HitchLog.shared.note("tab \(was)→\(t)")
                 SpeedMark.end("tab \(t)")
@@ -3030,8 +3035,9 @@ struct StartingNote: View {
     var body: some View {
         if let s = model.starting, !s.played {
             if s.failed {
-                Button { model.tick(); model.chooseAnother() } label: {
-                    Text(s.tries > 1 ? "None of those started · Choose another" : "That stream didn’t start · Choose another").font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(height: 44)
+                // Never reached the Mac: the stream isn't at fault, so the way on is the same send again.
+                Button { model.tick(); if s.againWhy != nil { model.tryAgain() } else { model.chooseAnother() } } label: {
+                    Text(s.againWhy.map { "\($0) · Try again" } ?? (s.tries > 1 ? "None of those started · Choose another" : "That stream didn’t start · Choose another")).font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(height: 44)
                 }
                 .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())
                 .transition(.opacity)
@@ -3205,7 +3211,7 @@ struct Transport: View {
     // For the build's recording: ⏭ pressed while the next episode isn't known yet.
     // Whichever ⏭ is up: the next episode's own key when it's known, otherwise the one still working it out.
     @MainActor static func pressNext(_ model: TVModel) {
-        if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true, autoplay: true)) }
+        if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true)) }
         else { NotificationCenter.default.post(name: NextEpisodeKey.press, object: nil) }
     }
     @Environment(TVModel.self) var model
@@ -3402,7 +3408,7 @@ struct NextEpisodeKey: View {
     }
     func press() {
         guard !nothing else { return }
-        if let next { model.flick(FlickTarget(item: next, source: .stremio, ready: true, autoplay: true)) } else { go() }
+        if let next { model.flick(FlickTarget(item: next, source: .stremio, ready: true)) } else { go() }
     }
     func go() {
             guard !busy, !model.resolvingNext else { return }
@@ -3412,7 +3418,7 @@ struct NextEpisodeKey: View {
                 for _ in 0..<20 where NextUp.shared.next == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
                 // Stremio ignores the TV's own skip keys, so with no next episode found there's nothing to send: said so,
                 // never a key that does nothing (real-TV test, 2026-11-05).
-                if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true, autoplay: true)) } else { model.say("Couldn’t find the next episode") }
+                if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true)) } else { model.say("Couldn’t find the next episode") }
                 busy = false
             }
     }

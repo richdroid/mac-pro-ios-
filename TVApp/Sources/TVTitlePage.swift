@@ -51,6 +51,8 @@ struct TitleRoute: Hashable { let id: UUID }
     // When the TV said this page's last start plays (the chip's "Loading…" holds from then until the TV names it).
     @ObservationIgnored var playedAt: Date?
     @ObservationIgnored var failedAt = Date.distantPast
+    // What the card's pill says for the moment after a failure: "Didn’t start", or that the Mac wasn't reached.
+    @ObservationIgnored var failWord = "Didn’t start"
     // Opened for another choice after a start failed: the streams that didn't start come set apart.
     init(_ t: FlickTarget) { target = t; failed = t.avoid }
 
@@ -278,9 +280,25 @@ struct TitlePage: View {
             st.sentToken = nil
             carry.dropBack()
         }
+        .onChange(of: st.chosen) { _, _ in readyTick() }
         .onChange(of: model.starting?.failed) { _, f in
             // Tokens are positional (s0, s1): only this title's start (12-15, gate B).
             guard f == true, let tok = st.sentToken, model.starting?.title == st.cardItem.title, model.starting?.token == tok || model.startingAvoid.contains(tok) else { return }
+            // The send never reached the Mac: no stream is set apart, the same one stays on the card, and the words say
+            // what happened and what to do.
+            if let why = model.starting?.againWhy {
+                st.sentToken = nil
+                if carry.phase != .rest { carry.dropBack() }
+                let covered = why == TVModel.coveredWord, unreached = why == TVModel.unreachedWord
+                st.failWord = covered ? "Didn’t start" : "Can’t reach the TV"
+                st.say(covered ? "Something else came up on the TV. Clear it there, then flick again."
+                       : unreached ? "Can’t reach the TV right now. Check Tailscale is on, then flick again."
+                       : "\(why). Flick again in a moment.")
+                st.failedAt = Date()
+                model.clearStart()
+                return
+            }
+            st.failWord = "Didn’t start"
             st.failed.formUnion(model.startingAvoid.union([tok]))
             st.chosen = TitleState.preferred(st.streams, key: "", avoid: st.failed)?.token
             st.sentToken = nil
@@ -455,7 +473,7 @@ struct TitlePage: View {
         // failed), then from when the page took it (failedAt).
         // Two words: "Didn't start · flick another" was wider than the folded card (r30 CI flick-fail folded 39.80 s), and the
         // line over the streams already says what the next flick sends.
-        let failWord = "Didn’t start"
+        let failWord = st.failWord
         let failing = !onTV && !starting && (model.starting.map { $0.failed && $0.title == st.cardItem.title } ?? false)
         let failedNow = failing || (!onTV && !starting && Date().timeIntervalSince(st.failedAt) < 1.5)
         let failedSince = Date().timeIntervalSince(st.failedAt) < 1.5 ? st.failedAt : Date()
@@ -549,9 +567,9 @@ struct TitlePage: View {
         committedOnce = false
         // In his hand the card is drawn by the window's layer, over the lip it goes toward, from the first moment: the
         // same carry, so every move, spring and flight below drives it as before.
-        if !art.isEmpty, Hand.shared.lifted == nil, carry.rest.width > 4 {
+        if Hand.shared.lifted == nil, carry.rest.width > 4 {
             var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { Hand.shared.lifted = .init(id: "title:" + st.item.id, art: art, wide: wideArt, rect: carry.rest, carry: carry, radius: Self.cardRadius) }
+            withTransaction(t) { Hand.shared.lifted = .init(id: "title:" + st.item.id, art: art, wide: wideArt, rect: carry.rest, carry: carry, radius: Self.cardRadius, title: st.item.title) }
         }
         carry.down()
         FlickAttempt.touched(st.item.title, how: "page")
@@ -563,17 +581,21 @@ struct TitlePage: View {
         if let r = st.ref {
             var b: [String: Any] = ["type": r.type, "imdb": r.imdb]
             if let v = st.video, r.type == "series" { b["video"] = v }
-            Prepare.arm(b)
+            if st.stream != nil { readyTick() } else { Prepare.arm(b) }
             Warm.ask(type: r.type, imdb: r.imdb, video: r.type == "series" ? st.video : nil)
         } else { Prepare.arm() }
     }
-    func committed() {
-        // Over the line: the stream itself resolved on the TV ahead of the release.
-        if let r = st.ref, let s = st.stream {
-            var b: [String: Any] = ["type": r.type, "imdb": r.imdb, "token": s.token]
-            if let v = st.video, r.type == "series" { b["video"] = v }
-            Prepare.arm(b)
-        }
+    func committed() { readyTick() }
+    // The ticked stream readied on the TV (its link resolved there, behind whatever is in front, nothing woken and
+    // nothing playing disturbed): when the list lands and the tick is set, each time he moves the tick, at the touch on
+    // the card and again over the line. Until 12-23 only over the line, about 0.1 s before a quick flick's send; a
+    // readied link plays some 5 s sooner (11-10 measures; his 11-11 "when i start to flick the tv starts the expected
+    // work in background", and 12-09 "pre-pick the stream on the title page").
+    func readyTick() {
+        guard let r = st.ref, let s = st.stream, !st.failed.contains(s.token), !model.isOnTV(st.cardItem, st.target.source) else { return }
+        var b: [String: Any] = ["type": r.type, "imdb": r.imdb, "token": s.token]
+        if let v = st.video, r.type == "series" { b["video"] = v }
+        Prepare.arm(b)
     }
     func release(_ v: DragGesture.Value) {
         let vel = v.velocity
@@ -628,8 +650,9 @@ struct TitlePage: View {
         // froze mid-air).
         FlickMeter.shared.released("thrown", speed: Double(hypot(v.width, v.height)), hand: carry.rest)
         FlickAttempt.lastV = v
+        FlickAttempt.lastFlight = carry.flightPlan(v).dur
         FlickAttempt.released("thrown", v: v)
-        m.takeOff()
+        m.takeOff(flight: carry.flightPlan(v).dur)
         send?()
         FlickClock.current.mark("sent-in-release")
         // The build's called-off start ("-callOffAfter <s>", under a pose only): what pulling the lip down does, that long
@@ -645,12 +668,12 @@ struct TitlePage: View {
         }
         // The flight is drawn by the window's own layer (HandOverlay): inside the navigation stack the card was cut off at
         // the page's top edge, under the lip. The window's carry takes over exactly where his finger left it.
-        if !art.isEmpty, Hand.shared.lifted == nil, carry.rest.width > 4 {
+        if Hand.shared.lifted == nil, carry.rest.width > 4 {
             let hand = Hand.shared.liftCarry
             hand.adopt(carry)
             var t = Transaction(); t.disablesAnimations = true
             withTransaction(t) {
-                Hand.shared.lifted = .init(id: "title:" + st.item.id, art: art, wide: wideArt, rect: carry.rest, radius: Self.cardRadius)
+                Hand.shared.lifted = .init(id: "title:" + st.item.id, art: art, wide: wideArt, rect: carry.rest, radius: Self.cardRadius, title: st.item.title)
                 carry.hideForFlight()
             }
             // On the next turn, once the window's layer has drawn the card where his finger left it: flown in the same turn
@@ -781,11 +804,27 @@ struct TitlePage: View {
             let shown = st.showsAllStreams ? all : Array(all.prefix(5))
             VStack(spacing: 8) {
                 ForEach(shown) { s in
-                    StreamRow(stream: s, chosen: s.token == st.chosen, failed: st.failed.contains(s.token),
-                              usedLast: all.first { PlayedStream.file(st.playedKey) == $0.description } == s, twin: all.filter { StreamWords.chip($0) == StreamWords.chip(s) }.count > 1 ? (all.firstIndex(of: s) ?? 0) + 1 : nil) {
+                    let usedLast = all.first { PlayedStream.file(st.playedKey) == $0.description } == s
+                    let twin = all.filter { StreamWords.chip($0) == StreamWords.chip(s) }.count > 1 ? (all.firstIndex(of: s) ?? 0) + 1 : nil
+                    let tick = {
                         Haptic.fire(.tick)
                         var t = Transaction(); t.disablesAnimations = true
                         withTransaction(t) { st.chosen = s.token }
+                    }
+                    StreamRow(stream: s, chosen: s.token == st.chosen, failed: st.failed.contains(s.token), usedLast: usedLast, twin: twin) {
+                        // The tap iOS reports with the release of a held row is that release.
+                        guard Date().timeIntervalSince(ShelfHand.shared.handledAt) >= 0.35 else { return }
+                        tick()
+                    }
+                    // The row itself can be thrown (his 12-03 flow: "press a show and a stream if prompted and flick it to my
+                    // tv"; gate 12-23, fix 8): held 0.2 s it lifts as it is, and a throw sends this stream, ticked. Held and
+                    // let go where it was is a tap on it.
+                    .liftable(st.cardItem, .stremio, wide: true, quickUp: false, key: "stream:" + s.token,
+                              face: AnyView(StreamRow(stream: s, chosen: true, failed: false, usedLast: usedLast, twin: twin) {}), radius: 14, onTap: tick) { v in
+                        var t = Transaction(); t.disablesAnimations = true
+                        withTransaction(t) { st.chosen = s.token }
+                        st.sentToken = s.token; st.sentAt = Date(); st.playedAt = nil
+                        Thrower.sendStream(model, item: st.cardItem, stream: s, list: st.streams, velocity: v, avoid: st.failed.subtracting([s.token]), startOver: st.startOver)
                     }
                     // For the build's page films: where the second stream is, so a finger can pick it, then flick the card.
                     .shotSpot(s == shown.dropFirst().first ? "stream" : "", pose: UserDefaults.standard.string(forKey: "pose") ?? "-")
@@ -863,11 +902,14 @@ struct TitlePage: View {
         let r = st.ref!
         let item = MediaItem(title: st.item.title, subtitle: "S\(e.season) E\(e.episode)", art: e.thumb.isEmpty ? st.item.art : e.thumb, id: NextUp.link(r.imdb, e.id), kind: "series")
         let playing = model.isOn(imdb: r.imdb, title: st.item.title, episode: e.id)
-        return Button { Haptic.fire(.tick); st.choose(e) } label: {
+        // The tap iOS reports with the release of a held still is that release (the lift's own onTap chose it already).
+        return Button { guard Date().timeIntervalSince(ShelfHand.shared.handledAt) >= 0.35 else { return }; Haptic.fire(.tick); st.choose(e) } label: {
             HStack(alignment: .top, spacing: 14) {
-                Art(url: URL(string: e.thumb.isEmpty ? st.item.art : e.thumb)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() }
+                // In the hand or in the air the still is gone from its row: the one picture, not a copy of it.
+                HiddenInHand(id: item.id) {
+                    Art(url: URL(string: item.art)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() }
+                }
                     .frame(width: 128, height: 72).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .liftable(item, .stremio, wide: true, quickUp: false) { v in Thrower.sendBest(model, item: item, velocity: v) }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(e.title).font(.system(size: 17, weight: .semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
@@ -882,6 +924,11 @@ struct TitlePage: View {
             .background(on ? AnyShapeStyle(TVLook.accent.opacity(0.16)) : AnyShapeStyle(Color.clear), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay { if on { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TVLook.accent.opacity(0.7), lineWidth: 1.5) } }
             .contentShape(Rectangle())
+            // The whole row is the place to hold, as in the Remote's panel (gate 12-23, fix 8: it lifted only by its
+            // 128 x 72 still; "its not useful when so small and FLICKING OMG", 11-14). Its still is what lifts. Held and
+            // let go where it was is a tap on this row: the card becomes this episode, on this page.
+            .modifier(EpisodeFlick(item: item, still: item.art, width: 128, lead: 10, top: 10,
+                                   onThrow: { Thrower.sendBest(model, item: item, velocity: FlickAttempt.lastV) }, onTap: { Haptic.fire(.tick); st.choose(e) }))
         }
         .buttonStyle(.plain)
         .padding(.horizontal, -10)

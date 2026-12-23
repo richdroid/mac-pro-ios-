@@ -96,8 +96,13 @@ enum ThrowRules {
     private static var running = false
     // Started when a page that throws opens and again at each touch, so the release's pattern plays in its own frame; it
     // stops by itself when idle (auto shutdown), costing nothing while nothing is thrown.
+    // The system's own generators are what the throw is felt through: they obey Settings > Sounds & Haptics > System
+    // Haptics, and a Core Haptics pattern does not (there is no reading of that switch to check it against; the 11-14
+    // haptic rule: never a pattern that ignores it). The engine's pattern (a tap and one continuous rumble) is kept behind
+    // "-throwEngine YES" so the two can be felt side by side on his phone; nobody has felt either yet (gate 12-23, fix 7).
+    static let usesEngine = UserDefaults.standard.bool(forKey: "throwEngine")
     private static func readyEngine() {
-        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
+        guard usesEngine, CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
         if engine == nil {
             guard let e = try? CHHapticEngine() else { return }
             e.playsHapticsOnly = true
@@ -163,7 +168,20 @@ enum ThrowRules {
         if play([tap(0, ti, ts), r], [fade]) { how = "pattern" }
         #endif
         #if canImport(UIKit)
-        if how != "pattern" { rigid.impactOccurred(intensity: CGFloat(ti)); rigid.prepare() }
+        if how != "pattern" {
+            // The tap as it leaves his finger, as hard as he threw it; then the going, as soft impacts 40 ms apart that
+            // die away over the flight.
+            rigid.impactOccurred(intensity: CGFloat(ti)); rigid.prepare()
+            let n = min(8, max(2, Int(rumble / 0.04)))
+            Task { @MainActor in
+                for i in 1...n {
+                    try? await Task.sleep(nanoseconds: 40_000_000)
+                    soft.impactOccurred(intensity: CGFloat(min(1, Double(ri) * 1.5 * (1 - Double(i) / Double(n + 1)))))
+                }
+                soft.prepare()
+            }
+            how = "impacts 1+\(n)"
+        }
         #endif
         HandLog.haptic(String(format: "release %@ tap %.2f/%.2f rumble %.2f over %.3fs (speed %.0f)", how, ti, ts, ri, rumble, speed))
     }
@@ -201,6 +219,16 @@ enum ThrowRules {
     @ObservationIgnored var screen: CGRect = .zero
     // What just landed: the lip takes its picture and colour for a moment.
     var landed: (title: String, art: String, tint: Color?, at: Date)?
+    // A card thrown that is what the TV is already playing: nothing was sent and nothing flew; the lip, which shows what
+    // is on, says so for a moment.
+    var already: Date?
+    func sayAlready() {
+        withAnimation(.easeOut(duration: 0.18)) { already = Date() }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            if let a = already, Date().timeIntervalSince(a) >= 1.7 { withAnimation(.easeOut(duration: 0.4)) { already = nil } }
+        }
+    }
     // A lifted item (a poster on a shelf, a row): drawn over everything at the finger by HandOverlay.
     var lifted: Lifted?
     // The card a still finger is on, swelling toward the lift (from 0.08 s, in the hand at 0.2 s): the swell is the
@@ -218,6 +246,10 @@ enum ThrowRules {
         // The corner of the card it was lifted from, when it isn't a shelf poster's: the title page's card is rounder, and
         // drawn here at a poster's 8 pt its corners went square the moment it lifted (designer gate on polish-1127).
         var radius: CGFloat? = nil
+        // Its name, for a card with no picture (a link): drawn as the page draws it, never left out of the flight.
+        var title: String = ""
+        // A row that is thrown as itself (a stream's row on the title page): its own face, at its own size.
+        var face: AnyView? = nil
         static func == (a: Lifted, b: Lifted) -> Bool { a.id == b.id && a.rect == b.rect && a.carry === b.carry }
     }
     let liftCarry = Carry(lifted: true)
@@ -362,13 +394,11 @@ enum ThrowRules {
     // (up to 35 degrees off straight up), turns a little the way he threw it, and the lip takes its picture as it passes
     // (`landed`, at the flight's end). It went into the lip's picture slot before (gate on b9269a7), every throw the same
     // 0.22 s.
-    func fly(_ v: CGSize, leaving: (() -> Void)? = nil, landed: @escaping () -> Void) {
-        phase = .flying
-        // The lip is not told the hand is empty until the card has landed (below): changed in the release's turn, the
-        // lip's redraw went into the flight's first frame and the card stood 33-52 ms where he let go, a 34-66 ms frame
-        // in every throw (flick CI round 5, the release's own work under 6 ms).
-        let wasOver = over
-        over = false
+    // The flight a release at this speed would make, worked out without starting it: the send that leaves in the release
+    // tells the TV how long the card takes to go off the top (FlickReceipt: `flight`), so its own card can come up as this
+    // one leaves. `fly` flies exactly this.
+    struct Flight { let to: CGSize; let dur: Double; let lean: CGFloat; let spin: Double; let dist: CGFloat; let speed: CGFloat; let center: CGPoint }
+    func flightPlan(_ v: CGSize) -> Flight {
         let sp = sqrt(v.width * v.width + v.height * v.height)
         let center = CGPoint(x: restCenter.x + offset.width, y: restCenter.y + offset.height)
         // His line: straight up when let go nearly still or not going up, else his own lean, at most 35 degrees.
@@ -384,6 +414,18 @@ enum ThrowRules {
         // The curve opens at 1.3 times its average speed: started at his speed, it takes 1.3 x distance / speed.
         let dur = min(ThrowRules.flightMax, max(ThrowRules.flightMin, Double(1.3 * dist / speed)))
         let spin = max(-ThrowRules.maxSpin, min(ThrowRules.maxSpin, tilt + Double(v.width) / 1500 * ThrowRules.maxSpin))
+        return Flight(to: to, dur: dur, lean: lean, spin: spin, dist: dist, speed: sp, center: center)
+    }
+    func fly(_ v: CGSize, leaving: (() -> Void)? = nil, landed: @escaping () -> Void) {
+        // Planned before the phase changes, from where the card is in his hand.
+        let plan = flightPlan(v)
+        phase = .flying
+        // The lip is not told the hand is empty until the card has landed (below): changed in the release's turn, the
+        // lip's redraw went into the flight's first frame and the card stood 33-52 ms where he let go, a 34-66 ms frame
+        // in every throw (flick CI round 5, the release's own work under 6 ms).
+        let wasOver = over
+        over = false
+        let sp = plan.speed, center = plan.center, lean = plan.lean, to = plan.to, dist = plan.dist, dur = plan.dur, spin = plan.spin
         let end = scale * 0.9
         // And told anyway if the landing never comes (the card's view gone mid-flight).
         Task { @MainActor in
@@ -515,9 +557,14 @@ struct VelocityTrack {
             return
         }
         FlickClock.begin()
+        // Kept as it is, for "Try again" after a send that never reached the Mac: the same stream, with no flight.
+        model.resend = { [weak model] in
+            guard let model else { return }
+            Thrower.sendStream(model, item: item, stream: stream, list: list, velocity: .zero, avoid: avoid, startOver: startOver, receipt: .some(nil))
+        }
         HandLog.note("send play-stream \(stream.token) \(item.stremioRef?.video ?? item.stremioRef?.imdb ?? item.id)")
         if startOver == true, let r = item.stremioRef { ShelfSend.restart = r.imdb + "/" + (r.video ?? "") }
-        model.startStream(item: item, stream: stream, list: list, receipt: receipt, velocity: velocity)
+        model.startStream(item: item, stream: stream, list: list, receipt: receipt, velocity: velocity, avoid: avoid)
     }
     // What a card that isn't a Stremio title sends: a YouTube video where he left it, anything else as it is.
     static func plainTarget(_ item: MediaItem, _ source: MediaSource) -> FlickTarget {
@@ -543,24 +590,53 @@ struct VelocityTrack {
         } else {
             order = ("film", ["slug": item.slug ?? ""])
         }
-        if let receipt { order.1["receipt"] = receipt }
-        HandLog.note("send \(order.0)")
+        if let receipt { order.1["receipt"] = FlickReceipt.stamped(receipt) }
+        // Always tried, never refused on old news of the Mac (back from the background, the tailnet just up again).
+        let doubted = !model.reachable
+        // Kept for "Try again" after a send that got nowhere: the same thing, with no flight.
+        model.resend = { [weak model] in if let model { Thrower.sendPlain(model, target: target, receipt: .some(nil)) } }
+        HandLog.note("send \(order.0)" + (doubted ? " (the Mac's readings have been failing: tried all the same)" : ""))
         FlickClock.begin()
         let video = item.isYouTube || target.lands != nil || order.0 == "send"
-        if video { model.beginStart(.init(title: item.title, art: item.art, line: nil), target: target) }
+        // What the TV was playing as this left: its landing is the TV's own word that something new plays (startSent).
+        let was = model.status?.session.map(TVModel.mark) ?? ""
+        let song = model.status?.music.map { $0.title + "|" + $0.artist } ?? ""
+        if video { model.beginStart(.init(title: item.title, art: item.art, line: nil, lands: target.lands ?? "", was: was), target: target) }
+        if video, doubted { model.startPhase("reaching") }
         let clock = FlickClock.current
+        let order0 = order
         Task { @MainActor in
             do {
                 clock.mark("request")
-                _ = try await TVBridge.post(order.0, order.1, timeout: 60)
+                // One answer, at the end (no line of steps as a stream's start has). Unanswered for 4 s (1.5 s with the
+                // Mac already in doubt), the Mac is asked for a reading: no answer to that either (4 s) and the send is
+                // taken as not having got there, inside 10 s, rather than at the request's own minute.
+                let line = Task.detached(priority: .userInitiated) { try await TVBridge.post(order0.0, order0.1, timeout: 60) }
+                let lost = HeardBox()
+                let probe = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: doubted ? 1_500_000_000 : 4_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    let there = await TVBridge.status(timeout: 4) != nil
+                    guard !Task.isCancelled, !there else { return }
+                    lost.unheard = true
+                    line.cancel()
+                }
+                defer { probe.cancel() }
+                do { _ = try await line.value } catch { if lost.unheard { throw URLError(.timedOut) }; throw error }
                 target.sent?()
-                if video { model.startPlayed() } else { HandFeel.landing("sent: \(order.0)") }
+                // The Mac has passed it on. "Landed" is the TV's own word, never this answer and never a timer.
+                if video { model.startSent() } else { model.songSent(item.title, was: song, what: order0.0) }
                 clock.mark("answer"); clock.finished()
             } catch {
-                HandFeel.failed("the TV didn't get \(order.0)")
-                if video { model.clearStart() }
-                model.whenLanded { model.say("The TV didn’t get that") }
-                clock.mark("failed"); clock.finished()
+                // The line itself failed (no answer of any kind from the Mac), or the Mac could not get it to the TV:
+                // each said as what it is.
+                let unreached = error is URLError
+                let reason = (error as? TVBridge.TVDown)?.reason ?? "tv-refused"
+                let why = unreached ? TVModel.unreachedWord : TVModel.downWord(reason)
+                HandLog.note("send \(order0.0) failed: \(why)")
+                if video { if unreached { model.startUnreached() } else { model.startTVDown(reason) } }
+                else { HandFeel.failed(why); model.whenLanded { model.say(why) } }
+                clock.mark(unreached ? "unreached" : "failed"); clock.finished()
             }
             await model.load()
         }
@@ -677,9 +753,14 @@ struct VelocityTrack {
         guard let r = receipt else { return nil }
         receipt = nil
         if let id = r["id"] as? String { FlickReceipt.thrown(id) }
-        return FlickReceipt.thrown(r, velocity: lastV)
+        let t = FlickReceipt.timed(FlickReceipt.thrown(r, velocity: lastV), flight: lastFlight, speed: hypot(lastV.width, lastV.height))
+        lastFlight = 0
+        return t
     }
     static var lastV: CGSize = .zero
+    // How long the card thrown in this release takes to leave the phone (Carry.flightPlan), set beside lastV before the
+    // send; 0 for a send with no flight (a key, an accessibility action).
+    static var lastFlight: Double = 0
     // The receipt the TV is told for an item: what it is and its shape.
     static func receiptFor(_ item: MediaItem, _ source: MediaSource, wide: Bool, art: String? = nil) -> [String: Any] {
         let kind = source == .mint ? "song" : item.isYouTube ? "video" : item.kind == "link" ? "link" : item.stremioRef?.type == "series" ? "episode" : "film"
@@ -729,6 +810,11 @@ struct Liftable: ViewModifier {
     // On a sideways shelf, a drag that starts upward lifts at once, without the hold (the shelf only scrolls sideways, so
     // up can only mean the TV). Lists keep the hold: up there is the page's scroll.
     var quickUp = true
+    // Its own name in the hand, when several views carry the same item (a title's stream rows).
+    var key: String? = nil
+    // Thrown as itself rather than as its item's picture: the row's own face and corner.
+    var face: AnyView? = nil
+    var radius: CGFloat? = nil
     @State private var place = FrameBox()
     @State private var far = false
     func body(content: Content) -> some View {
@@ -751,7 +837,7 @@ struct Liftable: ViewModifier {
         content
         #endif
     }
-    var liftID: String { item.id + (wide ? "#w" : "") }
+    var liftID: String { (key ?? item.id) + (wide ? "#w" : "") }
     // Where the card rests, unswollen: read before the swell, which is a transform its measures may see.
     func restRect() -> CGRect {
         var r = rect?() ?? .zero
@@ -781,11 +867,11 @@ struct Liftable: ViewModifier {
             return
         }
         far = false
-        if source == .stremio, !item.isYouTube { StreamCache.shared.prefetch(item); Prepare.arm(); NextUp.prefetch(item) }
+        if source == .stremio, !item.isYouTube { StreamCache.shared.prefetch(item); Prepare.card(item); NextUp.prefetch(item) }
         let c = Hand.shared.liftCarry
         c.rest = r
         var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { Hand.shared.lifted = .init(id: liftID, art: art ?? item.art, wide: wide || item.isYouTube, rect: r); Hand.shared.swelling = nil }
+        withTransaction(t) { Hand.shared.lifted = .init(id: liftID, art: art ?? item.art, wide: wide || item.isYouTube, rect: r, radius: radius, title: item.title, face: face); Hand.shared.swelling = nil }
         c.down(from: swollen ? Hand.swellScale : 1)
         HandLog.note("touch owner=lift \(item.title)")
         FlickAttempt.lifted(receipt: FlickAttempt.receiptFor(item, source, wide: wide || item.isYouTube, art: art), lands: source == .mint ? "mint" : nil)
@@ -811,6 +897,19 @@ struct Liftable: ViewModifier {
         ShelfHand.shared.handledAt = Date()
         // The shelf's own card comes back into its place with a fade, never a cut (gate on 339958b).
         let down: () -> Void = { withAnimation(.easeOut(duration: 0.3)) { Hand.shared.lifted = nil } }
+        // Thrown, and it is what the TV is already playing: nothing to send, so nothing pretends to go (gate 12-23: it
+        // flew, the release was felt, the lip said "Sending…" and nothing was sent). The card comes home from his
+        // release speed with a tick, the lip says it is already on, and a paused film plays on.
+        if c.judge(v) == .thrown, model.isOnTV(item, source) {
+            HandLog.note("thrown, already on the TV: put back, nothing sent")
+            FlickMeter.shared.released("already", speed: Double(hypot(v.width, v.height)), hand: c.rest)
+            FlickAttempt.released("already", v: v)
+            c.springHome(v) { down() }
+            Haptic.fire(.tick)
+            Hand.shared.sayAlready()
+            if source == .stremio, model.status?.session?.playing == false { model.holdPlay(true); model.key("resume") }
+            return
+        }
         if c.judge(v) == .thrown {
             // The send leaves now, in the touch-up, whatever the drawing does after (rework spec 1202, B-02: sent from the
             // flight's completion, a card whose view went mid-flight, a tab change or an interrupted animation sent
@@ -822,8 +921,9 @@ struct Liftable: ViewModifier {
             func step(_ n: String) { let t = CACurrentMediaTime(); steps.append(String(format: "%@ %.1f", n, (t - t0) * 1000)); t0 = t }
             FlickMeter.shared.released("thrown", speed: Double(hypot(v.width, v.height)), hand: c.rest); step("meter")
             FlickAttempt.lastV = v
+            FlickAttempt.lastFlight = c.flightPlan(v).dur
             FlickAttempt.released("thrown", v: v); step("attempt")
-            model.takeOff(); step("takeoff")
+            model.takeOff(flight: FlickAttempt.lastFlight); step("takeoff")
             send(v); step("send")
             FlickClock.current.mark("sent-in-release")
             let tint = ImageStore.shared.cachedBand(URL(string: item.art)); step("tint")
@@ -870,8 +970,9 @@ private struct HiddenWhileLifted: ViewModifier {
     }
 }
 extension View {
-    func liftable(_ item: MediaItem, _ source: MediaSource, wide: Bool = false, quickUp: Bool = true, onThrow: ((CGSize) -> Void)? = nil) -> some View {
-        modifier(Liftable(item: item, source: source, wide: wide, onThrow: onThrow, quickUp: quickUp))
+    func liftable(_ item: MediaItem, _ source: MediaSource, wide: Bool = false, quickUp: Bool = true, key: String? = nil, face: AnyView? = nil, radius: CGFloat? = nil,
+                  onTap: (() -> Void)? = nil, onThrow: ((CGSize) -> Void)? = nil) -> some View {
+        modifier(Liftable(item: item, source: source, wide: wide, onThrow: onThrow, onTap: onTap, quickUp: quickUp, key: key, face: face, radius: radius))
     }
 }
 
@@ -1070,7 +1171,11 @@ struct HandOverlay: View {
         ZStack {
             if let l = hand.lifted {
                 let c = l.carry ?? hand.liftCarry
-                Art(url: URL(string: l.art)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() }
+                Group {
+                    if let f = l.face { f.background(Color(hex: 0x1F1A2E)) }
+                    else if l.art.isEmpty { CoverFallback(title: l.title, tint: Color(hex: 0x3A3152)) }
+                    else { Art(url: URL(string: l.art)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() } }
+                }
                     .frame(width: l.rect.width, height: l.rect.height)
                     #if os(iOS)
                     .background { if FlickMeter.on { FlickMeter.Probe() } }
