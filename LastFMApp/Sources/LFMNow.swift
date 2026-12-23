@@ -67,16 +67,16 @@ struct WeekGlance: View {
                 VStack(alignment: .leading, spacing: S.inner) {
                     HStack(alignment: .top, spacing: S.figures) {
                         Figure(value: number(p.now), label: "plays so far", size: 30)
-                        let up = p.delta >= 0
-                        VStack(alignment: .leading, spacing: S.pair) {
+                        let against = Against(now: p.now, usual: p.usual)
+                        if against.known { VStack(alignment: .leading, spacing: S.pair) {
                             HStack(spacing: 4) {
-                                Text(up ? "↑" : "↓").font(.zune(.body))
-                                Text("\(Int((abs(p.delta) * 100).rounded()))%").font(.zune(size: 30, .light)).monospacedDigit()
+                                if let arrow = against.arrow { Text(arrow).font(.zune(.body)) }
+                                Text(against.figure).font(.zune(size: 30, .light)).monospacedDigit()
                             }
                             .foregroundStyle(.white)
-                            Text(up ? "more than usual" : "less than usual").font(.zune(.subheadline)).foregroundStyle(S.soft)
+                            Text(against.words).font(.zune(.subheadline)).foregroundStyle(S.soft)
                         }
-                        .accessibilityElement(children: .combine)
+                        .accessibilityElement(children: .combine) }
                         Spacer(minLength: 0)
                     }
                     if !i.week.isEmpty {

@@ -129,6 +129,23 @@ enum HomePictureRule {
     }
 }
 
+// Which way the window lies, from a size a keyboard may have shortened (run 200, folded: with the keyboard up a window of 466 x 678
+// read 466 x 340, wider than tall and short, so the app took the phone for turned sideways, built Windows 8's page and threw
+// the box being typed in away). A keyboard only ever takes height, so what counts is the tallest seen at this width, or the
+// window's own height when that is the same width; a new width (a fold, a turn) starts afresh. As PaneReader does in the shared code.
+struct LiesRule: Equatable {
+    private(set) var width: CGFloat = 0, tallest: CGFloat = 0
+    mutating func see(_ s: CGSize, window: CGSize = .zero) {
+        guard s.width > 1, s.height > 1 else { return }
+        tallest = abs(s.width - width) > 1 ? s.height : max(tallest, s.height)
+        width = s.width
+        if abs(window.width - width) <= 1 { tallest = max(tallest, window.height) }
+    }
+    // Wider than tall; and short with it, the folded phone turned on its side.
+    var sideways: Bool { width > tallest }
+    var short: Bool { sideways && tallest < 500 }
+}
+
 // A turn of the phone (PostureStill): the same window on its other side. A fold changes the display, and its size with it.
 enum TurnRule {
     static func quarter(_ a: CGSize, _ b: CGSize) -> Bool {

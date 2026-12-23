@@ -229,6 +229,11 @@ films_folded() {
   films_typing_ready
   STEPS="aim=lib-search,0.15,0.19:7 shot:4 shot:5 aim=find1,0.4,0.45:1 shot:3 tap=0.895,0.29:2 shot:1 shot:3" film_typed type-search 1 34 -tab 2 -typeDemo glass
   STEPS="aim=tag-field,0.35,0.35:7 shot:4 shot:6 aim=tag-add,0.85,0.35:1 shot:1 shot:3" film_typed type-tag 1 30 -tab 0 -pose tags -typeDemo "night drive"
+  # Folded the keyboard leaves the window wider than tall, which was read as the phone on its side and the page made again without
+  # the box (run 198). The ask at the foot of his page; then search, typed in and swiped away slowly with the keys up, the
+  # library under it on the shelf he left and in its place all the way across.
+  STEPS="aim=ask-field,0.4,0.6:9 shot:4 shot:6 shot:3" film_typed type-ask 1 30 -tab 0 -panel 0 -pose ask -typeDemo "my top song"
+  STEPS="aim=lib-search,0.15,0.19:7 shot:4 shot:5 edgeslow:1 shot:1 shot:3" film_typed search-away 1 28 -tab 2 -typeDemo glass
   STEPS="slow:10 shot:2 fling:2 shot:2 fling:2 shot:2 pull:2 flingback:2 flingback:2" film scroll-now 1 26 -tab 0 -panel 1
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2 flingback:2 flingback:2" film scroll-you 1 30 -tab 0
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2 flingback:2 flingback:2" film scroll-story 1 34 -tab 0 -panel 3
@@ -254,6 +259,9 @@ films_folded() {
   Y=0.6 STEPS="shot:5 side:2 shot:1 hold=0.2,0.41:1 shot:1 shot:1 aim=menu-pin,0.3,0.56:2 shot:1 sideback:2 shot:3" film pin-word 1 24 -hub home
   # The date picker used (#61): a year, a month, a day, then its tick.
   STEPS="shot:6 fling:1 shot:2 tap=0.5,0.62:1 shot:2 shot:2" film date-pick 1 18 -tab 0 -pose date
+  # Dates he chooses, folded (as range-custom-portrait): "from" and its page under the list of stretches, a day, done, the chart
+  # of those days, "any time" again and their report.
+  STEPS="shot:7 slow:1 aim=range-from,0.4,0.67:2 shot:2 tap=0.5,0.62:1 aim=date-done,0.2,0.92:2 shot:2 aim=range-chart,0.2,0.88:1 shot:3 shot:2 aim=any-time,0.25,0.33:1 slow:2 shot:2 aim=range-report,0.5,0.88:1 shot:3 shot:3" film range-custom 1 42 -tab 1 -pose weeks
   # The song on this phone: pause, then next (#70).
   STEPS="shot:6 aim=pause,0.45,0.8:1 shot:2 aim=pause,0.45,0.8:1 shot:2" film transport 1 16 -tab 0 -panel 1 -mockHere YES
   # Rows folded, its place far down kept over a fold (LFMParts.swift; no other film scrolls a list down before the fold):

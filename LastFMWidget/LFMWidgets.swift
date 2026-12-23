@@ -519,9 +519,9 @@ struct PaceBody: View {
                     // One whole line, as the Home Screen's says it ("↑ 15%"); the dashed band beside it is his usual. It was
                     // "15% above usual", which broke after "above" and filled the widget to both edges (the finish pass's
                     // drawing, 12-23: nothing is cut short or broken mid-phrase).
-                    if let p {
-                        Text("\(p.delta >= 0 ? "↑" : "↓") \(Int((abs(p.delta) * 100).rounded()))%").font(.zune(size: 12)).monospacedDigit().lineLimit(1).fixedSize()
-                            .accessibilityLabel(change(p))
+                    if let p, case let a = Against(now: p.now, usual: p.usual), a.known {
+                        Text((a.arrow.map { $0 + " " } ?? "") + a.figure).font(.zune(size: 12)).monospacedDigit().lineLimit(1).fixedSize()
+                            .accessibilityLabel((a.percent == 0 ? "" : a.figure + " ") + a.words)
                     }
                 }
                 if let p { PaceChart(pace: p, line: .white).frame(maxWidth: .infinity) }
@@ -563,20 +563,19 @@ struct PaceBody: View {
             Text(plays.map { $0.formatted() } ?? " ").font(.zune(size: 36, .light)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                 .widgetAccentable()
             Text("plays so far").font(.zune(.caption)).foregroundStyle(WS.soft).lineLimit(1)
-            if let p {
+            if let p, case let a = Against(now: p.now, usual: p.usual), a.known {
                 HStack(spacing: 3) {
-                    Text(p.delta >= 0 ? "↑" : "↓").font(.zune(size: 12))
-                    Text("\(Int((abs(p.delta) * 100).rounded()))%").font(.zune(size: 17, .medium)).monospacedDigit()
+                    if let arrow = a.arrow { Text(arrow).font(.zune(size: 12)) }
+                    Text(a.figure).font(.zune(size: 17, .medium)).monospacedDigit()
                 }
                 .padding(.top, 4)
-                if caption { Text(p.delta >= 0 ? "more than usual" : "less than usual").font(.zune(.caption)).foregroundStyle(WS.soft).lineLimit(1) }
+                if caption { Text(a.words).font(.zune(.caption)).foregroundStyle(WS.soft).lineLimit(1) }
             }
             if family != .systemMedium, entry.stale, let s = entry.seen {
                 Text(lastSeen(s, now: entry.date)).font(.zune(.caption2)).foregroundStyle(WS.soft).lineLimit(1).minimumScaleFactor(0.8)
             }
         }
     }
-    private func change(_ p: WPace) -> String { "\(Int((abs(p.delta) * 100).rounded()))% \(p.delta >= 0 ? "above" : "below") usual" }
 }
 
 // MARK: Top artist this week

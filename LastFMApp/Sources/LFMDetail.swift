@@ -972,14 +972,16 @@ struct TrackPage: View {
             // it said "Now playing" with live bars long after the song had ended.
             let live = s.nowPlaying && !Store.shared.trouble && Store.shared.nowPlaying.map { Names.now($0.artist) == Names.now(s.artist) && $0.title == s.title } == true
             if live || s.date != nil {
-                HStack(spacing: 7) {
+                // (Two lines where the column is narrow: folded "played today at…" lost its time beside the strip, every song opened
+                // from History; run 198.)
+                Group {
                     if live {
                         Text("now playing")
                     } else if let d = s.date {
                         Text("played \(dayName(d) == "today" ? "today" : dayName(d) == "yesterday" ? "yesterday" : dayName(d).lowercased()) at \(d.formatted(date: .omitted, time: .shortened).plainSpaces)")
                     }
                 }
-                .font(.zune(size: 18)).foregroundStyle(Z.subtle).padding(.top, S.pair)
+                .font(.zune(size: 18)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).padding(.top, S.pair)
             }
         }
     }
@@ -1066,6 +1068,9 @@ struct MoreText: View {
         }
         .buttonStyle(Tilt())
         .allowsHitTesting(cut || more)
+        // Words to read keep clear of the strip all the way down: scrolled, seven of their lines lost their ends under the clock
+        // and Back (folded, run 198).
+        .clearOfStrip()
     }
 }
 
