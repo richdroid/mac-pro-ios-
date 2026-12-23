@@ -79,6 +79,7 @@ struct RootView: View {
         #if os(iOS)
         HitchLog.shared.start()
         #endif
+        PressPose.start(model)
         guard let pose = UserDefaults.standard.string(forKey: "pose") else { return }
         if pose == "shelf" { return } // the shelf films land a finger on Watch themselves (tv-flick workflow)
         // Words typed into the Apps page's search: the keyboard up, as it is when he types them.
@@ -1840,7 +1841,8 @@ struct RemoteTab: View {
             } label: {
                 // The whole ring is the key: the glyph over the words, never cut. "Waking the TV…" with the light running round
                 // it after a press; still asleep 10 s on, it says so (tv-pass-1122).
-                let waking = wakeWords == .waking, stuck = wakeWords == .stuck
+                // Asked on by the power key by the Remote's name too: one state, said in both places.
+                let waking = wakeWords == .waking || model.powerAsk?.on == true, stuck = !waking && wakeWords == .stuck
                 Group {
                     GeometryReader { g in
                         let d = min(g.size.width, g.size.height)
@@ -2211,13 +2213,16 @@ struct RemoteTab: View {
     // What's on, written on the picture: its name and line at the top, the bar with its times at the foot. Not while typing.
     @ViewBuilder func pictureWords(bar: Bool) -> some View {
         let now = TVNow.read(model)
-        let named = [.video, .music, .starting].contains(now.kind) && !dark
+        // Going to sleep by the power key, that is what's written, whatever was on ("Turning off…").
+        let goingOff = model.powerAsk?.on == false
+        let named = ([.video, .music, .starting].contains(now.kind) || goingOff) && !dark
         ZStack {
             if named {
                 // The words change with the picture, not before it: "Heat" and its times were written over the last show's art
                 // while Heat's poster loaded (gate A on r8, A: 21.645 s upright, 26.303 s folded). Held while the picture
                 // waits for its new art (PictureTurn), at most 1.5 s.
-                HeldWords(title: now.title, line: model.status?.session?.episodeLine ?? now.line)
+                HeldWords(title: now.title, line: goingOff ? nil : model.status?.session?.episodeLine ?? now.line)
+                .skipDim(now.kind == .music)
                 .foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 4)
                 .padding(.horizontal, 14).padding(.top, 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -4688,15 +4693,18 @@ struct RemotePowerKey: View {
     @Environment(TVModel.self) private var model
     @Environment(\.paneLayout) private var panes
     var body: some View {
-        do {
-            let asleep = model.status?.screen == "asleep"
-            Button { model.tick(); model.key(asleep ? "wake" : "sleep") } label: {
-                Image(systemName: "power").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 44, height: 44).background(.white.opacity(0.12), in: Circle()).contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(asleep ? "Wake the TV" : "Put the TV to sleep")
+        let off = model.status.map(TVModel.isOff) ?? false
+        let ask = model.powerAsk
+        Button { model.pressPower() } label: {
+            Image(systemName: "power").font(.system(size: 17, weight: .semibold)).foregroundStyle(ask == nil ? .white : TVLook.accent)
+                .frame(width: 44, height: 44).background(.white.opacity(0.12), in: Circle()).contentShape(Circle())
+                // The light round it from the press until the TV agrees, as round the pad's Wake key. Inside its edge: the
+                // system's top bar cuts what runs past an item.
+                .overlay { if ask != nil { LoadingRing(radius: 20).padding(2).transition(.opacity) } }
+                .animation(.easeOut(duration: 0.15), value: ask)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(ask.map { $0.on ? "Waking the TV" : "Turning the TV off" } ?? (off ? "Wake the TV" : "Put the TV to sleep"))
     }
 }
 
@@ -4798,6 +4806,46 @@ struct MotionProbe: UIViewRepresentable {
     }
 }
 #endif
+
+// A skipped song's name, dimmed from the press until the TV names the next one (TVModel.skipping).
+private struct SkipDim: ViewModifier {
+    @Environment(TVModel.self) private var model
+    let on: Bool
+    func body(content: Content) -> some View {
+        let dim = on && model.skipping != nil
+        content.modifier(TurnOpacity(p: dim ? 0.4 : 1)).animation(.easeOut(duration: dim ? 0.12 : 0.25), value: dim)
+    }
+}
+extension View { func skipDim(_ on: Bool = true) -> some View { modifier(SkipDim(on: on)) } }
+
+// The build's presses ("-press next@9,power@14"): each calls exactly what its key calls, that many seconds after launch.
+// Never on his phone: only with the argument.
+@MainActor enum PressPose {
+    private static var run = false
+    static func start(_ model: TVModel) {
+        guard !run, let line = UserDefaults.standard.string(forKey: "press") else { return }
+        run = true
+        for step in line.split(separator: ",") {
+            let p = step.split(separator: "@")
+            guard p.count == 2, let at = Double(p[1]) else { continue }
+            let what = String(p[0])
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(at * 1_000_000_000))
+                PicLog.note("press \(what)")
+                switch what {
+                case "next", "previous": model.key(what)
+                case "power": model.pressPower()
+                case "play": model.togglePlay(shown: model.shownPlaying(model.videoIsCurrent ? model.status?.session?.playing : model.nowMusic.flatMap(model.songPlaying)))
+                case "shuffle": QueueStore.shared.setShuffle(!QueueStore.shared.shuffle)
+                case "remove": QueueStore.shared.remove(0)
+                case "addnext": QueueStore.shared.add(MediaItem(title: "Sample Album", subtitle: "Sample Artist", art: "", id: "sample", kind: "album"), next: true)
+                case "setting": NotificationCenter.default.post(name: ManageStore.pressSetting, object: nil)
+                default: break
+                }
+            }
+        }
+    }
+}
 
 extension View {
     // A transport key with nothing on to control: in its place, dimmed, not pressable, not read out.

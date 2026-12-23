@@ -30,22 +30,31 @@ final class SeekQueue: ObservableObject {
     private var chain: Task<Void, Never>?
     private var spin: Task<Void, Never>?
     private static let hold: TimeInterval = 3
+    // Start over is on its way (up to a minute on a slow TV): the bar stays at the start until the player answers. Held for
+    // 3 s only, it went back to the old spot and then to the start again (audit 12-22, item 14).
+    private var waiting = false
     private static func key(_ s: TVStatus.Session?) -> String { s?.description.joined(separator: "\n") ?? "" }
     // How far the bar is ahead of where the TV is known to be, in ms.
     func offset(for s: TVStatus.Session?) -> Double { Self.key(s) == film ? Double(pending) * 10000 : 0 }
     // The player's own answer, carried on while it plays, for as long as it's held.
     func held(for s: TVStatus.Session?, at date: Date) -> Double? {
-        guard Self.key(s) == film, let a = adopted, date.timeIntervalSince(a.at) < Self.hold else { return nil }
+        guard Self.key(s) == film, let a = adopted else { return nil }
+        if waiting { return a.ms }
+        guard date.timeIntervalSince(a.at) < Self.hold else { return nil }
         return a.ms + (s?.playing == true ? date.timeIntervalSince(a.at) * 1000 : 0)
     }
     // A jump to a spot, answered by the TV with where it landed.
-    func adopt(_ ms: Double, for s: TVStatus.Session?) {
+    // `untilAnswered`: asked for, not answered yet; held still until adopt or letGo says otherwise.
+    func adopt(_ ms: Double, for s: TVStatus.Session?, untilAnswered: Bool = false) {
         let k = Self.key(s)
         if k != film { reset(k) }
+        waiting = untilAnswered
         adopted = (ms, Date())
     }
+    // The asked-for spot never came: the bar goes back to where the TV says it is, at once.
+    func letGo() { if waiting { waiting = false; adopted = nil } }
     private func reset(_ k: String) {
-        film = k; pending = 0; unsent = 0; generation += 1; adopted = nil
+        film = k; pending = 0; unsent = 0; generation += 1; adopted = nil; waiting = false
         spin?.cancel(); spinning = false
     }
     func add(_ step: Int, for s: TVStatus.Session?, model: TVModel) {
@@ -98,6 +107,7 @@ final class SeekQueue: ObservableObject {
                     model.say("Couldn’t move it")
                 } else if let ms = (answer?["position"] as? NSNumber)?.doubleValue {
                     // Where it landed, and this send's taps let go, together. Later taps stay on top of it.
+                    self.waiting = false
                     self.adopted = (ms, Date())
                     self.pending -= n
                     Task { await model.load() }
@@ -592,16 +602,18 @@ enum StremioBack {
             return
         }
         // The bar is at the start the moment it's pressed, and held there until the player says where it landed.
-        q.adopt(0, for: s)
+        q.adopt(0, for: s, untilAnswered: true)
         Task {
             do {
                 let d = try await TVBridge.post("player-seek-to", ["ms": 0], timeout: 60)
                 if let ms = ((try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["position"] as? NSNumber)?.doubleValue { q.adopt(ms, for: s) }
             } catch {
+                q.letGo()
                 Haptic.fire(.fail)
                 model.say("Couldn’t go back to the start")
             }
             await model.load()
+            q.letGo()
         }
     }
 }

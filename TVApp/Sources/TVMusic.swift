@@ -135,7 +135,7 @@ struct MusicTab: View {
                     // The kept song at full strength from the first frame unless the kept reading is truly old, as the Remote's
                     // kept picture (437a495; gate A on r9, note: the cover brightened from dim over 10.65-10.96 s).
                     songCover(m, queue: q).opacity(ended ? 0.45 : stale && !model.keptFresh ? 0.6 : 1)
-                    titles(m.title, [m.artist, m.album], caption: ended ? "Last played" : nil)
+                    titles(m.title, [m.artist, m.album], caption: ended ? "Last played" : nil).skipDim()
                     PlayModes(keys: [.upNext], size: MusicTransport.mode)
                     // One size of keys sideways in both places: smaller beside the cover and full size under the names, they
                     // were laid out afresh at the open and ⏯'s glyph was drawn twice, offset, as the two sizes crossfaded (gate

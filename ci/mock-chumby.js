@@ -933,7 +933,7 @@ function chumbyScene(q, s) {
 function tvPose(q, s) {
   const fs = require('fs');
   const json = v => { s.setHeader('content-type', 'application/json'); s.end(typeof v === 'string' ? v : JSON.stringify(v)); return true; };
-  const scene = (q.url.match(/^\/(tour|flickstream|blankbanner|cold|rtvoff|rtvwaking|rtvawayfilm|rtvaway|rcecoff|rasleep|roffline|ryoutubebare|ryoutube|rmintplain|rmidturn|rmint|rcycle|ridle|repisode|rfilm|rjoin|rstall|rnoruntime|realscrub|reallong|real|live|fnormal|fslow|ffail|foffline|falready|fbridgeon|fjoined|slowhome|slowdev|outage|fslowlist|freal|wsparse)(?=\/)/) || [])[1];
+  const scene = (q.url.match(/^\/(tour|flickstream|blankbanner|cold|rtvoff|rtvwaking|rtvawayfilm|rtvaway|rcecoff|rasleep|roffline|ryoutubebare|ryoutube|rmintplain|rmidturn|rskip|rpressfail|rpowerstuck|rpower|rsongend|rmint|rcycle|ridle|repisode|rfilm|rjoin|rstall|rnoruntime|realscrub|reallong|real|live|fnormal|fslow|ffail|foffline|falready|fbridgeon|fjoined|slowhome|slowdev|outage|fslowlist|freal|wsparse)(?=\/)/) || [])[1];
   if (scene) q.url = q.url.slice(scene.length + 1);
   const path = q.url.split('?')[0], query = new URL(q.url, 'http://x').searchParams;
   // /rmidturn (r26, gate A on r25: the mid-turn wait never logged): Heat, then the song for one reading only, then the home
@@ -945,6 +945,44 @@ function tvPose(q, s) {
   // reading is always Heat; the song comes on the first reading 6.5 s after that, past the launch's prewarms and stalls
   // (3.5-5 s after the first reading on CI), and is answered once; every reading after it is the home screen.
   if (scene === 'rmidturn' && path === '/reset') { tvPose.midturn = { first: 0, phase: 0 }; return json({ ok: true }); }
+  // Round 31, a press and its answer (GET /<scene>/reset first; the app's "-press next@9" presses):
+  //   /rskip        Mint playing, its clock running; next and previous change the song 2 s after each key.
+  //   /rpressfail   the same song with every key, queue edit and TV setting refused after 0.4 s.
+  //   /rpower       a film playing; sleep and wake take effect 2.5 s after the key.
+  //   /rpowerstuck  the same, the key taken and the TV never going to sleep.
+  //   /rsongend     Mint playing behind the home screen, 12 s from its end on the first reading, that same reading ever
+  //                 after: the song runs out by the clock alone, and the face must turn whole.
+  if (/^r(skip|pressfail|power|powerstuck|songend)$/.test(scene || '')) {
+    if (path === '/reset' || !tvPose.press || tvPose.press.scene !== scene) tvPose.press = { scene, song: 0, began: Date.now() - 40000, asleep: false, home: false, first: 0 };
+    if (path === '/reset') return json({ ok: true });
+    const st = tvPose.press, now = Date.now();
+    if (q.method === 'POST' && scene === 'rpressfail' && /\/(key|queue-op|setting)$/.test(path)) { q.resume(); setTimeout(() => { s.statusCode = 503; json({ error: 'refused' }); }, 400); return true; }
+    if (q.method === 'POST' && path === '/api/tv/key') {
+      let b = ''; q.on('data', c => b += c); q.on('end', () => {
+        let k = ''; try { k = JSON.parse(b).key; } catch {}
+        if (k === 'next' || k === 'previous') setTimeout(() => { st.song = Math.max(0, st.song + (k === 'next' ? 1 : -1)); st.began = Date.now(); }, 2000);
+        if (scene === 'rpower' && (k === 'sleep' || k === 'wake')) setTimeout(() => { st.asleep = k === 'sleep'; st.home = true; }, 2500);
+        json({ ok: true });
+      });
+      return true;
+    }
+    if (path === '/api/tv/status') {
+      const v = JSON.parse(tvStatus);
+      if (/^rpower/.test(scene)) {
+        delete v.music;
+        if (st.home) { v.app = 'com.google.android.tvlauncher'; if (st.asleep) v.screen = 'asleep'; }
+        else { v.app = 'com.stremio.one'; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Heat'], position: 3000000 + (now - st.began), sampledAt: now, duration: 10200000, canSeek: true, art: tvBase + '/poster.png' }; }
+      } else if (scene === 'rsongend') {
+        st.first = st.first || now;
+        v.app = 'com.google.android.tvlauncher';
+        v.music = { ...v.music, position: 168000, duration: 180000, sampledAt: st.first };
+      } else {
+        v.app = 'com.codex.musicwebtv';
+        v.music = { ...v.music, title: ['Sample Song', 'Second Song', 'Third Song', 'Fourth Song'][st.song % 4], art: tvBase + '/art' + (st.song % 3) + '.png', position: now - st.began, sampledAt: now };
+      }
+      return json(v);
+    }
+  }
   if (scene === 'real') { tvReal.known = false; tvReal.long = false; return tvReal(q, s, path, query, json); }
   // The same show with a name that takes two lines and words that run past every reserve: the cut description (faded,
   // "More") and, open flat, the poster's budget under a two-line name with "On the TV" at the foot.
