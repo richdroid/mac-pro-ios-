@@ -165,9 +165,6 @@ struct Profile: Sendable, Equatable {
         // The backdrops' baked looks for what's shown, off the main thread: ready before a hub is opened.
         if let r = hero?.art { Task.detached(priority: .utility) { _ = await ArtStore.shared.treated(r, .muted); _ = await ArtStore.shared.treated(r, .duotone)
             await ArtistPhotos.shared.prepare(r.artist, looks: [.muted, .tinted(Self.tint(r))]) } }
-        // The covers of today's wall, decoded off the main thread while the first frame is made, so they're there in it.
-        let wall = ArtWall.gather(recent)
-        Task.detached(priority: .userInitiated) { for r in wall { ArtStore.shared.warm(r, px: [156], backdrop: false) } }
         // The build's mock makes its listening history off the main thread, while the first frame draws.
         if LastFM.shared.mock { Task.detached(priority: .userInitiated) { _ = MockLastFM.shared.profileName } }
         sync.onProgress = { [weak self] in self?.workInsights() }

@@ -118,7 +118,7 @@ struct TroubleNote: View {
                     Text("hide").font(.zune(.subheadline)).foregroundStyle(Z.subtle)
                         .frame(minWidth: 44, minHeight: 32).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Tilt())
                 .accessibilityLabel("Dismiss")
             }
             .padding(.leading, S.inner).padding(.trailing, 6).padding(.vertical, 6)
@@ -231,18 +231,18 @@ struct NowHero: View {
                 }
                 Group {
                     if layout == .wide {
-                        // Open upright: the cover, and beside it his history with the song over its words, the column
-                        // as tall as the cover (it was three lines under 250 pt of nothing; review 2026-11-14, item 20).
-                        HStack(alignment: .top, spacing: S.figures) {
-                            art(s, playing).frame(width: 300)
-                            VStack(alignment: .leading, spacing: S.inner) {
-                                if let d = depth, let ds = depthSong { FigureGrid(items: figures(ds, d, ds.nowPlaying)).contentTransition(.opacity) }
-                                Spacer(minLength: 0)
-                                words(s, playing, line: false).padding(.bottom, 6)
+                        // Open upright: the cover with his history of the song beside it, and under it, on the page's left
+                        // line, the song's name, artist and album across the page (12-23, thing 3: they stood under the
+                        // figures at the right, and the cover had a hole under it).
+                        VStack(alignment: .leading, spacing: S.inner) {
+                            HStack(alignment: .top, spacing: S.figures) {
+                                art(s, playing).frame(width: 300)
+                                Group {
+                                    if let d = depth, let ds = depthSong { FigureGrid(items: figures(ds, d, ds.nowPlaying)).contentTransition(.opacity) }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
                             }
-                            // At least the cover's height, more when the figures need it: held to 300 the column
-                            // overflowed upward and "3rd" sat cut under the pivot's names (run 27).
-                            .frame(minHeight: 300)
+                            words(s, playing, line: false)
                         }
                     } else if layout == .short {
                         HStack(alignment: .bottom, spacing: S.figures) {
@@ -264,8 +264,7 @@ struct NowHero: View {
                 // Zune HD's Now Playing: the artist's name huge and faint, drifting while it plays. A band of its own
                 // under the song, never behind its words (it ran through "Orchard Lights / Velvet Rooms", run 32), and
                 // always whole in its pane. Gone when nothing plays.
-                // Not in the now-playing hub, whose ground already sets the artist in giant capitals (run 61 gate: two
-                // names, colliding).
+                // Not in the now-playing hub, which sets it under the figures itself (NowPlayingHub.hero).
                 if playing && titled {
                     let size: CGFloat = layout == .wide ? 110 : 84
                     MixName(text: s.artist, size: size, moving: !store.trouble)
@@ -356,7 +355,7 @@ struct NowHero: View {
                     if titled { Text("now playing") }
                 } else if playing {
                     // Last.fm gone: what it last said was playing, not live bars over a song that may have ended (run 34).
-                    Text("Last played")
+                    Text("last played")
                 } else {
                     Text("Played \(when(s.date))")
                 }
@@ -415,12 +414,10 @@ struct DaySection: View {
                     let h = g.size.height - 22
                     let unit = min(h / CGFloat(tallest), 9)
                     ZStack(alignment: .topLeading) {
-                        // The hours after dark, a shade lighter behind, so a night owl's evening reads as one stretch.
-                        ForEach(Array(Self.nightRuns(start: start).enumerated()), id: \.offset) { _, run in
-                            Rectangle().fill(.white.opacity(0.04))
-                                .frame(width: CGFloat(run.count) * (w + gap) - gap, height: h + 6)
-                                .offset(x: CGFloat(run.first) * (w + gap), y: -3)
-                        }
+                        // One hairline where the day is now; nothing for the hours not yet lived (12-23, thing 9: a pale box
+                        // stood over the evening, and dots under it, and read as a drawing fault).
+                        Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: h)
+                            .offset(x: min(g.size.width - 1, CGFloat(nowSlot + 1) * (w + gap) - gap / 2))
                         HStack(alignment: .bottom, spacing: gap) {
                             ForEach(0..<24, id: \.self) { k in
                                 column(bySlot[k] ?? [], slot: k, now: nowSlot, unit: unit, width: w, height: h)
@@ -428,7 +425,7 @@ struct DaySection: View {
                         }
                         .frame(height: h, alignment: .bottom)
                         ForEach([0, 6, 12, 18], id: \.self) { k in
-                            Text(Self.hourLabel((start + k) % 24)).font(.zune(.caption2, .medium)).foregroundStyle(S.soft)
+                            Text(Self.hourLabel((start + k) % 24)).font(.zune(.caption2)).foregroundStyle(S.soft)
                                 .fixedSize()
                                 .offset(x: CGFloat(k) * (w + gap), y: h + 6)
                         }
@@ -479,15 +476,6 @@ struct DaySection: View {
         var c = DateComponents(); c.hour = h
         return (Calendar.current.date(from: c) ?? .now).formatted(.dateTime.hour()).plainSpaces
     }
-    // Night: 8 PM to 6 AM, as runs of columns from where his day starts (one run, or two when the day starts at night).
-    static func nightRuns(start: Int) -> [(first: Int, count: Int)] {
-        let night = (0..<24).map { k -> Bool in let h = (start + k) % 24; return h >= 20 || h < 6 }
-        var runs: [(first: Int, count: Int)] = []
-        for k in 0..<24 where night[k] {
-            if let last = runs.last, last.first + last.count == k { runs[runs.count - 1].count += 1 } else { runs.append((k, 1)) }
-        }
-        return runs
-    }
     private func column(_ list: [Scrobble], slot hour: Int, now: Int, unit: CGFloat, width: CGFloat, height: CGFloat) -> some View {
         VStack(spacing: 1.5) {
             if hour == now, let p = Store.shared.nowPlaying {
@@ -501,9 +489,6 @@ struct DaySection: View {
                     .offset(y: landed ? 0 : -height - CGFloat(i) * 6)
                     .opacity(landed ? 1 : 0)
                     .animation(.spring(response: 0.6, dampingFraction: 0.7).delay(Double(hour) * 0.018 + Double(list.count - i) * 0.008), value: landed)
-            }
-            if list.isEmpty && hour > now {
-                Rectangle().fill(.white.opacity(0.12)).frame(width: 3, height: 3)
             }
         }
         .frame(width: width, height: height, alignment: .bottom)
@@ -522,11 +507,11 @@ struct DaySection: View {
                 }
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(list.isEmpty ? "Nothing played" : "\(list.count) \(list.count == 1 ? "play" : "plays")").font(.zune(.subheadline))
+                Text(list.isEmpty ? "nothing played" : "\(list.count) \(list.count == 1 ? "play" : "plays")").font(.zune(.subheadline))
                 Text(list.last.map { "\($0.artist)" } ?? Self.hourLabel(hour)).font(.zune(.footnote)).foregroundStyle(S.soft).lineLimit(1)
             }
             Spacer(minLength: 0)
-            Text(Self.hourLabel(hour)).font(.zune(.subheadline, .medium)).monospacedDigit().foregroundStyle(S.soft)
+            Text(Self.hourLabel(hour)).font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft)
         }
         .padding(10)
         .wpButton()
@@ -564,18 +549,20 @@ struct RecentSection: View {
         let groups = Dictionary(grouping: all) { Calendar.current.startOfDay(for: $0.date ?? Clock.now) }
         let days = groups.keys.sorted(by: >)
         let lastID = store.recent.last?.id
+        let high = Set(days.first.map { items(groups[$0] ?? []).prefix(3).map(\.id) } ?? [])
         LazyVStack(alignment: .leading, spacing: 0) {
-            SectionHead(text: skipFirst ? "earlier" : "recent", restatesHub: true).padding(.bottom, S.head)
+            // ("recent" stood here under "all plays" and over "today": three heads for one list.)
+            if skipFirst { SectionHead(text: "earlier", restatesHub: true).padding(.bottom, S.head) }
             ForEach(days, id: \.self) { day in
-                Text(dayName(day)).font(.zune(.headline)).foregroundStyle(S.soft)
-                    .padding(.top, day == days.first ? 0 : S.inner).padding(.bottom, S.pair)
+                Text(dayName(day)).font(.zune(size: 25.333, .light)).foregroundStyle(Z.subtle)
+                    .padding(.top, day == days.first ? 0 : S.section).padding(.bottom, S.row / 2)
                 ForEach(items(groups[day] ?? [])) { item in
                     switch item {
                     case .one(let s):
-                        TrackRow(s: s).onAppear { if s.id == lastID { Task { await store.loadMore() } } }
+                        TrackRow(s: s, high: high.contains(item.id)).onAppear { if s.id == lastID { Task { await store.loadMore() } } }
                     case .run(let r):
                         let on = open.contains(item.id)
-                        RunRow(run: r, open: on) { withAnimation(.smooth(duration: 0.3)) { if on { open.remove(item.id) } else { open.insert(item.id) } } }
+                        RunRow(run: r, open: on, high: high.contains(item.id)) { withAnimation(.smooth(duration: 0.3)) { if on { open.remove(item.id) } else { open.insert(item.id) } } }
                             .onAppear { if r.contains(where: { $0.id == lastID }) { Task { await store.loadMore() } } }
                         if on { ForEach(r) { s in TrackRow(s: s).padding(.leading, S.gap).transition(.opacity) } }
                     }
@@ -591,37 +578,18 @@ struct RecentSection: View {
 struct RunRow: View {
     let run: [Scrobble]        // newest first
     let open: Bool
+    var high = false
+    @Environment(\.pageWidth) private var pageWidth
+    @Environment(\.w8Section) private var w8
     let toggle: () -> Void
     var body: some View {
         if let newest = run.first, let oldest = run.last {
             Button(action: toggle) {
-                HStack(spacing: S.gap) {
-                    ArtView(newest.art, px: 156, corner: 6).frame(width: S.art)
-                    // The time beside the names when all of them fit whole; when narrow (folded, "Velvet Ro… / 6 songs
-                    // · O…" beside "9:20 PM – 9:38 PM", run 32) it goes on a line of its own under them, and the names
-                    // take two lines before they're ever cut.
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: S.gap) {
-                            VStack(alignment: .leading, spacing: S.pair / 2) {
-                                Text(newest.album).font(.zune(.title3)).foregroundStyle(.white).lineLimit(1)
-                                Text("\(run.count) songs · \(newest.artist)").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1)
-                            }
-                            .fixedSize()
-                            Spacer(minLength: 8)
-                            Text(Self.span(oldest.date, newest.date)).font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft).fixedSize()
-                        }
-                        VStack(alignment: .leading, spacing: S.pair / 2) {
-                            Text(newest.album).font(.zune(.title3)).foregroundStyle(.white).lineLimit(2)
-                            Text("\(run.count) songs · \(newest.artist)").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft).lineLimit(2)
-                            Text(Self.span(oldest.date, newest.date)).font(.zune(.subheadline)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.85)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    // WP's words, not iOS's disclosure arrow (fidelity-audit-1214 F18).
-                    Text(open ? "less" : "more").font(.zune(size: 18)).foregroundStyle(Z.subtle)
+                // The same row as a song's (PlayedRow), its songs and their time on the line, WP's word at its end.
+                PlayedRow(title: newest.album, line: "\(run.count) songs · " + (pageWidth >= 560 || w8 ? newest.artist : Self.span(oldest.date, newest.date)),
+                          mark: pageWidth >= 560 && !w8 ? Self.span(oldest.date, newest.date) : nil, more: open ? "less" : "more", high: high) {
+                    ArtView(newest.art, px: 156, corner: 6)
                 }
-                .padding(.vertical, S.row / 2)
-                .contentShape(Rectangle())
             }
             .buttonStyle(Press())
             .accessibilityElement(children: .combine)
@@ -639,36 +607,16 @@ struct RunRow: View {
 }
 
 struct TrackRow: View {
-    @Environment(\.w8Section) private var w8
     let s: Scrobble
-    @Environment(\.openRoute) private var open
+    var high = false
     var body: some View {
-        Button { if PinMenu.shared.swallowsTap() { return }; open(Go(route: .track(s), zoom: "recent|\(s.id)")) } label: {
-            HStack(spacing: S.gap) {
-                ArtView(s.art, px: 156, corner: 6).frame(width: ListItem.art(w8)).zoomSource("recent|\(s.id)")
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85)
-                    Text(s.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if Loves.shared.loved(s.artist, s.title, fallback: s.loved) { Image(systemName: "heart.fill").font(.zune(.footnote)).foregroundStyle(S.accent).accessibilityLabel("Loved") }
-                Text(s.date?.formatted(date: .omitted, time: .shortened).plainSpaces ?? "").font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle)
+        // Opened as every other row is (Opens): a swipe's lift opens nothing, and press and hold has "love" and "pin to start"
+        // (fable-audit-1209 fix 7; 12-08 pinning from the thing's own menu).
+        Opens(route: .track(s), zoom: "recent|\(s.id)") {
+            PlayedRow(title: s.title, line: s.artist, mark: s.nowPlaying ? "now" : s.date?.formatted(date: .omitted, time: .shortened).plainSpaces,
+                      loved: Loves.shared.loved(s.artist, s.title, fallback: s.loved), high: high) {
+                ArtView(s.art, px: 156, corner: 6).zoomSource("recent|\(s.id)")
             }
-            .padding(.vertical, S.row / 2)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(Press())
-        // Press and hold: "love" and "pin to start" (fable-audit-1209 fix 7; 12-08 pinning from the thing's own menu).
-        .pinsToStart(.page(Route.track(s).pin())) {
-            HStack(spacing: S.gap) {
-                ArtView(s.art, px: 156, corner: 6).frame(width: ListItem.art(w8))
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85)
-                    Text(s.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-            }
-            .padding(.vertical, S.row / 2)
         }
         .accessibilityElement(children: .combine)
     }

@@ -14,6 +14,7 @@ struct ReportPage: View {
         var artists: [Entry] = [], albums: [Entry] = [], tracks: [Entry] = []
         var distinct = (artists: 0, albums: 0, tracks: 0)
         var busiest: (day: Date, plays: Int)?
+        var days = 1
     }
     private var store: Store { Store.shared }
     private var name: String { span?.name ?? (days == 7 ? "this week" : "this month") }
@@ -24,10 +25,14 @@ struct ReportPage: View {
         // one open-flat page in the phone's language, small capitals over a pivot title).
         if pane { hub } else { phone }
     }
+    private var nothing: some View {
+        Text(HistorySync.shared.complete ? "You played nothing in these days." : "Ready once your history is read.")
+            .font(.zune(size: 25.333, .light)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true).padding(.horizontal, S.margin)
+    }
     private var hub: some View {
         W8Hub(title: name, sections: [
             Panel(0, "overview") {
-                if let r { FigureGrid(items: figures(r), size: 40).padding(.horizontal, S.margin) } else { WPDots().padding(.horizontal, S.margin) }
+                if let r, r.plays == 0 { nothing } else if let r { FigureGrid(items: figures(r), size: 40).padding(.horizontal, S.margin) } else { WPDots().padding(.horizontal, S.margin) }
             },
             Panel(1, "top") {
                 if let r {
@@ -59,7 +64,7 @@ struct ReportPage: View {
                     // before it would be cut (run 174 review, #52: "the past 3 d" still cut at the strip at 70 %).
                     HubTitle(text: name, size: 72, least: 0.52)
                 }
-                if let r {
+                if let r, r.plays == 0 { nothing } else if let r {
                     FigureGrid(items: figures(r), size: 40).clearOfStrip().padding(.horizontal, S.margin)
                     lead("artist", r.artists.first)
                     lead("album", r.albums.first)
@@ -88,13 +93,15 @@ struct ReportPage: View {
         var out: [(String, String)] = [(number(r.plays), "plays")]
         if r.before > 0 {
             let p = Int((Double(r.plays - r.before) / Double(r.before) * 100).rounded())
-            out.append(((p >= 0 ? "↑ " : "↓ ") + "\(abs(p))%", "vs the " + spanWord + " before"))
+            out.append(((p >= 0 ? "+" : "−") + "\(abs(p))%", "on the " + (r.days == 1 ? "day" : spanWord) + " before"))
         }
-        if let s = r.secs { out.append(("\(s / 3600) h", "listening")) }
-        out.append((number(r.distinct.artists), "artists"))
-        out.append((number(r.distinct.albums), "albums"))
-        out.append((number(r.distinct.tracks), "songs"))
-        if let b = r.busiest { out.append((b.day.formatted(.dateTime.weekday(.wide)).lowercased(), "busiest day, \(number(b.plays)) plays")) }
+        if let s = r.secs { out.append((s >= 3600 ? "\(number(s / 3600)) h" : "\(max(1, s / 60)) min", "listening")) }
+        if let b = r.busiest { out.append((b.day.formatted(.dateTime.weekday(.wide)).lowercased(), b.plays < 1000 ? "busiest, \(plays(b.plays))" : "busiest, \(number(b.plays))")) }
+        out.append((number(r.distinct.artists), r.distinct.artists == 1 ? "artist" : "artists"))
+        out.append((number(r.distinct.albums), r.distinct.albums == 1 ? "album" : "albums"))
+        out.append((number(r.distinct.tracks), r.distinct.tracks == 1 ? "song" : "songs"))
+        // An eighth, so the figures fill their rows in every posture (they were seven: "monday" stood on a row of its own).
+        if out.count % 2 == 1, r.days > 1 { out.insert((number(Int((Double(r.plays) / Double(r.days)).rounded())), "plays a day"), at: min(1, out.count)) }
         return out
     }
     // The one that led, large: its cover, its name, his plays.
@@ -109,7 +116,7 @@ struct ReportPage: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(e.title).font(.zuneLower(size: 30)).foregroundStyle(.white).lineLimit(2)
                             if what != "artist" { Text(e.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1) }
-                            Text("\(number(e.plays)) plays").font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85))
+                            Text(plays(e.plays)).font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85))
                         }
                         Spacer(minLength: 0)
                     }
@@ -132,6 +139,7 @@ struct ReportPage: View {
         x.tracks = await db.top(.tracks, from: from, to: to, limit: 1, median: median)
         let t = await db.time(from: from, to: to)
         x.plays = t.plays
+        x.days = dayCount
         x.secs = HistoryDB.listening(plays: t.plays, secs: t.secs, known: t.known, median: median)
         x.before = await db.between(prev, from)
         x.distinct = await db.distinct(from: from, to: to)

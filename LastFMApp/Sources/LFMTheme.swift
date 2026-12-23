@@ -274,20 +274,21 @@ struct Backdrop: View {
                         // The new picture fades in over the old, which stays whole until it has (both fading at once showed
                         // the black under them: run 107, upright).
                         .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: 0.05).delay(Ground.fade))))
-                    // Darkest across the top, where the small capitals and names sit over the cover's own lettering.
-                    // The top tenth nearly black: a cover's own title, cropped by the screen's top edge, read as stray
-                    // letters over the capitals ("…rizons", run 63 gate).
-                    LinearGradient(stops: [.init(color: .black.opacity(0.92 + dim), location: 0),
-                                           .init(color: .black.opacity(0.8 + dim), location: 0.09),
-                                           .init(color: .black.opacity(0.55 + dim), location: 0.2),
-                                           .init(color: .black.opacity(0.62 + dim), location: 0.45),
-                                           .init(color: .black.opacity(0.84), location: 0.8),
-                                           // The cover's own title at its foot, grown to the screen, read as ghost letters
-                                           // bottom-left (run 142 lfm-discover: "Mo…ings"): nearly black at the very foot.
-                                           .init(color: .black.opacity(0.95), location: 1)],
+                    // One even wash, a little deeper at the top (the small capitals, the clock) and toward the foot (the lists).
+                    // It was all but black across the top and at the foot to bury the cover's own title; the title is taken
+                    // out of the picture itself now (ArtStore.calm).
+                    LinearGradient(stops: [.init(color: .black.opacity(min(1, 0.7 + dim)), location: 0),
+                                           .init(color: .black.opacity(min(1, 0.58 + dim)), location: 0.2),
+                                           .init(color: .black.opacity(min(1, 0.62 + dim)), location: 0.45),
+                                           .init(color: .black.opacity(0.8), location: 0.8),
+                                           .init(color: .black.opacity(0.88), location: 1)],
                                    startPoint: .top, endPoint: .bottom)
                 }
             }
+            // Pinned to the top left, as now playing's is (12-23, thing 1: a black band 17 pt wide down the right edge of every
+            // hub upright, 24 pt folded): the picture is larger than the screen, so the stack grew to it and was centred,
+            // which pulled the whole ground 213 pt left and its right edge short of the screen's.
+            .frame(width: g.width, height: g.height, alignment: .topLeading)
         }
         .accessibilityHidden(true)
         .allowsHitTesting(false)
@@ -354,16 +355,16 @@ struct Backdrop: View {
 }
 
 // Zune desktop's Now Playing: the picture of what's on across the whole screen in one colour (a duotone in the cover's
-// own colour, no blur), and over it the artist and album in giant capitals running off the right edge.
+// own colour, no blur). The artist and album in giant capitals over it are gone (12-23, thing 3: they ran through "#412 of
+// your songs" and the song page's "about"; and his "No all caps"): the artist's name has a band of its own on the page,
+// where no words are (NowPlayingHub).
 struct NowBackdrop: View {
     let song: Scrobble?
     var body: some View {
         ScreenBleed { g in
             ZStack(alignment: .topLeading) {
                 Color.black
-                if let s = song {
-                    // The duotone in the cover's own vivid colour, bright (Zune desktop's is a saturated single colour).
-                    let vivid = (ArtStore.shared.palette(s.art) ?? Palette.from(name: s.art.artist + s.art.album)).vivid.color
+                if song != nil {
                     let side = max(g.height, g.width) * 1.05
                     // WP7's now playing (study §2): the artist's photo, one per artist, held while his songs play and
                     // faded to the next artist's once it's ready (Ground.now), never a cover per song. Baked look, no filter.
@@ -381,23 +382,10 @@ struct NowBackdrop: View {
                             .id(pick.ref.key + pick.treat.tag)
                             .transition(.opacity)
                     }
-                    // Darker down the lower half, where the page's figures sit over the giant capitals and the cover's
-                    // own lettering (run 64 shots: "Friday" over "ENDLESS" over the cover's title).
-                    // Darker again under the body text (build 76 notes: hard to read over the capitals folded).
+                    // Darker down the lower half, under the figures and the body text.
                     LinearGradient(stops: [.init(color: .black.opacity(0.45), location: 0), .init(color: .black.opacity(0.25), location: 0.38),
                                            .init(color: .black.opacity(0.62), location: 0.6), .init(color: .black.opacity(0.8), location: 1)],
                                    startPoint: .top, endPoint: .bottom)
-                    // The giant capitals in a band at the foot, clear of the cover above (run 61 gate).
-                    VStack(alignment: .leading, spacing: -24) {
-                        Text(s.artist).font(.zuneCaps(size: 96, .light))
-                        if !s.album.isEmpty { Text(s.album).font(.zuneCaps(size: 96, .light)) }
-                    }
-                    .textCase(.uppercase).lineLimit(1).fixedSize()
-                    // Quieter than the type over it: open upright the page's "about" lay over them and was hard to read (run 63 gate).
-                    // Light and fainter still (run 157 Fable review: the bold capitals collided with the song and figures).
-                    .foregroundStyle(vivid.mix(with: .white, by: 0.5).opacity(0.07))
-                    .padding(.leading, S.margin - 4)
-                    .offset(y: g.height - (s.album.isEmpty ? 1 : 2) * 92 - 60)
                 }
             }
             // Pinned to the top left: the picture is larger than the screen, so the stack grew to it and was centred,
@@ -556,6 +544,54 @@ struct Press: ButtonStyle {
         // Folded and upright WP7's TiltEffect [S4]: the sink and a thumb's tip, no colour change; back 200 ms after release, over
         // 100 ms. Open flat Windows 8.1's pointerDown (97.5 % in 167 ms) and Start's tip toward the finger (W8TiltPress).
         Tilt(depth: depth).makeBody(configuration: configuration)
+    }
+}
+
+// The one short note for any press that didn't go through (Richard, 12-22: "do more polish like that": a press answers at
+// once, says done only when confirmed, and says when it failed; warden #114). Call PressNote.show("Didn't save the love. Try
+// again."). A flat band of the accent across the foot of the screen, WP's toast in its own colour and type; at the foot and
+// not the top, where the clock, Wi-Fi and Back stand in one posture or another. One or two lines, gone by itself after
+// 4.5 s, or at a tap. It fades (WinJS fadeIn 250 ms, fadeOut 167 ms, linear): no source gives the phone's own toast timings.
+@MainActor @Observable final class PressNote {
+    static let shared = PressNote()
+    private(set) var text: String?
+    @ObservationIgnored private var count = 0
+    static func show(_ t: String) { shared.say(t) }
+    static func hide() { withAnimation(.linear(duration: W8.fadeOut)) { shared.text = nil } }
+    private func say(_ t: String) {
+        count += 1
+        let mine = count
+        withAnimation(.linear(duration: W8.fadeIn)) { text = t }
+        #if canImport(UIKit)
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        UIAccessibility.post(notification: .announcement, argument: t)
+        HitchLog.shared.note("note " + t)
+        #endif
+        Task {
+            try? await Task.sleep(nanoseconds: 4_500_000_000)
+            if count == mine { Self.hide() }
+        }
+    }
+}
+// Laid over the whole app once (RootView); it finds the foot itself, whatever the overlay's alignment.
+struct PressNoteBar: View {
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            if let t = PressNote.shared.text {
+                Button { PressNote.hide() } label: {
+                    Text(t).font(.zune(size: 19)).foregroundStyle(.white).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, S.margin).padding(.vertical, 14)
+                        .background { Rectangle().fill(S.accent).ignoresSafeArea(edges: [.bottom, .horizontal]) }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Dismisses the note")
+                .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     }
 }
 

@@ -71,6 +71,13 @@ films_upright() {
   STEPS="shot:4 landscape:6 shot:2 partial:6 shot:2 open:6 shot:2 portrait:6 shot:2" film posture-home-inner 3 44 -hub home
   upright
   STEPS="shot:4 closed:6 shot:2 open:8 shot:2 portrait:6 shot:3" film posture-unfold-home 3 36 -hub home
+  # Now playing with a song on (thing 3, #70): down the page past the figures, the drifting name and the mix, and back.
+  STEPS="shot:7 slow:1 shot:2 fling:1 shot:2 flingback:2 shot:2" film now-scroll-portrait 3 20 -tab 0 -panel 1 -mockHere YES
+  # "send now" (#114): it goes, the list empties and "latest" says scrobbled; then one that fails, with its note.
+  STEPS="shot:5 aim=send-now,0.11,0.63:1 shot:1 shot:2 shot:2" film send-now-portrait 3 14 -hub scrobbling -scrobbleState connected -mockQueue YES
+  STEPS="shot:5 aim=send-now,0.11,0.63:1 shot:1 shot:2 shot:5" film send-fails-portrait 3 18 -hub scrobbling -scrobbleState connected -mockQueue YES -mockSendFail YES
+  # The range picker by a preset (#61): "the past 3 days", charted.
+  STEPS="shot:6 aim=preset-the-past-3-days,0.3,0.34:1 shot:1 shot:3" film range-preset-portrait 3 16 -tab 1 -pose weeks
 }
 
 # Folded, Windows Phone 7 and 8.
@@ -128,6 +135,8 @@ films_folded() {
   STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:2" film reduce-tap 1 16 -tab 1 -kind 0
   STEPS="shot:6 shot:6 shot:6" film reduce-tiles 1 22 -hub home
   xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool false
+  STEPS="shot:5 aim=send-now,0.2,0.9:1 shot:1 shot:2 shot:2" film send-now 1 14 -hub scrobbling -scrobbleState connected -mockQueue YES
+  STEPS="shot:5 aim=send-now,0.2,0.9:1 shot:1 shot:2 shot:5" film send-fails 1 18 -hub scrobbling -scrobbleState connected -mockQueue YES -mockSendFail YES
 }
 
 # Open flat, Windows 8.1.
@@ -161,6 +170,8 @@ films_open() {
   STEPS="shot:6 shot:8" film now-open-drift 3 18 -hub nowPlaying
   X=0.72 STEPS="fling:7 fling:1 shot:2 tap=0.15,0.13:2 shot:2" film top-tap-open 3 18 -tab 1
   STEPS="shot:6 fling:1 shot:2 tap=0.5,0.62:1 shot:2 shot:2" film date-pick-open 3 18 -tab 0 -pose date
+  STEPS="shot:5 aim=send-now,0.17,0.86:1 shot:1 shot:2 shot:2" film send-now-open 3 14 -hub scrobbling -scrobbleState connected -mockQueue YES
+  STEPS="shot:6 aim=preset-the-past-3-days,0.2,0.34:1 shot:1 shot:3" film range-preset-open 3 16 -tab 1 -pose weeks
 }
 
 # A film the app died in (dist/crashed.txt): its reports read while the app is still installed; this posture's crash list

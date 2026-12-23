@@ -30,12 +30,15 @@ struct AnyDays: View {
         VStack(alignment: .leading, spacing: 0) {
             if part == .all { SectionHead(text: "any days").padding(.bottom, S.head) }
             if part != .custom {
-                // His presets (12-16, "Presets + custom"): the rolling ones Charts also has as pivot pages, then the calendar
-                // ones it can't (run 164 review: past day, 12 months and all time were only Charts' pivots).
+                // His presets (12-16, "Presets + custom"), shortest first (12-23: "past day" stood fourth, under "november"):
+                // the rolling ones Charts also has as pivot pages, with the calendar ones it can't have among them.
+                let r = Period.rolling
+                if let day = r.first { rolling(day) }
                 quick("yesterday") { LocalDay.span(LocalDay.today - 1, LocalDay.today - 1, now: now) }
                 quick("the past 3 days") { LocalDay.span(LocalDay.today - 2, LocalDay.today, now: now) }
+                ForEach(Array(r.dropFirst().prefix(2)), id: \.self) { p in rolling(p) }
                 quick(Self.lastMonthName) { LocalDay.lastMonth(now: now) }
-                ForEach(Period.rolling, id: \.self) { p in rolling(p) }
+                ForEach(Array(r.dropFirst(3)), id: \.self) { p in rolling(p) }
             }
             if part != .stretches { custom }
         }
@@ -52,10 +55,20 @@ struct AnyDays: View {
                 dateRow("to", toDay, false)
             }
             HStack(spacing: S.gap) {
-                wordButton("chart") { chart(chosen, name: chosenName) }
-                wordButton("report") { let c = chosen; open.span(c.from, c.to, chosenName) }
+                wordButton("chart") { let n = chosenName; go { chart($0, name: n) } }
+                wordButton("report") { let n = chosenName; go { open.span($0.from, $0.to, n) } }
             }
             .padding(.top, S.head)
+        }
+    }
+    // The days he chose, opened once it's known he played something in them: never an empty chart or a report of noughts.
+    // (A look in his own history, a few milliseconds; while the history is still being read it opens, and says so there.)
+    private func go(_ then: @escaping ((from: Int, to: Int)) -> Void) {
+        let c = chosen
+        Task {
+            if HistorySync.shared.complete, await HistoryDB.pages.between(c.from, c.to) == 0 {
+                PressNote.show("You played nothing then. Try other days.")
+            } else { then(c) }
         }
     }
     private func rolling(_ p: Period) -> some View {
@@ -65,6 +78,7 @@ struct AnyDays: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(Press())
+        .modifier(FilmAim(name: "preset-" + p.name.replacingOccurrences(of: " ", with: "-")))
     }
 
     private var chosen: (from: Int, to: Int) { LocalDay.span(fromDay, toDay, now: now) }
@@ -96,6 +110,7 @@ struct AnyDays: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(Press())
+        .modifier(FilmAim(name: "preset-" + name.replacingOccurrences(of: " ", with: "-")))
     }
 
     // "from dec 3": WP's DatePicker as it sits on a page, its header small and subtle and its value in a box; tapped, WP's
@@ -121,6 +136,7 @@ struct AnyDays: View {
                 .padding(.horizontal, 24).frame(height: 48).wpButton()
         }
         .buttonStyle(Press())
+        .modifier(FilmAim(name: "range-" + word))
     }
 }
 
@@ -182,7 +198,6 @@ struct DatePickPage: View {
                 .buttonStyle(Press())
                 .padding(.horizontal, S.margin)
             }
-            .padding(.top, S.head)
         }
         .background(Color.black)
     }
@@ -195,7 +210,12 @@ struct WPDatePicker: View {
     @Environment(\.pageWidth) private var pageWidth
     // The cell for the page's width (less its margins): the three columns fill it, as the Toolkit's page does (run 164
     // review: upright the picker took three quarters of the width).
-    private var cellGuess: CGFloat { min(210, max(80, (pageWidth - 2 * S.margin - 24) / 3)) }
+    // Folded, a little less than the width, so three rows and "done" under them end on the screen (12-23: run 181 cut "done" at
+    // the foot; the picker starts under Back there, at 229 pt).
+    private var cellGuess: CGFloat {
+        let wide = min(210, max(80, (pageWidth - 2 * S.margin - 24) / 3)), h = Win.bounds.height
+        return pageWidth < 560 && h > 400 ? min(wide, max(80, (h - StripBox.folded - S.section - 48 - S.section - 12) / 3)) : wide
+    }
     // Five rows where they fit under the page's head with "done" still on the screen, else three, the chosen row in the
     // middle either way (upright five 200 pt rows ran the chosen month off the foot: "december" cut).
     private var rows: Int {

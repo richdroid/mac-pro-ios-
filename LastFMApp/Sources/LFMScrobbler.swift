@@ -473,10 +473,27 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     @ObservationIgnored private var sentFrom: Int?
     // When a failed send is tried again (shown in the log's "waiting" list), observed so the line updates.
     private(set) var retryAt: Date? = UserDefaults.standard.object(forKey: "scrobble.retryAt") as? Date
-    // "send now" (warden #96): the back-off waived, everything waiting sent at once.
-    func sendNow() async {
+    // "send now" (warden #96): the back-off waived, everything waiting sent at once. True once nothing that may go is left:
+    // Last.fm took it (or said it has it), never merely asked.
+    func sendNow() async -> Bool {
+        if LastFM.shared.mock { return await mockSend() }
+        // A send already under way is waited for, not mistaken for one that failed.
+        var waits = 0
+        while sending, waits < 150 { try? await Task.sleep(nanoseconds: 200_000_000); waits += 1 }
         retryAt = nil; UserDefaults.standard.removeObject(forKey: "scrobble.retryAt")
         await flush()
+        return ScrobbleRules.batch(queue, now: Int(Date().timeIntervalSince1970)).isEmpty
+    }
+    // The build's film of it: a second's wait, then taken, or (-mockSendFail YES) not.
+    private func mockSend() async -> Bool {
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        if UserDefaults.standard.bool(forKey: "mockSendFail") { retryAt = Clock.now.addingTimeInterval(600); return false }
+        let now = Clock.now.timeIntervalSince1970
+        for p in queue.sorted(by: { $0.started < $1.started }) {
+            log.insert(ScrobbleNote(at: now, played: Double(p.started), artist: p.artist, title: p.title, album: p.album, kind: .scrobbled, how: p.how), at: 0)
+        }
+        queue = []; retryAt = nil
+        return true
     }
     @ObservationIgnored private var failures = UserDefaults.standard.integer(forKey: "scrobble.failures")
     private func failed() {
