@@ -198,7 +198,7 @@ struct SkipButton: View {
                     .frame(maxWidth: .infinity, minHeight: height)
                     .background { if full { MiniGel(night: true) } else { Capsule().fill(.white.opacity(0.22)) } }
             }
-            .buttonStyle(.plain).invalidatableContent().accessibilityLabel(entry.usualText.map { "Back to the usual \($0) alarm" } ?? "Undo the skip")
+            .buttonStyle(.plain).invalidatableContent().accessibilityLabel(entry.usualText.map { entry.moved?.original?.setOnce == true ? "Back to \($0), the time it’s set for" : "Back to the usual \($0) alarm" } ?? "Undo the skip")
         } else if entry.nextAt != nil {
             Button(intent: ChumbyWidgetSkipIntent()) {
                 Label("Skip", systemImage: "forward.end.fill").font(.trebuchet(15, .bold)).foregroundStyle(.white)
@@ -305,7 +305,7 @@ struct AlarmBody: View {
                     } else if entry.moved != nil, let at = entry.nextAt {
                         Text("Just this once").font(.trebuchet(12, .bold)).lineLimit(1)
                         Text(ChumbyEntry.clock(at)).font(.trebuchet(19, .bold)).lineLimit(1).minimumScaleFactor(0.7)
-                        if let u = entry.usualText { Text("usually \(u)").font(.trebuchet(12)).lineLimit(1) }
+                        if let u = entry.usualText { Text("\(entry.moved?.original?.setOnce == true ? "set for" : "usually") \(u)").font(.trebuchet(12)).lineLimit(1) }
                     } else {
                         Text(clock.map { "\($0.0) \($0.1)" } ?? noAlarm).font(.trebuchet(19, .bold)).lineLimit(1).minimumScaleFactor(0.7)
                         if entry.nextAt != nil { ViewThatFits(in: .horizontal) { Text(entry.whenLine).lineLimit(1).fixedSize(); Text(entry.whenText).lineLimit(1) }.font(.trebuchet(12)) }
@@ -438,7 +438,7 @@ struct RemoteBody: View {
                     Button(intent: ChumbyPress("prev")) { face("backward.fill") }.buttonStyle(.plain).accessibilityLabel("Previous widget")
                     // Stop while something plays; otherwise the app, a tap away.
                     if entry.playing {
-                        Button(intent: ChumbyStopMusicIntent()) { face("stop.fill") }.buttonStyle(.plain).accessibilityLabel("Stop music")
+                        Button(intent: ChumbyStopMusicIntent()) { face("stop.fill") }.buttonStyle(.plain).invalidatableContent().accessibilityLabel("Stop music")
                     } else {
                         Link(destination: URL(string: "chumbyapp://tab/0")!) { face("arrow.up.forward.app") }.accessibilityLabel("Open Chumby")
                     }

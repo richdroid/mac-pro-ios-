@@ -80,7 +80,7 @@ seekonly() {
 swiperow() {
   local IFS=$' \t\n' p
   p=$(spot "$1"); [ -n "$p" ] || { echo "no spot $1"; return 1; }
-  set -- $p; $D "$DEVICE" drag $1 $2 $(awk -v x=$1 'BEGIN{print x - 0.3 > 0.03 ? x - 0.3 : 0.03}') $2 0.6
+  set -- $p; $D "$DEVICE" drag $1 $2 $(awk -v x=$1 'BEGIN{print (x - 0.3 > 0.03 ? x - 0.3 : 0.03)}') $2 0.6
 }
 # again LABEL: a tap tried for up to 15 s (a menu's and a question's items reach the tree some seconds after they show).
 again() { local IFS=$' \t\n' k; for k in 1 2 3 4 5 6; do $D "$DEVICE" tap "$1" > /dev/null 2>&1 && { echo "tapped $1 at try $k"; return 0; }; sleep 1; done; echo "no $1 in 6 tries"; return 1; }
@@ -105,17 +105,19 @@ tapspot() {
   $D "$DEVICE" touch $p 0.08
 }
 # typing TEXT: with the keyboard on screen, a key at a time. devicehubctl's own type looks for the space bar, which a web
-# address's keyboard and the number pad don't have.
+# address's keyboard and the number pad don't have. A box that starts a sentence shows its first keys as capitals.
 typing() {
   local IFS=$' \t\n' k i ch
   for k in 1 2 3 4 5; do $D "$DEVICE" tree > $TREE 2>&1; has "${1:0:1}" && break; sleep 1; done
-  for ((i = 0; i < ${#1}; i++)); do ch=${1:$i:1}; $D "$DEVICE" tap "$ch" 2>&1 || { echo "no key $ch on the keyboard"; return 1; }; done
+  for ((i = 0; i < ${#1}; i++)); do ch=${1:$i:1}; $D "$DEVICE" tap "$ch" > /dev/null 2>&1 || $D "$DEVICE" tap "$(printf %s "$ch" | tr a-z A-Z)" 2>&1 || { echo "no key $ch on the keyboard"; return 1; }; done
 }
 # tapback: a real touch on the system's Back, where iOS put it in this posture (-findBack YES).
 tapback() { local IFS=$' \t\n' p c; c=$(caches) && p=$(head -1 "$c/back-at.txt" 2>/dev/null); if [ -z "$p" ] || [ "$p" = none ]; then echo "no back: $p"; return 1; fi; $D "$DEVICE" touch $p 0.08; }
 PORT=9001
 film() {
   local n=$1 d=$2 tail=$3 touches=$4; shift 4
+  # FILMS: only the ones named, e.g. "land-apple land-swipe" (a commit tagged [films land-apple land-swipe]).
+  [ -z "$FILMS" ] || case " $FILMS " in *" ${n%-portrait} "*|*" ${n%-open} "*) ;; *) return 0 ;; esac
   xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/macpro-$n.mp4 > /dev/null 2>&1 & REC=$!
   sleep 3
   xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT -frameLog YES "$@" > /dev/null
@@ -137,6 +139,7 @@ film() {
 }
 shot() {
   local n=$1 d=$2 wait=$3; shift 3
+  [ -z "$FILMS" ] || case " $FILMS " in *" ${n%-portrait} "*|*" ${n%-open} "*) ;; *) return 0 ;; esac
   xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$PORT "$@" > /dev/null
   sleep $wait
   xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n.png > /dev/null 2>&1
@@ -344,14 +347,14 @@ landfilms() {
   PORT=9153 PRE=9 GAP=3 film land-gone$x $d 4 "tap files.folder.Receipts;tap 'files.onmac.setlist.txt';!again 'Open on the Mac'" -tab 5 -pose files
   PORT=9153 PRE=12 GAP=3 film land-speaker$x $d 4 "tap sound.output.hk" -tab 5 -pose sound
   PORT=9153 PRE=10 GAP=3 film land-admin$x $d 4 "!seek 0.3 'Chumby link';tap Restart;!answer 'Restart Chumby link?' Restart" -tab 5 -openLink macproapp://control/startup
-  PORT=9154 PRE=11 GAP=2 film land-message$x $d 4 "tap 'Message the session';!typing run;tap Send;!sleep 28;tap session.putback" -tab 2 -pose session
+  PORT=9154 PRE=11 GAP=2 film land-message$x $d 4 "tap session.message;!typing run;tap Send;!sleep 28;tap session.putback" -tab 2 -pose session
   PORT=9155 PRE=2 film land-door$x $d 72 "" -tab 6
   PORT=9156 PRE=9 GAP=3 film land-apple$x $d 5 "tap apple.signin;tap apple.email;!typing a@b.co;tap apple.password;!typing abcd;tap apple.go" -tab 1
   PORT=9157 PRE=10 GAP=3 film land-check$x $d 16 "!seek 0.3 macos.checknow" -tab 0 -pose macosrow -openLink macproapp://macos
   PORT=9157 PRE=10 GAP=3 film land-storage$x $d 5 "!seek 0.3 upgrade.storage" -tab 5 -pose upgrade-room
   PORT=9001 PRE=10 GAP=3 film land-facts$x $d 3 "!seek 0.3 link.bridge" -tab 5 -openLink macproapp://control/links
   # From the name to the left and no further than half the row: its Delete shows, then is pressed.
-  PORT=9001 PRE=9 GAP=3 film land-swipe$x $d 4 "!seekonly 0.3 logins.fill.Google;!swiperow logins.row.Google;tap Delete" -tab 5 -ciLogins Apple,Google -findBack YES
+  PORT=9001 PRE=9 GAP=3 film land-swipe$x $d 4 "!seekonly 0.3 logins.fill.Google;drag 0.3 0.7 0.3 0.45 0.6;!swiperow logins.row.Google;tap Delete" -tab 5 -ciLogins Apple,Google -findBack YES
   PORT=9001 shot land-idle-note$x $d 11 -tab 6 -pose consoleboard
   PORT=9001
 }

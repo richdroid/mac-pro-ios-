@@ -124,6 +124,7 @@ jobs:
           ditto -x -k MacPro-sim.zip sim-app
           # A commit tagged [link films] films only the Mac in trouble (linkfilms), [land films] only landfilms, whatever the posture.
           case "$MSG" in *"[link films]"*) SET=link ;; *"[land films]"*) SET=land ;; *) SET=all ;; esac
+          export FILMS="$(printf '%s' "$MSG" | sed -nE 's/.*\[films ([^]]*)\].*/\1/p' | head -1)"
           APP=sim-app/MacPro.app bash ci/mp-films.sh ${{ matrix.posture }} $SET
       - name: Publish
         if: always()
@@ -139,7 +140,7 @@ jobs:
           # Any touch that failed, or the grant, fails the posture, with what was on screen instead under each one; and a
           # posture with no pictures is never a success.
           state=${{ job.status }}; [ -s dist/PROBLEMS.txt ] && state=failure
-          n=$(ls dist/*.png 2>/dev/null | wc -l | tr -d ' '); least=40; case "$MSG" in *"[link films]"*|*"[land films]"*) least=12 ;; esac; [ "$n" -lt $least ] && state=failure
+          n=$(ls dist/*.png 2>/dev/null | wc -l | tr -d ' '); least=40; case "$MSG" in *"[link films]"*|*"[land films]"*) least=12 ;; esac; case "$MSG" in *"[films "*) least=1 ;; esac; [ "$n" -lt $least ] && state=failure
           { echo "$GITHUB_SHA $state $POSTURE ($n shots, $(ls dist/*.mp4 2>/dev/null | wc -l | tr -d ' ') films)"; cat dist/PROBLEMS.txt 2>/dev/null; } > status-$POSTURE.txt
           for f in shots-$POSTURE.zip films-$POSTURE.zip logs-$POSTURE.zip status-$POSTURE.txt; do
             for i in 1 2 3; do gh release upload macpro-remote-1214 "$f" --clobber && break; sleep 15; done

@@ -179,7 +179,8 @@ struct SessionTerminal: View {
     var screen: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                Text(text.isEmpty ? " " : text)
+                // Claude's ⏺ comes out as a blue emoji on iOS (film land-message): the plain dot instead.
+                Text(text.isEmpty ? " " : text.replacingOccurrences(of: "⏺", with: "●"))
                     .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(Color(white: 0.92))
                     .textSelection(.enabled)
@@ -301,7 +302,9 @@ struct SessionTerminal: View {
                 }
                 .onDisappear { if typing { TermCache.leftTyping = (key, Date()) } }
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(Color(white: 0.15), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .accessibilityIdentifier("session.message")
+                // The whole box takes the tap, not only its line of text: under the text, so a tap in that still places the cursor.
+                .background { RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(white: 0.15)).onTapGesture { typing = true } }
             Button {
                 let m = message; message = ""
                 send(["text": m], restore: m)

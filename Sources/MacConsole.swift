@@ -1469,7 +1469,7 @@ struct StartupRow: View {
                 if item.running { let w = [item.keepAlive == true ? "Kept running" : nil, item.runAtLoad == true ? "starts at login" : nil].compactMap { $0 }.joined(separator: " · "); if !w.isEmpty { Text(w.prefix(1).uppercased() + w.dropFirst()).font(.footnote).foregroundStyle(.secondary) } }
                 Text(item.label).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 if let p = item.program, !p.isEmpty { Text(p).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(3) }
-                if let pid = item.pid { Text("Process \(pid)").font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
+                if let pid = item.pid { Text(verbatim: "Process \(pid)").font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
             }
             if let outcome { OutcomeLine(result: outcome).padding(.top, 3) }
             OpensInPlace(open && !item.mine && item.command != nil) {

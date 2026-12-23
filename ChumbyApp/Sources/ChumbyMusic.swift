@@ -101,9 +101,10 @@ extension ChumbyModel {
     // What the Mac is playing on the Chumby, asked again; the Now card shows it with its Stop.
     func loadMacPlaying() async {
         // Not while a song is starting: the Mac says "nothing yet" for those seconds, and the card would flicker.
-        guard MacMusic.reachable, macStarting == nil else { return }
+        guard MacMusic.reachable, macStarting == nil, musicStop == nil else { return }
         let now = await MacMusic.now()
-        if macStarting == nil, now != macPlaying { withAnimation(.snappy) { macPlaying = now } }
+        // nor while it is being stopped: an answer from just before the Stop would bring the song back
+        if macStarting == nil, musicStop == nil, now != macPlaying { withAnimation(.snappy) { macPlaying = now } }
     }
     // A song chosen: shown on the Now card at once as starting, since the Mac takes about a quarter of a minute to get
     // it playing on the Chumby. When it is, the card has its Stop; when it couldn't, the card goes back to what was
@@ -112,7 +113,7 @@ extension ChumbyModel {
         tick()
         letGo("macmusic")
         let it = MacPlaying(name: song.name, artist: song.artist, album: song.album)
-        withAnimation(.snappy) { macStarting = it }
+        withAnimation(.snappy) { macStarting = it; musicStop = nil }
         Task {
             // Only the newest pick's answer counts: a second song chosen while the first was still starting must not be
             // named, or called failed, by the first one's answer arriving late.
@@ -131,12 +132,12 @@ extension ChumbyModel {
     func stopMacMusic() {
         tick()
         letGo("macmusic")
-        let was = macPlaying
-        withAnimation(.snappy) { macPlaying = nil }
+        guard musicStop != .stopping else { return }
+        withAnimation(.snappy) { musicStop = .stopping }
         Task {
-            do { try await MacMusic.stop() }
+            do { try await MacMusic.stop(); withAnimation(.snappy) { macPlaying = nil }; await musicStopped() }
             catch {
-                withAnimation(.snappy) { macPlaying = was }
+                withAnimation(.snappy) { musicStop = nil }
                 if case MacMusic.Trouble.noAnswer = error { fail("macmusic", "Can’t reach the Mac, so the song is still playing.") }
                 else { fail("macmusic", "The Mac didn’t stop the song. \(error.localizedDescription)") }
             }
@@ -164,7 +165,7 @@ extension ChumbyModel {
         tick()
         pandoraAsk += 1
         let ask = pandoraAsk
-        withAnimation(.snappy) { pandoraStarting = st }
+        withAnimation(.snappy) { pandoraStarting = st; musicStop = nil }
         Task {
             // Only the newest pick counts: a station chosen while another was starting must not be called failed, or
             // playing, by the first one's answer.
@@ -216,11 +217,39 @@ extension ChumbyModel {
         return why.isEmpty ? "The Chumby didn’t start it." : "The Chumby didn’t start it: \(why)."
     }
     // The Chumby's own music stopped, a station still starting included (the Chumby ends that too).
+    // The card says so from the press (a turning wheel in Stop's place, "Stopping…"), and "Stopped" only once the Chumby
+    // itself says nothing plays; if it still plays 20 s on, Stop comes back with a note (12-22).
     func stopChumbyMusic(id: String) {
-        letGo("pplay")
+        guard musicStop != .stopping else { return }
+        letGo("pplay"); clearFail(id)
         pandoraAsk += 1
-        withAnimation(.snappy) { pandoraStarting = nil }
-        cmd("stopmusic", id: id)
+        let ask = pandoraAsk   // a station picked while this waits is newer: nothing here speaks over it (gate B 12-22)
+        withAnimation(.snappy) { musicStop = .stopping }
+        let sent = cmd("stopmusic", id: id, holdFor: 1)   // readings wait a second, not five: the answer is looked for at once
+        Task {
+            guard await sent.value else { if pandoraAsk == ask { withAnimation(.snappy) { musicStop = nil } }; return }   // cmd has said why
+            let began = Date()
+            while Date().timeIntervalSince(began) < 20 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard pandoraAsk == ask else { return }
+                // only a reading taken since the press counts: the Mac's copy can be from before it
+                if await loadState(), !state.musicPlaying { break }
+            }
+            guard pandoraAsk == ask else { return }
+            withAnimation(.snappy) { pandoraStarting = nil }
+            if state.musicPlaying { withAnimation(.snappy) { musicStop = nil }; fail(id, "The Chumby hasn’t said it stopped. Try Stop again.") }
+            else { await musicStopped() }
+        }
+    }
+    // "Stopped", with the tap that says it's done, then the card at rest.
+    private func musicStopped() async {
+        Haptic.fire(.done)
+        withAnimation(.snappy) { musicStop = .stopped }
+        #if canImport(UIKit)
+        UIAccessibility.post(notification: .announcement, argument: "Music stopped")
+        #endif
+        try? await Task.sleep(nanoseconds: 2_200_000_000)
+        if musicStop == .stopped { withAnimation(.snappy) { musicStop = nil } }
     }
 }
 

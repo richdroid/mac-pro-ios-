@@ -2043,6 +2043,8 @@ struct AppsTab: View {
         let asked = Date()
         var heard = false
         for i in 0..<10 {
+            // A Mac that says nothing at all is given about 25 s, not ten full waits (film land-open-unheard: "Opening…" for 48 s).
+            if !heard, Date().timeIntervalSince(asked) > 20 { break }
             if i > 0 { try? await Task.sleep(nanoseconds: 1_000_000_000) }
             guard let now = await model.reading(since: asked) else { continue }
             heard = true

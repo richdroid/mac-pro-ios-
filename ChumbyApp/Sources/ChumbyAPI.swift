@@ -121,6 +121,9 @@ struct Alarm: Codable, Identifiable, Equatable {
     var isPlaceholder: Bool { enabled == "0" && time == "0" && name.isEmpty && type == "beep" }
     static let calendarPrefix = "Calendar: "
     var isCalendar: Bool { name.hasPrefix(Alarm.calendarPrefix) }
+    // One of his own alarms set to ring once (12-21/22): it has a time it's set for, never a "usual" one. A calendar day's
+    // alarm is once on the Chumby too, but its usual time is the calendar's, so it keeps "usual".
+    var setOnce: Bool { when == "once" && !isCalendar }
     // Made and cleared by the Chumby or the nap button; never switched off by a new alarm (chalarm.c is_helper).
     var isHelper: Bool { name == "Catch-up" || name == "Nap" }
     // How the Chumby tells one alarm from another when it decides what's new (chalarm.c newest_wins).
@@ -328,6 +331,26 @@ struct Ring: Codable, Hashable { let t: Double; let name: String }
 // the Chumby or the phone, or the auto dismiss), "snooze" (`until`: when it rings again), "played" (its length ran out),
 // "replaced". A ring cut off by a restart has no row.
 struct RingEnd: Codable, Hashable { let t: Double; let kind: String; let name: String; var until: Double? = nil }
+
+// How a Stop or Snooze pressed on the phone ended (RingDesk), told by the Chumby's own readings.
+enum RingOutcome: Equatable {
+    // The Chumby says it's done. `until`: when a snooze rings again, by the Chumby's own clock.
+    case confirmed(until: Double?)
+    // Nothing was ringing when it arrived (another press, or the Chumby's own button, got there first).
+    case nothingRinging
+    // The Chumby took it but hasn't said so yet (it said nothing within the wait, or its readings didn't come).
+    case unconfirmed
+    case failed(String)
+    // What a Stop pressed on this phone ends. The +90 s and +5 min backups go once the Chumby has stopped (or nothing
+    // rang); a Stop it didn't confirm keeps them, in case it still rings. The ring-again alarms (+15 to +60 min) go
+    // whatever it answers (gate 12-22): he pressed Stop, so he is awake.
+    var stopEnds: (backups: Bool, ringAgain: Bool) {
+        switch self {
+        case .confirmed, .nothingRinging: return (true, true)
+        case .unconfirmed, .failed: return (false, true)
+        }
+    }
+}
 
 struct RingReport: Decodable, Equatable {
     var state: String
@@ -865,6 +888,8 @@ enum JustOnce {
     // How far after the usual time it may go: never past the next morning's.
     static let longest = 12 * 60
     static func isOne(_ a: Alarm) -> Bool { a.when == "once" && a.name.hasSuffix(suffix) }
+    // What still rings after a failed move: "Your usual alarm rings.", or for a one-time alarm (no usual), at its set time.
+    static func ringsAsSet(_ a: Alarm) -> String { a.setOnce ? "Your alarm rings at the time it’s set for." : "Your usual alarm rings." }
     static func name(for a: Alarm) -> String {
         let base = a.isCalendar ? String(a.name.dropFirst(Alarm.calendarPrefix.count)) : a.name.isEmpty ? "\(a.clock) \(a.meridiem) alarm" : a.name
         return String(base.prefix(40)).trimmingCharacters(in: .whitespaces) + suffix
