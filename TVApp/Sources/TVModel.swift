@@ -212,6 +212,7 @@ final class TVModel {
         // Anything else he tapped opens as its page on the tab he is on: the poster a card for his hand (brief 3.4). The
         // page is pushed by the tab's own stack, so the system's Back returns to the exact place he came from.
         SpeedMark.begin("title")
+        PicLog.note("title asked: \(ShelfSend.episodeLine(target.item) ?? target.item.title)\(target.chosen ? ", chosen" : "")")
         titleAsk = target
         titleAsks += 1
     }
@@ -664,6 +665,7 @@ final class TVModel {
     func chooseAnother() {
         guard var t = startingTarget else { clearStart(); return }
         clearStart()
+        t.chosen = true
         t.streamsFirst = true
         t.avoid = startingAvoid
         t.ready = false; t.autoplay = false
@@ -850,6 +852,8 @@ final class TVModel {
         var sent: Date?
         // Held a second with the TV's own word still not in: said, where the answer will be.
         var slow = false
+        // Since when the TV hasn't said which input it shows (settlePower).
+        var blind: Date?
         var words: String? {
             switch want {
             case .off: return "Turning off…"
@@ -877,6 +881,9 @@ final class TVModel {
         // Asked already: the light round the key is the answer to a second press.
         guard powerAsk == nil else { return }
         if !felt { tick() }
+        // What an earlier press came to is over: "Can’t reach the TV right now" stood beside this one's "Reaching the TV…"
+        // (gate A on r33: press-lost-folded 29.46-30.28 s).
+        if toast != nil { toastTask?.cancel(); toast = nil }
         let at = Date()
         powerAsk = PowerAsk(at: at)
         if let want { sendPower(want, status) }
@@ -959,6 +966,23 @@ final class TVModel {
     }
     private func settlePower(_ s: TVStatus) {
         guard let want = powerAsk?.want, s.online else { return }
+        // Asked over from another input, and the TV no longer says which one it shows: the picture and the pad are back with
+        // this reading, so the ask goes with it, and nothing is claimed. Held to its end it stood in the film's name as
+        // "Switching…" for 8 s more, then went without a word (gate A on r33: power-away-unknown-folded 23.465-31.6 s). Two
+        // seconds are given first: a television on its way over can name nothing for a reading, then the box.
+        if want == .here {
+            let blind = s.screen != "asleep" && s.away == nil && !s.comingOn && s.cec?.input != "box"
+            if blind, powerAsk?.blind == nil {
+                let since = Date()
+                powerAsk?.blind = since
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    guard let self, self.powerAsk?.blind == since else { return }
+                    self.powerAsk = nil
+                    PicLog.note("power let go: the TV's input isn't known, nothing said")
+                }
+            } else if !blind, powerAsk?.blind != nil { powerAsk?.blind = nil }
+        }
         let there: Bool
         switch want {
         case .off: there = Self.isOff(s)

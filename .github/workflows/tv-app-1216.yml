@@ -180,6 +180,8 @@ jobs:
             mv "${c:-/nonexistent}/Library/Caches/stalls.txt" dist/tv-$name-stalls.txt 2>/dev/null || true
             echo "dist/tv-$name.mp4 dist/tv-$name-end.png -1" >> dist/orient.txt
             cp /tmp/tv-home-applied.log dist/tv-$name-applied.log 2>/dev/null || true
+            # Round 34: a page opens on the episode that was chosen (EPISODES, TVGOESTO: ci/title-asked.py).
+            python3 ci/title-asked.py $name "${EPISODES:-}" "${TVGOESTO:-}" | tee -a dist/PROBLEMS.txt
             [ "$(stat -f %z dist/tv-$name.mp4 2>/dev/null || echo 0)" -lt 20000 ] && echo "film $name empty" | tee -a dist/PROBLEMS.txt
           }
           handlog() {
@@ -279,6 +281,7 @@ jobs:
             echo "dist/tv-$name.mp4 dist/tv-$name-end.png -1" >> dist/orient.txt
             { echo "rec $rec"; cat "${c:-/nonexistent}/Library/Caches/swipe-log.txt" 2>/dev/null || true; } > dist/tv-$name-swipe.log
             cp "${c:-/nonexistent}/Library/Caches/stalls.txt" dist/tv-$name-stalls.txt 2>/dev/null || true
+            python3 ci/title-asked.py $name "${EPISODES:-}" "${TVGOESTO:-}" | tee -a dist/PROBLEMS.txt
             handlog $name
           }
           # Round 30's throws: the same card thrown slow (the carry above), medium and fast, at an angle, and a short slow
@@ -408,7 +411,7 @@ jobs:
             # Folded, where each of these failed, and only when the flows (which film the first two) aren't run:
             # M3: Search's field and list going up as one as the keyboard comes (upright nothing moves).
             # M6 and gate B's M2: the Sony's input no longer known 3 s after the press: "On PlayStation 5" goes with that
-            # reading, nothing is claimed, and at 12 s the ask is let go with no note.
+            # reading, nothing is claimed, and two seconds later the ask is let go with no note (round 34; it stood till 12 s).
             if [ "$p" = folded ]; then
               has flows || keptfilm kept-old-film-$p $D_ rfilm old $M/ridle -tab 0
               has flows || film search-typing-$p $D_ 14 $M -tab 6 -pose searchtype-sponge
@@ -476,6 +479,14 @@ jobs:
               if [ "$p" = folded ]; then STARTS=1 flickfilm flick-other-$p fother $d 0 -0.25 0.10 0; fi
               # The Remote's next-episode key, then the system's Back from the page it opened.
               D_=$d SECS=24 pressfilm next-back-$p repisode -tab 0 -pressFrom reading -press nextep@5,back@11
+              # Round 34, folded: the TV going on to another episode by itself with a page open. S1 E3 by the next key: the page
+              # stays on it while the TV goes to S1 E4. The show's own card: its page goes with the TV, S1 E2 to S1 E3.
+              if [ "$p" = folded ]; then
+                curl -s "$M/rgoeson/reset?after=9&to=4" > /dev/null
+                EPISODES="S1 E3" TVGOESTO=1:4 film next-stays-$p $d 26 $M/rgoeson -tab 0 -pressFrom reading -press nextep@4
+                curl -s "$M/rgoeson/reset?after=9&to=3" > /dev/null
+                EPISODES="S1 E2,S1 E3" TVGOESTO=1:3 film show-follows-$p $d 24 $M/rgoeson -tab 3 -pose realseries
+              fi
             fi
             if has flows; then
               film open-show-$p $d 14 $M -tab 3 -pose details
@@ -532,6 +543,13 @@ jobs:
               if has flick; then flickfilm flick-sideways fnormal 1; throws 1 sideways; SPOT=stream flickfilm stream-throw-sideways fnormal 1 0 -0.25 0.10 0; flickfilm flick-unreach-sideways funreach 1 0 -0.25 0.10 0; fi
               if has presses; then D_=1; SECS=30 pressfilm press-fail-sideways rpressfail -tab 0 -pressFrom reading -press next@5,play@10,power@15; SECS=26 pressfilm power-sideways rpower -tab 0 -press power@9,power@17; SECS=30 pressfilm power-away-stuck-sideways rawaystuck -tab 0 -press switch@9; fi
               if has flows; then film open-show-sideways 1 14 $M -tab 3 -pose details; film skip-music-sideways 1 18 $M/rskip -tab 2 -press next@9; fi
+              if has flick; then
+                # Round 34 (gate A on r33, high 2): the longest failure line in the narrowest place at the largest of the ordinary
+                # text sizes, whole. flick-unreach-sideways has it at the size as sent, flick-covered-folded folded.
+                xcrun simctl ui "$DEVICE" content_size extra-extra-extra-large
+                AFTER=12 flickfilm flick-covered-big-sideways fcovered 1 0 -0.25 0.10 0
+                xcrun simctl ui "$DEVICE" content_size large
+              fi
               # r19 (gate B on r18: no film at all sideways): the Remote's states cycling and Up next.
               if has flows; then film remote-cycle-sideways 1 48 $M/rcycle -tab 0; film queue-sideways 1 20 $M/rmint -tab 2 -pose queue; fi
               dh_rot 1 || true; sleep 4

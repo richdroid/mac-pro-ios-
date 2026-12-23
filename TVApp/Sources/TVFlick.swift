@@ -28,6 +28,10 @@ struct FlickTarget: Identifiable {
     // Stremio title shows its streams and waits for his pick (Richard, 2026-11-10); the ones he'd most likely pick are
     // first, and already fetched.
     var ready = false
+    // An episode he chose by itself: a row of the Remote's episodes or a show's details, the next or previous key, a search
+    // that named one. Its page opens on that one and stays on it, whatever the TV has on (round 34: Episode 3 tapped, S1 E2
+    // opened). A show's own card names none he chose, and its page follows the TV.
+    var chosen = false
     var autoplay = false
     // The tile it was picked from, on the screen.
     var origin: CGRect? = nil

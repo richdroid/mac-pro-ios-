@@ -959,6 +959,7 @@ function chumbyScene(q, s) {
 //                 send to the TV is logged to /tmp/tv-real-sends.log, so a flow that must not re-send can be checked.
 // And /api/tv/screen-live, a short canned H.264 stream of a drawn home screen, sent at 30 frames a second, looping.
 function tvPose(q, s) {
+  if (tvGoesOn(q, s)) return true;
   const fs = require('fs');
   const json = v => { s.setHeader('content-type', 'application/json'); s.end(typeof v === 'string' ? v : JSON.stringify(v)); return true; };
   const scene = (q.url.match(/^\/(tour|flickstream|blankbanner|cold|rtvoff|rtvwaking|rtvawayfilm|rtvaway|rcecoff|rasleep|roffline|ryoutubebare|ryoutube|rmintplain|rmidturn|rskip|rsame|rlost|rseeklost|rawaystuck|raway|rwakecec|rpressfail|rpowerstuck|rpowerslow|rpower|rsongend|rmint|rcycle|ridle|repisode|rfilm|rjoin|rstall|rnoruntime|realscrub|reallong|real|live|fnormal|fslow|ffail|foffline|funreach|fcovered|ftvdown|falready|fbridgeon|fjoined|fnogot|fpick|flostquiet|flost|fpausedfront|fpaused|fother|slowhome|slowdev|outage|fslowlist|freal|wsparse)(?=\/)/) || [])[1];
@@ -986,7 +987,8 @@ function tvPose(q, s) {
   //   /rawaystuck   the same, the Sony never coming over.
   //                 Round 33, reset with ?unknown=1: 3 s after "tv-on" the box no longer hears which input the Sony
   //                 shows (input '', as the bridge has it until an active-source message comes) and never hears "box".
-  //                 The phone must stop saying "On PlayStation 5", claim nothing, and let the ask go at 12 s unsaid.
+  //                 The phone must stop saying "On PlayStation 5", claim nothing, and let the ask go unsaid, two
+  //                 seconds after that reading (round 34; at 12 s before).
   //   /rpowerslow   rpower with the first reading 4 s late: Power pressed before it, on the kept reading.
   //   /rsame        Mint playing, next taken and the song never changing.
   //   /rlost        Mint playing; once any key has been taken, no reading is ever answered again.
@@ -1191,6 +1193,31 @@ function tvPose(q, s) {
       lines.forEach(([at, v]) => setTimeout(() => { s.write(JSON.stringify(v) + '\n'); if (v.ok) s.end(); }, at));
       return true;
     }
+  }
+  return false;
+}
+
+// Round 34. /rgoeson: an episode playing (S1 E2) and the TV going on to another by itself, `after` seconds after the app's
+// first reading (GET /rgoeson/reset?after=14&to=3 first). A page of an episode he chose must stay on it through that; a show's
+// own page, opened from its card in Continue watching here, goes with the TV. Everything else is the sample's.
+function tvGoesOn(q, s) {
+  if (!q.url.startsWith('/rgoeson/')) return false;
+  q.url = q.url.slice('/rgoeson'.length);
+  const u = new URL(q.url, 'http://x'), json = v => { s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(v)); return true; };
+  if (u.pathname === '/reset' || !tvGoesOn.st) tvGoesOn.st = { first: 0, after: +(u.searchParams.get('after') || 14) * 1000, to: +(u.searchParams.get('to') || 3) };
+  if (u.pathname === '/reset') return json({ ok: true });
+  const st = tvGoesOn.st, now = Date.now();
+  if (u.pathname === '/api/tv/status') {
+    st.first = st.first || now;
+    const v = JSON.parse(tvStatus), on = now - st.first >= st.after, n = on ? st.to : 2;
+    v.app = 'com.stremio.one'; delete v.music;
+    v.session = { pkg: 'com.stremio.one', playing: true, description: ['Sample Series', 'S1E' + n + ' Episode ' + n], position: on ? now - st.first - st.after : 1260000 + now - st.first, sampledAt: now, duration: 3480000, canSeek: true };
+    return json(v);
+  }
+  if (u.pathname === '/api/tv/stremio' && !u.searchParams.get('q')) {
+    const v = JSON.parse(tvStremio);
+    v.rows[0].items.unshift({ title: 'Sample Series', subtitle: '2 seasons', art: tvBase + '/poster.png', id: 'tt1234567', kind: 'series' });
+    return json(v);
   }
   return false;
 }

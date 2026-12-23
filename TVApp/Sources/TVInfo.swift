@@ -152,7 +152,7 @@ struct TitleInfoPage: View {
                 if ref?.type == "series", !episodes.isEmpty {
                     EpisodePicker(episodes: episodes, season: $season, current: resume?.id, currentLabel: resumeLabel,
                                   progress: resume?.id == resumeFrom?.stremioRef?.video ? resumeFrom?.progress : nil, info: seriesInfo,
-                                  choose: { e in model.tick(); FlickCardButton.tap(model, episodeItem(e), source); dismiss() },
+                                  choose: { e in model.tick(); FlickCardButton.tap(model, episodeItem(e), source, held: true, chosen: true); dismiss() },
                                   flickItem: { episodeItem($0) })
                         .padding(.horizontal, 22)
                 }

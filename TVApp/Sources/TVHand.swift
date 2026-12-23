@@ -512,7 +512,7 @@ import CoreHaptics
         Hand.shared.carrying = false
         Hand.shared.glow = 0
         if over { over = false; Hand.shared.committed = false }
-        HandLog.note("dropped: view gone")
+        HandLog.note("dropped: no longer in the hand")
     }
     // A throw the TV refused: the card drops back out of the lip to its place.
     func dropBack() {
@@ -980,11 +980,20 @@ struct Liftable: ViewModifier {
             let tapped = !far
             FlickMeter.shared.released("back", speed: Double(hypot(v.width, v.height)), hand: c.rest)
             FlickAttempt.released(tapped ? "tap" : "back", v: v)
-            c.springHome(v) { down() }
             if tapped {
+                // Back in its own place at once, at the size it has in the hand, and settled there: it goes under the page
+                // that opens with everything else on this one. Left in the window's layer until its spring and fade were
+                // over, it hung over the new page (gate A on r33: eprow-tap-folded 25.98-26.53 s).
+                c.drop()
+                var t = Transaction(); t.disablesAnimations = true
+                withTransaction(t) { Hand.shared.lifted = nil; Hand.shared.swelling = liftID }
+                DispatchQueue.main.async { [liftID] in
+                    guard Hand.shared.swelling == liftID else { return }
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { Hand.shared.swelling = nil }
+                }
                 HandLog.note("lift let go still: tap")
                 if let onTap { onTap() } else { FlickCardButton.tap(model, item, source, held: true) }
-            }
+            } else { c.springHome(v) { down() } }
         }
     }
 }

@@ -111,6 +111,8 @@ struct SearchHit: Identifiable, Hashable {
     // A show asked for at an episode ("the bear s2e5").
     var season: Int?
     var episode: Int?
+    // It names one episode: what a tap opens is that one, whatever the TV has on (FlickTarget.chosen).
+    var asksEpisode: Bool { kind == .show && season != nil && episode != nil }
     var id: String { kind.rawValue + ":" + (item.stremioRef?.imdb ?? item.id) }
     var source: MediaSource { kind == .music ? .mint : .stremio }
     // Exact first, then strong matches with his own first, then how well the match reads, then the closest title.
@@ -482,7 +484,7 @@ final class SearchStore: ObservableObject {
             model.tab = 0
             return
         }
-        FlickCardButton.tap(model, Self.target(h), h.source, origin: origin)
+        FlickCardButton.tap(model, Self.target(h), h.source, origin: origin, chosen: h.asksEpisode)
     }
     // MARK: recent searches
     func remember(_ words: String? = nil) {
@@ -553,6 +555,8 @@ struct SearchPage: View {
     @ObservedObject private var store = SearchStore.shared
     @FocusState private var focused: Bool
     @State private var barAway = false
+    // The system's keyboard is up, or has said it is starting up.
+    @State private var keysComing = false
     var body: some View {
         let _ = Timing.body("search")
         // The field stays put above what scrolls, as the system's own search does. Inside the scroll view, open upright
@@ -627,8 +631,24 @@ struct SearchPage: View {
                 // The bar follows the keyboard only once it has settled: a focus that flickers on and off as the page lays
                 // out never flickers the bar (the review of 43a292b: an empty capsule open upright).
                 .hidesTabBar(while: barAway, "search")
+                // And it goes with the keyboard, not with the tap: the first keyboard of a launch holds the main thread for
+                // up to a second before it comes, and everything that made room for it at the tap stood half done
+                // meanwhile (gate A on r33). iOS says when it starts up; a focus it says nothing about (a keyboard that is
+                // up already) is taken at its word after 0.6 s.
+                #if os(iOS)
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                    guard !KeyboardWarm.warming else { return }
+                    keysComing = true
+                    if focused { barAway = true }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keysComing = false }
+                #endif
                 .onChange(of: focused) { _, on in
-                    if on { barAway = true; return }
+                    if on {
+                        if keysComing { barAway = true }
+                        else { Task { try? await Task.sleep(nanoseconds: 600_000_000); if focused { barAway = true } } }
+                        return
+                    }
                     Task { try? await Task.sleep(nanoseconds: 400_000_000); if !focused { barAway = false } }
                 }
                 .onChange(of: focused) { _, on in
@@ -769,6 +789,7 @@ private struct ResultList: View {
 // poster comes up out of the row and goes to the TV; a show throws as itself, so it opens on its episodes at the one he's
 // up to. An app has nothing to throw. The tap stays as it was.
 struct HitFlick: ViewModifier {
+    @Environment(TVModel.self) private var model
     let hit: SearchHit
     let place: FrameBox
     let width: CGFloat
@@ -776,7 +797,9 @@ struct HitFlick: ViewModifier {
     var item: MediaItem?
     @ViewBuilder func body(content: Content) -> some View {
         if hit.kind == .app { content }
-        else { content.modifier(ShelfFlick(item: item ?? SearchStore.target(hit), source: hit.source, width: width, rect: { [place] in place.rect ?? .zero })) }
+        else { content.modifier(ShelfFlick(item: item ?? SearchStore.target(hit), source: hit.source, width: width, rect: { [place] in place.rect ?? .zero },
+                                          // Held and let go still, it is the row's tap: an episode asked for by number opens as that one.
+                                          onTap: hit.asksEpisode ? { FlickCardButton.tap(model, SearchStore.target(hit), hit.source, held: true, chosen: true) } : nil)) }
     }
 }
 
@@ -930,6 +953,8 @@ private struct SearchIdle: View {
     let part: Part
     @ObservedObject private var home = BrowseStore.shared(.stremio)
     @ObservedObject private var flicks = RecentFlicks.shared
+    // The titles to try weren't in hand when the page came up (below).
+    @State private var triesLate = false
     // Titles to try: the films and shows of Stremio's home that aren't his own (Continue watching has its home on Watch).
     var tries: [String] {
         // Never one of his recent searches again (12-16 designer review: "Heat" under Recent and again under Try searching).
@@ -949,8 +974,9 @@ private struct SearchIdle: View {
             case .all:
                 RecentSearches(store: store)
                 if flicked.isEmpty { popularList }
-                tryList
+                if !triesLate { tryList }
                 flickedList
+                if triesLate { tryList }
             case .left:
                 // His own first; with none yet, what's popular on Stremio, as posters he can flick. Never an empty pane.
                 // Under a few recent searches, the rest of the pane too: what he flicked, else what's popular (gate on
@@ -962,9 +988,12 @@ private struct SearchIdle: View {
                 tryList
             }
         }
-        // The titles to try come a moment after the page (Stremio's home): what is under them takes its new place at once,
-        // and they fade in where it was. Eased down, "Recently flicked" was still in that place while "Try searching" faded
-        // in over it, one heading printed on the other (gate A on r32, M3: search-typing-folded 14.98 s).
+        // The titles to try come a moment after the page (Stremio's home), and nothing he is looking at makes way for them:
+        // not in hand as the page came up, they go under what is on it, for this visit. Over it, eased, one heading was
+        // printed on the other (gate A on r32, M3); over it, at once, "Recently flicked" was at the foot of the screen under
+        // an empty place for the half second their fade waited on a main thread the keyboard was holding (gate A on r33:
+        // search-typing-folded 11.823-12.3 s).
+        .onAppear { triesLate = tries.isEmpty }
         .transaction(value: tries) { $0.animation = nil }
     }
     @ViewBuilder var tryList: some View {

@@ -67,7 +67,7 @@ struct TVApp: App {
                             await model.load()
                             NextUp.shared.forgetAll(); NextUp.shared.follow(model.status)
                             for _ in 0..<30 where NextUp.shared.next == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
-                            if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true)) }
+                            if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true, chosen: true)) }
                             else { model.say("Couldn’t find the next episode") }
                         }
                     }
@@ -625,10 +625,9 @@ struct Page<C: View>: View {
         // the height goes to the picture and the pad. On every other tab it stays.
         // Searching folded with the keyboard up, the lip steps aside with the name, so the results have the room (12-16
         // designer review: the top result and one row were all that showed); it comes back with the keyboard.
-        if tab != 0, !searchTyping {
-            Lip(tab: tab).environment(\.pagePush, pagePush)
-                // Gone at once as Search's keyboard is asked for, and back over the end of the page's way down (RiseAsOne).
-                .transition(.searchAside)
+        if tab != 0 {
+            Lip(tab: tab, aside: searchTyping).environment(\.pagePush, pagePush)
+                .modifier(StepAside(on: searchTyping))
         }
             // Its right end in line with the page's under it, the rail's column clear from top to foot.
             
@@ -667,9 +666,10 @@ struct Page<C: View>: View {
                     // the page at all, the keys sitting in the system's top bar beside the gear.
                     if tab == 0 {
                         if stripSide { CompactHeading(title: title, accessory: accessory) }
-                    } else if !alwaysInline && !searchTyping {
-                        MovingTitle(title: title, scrolled: scrolled, accessory: accessory)
-                            .transition(tab == 6 ? .searchAside : .opacity)
+                    } else if !alwaysInline {
+                        MovingTitle(title: title, scrolled: scrolled, accessory: accessory, aside: searchTyping)
+                            .modifier(StepAside(on: searchTyping))
+                            .transition(.opacity)
                     }
                 }
                 // Clear of the rail, keys, last rows and all: nothing of the page sits under the pill. Inside the stack, on
@@ -757,7 +757,7 @@ struct Page<C: View>: View {
         // two steps, the field over a header for a frame, then a 47 pt jump).
         .animation(.easeOut(duration: 0.25), value: tab == 6 && hSize == .compact && model.typingIn != nil)
         .topShade()
-        .background { PageGround(tab: tab) }
+        .background { PageGround(tab: tab, pushed: pushed) }
         // Over the art too, so the strip round the bars beside or under a flick's page is black like the page's own foot,
         // never a lighter band of the tab's art (open upright, under the tab bar).
         .modifier(UnderFlickGround(warms: alwaysInline))
@@ -803,8 +803,11 @@ private struct PathWatch: View {
 private struct PageGround: View {
     @Environment(TVModel.self) private var model
     let tab: Int
+    // Whether a page is on the tab's own: the last one leaving takes its ground along as it goes. Held until it had gone, the
+    // tab came back over the page's dark wall for a quarter of a second (gate A on r33: next-back-folded 22.533-22.778 s).
+    let pushed: Bool
     var body: some View {
-        let art = model.titleGrounds.last(where: { $0.tab == tab })?.art
+        let art = pushed ? model.titleGrounds.last(where: { $0.tab == tab })?.art : nil
         ZStack {
             Ambience()
             // A title page open: behind the lip, the page's own plain top colour (TitleGround.base), so lip and page are one ground.
@@ -854,6 +857,8 @@ private struct MovingTitle: View {
     let title: String
     let scrolled: PageScrollY
     var accessory: AnyView? = nil
+    // Out of sight above the page (StepAside): what the display keeps clear is not measured from up there.
+    var aside = false
     // What the display already keeps clear above the page: the clock's row open upright; nothing folded or open flat,
     // where the clock is on the side and the name sat 13 pt from the glass (Richard, 2026-11-09, Playing folded: "too
     // close to top edge"). It takes the same air from the top as from the side then, 22 pt to its cap, every tab alike.
@@ -868,7 +873,7 @@ private struct MovingTitle: View {
             if let accessory { accessory.allowsHitTesting(y < 20) }
         }
             .padding(.leading, panes ? 34 : 20).padding(.trailing, 20).padding(.top, max(4, 13 - above)).padding(.bottom, 8)
-            .background { Color.clear.ignoresSafeArea(edges: .top).onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { above = $0 } }
+            .background { Color.clear.ignoresSafeArea(edges: .top).onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { if !aside { above = $0 } } }
             .offset(y: -y)
             .opacity(Double(max(0, 1 - y / 44)))
     }
@@ -948,6 +953,8 @@ private struct RiseAsOne: ViewModifier, Animatable {
     let up: Double
     // The page's top on the screen as it was laid out in the state it is leaving; nil when that isn't known (no move).
     let from: CGFloat?
+    // The lip and the name: faded out over the first part of the way up, and in over the last part of the way down.
+    var fades = false
     var animatableData: Double { get { p } set { p = newValue } }
     func body(content: Content) -> some View {
         let left = CGFloat(abs(up - p)), from = from
@@ -957,13 +964,31 @@ private struct RiseAsOne: ViewModifier, Animatable {
             // A fold or a turn between the two states: the tops are another posture's, and nothing is moved.
             return c.offset(y: abs(back) < 200 ? back * left : 0)
         }
+        .opacity(fades ? max(0, 1 - p * 2.2) : 1)
     }
 }
-private extension AnyTransition {
-    // The lip and Search's name: gone in the frame the keyboard is asked for (the field and list are on their way up into
-    // their room), and faded back in over the end of the page's way down, once it has cleared them.
-    static var searchAside: AnyTransition {
-        .asymmetric(insertion: AnyTransition.opacity.animation(.easeOut(duration: 0.12).delay(0.16)), removal: .identity)
+// The lip and Search's name, out of the page's way while the keyboard is up: they give up their room at once, as the page
+// takes it, and are carried up ahead of the field and off by the number that moves the field and the list, faded before
+// anything could be drawn over anything. All four are one piece. They were taken off the page in the first frame, a transition of
+// their own, while the page's move waited for the main thread the keyboard was holding: the lip and the name left a hole
+// over a field that hadn't moved (gate A on r33: search-typing-folded 11.045 to 12.40 s). Now nothing changes until the
+// page does.
+private struct StepAside: ViewModifier {
+    let on: Bool
+    // Its top on the screen as laid out in each state, as the page keeps its own.
+    @State private var rest: CGFloat?
+    @State private var away: CGFloat?
+    func body(content: Content) -> some View {
+        content
+            .modifier(RiseAsOne(p: on ? 1 : 0, up: on ? 1 : 0, from: on ? rest : away, fades: true))
+            .animation(.easeOut(duration: 0.25), value: on)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
+                if on { if away.map({ abs($0 - y) > 0.5 }) ?? true { away = y } } else if rest.map({ abs($0 - y) > 0.5 }) ?? true { rest = y }
+            }
+            // No height, and what is in it hangs above: the same foot, so it moves exactly as far as the page under it.
+            .frame(height: on ? 0 : nil, alignment: .bottom)
+            .transaction(value: on) { $0.animation = nil }
+            .allowsHitTesting(!on).accessibilityHidden(on)
     }
 }
 struct PageHeading: View {
@@ -1293,7 +1318,7 @@ struct MirrorView: View {
         // What the picture is drawn from, for the build's logs (gate brief r12, A: the folded cold open's cut had no trace).
         let source: String = {
             func name(_ u: URL?) -> String { u.map { $0.lastPathComponent.isEmpty ? $0.absoluteString : $0.lastPathComponent } ?? "none" }
-            if bare { return "title card (turn ran out) for " + name(next) }
+            if bare { return "plain ground (turn ran out) for " + name(next) }
             if let film { return (model.staleStatus ? "kept " : film == next ? "fresh " : "held ") + name(film) + (film != next ? ", waiting for " + name(next) : "") }
             if let s = model.starting, !s.played { return "starting" }
             if model.mirrorLive && model.filmOnScreen && next == nil && !lookingUp { return "no poster" }
@@ -1302,8 +1327,10 @@ struct MirrorView: View {
         ZStack {
             Color.black.opacity(0.35).zIndex(-2)
             if bare && !goingBlack {
-                TitleCard(title: model.status?.session?.showName ?? model.nowMusic?.title ?? "")
-                    .transition(.pictureSwap)
+                // The plain ground, with nothing written on it: the name stands at its top left already, and written again in
+                // the middle it was a stand-in card that came and went before the cover (gate A on r33: song-end-folded
+                // 12.263-12.735 s).
+                Color.black.opacity(0.25).transition(.pictureSwap)
             } else if let film {
                 PosterOnBlur(url: film)
                 // The kept picture at full strength from the first frame, unless the kept reading is truly old (gate A on r8,
@@ -1492,6 +1519,13 @@ enum PicLog {
     static func note(_ s: String) {
         guard SwipeLog.on else { return }
         SwipeLog.note(String(format: "pic %.3f ", Date().timeIntervalSince1970) + s)
+    }
+    // From a view's body, only when what it says there has changed.
+    @MainActor private static var said: [String: String] = [:]
+    @MainActor static func once(_ key: String, _ s: String) {
+        guard SwipeLog.on, said[key] != s else { return }
+        said[key] = s
+        note(s)
     }
     @MainActor static func state(_ m: TVModel) -> String {
         guard SwipeLog.on else { return "" }
@@ -3158,7 +3192,10 @@ struct StartingNote: View {
             if s.failed {
                 // Never reached the Mac: the stream isn't at fault, so the way on is the same send again.
                 Button { model.tick(); if s.againWhy != nil { model.tryAgain() } else { model.chooseAnother() } } label: {
-                    Text(s.againWhy.map { "\($0) · Try again" } ?? (s.tries > 1 ? "None of those started · Choose another" : "That stream didn’t start · Choose another")).font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(height: 44)
+                    Text(s.againWhy.map { "\($0) · Try again" } ?? (s.tries > 1 ? "None of those started · Choose another" : "That stream didn’t start · Choose another")).font(.subheadline.weight(.semibold))
+                        // Two lines beside the pad (folded on its side), where one is cut.
+                        .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.7)
+                        .padding(.horizontal, 18).frame(height: 44)
                 }
                 .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())
                 .transition(.opacity)
@@ -3332,7 +3369,7 @@ struct Transport: View {
     // For the build's recording: ⏭ pressed while the next episode isn't known yet.
     // Whichever ⏭ is up: the next episode's own key when it's known, otherwise the one still working it out.
     @MainActor static func pressNext(_ model: TVModel) {
-        if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true)) }
+        if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true, chosen: true)) }
         else { NotificationCenter.default.post(name: NextEpisodeKey.press, object: nil) }
     }
     @Environment(TVModel.self) var model
@@ -3529,7 +3566,7 @@ struct NextEpisodeKey: View {
     }
     func press() {
         guard !nothing else { return }
-        if let next { model.flick(FlickTarget(item: next, source: .stremio, ready: true)) } else { go() }
+        if let next { model.flick(FlickTarget(item: next, source: .stremio, ready: true, chosen: true)) } else { go() }
     }
     func go() {
             guard !busy, !model.resolvingNext else { return }
@@ -3539,7 +3576,7 @@ struct NextEpisodeKey: View {
                 for _ in 0..<20 where NextUp.shared.next == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
                 // Stremio ignores the TV's own skip keys, so with no next episode found there's nothing to send: said so,
                 // never a key that does nothing (real-TV test, 2026-11-05).
-                if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true)) } else { model.say("Couldn’t find the next episode") }
+                if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true, chosen: true)) } else { model.say("Couldn’t find the next episode") }
                 busy = false
             }
     }

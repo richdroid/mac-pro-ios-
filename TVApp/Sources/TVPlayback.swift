@@ -599,7 +599,7 @@ enum StremioBack {
         if q.held(for: s, at: now) == nil, s.playing, let t = s.sampledAt { at += max(0, now.timeIntervalSince1970 * 1000 - t) }
         at += q.offset(for: s)
         if at < 10000, let prev = NextUp.shared.previous {
-            model.flick(FlickTarget(item: prev, source: .stremio, ready: true))
+            model.flick(FlickTarget(item: prev, source: .stremio, ready: true, chosen: true))
             return
         }
         // The bar is at the start the moment it's pressed, and held there until the player says where it landed.
@@ -1272,7 +1272,8 @@ struct ShowEpisodes: View {
             // A tap opens the episode as its card, with its streams; only a flick plays (R-TV-05, 11-07: "when in remite
             // if i pick new content its always flicked"; the lead's ruling 12-23). Its still stays the thing to throw.
             busy = e.id
-            model.flick(FlickTarget(item: NextUp.item(s, e), source: .stremio, ready: true))
+            PicLog.note("row tapped S\(e.season) E\(e.episode)")
+            model.flick(FlickTarget(item: NextUp.item(s, e), source: .stremio, ready: true, chosen: true))
             Task { try? await Task.sleep(nanoseconds: 250_000_000); busy = nil; picked() }
         }, flickItem: { NextUp.item(s, $0) }, part: part)
     }

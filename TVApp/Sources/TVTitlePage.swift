@@ -46,7 +46,7 @@ struct TitleRoute: Hashable { let id: UUID }
     var note: (text: String, at: Date)?
     var showsAllStreams = false
     // The token this page last sent, so its start's failure is this page's to answer.
-    @ObservationIgnored var sentToken: String?
+    @ObservationIgnored var sentToken: String? { didSet { if sentToken != nil { picked = true } } }
     @ObservationIgnored var sentAt = Date.distantPast
     // When the TV said this page's last start plays (the chip's "Loading…" holds from then until the TV names it).
     @ObservationIgnored var playedAt: Date?
@@ -54,7 +54,7 @@ struct TitleRoute: Hashable { let id: UUID }
     // What the card's pill says for the moment after a failure: "Didn’t start", or that the Mac wasn't reached.
     @ObservationIgnored var failWord = "Didn’t start"
     // Opened for another choice after a start failed: the streams that didn't start come set apart.
-    init(_ t: FlickTarget) { target = t; failed = t.avoid }
+    init(_ t: FlickTarget) { target = t; failed = t.avoid; picked = t.chosen }
 
     var ref: (type: String, imdb: String, video: String?)? { target.send == nil && !item.isYouTube && target.source == .stremio ? item.stremioRef : nil }
     var isSeries: Bool { ref?.type == "series" }
@@ -86,9 +86,10 @@ struct TitleRoute: Hashable { let id: UUID }
         return nil
     }
     // The episode he's on: what the TV has on when it's this show, then the card's own, then Continue watching, then what
-    // the TV last had on, else the first.
-    static func resumeEpisode(item: MediaItem, meta m: StremioMeta, model: TVModel) -> StremioEpisode? {
+    // the TV last had on, else the first. `chosen`: the card is an episode he chose, so it comes before the TV's.
+    static func resumeEpisode(item: MediaItem, meta m: StremioMeta, model: TVModel, chosen: Bool = false) -> StremioEpisode? {
         guard let ref = item.stremioRef else { return nil }
+        if chosen, let v = ref.video, let e = m.episodes.first(where: { $0.id == v }) { return e }
         if let e = episodeOnTV(item: item, meta: m, model: model) { return e }
         if let v = ref.video, let e = m.episodes.first(where: { $0.id == v }) { return e }
         let row = BrowseStore.shared(.stremio).rows.first { $0.title == "Continue watching" }?.items.first { $0.stremioRef?.imdb == ref.imdb }
@@ -129,12 +130,13 @@ struct TitleRoute: Hashable { let id: UUID }
     func seed(_ model: TVModel) {
         guard meta == nil, episode == nil, let r = ref, r.type == "series" else { return }
         if let m = NextUp.cached(r.imdb) { apply(m, model); return }
-        guard let e = Self.knownEpisode(item: item, imdb: r.imdb, video: r.video, model: model) else { return }
+        guard let e = Self.knownEpisode(item: item, imdb: r.imdb, video: r.video, model: model, chosen: picked) else { return }
         episode = e; season = e.season; provisional = true
     }
-    // Known without the show's episodes: the TV's own season and episode when this show is on, else the card's.
-    private static func knownEpisode(item: MediaItem, imdb: String, video: String?, model: TVModel) -> StremioEpisode? {
-        if !model.staleStatus, model.videoIsCurrent, let p = model.status?.session, p.pkg == "com.stremio.one",
+    // Known without the show's episodes: the TV's own season and episode when this show is on, else the card's; the card's
+    // alone when it is an episode he chose.
+    private static func knownEpisode(item: MediaItem, imdb: String, video: String?, model: TVModel, chosen: Bool) -> StremioEpisode? {
+        if !chosen, !model.staleStatus, model.videoIsCurrent, let p = model.status?.session, p.pkg == "com.stremio.one",
            TVStatus.Session.sameName(p.showName, item.title), let se = p.seasonEpisode {
             return StremioEpisode(id: "\(imdb):\(se.season):\(se.episode)", season: se.season, episode: se.episode, name: "", thumb: "")
         }
@@ -150,16 +152,22 @@ struct TitleRoute: Hashable { let id: UUID }
         meta = m
         if provisional, let e = episode {
             provisional = false
-            episode = m.episodes.first { $0.id == e.id } ?? Self.resumeEpisode(item: item, meta: m, model: model)
+            // Chosen, it is never exchanged for another: named by its number when the list has it under another id, and kept
+            // as it is when the list hasn't got it at all (its streams are asked for by its own id).
+            episode = m.episodes.first { $0.id == e.id }
+                ?? (picked ? m.episodes.first { $0.season == e.season && $0.episode == e.episode } ?? e : Self.resumeEpisode(item: item, meta: m, model: model))
         }
-        if episode == nil { episode = Self.resumeEpisode(item: item, meta: m, model: model) }
+        if episode == nil { episode = Self.resumeEpisode(item: item, meta: m, model: model, chosen: picked) }
         season = episode?.season ?? seasons.first ?? 0
         Task { await findStreams() }
     }
-    // Picked by his hand (a row, the card's sideways swipe): the TV's episode no longer leads.
-    var picked = false
+    // Chosen by his hand: the page opened on it (FlickTarget.chosen), a row here, the card's sideways swipe, or a throw from
+    // this page. The TV's episode no longer leads, whatever it goes on to, until he leaves the page or chooses again.
+    @ObservationIgnored private(set) var picked = false
+    // The stream the page ticked by itself: another one ticked is his choice of this episode too.
+    @ObservationIgnored private var ownTick: String?
     func followTV(_ model: TVModel) {
-        guard !picked, let m = meta, sentToken == nil, let e = Self.episodeOnTV(item: item, meta: m, model: model), e.id != episode?.id else { return }
+        guard !picked, chosen == nil || chosen == ownTick, let m = meta, sentToken == nil, let e = Self.episodeOnTV(item: item, meta: m, model: model), e.id != episode?.id else { return }
         move(to: e)
     }
     func choose(_ e: StremioEpisode) {
@@ -187,7 +195,7 @@ struct TitleRoute: Hashable { let id: UUID }
         var t = Transaction(); t.disablesAnimations = true
         withTransaction(t) {
             streams = l
-            if chosen == nil || !l.contains(where: { $0.token == chosen }) { chosen = Self.preferred(l, key: playedKey, avoid: failed)?.token }
+            if chosen == nil || !l.contains(where: { $0.token == chosen }) { chosen = Self.preferred(l, key: playedKey, avoid: failed)?.token; ownTick = chosen }
         }
     }
     func say(_ s: String) { withAnimation(.easeOut(duration: 0.2)) { note = (s, Date()) } }
@@ -217,7 +225,8 @@ struct TitlePage: View {
                         .zIndex(1)
                         words {
                             VStack(alignment: .leading, spacing: 0) {
-                                header.padding(.bottom, 20)
+                                // The 20 pt that stood here are the header's own now (NoteRoom).
+                                header
                                 details
                             }
                             .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
@@ -227,7 +236,8 @@ struct TitlePage: View {
                     VStack(spacing: 0) {
                         header.padding(.horizontal, 20).padding(.top, 4)
                         card(maxH: g.size.height * (g.size.height < 560 ? 0.42 : 0.46), maxW: g.size.width * 0.55)
-                            .padding(.vertical, 12)
+                            // The header keeps two lines under the title (NoteRoom): some of that is taken back here.
+                            .padding(.top, 8).padding(.bottom, 10)
                             .zIndex(1)
                         words { details.padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
                     }
@@ -265,8 +275,10 @@ struct TitlePage: View {
         // follows it (12-16 reviews).
         // Read without redrawing the page on every change of NextUp (pre-gate on r1: an observed NextUp on this page came
         // with 50-66 ms of the card standing still after the release).
-        .onChange(of: model.status?.session?.description ?? []) { _, _ in st.followTV(model) }
-        .onReceive(NextUp.shared.$series.removeDuplicates()) { _ in st.followTV(model) }
+        .onChange(of: model.status?.session?.description ?? []) { _, _ in follow() }
+        .onReceive(NextUp.shared.$series.removeDuplicates()) { _ in follow() }
+        // Put off while he has the card or the episodes open (follow), and done once he has let go of both.
+        .onChange(of: following) { _, free in if free { follow() } }
         // Called off while it was still starting (the lip pulled down, or Stop held): the card comes back out of the lip.
         // A start of this very title that this page isn't following: the Mac had the throw after all and the app has taken the
         // start up again, "Try again" on the lip, or it was thrown from its shelf. The page takes it as its own, and what it
@@ -558,10 +570,12 @@ struct TitlePage: View {
             if wanted || resumeHeld {
                 let words = wanted ? (st.startOver ? "Plays from the start" : "Resumes" + (st.progress.flatMap(resumeClock).map { " at " + $0 } ?? " where you left off")) : resumeWords
                 HStack(spacing: 8) {
-                    Text(words).lineLimit(1).minimumScaleFactor(0.85)
+                    // Two lines where one is too short for it (folded on its side, "Plays from the start" beside "Resume instead").
+                    Text(words).lineLimit(2).minimumScaleFactor(0.85)
                     Spacer(minLength: 8)
                     Button { model.tick(); withAnimation(.easeOut(duration: 0.2)) { st.startOver.toggle() } } label: {
                         Text(st.startOver ? "Resume instead" : "Start over").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
+                            .lineLimit(2).multilineTextAlignment(.trailing).minimumScaleFactor(0.85)
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -768,20 +782,23 @@ struct TitlePage: View {
             let n = playsHere || (st.sentToken != nil && model.starting?.failed != true) ? nil : st.note.flatMap { Date().timeIntervalSince($0.at) < Self.noteFor ? $0 : nil }
             Group {
                 if let e = st.episode, st.isSeries {
+                    let _ = PicLog.once("title page \(st.target.id)", "title page says S\(e.season) E\(e.episode)")
                     Text("S\(e.season) E\(e.episode)" + (Wording.episodeName(e.name, number: e.episode).map { " · " + $0 } ?? ""))
                         .font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text(facts.isEmpty ? " " : facts).font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                 }
             }
-            // The header's whole width for the note (pre-gate on r1: overlaid on "85 min left" alone it was cut to "That one di…").
-            .frame(maxWidth: .infinity, alignment: .leading)
             .opacity(n == nil ? 1 : 0)
+            // The header's whole width for the note (pre-gate on r1: overlaid on "85 min left" alone it was cut to "That one di…"),
+            // and two lines' height, always: cut to one, the words lost were the ones that say what to do ("…then flick
+            // aga…", gate A on r33). Kept under one line of words too, so nothing moves as a note comes or goes.
+            .modifier(NoteRoom())
             .overlay(alignment: .topLeading) {
                 if let n {
-                    Text(n.text).font(.system(size: 15, weight: .semibold)).foregroundStyle(TVLook.away)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(n.text).font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.away)
+                        .lineLimit(3).minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .transition(.opacity)
                         .task(id: n.at) { try? await Task.sleep(nanoseconds: UInt64(Self.noteFor * 1_000_000_000)); withAnimation(.easeOut(duration: 0.25)) { st.note = nil } }
                 }
@@ -789,8 +806,25 @@ struct TitlePage: View {
             .animation(.easeOut(duration: 0.25), value: n?.at)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // The note follows his text size up to the largest of the ordinary ones; the page's own words are fixed sizes, and
+        // past that a sentence of it would push the card off a folded page.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
     static let noteFor: TimeInterval = 10
+    // The place under the title: never less than two lines of the note at his text size.
+    private struct NoteRoom: ViewModifier {
+        @ScaledMetric(relativeTo: .subheadline) private var room: CGFloat = 40
+        func body(content: Content) -> some View { content.frame(maxWidth: .infinity, minHeight: room, alignment: .topLeading) }
+    }
+    // The TV gone on to its next episode by itself: a show's page nobody has chosen on goes with it, but never under his
+    // hand. With the card in it, the next flick would have sent another episode than the one he picked up; with the list of
+    // episodes open, it jumped to the TV's season and closed as he read it.
+    var following: Bool { !choosingEpisode && carry.phase == .rest }
+    func follow() {
+        guard following else { return }
+        if let l = Hand.shared.lifted, l.carry !== carry { return }
+        st.followTV(model)
+    }
     @ViewBuilder var details: some View {
         VStack(alignment: .leading, spacing: 0) {
             resumeLine
