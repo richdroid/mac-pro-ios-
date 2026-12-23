@@ -59,10 +59,11 @@ struct Opens<C: View>: View {
             // blocker 2: on a slow host a pan pushed an album).
             if TouchClock.shared.swiped || TouchClock.shared.held() { return }
             if case .artist(let a) = route, let seed { Seed.art[a] = seed }
-            // The row's name flies to the page's title (continuum, LFMFlight.swift); open flat the row sinks under the finger.
+            // The row itself lifts out as the page grows in (continuum, LFMTransit.swift).
             #if canImport(UIKit)
             let f = where_.frame
             if f.width > 0, f.height > 0, f.height < 240 { PushTurn.shared.continuumFrom = f }
+            // Folded and upright its name flies to the page's title (LFMFlight.swift); open flat the row sinks under the finger.
             if f.width > 0, name_.rect.width > 4, !name_.text.isEmpty {
                 PushTurn.shared.continuumName = NameFlight.Source(rect: name_.rect.offsetBy(dx: f.minX, dy: f.minY), text: name_.text, size: name_.size, weight: name_.weight)
             }
