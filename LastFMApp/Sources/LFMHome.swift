@@ -118,9 +118,32 @@ private struct MetroHub: View {
     // Where the hub is panned: put back at its start on a fold, an unfold or a turn (see below).
     @State private var pan = ScrollPosition(edge: .leading)
     @State private var zoomedOut = false
+    // A pinch the way the hub cannot zoom (apart when it is zoomed in, together when it is zoomed out): how far it has
+    // swelled for it, and about where (the fingers' middle).
+    @State private var swell: CGFloat = 1
+    @State private var swellAt: UnitPoint = .center
     // Where each group starts in the hub's content (the zoomed-out view's landing), read off its layout, never observed.
     @State private var spots = ZoomSpots()
     private var store: Store { Store.shared }
+    // The pinch (ZoomRule, tested; WinJS SemanticZoom.js 902, 940, 1479-1514). The way it can zoom, it zooms when the
+    // fingers lift: together past 0.85 zooms out, apart from the zoomed-out view zooms back in where the hub stood. The
+    // other way the view swells to 1.05 (0.95 zoomed out) about the fingers' middle in 333 ms on Windows 8's curve, stays
+    // so while the fingers are down, and goes back the same way when they lift; a pinch that has swelled it zooms nothing.
+    // Under Reduce Motion nothing swells (C2); the zoom itself still answers.
+    private var pinch: some Gesture {
+        MagnifyGesture()
+            .onChanged { v in
+                guard swell == 1, !Ease.still, !StartLayout.shared.editing, ZoomRule.ask(zoomedOut: zoomedOut, magnification: Double(v.magnification)) == .bounce else { return }
+                swellAt = v.startAnchor
+                withAnimation(W8.decelerate(ZoomRule.bounceTime)) { swell = CGFloat(ZoomRule.bounced(zoomedOut: zoomedOut)) }
+                HitchLog.shared.note("zoom bounce")
+            }
+            .onEnded { v in
+                if swell != 1 { withAnimation(W8.decelerate(ZoomRule.bounceTime)) { swell = 1 }; return }
+                guard !StartLayout.shared.editing, ZoomRule.ask(zoomedOut: zoomedOut, magnification: Double(v.magnification)) == .zoom else { return }
+                withAnimation(SemanticZoom.curve) { zoomedOut.toggle() }
+            }
+    }
     var body: some View {
         GeometryReader { out in
             let insets = rest.read(out.safeAreaInsets, held: restSide)
@@ -212,14 +235,20 @@ private struct MetroHub: View {
                         PanBar.Spot(x: g.contentOffset.x, content: g.contentSize.width, view: g.containerSize.width)
                     } action: { _, v in PanBar.shared.spot = v }
                     // Windows 8.1's semantic zoom (fable-audit-1209 fix 14): pinch the hub closed and it zooms (333 ms, SemanticZoom.curve) to
-                    // its sections as tiles; a tap pans to that section and zooms back in.
-                    .simultaneousGesture(MagnifyGesture().onEnded { v in
-                        if v.magnification < 0.85, !StartLayout.shared.editing { withAnimation(SemanticZoom.curve) { zoomedOut = true } }
-                    })
+                    // its sections as tiles; a tap pans to that section and zooms back in (the pinch itself is `pinch`, below).
                     .scaleEffect(zoomedOut ? SemanticZoom.factor : 1)
                     .opacity(zoomedOut ? 0 : 1)
                     // The build's film of the zoom (-zoomOut YES; CI's touch tool can't pinch): zoomed out 6 s in, as a pinch would.
                     .task {
+                        // -zoomBounce YES: 4 s in, the swell a pinch apart makes, held half a second, and back.
+                        if UserDefaults.standard.bool(forKey: "zoomBounce") {
+                            try? await Task.sleep(nanoseconds: 4_000_000_000)
+                            swellAt = .center
+                            withAnimation(W8.decelerate(ZoomRule.bounceTime)) { swell = CGFloat(ZoomRule.bounced(zoomedOut: zoomedOut)) }
+                            HitchLog.shared.note("zoom bounce")
+                            try? await Task.sleep(nanoseconds: 833_000_000)
+                            withAnimation(W8.decelerate(ZoomRule.bounceTime)) { swell = 1 }
+                        }
                         guard UserDefaults.standard.bool(forKey: "zoomOut") else { return }
                         try? await Task.sleep(nanoseconds: 6_000_000_000)
                         withAnimation(SemanticZoom.curve) { zoomedOut = true }
@@ -261,6 +290,9 @@ private struct MetroHub: View {
                             .transition(.opacity.combined(with: .scale(scale: 1 / SemanticZoom.factor)))
                         }
                     }
+                    // Both views swell together about the fingers when a pinch asks for the zoom there is none of.
+                    .scaleEffect(swell, anchor: swellAt)
+                    .simultaneousGesture(pinch)
                     }
                     PanIndicator(left: left, right: 120 * u, bottom: max(insets.bottom, 0) + 10 * u)
                     // The hub's title stays where it is while the sections pan under it (study §3, the 8.1 Hub).

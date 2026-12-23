@@ -8,7 +8,7 @@ import CoreText
 // A13; WinJS Animations.js continuumForwardOut and continuumForwardIn; the figures and the rule that times them are in
 // LFMMotionRule.swift, tested by ci/lfm-rules-test.sh). The name he tapped leaves its row where it stands: about its left
 // foot it tips back to 80 degrees, grows to 1.5 and sinks, 152 ms, and is gone. In that same frame the page's title is
-// there, 225 px (of a 480 px screen) below its place, tipped and half as large again, and comes up to rest in 350 ms. The
+// there, 225 px (of the source's 400 px screen) below its place, tipped and half as large again, and comes up to rest in 350 ms. The
 // name is on the glass once at every moment: never both drawings, never neither.
 //
 // Until 12-23 one drawing of the name flew the straight way from its row to the title's place in 350 ms. That path was the
@@ -35,7 +35,10 @@ private struct FliesName: ViewModifier {
     let weight: Font.Weight
     @Environment(\.nameSpot) private var spot
     func body(content: Content) -> some View {
-        content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(opensSpace)) } action: { r in
+        // On the way back from the page it opened, the name comes down to its row again (NameBack): the row's own drawing
+        // of it is not shown until that one is at rest.
+        let back = spot.map { NameReturn.shared.spot == ObjectIdentifier($0) } ?? false
+        content.opacity(back ? 0 : 1).onGeometryChange(for: CGRect.self) { $0.frame(in: .named(opensSpace)) } action: { r in
             guard let spot else { return }
             spot.rect = r; spot.text = text; spot.size = size; spot.weight = weight
         }
@@ -66,6 +69,22 @@ extension View {
     func release() { if held != nil { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { held = nil } } }
 }
 
+// The row whose name is on its way back to it (Back from the page it opened; NameBack): that row draws no name of its own
+// meanwhile. Never kept back for good, whatever became of the turn.
+@MainActor @Observable final class NameReturn {
+    static let shared = NameReturn()
+    private(set) var spot: ObjectIdentifier?
+    @ObservationIgnored private var serial = 0
+    func hold(_ s: ObjectIdentifier) {
+        serial += 1
+        set(s)
+        let id = serial
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated { if self.serial == id { self.release() } } }
+    }
+    func release() { if spot != nil { set(nil) } }
+    private func set(_ s: ObjectIdentifier?) { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { spot = s } }
+}
+
 // How a page's title is set (HubTitle's own rule, worked out here for the flight): its size stepped down to fit where the
 // side strip is beside it, one size where it isn't, running off the edge if it must.
 enum TitleFit {
@@ -86,7 +105,12 @@ enum TitleFit {
 
 #if canImport(UIKit)
 @MainActor final class NameFlight {
-    struct Source { let rect: CGRect; let text: String; let size: CGFloat; let weight: Font.Weight }
+    struct Source {
+        let rect: CGRect; let text: String; let size: CGFloat; let weight: Font.Weight
+        // The row that said it, and where it draws its name now (nil once the row is gone): for the way back.
+        var spot: ObjectIdentifier? = nil
+        var now: (@MainActor () -> CGRect?)? = nil
+    }
 
     let source: Source
     private let title: String
@@ -112,16 +136,7 @@ enum TitleFit {
         let k = UIFontMetrics(forTextStyle: .largeTitle).scaledValue(for: 1)
         let titleSize = TitleFit.size(title, room: win.bounds.width - win.safeAreaInsets.left, strip: strip, k: k)
         let base = TitleFit.page * min(max(k, 0.9), 1.25)
-        // The size the row really drew its name at (a shrunk line, larger text): its width over the same words at 100 pt.
-        let face = Z.name(s.weight)
-        let wide = textWidth(s.text, size: 100, face: face)
-        let short = s.rect.height < s.size * 1.9
-        let oneLine = short || wide * s.size / 100 <= s.rect.width + 2
-        let drawn = oneLine && wide > 1 ? min(s.size * 1.6, max(s.size * 0.6, s.rect.width / wide * 100)) : s.size
-        // A cut line is as wide as its row allows, not as its words are: then it is set at the size it was given.
-        let row = oneLine && drawn < s.size * 0.8 ? s.size : drawn
         let tf = UIFont(name: Z.lower(), size: titleSize) ?? .systemFont(ofSize: titleSize, weight: .light)
-        let rf = UIFont(name: face, size: row) ?? .systemFont(ofSize: row, weight: .light)
         // The title as the page draws it (HubTitle.line): lowercase, tracked, white at 0.94.
         to = UILabel()
         to.attributedText = NSAttributedString(string: title, attributes: [.font: tf, .kern: -1.5 * titleSize / base, .foregroundColor: UIColor(white: 1, alpha: 0.94)])
@@ -137,14 +152,9 @@ enum TitleFit {
         comer.layer.opacity = 0
         comer.addSubview(to)
         // The name as the row draws it, in the row's own place and size.
-        from = UILabel()
-        from.attributedText = NSAttributedString(string: s.text, attributes: [.font: rf, .foregroundColor: UIColor.white])
-        from.numberOfLines = oneLine ? 1 : 2
-        from.lineBreakMode = oneLine ? .byTruncatingTail : .byWordWrapping
-        var size = CGSize(width: max(s.rect.width, 10) + (oneLine ? 2 : 0), height: rf.lineHeight)
-        if !oneLine { size.height = from.sizeThatFits(CGSize(width: size.width, height: rf.lineHeight * 2.2)).height }
-        from.frame = CGRect(origin: .zero, size: size)
-        let top = s.rect.minY + (short ? max(0, (s.rect.height - rf.lineHeight) / 2) : 0)
+        let (label, top) = NameFlight.rowLetters(s)
+        from = label
+        let size = label.bounds.size
         leaver.isUserInteractionEnabled = false
         leaver.accessibilityElementsHidden = true
         leaver.layer.anchorPoint = CGPoint(x: 0, y: 1)
@@ -154,10 +164,31 @@ enum TitleFit {
         win.addSubview(comer); win.addSubview(leaver)
     }
 
+    // A row's name as the row draws it, and the top of its first line in the space `s.rect` is in.
+    static func rowLetters(_ s: Source) -> (UILabel, CGFloat) {
+        // The size the row really drew its name at (a shrunk line, larger text): its width over the same words at 100 pt.
+        let face = Z.name(s.weight)
+        let wide = textWidth(s.text, size: 100, face: face)
+        let short = s.rect.height < s.size * 1.9
+        let oneLine = short || wide * s.size / 100 <= s.rect.width + 2
+        let drawn = oneLine && wide > 1 ? min(s.size * 1.6, max(s.size * 0.6, s.rect.width / wide * 100)) : s.size
+        // A cut line is as wide as its row allows, not as its words are: then it is set at the size it was given.
+        let row = oneLine && drawn < s.size * 0.8 ? s.size : drawn
+        let rf = UIFont(name: face, size: row) ?? .systemFont(ofSize: row, weight: .light)
+        let from = UILabel()
+        from.attributedText = NSAttributedString(string: s.text, attributes: [.font: rf, .foregroundColor: UIColor.white])
+        from.numberOfLines = oneLine ? 1 : 2
+        from.lineBreakMode = oneLine ? .byTruncatingTail : .byWordWrapping
+        var size = CGSize(width: max(s.rect.width, 10) + (oneLine ? 2 : 0), height: rf.lineHeight)
+        if !oneLine { size.height = from.sizeThatFits(CGSize(width: size.width, height: rf.lineHeight * 2.2)).height }
+        from.frame = CGRect(origin: .zero, size: size)
+        return (from, s.rect.minY + (short ? max(0, (s.rect.height - rf.lineHeight) / 2) : 0))
+    }
+
     // Where the title's letters begin, from the page's title mark (its whole row, in window points).
     static func letters(_ mark: CGRect) -> CGPoint { CGPoint(x: mark.minX + TitleFit.lead, y: mark.minY) }
 
-    private static func pose(_ p: Continuum.Pose) -> NSValue {
+    static func pose(_ p: Continuum.Pose) -> NSValue {
         var m = CATransform3DMakeScale(p.sx, p.sy, 1)
         m.m42 = p.dy
         return NSValue(caTransform3D: m)
@@ -286,5 +317,50 @@ enum TitleFit {
         }
     }
     func drop() { leaver.removeFromSuperview(); comer.removeFromSuperview(); TitleHold.shared.release() }
+}
+
+// The way back (WinJS continuumBackwardIn's item; Continuum.backName, tested): on the page he comes back to, the name of the
+// row he had tapped comes down to its place from 100 px above it, tipped back 80 degrees about its left middle, flat in
+// 250 ms. It is drawn in the page's own view, so it is unseen until the page is and comes from 1.25 with it, as WinJS's
+// item is inside its page. The row draws no name of its own meanwhile (NameReturn) and takes over, letter on letter, when
+// this one is at rest: one name on the glass at every moment.
+@MainActor enum NameBack {
+    // False when the row is no longer where a name can come back to (gone, moved off the page, another size of window):
+    // then nothing is held and the page comes back as it is.
+    static func play(_ s: NameFlight.Source, on page: UIView, at begin: CFTimeInterval) -> Bool {
+        guard let spot = s.spot, let rect = s.now?(), let win = page.window, rect.width > 4,
+              win.bounds.insetBy(dx: -1, dy: -1).contains(rect) else { NameReturn.shared.release(); return false }
+        let here = NameFlight.Source(rect: rect, text: s.text, size: s.size, weight: s.weight)
+        let (label, top) = NameFlight.rowLetters(here)
+        let size = label.bounds.size
+        let box = UIView()
+        box.isUserInteractionEnabled = false
+        box.accessibilityElementsHidden = true
+        box.layer.anchorPoint = CGPoint(x: 0, y: 0.5)
+        box.layer.zPosition = 1000
+        box.bounds = CGRect(origin: .zero, size: size)
+        // The row's place is the window's; the page's own, at rest, whatever is moving it.
+        let o = page.convert(CGPoint(x: rect.minX, y: top), from: nil)
+        box.layer.position = CGPoint(x: o.x, y: o.y + size.height / 2)
+        box.addSubview(label)
+        NameReturn.shared.hold(spot)
+        let time = Continuum.backNameIn, n = Continuum.steps(time), w = Double(win.bounds.width)
+        let k = CAKeyframeAnimation(keyPath: "transform")
+        k.values = (0...n).map { NameFlight.pose(Continuum.backName(time * Double($0) / Double(n), width: w)) }
+        k.calculationMode = .linear
+        k.beginTime = begin; k.duration = time
+        k.fillMode = .both; k.isRemovedOnCompletion = false
+        k.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        page.addSubview(box)
+        box.layer.add(k, forKey: "back")
+        CATransaction.commit()
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, begin - CACurrentMediaTime()) + time + 0.02) {
+            MainActor.assumeIsolated { NameReturn.shared.release() }
+            // The row's own name is drawn before this one goes, however busy the page is (as the title's landing).
+            DispatchQueue.main.async { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { MainActor.assumeIsolated { box.removeFromSuperview() } } }
+        }
+        return true
+    }
 }
 #endif

@@ -42,15 +42,20 @@ struct Bezier: Equatable, Sendable {
 // all seen from their first moment (snap-in).
 //
 // WinJS writes the name's leaving as "rotateX(80deg) scale(1.5, 1.5) translate(0px, 150px)" with no perspective: the drop is
-// made inside the tip and the growth, so on the glass the name sinks 150 px x 1.5 x cos 80 at the end, most (about 79 px) on
-// the way, and its height closes to cos 80 of itself. `Pose` is that, worked out for the glass.
+// made inside the tip and the growth, so on the glass the name sinks 150 px x 1.5 x cos 80 at the end, most (about 79 px
+// of a 400 px screen) on the way, and its height closes to cos 80 of itself. `Pose` is that, worked out for the glass.
 enum Continuum {
     static let pageOut = 0.120, nameOut = 0.152, inTime = 0.350
     static let pageGrows = 1.1, pageFrom = 0.5
     static let tip = 80.0, grown = 1.5
     static let drop = 150.0, rise = 225.0
-    // The width the source's px are of (animation-sources: "WP pixel values are on a 480 px wide screen").
-    static let screen = 480.0
+    // The width the source's px are of. Not 480: that is Windows Phone Silverlight's screen ("all phone screens are exactly
+    // 480 view pixels wide"), and WinJS is a Windows Runtime library, whose px on a phone are view pixels of a narrower
+    // screen: "384 is not only a common size, it's also the smallest view pixel width. 386 and 400 are common sizes ...
+    // multiply any dimension from the Windows Phone Silverlight app markup by 0.8" (Microsoft, "Porting Windows Phone
+    // Silverlight XAML and UI to Windows Runtime 8", View pixels and scaling to pixel density; read 12-23). 400 is the
+    // 480 x 800 phone at its scale of 1.2 and the 720p phone at 1.8; a 768 x 1280 phone is 384.
+    static let screen = 400.0
     static let outCurve = Bezier(0.3825, 0.0025, 0.8775, -0.1075)
     static let pageCurve = Bezier(0.33, 0.18, 0.11, 1)
     static let placeCurve = Bezier(0.24, 1.15, 0.11, 1.1575)
@@ -99,6 +104,30 @@ enum Continuum {
         return Plan(titleAt: title, pageAt: page, landsAt: max(title, page) + inTime)
     }
 
+    // Back from such a page (WJ continuumBackwardOut and continuumBackwardIn, read 12-23). The page he leaves shrinks to half
+    // in 167 ms on the out curve, seen until its last moment; then the page he comes back to, from 1.25 to its size in
+    // 200 ms on the page's curve, and on it the row he had tapped, about its left middle, from tipped back 80 degrees and
+    // 100 px above its place ("rotateX(80deg) translate(0px, -100px)", no growth this way) to flat in 250 ms on
+    // cubic-bezier(0.2975, 0.7325, 0.4725, 0.99); both seen from their first moment. WinJS runs the exit and then the
+    // entrance, so the page he comes back to begins when the other is gone.
+    static let backOut = 0.167, backIn = 0.200, backNameIn = 0.250
+    static let backTo = 0.5, backFrom = 1.25, backLift = 100.0
+    static let backNameCurve = Bezier(0.2975, 0.7325, 0.4725, 0.99)
+    static func backLeaving(_ t: Double) -> Double { 1 + (backTo - 1) * outCurve.at(t / backOut) }
+    static func backComing(_ t: Double) -> Double { backFrom + (1 - backFrom) * pageCurve.at(t / backIn) }
+    // The row's name `t` seconds after its page began to come back: the lift is made inside the tip, as the drop is.
+    static func backName(_ t: Double, width: Double) -> Pose {
+        let p = backNameCurve.at(t / backNameIn), c = cosd(tip * (1 - p))
+        return Pose(sx: 1, sy: c, dy: -backLift * width / screen * (1 - p) * c)
+    }
+    // Back's times from the press: the page he comes back to begins when the one he leaves is gone, or when it is drawn
+    // if that is later; all is at rest when the row's name is.
+    struct BackPlan: Equatable { let pageAt: Double, restAt: Double }
+    static func backPlan(pageReady: Double) -> BackPlan {
+        let at = max(backOut, pageReady)
+        return BackPlan(pageAt: at, restAt: at + max(backIn, backNameIn))
+    }
+
     // How many looks a second a motion is handed to the render server at: each keyframe is the pose worked out above, so
     // nothing depends on how Core Animation reads a curve that leaves 0...1.
     static let rate = 120.0
@@ -108,8 +137,8 @@ enum Continuum {
 // The pivot's lines (animation-sources A30; WJ slideLeftIn / slideRightIn through animStaggeredSlide, horizontalOffset 200):
 // a page comes from one screen's width away and inside it up to three groups of lines start 200, 400 and 600 px further and
 // catch up as it lands. WinJS starts them when the page turns; here the page is under the finger all the way, so "further"
-// is by how far the page still has to go: a group is 200 px of 480 behind for a page a whole width away, and in step with
-// it at rest. A30 is the one used; A31 (the WP8 toolkit's SlideInEffect, 50 px a line) is not.
+// is by how far the page still has to go: a group is 200 px of the source's 400 (Continuum.screen) behind for a page a
+// whole width away, and in step with it at rest. A30 is the one used; A31 (the WP8 toolkit's SlideInEffect, 50 px a line) is not.
 enum PivotSlide {
     static let step = 200.0, groups = 3
     // How far behind its page a line of `group` (1...3; 0 rides with the page) stands, the page `distance` points from rest

@@ -186,7 +186,7 @@ struct RootView: View {
             if case .artist(let a) = g.route { ArtistPage.prefetch(a) }
             // The page's own ground, known from the row he pressed: under the leaving page from the tap (LFMTap.swift).
             let ground = g.route.ground
-            PushTurn.shared.forward("page", waitsForPage: true, ground: { AnyView(PageGround(ref: ground)) }) {
+            PushTurn.shared.forward("page", waitsForPage: true, ground: { AnyView(PageGround(ref: ground, laid: true)) }) {
                 var t = Transaction(); t.disablesAnimations = true
                 withTransaction(t) { stack.wrappedValue.append(.page(g)) }
             }

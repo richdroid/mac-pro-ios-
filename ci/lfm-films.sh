@@ -170,6 +170,10 @@ films_upright() {
   STEPS="shot:6 shot:2 away:1 comeback:3 shot:1 shot:2 shot:3 shot:8 away:1 comeback:3 shot:2 away:2 comeback:3 shot:3" film dots-return-portrait 3 30 -tab 0 -pose bio -mockHold artist.getinfo
   # The scrobbler's switch thrown off and on again (D3: 0.05 s, all but a cut). Last: the switch is a setting that is kept.
   STEPS="shot:5 aim=toggle,0.5,0.25:1 shot:1 shot:1 aim=toggle,0.5,0.25:1 shot:1 shot:2" film switch-portrait 3 14 -hub scrobbling -panel 1 -scrobbleState connected
+  # The same switch taken by its thumb (D3: "it follows the finger while dragged"): from on, the thumb dragged to the off end
+  # and let go there (off), dragged back (on); the pivot's page holds still under the finger both times. After the tap film,
+  # for the same reason: it ends on, as it began.
+  STEPS="shot:5 aimmove=toggle-on,toggle-off:1 shot:1 shot:2 aimmove=toggle-off,toggle-on:1 shot:1 shot:2" film switch-drag-portrait 3 16 -hub scrobbling -panel 1 -scrobbleState connected
 }
 
 # The keyboard's first-use card ("Speed up your typing by sliding your finger across the letters", seen over the keys in run
@@ -307,6 +311,9 @@ films_open() {
   STEPS="aim=heart,0.28,0.24:6 shot:1 shot:1 shot:3" film love-fails-open 3 16 -tab 0 -pose track -mockLoveFail YES
   STEPS="shot:7 shot:2 tap=0.62,0.5:2 shot:1 shot:3" film semantic-zoom 3 18 -hub home -zoomOut YES
   STEPS="shot:7 shot:2 tap=0.70,0.45:2 shot:1 shot:3" film semantic-zoom-menu 3 18 -hub home -zoomOut YES
+  # A pinch apart, which the hub zoomed in cannot follow (B12; CI's touch tool cannot pinch, so -zoomBounce makes the swell a
+  # pinch makes): 4 s in the hub swells to 1.05 in 333 ms, holds, and goes back in 333 ms. The log says "zoom bounce".
+  STEPS="shot:3 shot:1 shot:1 shot:2" film semantic-zoom-bounce 3 10 -hub home -zoomBounce YES
   Y=0.55 STEPS="shot:3 side:2 side:2 shot:1 side:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 sideback:2 shot:1 flick:2 shot:2 sideshort:2 shot:3" film home-open-pan 3 40 -hub home
   Y=0.6 STEPS="ready=charts-list:1 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-charts-open 3 22 -hub charts
   Y=0.6 STEPS="ready=hub-profile:3 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-profile-open 3 18 -hub profile

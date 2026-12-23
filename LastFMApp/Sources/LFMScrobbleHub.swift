@@ -237,7 +237,7 @@ struct ScrobbleSettingsPage: View {
                         Text("Live while open, caught up from your library").font(under).foregroundStyle(Z.subtle)
                     }
                 }
-                .toggleStyle(WPToggle())
+                .toggleStyle(WPToggle(aim: "toggle"))
                 .disabled(!account.signedIn)
                 .modifier(FilmAim(name: "toggle"))
                 .clearOfStrip()

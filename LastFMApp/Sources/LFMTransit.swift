@@ -315,14 +315,23 @@ struct W8TiltBody<L: View>: View {
     private(set) var arriving = false
     @ObservationIgnored private(set) var arrivingAt: CFTimeInterval = 0
     // The page being opened comes as one (continuum, folded and upright: WinJS continuumForwardIn grows the page from half
-    // its size, and nothing in it moves by itself). Its parts are drawn with it from its first frame and none turns in on its
-    // own (Enters). Set by PushTurn at the tap, before the page is built; over at the next turn.
+    // its size, and nothing in it moves by itself). None of its parts turns in on its own (Enters). They are still not
+    // drawn in its first frame, as WinJS's are: that frame is what the page waits for, and with every figure in it the
+    // page was ready about 0.28 s later (run 176, tap-artist-portrait: first tap to motion 755 ms against 471), which his
+    // "it's just not fast enough" does not allow. They fade in where they stand as the page grows (FeatherIn.plain).
+    // Set by PushTurn at the tap, before the page is built; over at the next turn.
     @ObservationIgnored private(set) var whole = false
     func comesWhole() { whole = true }
+    // The page being opened will grow from half its size over its own ground, laid full size under it at the tap: until it
+    // has landed the page does not draw that ground itself (PageGround), or a half-size copy of the picture would grow
+    // inside the picture. Observed by the grounds alone.
+    private(set) var grows = false
+    func groundLaid() { if !grows { grows = true } }
+    func grown() { if grows { grows = false } }
     // Quiet for a while (0.45 s): what a page holds back below its fold (AfterTurn) is built only now, after its figures'
     // entrance has played, so that build never lands on the entrance's frames.
     private(set) var calm = true
-    func busy() { serial += 1; quietNow = false; whole = false; if quiet { quiet = false }; if arriving { arriving = false }; if calm { calm = false } }
+    func busy() { serial += 1; quietNow = false; whole = false; if grows { grows = false }; if quiet { quiet = false }; if arriving { arriving = false }; if calm { calm = false } }
     func arrive(at t: CFTimeInterval) { arrivingAt = t; if !arriving { arriving = true } }
     // Quiet again once this long has passed (the turn's own remaining time), unless another turn began meanwhile.
     func quiet(after s: Double) {
@@ -363,16 +372,18 @@ struct AfterTurn<C: View>: View {
 struct FeatherIn: ViewModifier {
     let on: Bool
     var delay: Double = 0
-    // With its page, which comes as one (TurnState.whole): there, with no turn and no fade of its own.
+    // In a page that comes as one (TurnState.whole): no turn of its own; it fades in where it stands (167 ms, a straight
+    // line: WinJS's fade; no source has parts coming into a continuum page, whose content WinJS has from the start).
     var plain = false
     @Environment(\.accessibilityReduceMotion) private var still
     static let step = Z.featherIn
     func body(content: Content) -> some View {
+        let flat = on || still || plain
         content
             .animation(on && !still && !plain ? Z.easeOut(0.35).delay(delay) : nil) {
-                $0.rotation3DEffect(.degrees(on || still ? 0 : -80), axis: (x: 0, y: 1, z: 0), anchor: UnitPoint(x: -0.2, y: 0.5), perspective: on || still ? 0 : 0.55)
+                $0.rotation3DEffect(.degrees(flat ? 0 : -80), axis: (x: 0, y: 1, z: 0), anchor: UnitPoint(x: -0.2, y: 0.5), perspective: flat ? 0 : 0.55)
             }
-            .animation(on && !plain ? .linear(duration: still ? W8.crossFade : 0.01).delay(still ? 0 : delay) : nil) { $0.opacity(on ? 1 : Enters.hiddenAlpha) }
+            .animation(on ? .linear(duration: still || plain ? W8.crossFade : 0.01).delay(still ? 0 : delay) : nil) { $0.opacity(on ? 1 : Enters.hiddenAlpha) }
     }
 }
 
@@ -420,7 +431,7 @@ struct Enters: ViewModifier {
     let ready: Bool
     @State private var shown: Bool
     @State private var delay: Double = 0
-    // Part of a page that comes as one (continuum): there with it, never turned in by itself.
+    // Part of a page that comes as one (continuum): never turned in by itself, faded in as the page grows.
     @State private var plain: Bool
     @State private var w8 = W8.on
     @Environment(\.accessibilityReduceMotion) private var still
@@ -430,9 +441,8 @@ struct Enters: ViewModifier {
     init(index: Int, ready: Bool) {
         self.index = index; self.ready = ready
         let t = TurnState.shared
-        let whole = t.whole && !t.quietNow
-        _shown = State(initialValue: ready && (whole || (t.quietNow && CACurrentMediaTime() - t.quietAt > Self.window)))
-        _plain = State(initialValue: whole)
+        _shown = State(initialValue: ready && t.quietNow && CACurrentMediaTime() - t.quietAt > Self.window)
+        _plain = State(initialValue: t.whole && !t.quietNow)
     }
     // How long after a page lands its parts still enter (rather than simply being there).
     static let window = 1.5
@@ -454,8 +464,8 @@ struct Enters: ViewModifier {
     static let isolate: Int = UserDefaults.standard.integer(forKey: "entersIsolate")
     func body(content: Content) -> some View {
         let t = TurnState.shared
-        // In once the page is coming in (its turn-in has begun) or has landed; from the first when the page comes as one.
-        let open = t.quiet || t.arriving || (t.whole && !t.quietNow)
+        // In once the page is coming in (its turn-in, or its growing, has begun) or has landed.
+        let open = t.quiet || t.arriving
         let on = shown || offscreen || (still && ready && open)
         Group {
             if w8 {
@@ -471,10 +481,16 @@ struct Enters: ViewModifier {
     private func decide(_ open: Bool) {
         guard !shown, ready, open else { return }
         let t = TurnState.shared
-        // A value that came while its page, which comes as one, is still on its way: there, as the rest of the page is.
-        if t.whole, !t.quietNow, !w8 { plain = true; delay = 0; shown = true; return }
-        if plain { plain = false }
         let now = CACurrentMediaTime()
+        // In a page that comes as one and is still growing: no turn, a fade where it stands, 40 ms after the part before it
+        // and none begun later than the grow's end (350 ms: eight steps).
+        if t.whole, !t.quietNow, !w8 {
+            plain = true
+            delay = max(0, t.arrivingAt - now) + 0.02 + Double(min(max(0, index), 8)) * FeatherIn.step
+            shown = true
+            return
+        }
+        if plain { plain = false }
         // 40 ms apart, whatever the part (figures, the tide, the songs), as the feathered list; open flat enterPage's 83 ms.
         let i = max(0, index)
         let stagger = w8 ? W8.stagger(section >= 0 ? section : i) : Double(min(i, 16)) * FeatherIn.step
@@ -750,7 +766,7 @@ extension EnvironmentValues {
         // Told only now that a turn is on: the pages that listen (every figure's entrance) are drawn again for it, and that
         // is after the first motion has gone to the render server, not before it.
         TurnState.shared.busy()
-        // Continuum's page comes as one: its parts are drawn with it, from its first frame (Enters).
+        // Continuum's page comes as one: none of its parts turns in by itself (Enters).
         if flight != nil { TurnState.shared.comesWhole() }
         // The new page's ground under the picture of the old one: made after the motion has begun (it is not seen until the
         // turn-out is well on, 0.15 s from now), and with the render server before the page's build begins.
@@ -767,6 +783,8 @@ extension EnvironmentValues {
             sh.addSubview(host.view)
             host.view.layoutIfNeeded()
             groundHost = host
+            // Continuum's page grows over this ground and draws none of its own until it has landed (PageGround).
+            if flight != nil { TurnState.shared.groundLaid() }
             CATransaction.flush()
             HitchLog.shared.note(String(format: "turn %@ ground under it %.0f ms after the lift", what, (CACurrentMediaTime() - liftedAt) * 1000))
         }
@@ -952,15 +970,20 @@ extension EnvironmentValues {
             // The ground laid at the tap goes under the page itself, in the page's own place among the views: the page is unseen
             // until `begin` (the ground stands for it, the same picture) and then grows over it from half its size, so nothing
             // black is ever beside it or between them (finding 2 of run 185, and the clock's plate, which shows what lay under
-            // it a few frames before).
+            // it a few frames before). And what grows is the page's words and pictures alone, as WinJS's page grows on its
+            // app's ground: while it does the page draws no ground of its own (TurnState.grows, PageGround) and its view's
+            // own colour is clear, so no half-size copy of the ground stands inside the ground. Both are back the moment it
+            // has landed, the laid ground still under them for a tenth of a second more.
+            var clear: UIColor??
             if let sh, let sup = v.superview {
                 sh.removeFromSuperview()
                 sh.frame = v.frame
                 sup.insertSubview(sh, belowSubview: v)
                 let host = groundHost
                 groundHost = nil
+                if TurnState.shared.grows { clear = .some(v.backgroundColor); v.backgroundColor = .clear }
                 DispatchQueue.main.asyncAfter(deadline: .now() + max(0, begin - CACurrentMediaTime()) + Continuum.inTime + 0.1) { sh.removeFromSuperview(); _ = host }
-            } else { sh?.removeFromSuperview(); groundHost = nil }
+            } else { sh?.removeFromSuperview(); groundHost = nil; TurnState.shared.grown() }
             let from = CACurrentMediaTime()
             if begin > from {
                 let o = CABasicAnimation(keyPath: "opacity")
@@ -983,7 +1006,11 @@ extension EnvironmentValues {
             // The page's own title takes over once the title that came and the page are both at rest.
             if f.goal == nil { f.drop() } else { f.land(at: outStart + plan.landsAt + 0.02, page: v) }
             let land = (begin - CACurrentMediaTime()) + Continuum.inTime
-            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) { TurnState.shared.quiet(after: 0); BarClock.shared.refresh() }
+            let cleared = clear
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) { [weak v] in
+                if let was = cleared { v?.backgroundColor = was }
+                TurnState.shared.grown(); TurnState.shared.quiet(after: 0); BarClock.shared.refresh()
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0, outStart + Continuum.pageOut - CACurrentMediaTime()) + 0.05) { box.removeFromSuperview() }
             TurnState.shared.quiet(after: max(0, land) + 0.6)
             let ms = (now - started) * 1000

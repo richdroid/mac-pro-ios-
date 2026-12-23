@@ -1708,7 +1708,8 @@ extension AnyTransition {
 }
 
 // A row joining a list and one leaving it (animation-sources D8, D9; WinJS AddToListAnimation, DeleteFromListAnimation; the
-// figures are ListMotion's in LFMMotionRule.swift, tested; D10, search results as he types, has its figures there, not yet used). They are Windows 8.1's: open
+// figures are ListMotion's in LFMMotionRule.swift, tested), and search results as he types (D10; AddToSearchListAnimation,
+// DeleteFromSearchListAnimation). They are Windows 8.1's: open
 // flat the platform's own. Folded and upright no source has a "new row" motion for Windows Phone: W8.1's, borrowed.
 // Under Reduce Motion (C2) nothing moves or grows: a row is there, or gone, in one frame.
 extension Ease {
@@ -1716,6 +1717,9 @@ extension Ease {
     static var rowsPart: Animation? { still ? nil : W8.decelerate(ListMotion.moveTime) }
     // The rows that close up after one has gone: the same, 60 ms after it begins to go.
     static var rowsClose: Animation? { still ? nil : W8.decelerate(ListMotion.moveTime).delay(ListMotion.moveWait) }
+    // The results that stay while he types, moving to their new places. A letter mostly takes rows away and brings others
+    // in the same change, so they move as after a row has gone (the source starts them 60 ms sooner when rows only come).
+    static var found: Animation? { rowsClose }
 }
 extension AnyTransition {
     // In: from 0.85 on Windows 8's curve and faded in on a straight line, 120 ms, after the 240 ms the others take to begin
@@ -1728,5 +1732,13 @@ extension AnyTransition {
                 .combined(with: AnyTransition.opacity.animation(.linear(duration: ListMotion.addTime).delay(wait))),
             removal: AnyTransition.scale(scale: ListMotion.grows).animation(.timingCurve(c.x1, c.y1, c.x2, c.y2, duration: ListMotion.removeTime))
                 .combined(with: AnyTransition.opacity.animation(.linear(duration: ListMotion.removeTime))))
+    }
+    // A search result as he types (D10): in on a straight line over 117 ms, after the 240 ms the others take to begin making
+    // way (none when nothing has to move); out on a straight line over 93 ms. No growth, unlike a row he added himself.
+    @MainActor static func found(othersMove: Bool = true) -> AnyTransition {
+        if Ease.still { return .identity }
+        return .asymmetric(
+            insertion: AnyTransition.opacity.animation(.linear(duration: ListMotion.foundTime).delay(ListMotion.addDelay(othersMove: othersMove))),
+            removal: AnyTransition.opacity.animation(.linear(duration: ListMotion.lostTime)))
     }
 }

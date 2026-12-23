@@ -332,8 +332,8 @@ extension Store {
 // WP's progress indicator: the dots across the top edge, only while a refresh he asked for has run past half a second.
 // They come over 0.25 s (the bar's own fade, in its layer) and go over 0.75 s, as the toolkit's bar does (animation-sources
 // D2; Silverlight Toolkit WindowsPhone71 Themes/Generic.xaml 819-820; DotsFade in LFMMotionRule.swift). Here they stand at
-// an edge of their own, over nothing that arrives. Where dots stand in the very place of what they wait for (a list not
-// yet read), they still go in the frame it arrives: a fade there would lie across the first rows for 0.75 s. Own choice.
+// an edge of their own, over nothing that arrives. Dots that stand in the very place of what they wait for (a list not
+// yet read) go the same 0.75 s, over what arrived: WPDots does that itself (LFMNow.swift).
 struct RefreshDots: View {
     var body: some View {
         // Shown only once the asking has gone on half a second (Store.asking): the dots' own wait is off here.
@@ -351,7 +351,9 @@ struct RefreshDots: View {
 // accent filling the track when on, the state's word ("On"/"Off") beside it (fable-audit-1209 fix 11: the capsule switch
 // was iOS inside a Windows page).
 struct WPToggle: ToggleStyle {
-    func makeBody(configuration c: Configuration) -> some View { WPSwitch(c: c) }
+    // A name the films find the track's two ends by (NAME-off, NAME-on), to drag the thumb between them.
+    var aim = ""
+    func makeBody(configuration c: Configuration) -> some View { WPSwitch(c: c, aim: aim) }
 }
 // The thumb goes over in 0.05 s on ExponentialEase out, exponent 15 (animation-sources D3: Silverlight Toolkit
 // WindowsPhone71 Themes/Generic.xaml, the ToggleSwitchButton template): all but a cut, never an iOS glide. The curve is a
@@ -360,6 +362,7 @@ struct WPToggle: ToggleStyle {
 // (SwitchRule in LFMMotionRule.swift, tested). A tap anywhere on the row turns it over, as before.
 private struct WPSwitch: View {
     let c: ToggleStyleConfiguration
+    var aim = ""
     // How far the finger has taken the thumb along the track; nil when no finger has it (and again if the drag is called off).
     @GestureState(resetTransaction: Transaction(animation: WPSwitch.over)) private var pull: CGFloat? = nil
     // A drag just ended here: the lift that ended it is not also a tap.
@@ -381,9 +384,13 @@ private struct WPSwitch: View {
                     Rectangle().fill(.white).frame(width: Self.thumb).offset(x: Self.travel * place)
                 }
                 .frame(width: Self.track.width, height: Self.track.height)
+                .overlay(alignment: .leading) { Color.clear.frame(width: Self.thumb).modifier(FilmAim(name: aim.isEmpty ? "" : aim + "-off")) }
+                .overlay(alignment: .trailing) { Color.clear.frame(width: Self.thumb).modifier(FilmAim(name: aim.isEmpty ? "" : aim + "-on")) }
                 .contentShape(Rectangle())
-                // Beside the page's own scroll, never instead of it: only a finger that moves along the track takes the thumb.
-                .simultaneousGesture(DragGesture(minimumDistance: 8)
+                // A finger that comes down on the track and moves has the thumb, and nothing else moves with it: the
+                // switch stands on a pivot's page, which would pan under the same finger (the toolkit's switch takes the
+                // drag from its pivot likewise). A press that does not move is still the row's tap.
+                .highPriorityGesture(DragGesture(minimumDistance: 8)
                     .updating($pull) { v, s, _ in if s != nil || abs(v.translation.width) > abs(v.translation.height) { s = v.translation.width } }
                     .onChanged { v in if abs(v.translation.width) > abs(v.translation.height) { noTapUntil = Date().addingTimeInterval(0.3) } }
                     .onEnded { v in

@@ -136,9 +136,9 @@ struct Panel: Identifiable {
 
 // The pivot's lines (animation-sources A30; WinJS slideLeftIn / slideRightIn, animStaggeredSlide; the rule is PivotSlide in
 // LFMMotionRule.swift, tested): a page comes from one screen's width away, and inside it up to three groups of lines start
-// 200, 400 and 600 px (of 480) further and catch up as it lands. WinJS begins them when the page turns; here the page is
+// 200, 400 and 600 px (of the source's 400) further and catch up as it lands. WinJS begins them when the page turns; here the page is
 // under the finger all the way with its rows in view, so a group stands behind its page by how far the page still has to go
-// (200 px of 480 for a whole width, nothing at rest) and closes up on the landing's own curve: nothing jumps at the lift.
+// (200 px of 400 for a whole width, nothing at rest) and closes up on the landing's own curve: nothing jumps at the lift.
 // The page he has hold of goes as one (its lines would run ahead of his finger; WinJS's leaving page is under no finger).
 // A30 it is, not A31 (the WP8 toolkit's 50 px a line). Until 12-23 the whole page trailed by a tenth, a figure of our own.
 // Which lines: WinJS leaves that to the app (win-pivot-slide1 to 3). A row's name is the first group (fliesName says which

@@ -68,7 +68,13 @@ struct Opens<C: View>: View {
             if f.width > 0, f.height > 0, f.height < 240 { PushTurn.shared.continuumFrom = f }
             // Folded and upright its name flies to the page's title (LFMFlight.swift); open flat the row sinks under the finger.
             if f.width > 0, name_.rect.width > 4, !name_.text.isEmpty {
-                PushTurn.shared.continuumName = NameFlight.Source(rect: name_.rect.offsetBy(dx: f.minX, dy: f.minY), text: name_.text, size: name_.size, weight: name_.weight)
+                PushTurn.shared.continuumName = NameFlight.Source(rect: name_.rect.offsetBy(dx: f.minX, dy: f.minY), text: name_.text, size: name_.size, weight: name_.weight,
+                                                                  spot: ObjectIdentifier(name_), now: { [weak where_, weak name_] in
+                    // Where the row draws its name when he comes back to it.
+                    guard let w = where_, let n = name_, w.view?.window != nil else { return nil }
+                    let f = w.frame
+                    return f.width > 0 ? n.rect.offsetBy(dx: f.minX, dy: f.minY) : nil
+                })
             }
             #endif
             open(Go(route: route, zoom: zoom))
@@ -219,6 +225,8 @@ struct PlayedRow<Lead: View>: View {
                     if beside, foldsMark, let mark { Text("  " + mark).foregroundStyle(markTint).lineLimit(1).fixedSize() }
                 }
                 .font(ListItem.line(w8)).monospacedDigit()
+                // The line under the name: in a pivot page coming in, the second group to catch up (PivotLine, LFMPager.swift).
+                .pivotLine(2)
             }
             .layoutPriority(1)
             Spacer(minLength: 0)
@@ -295,9 +303,11 @@ struct EntryRow: View {
                             }
                         }
                         .font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle)
+                        // (The line under the name: the pivot's second group, as PlayedRow's.)
+                        .pivotLine(2)
                     }
-                    else if let second { Text(second).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
-                    else if let s = e.secs { Text(duration(s)).font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle).lineLimit(1) }
+                    else if let second { Text(second).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1).pivotLine(2) }
+                    else if let s = e.secs { Text(duration(s)).font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle).lineLimit(1).pivotLine(2) }
                     if let peak, peak > 0, e.plays > 0 {
                         // His plays as a bar in the cover's colour against the list's most played: the row's width shows
                         // something (review 2026-11-14, item 17).

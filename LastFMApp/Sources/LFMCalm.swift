@@ -81,11 +81,21 @@ import SwiftUI
 struct PageGround: View {
     let ref: ArtRef?
     @State private var bake: Calm.Bake?
-    init(ref: ArtRef?) {
+    // Made for a page that grows in from half its size over this same ground, laid full size under it at the tap
+    // (continuum; TurnState.grows): not drawn until the page has landed, so no small copy of the picture grows inside the
+    // picture. `laid`: this is the one under the page.
+    @State private var held: Bool
+    init(ref: ArtRef?, laid: Bool = false) {
         self.ref = ref
         _bake = State(initialValue: ref.flatMap { $0.isPhoto ? nil : Calm.ready($0) })
+        _held = State(initialValue: !laid && TurnState.shared.grows)
     }
     var body: some View {
+        let grows = TurnState.shared.grows
+        ground.opacity(held && grows ? 0 : 1)
+            .onChange(of: grows) { _, g in if !g, held { held = false } }
+    }
+    @ViewBuilder private var ground: some View {
         if let ref, ref.isPhoto { Backdrop(ref: ref, moving: false, dim: 0.12) }
         else {
             ScreenBleed { g in

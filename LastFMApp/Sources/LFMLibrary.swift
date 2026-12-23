@@ -376,44 +376,56 @@ struct LibraryTab: View {
 struct LibraryResults: View {
     @State private var grown: Set<Kind> = []
     private var m: LibraryModel { LibraryModel.shared }
+    // How many of a kind stand before "show all".
+    private static func first(_ k: Kind) -> Int { k == .tracks ? 8 : 4 }
     @ViewBuilder var body: some View {
         let groups = Kind.allCases.map { ($0, m.search($0)) }.filter { !$0.1.isEmpty }
-        if groups.isEmpty, !Kind.allCases.allSatisfy({ m.known($0) }) {
-            // His shelves are still being worked out: nothing is said of what they hold until they are.
-            WPDots().padding(.horizontal, S.margin).padding(.top, S.head)
-        } else if groups.isEmpty {
-            // Words only, as WP said it (F18: no SF glyph on the page).
-            Text("nothing you've played matches").font(.zune(.title3, .light)).foregroundStyle(Z.subtle)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, S.margin).padding(.top, S.head)
-        }
-        ForEach(groups, id: \.0) { k, list in
-            let open = grown.contains(k)
-            VStack(alignment: .leading, spacing: S.head) {
-                SectionHead(text: k.noun, trailing: number(list.count))
-                VStack(spacing: 0) {
-                    ForEach(list.prefix(open ? 200 : (k == .tracks ? 8 : 4))) { e in
-                        EntryRow(e: e, showRank: false, context: "find")
-                            // The films open the first thing found by name.
-                            .modifier(FilmAim(name: k == groups.first?.0 && e.id == list.first?.id ? "find1" : ""))
-                            .transition(.opensInPlace)
-                    }
-                }
-                if list.count > (k == .tracks ? 8 : 4) {
-                    // Room on Ease.room, the rows fading in when it is made (B18); the button's words change in one frame.
-                    Button { withAnimation(Ease.room) { if open { grown.remove(k) } else { grown.insert(k) } } } label: {
-                        Text(open ? "Show fewer" : "Show all \(number(min(list.count, 200)))").contentTransition(.identity).textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
-                            .frame(maxWidth: .infinity).frame(height: 44)
-                            .wpButton()
-                    }
-                    .buttonStyle(Press())
-                    .modifier(FilmAim(name: k == groups.first?.0 ? "find-all" : ""))
-                }
+        // What a letter typed can change on the glass: the rows each kind shows before "show all". As it changes, the rows
+        // that stay move to their new places and the others come and go as Windows 8.1's search results do (D10,
+        // AnyTransition.found); "show all" changes none of these, and keeps its own motion.
+        let seen = groups.flatMap { g in [g.0.noun] + g.1.prefix(Self.first(g.0)).map(\.id) }
+        Group {
+            if groups.isEmpty, !Kind.allCases.allSatisfy({ m.known($0) }) {
+                // His shelves are still being worked out: nothing is said of what they hold until they are.
+                WPDots().padding(.horizontal, S.margin).padding(.top, S.head)
+            } else if groups.isEmpty {
+                // Words only, as WP said it (F18: no SF glyph on the page).
+                Text("nothing you've played matches").font(.zune(.title3, .light)).foregroundStyle(Z.subtle)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, S.margin).padding(.top, S.head)
+                    .transition(.found())
             }
-            .padding(.horizontal, S.margin)
-            .padding(.bottom, S.section)
+            ForEach(groups, id: \.0) { k, list in
+                let open = grown.contains(k)
+                VStack(alignment: .leading, spacing: S.head) {
+                    SectionHead(text: k.noun, trailing: number(list.count))
+                    VStack(spacing: 0) {
+                        ForEach(Array(list.prefix(open ? 200 : Self.first(k)).enumerated()), id: \.element.id) { i, e in
+                            EntryRow(e: e, showRank: false, context: "find")
+                                // The films open the first thing found by name.
+                                .modifier(FilmAim(name: k == groups.first?.0 && i == 0 ? "find1" : ""))
+                                // A row past the first few came by "show all" and goes with it; the first few by what he types.
+                                .transition(i < Self.first(k) ? AnyTransition.found() : AnyTransition.opensInPlace)
+                        }
+                    }
+                    if list.count > Self.first(k) {
+                        // Room on Ease.room, the rows fading in when it is made (B18); the button's words change in one frame.
+                        Button { withAnimation(Ease.room) { if open { grown.remove(k) } else { grown.insert(k) } } } label: {
+                            Text(open ? "Show fewer" : "Show all \(number(min(list.count, 200)))").contentTransition(.identity).textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
+                                .frame(maxWidth: .infinity).frame(height: 44)
+                                .wpButton()
+                        }
+                        .buttonStyle(Press())
+                        .modifier(FilmAim(name: k == groups.first?.0 ? "find-all" : ""))
+                    }
+                }
+                .padding(.horizontal, S.margin)
+                .padding(.bottom, S.section)
+                .transition(.found())
+            }
+            // Then Last.fm itself (fable-audit-1209 §2 item 4: the field searched only his own history).
+            OnLastFM(query: m.query).padding(.horizontal, S.margin).padding(.bottom, S.section)
         }
-        // Then Last.fm itself (fable-audit-1209 §2 item 4: the field searched only his own history).
-        OnLastFM(query: m.query).padding(.horizontal, S.margin).padding(.bottom, S.section)
+        .animation(Ease.found, value: seen)
     }
 }
 
@@ -497,18 +509,21 @@ struct OnLastFM: View {
     @State private var away = false
     var body: some View {
         VStack(alignment: .leading, spacing: S.head) {
+            // Nothing stands under these, so the first of them wait for no row to make way; one that joins others does (D10).
             if !found.isEmpty {
-                SectionHead(text: "on last.fm")
-                VStack(spacing: 0) { ForEach(found) { e in EntryRow(e: e, showRank: false, context: "lastfm", trailing: e.plays > 0 ? nil : " ") } }
+                SectionHead(text: "on last.fm").transition(.found(othersMove: false))
+                VStack(spacing: 0) { ForEach(found) { e in EntryRow(e: e, showRank: false, context: "lastfm", trailing: e.plays > 0 ? nil : " ").transition(.found()) } }
+                    .transition(.found(othersMove: false))
             } else if away {
                 // Said, so an artist he has never played isn't taken for one that doesn't exist.
                 Text(Net.shared.online ? "Last.fm isn't answering, so only what you've played is searched." : "You're offline, so only what you've played is searched.")
                     .font(.zune(size: 19)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
+                    .transition(.found(othersMove: false))
             }
         }
         .task(id: query) {
             let q = query.trimmingCharacters(in: .whitespaces)
-            guard q.count >= 2 else { found = []; away = false; return }
+            guard q.count >= 2 else { withAnimation(Ease.found) { found = []; away = false }; return }
             try? await Task.sleep(nanoseconds: 500_000_000)
             guard !Task.isCancelled else { return }
             async let a = try? LastFM.shared.call("artist.search", ["artist": q, "limit": "4"], fresh: 3600)
@@ -528,7 +543,7 @@ struct OnLastFM: View {
             // His own plays of each, and nothing for one he has never played (every row ended in "0").
             out = await HistoryDB.reader.withHis(out)
             guard !Task.isCancelled else { return }
-            withAnimation(.linear(duration: W8.fadeIn)) { found = out; away = ja == nil && jb == nil && jc == nil }
+            withAnimation(Ease.found) { found = out; away = ja == nil && jb == nil && jc == nil }
         }
     }
 }
