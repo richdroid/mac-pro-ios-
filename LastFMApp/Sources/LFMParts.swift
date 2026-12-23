@@ -156,6 +156,77 @@ enum ListItem {
     static func art(_ w8: Bool) -> CGFloat { w8 ? S.art : 60 }
 }
 
+// MARK: - A row measured once
+//
+// A stack asks each thing in it for its size at no width, at any width, at every width it tries, and again as it is placed; and
+// a row is stacks in stacks. Asked that way the choice between a name's three settings (RowName) was most of a row: 17 of the
+// 33 ms a friends' row took to make, and the play button at its end, 5 ms by itself, added 10 by having the row measured
+// again (12-23, on the Mac, built as shipped). Nothing here draws or chooses: what stands in a row, its sizes and its places
+// are the stacks' own. `-rowOnce NO` asks as before (the bench's and the films' comparison).
+enum RowOnce { nonisolated(unsafe) static var on = UserDefaults.standard.string(forKey: "rowOnce") != "NO" }
+
+// Around a ViewThatFits: asked itself at the width it will have, and once at none. At a width its first choice fits in, and at
+// no or any width, the answer is that first choice's size, so it isn't asked again; at next to none (a stack finding out how
+// far a thing can be squeezed, never a width a row is drawn at) it is that size cut to the width.
+struct AskedOnce: Layout {
+    struct Cache { var ideal: CGSize?; var width: CGFloat?; var size = CGSize.zero }
+    static let least: CGFloat = 40
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache = Cache() }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        guard let v = subviews.first else { return .zero }
+        guard RowOnce.on else { return v.sizeThatFits(proposal) }
+        let ideal = cache.ideal ?? v.sizeThatFits(.unspecified)
+        cache.ideal = ideal
+        guard let w = proposal.width, w < ideal.width else { return ideal }
+        if w < Self.least { return CGSize(width: max(0, w), height: ideal.height) }
+        if cache.width != w { cache.size = v.sizeThatFits(ProposedViewSize(width: w, height: nil)); cache.width = w }
+        return cache.size
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: RowOnce.on ? ProposedViewSize(width: proposal.width, height: nil) : proposal)
+    }
+    // Nothing a row holds sets a guide of its own across: said here, or the default places it all only to ask.
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
+}
+
+// A row and the button at its end, as an HStack stands them (the row's width is what the button and the space between
+// leave, both centred), but the button is asked first and the row once.
+struct RowEnd<Row: View, End: View>: View {
+    let spacing: CGFloat
+    @ViewBuilder let row: () -> Row
+    @ViewBuilder let button: () -> End
+    var body: some View {
+        if RowOnce.on { RowEndLayout(spacing: spacing) { row(); button() } } else { HStack(spacing: spacing) { row(); button() } }
+    }
+}
+struct RowEndLayout: Layout {
+    let spacing: CGFloat
+    struct Cache { var end: CGSize?; var width: CGFloat??; var row = CGSize.zero }
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache = Cache() }
+    private func sizes(_ w: CGFloat?, _ subviews: Subviews, _ cache: inout Cache) -> (row: CGSize, end: CGSize, left: CGFloat?) {
+        let end = cache.end ?? subviews[1].sizeThatFits(.unspecified)
+        cache.end = end
+        let left = w.map { max(0, $0 - spacing - end.width) }
+        if cache.width != .some(left) { cache.row = subviews[0].sizeThatFits(ProposedViewSize(width: left, height: nil)); cache.width = .some(left) }
+        return (cache.row, end, left)
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let s = sizes(proposal.width, subviews, &cache)
+        return CGSize(width: s.row.width + spacing + s.end.width, height: max(s.row.height, s.end.height))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        guard subviews.count == 2 else { return }
+        let s = sizes(proposal.width, subviews, &cache)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY - s.row.height / 2), anchor: .topLeading, proposal: ProposedViewSize(width: s.left, height: nil))
+        subviews[1].place(at: CGPoint(x: bounds.minX + s.row.width + spacing, y: bounds.midY - s.end.height / 2), anchor: .topLeading, proposal: .unspecified)
+    }
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
+}
+
 // A name in a list: one line at the list's size, a step smaller (WP's 25.333 px) when it is long, and only then two lines, so
 // rows keep one height and a name is never cut (12-23, #116: "Winter Mirrors" wrapped at 32 px and every such row stood a
 // line taller than the ones round it).
@@ -164,11 +235,11 @@ struct RowName: View {
     let w8: Bool
     init(_ text: String, w8: Bool) { self.text = text; self.w8 = w8 }
     var body: some View {
-        ViewThatFits(in: .horizontal) {
+        AskedOnce { ViewThatFits(in: .horizontal) {
             Text(text).font(ListItem.title(w8)).lineLimit(1)
             Text(text).font(small).lineLimit(1)
             Text(text).font(small).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
-        }
+        } }
         .foregroundStyle(.white)
         // What flies to the page's title when the row is tapped (LFMFlight.swift).
         .fliesName(text, size: w8 ? 22 : 30)
@@ -208,10 +279,10 @@ struct PlayedRow<Lead: View>: View {
                 RowName(title, w8: w8)
                 HStack(spacing: 0) {
                     if let lineShort {
-                        ViewThatFits(in: .horizontal) {
+                        AskedOnce { ViewThatFits(in: .horizontal) {
                             Text(line).lineLimit(1)
                             Text(lineShort).lineLimit(1)
-                        }
+                        } }
                         .foregroundStyle(Z.subtle)
                     } else {
                         Text(line.isEmpty ? " " : line).foregroundStyle(Z.subtle).lineLimit(1)
@@ -249,8 +320,9 @@ struct EntryRow: View {
     var music = false                 // the way to Apple Music at its end (Discover's rows)
     var body: some View {
         if music {
-            HStack(spacing: 4) {
+            RowEnd(spacing: 4) {
                 row
+            } button: {
                 PlayRing(what: e.kind == .artists ? .artist : e.kind == .albums ? .album : .song, artist: e.artist, title: e.kind == .artists ? "" : e.title)
             }
             // Only a row beside Back's box ends short of it (its play button under Back); the rows below run the page's
@@ -278,7 +350,7 @@ struct EntryRow: View {
                     // Where the artist and the year won't share the line the artist has it whole and the year stands under it:
                     // Rediscover's folded rows read "The Long After…2024" (run 185; nothing is cut short).
                     if inLine, let trailing {
-                        ViewThatFits(in: .horizontal) {
+                        AskedOnce { ViewThatFits(in: .horizontal) {
                             HStack(spacing: 8) {
                                 if e.kind != .artists { Text(e.artist).lineLimit(1) }
                                 Text(trailing).lineLimit(1).fixedSize()
@@ -287,7 +359,7 @@ struct EntryRow: View {
                                 if e.kind != .artists { Text(e.artist).lineLimit(2).multilineTextAlignment(.leading) }
                                 Text(trailing).lineLimit(1)
                             }
-                        }
+                        } }
                         .font(ListItem.line(w8)).monospacedDigit().foregroundStyle(Z.subtle)
                     }
                     else if e.kind != .artists { Text(e.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1) }
@@ -1038,6 +1110,9 @@ struct RowsLayout: Layout {
         guard !key.isEmpty, !subviews.isEmpty, made > 0 else { return }
         RowsMemo.saw(key, RowsRule.Seen(rows: rows, made: subviews.count, extent: made, width: w))
     }
+    // (As in AskedOnce: asked by the stack round the list, the default would place every row to answer.)
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
 }
 
 struct Rows<Data: RandomAccessCollection, ID: Hashable, Row: View>: View {
