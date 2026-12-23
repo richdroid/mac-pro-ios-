@@ -485,5 +485,122 @@ do {
     HistoryFile.listen { _ in }
 }
 
+// The last two weeks read again at every launch (HistorySync.recheck): only a whole answer may take the place of what is
+// kept. An answer of 200 with nothing in it, or a page short, would have emptied the stretch.
+do {
+    check(HistoryFile.whole(total: 412, got: 412, kept: 409), "recheck: a whole answer replaces the stretch")
+    check(HistoryFile.whole(total: 412, got: 413, kept: 409), "recheck: a play that arrived between two pages is still whole")
+    check(!HistoryFile.whole(total: nil, got: 0, kept: 409), "recheck: an answer with no count takes nothing out")
+    check(!HistoryFile.whole(total: nil, got: 200, kept: 409), "recheck: plays with no count take nothing out")
+    check(!HistoryFile.whole(total: 412, got: 200, kept: 409), "recheck: a page short takes nothing out")
+    check(!HistoryFile.whole(total: 0, got: 0, kept: 409), "recheck: nothing at all never replaces plays that are kept")
+    check(HistoryFile.whole(total: 0, got: 0, kept: 0), "recheck: two weeks with nothing played, nothing kept, is whole")
+}
+
+// What is counted from all of his plays and kept across launches (the all-time chart) is counted again only when the plays
+// kept have changed (HistoryFile.changed, said by whoever changes them); and the two weeks read again at every launch
+// change nothing when they are, play for play, what is kept (HistoryFile.holds).
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lfm-changes-\(ProcessInfo.processInfo.processIdentifier)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let w = HistoryFile.openWriter(dir.appendingPathComponent("h.sqlite").path)
+    func keep(_ uts: Int, _ artist: String, _ album: String, _ track: String) {
+        HistoryFile.exec(w, "INSERT OR IGNORE INTO plays(uts, artist, album, track, day, hour, month) VALUES(\(uts), '\(artist)', '\(album)', '\(track)', 0, 0, 0)")
+    }
+    check(HistoryFile.changes(w) == 0, "changes: a file from before they were counted reads 0", "\(String(describing: HistoryFile.changes(w)))")
+    check(HistoryFile.changed(w) && HistoryFile.changes(w) == 1, "changes: one change is counted")
+    check(HistoryFile.changed(w) && HistoryFile.changed(w) && HistoryFile.changes(w) == 3, "changes: and each one after it")
+    // (Control: a change that was not kept is not counted.)
+    HistoryFile.exec(w, "BEGIN IMMEDIATE"); keep(50, "a", "b", "t"); HistoryFile.changed(w); HistoryFile.exec(w, "ROLLBACK")
+    check(HistoryFile.changes(w) == 3 && HistoryFile.number(w, "SELECT COUNT(*) FROM plays") == 0, "changes: a change rolled back is not counted")
+    check(HistoryFile.changes(nil) == nil, "changes: a file that is not open gives no number, not 0")
+    keep(100, "a", "b", "t1"); keep(200, "a", "b", "t2"); keep(200, "c", "", "t9"); keep(300, "a", "b2", "t3"); keep(900, "z", "y", "x")
+    let rows = [Row(uts: 100, artist: "a", album: "b", track: "t1", image: nil), Row(uts: 200, artist: "a", album: "b", track: "t2", image: "u"),
+                Row(uts: 200, artist: "c", album: "", track: "t9", image: nil), Row(uts: 300, artist: "a", album: "b2", track: "t3", image: nil)]
+    check(HistoryFile.holds(w, from: 100, to: 300, rows) == true, "holds: the same plays at the same seconds are held")
+    check(HistoryFile.holds(w, from: 100, to: 300, rows + [rows[1]]) == true, "holds: a play sent twice (it sat on two pages) is still the same plays")
+    check(HistoryFile.holds(w, from: 100, to: 300, Array(rows.dropLast())) == false, "holds: a play Last.fm no longer has is a change")
+    check(HistoryFile.holds(w, from: 100, to: 300, rows + [Row(uts: 250, artist: "n", album: "", track: "new", image: nil)]) == false, "holds: a play not yet kept is a change")
+    check(HistoryFile.holds(w, from: 100, to: 300, rows.map { $0.uts == 300 ? Row(uts: 300, artist: "a", album: "b3", track: "t3", image: nil) : $0 }) == false, "holds: an album Last.fm has changed is a change")
+    check(HistoryFile.holds(w, from: 100, to: 300, rows.map { $0.uts == 100 ? Row(uts: 101, artist: "a", album: "b", track: "t1", image: nil) : $0 }) == false, "holds: the same play a second later is a change")
+    check(HistoryFile.holds(w, from: 100, to: 900, rows) == false, "holds: a play kept in the stretch that Last.fm did not send is a change")
+    check(HistoryFile.holds(w, from: 400, to: 800, []) == true, "holds: nothing kept and nothing sent is held")
+    check(HistoryFile.holds(w, from: 100, to: 300, []) == false, "holds: nothing sent where plays are kept is a change")
+    check(HistoryFile.holds(nil, from: 100, to: 300, rows) == nil, "holds: a file that is not open is not known to hold anything")
+    sqlite3_close(w)
+}
+
+// The catch-up (HistorySync.catchUp, CatchUpRun): three weeks away, 1,500 plays on eight pages, newest first, and the
+// request for page 3 fails once. The way it was (the mark is the newest play in the file) never asks for pages 3 to 8
+// again; with the mark kept apart, and moved only by a whole catch-up, the next one brings them all.
+do {
+    // Last.fm's side: plays one a minute, as their times; `from` is the oldest second wanted.
+    let last = 1_800_000_000
+    let played = (0..<1500).map { last - $0 * 60 }                       // newest first
+    func answer(_ from: Int, _ page: Int, bare: Bool = false, short: Int = 0) -> (uts: [Int], total: Int?, pages: Int?) {
+        let all = played.filter { $0 >= from }
+        let rows = Array(all.dropFirst((page - 1) * 200).prefix(200).dropLast(short))
+        return bare ? ([], nil, nil) : (rows, all.count, max(1, (all.count + 199) / 200))
+    }
+    let before = played.last! - 60                                        // the newest play kept before he went away
+    // Control, the way it was: from the file's newest play, stop at the first failure, the kept plays move "newest".
+    var kept: Set<Int> = [before]
+    func oldWay(failAt: Int?) {
+        let from = kept.max()! + 1
+        var page = 1
+        while page < 50 {
+            if page == failAt { return }
+            let a = answer(from, page)
+            kept.formUnion(a.uts)
+            if page >= (a.pages ?? 1) || a.uts.isEmpty { break }
+            page += 1
+        }
+    }
+    oldWay(failAt: 3); oldWay(failAt: nil); oldWay(failAt: nil)
+    check(kept.count < played.count + 1, "catch-up: control, the way it was leaves a hole after one failed page", "\(played.count + 1 - kept.count) plays never asked for")
+
+    // The app's way: CatchUpRun, its mark kept apart.
+    var file: Set<Int> = [before]
+    var mark = before
+    @discardableResult func run(failAt: Int? = nil, bareAt: Int? = nil, shortAt: Int? = nil) -> CatchUpRun {
+        var r = CatchUpRun(mark: mark)
+        var page: Int? = 1
+        while let p = page {
+            if p == failAt { page = r.took(nil); break }
+            let a = answer(r.from, p, bare: p == bareAt, short: p == shortAt ? 50 : 0)
+            file.formUnion(a.uts)
+            page = r.took(a)
+        }
+        mark = r.mark
+        return r
+    }
+    let first = run(failAt: 3)
+    check(!first.whole && mark == before, "catch-up: a failed page leaves the mark where it was", "mark moved \(mark - before) s")
+    check(file.count == 401, "catch-up: and what did come is kept", "\(file.count)")
+    // The two weeks read again, or the plays seen on screen, put newer plays in the file meanwhile: the mark is not theirs.
+    file.insert(last + 600)
+    let second = run()
+    check(second.whole && file.isSuperset(of: played), "catch-up: the next one brings every play since the mark", "\(played.filter { !file.contains($0) }.count) missing")
+    check(mark == last, "catch-up: and the mark moves to the newest play it brought", "\(mark - last)")
+    // Nothing new: whole, and the mark stays.
+    let third = run()
+    check(third.whole && third.got == 0 && mark == last, "catch-up: nothing new is whole and moves nothing")
+    // An answer with nothing in it and no count, and a page short, are not whole and move nothing.
+    mark = before; file = [before]
+    check(!run(bareAt: 1).whole && mark == before, "catch-up: an answer with no count is not whole")
+    check(!run(shortAt: 2).whole && mark == before, "catch-up: a page short is not whole")
+    check(run().whole && file.isSuperset(of: played) && mark == last, "catch-up: and the whole one after them loses nothing")
+    // More than 49 pages away (the old limit, about three months of his listening): every page is asked for.
+    let long = (0..<12_000).map { last - $0 * 60 }
+    var r = CatchUpRun(mark: long.last! - 60), page: Int? = 1, seen = 0
+    while let p = page {
+        let rows = Array(long.dropFirst((p - 1) * 200).prefix(200))
+        seen += rows.count
+        page = r.took((rows, long.count, 60))
+    }
+    check(r.whole && seen == long.count && r.mark == last, "catch-up: sixty pages are read to the last", "\(seen) of \(long.count)")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

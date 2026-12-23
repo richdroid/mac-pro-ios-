@@ -417,7 +417,7 @@ struct TreatedArt: View {
         }
         .task(id: "\(ref.key)|\(treat.tag)") {
             if let c = ArtStore.shared.treatedCached(ref, treat) { if c !== img { img = c }; return }
-            if let i = await ArtStore.shared.treated(ref, treat) { withAnimation(.easeOut(duration: 0.25)) { img = i } }
+            if let i = await ArtStore.shared.treated(ref, treat) { withAnimation(.linear(duration: W8.fadeIn)) { img = i } }
         }
     }
 }
@@ -475,16 +475,17 @@ struct ArtView: View {
             let got = await ArtStore.shared.image(ref, px: px)
             ArtWait.end()
             if let i = got { swap(to: i, from: had) }
-            else if had != nil { withAnimation(.easeOut(duration: 0.25)) { image = nil } }
+            else if had != nil { withAnimation(.linear(duration: W8.fadeOut)) { image = nil } }
         }
     }
-    // A first picture fades in over the stand-in; a later one fades in over the one before, which is let go after.
+    // A first picture fades in over the stand-in (a late value: 250 ms, linear; animation-sources A38, B17); a later one
+    // fades in over the one before, which is let go after (half a second, the app's own, as the ground turns).
     private func swap(to new: CGImage, from old: CGImage?) {
         // In the first moments after opening a picture is simply there: nothing fades in while the app appears.
         if old == nil, Date().timeIntervalSince(ArtStore.born) < 0.6 { image = new; return }
         under = old
         turn += 1
-        withAnimation(.easeOut(duration: old == nil ? 0.25 : 0.5)) { image = new } completion: { under = nil }
+        withAnimation(old == nil ? .linear(duration: W8.fadeIn) : .easeOut(duration: 0.5)) { image = new } completion: { under = nil }
     }
     struct Stand: View {
         let ref: ArtRef

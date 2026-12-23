@@ -6,7 +6,7 @@ import SQLite3
 // first plays, eras) is worked out here from his own plays, never from a top list someone else ranked.
 private let TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-struct Row: Sendable { let uts: Int; let artist: String; let album: String; let track: String; let image: String? }
+// Row (one play as Last.fm gives it): LFMHistoryFile.swift.
 
 // LocalDay (days, hours and months on his calendar): LFMCalendar.swift.
 extension LocalDay {
@@ -117,23 +117,27 @@ actor HistoryDB {
         if !opened { open() }
         guard db != nil, HistoryFile.exec(db, "BEGIN IMMEDIATE") else { misses += 1; return 0 }
         let added = put(rs)
+        // The plays kept have changed (HistoryFile.changed): what was counted from all of them is counted again.
+        if added > 0, !HistoryFile.changed(db) { misses += 1 }
         if !HistoryFile.exec(db, "COMMIT") { misses += 1; sqlite3_exec(db, "ROLLBACK", nil, nil, nil); return 0 }
         return added
     }
-    // The rows themselves, inside whoever's transaction it is.
-    private func put(_ rs: [Row]) -> Int {
+    // The rows themselves, inside whoever's transaction it is (`plays: false`: only their covers' addresses).
+    private func put(_ rs: [Row], plays: Bool = true) -> Int {
         guard !rs.isEmpty, let p = prepare("INSERT OR IGNORE INTO plays(uts, artist, album, track, day, hour, month) VALUES(?,?,?,?,?,?,?)"),
               let a = prepare("INSERT OR IGNORE INTO art(artist, album, url) VALUES(?,?,?)") else { return 0 }
         defer { sqlite3_finalize(p); sqlite3_finalize(a) }
         var added = 0
         for r in rs {
-            sqlite3_reset(p)
-            sqlite3_bind_int64(p, 1, sqlite3_int64(r.uts))
-            sqlite3_bind_text(p, 2, r.artist, -1, TRANSIENT); sqlite3_bind_text(p, 3, r.album, -1, TRANSIENT); sqlite3_bind_text(p, 4, r.track, -1, TRANSIENT)
-            let day = LocalDay.key(r.uts)
-            sqlite3_bind_int64(p, 5, sqlite3_int64(day)); sqlite3_bind_int64(p, 6, sqlite3_int64(LocalDay.hour(r.uts))); sqlite3_bind_int64(p, 7, sqlite3_int64(LocalDay.month(day)))
-            let rc = sqlite3_step(p)
-            if rc == SQLITE_DONE { if sqlite3_changes(db) > 0 { added += 1 } } else { miss(rc, "keep a play") }
+            if plays {
+                sqlite3_reset(p)
+                sqlite3_bind_int64(p, 1, sqlite3_int64(r.uts))
+                sqlite3_bind_text(p, 2, r.artist, -1, TRANSIENT); sqlite3_bind_text(p, 3, r.album, -1, TRANSIENT); sqlite3_bind_text(p, 4, r.track, -1, TRANSIENT)
+                let day = LocalDay.key(r.uts)
+                sqlite3_bind_int64(p, 5, sqlite3_int64(day)); sqlite3_bind_int64(p, 6, sqlite3_int64(LocalDay.hour(r.uts))); sqlite3_bind_int64(p, 7, sqlite3_int64(LocalDay.month(day)))
+                let rc = sqlite3_step(p)
+                if rc == SQLITE_DONE { if sqlite3_changes(db) > 0 { added += 1 } } else { miss(rc, "keep a play") }
+            }
             if let u = r.image, !r.album.isEmpty {
                 sqlite3_reset(a)
                 sqlite3_bind_text(a, 1, r.artist, -1, TRANSIENT); sqlite3_bind_text(a, 2, r.album, -1, TRANSIENT); sqlite3_bind_text(a, 3, u, -1, TRANSIENT)
@@ -150,6 +154,13 @@ actor HistoryDB {
     // of it is refused the stretch stays as it was.
     @discardableResult func replace(from: Int, to: Int, with rs: [Row]) -> Int {
         if !opened { open() }
+        // Nearly every launch the two weeks read again are, play for play, the two weeks kept: then nothing is taken out and
+        // put back (it was some 800 rows and their four indexes rewritten at every launch, and it would count as a change to
+        // the history each time: HistoryFile.changed). Only a cover Last.fm has gained since is added.
+        if HistoryFile.holds(db, from: from, to: to, rs) == true {
+            if HistoryFile.exec(db, "BEGIN IMMEDIATE") { _ = put(rs, plays: false); if !HistoryFile.exec(db, "COMMIT") { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) } }
+            return 0
+        }
         let before = misses
         guard let n = HistoryFile.number(db, "SELECT COUNT(*) FROM plays"), HistoryFile.exec(db, "BEGIN IMMEDIATE") else { misses += 1; return 0 }
         if let d = prepare("DELETE FROM plays WHERE uts >= ? AND uts <= ?") {
@@ -159,6 +170,7 @@ actor HistoryDB {
             sqlite3_finalize(d)
         }
         _ = put(rs)
+        if !HistoryFile.changed(db) { misses += 1 }
         guard misses == before, let after = HistoryFile.number(db, "SELECT COUNT(*) FROM plays"), HistoryFile.exec(db, "COMMIT") else {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
             HistoryFile.say("history: a stretch read again was not kept; it stays as it was")
@@ -182,6 +194,9 @@ actor HistoryDB {
         return k
     }
     func count() -> Int { var n = 0; rows("SELECT COUNT(*) FROM plays") { n = int($0, 0) }; return n }
+    // The catch-up's mark (the newest play up to which every play is kept; nil before the first catch-up of a file) and
+    // the newest play in the file; nil if the file refused.
+    func caught() -> (mark: Int?, newest: Int?)? { known { (Int($0.meta("caught") ?? ""), $0.newest()) } }
     func newest() -> Int? { var n: Int?; rows("SELECT MAX(uts) FROM plays") { n = sqlite3_column_type($0, 0) == SQLITE_NULL ? nil : int($0, 0) }; return n }
     func dayCounts() -> [Int: Int] { var d: [Int: Int] = [:]; rows("SELECT day, COUNT(*) FROM plays GROUP BY day") { d[int($0, 0)] = int($0, 1) }; return d }
     func hourCounts(since: Int = 0) -> [Int] { var h = [Int](repeating: 0, count: 24); rows("SELECT hour, COUNT(*) FROM plays WHERE uts >= ? GROUP BY hour", [since]) { h[max(0, min(23, int($0, 0)))] = int($0, 1) }; return h }
@@ -427,19 +442,42 @@ actor HistoryDB {
         onProgress?()
     }
 
-    // After the first read, only what's new since the newest play kept.
+    // After the first read, only what's new since the mark: the newest play up to which every play is kept (CatchUpRun,
+    // LFMHistoryFile.swift). The mark is the file's own ("caught"), set from its newest play the first time, and moved
+    // only by a catch-up that was whole; whatever else puts plays in the file (a catch-up that failed half-way, the two
+    // weeks read again, the plays seen on screen) never moves it, so nothing behind them is ever skipped.
     func catchUp() async {
         let db = HistoryDB.shared
-        guard let newest = await db.newest() else { caughtUp = true; return }
-        var page = 1
-        while page < 50 {
-            guard let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "\(page)", "from": "\(newest + 1)"], keep: false, lane: .background) else { return }
+        guard let stand = await db.caught() else { return }
+        guard let mark = stand.mark ?? stand.newest else { caughtUp = true; return }
+        let refused = await db.misses
+        if stand.mark == nil { await db.setMeta("caught", "\(mark)") }
+        var run = CatchUpRun(mark: mark)
+        var page: Int? = 1
+        var away = false
+        while let p = page {
+            guard let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "\(p)", "from": "\(run.from)"], keep: false, lane: .background) else {
+                away = true; page = run.took(nil); break
+            }
             let rows = await Self.parse(j)
             read += await db.insert(rows)
-            let pages = j["recenttracks"]["@attr"]["totalPages"].int ?? 1
-            if page >= pages || rows.isEmpty { break }
-            page += 1
+            let attr = j["recenttracks"]["@attr"]
+            page = run.took((rows.map(\.uts), attr["total"].int, attr["totalPages"].int))
         }
+        // Not whole (a request failed, an answer came short or without its count), or the file refused a page: what came
+        // is kept and the mark stays, so the whole stretch is asked for again. After a request that failed, the next time
+        // the app looks at what's on (as before); after answers that all came but fell short of Last.fm's own count, at
+        // the next launch, not at every look (the mark is safe either way).
+        guard run.whole, await db.misses == refused else {
+            // (Last.fm simply not reached at the first page is ordinary and says nothing.)
+            if !away || run.page > 1 {
+                HistoryFile.say("history: catch-up not whole (page \(run.page), \(run.got) of \(run.total.map { String($0) } ?? "no count")); asked again \(away ? "soon" : "at the next launch")")
+            }
+            if !away { caughtUp = true }
+            if run.got > 0 { save(); onProgress?() }
+            return
+        }
+        if run.mark != mark { await db.setMeta("caught", "\(run.mark)") }
         caughtUp = true
         save()
         onProgress?()
@@ -452,15 +490,27 @@ actor HistoryDB {
         let to = Int(Date().timeIntervalSince1970)
         var all: [Row] = []
         var page = 1
+        var total: Int?
         while page < 60 {
             guard let j = try? await LastFM.shared.call("user.getrecenttracks", ["limit": "200", "page": "\(page)", "from": "\(since)", "to": "\(to)"], keep: false, lane: .background) else { return }
             let rows = await Self.parse(j)
             all += rows
+            if page == 1 { total = j["recenttracks"]["@attr"]["total"].int }
             let pages = j["recenttracks"]["@attr"]["totalPages"].int ?? 1
             if page >= pages || rows.isEmpty { break }
             page += 1
         }
         guard page < 60 else { return }
+        // An answer with nothing in it, or a page short, is no error to the lines above (a 200 with an empty list passes them
+        // all), and this runs at every launch: what it did bring is kept, so a backdated play still arrives, and nothing is
+        // taken out. Before, such an answer would have emptied his last two weeks (the streak, the week, "your day", the widgets).
+        let kept = await HistoryDB.shared.known { $0.between(since, to + 1) }
+        guard let kept, HistoryFile.whole(total: total, got: all.count, kept: kept) else {
+            HistoryFile.say("history: the last days read again came short (\(all.count) of \(total.map { String($0) } ?? "no count")); nothing taken out")
+            let added = await HistoryDB.shared.insert(all)
+            if added != 0 { read += added; save(); onProgress?() }
+            return
+        }
         let change = await HistoryDB.shared.replace(from: since, to: to, with: all)
         if change != 0 { read = max(0, read + change); save(); onProgress?() }
     }
@@ -530,6 +580,13 @@ struct Insights: Sendable, Codable {
     var hoursWeek: [Int] = []         // the last seven days by hour
     var dayStart = 6                  // his quietest hour: where his day begins
     var canon: Canon?
+    // His seven and thirty days one stretch earlier, up to the same time of day (LocalDay.before, the one rule): what the
+    // week and month tiles set their figure against, the same plays the report they open and Charts count. Checked on his
+    // real history 12-23: the tile counted seven whole days before, the report the same length back from the first
+    // midnight, Charts the rule, so one week read as three different changes. nil until that stretch is read (and in a
+    // copy kept by a build before this): then the tile says no change at all.
+    var weekBefore: Int? = nil
+    var monthBefore: Int? = nil
 
     // The last worked out, kept, so the first frame of a launch shows them; they're worked out again behind it.
     static var file: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(LastFM.shared.mock ? "insights-mock.json" : "insights.json") }
@@ -561,6 +618,9 @@ struct Insights: Sendable, Codable {
         // the middle of his evening), once there's enough to know.
         s.hours = await db.hourCounts()
         s.hoursWeek = await db.hourCounts(since: LocalDay.last(days: 7, now: now).from)
+        let b7 = LocalDay.before(days: 7, now: now), b30 = LocalDay.before(days: 30, now: now)
+        if complete || coveredFrom <= b7.from { s.weekBefore = await db.between(b7.from, b7.to) }
+        if complete || coveredFrom <= b30.from { s.monthBefore = await db.between(b30.from, b30.to) }
         if s.hours.reduce(0, +) > 2000, let q = s.hours.indices.min(by: { s.hours[$0] < s.hours[$1] }) { s.dayStart = q }
         let today = LocalDay.today
         let coveredDay = complete ? Int.min : LocalDay.key(coveredFrom) + 1

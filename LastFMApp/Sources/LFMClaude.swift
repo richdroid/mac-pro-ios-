@@ -155,11 +155,11 @@ struct TasteKept: Codable {
         askError = nil
         if let same = store.asked.first(where: { $0.day == LocalDay.today && $0.q.lowercased() == q.lowercased() }) {
             store.asked.removeAll { $0 == same }; store.asked.insert(same, at: 0)
-            withAnimation(.smooth) { kept.asked = store.asked }; return true
+            withAnimation(kept.asked.isEmpty ? .linear(duration: W8.fadeIn) : nil) { kept.asked = store.asked }; return true
         }
         if mock {
             store.asked.insert(TasteAsked(q: q, answer: "You have played Nadia Sorel 2,790 times, most of it this year, and first played them in February 2019.", day: LocalDay.today), at: 0)
-            withAnimation(.smooth) { kept.asked = store.asked }
+            withAnimation(kept.asked.isEmpty ? .linear(duration: W8.fadeIn) : nil) { kept.asked = store.asked }
             return true
         }
         guard let bridge else { return false }
@@ -182,7 +182,7 @@ struct TasteKept: Codable {
         }
         store.asked.insert(TasteAsked(q: q, answer: answer, day: LocalDay.today), at: 0)
         store.asked = Array(store.asked.prefix(3)); save()
-        withAnimation(.smooth) { kept.asked = store.asked }
+        withAnimation(kept.asked.isEmpty ? .linear(duration: W8.fadeIn) : nil) { kept.asked = store.asked }
         return true
     }
 
@@ -193,7 +193,8 @@ struct TasteKept: Codable {
         guard !names.isEmpty else { return }
         var found: [String: ArtRef] = [:], counts: [String: Int] = [:]
         for n in names { found[n] = await ArtistArt.ref(n); counts[n] = await HistoryDB.reader.plays(of: n, from: 0, to: Int.max) }
-        withAnimation(.smooth) { art.merge(found) { a, _ in a }; plays.merge(counts) { a, _ in a } }
+        // Pictures and counts that come late fade into their places (A38/B17: 250 ms linear).
+        withAnimation(.linear(duration: W8.fadeIn)) { art.merge(found) { a, _ in a }; plays.merge(counts) { a, _ in a } }
     }
 
     private static func sig(_ s: [String]) -> String {

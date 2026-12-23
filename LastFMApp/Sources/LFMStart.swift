@@ -122,7 +122,7 @@ struct ProfileHub: View {
                 // 11-27, on the old page of covers and bare counts: "this looks bad and aimless"). The bars stand in while
                 // his history is still being read; the deeper pieces follow the years.
                 if store.deep.years?.isEmpty ?? true { YearsSection() } else { YearStories() }
-                ErasSection()
+                ErasSection().id("eras")
                 RiverCard()
                 RecordsSection()
                 CarryCard()

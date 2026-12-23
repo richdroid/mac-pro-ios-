@@ -1713,7 +1713,7 @@ struct W8Hub: View {
                                             // The ask box is the last thing on a page built as it is reached: down to the
                                             // foot first, so it is there to scroll to (it had never been pictured).
                                             if i == 0, a == "ask" { proxy.scrollTo("w8.foot", anchor: .bottom) }
-                                            withAnimation(.smooth) { proxy.scrollTo(a, anchor: .top) }
+                                            proxy.scrollTo(a, anchor: .top)
                                         }
                                     }
                                     }
@@ -1871,7 +1871,12 @@ private struct SemanticZoom: View {
     private func group(_ f: Face, k: CGFloat, slot: CGFloat, top0: CGFloat) -> some View {
         Button { go(f.id) } label: {
             VStack(alignment: .leading, spacing: 4 * u) {
+                // A picture of the group as it stands: nothing in it plays its launch entrance. Start's tiles did (EnterPage,
+                // column by column from 100 pt to the right, up to a third of a second unseen), whenever Home had not been
+                // drawn again since launch and still said "not arrived": the Start group's hole for 0.6 s as he zoomed out
+                // (run 185, semantic-zoom; left open by the open builder). The snapshot at :608 says the same of itself.
                 f.view
+                    .environment(\.turnstileArrived, true)
                     .frame(width: f.size.width, height: f.size.height, alignment: .topLeading)
                     .scaleEffect(k, anchor: .topLeading)
                     .frame(width: f.size.width * k, height: f.size.height * k, alignment: .topLeading)

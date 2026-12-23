@@ -95,7 +95,9 @@ struct ReportPage: View {
             let p = Int((Double(r.plays - r.before) / Double(r.before) * 100).rounded())
             // Charts' wording and form, one for one thing: "↑ 12%" over "vs the week before" (it read "+15%" over "on the
             // week before" here; run 185, walk-start-portrait 29 s). The arrow is drawn as Charts draws it (Figure).
-            out.append(((p >= 0 ? "↑ " : "↓ ") + "\(abs(p))%", "vs the " + (r.days == 1 ? "day" : spanWord) + " before"))
+            // A change that rounds to nothing is "level" over "with the week before", the tiles' words for it (it read "↑ 0%").
+            let span = r.days == 1 ? "day" : spanWord
+            out.append(p == 0 ? ("level", "with the \(span) before") : ((p > 0 ? "↑ " : "↓ ") + "\(abs(p))%", "vs the \(span) before"))
         }
         if let s = r.secs { out.append((s >= 3600 ? "\(number(s / 3600)) h" : "\(max(1, s / 60)) min", "listening")) }
         if let b = r.busiest { out.append((b.day.formatted(.dateTime.weekday(.wide)).lowercased(), b.plays < 1000 ? "busiest, \(plays(b.plays))" : "busiest, \(number(b.plays))")) }
@@ -144,7 +146,11 @@ struct ReportPage: View {
         x.plays = t.plays
         x.days = dayCount
         x.secs = HistoryDB.listening(plays: t.plays, secs: t.secs, known: t.known, median: median)
-        x.before = await db.between(prev, from)
+        // The stretch before, by the one rule (LFMCalendar.swift): his same days one stretch earlier, up to the same time of
+        // day, exactly as Charts and the tile that opens this page count it; a stretch chosen by date is set against the
+        // same length before it (Charts' own way for those).
+        let b = span == nil ? LocalDay.before(days: days, now: now - 1) : (from: prev, to: from)
+        x.before = await db.between(b.from, b.to)
         x.distinct = await db.distinct(from: from, to: to)
         let today = LocalDay.today, last = LocalDay.key(to - 1)
         if let best = (0..<dayCount).map({ (last - $0, store.insights.days[last - $0] ?? 0) }).max(by: { $0.1 < $1.1 }), best.1 > 0 {

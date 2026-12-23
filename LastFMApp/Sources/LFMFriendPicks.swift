@@ -218,7 +218,7 @@ struct FromBefore: View {
             Text((Net.shared.online ? "Last.fm isn't answering." : "You're offline.") + (at > 0 ? " This was read \(agoWords(at))." : " There's nothing from your friends on the phone yet."))
                 .font(.zune(size: 19)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
             Button(action: again) {
-                Text(busy ? "asking…" : "try again").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 20).frame(height: 44).wpButton()
+                Text(busy ? "asking…" : "try again").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
             }
             .buttonStyle(Press())
             .disabled(busy)

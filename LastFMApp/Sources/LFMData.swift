@@ -16,7 +16,7 @@ enum Kind: Int, CaseIterable, Codable, Sendable {
 enum Move: Hashable, Sendable, Codable { case up(Int), down(Int), same, new }
 
 // One line of a chart or the library: an artist, an album or a track, and his plays of it.
-struct Entry: Identifiable, Hashable, Sendable {
+struct Entry: Identifiable, Hashable, Sendable, Codable {
     let kind: Kind
     let artist: String
     let album: String          // the album (albums), the album most played from (tracks), the cover's album (artists)
@@ -346,6 +346,74 @@ extension Entry {
         var e = Entry(kind: kind, artist: artist, album: album, track: track, plays: plays, secs: secs, image: image, rank: rank, move: move, first: first, last: last)
         e.rank = rank
         return e
+    }
+}
+
+// MARK: - A stretch's chart, and the all-time one kept across launches
+
+struct ChartSummary: Sendable, Codable {
+    let plays: Int
+    let secs: Int?
+    let artists: Int, albums: Int, tracks: Int
+    let change: Double?        // plays against the stretch before
+}
+
+extension HistoryDB {
+    // A stretch's chart and its figures in one call on the actor: the top list with each name's move against the stretch
+    // before, the plays, listening time and counts, and the change in plays.
+    func chartWhole(_ k: Kind, _ w: (from: Int, to: Int, prevFrom: Int, prevTo: Int), withPrev: Bool, change wantChange: Bool) -> ([Entry], ChartSummary) {
+        let median = medianLength()
+        var list = top(k, from: w.from, to: w.to, limit: 100, median: median)
+        if withPrev {
+            let prev = ranks(k, from: w.prevFrom, to: w.prevTo, limit: 1000)
+            for i in list.indices {
+                if let r = prev[list[i].rankKey] { list[i].move = r > list[i].rank ? .up(r - list[i].rank) : r < list[i].rank ? .down(list[i].rank - r) : .same }
+                else { list[i].move = .new }
+            }
+        }
+        let t = time(from: w.from, to: w.to)
+        let d = distinct(from: w.from, to: w.to)
+        var change: Double?
+        if wantChange {
+            let before = between(w.prevFrom, w.prevTo)
+            if before > 0 { change = Double(t.plays - before) / Double(before) }
+        }
+        return (list, ChartSummary(plays: t.plays, secs: HistoryDB.listening(plays: t.plays, secs: t.secs, known: t.known, median: median),
+                                   artists: d.artists, albums: d.albums, tracks: d.tracks, change: change))
+    }
+}
+
+extension HistoryDB {
+    // What the all-time chart is made of, as a mark: how often the plays kept have changed (HistoryFile.changed), how many
+    // there are and the newest, how many track lengths are known (its listening time), and the day (its arrows look back a
+    // week from today). Equal marks: the same chart.
+    func chartStamp() -> String? {
+        var m: String?
+        rows("SELECT COALESCE((SELECT CAST(v AS INTEGER) FROM meta WHERE k = 'changes'), 0), (SELECT COUNT(*) FROM plays), COALESCE((SELECT MAX(uts) FROM plays), 0), (SELECT COUNT(*) FROM durations)") {
+            m = "\(int($0, 0))|\(int($0, 1))|\(int($0, 2))|\(int($0, 3))"
+        }
+        // (No answer, no mark: a chart is never kept against a question the file refused.)
+        return m.map { $0 + "|\(LocalDay.today)" }
+    }
+}
+
+// The all-time chart as last counted, one small file a kind (its hundred rows and its figures), with the mark it was
+// counted at. Charts shows it at once and counts again only when the mark has moved (ChartsModel.compute).
+struct KeptChart: Codable, Sendable { let stamp: String; let entries: [Entry]; let summary: ChartSummary }
+enum KeptCharts {
+    static func file(_ k: Kind) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("chart-all-\(k.rawValue)" + (LastFM.shared.mock ? "-mock" : "") + ".json")
+    }
+    // (Off the main thread: a nonisolated async function.)
+    static func read(_ k: Kind) async -> KeptChart? {
+        if UserDefaults.standard.bool(forKey: "fresh") { return nil }
+        return (try? Data(contentsOf: file(k))).flatMap { try? JSONDecoder().decode(KeptChart.self, from: $0) }
+    }
+    static func write(_ k: Kind, _ c: KeptChart) {
+        guard let d = try? JSONEncoder().encode(c) else { return }
+        let f = file(k)
+        try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? d.write(to: f, options: .atomic)
     }
 }
 

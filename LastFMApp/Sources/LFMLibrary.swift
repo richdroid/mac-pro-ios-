@@ -344,15 +344,18 @@ struct LibraryResults: View {
                         EntryRow(e: e, showRank: false, context: "find")
                             // The films open the first thing found by name.
                             .modifier(FilmAim(name: k == groups.first?.0 && e.id == list.first?.id ? "find1" : ""))
+                            .transition(.opensInPlace)
                     }
                 }
                 if list.count > (k == .tracks ? 8 : 4) {
-                    Button { withAnimation(.smooth) { if open { grown.remove(k) } else { grown.insert(k) } } } label: {
-                        Text(open ? "Show fewer" : "Show all \(number(min(list.count, 200)))").textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
+                    // Room on Ease.room, the rows fading in when it is made (B18); the button's words change in one frame.
+                    Button { withAnimation(Ease.room) { if open { grown.remove(k) } else { grown.insert(k) } } } label: {
+                        Text(open ? "Show fewer" : "Show all \(number(min(list.count, 200)))").contentTransition(.identity).textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(height: 44)
                             .wpButton()
                     }
                     .buttonStyle(Press())
+                    .modifier(FilmAim(name: k == groups.first?.0 ? "find-all" : ""))
                 }
             }
             .padding(.horizontal, S.margin)
