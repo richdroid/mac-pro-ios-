@@ -241,7 +241,7 @@ struct MusicRow: View {
                 HStack(spacing: S.gap) {
                     ArtView(ref, px: 300, corner: 0).frame(width: side, height: side).zoomSource(zoom)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.85)
+                        Text(title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.85).fliesName(title, size: w8 ? 22 : 30)
                         Text(line).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(second == nil ? 2 : 1).multilineTextAlignment(.leading)
                         if let second { Text(second).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1).minimumScaleFactor(0.85) }
                     }
