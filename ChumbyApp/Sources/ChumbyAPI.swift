@@ -882,6 +882,22 @@ actor AlarmWriter {
     }
 }
 
+// A skip or its undo pressed where nothing can be said back (the Home Screen widget, Control Center) and not carried
+// out: what the notice says (12-23). He must never be left believing an alarm is off when it isn't, or on when it's off,
+// so the words follow what is known. Nothing sent: nothing changed, said flatly. Sent and not confirmed: neither
+// "skipped" nor "not skipped" is claimed, and he is told to look.
+enum SkipNotice {
+    static let skipDoubt = "The Chumby didn’t confirm the skip. Check the alarm before you sleep."
+    static let undoDoubt = "The Chumby didn’t confirm the undo. Check the alarm before you sleep."
+    // `sent`: the request had gone to the Chumby before the failure.
+    static func words(skip: Bool, sent: Bool, error: Error) -> (title: String, body: String) {
+        guard sent else { return (skip ? "Not skipped" : "Skip not undone", AlarmWriter.explain(error)) }
+        // The Chumby's own word on it (the skip not confirmed off with a just-this-once behind it: "Both may ring.").
+        if case ChumbyError.refused(let why) = error { return (skip ? "Skip not confirmed" : "Undo not confirmed", why) }
+        return (skip ? "Skip not confirmed" : "Undo not confirmed", skip ? skipDoubt : undoDoubt)
+    }
+}
+
 // MARK: - Just this once, as the Chumby holds it (shared with the widgets; the writing side is in ChumbyJustOnce.swift)
 enum JustOnce {
     static let suffix = " (just this once)"

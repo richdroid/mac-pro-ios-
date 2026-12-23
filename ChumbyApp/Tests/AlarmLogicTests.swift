@@ -1474,5 +1474,37 @@ do {
     expect(CoverMatch.shown("Duvet (Acoustic)") == "Duvet (Acoustic)" && CoverMatch.shown("Got You (Where I Want You)") == "Got You (Where I Want You)", "a version or a real bracket stays")
 }
 
+// MARK: A skip or undo from the widget that failed: what the notice may claim (12-23)
+section("a failed skip from the widget says only what is known (12-23)")
+do {
+    let down = URLError(.timedOut)
+    // Nothing had been sent: nothing changed, and that is said flatly.
+    var w = SkipNotice.words(skip: true, sent: false, error: down)
+    expect(w.title == "Not skipped" && w.body == "The Chumby isn’t answering.", "skip, never sent: not skipped, and why")
+    w = SkipNotice.words(skip: false, sent: false, error: ChumbyError.deviceDown)
+    expect(w.title == "Skip not undone" && w.body == "The Chumby isn’t answering.", "undo, never sent: the skip stands, and why")
+    w = SkipNotice.words(skip: true, sent: false, error: ChumbyError.busy)
+    expect(w.title == "Not skipped" && w.body == "The Chumby is busy. Try again in a moment.", "skip, never sent, the Chumby busy")
+    // Sent, and the Chumby never said it took it: neither state is claimed.
+    w = SkipNotice.words(skip: true, sent: true, error: ChumbyError.refused(SkipNotice.skipDoubt))
+    expect(w.title == "Skip not confirmed" && w.body == "The Chumby didn’t confirm the skip. Check the alarm before you sleep.", "skip sent, not confirmed")
+    w = SkipNotice.words(skip: false, sent: true, error: ChumbyError.refused(SkipNotice.undoDoubt))
+    expect(w.title == "Undo not confirmed" && w.body == "The Chumby didn’t confirm the undo. Check the alarm before you sleep.", "undo sent, not confirmed")
+    // Sent, and the connection dropped before the answer: it may have landed, so the same doubt, never "Not skipped".
+    w = SkipNotice.words(skip: true, sent: true, error: down)
+    expect(w.title == "Skip not confirmed" && w.body == SkipNotice.skipDoubt, "skip sent, the answer lost: doubt, not a claim")
+    w = SkipNotice.words(skip: false, sent: true, error: ChumbyError.message("No answer from the Chumby."))
+    expect(w.title == "Undo not confirmed" && w.body == SkipNotice.undoDoubt, "undo sent, no answer: doubt, not a claim")
+    // An undo with a just-this-once behind it, the skip not confirmed off: the Chumby's own words, both may ring.
+    let both = "The skip wasn’t confirmed off, so the just-this-once ring was kept. Both may ring."
+    w = SkipNotice.words(skip: false, sent: true, error: ChumbyError.refused(both))
+    expect(w.title == "Undo not confirmed" && w.body == both, "undo over a just-this-once: its own words")
+    // No title ever claims the opposite of what was pressed once the request has gone.
+    for skip in [true, false] {
+        let errs: [Error] = [down, ChumbyError.deviceDown, ChumbyError.busy, ChumbyError.message("x"), ChumbyError.refused("y")]
+        expect(errs.allSatisfy { SkipNotice.words(skip: skip, sent: true, error: $0).title == (skip ? "Skip not confirmed" : "Undo not confirmed") }, "sent: always the doubt (skip \(skip))")
+    }
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

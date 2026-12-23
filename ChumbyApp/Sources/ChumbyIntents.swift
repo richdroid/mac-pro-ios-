@@ -51,6 +51,8 @@ struct ChumbyPress: AppIntent {
 @discardableResult
 func chumbySetSkip(_ on: Bool, tell: Bool = false) async throws -> String {
     var said = on ? "No alarm to skip." : "No alarm was skipped."
+    // Whether the request had gone to the Chumby when it failed: before that nothing can have changed (SkipNotice).
+    var sent = false
     func when(_ d: Date) -> String { d.formatted(.dateTime.weekday(.wide).hour().minute()) }
     do {
         try await chumbyTry { api in
@@ -73,6 +75,7 @@ func chumbySetSkip(_ on: Bool, tell: Bool = false) async throws -> String {
                     if tell { await chumbyTellRefused(said) }
                     return
                 }
+                sent = true
                 confirmed = took(try await api.post("skip", extra: "&name=" + ChumbyAPI.enc(n.alarm.name) + "&at=\(Int((n.at.timeIntervalSince1970 / 60).rounded()))"))
                 said = "Skipped \(when(n.at))." + (s.ring(of: n.alarm, after: n.at.addingTimeInterval(60)).map { " It rings again \(when($0))." } ?? "")
                 asked = true
@@ -81,6 +84,7 @@ func chumbySetSkip(_ on: Bool, tell: Bool = false) async throws -> String {
                 // taken back first, so the usual ring is on again, then its one-off removed. Never neither.
                 let s = try AlarmWriter.strict(await api.fresh("state"))
                 guard let k = s.skipped, k.date > Date() else { return }
+                sent = true
                 confirmed = took(try await api.post("unskip"))
                 said = "The \(when(k.date)) alarm will ring."
                 asked = true
@@ -102,9 +106,15 @@ func chumbySetSkip(_ on: Bool, tell: Bool = false) async throws -> String {
                     cached = true; confirmed = true
                 }
             }
-            if !confirmed { throw ChumbyError.refused(on ? "The Chumby didn’t confirm the skip. Check the alarm before you sleep." : "The Chumby didn’t confirm the undo. Check the alarm before you sleep.") }
+            if !confirmed { throw ChumbyError.refused(on ? SkipNotice.skipDoubt : SkipNotice.undoDoubt) }
         }
-    } catch { WidgetCenter.shared.reloadAllTimelines(); throw ChumbyError.message(AlarmWriter.explain(error)) }
+    } catch {
+        WidgetCenter.shared.reloadAllTimelines()
+        // The widget's button and Control Center can't say it failed, and a button that quietly reads as before would
+        // leave him sure of an alarm that may not be as he thinks: one notice for this press (12-23).
+        if tell { let w = SkipNotice.words(skip: on, sent: sent, error: error); await chumbyTellRefused(w.body, title: w.title) }
+        throw ChumbyError.message(AlarmWriter.explain(error))
+    }
     WidgetCenter.shared.reloadAllTimelines()
     return said
 }
@@ -134,16 +144,23 @@ struct ChumbyWidgetSkipIntent: AppIntent {
     static var isDiscoverable = false
     func perform() async throws -> some IntentResult { _ = try await chumbySetSkip(true, tell: true); return .result() }
 }
-// A skip refused because that ring is the day's wake-up (ChumbyState.takesTheDay), said where no dialog can be.
-func chumbyTellRefused(_ text: String) async {
+// A skip refused because that ring is the day's wake-up (ChumbyState.takesTheDay), or a skip or undo that failed or
+// was never confirmed (SkipNotice), said where no dialog can be. One notice, replaced by the next press's.
+func chumbyTellRefused(_ text: String, title: String = "Not skipped") async {
     let c = UNMutableNotificationContent()
-    c.title = "Not skipped"; c.body = text; c.interruptionLevel = .active
+    c.title = title; c.body = text; c.interruptionLevel = .active
     try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "chumby-skip-refused", content: c, trigger: nil))
 }
 struct ChumbyUnskipIntent: AppIntent {
     static var title: LocalizedStringResource = "Undo Chumby Alarm Skip"
     static var description = IntentDescription("Lets the skipped alarm ring after all.")
     func perform() async throws -> some IntentResult & ProvidesDialog { .result(dialog: IntentDialog(stringLiteral: try await chumbySetSkip(false))) }
+}
+// The Home Screen widget's Undo: the same undo, with a failure said as a notice, since the button can't say it.
+struct ChumbyWidgetUnskipIntent: AppIntent {
+    static var title: LocalizedStringResource = "Undo Chumby Alarm Skip"
+    static var isDiscoverable = false
+    func perform() async throws -> some IntentResult { _ = try await chumbySetSkip(false, tell: true); return .result() }
 }
 // For Control Center's toggle: on skips, off undoes.
 struct ChumbySkipToggleIntent: SetValueIntent {

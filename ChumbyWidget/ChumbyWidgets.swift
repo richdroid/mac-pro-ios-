@@ -190,7 +190,7 @@ struct SkipButton: View {
         if entry.skipped != nil {
             // Undo for a skip; "Back to 6:45 AM" for an alarm moved just this once (the same intent: it takes the
             // app's undoJustOnce path when a just-once stands behind the skip).
-            Button(intent: ChumbyUnskipIntent()) {
+            Button(intent: ChumbyWidgetUnskipIntent()) {
                 // On the night-navy gel: a white pill was the loudest thing in the widget, and a lit block by the bed.
                 Text(entry.usualText.map { "Back to \($0)" } ?? "Undo").font(.trebuchet(15, .bold)).foregroundStyle(.white)
                     .lineLimit(1).minimumScaleFactor(0.8)
