@@ -2439,8 +2439,15 @@ struct NowPlaying: View {
     func set(_ v: Int) { if v > 0 { lastVolume = v }; model.setVolume(v, id: failID) }
     // The song playing, when the Chumby says its player is going and Pandora's history has a song from the last few
     // minutes; otherwise nothing is named rather than an old song.
+    // What the card named when Stop was pressed.
+    @State private var kept: (song: Song?, held: MusicReport?) = (nil, nil)
+    static let swap = AnyTransition.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.14).delay(0.1)), removal: .opacity.animation(.linear(duration: 0.08)))
+    func stop(_ song: Song?, _ held: MusicReport?, mac: Bool) {
+        kept = (song, held)
+        if mac { model.stopMacMusic() } else { model.stopChumbyMusic(id: failID) }
+    }
     var nowSong: Song? {
-        guard model.state.musicPlaying, let s = model.songs.max(by: { $0.t < $1.t }), Date().timeIntervalSince1970 - s.t < 8 * 60 else { return nil }
+        guard model.state.musicPlaying, model.state.music?.source != "airplay", let s = model.songs.max(by: { $0.t < $1.t }), Date().timeIntervalSince1970 - s.t < 8 * 60 else { return nil }
         return s
     }
     var body: some View {
@@ -2448,17 +2455,20 @@ struct NowPlaying: View {
         // what's playing then, and its Stop is the Mac's.
         let starting = model.macStarting
         let mac = starting ?? model.macPlaying
+        // Stopped a moment ago (12-22): the card says so whatever an older copy of the state still has.
+        let stopping = model.musicStop == .stopping, stopped = model.musicStop == .stopped
         // A Pandora station just asked for (Sounds' Pandora rows): named at once, with its Stop, until the Chumby plays it.
         let station = mac == nil ? model.pandoraStarting : nil
-        let song = mac.map { Song(t: 0, title: $0.name, artist: $0.artist, album: $0.album) } ?? station.map { Song(t: 0, title: $0.name, artist: "", album: "") } ?? nowSong
-        let playing = model.state.musicPlaying || mac != nil || station != nil
+        let song = stopped ? nil : stopping && kept.song != nil ? kept.song : mac.map { Song(t: 0, title: $0.name, artist: $0.artist, album: $0.album) } ?? station.map { Song(t: 0, title: $0.name, artist: "", album: "") } ?? nowSong
+        let playing = !stopped && (model.state.musicPlaying || mac != nil || station != nil || stopping)
         // A station's name isn't a song: no cover is looked up for it.
         let f = station == nil ? song.flatMap { art.found[SongArt.key($0)] } : nil
         // Playing with no song known yet: the station, when the Chumby names one.
-        let held = model.state.music.flatMap { $0.playing && !$0.label.isEmpty ? $0 : nil }
+        // While it is being stopped, what was named at the press stays named (12-22: a reading landing first made the words change twice).
+        let held = stopping && kept.held != nil ? kept.held : model.state.music.flatMap { $0.playing && !$0.label.isEmpty ? $0 : nil }
         // What's named, as one thing: cover and words change together in one fade (11-12 gate: a failed start blanked the
         // cover, then printed "Nothing playing" over the song, then the note came, in three beats).
-        let identity = song.map(SongArt.key) ?? (playing ? "playing" + (held?.label ?? "") : "none")
+        let identity = song.map(SongArt.key) ?? (playing ? "playing" + (held?.label ?? "") : stopped ? "stopped" : "none")
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
                 ZStack(alignment: .leading) {
@@ -2489,13 +2499,14 @@ struct NowPlaying: View {
                                     .minimumScaleFactor(station != nil ? 0.7 : 1)
                                 // Chosen a moment ago and not yet sounding: said so, where its artist will be.
                                 // Two lines while starting, so the one status of the wait is never cut short beside the spinner.
-                                Text(station != nil ? "Starting…" : starting != nil ? "Starting on the Chumby…" : song.artist).foregroundStyle(.secondary).lineLimit(starting != nil ? 2 : 1)
-                                    .contentTransition(.opacity)
+                                Text(stopping ? "Stopping…" : station != nil ? "Starting…" : starting != nil ? "Starting on the Chumby…" : song.artist).foregroundStyle(.secondary).lineLimit(starting != nil ? 2 : 1)
+                                    .contentTransition(.identity)   // changed in one cut, at the press: a crossfade printed both (12-22)
                             } else if playing, let held {
                                 Text(held.label).font(.custom("Trebuchet MS", size: 19).weight(.bold)).lineLimit(2).minimumScaleFactor(0.7)
-                                Text(held.source == "pandora" ? "Pandora" : "Radio").foregroundStyle(.secondary).lineLimit(1)
+                                Text(stopping ? "Stopping…" : held.source == "pandora" ? "Pandora" : held.source == "airplay" ? "AirPlay" : "Radio").foregroundStyle(.secondary).lineLimit(1)
+                                    .contentTransition(.identity)
                             } else {
-                                Text(playing ? "Playing" : "Nothing playing").font(.custom("Trebuchet MS", size: 19).weight(.bold))
+                                Text(stopping ? "Stopping…" : playing ? "Playing" : stopped ? "Stopped" : "Nothing playing").contentTransition(.identity).font(.custom("Trebuchet MS", size: 19).weight(.bold))
                             }
                         }
                     }
@@ -2507,15 +2518,20 @@ struct NowPlaying: View {
                 .animation(.easeInOut(duration: 0.3), value: identity)
                 Spacer(minLength: 8)
                 // Stop only while something plays: with nothing to stop, it's a dead button.
-                if starting != nil {
+                // Pressed: a wheel in its place at once, until the Chumby says nothing plays (12-22).
+                // Both in one box of Stop's own size, centred, and never both drawn: Stop goes, then the wheel comes.
+                let wheel = starting != nil || stopping, canStop = playing && (mac != nil || model.sys.ringing == nil)
+                if wheel || canStop { ZStack {
+                if wheel {
                     // No Stop until there's something to stop: the Mac is still getting it to the Chumby.
-                    ProgressView().frame(width: 44, height: 44)
-                } else if playing && (mac != nil || model.sys.ringing == nil) {
+                    ProgressView().accessibilityLabel(stopping ? "Stopping" : "Starting").transition(Self.swap)
+                } else {
                     // Not under an alarm: what plays then is the alarm, and its Stop is the ringing card's. A second Stop
                     // here only cut the music off and left the alarm going, silent.
-                    Button { if mac != nil { model.stopMacMusic() } else { model.stopChumbyMusic(id: failID) } } label: { Image(systemName: "stop.fill").font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44) }
-                        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Stop")
+                    Button { stop(song, held, mac: mac != nil) } label: { Image(systemName: "stop.fill").font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44) }
+                        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Stop").transition(Self.swap)
                 }
+                }.frame(width: 60, height: 60) }
             }
             // Asked again whenever the song changes: it's often nil on first appearance, before state and history arrive.
             .task(id: song.map(SongArt.key)) { if let song, station == nil { art.look(song) } }
@@ -2526,7 +2542,7 @@ struct NowPlaying: View {
                 } label: { Image(systemName: shown > 0 ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(width: 26) }
                 .buttonStyle(.borderless).accessibilityLabel(shown > 0 ? "Mute" : "Unmute")
             }
-            if let f = model.failed(failID) { FailNote(text: f) }
+            // Its own note (a Stop not confirmed, a volume turned down) is a row of its own under the card (FailRow), so nothing here can move for it.
             // About the Mac's song (it couldn't start, or didn't stop): kept until put away.
             if let f = model.failed("macmusic") { FailNote(text: f, dismiss: model.dismissal("macmusic")) }
         }
@@ -2540,6 +2556,13 @@ struct NowPlaying: View {
                 try? await Task.sleep(nanoseconds: model.macPlaying != nil ? 8_000_000_000 : 30_000_000_000)
             }
         }
+        // For the build's films (12-22): Stop pressed here, on a stand-in that goes quiet 3 s later, or never does.
+        .task {
+            guard ChumbyModel.pose == "stopmusic", tab == model.tab else { return }
+            for _ in 0..<60 where !model.state.musicPlaying { try? await Task.sleep(nanoseconds: 100_000_000) }
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            stop(nowSong, model.state.music.flatMap { $0.playing && !$0.label.isEmpty ? $0 : nil }, mac: false)
+        }
         // For the build's film: the volume set to 60 from here, on a stand-in that applies it two seconds later.
         .task { if ChumbyModel.pose == "voldemo", tab == model.tab { try? await Task.sleep(nanoseconds: 3_500_000_000); set(60) } }
         .task(id: model.tab == tab && model.state.musicPlaying) {
@@ -2547,6 +2570,19 @@ struct NowPlaying: View {
                 await model.loadSongs(force: model.state.musicPlaying)
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
             }
+        }
+    }
+}
+
+// A failure's note in a row of its own: the row opens, then the words come in; the words go, then it closes (ChumbyModel.fail).
+struct FailRow: View {
+    let id: String
+    @EnvironmentObject private var model: ChumbyModel
+    var body: some View {
+        if let f = model.failed(id) {
+            FailNote(text: f)
+                .opacity(model.arriving.contains("row:" + id) || model.fading.contains("row:" + id) ? 0 : 1)
+                .listRowSeparator(.hidden, edges: .top)
         }
     }
 }
@@ -2570,7 +2606,7 @@ struct PandoraRow: View {
     let station: NamedID
     var body: some View {
         let starting = model.pandoraStarting == station
-        let playing = model.pandoraStarting == nil && model.state.music?.pandoraStation == station.id
+        let playing = model.pandoraStarting == nil && model.musicStop == nil && model.state.music?.pandoraStation == station.id
         Button { if !playing && !starting { model.playPandora(station) } } label: {
             HStack(spacing: 10) {
                 Label {
@@ -2850,6 +2886,7 @@ struct SoundsTab: View {
                         model.change(.volume(model.state.volume >= 95 ? model.state.volume - 5 : model.state.volume + 5))
                         model.change(.fade(model.state.fade == 30 ? 15 : 30))
                     }
+                FailRow(id: "sounds")
                 Toggle(isOn: Binding(get: { model.sys.airplayOn }, set: { on in model.sys.airplayOn = on; model.cmd("airplay", on ? "1" : "0", id: "airplay") })) {
                     Label("Accept AirPlay", systemImage: "airplayaudio")
                 }
@@ -2961,8 +2998,10 @@ struct SoundsTab: View {
                 // Pandora's stations come from the Chumby itself, once Pandora has been opened there.
                 Button {
                     Task {
-                        do { try await model.api?.post("pscan"); model.state.pandoraScan = "waiting" }
-                        catch { model.fail("pscan", "Couldn’t start listening. \(AlarmWriter.explain(error))") }
+                        let was = model.state.pandoraScan
+                        model.state.pandoraScan = "waiting"   // at the press (12-22), put back if it didn't get there
+                        do { try await model.api?.post("pscan") }
+                        catch { model.state.pandoraScan = was; model.fail("pscan", "Couldn’t start listening. \(AlarmWriter.explain(error))") }
                     }
                 } label: {
                     HStack(spacing: 10) {
@@ -3034,6 +3073,7 @@ struct TinkerTab: View {
     @EnvironmentObject var model: ChumbyModel
     @Environment(\.colorScheme) private var scheme
     @State private var newAccount = ""
+    @FocusState private var accountFocused: Bool
     @State private var confirm: String?
     @State private var address = ""
     @State private var connection = false
@@ -3103,6 +3143,16 @@ struct TinkerTab: View {
                 TextField("", text: $newAccount, prompt: Text("Add an account").font(.body.weight(.semibold)).foregroundColor(ChumbyPalette.acc(dark)))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .submitLabel(.done).onSubmit(addAccount)
+                    .focused($accountFocused)
+                    // For the build's film (12-23): the keyboard up in this field, words typed, and down again; open upright it used to
+                    // throw the page to its top (PaneReader read the shorter window as turned sideways).
+                    .task {
+                        guard ChumbyModel.pose == "typing" else { return }
+                        try? await Task.sleep(nanoseconds: 5_000_000_000); accountFocused = true
+                        try? await Task.sleep(nanoseconds: 3_500_000_000)
+                        for c in "sample" { newAccount.append(c); try? await Task.sleep(nanoseconds: 180_000_000) }
+                        try? await Task.sleep(nanoseconds: 3_500_000_000); accountFocused = false; newAccount = ""
+                    }
             } icon: { Image(systemName: "plus.circle.fill").font(.body.weight(.semibold)).foregroundStyle(ChumbyPalette.acc(dark)) }
                 .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
             if let f = model.failed("twset") { FailNote(text: f) }

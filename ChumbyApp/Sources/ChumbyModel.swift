@@ -591,12 +591,31 @@ final class ChumbyModel: ObservableObject {
         Haptic.fire(.warn)
         if Self.keptNotes.contains(id) { withAnimation(.snappy) { kept[id] = text }; return }
         // The note's row comes and goes in one spring, never in one frame.
+        // Where the note has a row of its own (FailRow), its words wait for the row to open and go before it closes, as an
+        // alarm's note does (failnote gate 11-13; the Now card's dropped and was cut in half, gate A 12-23).
+        let row = "row:" + id, standing = failure?.id == id && !fading.contains(row)
+        if !standing { fading.remove(row); arriving.insert(row) }
         withAnimation(.snappy) { failure = Failure(id: id, text: text, at: Date()) }
+        if !standing { Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 520_000_000)
+            withAnimation(.easeIn(duration: 0.18)) { _ = self?.arriving.remove(row) }
+        } }
         failureClear?.cancel()
-        failureClear = Task { [weak self] in try? await Task.sleep(nanoseconds: 6_000_000_000); if !Task.isCancelled { withAnimation(.snappy) { self?.failure = nil } } }
+        failureClear = Task { [weak self] in try? await Task.sleep(nanoseconds: 6_000_000_000); if !Task.isCancelled { self?.clearFail(id) } }
     }
     func failed(_ id: String) -> String? { kept[id] ?? (failure?.id == id ? failure?.text : nil) }
-    func clearFail(_ id: String) { if failure?.id == id { withAnimation(.snappy) { failure = nil } } }
+    func clearFail(_ id: String) {
+        let row = "row:" + id
+        guard let was = failure, was.id == id, !fading.contains(row) else { return }
+        withAnimation(.easeOut(duration: 0.15)) { _ = fading.insert(row) }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 160_000_000)
+            // A newer failure for the same thing took its place: fail() has put its words back.
+            guard let self, self.fading.contains(row), self.failure?.at == was.at else { return }
+            withAnimation(.snappy) { self.failure = nil }
+            self.fading.remove(row); self.arriving.remove(row)
+        }
+    }
     // A calm note, not a failure: no warning haptic, and it stays (with its ✕) until letGo, as the kept notes do.
     func note(_ id: String, _ text: String) { withAnimation(.snappy) { kept[id] = text } }
     // Nothing that reloads the Chumby's channel goes while an alarm rings, snoozes or is a minute or two from ringing (a
@@ -619,14 +638,16 @@ final class ChumbyModel: ObservableObject {
         sys.night = v == "off" ? 0 : 1
         hold(5)
         Task {
+            var took = false
             do {
-                try await api?.cmd("night", v)
+                try await api?.cmd("night", v); took = true
                 // Ending night mode also brings the screen back up, one after the other so neither gets lost.
                 if v == "off" { try await api?.cmd("screen", "bright") }
                 widgetsFollowNight()
             } catch {
-                fail("remote", "The Chumby didn’t get that. \(AlarmWriter.explain(error))")
-                sys.night = v == "off" ? 1 : 0
+                // Night did end and only the brightening failed: the button stays on Day (12-22).
+                fail("remote", took ? "Night is off, but the screen didn’t brighten. \(AlarmWriter.explain(error))" : "The Chumby didn’t get that. \(AlarmWriter.explain(error))")
+                if took { widgetsFollowNight() } else { sys.night = v == "off" ? 1 : 0 }
             }
         }
     }
@@ -714,22 +735,33 @@ final class ChumbyModel: ObservableObject {
         chosenChannel = choice
         // Readings wait only a second, not five: the name shown is his choice until the Chumby says so (channelName), so
         // an early reading can't flip it back, and the quick reads below need to get through.
-        cmd("channel", name, id: id, holdFor: 1)
+        let sent = cmd("channel", name, id: id, holdFor: 1)
         // Read the Chumby's status every half second until it says it's on the channel (or 8 s pass), rather than at the
         // next 4 s poll, so the switcher settles as soon as the Chumby has switched.
         Task { [weak self] in
-            for _ in 0..<16 {
-                try? await Task.sleep(nanoseconds: 500_000_000)
+            // It never got there: the Chumby's own channel is shown again beside the note, not his choice for 20 s (12-22).
+            guard await sent.value else { self?.channelStays(choice); return }
+            for i in 0..<28 {
+                try? await Task.sleep(nanoseconds: i < 16 ? 500_000_000 : 1_000_000_000)
                 guard let self, self.chosenChannel == choice else { return }
                 await self.loadSys()
                 if self.sys.chan == name { return }
             }
+            guard let self, self.chosenChannel == choice else { return }
+            self.channelStays(choice)
+            self.fail(id, "The Chumby hasn’t switched to \(name).")
         }
+    }
+    private func channelStays(_ choice: ChannelChoice) {
+        guard chosenChannel == choice else { return }
+        withAnimation(.snappy) { chosenChannel = nil; state.channel = deviceState.channel }
     }
     // Restarting and rebooting take minutes, so the device itself says so until it's back.
     func restart(_ reboot: Bool) {
         busy = (reboot ? "Rebooting… back in a few minutes" : "Restarting… back in about 2 minutes", Date().addingTimeInterval(reboot ? 300 : 180))
-        cmd(reboot ? "reboot" : "restart", id: reboot ? "reboot" : "restart")
+        let sent = cmd(reboot ? "reboot" : "restart", id: reboot ? "reboot" : "restart")
+        // It didn't get there, so nothing is restarting (12-22: Home said "Restarting…" for minutes beside the note)
+        Task { if await sent.value == false { withAnimation(.snappy) { busy = nil } } }
     }
 
     // MARK: Ringing
@@ -1270,6 +1302,11 @@ final class ChumbyModel: ObservableObject {
     @Published var macStarting: MacPlaying?
     // A Pandora station asked for from Sounds (a=play), until the Chumby's player says it has it: about 7 s, or about
     // 25 s on the first play after the Chumby's panel restarts (Pandora only logs in then, and the Chumby asks again).
+    // Stop pressed on what the Now card shows (Richard, 12-22: "it doesn't really give you any indication that the music
+    // stopped … the button doesn't change"): .stopping from the press until the Chumby's own reading says it plays nothing,
+    // then .stopped for a moment.
+    enum MusicStop { case stopping, stopped }
+    @Published var musicStop: MusicStop?
     @Published var pandoraStarting: NamedID?
     // The station the last play was asked for, so its note (refused, didn't start) shows under that row.
     @Published var pplayStation: String?

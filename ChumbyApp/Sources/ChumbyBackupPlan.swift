@@ -109,10 +109,10 @@ enum BackupPlan {
         var r = fromEnds(entries, ends: ends, now: now, delay: 0, length: length, lateRings: true, makeID: makeID)
         // gate B 12-22 (H1): he slept through this ring and stopped a later one (11:25, then the 12:00): he is up, so this
         // one's repeats go too. Another alarm's "stop" row since this ring began, unless that alarm had played out by then.
-        for e in r.entries where e.ringAt <= now && alive(e, now) && !snoozeMoved(e) {
+        for e in r.entries where e.ringAt <= now && alive(e, now) {
             let began = e.ringAt.timeIntervalSince1970
             let up = ends.contains { s in
-                s.kind == "stop" && !same(s.name, e.name) && s.t >= began
+                s.kind == "stop" && !same(s.name, e.name) && s.t >= began && !snoozing(e, at: Date(timeIntervalSince1970: s.t))
                     && !ends.contains { $0.kind == "played" && same($0.name, s.name) && $0.t >= began && $0.t <= s.t }
             }
             if up { r.entries.removeAll { $0.id == e.id }; r.cancel.append(e) }
@@ -126,11 +126,14 @@ enum BackupPlan {
     }
     // A ring-again alarm a Snooze has moved: it no longer sits at its ring's minute + its own lead.
     static func snoozeMoved(_ e: Entry) -> Bool { abs(e.fireAt.timeIntervalSince(e.ringAt) - (e.again ?? 0)) > 1 }
+    // Still in that snooze at `t`: its re-ring is to come, so a Stop of another ring leaves it. Once the snooze has run out and he
+    // slept through the re-ring too, a later Stop means he is up, and it goes (gate B 12-22, L1).
+    static func snoozing(_ e: Entry, at t: Date) -> Bool { snoozeMoved(e) && e.fireAt.addingTimeInterval(-(e.again ?? 0)) > t }
     // He pressed Stop: the ring-again alarms of the ring stopped, and of every ring that began before it and that no Snooze
     // moved (gate B 12-22, H1: 11:25 slept through, 12:00 stopped, and 11:25's +45 one rang at 12:10).
     static func againHandled(_ entries: [Entry], now: Date, name: String? = nil) -> Result {
         var r = handled(entries, now: now, name: name)
-        let more = r.entries.filter { $0.ringAt <= now && !snoozeMoved($0) }
+        let more = r.entries.filter { $0.ringAt <= now && !snoozing($0, at: now) }
         r.entries.removeAll { e in more.contains { $0.id == e.id } }; r.cancel += more
         return r
     }
@@ -140,7 +143,7 @@ enum BackupPlan {
     static func againStopped(_ entries: [Entry], now: Date, at: Date?) -> Result {
         guard let at else { return Result(entries: entries, cancel: [], add: []) }
         var r = stoppedRing(entries, now: now, at: at)
-        let more = r.entries.filter { $0.ringAt <= at.addingTimeInterval(120) && !snoozeMoved($0) }
+        let more = r.entries.filter { $0.ringAt <= at.addingTimeInterval(120) && !snoozing($0, at: at) }
         r.entries.removeAll { e in more.contains { $0.id == e.id } }; r.cancel += more
         return r
     }

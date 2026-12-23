@@ -1332,6 +1332,11 @@ do {
     // a ring he snoozed keeps its moved alarms when another is stopped
     let sn = two.map { BackupPlan.snoozed($0, now: t1, name: r1.name, until: r1.at.addingTimeInterval(2400.5), delay: 0, makeID: mk).entries }
     expect(sn.map { BackupPlan.againHandled($0, now: t2, name: "omg") }.allSatisfy { $0.entries.map(\.name) == [r1.name] }, "11:25 snoozed, omg stopped: the snooze's alarms stay")
+    // gate B L1: 11:25 snoozed to 11:35, that ring slept through too, omg stopped at 12:02: he is up, so the moved ones go by every route
+    let past = two.map { BackupPlan.snoozed($0, now: t1, name: r1.name, until: r1.at.addingTimeInterval(600.5), delay: 0, makeID: mk).entries }
+    expect(past.map { BackupPlan.againHandled($0, now: t2, name: "omg") }.allSatisfy { $0.entries.isEmpty }, "a snooze long over, omg stopped on the phone: nothing left")
+    expect(past.map { BackupPlan.againStopped($0, now: t2, at: r2.at) }.allSatisfy { $0.entries.isEmpty }, "stopped on the Chumby: nothing left")
+    expect(past.map { BackupPlan.againFromEnds($0, ends: [row("stop", "omg", t2)], now: t2.addingTimeInterval(30)) }.allSatisfy { r in !r.entries.contains { $0.name == r1.name } }, "and from a read")
     // H2: a ring the Chumby rang 5 (or 20) min late, stopped there
     let one = two.map { $0.filter { $0.name == r1.name } }, l5 = r1.at.addingTimeInterval(300), l20 = r1.at.addingTimeInterval(1200)
     expect(one.map { BackupPlan.againStopped($0, now: l5.addingTimeInterval(60), at: l5) }.allSatisfy { $0.entries.isEmpty }, "rang 5 min late, stopped on the Chumby: its repeats go")
