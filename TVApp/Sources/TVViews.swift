@@ -436,6 +436,7 @@ private struct StatusFollower: View {
 //   top right (RemoteCoveredNote);
 // - searching folded with the keyboard up, when the lip has stepped aside, on the keyboard's top edge.
 struct NoteBubble: View {
+    static let curve = Animation.easeInOut(duration: 0.26)
     @Environment(TVModel.self) var model
     var on = true
     var body: some View {
@@ -448,7 +449,7 @@ struct NoteBubble: View {
                     .id(t).transition(.barTurn)
             }
         }
-        .animation(.easeInOut(duration: 0.26), value: model.toast)
+        .animation(Self.curve, value: model.toast)
         .allowsHitTesting(false)
         // Read out as it is said (TVModel.say).
         .accessibilityHidden(true)
@@ -476,13 +477,14 @@ private struct RemoteCoveredNote: View {
         .padding(.horizontal, 20)
     }
 }
-// What a note is laid over steps out for as long as the note is up, on the note's own fade, and comes back after it.
+// What a note is laid over steps out for as long as the note is up, off the note's own number: gone before it comes, back
+// only once it has gone (NoteBubble's curve and halves; on a fade of its own it came back through the note's last words).
 // Reads the note itself, so a note coming or going works out only this.
 private struct UnderNote: ViewModifier {
     @Environment(TVModel.self) private var model
     func body(content: Content) -> some View {
         let up = model.toast != nil
-        content.opacity(up ? 0 : 1).animation(.easeOut(duration: 0.18), value: up)
+        content.modifier(HalfFade(p: up ? 0 : 1)).animation(NoteBubble.curve, value: up)
     }
 }
 
@@ -667,7 +669,9 @@ struct Page<C: View>: View {
                 }
                 .ignoresSafeArea(tab == 0 ? .keyboard : [], edges: .bottom)
                 .underFlick(warms: alwaysInline)
-                .modifier(TabBarFade())
+                // Not the Remote: nothing on it scrolls under the bar, and its last row stands just above it, so the fade took
+                // the foot of the lit play key (gate A on r34, open 2).
+                .modifier(TabBarFade(on: tab != 0))
                 .environment(\.backToTop, top)
                 .environment(\.pageScroll, alwaysInline ? nil : scrolled)
                 // The page's name, large, drawn by the page and going up with what scrolls under it, so the two never sit
@@ -4902,6 +4906,8 @@ extension View {
 // While a keyboard is up there's no fade at all: the tab bar is behind it, and folded a foot read with the keyboard in it
 // faded the Remote's keys under its type bar to slivers again (gate 2026-11-29).
 struct TabBarFade: ViewModifier {
+    // Off for a page that never scrolls under the bar.
+    var on = true
     @State private var foot: CGFloat = 0
     @State private var keyboardUp = false
     func body(content: Content) -> some View {
@@ -4915,7 +4921,7 @@ struct TabBarFade: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
             #endif
             .mask {
-                if foot > 40 && !keyboardUp {
+                if on && foot > 40 && !keyboardUp {
                     VStack(spacing: 0) {
                         Color.black
                         LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
