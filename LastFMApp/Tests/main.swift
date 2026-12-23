@@ -1053,18 +1053,12 @@ do {
     check(signs.count(101, within: H.sign) == 0 && covers.count(101, within: H.cover) == 0 && ok(101), "picture: nothing left behind")
 }
 
-// A turn of the phone: which changes are one, and the page's ground without its words.
+// A turn of the phone: which changes are one.
 do {
     typealias T = TurnRule
     let up = CGSize(width: 669, height: 951), flat = CGSize(width: 951, height: 669), folded = CGSize(width: 466, height: 678), side = CGSize(width: 678, height: 466)
     check(T.quarter(up, flat) && T.quarter(flat, up) && T.quarter(folded, side), "turn: upright, flat, folded on its side")
     check(!T.quarter(up, folded) && !T.quarter(up, side) && !T.quarter(folded, flat) && !T.quarter(up, CGSize(width: 669, height: 600)), "turn: a fold, a keyboard are none")
-    // Brown, lighter at the foot, a third of it white words and a cover.
-    var px: [UInt8] = []
-    for y in 0..<40 { for x in 0..<30 { px += x % 3 == 0 || (x < 6 && y > 30) ? [255, 255, 255, 255] : y < 20 ? [40, 20, 20, 255] : [60, 30, 30, 255] } }
-    let g = T.ground(px, width: 30, height: 40, cols: 3, rows: 4)
-    check(g.count == 48 && Array(g[0..<3]) == [40, 20, 20] && Array(g[44..<47]) == [60, 30, 30], "turn: the ground, no words", "\(g)")
-    check(T.ground([], width: 30, height: 40, cols: 3, rows: 4).isEmpty, "turn: no picture, no ground")
 }
 
 // His week against his usual (LFMShared.swift; run 198: "↑ 0% more than usual by now" before his weeks were read).

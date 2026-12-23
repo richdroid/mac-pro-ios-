@@ -170,25 +170,4 @@ enum TurnRule {
         let over = ended || ran.map { $0 > lasts * 2 + grace } ?? true
         return (onTime >= 3 || frames > 0.4 || late) && over && (sized || late)
     }
-    // The page's own ground out of a small picture of it: in each cell of a grid the middle one of its colours by brightness, so
-    // words, lines and small covers, a minority wherever they stand, leave nothing. Colours as packed r, g, b, a.
-    static func ground(_ px: [UInt8], width: Int, height: Int, cols: Int, rows: Int) -> [UInt8] {
-        var out: [UInt8] = []
-        guard width >= cols, height >= rows, cols > 0, rows > 0, px.count >= width * height * 4 else { return out }
-        for r in 0..<rows {
-            for c in 0..<cols {
-                var cell: [(Int, Int)] = []
-                for y in (r * height / rows)..<((r + 1) * height / rows) {
-                    for x in (c * width / cols)..<((c + 1) * width / cols) {
-                        let i = (y * width + x) * 4
-                        cell.append((Int(px[i]) * 3 + Int(px[i + 1]) * 6 + Int(px[i + 2]), i))
-                    }
-                }
-                cell.sort { $0.0 < $1.0 }
-                let i = cell[cell.count / 2].1
-                out += [px[i], px[i + 1], px[i + 2], 255]
-            }
-        }
-        return out
-    }
 }

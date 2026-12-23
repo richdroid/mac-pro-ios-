@@ -402,7 +402,8 @@ struct RootView: View {
                 guard PushTurn.on, let nav = TopBar.navigation(), nav.viewControllers.count > 1, let top = nav.topViewController else { continue }
                 if top.navigationItem.backAction != nil { continue }
                 top.navigationItem.backAction = UIAction { _ in
-                    PushTurn.shared.back {
+                    let to = stack.wrappedValue.dropLast().last
+                    PushTurn.shared.back(ground: RootView.ground(to)) {
                         var t = Transaction(); t.disablesAnimations = true
                         withTransaction(t) { if !stack.wrappedValue.isEmpty { stack.wrappedValue.removeLast() } }
                     }
@@ -412,6 +413,16 @@ struct RootView: View {
         #endif
     }
 
+    // What a page stands on, for the moment before it is there again (Back); nil where it isn't known.
+    static func ground(_ n: Nav?) -> (() -> AnyView)? {
+        switch n {
+        case nil: return W8.on ? { AnyView(W8Background(pans: true)) } : { AnyView(Backdrop(ref: Ground.hubs.pick?.ref)) }
+        case .hub(.nowPlaying, _)?: return { AnyView(NowBackdrop(song: Store.shared.shown)) }
+        case .page(let g)?: let r = g.route.ground; return { AnyView(PageGround(ref: r)) }
+        case .tagEdit?, .datePick?, .bio?: return nil
+        default: return { AnyView(Backdrop(ref: Ground.hubs.pick?.ref)) }
+        }
+    }
     static func name(_ n: Nav?) -> String {
         switch n {
         case nil: return "home"

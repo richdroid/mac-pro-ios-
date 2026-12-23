@@ -54,6 +54,8 @@ struct RestsWhileMoving: ViewModifier {
     private var kept: EdgeInsets?
     // The insets to lay out from: the live ones at rest (kept), the kept ones while held.
     func read(_ live: EdgeInsets, held: EdgeInsets?) -> EdgeInsets {
+        // Through a fold or a turn too, while the page is still laid out in the old shape (PostureHold).
+        if PostureHold.shared.window != nil, let kept { return kept }
         guard let held else { kept = live; return live }
         return kept ?? live.sides(held)
     }
@@ -216,7 +218,9 @@ enum W8 {
     static var curve: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: 0.1, 0.9, 0.2, 1) }
     #endif
     // Windows 8 while the window is landscape (open flat, folded sideways); WP7/Zune upright and folded.
-    @MainActor static var on: Bool { let b = Win.bounds; return b.width > b.height }
+    // While a fold or a turn holds the app in its old shape, by that shape: the window's own is not the one the page is drawn in
+    // yet, and a page asked again then was laid out in a mixture of the two, for nothing.
+    @MainActor static var on: Bool { let b = PostureHold.shared.window ?? Win.bounds.size; return b.width > b.height }
 }
 
 // WinJS pointerDown / pointerUp: what's pressed sinks to 97.5 % and comes back, 167 ms each on the decelerate curve.
@@ -565,7 +569,9 @@ extension EnvironmentValues {
     // cover). It lies under the leaving page from the tap on, so what the turn-out uncovers is the new page's ground and never
     // black (run 185 review, finding 2: the name alone on black for 0.30-0.40 s; his 12-02 ruling allows 0.15 s).
     func forward(_ what: String, waitsForPage: Bool = false, ground: (() -> AnyView)? = nil, _ move: @escaping () -> Void) { run(what, out: 50, in: -80, waits: waitsForPage, ground: ground, move) }
-    func back(_ move: @escaping () -> Void) { run("back", out: -80, in: 50, waits: false, ground: nil, move) }
+    // `ground` on Back: the ground of the page he goes back to. Upright, what the leaving page uncovered was pure black for 0.3 to 0.4 s
+    // while that page was laid out (run 207, tap-twice-portrait 59.8-60.1).
+    func back(ground: (() -> AnyView)? = nil, _ move: @escaping () -> Void) { run("back", out: -80, in: 50, waits: false, ground: ground, move) }
     // A detail page has its own figures laid out: it may turn in.
     func pageReady() { if busy, readyAt == nil { readyAt = CACurrentMediaTime() } }
 
@@ -733,7 +739,7 @@ extension EnvironmentValues {
         groundHost = nil
         // Open flat it lies behind exitPage and enterPage (finding O2, tap-artist-open 34.7: one near-black frame of the whole
         // screen where the old page had faded out and the new one not yet in, both over black).
-        if w8 || flight != nil, let ground {
+        if w8 || flight != nil || what == "back", let ground {
             let host = UIHostingController(rootView: ground())
             host.safeAreaRegions = []
             host.view.frame = sh.bounds
@@ -963,13 +969,20 @@ extension EnvironmentValues {
             return
         }
         flight?.drop(); flight = nil
-        groundHost?.view.removeFromSuperview(); groundHost = nil
+        let under = groundHost
+        groundHost = nil
         if let box = still, outAt == nil { turnOut(box, at: t0) }
         let outStart = outAt ?? t0
         outAt = nil
         let outSpan = Self.outTime + Double(max(0, (still?.subviews.count ?? 1) - 1)) * Z.feather
-        // The shade (black) only once the still has gone, so the bars and the page never show between.
-        sh?.removeFromSuperview()
+        // The shade (black) only once the still has gone, so the bars and the page never show between. With a ground on it (Back), it
+        // stays, under the page, until that has turned in over it.
+        if let under, let sh, let v = vc?.view, let sup = v.superview {
+            sh.frame = sup.convert(sh.frame, from: sh.superview)
+            sup.insertSubview(sh, belowSubview: v)
+            let gone = max(t0, outStart + outSpan + Self.dark) + Self.inTime + 0.05
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, gone - CACurrentMediaTime())) { sh.removeFromSuperview(); _ = under }
+        } else { under?.view.removeFromSuperview(); sh?.removeFromSuperview() }
         // The page turns in as a still of its first frame, the live page shown in its place as it lands (run 102 gate: the
         // live page, still busy on the main thread, showed two or three held poses). One picture, drawn now (its first frame
         // is on screen), then nothing of the page's own work can hold the turn.
@@ -1587,15 +1600,26 @@ struct TitleMark: View { var body: some View { Color.clear } }
     @ObservationIgnored var natural: CGSize?
     // The window it is held for (BarClock: where the bar is, for pages still laid out in the old shape).
     @ObservationIgnored private(set) var window: CGSize?
+    // Where in the new window the old shape stands: against the side its strip was on, so the page still runs under a strip
+    // of the same width there and is not laid out again for having lost it (set-up, below).
+    @ObservationIgnored private(set) var side: Alignment = .center
     nonisolated static let ended = Notification.Name("posture.hold.ended")
-    func hold(_ old: CGSize) { if frozen == nil, let n = natural { frozen = n; window = old } }
+    func hold(_ old: CGSize) { if frozen == nil, let n = natural { side = strip; frozen = n; window = old } }
+    // The strip's side at rest, read as the natural size is.
+    @ObservationIgnored var strip: Alignment = .center
     func letGo() { frozen = nil; window = nil }
 }
 struct PostureFreeze: ViewModifier {
+    private struct Rested: Equatable { var size: CGSize, left: Bool, right: Bool }
     func body(content: Content) -> some View {
         let f = PostureHold.shared.frozen
         content.frame(width: f?.width, height: f?.height)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { if PostureHold.shared.frozen == nil, $0.width > 100 { PostureHold.shared.natural = $0 } }
+            .onGeometryChange(for: Rested.self) { Rested(size: $0.size, left: $0.safeAreaInsets.leading > 1, right: $0.safeAreaInsets.trailing > 1) } action: { r in
+                guard PostureHold.shared.frozen == nil, r.size.width > 100 else { return }
+                PostureHold.shared.natural = r.size
+                PostureHold.shared.strip = r.right ? .trailing : r.left ? .leading : .center
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: f == nil ? .center : PostureHold.shared.side)
     }
 }
 #if canImport(UIKit)
@@ -1616,6 +1640,8 @@ struct PostureFreeze: ViewModifier {
     // How long the turn lasts, by the system's own word; when it said the turn was over; the first frame after the app was let go;
     // and when the page went out of the still (from then to the new page's fade he sees ground alone).
     private var lasts: Double = 0.4, endedAt: CFTimeInterval = 0, firstFrame: CFTimeInterval = 0, bareAt: CFTimeInterval = 0
+    // The end of the last long frame since the app was let go: until then the new page was being made, on our main thread.
+    private var madeAt: CFTimeInterval = 0
     // Counts the turns: a word from one before is not this one's.
     private var serial = 0
     private var lastFit = ""
@@ -1672,7 +1698,7 @@ struct PostureFreeze: ViewModifier {
     // late, and nothing in the app can see that it is. So no picture of a page can be trusted to a turn: as the window begins
     // to change the page goes out of the still (60 ms, linear; the window is then 2 % on its way) and what turns is the
     // page's ground alone, soft colour that no shape can squeeze; the new layout fades in over that. And the ground is the
-    // page's own, its colours read from the screen as it was (TurnRule.ground): Start's indigo stood in bands beside Charts and the
+    // page's own, one colour of it read from the screen as it was (ground(of:)): Start's indigo stood in bands beside Charts and the
     // artist page turning back upright (88.0-88.7; posture-unfold-page 90.6-91.1), black on the way to flat. A fold, whose
     // window changes in one step with the display, keeps the page in its still as before, on that same ground.
     nonisolated static let leave = 0.06
@@ -1682,7 +1708,7 @@ struct PostureFreeze: ViewModifier {
         // A small change (a keyboard, a bar) is no turn.
         guard abs(old.width - size.width) > 40 || abs(old.height - size.height) > 40 else { return }
         target = size
-        turnAt = 0; freed = 0; endedAt = 0; firstFrame = 0
+        turnAt = 0; freed = 0; endedAt = 0; firstFrame = 0; madeAt = 0
         serial += 1
         let id = serial
         lasts = min(1, max(0, coordinator.transitionDuration))
@@ -1692,11 +1718,10 @@ struct PostureFreeze: ViewModifier {
             let c = UIView(frame: win.bounds)
             let t0 = CACurrentMediaTime()
             c.backgroundColor = .black
-            let g = UIImageView(image: Self.ground(of: win))
-            g.frame = c.bounds
-            g.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            g.contentMode = .scaleToFill
-            c.addSubview(g)
+            let g = Self.ground(of: win)
+            g?.frame = c.bounds
+            g?.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            if let g { c.addSubview(g) }
             let groundMs = (CACurrentMediaTime() - t0) * 1000
             bare = false
             c.isUserInteractionEnabled = true
@@ -1711,7 +1736,7 @@ struct PostureFreeze: ViewModifier {
             cover = c
             began = CACurrentMediaTime(); beganCPU = ThreadCPU.ms()
             HitchLog.shared.note(String(format: "posture still up %.0fx%.0f to %.0fx%.0f", old.width, old.height, size.width, size.height)
-                                    + (g.image == nil ? ", no ground of its own" : String(format: ", on the page's own ground (%.0f ms, %@)", groundMs, Self.groundSaid)))
+                                    + (g == nil ? ", no ground of its own" : String(format: ", on one colour of the page's own (%.0f ms)", groundMs)))
         } else {
             // A second notice for the same fold (the Duo's size, then its quarter turn): the same still, whole again.
             cover?.layer.removeAllAnimations(); cover?.alpha = 1
@@ -1752,36 +1777,20 @@ struct PostureFreeze: ViewModifier {
     }
     // The still itself, over its ground.
     private var still: UIView? { cover?.subviews.last }
-    // The ground of the page on the screen: the screen drawn very small, each part of it one colour, spread soft.
-    private static var groundSaid = ""
-    private static func ground(of win: UIWindow) -> UIImage? {
+    // One calm colour of the page's own: a point of its left margin, where a page has nothing but its ground, drawn over the whole
+    // screen and a third darker, so a tile that happens to stand there never glares. Until run 207 it was the page in twelve
+    // patches, drawn on the main thread at the notice (50 to 385 ms, while the system may already have turned the screen): over
+    // Home and now playing they stood as blocks of orange and purple.
+    private static func ground(of win: UIWindow) -> UIView? {
         let b = win.bounds
-        let w = 48, h = max(16, Int((48 * b.height / max(1, b.width)).rounded()))
-        var px = [UInt8](repeating: 0, count: w * h * 4)
-        let space = CGColorSpaceCreateDeviceRGB(), info = CGImageAlphaInfo.premultipliedLast.rawValue
-        let drawn = px.withUnsafeMutableBytes { m -> Bool in
-            guard let c = CGContext(data: m.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: info) else { return false }
-            c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: CGFloat(w) / b.width, y: -CGFloat(h) / b.height)
-            UIGraphicsPushContext(c)
-            defer { UIGraphicsPopContext() }
-            return win.drawHierarchy(in: b, afterScreenUpdates: false)
-        }
-        guard drawn else { return nil }
-        let wide = b.width > b.height, cols = wide ? 4 : 3, rows = wide ? 3 : 4
-        var out = TurnRule.ground(px, width: w, height: h, cols: cols, rows: rows)
-        guard out.count == cols * rows * 4 else { return nil }
-        groundSaid = String(format: "top #%02x%02x%02x, foot #%02x%02x%02x", out[0], out[1], out[2], out[out.count - 4], out[out.count - 3], out[out.count - 2])
-        let small = out.withUnsafeMutableBytes { m in
-            CGContext(data: m.baseAddress, width: cols, height: rows, bitsPerComponent: 8, bytesPerRow: cols * 4, space: space, bitmapInfo: info)?.makeImage()
-        }
-        guard let small else { return nil }
-        // Spread once here with even steps (a layer scaling so few points up shows them as diamonds).
-        let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = true
-        let size = CGSize(width: cols * 24, height: rows * 24)
-        return UIGraphicsImageRenderer(size: size, format: f).image { r in
-            r.cgContext.interpolationQuality = .high
-            UIImage(cgImage: small).draw(in: CGRect(origin: .zero, size: size))
-        }
+        guard let v = win.resizableSnapshotView(from: CGRect(x: 3, y: (b.height * 0.6).rounded(), width: 1, height: 1), afterScreenUpdates: false, withCapInsets: .zero) else { return nil }
+        let shade = UIView(frame: v.bounds)
+        shade.backgroundColor = UIColor(white: 0, alpha: 0.33)
+        shade.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        let box = UIView(frame: v.bounds)
+        v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        box.addSubview(v); box.addSubview(shade)
+        return box
     }
     // The app laid out at the window's own size, under the still.
     private func free(_ why: String) {
@@ -1833,6 +1842,7 @@ struct PostureFreeze: ViewModifier {
     @objc private func tick(_ l: CADisplayLink) {
         let now = CACurrentMediaTime()
         let period = max(l.targetTimestamp - l.timestamp, 1.0 / 120)
+        if freed > 0, lastTick > 0, now - max(lastTick, freed) > 0.05 { madeAt = now }
         if lastTick > 0 { onTime = now - lastTick < period * 1.6 ? onTime + 1 : 0 }
         lastTick = now
         let win = cover?.window
@@ -1866,8 +1876,9 @@ struct PostureFreeze: ViewModifier {
         cover = nil
         downAt = now + Self.fade
         if bare {
-            HitchLog.shared.note(String(format: "posture empty ground %.0f ms: the turn %.0f, our layout %.0f, then %.0f to its fade", (now - bareAt - Self.leave) * 1000,
-                                        (freed - bareAt - Self.leave) * 1000, (firstFrame - freed) * 1000, (now - firstFrame) * 1000) + (endedAt == 0 ? "; the turn's word still not in" : ""))
+            let made = max(madeAt, firstFrame)
+            HitchLog.shared.note(String(format: "posture empty ground %.0f ms: the turn %.0f, the new page made %.0f (our work), then %.0f to its fade", (now - bareAt - Self.leave) * 1000,
+                                        (freed - bareAt - Self.leave) * 1000, (made - freed) * 1000, (now - made) * 1000) + (endedAt == 0 ? "; the turn's word still not in" : ""))
         }
         HitchLog.shared.note(String(format: "posture fade after %.0f ms (%.0f ms from the app let go) cpu %.0f ms", (now - began) * 1000, (now - freed) * 1000, ThreadCPU.ms() - beganCPU))
         UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { c.alpha = 0 } completion: { _ in c.removeFromSuperview() }
