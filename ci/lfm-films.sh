@@ -164,7 +164,7 @@ films_upright() {
   STEPS="shot:6 aim=run1,0.5,0.16:1 shot:1 shot:2 aim=run1,0.5,0.16:1 shot:1 shot:2" film run-open-portrait 3 16 -hub history -panel 1
   # A page left waiting (a biography whose answer is held 25 s), the app left and come back to: its dots run again, and the
   # words fade in when they come.
-  STEPS="shot:6 shot:2 away:1 comeback:3 shot:1 shot:2 shot:3 shot:8" film dots-return-portrait 3 30 -tab 0 -pose bio -mockHold artist.getinfo
+  STEPS="shot:6 shot:2 away:1 comeback:3 shot:1 shot:2 shot:3 shot:8 away:1 comeback:3 shot:2 away:2 comeback:3 shot:3" film dots-return-portrait 3 30 -tab 0 -pose bio -mockHold artist.getinfo
   # The scrobbler's switch thrown off and on again (D3: 0.05 s, all but a cut). Last: the switch is a setting that is kept.
   STEPS="shot:5 aim=toggle,0.5,0.25:1 shot:1 shot:1 aim=toggle,0.5,0.25:1 shot:1 shot:2" film switch-portrait 3 14 -hub scrobbling -panel 1 -scrobbleState connected
 }

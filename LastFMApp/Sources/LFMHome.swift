@@ -964,7 +964,7 @@ struct TileIcon: View {
     var body: some View {
         Image(systemName: name).font(.system(size: 38, weight: .light)).foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.bottom, 14)
+            .padding(.bottom, 14).modifier(OnItsSign())
     }
 }
 // A cover filling the tile (cropped to the tile's shape).
