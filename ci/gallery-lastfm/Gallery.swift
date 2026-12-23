@@ -27,8 +27,8 @@ enum LFMSample {
         var e = LFMEntry(date: now)
         e.seen = never ? nil : now.addingTimeInterval(-seenAgo)
         guard !never else { return e }
-        var images: [String: Data] = [:]
-        for (c, d) in albums { if let u = c.url, let d { images[u] = d } }
+        var images: [String: WPic] = [:]
+        for (c, d) in albums { if let u = c.url, let p = d.flatMap({ WPic($0) }) { images[u] = p } }
         e.images = images
         let plays = [64, 51, 47, 40, 33, 29, 22, 18, 15, 12]
         e.week = albums.prefix(10).enumerated().map { i, a in var c = a.0; c.plays = plays[i % plays.count]; return c }
