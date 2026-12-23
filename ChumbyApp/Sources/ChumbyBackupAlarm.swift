@@ -367,9 +367,11 @@ final class ChumbyBackupAlarm: ObservableObject {
 
     // A reading of the Chumby at `asOf` says nothing rings: the ring's own alarm, if one is still up, goes (the Mac's word of
     // the end didn't reach this phone).
-    func quiet(asOf: Date) {
+    // 12-23: never while the backup birdsong plays, and only once the Chumby has been quiet long enough (BackupPlan.quiet;
+    // `rang`: when this phone last saw it ringing).
+    func quiet(asOf: Date, birdsong: Bool = false, rang: Date? = nil) {
         queue { [self] in
-            let r = BackupPlan.quiet(shownList, now: Date(), asOf: asOf)
+            let r = BackupPlan.quiet(shownList, now: Date(), asOf: asOf, birdsong: birdsong, rang: rang)
             guard !r.cancel.isEmpty else { return }
             await commit(r, lane: .shown, ends: true)
             await report()

@@ -1064,9 +1064,20 @@ do {
     expect(BackupPlan.ringOver(sShown.entries, now: ringAt.addingTimeInterval(60), at: ringAt).cancel.isEmpty, "nor one a snooze moved ahead (the extension's late notice of a Chumby snooze)")
     expect(BackupPlan.ringOver(shown.entries, now: ringAt.addingTimeInterval(1), at: ringAt).cancel.isEmpty, "nor one that hasn't come up yet")
     // A reading that says nothing rings, taken after the alarm came up.
-    expect(BackupPlan.quiet(shown.entries, now: ringAt.addingTimeInterval(120), asOf: ringAt.addingTimeInterval(110)).cancel.count == 1, "a reading 110 s in that says nothing rings ends it")
+    // 12-23: only once the Chumby has been quiet long enough (BackupPlan.quietSettle, 12 min): its line is empty too
+    // through a birdsong and through a panel restart that cut a ring, and a Chumby before the 12-24 build can't say which.
+    expect(BackupPlan.quietSettle == 12 * 60, "twelve minutes")
+    expect(BackupPlan.quiet(shown.entries, now: ringAt.addingTimeInterval(120), asOf: ringAt.addingTimeInterval(110)).cancel.isEmpty, "a reading 110 s in that says nothing rings no longer ends it (12-23: a cut ring, or a birdsong still to come, reads the same)")
+    expect(BackupPlan.quiet(shown.entries, now: ringAt.addingTimeInterval(700), asOf: ringAt.addingTimeInterval(690)).cancel.isEmpty, "nor one 11 min 30 s in, while a birdsong could still be playing")
+    expect(BackupPlan.quiet(shown.entries, now: ringAt.addingTimeInterval(740), asOf: ringAt.addingTimeInterval(725)).cancel.count == 1, "one past 12 min ends it")
     expect(BackupPlan.quiet(shown.entries, now: ringAt.addingTimeInterval(20), asOf: ringAt.addingTimeInterval(10)).cancel.isEmpty, "an older copy, from about when it came up, doesn't")
-    expect(BackupPlan.quiet(sShown.entries, now: ringAt.addingTimeInterval(120), asOf: ringAt.addingTimeInterval(110)).cancel.isEmpty, "nor does it end one still ahead")
+    expect(BackupPlan.quiet(sShown.entries, now: ringAt.addingTimeInterval(900), asOf: ringAt.addingTimeInterval(890)).cancel.isEmpty, "nor does it end one still ahead")
+    // The Chumby's own word that the birdsong plays: nothing goes, however long the alarm has been up.
+    expect(BackupPlan.quiet(shown.entries, now: ringAt.addingTimeInterval(900), asOf: ringAt.addingTimeInterval(890), birdsong: true).cancel.isEmpty, "never while the birdsong plays")
+    // A ring this phone saw ringing later than its minute (rung again after a cut, or a snooze run out): quiet counts from then.
+    expect(BackupPlan.quiet(shown.entries, now: ringAt.addingTimeInterval(900), asOf: ringAt.addingTimeInterval(890), rang: ringAt.addingTimeInterval(600)).cancel.isEmpty, "seen ringing 10 min in, cut, read 5 min later: kept")
+    expect(BackupPlan.quiet(shown.entries, now: ringAt.addingTimeInterval(1400), asOf: ringAt.addingTimeInterval(1330), rang: ringAt.addingTimeInterval(600)).cancel.count == 1, "12 min after it was last seen ringing: ended")
+    expect(BackupPlan.quiet(shown.entries, now: ringAt.addingTimeInterval(740), asOf: ringAt.addingTimeInterval(725), rang: ringAt.addingTimeInterval(-86400)).cancel.count == 1, "yesterday's ring, seen then, holds nothing")
     // Its ids are its own: the extension ends it without touching a backup, and the reverse.
     let bk = BackupPlan.stableID(ringAt: ringAt, gen: 0), sh = BackupPlan.stableID(ringAt: ringAt, gen: 0, shown: true)
     expect(bk != sh && BackupPlan.decode(sh) == nil && BackupPlan.decode(sh, shown: true)?.gen == 0 && BackupPlan.decode(bk, shown: true) == nil, "the ring's own alarm has ids apart from the backups'")
@@ -1573,6 +1584,261 @@ do {
     expect(!state([off]).ringDue(within: 1200, now: at(2026, 11, 11, 11, 5)), "a repeating alarm that's off was never due")
     // A Snooze while only the birdsong plays, in the app's words.
     expect(AlarmWriter.explain(ChumbyError.message("the backup birdsong is playing: Stop ends it")) == "That’s the backup birdsong. Stop ends it.", "the birdsong's refusal of a Snooze")
+}
+
+section("an empty line is not quiet; a press the Chumby holds is said and never called done (12-23)")
+do {
+    // A made-up Chumby on a clock of its own, for the very loop every Stop and Snooze goes through (RingFollow.run): what
+    // it answers to the press, and what a=ring says at each second after. Sleeping moves its clock; nothing waits.
+    let t0 = 1_798_045_230.0
+    final class Bench: @unchecked Sendable {
+        var t: Double
+        var sends = 0, held = 0, reads = 0
+        var answer: (Bench) throws -> RingAnswer = { _ in RingAnswer() }
+        var ring: (Double) -> String? = { _ in nil }
+        init(_ t: Double) { self.t = t }
+    }
+    final class Box: @unchecked Sendable { var v: (out: RingOutcome, how: String) = (.unconfirmed, "") }
+    func follow(_ b: Bench, stop: Bool = true) -> (out: RingOutcome, how: String, took: Double) {
+        let s = DispatchSemaphore(value: 0), box = Box(), from = b.t
+        Task.detached {
+            box.v = await RingFollow.run(stop: stop, command: stop ? "ringoff" : "ringsnooze",
+                send: { _ in b.sends += 1; return try b.answer(b) },
+                read: { b.reads += 1; guard let j = b.ring(b.t - from) else { throw ChumbyError.message("No answer") }; return (Data(j.utf8), 0) },
+                held: { b.held += 1 },
+                clock: { Date(timeIntervalSince1970: b.t) },
+                sleep: { b.t += $0 })
+            s.signal()
+        }
+        s.wait()
+        return (box.v.out, box.v.how, b.t - from)
+    }
+    let ringing = "r\tomg\tSunny Came Home Radio"
+    let song: [String: Any] = ["on": true, "due": t0 - 630, "since": t0 - 30]
+    func press(_ state: String, what: String = "stop", at: Double = t0 - 1, when: Double? = nil) -> [String: Any] {
+        var p: [String: Any] = ["what": what, "at": at, "state": state]
+        if let when { p["when"] = when; p["why"] = "said for the log" }
+        return p
+    }
+    // a=ring, as the Chumby writes it
+    func says(_ line: String, press: [String: Any]? = nil, song: [String: Any]? = nil) -> String {
+        var d: [String: Any] = ["ok": true, "ring": line]
+        if let press { d["press"] = press }
+        if let song { d["backup"] = song }
+        return String(data: try! JSONSerialization.data(withJSONObject: d), encoding: .utf8)!
+    }
+    // the answer to a press, read the way the app reads it (from the JSON's dictionary)
+    func answered(done: Bool, how: String, line: String, press p: [String: Any]? = nil, song: [String: Any]? = nil, t: Double = t0) -> RingAnswer {
+        var now: [String: Any] = ["t": t]
+        if let p { now["press"] = p }
+        if let song { now["backup"] = song }
+        let d = try! JSONSerialization.data(withJSONObject: ["ok": true, "done": done, "how": how, "ring": line, "now": now])
+        return RingAnswer(try! JSONSerialization.jsonObject(with: d) as! [String: Any])
+    }
+
+    // 1. A third cut, with the birdsong. Panel restarts cut the ring three times; the Chumby plays birdsong and its line is "".
+    // The plain case: Stop on the birdsong, and the Chumby says it stopped it.
+    var b = Bench(t0)
+    b.answer = { _ in answered(done: true, how: "backup stopped", line: "", press: press("done", when: t0)) }
+    var r = follow(b)
+    expect(r.out == .confirmed(until: nil) && r.how == "backup stopped" && b.sends == 1 && b.reads == 0, "Stop on the birdsong, stopped: confirmed at once, by the Chumby's word")
+    // Its answer still shows the birdsong (its loop looks every 4 s): read on, and confirmed when a=ring shows neither.
+    b = Bench(t0)
+    b.answer = { _ in answered(done: true, how: "backup stopped", line: "", song: song) }
+    b.ring = { $0 < 4 ? says("", song: song) : says("") }
+    r = follow(b)
+    expect(r.out == .confirmed(until: nil) && r.how == "backup stopped, then its line" && r.took >= 4 && r.took <= 6 && b.sends == 1, "an answer that still shows the birdsong is not yet 'stopped': confirmed when the Chumby shows it gone")
+    // The fault of 12-23: done true, an empty line, and the birdsong playing on. Never "stopped", never "nothing ringing".
+    for how in ["hook", "nothing ringing"] {
+        b = Bench(t0)
+        b.answer = { _ in answered(done: true, how: how, line: "", song: song) }
+        b.ring = { _ in says("", song: song) }
+        r = follow(b)
+        expect(r.out == .unconfirmed && b.sends == 1, "'\(how)' with an empty line while the birdsong plays: not confirmed")
+        expect(!r.out.stopEnds.backups && !r.out.cardAfterStop.over, "so the phone's backups stay and the card stays, with its keys")
+        expect(RingAnswer(done: true, how: how, ring: "").read(stop: true) != .wait, "(the same answer from a Chumby with no birdsong is taken at its word, as before)")
+    }
+    // Stop pressed while the third restart was under way: held; then the panel is not asked again and the birdsong begins.
+    // The Chumby says the press found nothing to apply to. The room rings: he is told to press again, never that it stopped.
+    b = Bench(t0)
+    b.answer = { _ in answered(done: false, how: "queued", line: ringing, press: press("waiting")) }
+    b.ring = { s in s < 3 ? says(ringing, press: press("waiting")) : s < 6 ? says("", press: press("waiting"), song: song) : says("", press: press("nothing", when: t0 + 6), song: song) }
+    r = follow(b)
+    expect(r.out == .failed(RingFollow.again) && r.how == "queued, then press: nothing, ringing now" && b.sends == 1 && b.held == 1, "a held Stop the birdsong overtook: 'press again', one send")
+    // The same, the Chumby's word on the press coming later than the phone waits: the empty line beside the birdsong is
+    // still not "stopped".
+    b = Bench(t0)
+    b.answer = { _ in answered(done: false, how: "queued", line: ringing, press: press("waiting")) }
+    b.ring = { s in s < 3 ? says(ringing, press: press("waiting")) : says("", press: press("waiting"), song: song) }
+    r = follow(b)
+    expect(r.out == .unconfirmed && r.how == "queued, still waiting" && b.sends == 1, "held through the cut, the birdsong playing: not confirmed")
+    expect(!r.out.stopEnds.backups && r.out.stopEnds.ringAgain, "the backups stay")
+    // (pressed again, it is the first case: "backup stopped")
+    // Readings through a birdsong say nothing either way, for a Stop and for a Snooze.
+    expect(RingFollow.step(stop: true, now: RingNow(ring: "", backup: RingBirdsong(on: true, due: nil, since: nil)), sentT: t0) == .unsettled, "an empty line beside a birdsong settles nothing")
+    expect(RingFollow.step(stop: false, now: RingNow(ring: "", backup: RingBirdsong(on: true, due: nil, since: nil)), sentT: t0) == .unsettled, "for a Snooze too")
+    expect(RingFollow.step(stop: true, now: RingNow(ring: ""), sentT: t0) == .done(.confirmed(until: nil), "its line"), "an empty line alone is the Stop confirmed")
+    // A Snooze under the birdsong is refused by the Chumby, in the app's words.
+    b = Bench(t0)
+    b.answer = { _ in throw ChumbyError.message("the backup birdsong is playing: Stop ends it") }
+    r = follow(b, stop: false)
+    expect(r.out == .failed("That’s the backup birdsong. Stop ends it.") && b.sends == 1, "Snooze while only the birdsong plays: refused, said so")
+
+    // 2. A queued Stop whose panel comes back after 90 s. The Chumby holds the press ("queued"); a=ring shows it waiting
+    // beside a line that still says ringing, and 90 s on the panel is back and carries it out.
+    b = Bench(t0)
+    b.answer = { _ in answered(done: false, how: "queued", line: ringing, press: press("waiting")) }
+    b.ring = { s in s < 90 ? says(ringing, press: press("waiting")) : says("", press: press("done", when: t0 + 90)) }
+    r = follow(b)
+    expect(b.held == 1, "the Chumby's 'waiting' is said, once, at the first reading that shows it")
+    expect(r.out == .unconfirmed && r.how == "queued, still waiting", "after the usual wait it is 'not confirmed': never 'stopped' while the Chumby holds it")
+    expect(r.took >= 10 && r.took <= 11, "and that answer comes in the usual 10 s (took \(r.took) s): the phone's own alarm and the backups hang on it")
+    expect(b.sends == 1, "one Stop sent")
+    expect(r.out.stopEnds == (backups: false, ringAgain: true), "the +90 s and +5 min backups stay armed; the repeats end, since he pressed Stop")
+    expect(!r.out.cardAfterStop.over && r.out.cardAfterStop.problem == "Sent. The Chumby hasn’t confirmed yet.", "the card stays, with its keys and that line")
+    // 90 s on, the panel back: the Chumby's readings say it is carried out (what the open app and the Mac then go by),
+    // and a Stop pressed then finds nothing ringing.
+    let back = try! JSONDecoder().decode(RingNow.self, from: Data(says("", press: press("done", when: t0 + 90)).utf8))
+    expect(RingFollow.step(stop: true, now: back, sentT: t0) == .done(.confirmed(until: nil), "its line"), "the reading once the panel is back: stopped")
+    b = Bench(t0 + 120)
+    b.answer = { _ in answered(done: true, how: "nothing ringing", line: "", press: press("done", when: t0 + 90), t: t0 + 120) }
+    r = follow(b)
+    expect(r.out == .nothingRinging && r.out.stopEnds.backups && r.out.cardAfterStop.over, "pressed again then: nothing is ringing; the card and the backups go")
+    // The panel back inside the wait: confirmed then, by its line.
+    b = Bench(t0)
+    b.answer = { _ in answered(done: false, how: "queued", line: ringing, press: press("waiting")) }
+    b.ring = { s in s < 6 ? says(ringing, press: press("waiting")) : says("", press: press("done", when: t0 + 6)) }
+    r = follow(b)
+    expect(r.out == .confirmed(until: nil) && r.how == "queued, then its line" && r.took >= 6 && r.took <= 7 && b.sends == 1 && b.held == 1, "back after 6 s: said waiting, then stopped, one send")
+    // Readings that don't come while the panel restarts (the Chumby busy): nothing claimed.
+    b = Bench(t0)
+    b.answer = { _ in answered(done: false, how: "queued", line: ringing, press: press("waiting")) }
+    b.ring = { s in s < 3 ? says(ringing, press: press("waiting")) : nil }
+    r = follow(b)
+    expect(r.out == .unconfirmed && r.how == "queued, still waiting" && b.sends == 1, "readings missed during the restart: not confirmed")
+    b = Bench(t0)
+    b.answer = { _ in answered(done: false, how: "queued", line: ringing, press: press("waiting")) }
+    r = follow(b)
+    expect(r.out == .unconfirmed && r.how == "queued, line unchanged" && r.took <= 11 && b.held == 0, "no readings at all: not confirmed, and no 'waiting' said that the Chumby didn't say")
+    // The Chumby read the press too late to carry it out.
+    b = Bench(t0)
+    b.answer = { _ in answered(done: false, how: "queued", line: ringing, press: press("waiting")) }
+    b.ring = { s in s < 5 ? says(ringing, press: press("waiting")) : says(ringing, press: press("late", when: t0 + 5)) }
+    r = follow(b)
+    expect(r.out == .failed(RingFollow.late) && b.sends == 1, "late and still ringing: 'press again'")
+    expect(!r.out.stopEnds.backups && r.out.cardAfterStop.problem == "Didn’t stop. Try again.", "the backups stay; the card says it didn't stop")
+    b.t = t0; b.sends = 0
+    b.ring = { s in s < 5 ? says(ringing, press: press("waiting")) : says("", press: press("late", when: t0 + 5)) }
+    r = follow(b)
+    expect(r.out == .nothingRinging && r.how == "queued, then press: late, quiet now", "late and quiet by then: nothing is ringing")
+    b.t = t0
+    b.ring = { s in s < 5 ? says(ringing, press: press("waiting")) : says("", press: press("nothing", when: t0 + 5)) }
+    expect(follow(b).out == .nothingRinging, "'nothing', and quiet: nothing was ringing")
+    b.t = t0
+    b.ring = { s in s < 5 ? says(ringing, press: press("waiting")) : says(ringing, press: press("nothing", when: t0 + 5)) }
+    expect(follow(b).out == .failed(RingFollow.again), "'nothing', with a ring begun since: 'press again'")
+    // "tap" (the stock panel's button) is read the same way.
+    b = Bench(t0)
+    b.answer = { _ in answered(done: false, how: "tap", line: ringing, press: press("waiting")) }
+    b.ring = { s in s < 4 ? says(ringing, press: press("waiting")) : says("", press: press("done", when: t0 + 4)) }
+    r = follow(b)
+    expect(r.out == .confirmed(until: nil) && r.how == "tap, then its line" && b.sends == 1, "a tap that took 4 s")
+    // A held Snooze: confirmed by the snoozed line, with the Chumby's own time (it counts from the press).
+    b = Bench(t0)
+    b.answer = { _ in answered(done: false, how: "queued", line: ringing, press: press("waiting", what: "snooze")) }
+    b.ring = { s in s < 5 ? says(ringing, press: press("waiting", what: "snooze")) : says("s\tomg\tSunny Came Home Radio\t\(Int(t0) + 540)", press: press("done", what: "snooze", when: t0 + 5)) }
+    r = follow(b, stop: false)
+    expect(r.out == .confirmed(until: t0 + 540) && b.sends == 1, "a held Snooze, carried out 5 s on: snoozed until the Chumby's own time")
+    b = Bench(t0)
+    b.answer = { _ in answered(done: false, how: "queued", line: ringing, press: press("waiting", what: "snooze")) }
+    b.ring = { _ in says(ringing, press: press("waiting", what: "snooze")) }
+    r = follow(b, stop: false)
+    expect(r.out == .unconfirmed && b.held == 1 && b.sends == 1, "a Snooze still held after the wait: not confirmed (the phone's backup stays at the ring's time)")
+    // Whose press: matched by its time. An older one's word is not this one's.
+    let old = press("nothing", at: t0 - 1200, when: t0 - 1195)
+    expect(RingFollow.mine(RingPressWord(what: "stop", at: t0 - 1, state: "waiting"), stop: true, sentT: t0) != nil, "noted a second before the Chumby answered: this press")
+    expect(RingFollow.mine(RingPressWord(what: "stop", at: t0 - 9, state: "waiting"), stop: true, sentT: t0) != nil, "noted 9 s before (the Chumby's own wait): this press")
+    expect(RingFollow.mine(RingPressWord(what: "stop", at: t0 - 1200, state: "nothing"), stop: true, sentT: t0) == nil, "noted 20 min before: an older press")
+    expect(RingFollow.mine(RingPressWord(what: "snooze", at: t0 - 1, state: "waiting"), stop: true, sentT: t0) == nil, "a Snooze's record is not a Stop's")
+    expect(RingFollow.mine(RingPressWord(what: "stop", at: t0 - 1, state: "nothing"), stop: true, sentT: nil) == nil, "with no clock in the answer, no record is taken for this press")
+    b = Bench(t0)
+    b.answer = { _ in answered(done: false, how: "queued", line: ringing) }
+    b.ring = { s in s < 6 ? says(ringing, press: old) : says("", press: old) }
+    r = follow(b)
+    expect(r.out == .confirmed(until: nil) && r.took >= 6, "an older press's 'nothing' beside a ringing line is not believed: the line decides")
+
+    // 3. An old Chumby: no "now", no "press", no "backup". Everything as it was.
+    b = Bench(t0)
+    b.answer = { _ in RingAnswer(["ok": true, "done": true, "how": "hook", "ring": ""]) }
+    r = follow(b)
+    expect(r.out == .confirmed(until: nil) && r.how == "hook" && b.reads == 0, "done by the hook with an empty line: confirmed at once")
+    b = Bench(t0)
+    b.answer = { _ in RingAnswer(["ok": true, "done": true, "how": "nothing ringing", "ring": ""]) }
+    expect(follow(b).out == .nothingRinging, "nothing ringing: said so")
+    b = Bench(t0)
+    b.answer = { _ in RingAnswer(["ok": true, "done": false, "how": "tap", "ring": ringing]) }
+    b.ring = { s in s < 4 ? says(ringing) : says("") }
+    r = follow(b)
+    expect(r.out == .confirmed(until: nil) && r.how == "tap, then its line" && r.took >= 4 && r.took <= 5, "a tap, its line empty 4 s on: confirmed by the line")
+    b.t = t0
+    b.ring = { _ in says(ringing) }
+    r = follow(b)
+    expect(r.out == .unconfirmed && r.how == "tap, line unchanged" && r.took >= 10 && r.took <= 11 && b.held == 0, "still ringing after 10 s: no confirmation, in the same 10 s")
+    b = Bench(t0)
+    b.answer = { _ in RingAnswer(["ok": true]) }
+    b.ring = { s in s < 3 ? says(ringing) : says("") }
+    r = follow(b)
+    expect(r.out == .confirmed(until: nil) && r.how == "bare ok, then its line", "an older one still, with its bare ok: its line read for 14 s")
+    b.t = t0
+    b.ring = { _ in says(ringing) }
+    r = follow(b)
+    expect(r.out == .unconfirmed && r.took >= 14 && r.took < 15, "and no longer than that")
+    b = Bench(t0)
+    b.answer = { _ in RingAnswer(["ok": true, "done": true, "how": "hook", "ring": "s\tomg\tSunny Came Home Radio\t\(Int(t0) + 540)"]) }
+    expect(follow(b, stop: false).out == .confirmed(until: t0 + 540), "a Snooze, by its line's own time")
+    var n = 0
+    b = Bench(t0)
+    b.answer = { _ in n += 1; if n == 1 { throw ChumbyError.message("still ringing") }; return RingAnswer(["ok": true, "done": true, "how": "hook", "ring": ""]) }
+    r = follow(b)
+    expect(r.out == .confirmed(until: nil) && r.how == "asked twice, hook" && b.sends == 2, "'still ringing' is asked once more, as the Chumby asks")
+    b = Bench(t0)
+    b.answer = { _ in throw ChumbyError.message("not delivered") }
+    expect(follow(b).out == .nothingRinging, "'not delivered': nothing known to ring")
+    b = Bench(t0)
+    b.answer = { _ in throw ChumbyError.deviceDown }
+    r = follow(b)
+    if case .failed = r.out { expect(r.how == "no answer" && b.sends == 1, "no answer: failed, said so, sent once") } else { expect(false, "no answer is a failure") }
+    // a=ring from an old Chumby, and from a=sys (a fuller answer), read for its line alone
+    expect((try? JSONDecoder().decode(RingNow.self, from: Data(#"{"ok":true,"ring":""}"#.utf8))) == RingNow(ring: ""), "a=ring with no press and no backup")
+    expect((try? JSONDecoder().decode(RingNow.self, from: Data(#"{"ring":"r\tomg\tBeep","vol":40,"night":0,"press":"odd","backup":7}"#.utf8)))?.ring == "r\tomg\tBeep", "a press or backup it can't read is taken as none")
+    expect((try? JSONDecoder().decode(RingNow.self, from: Data(#"{"ok":false}"#.utf8))) == nil, "no line: no reading")
+
+    // 4. The Lock Screen card's own Stop, the app closed: the same loop (through the routes every intent uses), and then
+    // what the card and the phone's backups do by its outcome.
+    // The birdsong's card, its Stop: the Chumby stops it.
+    b = Bench(t0)
+    b.answer = { _ in answered(done: true, how: "backup stopped", line: "") }
+    r = follow(b)
+    expect(r.out.cardAfterStop.over && r.out.stopEnds == (backups: true, ringAgain: true), "the birdsong stopped: the card goes, and the phone's backups with it")
+    // The same Stop while its answer never shows the birdsong gone (the Stop didn't take).
+    b = Bench(t0)
+    b.answer = { _ in answered(done: true, how: "hook", line: "", song: song) }
+    b.ring = { _ in says("", song: song) }
+    r = follow(b)
+    expect(!r.out.cardAfterStop.over && r.out.cardAfterStop.problem == "Sent. The Chumby hasn’t confirmed yet.", "the birdsong plays on: the card stays, keys back, and says so")
+    expect(r.out.stopEnds == (backups: false, ringAgain: true), "the +90 s and +5 min backups stay; the repeats go, since he pressed Stop")
+    // A ringing card's Stop during a restart, the panel back 90 s on: the card is never ended on the press alone.
+    b = Bench(t0)
+    b.answer = { _ in answered(done: false, how: "queued", line: ringing, press: press("waiting")) }
+    b.ring = { s in s < 90 ? says(ringing, press: press("waiting")) : says("", press: press("done", when: t0 + 90)) }
+    r = follow(b)
+    expect(!r.out.cardAfterStop.over && b.held == 1 && b.sends == 1, "held: the key says so, then the card is back with its keys; it goes when the Chumby is quiet (the Mac's word, or the next press)")
+    // No answer at all (no network on the Lock Screen).
+    b = Bench(t0)
+    b.answer = { _ in throw ChumbyError.deviceDown }
+    r = follow(b)
+    expect(!r.out.cardAfterStop.over && r.out.cardAfterStop.problem == "Didn’t stop. Try again." && !r.out.stopEnds.backups, "no answer: the card stays and says it didn't stop; the backups stay")
+    expect(RingOutcome.nothingRinging.cardAfterStop.over, "nothing was ringing: the card goes")
 }
 
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")

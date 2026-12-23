@@ -715,12 +715,14 @@ struct RootView: View {
         }
         .onAppear {
             BackFinder.start()
-            if ["ringscreen", "ringfail", "ringpagedemo"].contains(ChumbyModel.pose) { model.ringScreen = true }
+            if ["ringscreen", "ringfail", "ringpagedemo", "ringpagestop"].contains(ChumbyModel.pose) { model.ringScreen = true }
             if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }
         }
         .onReceive(NotificationCenter.default.publisher(for: RingDesk.confirmedNote).receive(on: DispatchQueue.main)) { n in
             model.ringConfirmedElsewhere(stop: n.userInfo?["stop"] as? Bool ?? true, until: (n.userInfo?["until"] as? Double).flatMap { $0 > 0 ? $0 : nil })
         }
+        // The Chumby says it holds a press for its panel (slow, or restarting): the page says so in place of "Stopping…".
+        .onReceive(NotificationCenter.default.publisher(for: RingDesk.waitingNote).receive(on: DispatchQueue.main)) { _ in model.ringWaiting() }
         .fillCover(isPresented: $model.needsAddress) { ConnectionView().environmentObject(model).interactiveDismissDisabled(model.api == nil) }
         // The Chumby's backup birdsong, looked for while the app is up (ChumbyBirdsong.swift).
         .task { await model.watchBirdsong() }

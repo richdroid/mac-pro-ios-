@@ -617,6 +617,8 @@ enum RingSeen {
         else { m.append(Mark(t: t, kind: kind, until: until)) }
         save(m)
     }
+    // When this phone last saw the Chumby ringing or snoozing, by a fresh reading of its own.
+    static var lastRang: Date? { marks.last { $0.kind != .ended }.map { Date(timeIntervalSince1970: $0.t) } }
     // A fresh reading with nothing ringing: the ring ended here, but only if this phone was watching just before.
     static func quiet(at t: Double = Date().timeIntervalSince1970) {
         var m = marks

@@ -85,7 +85,15 @@ final class ChumbyModel: ObservableObject {
     // A Stop or Snooze on its way and not yet confirmed by the Chumby: Home's ringing card and the ringing page say
     // "Stopping…" or "Snoozing…" with their keys dimmed, as the Lock Screen card does. Nil when nothing is pending.
     @Published private(set) var ringWorking: String?
-    var ringStopping: Bool { ringWorking == "Stopping…" }
+    var ringStopping: Bool { ringWorking == "Stopping…" || stopInFlight }
+    // A Stop from this page is on its way, whatever the words are by now ("Stopping…", or "Waiting for the Chumby…" once
+    // the Chumby says it holds the press for its panel).
+    private var stopInFlight = false
+    // The desk's word that the Chumby holds the press (RingDesk.waitingNote): said in place of "Stopping…" at once.
+    func ringWaiting() {
+        guard ringWorking != nil else { return }
+        withAnimation(.easeOut(duration: 0.2)) { ringWorking = RingFollow.waitingWords }
+    }
     // One sentence everywhere for a press the Chumby took and hasn't confirmed (card, notification, app).
     static let unconfirmed = "Sent. The Chumby hasn’t confirmed yet."
     private var readingAt = Date()
@@ -430,9 +438,10 @@ final class ChumbyModel: ObservableObject {
                 if s.ringing == nil, sys.ringing != nil || !ringSwept {
                     ringSwept = true; ringHint = nil
                     let asOf = readingAt
-                    Task { await ChumbyRingCard.sweep(asOf: asOf) }
-                    // and the ring's own alarm, should it still be up (12-11)
-                    ChumbyBackupAlarm.shared.quiet(asOf: asOf)
+                    // and the ring's own alarm, should it still be up (12-11). 12-23: an empty line is all the ring line
+                    // says through a backup birdsong, so the Chumby's own word on that is asked first, and neither goes
+                    // while one plays (ringWentQuiet, ChumbyBirdsong.swift).
+                    Task { await ringWentQuiet(asOf: asOf) }
                 }
                 ringReadings += 1
             }
@@ -851,13 +860,15 @@ final class ChumbyModel: ObservableObject {
         let was = sys.ring
         hold(RingDesk.longest + 2)
         let tapped = Date().timeIntervalSince1970
+        stopInFlight = true
         withAnimation(.easeOut(duration: 0.2)) { ringWorking = "Stopping…" }
-        guard let api else { ringWorking = nil; fail("ring", "Didn’t stop. \(ChumbyWords.notAnswering)."); return Task { false } }
+        guard let api else { stopInFlight = false; ringWorking = nil; fail("ring", "Didn’t stop. \(ChumbyWords.notAnswering)."); return Task { false } }
         return Task {
             let out = await RingDesk.shared.press(.stop, send: { c in try await api.ring(c) }, read: { try await RingDesk.ringLine(api) })
             // To the Mac's log with the Chumby's own word for how it went, as every other door's press is.
             Task.detached { await ChumbyRingActions.report("app", "stop", out, since: Date(timeIntervalSince1970: tapped), backup: "the app’s own") }
             hold(0)
+            stopInFlight = false
             withAnimation(.easeOut(duration: 0.2)) { ringWorking = nil }
             switch out {
             case .confirmed, .nothingRinging:

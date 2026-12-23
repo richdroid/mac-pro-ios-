@@ -36,6 +36,26 @@ extension ChumbyModel {
             try? await Task.sleep(nanoseconds: (posed ? 2 : 5) * 1_000_000_000)
         }
     }
+    // A reading says nothing rings, as the app opens or as a ring's line goes empty. That is not yet quiet (12-23): the
+    // line is empty all through a backup birdsong, and the status reading doesn't carry the Chumby's word on that. So
+    // a=ring is asked first.
+    //  - A birdsong plays: nothing of the ring is taken away (its card, its notice, the phone's own alarm for it), and the
+    //    birdsong shows here at once, with its Stop.
+    //  - None, or a Chumby that can't say (today's, or no answer): the card and notice of a ring from before the reading
+    //    go as they always did, and the phone's own alarm only once the Chumby has been quiet long enough for one that
+    //    can't say to have finished whatever it may still play (BackupPlan.quietSettle).
+    func ringWentQuiet(asOf: Date) async {
+        // (believed of the app's own card or the Lock Screen's, until the Chumby itself says otherwise)
+        var playing = birdsong != nil || ChumbyRingCard.birdsong
+        if let api, let r = try? await api.raw("ring"), r.age < 30 {
+            let b = RingBirdsong.playing(in: r.data)
+            playing = b != nil
+            if let b, birdsong == nil, ringWorking == nil, Date() >= birdsongQuietUntil { withAnimation(.snappy) { birdsong = b } }
+        }
+        guard !playing else { return }
+        await ChumbyRingCard.sweep(asOf: asOf)
+        ChumbyBackupAlarm.shared.quiet(asOf: asOf, rang: RingSeen.lastRang)
+    }
     // Stop: the Chumby's own Stop (cmd ringoff, which ends the birdsong: "backup stopped"), through the one desk every
     // Stop goes through. "Stopping…" at the press; the card goes only when the Chumby says it is quiet; a Stop that
     // didn't land says so under the key, which is back.

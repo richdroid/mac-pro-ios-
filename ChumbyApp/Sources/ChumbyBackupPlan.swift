@@ -439,10 +439,22 @@ enum BackupPlan {
         }
         return Result(entries: entries.filter { e in !gone.contains { $0.id == e.id } }, cancel: gone, add: [])
     }
-    // A reading of the Chumby taken at `asOf` says nothing rings or snoozes: every ring's own alarm that came up before it
-    // (by more than half a minute, as ChumbyRingCard.sweep judges an old copy) has nothing left to show.
-    static func quiet(_ entries: [Entry], now: Date, asOf: Date) -> Result {
-        let gone = entries.filter { $0.fireAt <= now && $0.fireAt < asOf.addingTimeInterval(-30) }
+    // A reading of the Chumby taken at `asOf` says nothing rings or snoozes: a ring's own alarm has nothing left to show
+    // once the Chumby has been quiet long enough.
+    // 12-23: "long enough" was half a minute after the alarm came up, and an empty line was taken for quiet. It is not
+    // quiet while the backup birdsong plays (`birdsong`: nothing goes then), and a Chumby before the 12-24 build doesn't
+    // say that it plays, nor that a panel restart has cut a ring it will ring again: its line is empty through both.
+    // A ring that ended properly never needs this rule: its Stop row takes the alarm away (fromEnds), or the Mac's word
+    // does, or his own Stop. An empty line with none of those is a ring that died, was cut, or never began, and then the
+    // Chumby may sound again with no line to show for it:
+    //  - its birdsong, for an alarm that never rang, begins up to 6 min after the alarm's minute and plays up to 5;
+    //  - a panel that restarted under a ring is back in 1 to 3 min and rings what it missed up to 3 min late.
+    // So the phone's own alarm stays until 12 min (6 + 5, and one to spare) have passed since it came up and since this
+    // phone last saw the Chumby ringing (`rang`), whichever is later, unless he stops it; a quiet reading after that ends it.
+    static let quietSettle: TimeInterval = 12 * 60
+    static func quiet(_ entries: [Entry], now: Date, asOf: Date, birdsong: Bool = false, rang: Date? = nil, settle: TimeInterval = quietSettle) -> Result {
+        guard !birdsong else { return Result(entries: entries, cancel: [], add: []) }
+        let gone = entries.filter { $0.fireAt <= now && max($0.fireAt, rang ?? .distantPast) < asOf.addingTimeInterval(-settle) }
         return Result(entries: entries.filter { e in !gone.contains { $0.id == e.id } }, cancel: gone, add: [])
     }
 

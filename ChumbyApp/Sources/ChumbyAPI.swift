@@ -350,6 +350,14 @@ enum RingOutcome: Equatable {
         case .unconfirmed, .failed: return (false, true)
         }
     }
+    // What the Lock Screen card does after its own Stop: it goes, or it stays with its keys back and a line saying why.
+    var cardAfterStop: (over: Bool, problem: String?) {
+        switch self {
+        case .confirmed, .nothingRinging: return (true, nil)
+        case .unconfirmed: return (false, "Sent. The Chumby hasn’t confirmed yet.")
+        case .failed: return (false, "Didn’t stop. Try again.")
+        }
+    }
 }
 
 struct RingReport: Decodable, Equatable {
@@ -517,8 +525,23 @@ struct RingAnswer: Sendable, Equatable {
     var done: Bool?
     var how: String?
     var ring: String?
-    init(done: Bool? = nil, how: String? = nil, ring: String? = nil) { self.done = done; self.how = how; self.ring = ring }
-    init(_ j: [String: Any]) { done = j["done"] as? Bool; how = j["how"] as? String; ring = j["ring"] as? String }
+    // From the 12-24 build the answer carries "now": whether the backup birdsong plays (the line is empty all through
+    // it), the Chumby's word on the last press, and its clock as it answered. An older Chumby sends none of the three.
+    var birdsong = false
+    var press: RingPressWord?
+    var t: Double?
+    init(done: Bool? = nil, how: String? = nil, ring: String? = nil, birdsong: Bool = false, press: RingPressWord? = nil, t: Double? = nil) {
+        self.done = done; self.how = how; self.ring = ring; self.birdsong = birdsong; self.press = press; self.t = t
+    }
+    init(_ j: [String: Any]) {
+        done = j["done"] as? Bool; how = j["how"] as? String; ring = j["ring"] as? String
+        guard let now = j["now"] as? [String: Any] else { return }
+        birdsong = ((now["backup"] as? [String: Any])?["on"] as? Bool) == true
+        t = (now["t"] as? NSNumber)?.doubleValue
+        if let p = now["press"] as? [String: Any], let what = p["what"] as? String, let at = (p["at"] as? NSNumber)?.doubleValue, let state = p["state"] as? String {
+            press = RingPressWord(what: what, at: at, state: state, when: (p["when"] as? NSNumber)?.doubleValue, why: p["why"] as? String)
+        }
+    }
     enum Read: Equatable {
         case confirmed(until: Double?), nothingRinging
         // Not said yet: the Chumby's line is read until it is.
@@ -528,6 +551,9 @@ struct RingAnswer: Sendable, Equatable {
     // alarm, or a Snooze whose line still says ringing, is waited on like any other.
     func read(stop: Bool) -> Read {
         guard done == true else { return .wait }
+        // 12-23: an empty line is not quiet while the backup birdsong plays. Never "stopped" and never "nothing ringing"
+        // then: its line is read on, and a reading with neither a line nor a birdsong is the confirmation.
+        if birdsong { return .wait }
         if how == "nothing ringing" { return .nothingRinging }
         guard let ring else { return .confirmed(until: nil) }
         var sys = Sys(); sys.ring = ring
@@ -545,6 +571,131 @@ struct RingAnswer: Sendable, Equatable {
     // answers before anything has happened, in shorter steps for the 14 s it was always given.
     var step: TimeInterval { done == nil ? 0.6 : 1 }
     var wait: TimeInterval { done == nil ? 14 : 10 }
+}
+
+// The Chumby's word on the last Stop or Snooze it was sent (a=ring and "now", from the 12-24 build): "waiting" for its
+// panel to read it (a slow or restarting panel takes it when it is back), "done", "nothing" (no ring it could apply
+// to), or "late" (read too long after the press). `at`: when the Chumby took the press, by its own clock.
+struct RingPressWord: Decodable, Equatable, Sendable {
+    var what: String
+    var at: Double
+    var state: String
+    var when: Double?
+    var why: String?
+}
+// What a=ring says: the hook's line and, from the 12-24 build, the last press and the backup birdsong beside it. (a=sys,
+// asked of a Chumby without a=ring, has the line alone.) A press or a birdsong it can't read is taken as none.
+struct RingNow: Decodable, Equatable, Sendable {
+    var ring: String
+    var press: RingPressWord?
+    var backup: RingBirdsong?
+    var birdsong: Bool { backup?.on == true }
+    init(ring: String, press: RingPressWord? = nil, backup: RingBirdsong? = nil) { self.ring = ring; self.press = press; self.backup = backup }
+    private enum Key: String, CodingKey { case ring, press, backup }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: Key.self)
+        ring = try c.decode(String.self, forKey: .ring)
+        press = try? c.decode(RingPressWord.self, forKey: .press)
+        backup = try? c.decode(RingBirdsong.self, forKey: .backup)
+    }
+}
+// One press followed to its end by the Chumby's own readings (RingDesk.run), kept here so it can be tested.
+//  - An empty line is quiet only when no birdsong plays beside it (12-23: "stopped" was said, and the phone's backup
+//    taken away, while the room rang).
+//  - The Chumby's own word on the press, when it has one, comes first: "waiting" is said on screen at once and read on
+//    for the usual wait; "nothing" is nothing ringing; "late" asks for another press if it still rings; "done" leaves
+//    it to the line.
+enum RingFollow {
+    enum Step: Equatable {
+        // Settled: how it ended, and how that came to be known (for the Mac's log).
+        case done(RingOutcome, String)
+        // The Chumby holds the press for its panel (slow, or restarting): not carried out yet.
+        case waiting
+        // Nothing said yet.
+        case unsettled
+    }
+    static let late = "The Chumby got that too late. Press again."
+    static let again = "It’s still ringing. Press again."
+    static let waitingWords = "Waiting for the Chumby…"
+    // (on the Lock Screen card's Stop key, where "Stopping…" stands: as short as that)
+    static let waitingKey = "Waiting…"
+    // Is `p` the press that was just sent? By what it was and when: the Chumby notes a press as it arrives and answers,
+    // with its clock (`sentT`), up to its own wait of 9 s later. One noted before that is an older press (it shows for
+    // half an hour after it was carried out), and so is any press when the answer had no clock to go by.
+    static func mine(_ p: RingPressWord?, stop: Bool, sentT: Double?) -> RingPressWord? {
+        guard let p, let t = sentT, p.what == (stop ? "stop" : "snooze"), p.at >= t - 15, p.at <= t + 5 else { return nil }
+        return p
+    }
+    static func step(stop: Bool, now r: RingNow, sentT: Double?) -> Step {
+        var sys = Sys(); sys.ring = r.ring
+        let ringing = sys.ringing
+        // Quiet: no line and no birdsong. (A snooze counts as ringing here, as everywhere.)
+        let quiet = ringing == nil && !r.birdsong
+        if let p = mine(r.press, stop: stop, sentT: sentT) {
+            switch p.state {
+            case "waiting": return .waiting
+            // Not carried out. Quiet now, there is nothing left to press; ringing (a ring or a birdsong begun after the
+            // press, which the Chumby won't apply it to), he is told to press again, never that it stopped.
+            case "nothing": return quiet ? .done(.nothingRinging, "press: nothing") : .done(.failed(again), "press: nothing, ringing now")
+            case "late": return quiet ? .done(.nothingRinging, "press: late, quiet now") : .done(.failed(late), "press: late")
+            default: break
+            }
+        }
+        if r.birdsong { return .unsettled }
+        guard let n = ringing else { return .done(stop ? .confirmed(until: nil) : .nothingRinging, "its line") }
+        guard !stop, n.snoozed else { return .unsettled }
+        let f = r.ring.components(separatedBy: "\t")
+        return .done(.confirmed(until: f.count > 3 ? Double(f[3]).flatMap { $0 > 0 ? $0 : nil } : nil), "its line")
+    }
+
+    // One press, to its end (RingDesk's, moved here 12-23 so the tests run this very loop, on a clock of their own). The
+    // Chumby's answer is read first: done, with its line agreeing and no birdsong, is the confirmation, and the snooze's
+    // time comes from that line. "still ringing" is asked once more. A done:false (or an older Chumby's bare ok) is
+    // followed by reading a=ring until it shows the change; only that, or done, is ever called confirmed. One command is
+    // sent, whatever follows (twice only on "still ringing", the Chumby's own request).
+    // `held` is told once, when the Chumby first says it holds the press for its panel, so the screen can say so at once.
+    // The reading still ends with the usual wait (10 s), "not confirmed" if the press is still held then, and on purpose:
+    // on this answer hang the phone's own alarm coming back up with its keys, the backups being kept and the repeats
+    // ended, and a follow that outlived the app's time in the background would wake with it, hours on, and act on
+    // whatever rang then. After it, the page and the card go by the Chumby's readings and the Mac's word, as after any
+    // press not confirmed. (Following a held press to its end, up to the Chumby's 31 min, needs the answer and the
+    // following taken apart: not done here.)
+    static func run(stop: Bool, command: String,
+                    send: @Sendable (String) async throws -> RingAnswer,
+                    read: @Sendable () async throws -> (data: Data, age: Double),
+                    held: @Sendable () async -> Void = {},
+                    clock: @Sendable () -> Date = { Date() },
+                    sleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) async -> (out: RingOutcome, how: String) {
+        let sent = clock()
+        var answer = RingAnswer(), again = false
+        while true {
+            do { answer = try await send(command); break }
+            catch ChumbyError.message("not delivered") { return (.nothingRinging, "not delivered") }
+            catch where RingAnswer.stillRinging(error) && !again { again = true }
+            catch { return (.failed(AlarmWriter.explain(error)), (again ? "asked twice, " : "") + (RingAnswer.stillRinging(error) ? "still ringing" : "no answer")) }
+        }
+        let how = (again ? "asked twice, " : "") + (answer.how ?? (answer.done == nil ? "bare ok" : "done \(answer.done == true)"))
+        switch answer.read(stop: stop) {
+        case .confirmed(let until): return (.confirmed(until: until), how)
+        case .nothingRinging: return (.nothingRinging, how)
+        case .wait: break
+        }
+        let from = clock()
+        var waiting = false
+        while clock().timeIntervalSince(from) < answer.wait {
+            await sleep(answer.step)
+            guard let r = try? await read(), let now = try? JSONDecoder().decode(RingNow.self, from: r.data) else { continue }
+            // Only a reading taken after the press says anything about it.
+            guard r.age < clock().timeIntervalSince(sent) - 0.5 else { continue }
+            switch RingFollow.step(stop: stop, now: now, sentT: answer.t) {
+            case .done(let out, let by): return (out, how + ", then " + by)
+            case .waiting:
+                if !waiting { waiting = true; await held() }
+            case .unsettled: continue
+            }
+        }
+        return (.unconfirmed, how + (waiting ? ", still waiting" : ", line unchanged"))
+    }
 }
 
 // What a reading's ring line is taken to say, given when the Chumby last confirmed a Stop and a Snooze (RingDesk.note).

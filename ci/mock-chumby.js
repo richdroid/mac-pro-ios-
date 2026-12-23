@@ -562,7 +562,11 @@ const chumbyLive = { live: { sys: { ...data.sys, ring: '' }, state: JSON.parse(J
   livelate: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) },
   // 12-13: a ringing Chumby that answers a Stop or Snooze in 5.5 s, as his does while it rings (12-12: 4 to 6 s).
   liveslow: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) },
-  livestill: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) } };
+  livestill: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) },
+  // 12-23: a ringing Chumby whose panel is restarting, as the 12-24 device build answers: a Stop or Snooze is "queued"
+  // (done false), a=ring shows the press "waiting" beside a line that still says ringing, and 20 s on the panel is back
+  // and carries it out. The app must say it is waiting, send nothing more, and say "stopped" only then.
+  livequeued: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) } };
 // Sounds as Richard's looks (build 281, 11-13): long Pandora station names on every alarm and on calendar alarms, and
 // "Woke up to" with three one-song rings whose artists run to two lines (soundsreal), or the five rings of the sample
 // history, several songs each (soundsmany). Both are live, so a sound picked in a film is kept as the Chumby keeps it.
@@ -657,7 +661,7 @@ function chumbyScene(q, s) {
     return false;
   }
   if (a === 'shot' && !/^\/slow\//.test(q.url)) return shot();
-  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|stopsong|airplaying|toneslow|tonefail|birdsongfail|birdsong|quietday)\//);
+  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livequeued|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|stopsong|airplaying|toneslow|tonefail|birdsongfail|birdsong|quietday)\//);
   if (!m) return false;
   const scene = m[1];
   // failonce…: a live copy of the sample whose first save is turned down after 3 s ("can't write") and whose next is
@@ -735,6 +739,13 @@ function chumbyScene(q, s) {
           };
           if (scene === 'livestale') { apply(); return json({ ok: true }); }
           if (idle) return json({ ok: true, done: true, how: 'nothing ringing', ring: '' });
+          if (scene === 'livequeued') {
+            const secs = () => Math.floor(Date.now() / 1000);
+            live.press = { what: c === 'ringoff' ? 'stop' : 'snooze', at: secs(), state: 'waiting' };
+            setTimeout(() => { apply(); live.press = { ...live.press, state: 'done', when: secs(), why: 'carried out by the panel that came back' }; }, 20000);
+            setTimeout(() => json({ ok: true, done: false, how: 'queued', ring: live.sys.ring, now: { t: secs(), press: live.press } }), 1500);
+            return;
+          }
           if (scene === 'livelate') { setTimeout(apply, 2500); setTimeout(() => json({ ok: true, done: false, how: 'tap sent', ring: live.sys.ring }), 1000); return; }
           if (scene === 'livestill' && c === 'ringoff' && !live.refused) { live.refused = true; setTimeout(() => json({ ok: false, error: 'still ringing' }), 1500); return; }
           setTimeout(() => { apply(); json({ ok: true, done: true, how: 'hook', ring: live.sys.ring }); }, scene === 'liveslow' ? 5500 : 700);
@@ -826,7 +837,7 @@ function chumbyScene(q, s) {
     if (a === 'state') return json(stateNow(live.state));
     if (a === 'chlist' && live.chlist) return json(live.chlist);
     // The hook's ringing line alone, as the Chumby's a=ring answers it (chumby 11-18).
-    if (a === 'ring') return json({ ok: true, ring: live.sys.ring });
+    if (a === 'ring') return json(live.press ? { ok: true, ring: live.sys.ring, press: live.press } : { ok: true, ring: live.sys.ring });
     return false;
   }
   if (scene === 'slow') {

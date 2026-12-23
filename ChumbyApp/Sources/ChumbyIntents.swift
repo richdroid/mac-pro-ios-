@@ -540,6 +540,9 @@ actor RingDesk {
     enum Kind: String { case stop = "ringoff", snooze = "ringsnooze" }
     typealias Result = (out: RingOutcome, how: String)
     private var running: (kind: Kind, at: Date, id: UUID, task: Task<Result, Never>)?
+    // Said in the app and on the card the moment the Chumby says it holds the press for its panel (slow, or restarting),
+    // in place of "Stopping…".
+    static let waitingNote = Notification.Name("ChumbyRingWaiting")
     // How the Chumby said the last press went (its answer's `how`, or how this phone came to know), for the Mac's log.
     private(set) var lastHow = ""
     // How long the Chumby's line is read for after an answer that doesn't settle it (RingAnswer.wait).
@@ -595,40 +598,16 @@ actor RingDesk {
         let t = UserDefaults.standard.double(forKey: key)
         return t > 0 ? Date(timeIntervalSince1970: t) : nil
     }
-    // One press, to its end. The Chumby's answer is read first: done, with its line agreeing, is the confirmation, and
-    // the snooze's time comes from that line. "still ringing" is asked once more. A done:false (or an older Chumby's
-    // bare ok) is followed by reading its line until it shows the change; only that, or done, is ever called confirmed.
+    // One press, to its end: RingFollow.run (ChumbyAPI.swift, with its tests). 12-23: every reading is judged there: an
+    // empty line is quiet only with no birdsong beside it, and the Chumby's own word on the press ("waiting", "nothing",
+    // "late") comes before the line. When the Chumby says it holds the press for its panel, the app and the card say so
+    // at once.
     private static func run(_ kind: Kind, send: @Sendable (String) async throws -> RingAnswer, read: @Sendable () async throws -> (data: Data, age: Double)) async -> Result {
-        let sent = Date()
-        var answer = RingAnswer(), again = false
-        while true {
-            do { answer = try await send(kind.rawValue); break }
-            catch ChumbyError.message("not delivered") { return (.nothingRinging, "not delivered") }
-            catch where RingAnswer.stillRinging(error) && !again { again = true }
-            catch { return (.failed(AlarmWriter.explain(error)), (again ? "asked twice, " : "") + (RingAnswer.stillRinging(error) ? "still ringing" : "no answer")) }
-        }
-        let how = (again ? "asked twice, " : "") + (answer.how ?? (answer.done == nil ? "bare ok" : "done \(answer.done == true)"))
-        switch answer.read(stop: kind == .stop) {
-        case .confirmed(let until): return (.confirmed(until: until), how)
-        case .nothingRinging: return (.nothingRinging, how)
-        case .wait: break
-        }
-        let from = Date()
-        while Date().timeIntervalSince(from) < answer.wait {
-            try? await Task.sleep(nanoseconds: UInt64(answer.step * 1_000_000_000))
-            guard let r = try? await read(), let line = try? JSONDecoder().decode(RingLine.self, from: r.data) else { continue }
-            var sys = Sys(); sys.ring = line.ring
-            // Only a reading taken after the press says anything about it.
-            guard r.age < Date().timeIntervalSince(sent) - 0.5 else { continue }
-            switch (kind, sys.ringing) {
-            case (_, nil): return (kind == .stop ? .confirmed(until: nil) : .nothingRinging, how + ", then its line")
-            case (.snooze, let n?) where n.snoozed:
-                let f = sys.ring.components(separatedBy: "\t")
-                return (.confirmed(until: f.count > 3 ? Double(f[3]).flatMap { $0 > 0 ? $0 : nil } : nil), how + ", then its line")
-            default: continue
-            }
-        }
-        return (.unconfirmed, how + ", line unchanged")
+        await RingFollow.run(stop: kind == .stop, command: kind.rawValue, send: send, read: read, held: {
+            NotificationCenter.default.post(name: waitingNote, object: nil)
+            // On the card only where its own Stop was pressed (it says "Stopping…" then); a waiting Snooze keeps its word.
+            if kind == .stop { await ChumbyRingCard.change { if $0.working != nil { $0.working = RingFollow.waitingKey } } }
+        })
     }
 }
 
@@ -680,16 +659,11 @@ enum ChumbyRingActions {
         await shown
         lastOut = out
         var said: String?
-        switch out {
-        case .confirmed, .nothingRinging:
-            await ChumbyRingCard.over()
-        case .unconfirmed:
-            // It may well have stopped (the Mac ends the card when it sees so); the keys are back in case it didn't.
-            await ChumbyRingCard.change { $0.working = nil; $0.problem = "Sent. The Chumby hasn’t confirmed yet." }
-        case .failed(let why):
-            await ChumbyRingCard.change { $0.working = nil; $0.problem = "Didn’t stop. Try again." }
-            said = why
-        }
+        // Gone only when the Chumby says it is quiet; else the keys are back, with why (RingOutcome.cardAfterStop). An
+        // unconfirmed Stop may well have stopped it: the Mac ends the card when it sees so.
+        let after = out.cardAfterStop
+        if after.over { await ChumbyRingCard.over() } else { await ChumbyRingCard.change { $0.working = nil; $0.problem = after.problem } }
+        if case .failed(let why) = out { said = why }
         let backup = await backupAfter(out, stop: true, name: name)
         // The report to the Mac goes on its own, never holding anything (gate, 11-18).
         Task.detached { await report(from, "stop", out, since: began, backup: backup) }

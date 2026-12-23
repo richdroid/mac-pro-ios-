@@ -222,7 +222,8 @@ struct RingScreen: View {
 
     var status: String {
         if nothing { return "Nothing is ringing now" }
-        if stopping { return "Stopping…" }
+        // (or, once the Chumby says it holds the Stop for its panel, that it is waiting)
+        if stopping { return model.ringWorking == RingFollow.waitingWords ? RingFollow.waitingWords : "Stopping…" }
         // A press from here, the card or the notification, until the Chumby confirms it (the same words everywhere).
         if let w = model.ringWorking { return w }
         if away { return model.reachWords }
@@ -332,6 +333,11 @@ struct RingScreen: View {
         .task {
             guard ChumbyModel.pose == "ringpagedemo" else { return }
             try? await Task.sleep(nanoseconds: 5_000_000_000); snooze()
+            try? await Task.sleep(nanoseconds: 5_000_000_000); stop()
+        }
+        // For the build's film of a Stop the Chumby holds for its panel (-pose ringpagestop): Stop alone, 5 s in.
+        .task {
+            guard ChumbyModel.pose == "ringpagestop" else { return }
             try? await Task.sleep(nanoseconds: 5_000_000_000); stop()
         }
         .task(id: model.sys.ringing != nil) {
@@ -459,7 +465,7 @@ struct RingScreen: View {
                 }
                 .buttonStyle(GelPress(enabled: !(snoozing || stopping)))
                 .disabled(snoozing || stopping)
-                .opacity(model.ringWorking == "Snoozing…" ? 0.45 : 1)
+                .opacity(model.ringWorking != nil && !model.ringStopping ? 0.45 : 1)   // a Snooze on its way, whatever its words by now
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
             // "Stop" in every state, as every other place says it: stopping a snoozed alarm ends it for good.

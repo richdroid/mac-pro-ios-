@@ -18,6 +18,11 @@ name: Chumby polish check (chumby-polish-1223)
 #    comes back with its note, and both go when the tone is over by itself;
 #  - pins-edit-film-*.mp4: See all pushed, Edit, two removals, Done and Back, with pins-swipe-log-*.txt and the stalls;
 #  - stopnever-open.mp4: Stop on the Now card never lands; its note opens in a row of its own and closes after its words;
+#  - stopqueued-open.mp4 (the mock's livequeued scene, the 12-24 device build's answers): the ringing page, Stop pressed
+#    about 5 s in; "Stopping…", then within 3 s "Waiting for the Chumby…" while the stand-in's panel is "restarting";
+#    about 12 s after the press the page says "Sent. The Chumby hasn’t confirmed yet." with Stop back, still ringing;
+#    it must never say stopped or close before the stand-in carries the Stop out, 20 s after the press, and then it
+#    closes by itself. stopqueued-cmds.txt: the one "ringoff" the stand-in received;
 #  - macfail-open.mp4, macfail-openup.mp4: a song from the Mac that the Chumby turns down; its note in a row of its own
 #    under the card (it sat inside the card), at about 22 s.
 # Published to the chumby-polish-1223-shots release (shots.zip, films.zip). Removed before the branch merges.
@@ -126,6 +131,8 @@ jobs:
               film birdsongfail 26 -address $M/birdsongfail -tab 0 -pose birdsong
               shot birdsong-alarms 10 -address $M/birdsongfail -tab 2 -pose birdsongshown
               film stopnever 52 -address $M/stopnever -tab 3 -pose stopmusic
+              film stopqueued 40 -address $M/livequeued -tab 0 -pose ringpagestop
+              grep livequeued /tmp/chumby-ring-cmds.log > dist/stopqueued-cmds.txt 2>/dev/null || echo "no Stop reached the stand-in" > dist/stopqueued-cmds.txt
             fi
             shot home 12 -address $M -tab 0
             shot alarms 12 -address $M -tab 2
