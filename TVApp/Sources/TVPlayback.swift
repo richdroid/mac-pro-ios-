@@ -1136,17 +1136,22 @@ struct HeldWord<Content: View>: View {
     // Off once its words are settled (the title page's "Playing on the TV"): its clock no longer wakes the chip four times a
     // second for nothing (gate B on r28, code review 2).
     var live = true
+    // Another place's word for the same start (its key), and from when it counts: said here as it stands there. Each held its
+    // own words from when it was first drawn, so the card and the lip said two things for up to 1.4 s (gate A on r34).
+    var follows: (key: String, since: Date)? = nil
     @ViewBuilder let content: (String) -> Content
     var body: some View {
         TimelineView(.periodic(from: .now, by: live ? 0.25 : 3600)) { ctx in
             let w = later.map { ctx.date.timeIntervalSince($0.since) >= $0.after ? $0.word : word } ?? word
-            content(WordHolds.shared.word(w, key: key, hold: hold, now: ctx.date))
+            if w == word, let f = follows, let there = WordHolds.shared.showing(f.key, since: f.since) { content(WordHolds.shared.word(there, key: key, hold: 0, now: ctx.date)) }
+            else { content(WordHolds.shared.word(w, key: key, hold: hold, now: ctx.date)) }
         }
     }
 }
 @MainActor final class WordHolds {
     static let shared = WordHolds()
     private var shown: [String: (word: String, since: Date)] = [:]
+    func showing(_ key: String, since d: Date) -> String? { shown[key].flatMap { $0.since >= d ? $0.word : nil } }
     func word(_ w: String, key: String, hold: TimeInterval, now: Date) -> String {
         if let s = shown[key] {
             if s.word == w { return w }

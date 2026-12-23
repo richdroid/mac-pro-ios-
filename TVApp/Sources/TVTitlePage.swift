@@ -539,7 +539,8 @@ struct TitlePage: View {
         HeldWord(word: onTV ? "Playing on the TV" : starting ? startWord : failedNow ? failWord : card?.word ?? "", key: "card \(st.sentToken ?? "") \(st.cardItem.title)",
                  hold: starting && !onTV ? 1.5 : 0,
                  later: starting && !onTV ? s.map { ($0.phaseAt, 8, "Still loading…") } : failedNow && !failing ? (failedSince, 1.5, card?.word ?? "") : nil,
-                 live: (starting && !onTV) || failedNow) { w in
+                 live: (starting && !onTV) || failedNow,
+                 follows: starting && !onTV ? st.sentToken.map { ("lip \($0) \(st.cardItem.title)", st.sentAt) } : nil) { w in
             StartChip(word: w.isEmpty ? nil : w, icon: onTV ? "play.tv.fill" : starting ? "tv" : w == failWord ? "exclamationmark.circle" : card?.icon, lit: lit)
                 .accessibilityElement(children: .ignore).accessibilityLabel(w).accessibilityHidden(w.isEmpty)
         }
