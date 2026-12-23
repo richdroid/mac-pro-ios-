@@ -326,6 +326,21 @@ jobs:
             # the pad's own key with the Sony never coming ("The TV is still on PlayStation 5" at 12 s).
             SECS=22 pressfilm power-away-$p raway -tab 0 -press power@9
             SECS=30 pressfilm power-away-stuck-$p rawaystuck -tab 0 -press switch@9
+            # Round 33, the rest of the app (gate A on r32: H2, M2 to M7; the note on a pushed page is note-page's, below).
+            # H2: an old kept film opening on the home screen, the wall, keys, picture and words in one step. As r32 filmed it
+            # (the keyboard's warm-up no longer falls on the turn), and with the main thread held 900 ms over the first
+            # reading's turn on purpose ("-turnStall 900"; log "probe: main thread held"): every part must start together
+            # after the hold, in each posture.
+            keptfilm kept-old-film-stall-$p $D_ rfilm old $M/ridle -tab 0 -turnStall 900
+            # Folded, where each of these failed, and only when the flows (which film the first two) aren't run:
+            # M3: Search's field and list going up as one as the keyboard comes (upright nothing moves).
+            # M6 and gate B's M2: the Sony's input no longer known 3 s after the press: "On PlayStation 5" goes with that
+            # reading, nothing is claimed, and at 12 s the ask is let go with no note.
+            if [ "$p" = folded ]; then
+              has flows || keptfilm kept-old-film-$p $D_ rfilm old $M/ridle -tab 0
+              has flows || film search-typing-$p $D_ 14 $M -tab 6 -pose searchtype-sponge
+              curl -s "$M/rawaystuck/reset?unknown=1" > /dev/null; film power-away-unknown-$p $D_ 26 $M/rawaystuck -tab 0 -press switch@9
+            fi
             # Power on last night's "Asleep" with the TV really on, before the first reading (4 s late): held, then "Turning off…".
             curl -s $M/rpowerslow/reset > /dev/null; keptfilm power-kept-$p $D_ rasleep recent $M/rpowerslow -tab 0 -press power@1
             # The Sony coming on for 28 s: "Waking the TV…" throughout and no "still asleep" at 25 s.

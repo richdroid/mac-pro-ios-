@@ -964,13 +964,16 @@ function tvPose(q, s) {
   //   /raway        a film paused on the box, the Sony on PlayStation 5; "tv-on" (or the sleep key, as the bridge takes it
   //                 then) brings the Sony to the box 3 s later.
   //   /rawaystuck   the same, the Sony never coming over.
+  //                 Round 33, reset with ?unknown=1: 3 s after "tv-on" the box no longer hears which input the Sony
+  //                 shows (input '', as the bridge has it until an active-source message comes) and never hears "box".
+  //                 The phone must stop saying "On PlayStation 5", claim nothing, and let the ask go at 12 s unsaid.
   //   /rpowerslow   rpower with the first reading 4 s late: Power pressed before it, on the kept reading.
   //   /rsame        Mint playing, next taken and the song never changing.
   //   /rlost        Mint playing; once any key has been taken, no reading is ever answered again.
   //   /rseeklost    a film; Start over takes effect 3 s later and its own answer never comes.
   //   /rwakecec     box and Sony asleep; wake brings the box up at once and the Sony says "coming on" for 28 s.
   if (/^r(skip|same|lost|seeklost|away|awaystuck|wakecec|pressfail|power|powerstuck|powerslow|songend)$/.test(scene || '')) {
-    if (path === '/reset' || !tvPose.press || tvPose.press.scene !== scene) tvPose.press = { scene, song: 0, began: Date.now() - 40000, asleep: false, home: false, first: 0 };
+    if (path === '/reset' || !tvPose.press || tvPose.press.scene !== scene) tvPose.press = { scene, song: 0, began: Date.now() - 40000, asleep: false, home: false, first: 0, unknownMode: path === '/reset' && query.get('unknown') === '1' };
     if (path === '/reset') return json({ ok: true });
     const st = tvPose.press, now = Date.now();
     if (q.method === 'POST' && scene === 'rpressfail' && /\/(key|queue-op|setting)$/.test(path)) { q.resume(); setTimeout(() => { s.statusCode = 503; json({ error: 'refused' }); }, 400); return true; }
@@ -986,7 +989,7 @@ function tvPose(q, s) {
       });
       return true;
     }
-    if (q.method === 'POST' && path === '/api/tv/tv-on') { q.resume(); if (scene === 'raway') setTimeout(() => { st.here = true; }, 3000); json({ ok: true }); return true; }
+    if (q.method === 'POST' && path === '/api/tv/tv-on') { q.resume(); if (scene === 'raway') setTimeout(() => { st.here = true; }, 3000); if (scene === 'rawaystuck' && st.unknownMode) setTimeout(() => { st.unknown = true; }, 3000); json({ ok: true }); return true; }
     if (q.method === 'POST' && path === '/api/tv/player-seek-to' && scene === 'rseeklost') { q.resume(); setTimeout(() => { st.began = Date.now() + 3000000; }, 3000); return true; }
     if (path === '/api/tv/status') {
       if (scene === 'rlost' && st.keyed) return true;
@@ -996,7 +999,7 @@ function tvPose(q, s) {
       if (/^raway/.test(scene)) {
         delete v.music; v.app = 'com.stremio.one';
         v.session = { pkg: 'com.stremio.one', playing: false, description: ['Heat'], position: 3000000, sampledAt: now, duration: 10200000, canSeek: true, art: tvBase + '/poster.png' };
-        v.cec = st.here ? { enabled: true, tv: 'on', input: 'box', brand: 'Sony' } : { enabled: true, tv: 'on', input: 'other', source: 'PlayStation 5', brand: 'Sony' };
+        v.cec = st.here ? { enabled: true, tv: 'on', input: 'box', brand: 'Sony' } : st.unknown ? { enabled: true, tv: 'on', input: '', brand: 'Sony' } : { enabled: true, tv: 'on', input: 'other', source: 'PlayStation 5', brand: 'Sony' };
       } else if (scene === 'rwakecec') {
         delete v.music; v.app = 'com.google.android.tvlauncher';
         const up = st.woke ? now - st.woke : -1;
