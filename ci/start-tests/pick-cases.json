@@ -1,0 +1,24 @@
+{
+  "about": "Which stream is given to the TV when he hasn't chosen one (Richard, 11-13: \"1080p for tv\"; the order: 12-23). One table for the app (ShelfSend.best, ci/start-tests) and the Mac (pickOf and forTV, tv-js-patch-1223/pick1080): original 1080p, 720p, 4K, below 720p, then dubbed in the same order of sizes; within a step the list's own order. Each row: token, quality, then d (dubbed) and s (failed lately). avoid: tried already on this page. last: the file he used last (its token here).",
+  "cases": [
+    { "what": "1080p there is, 4K at the top", "list": ["uhd 4K", "hd 1080p", "sd 720p"], "pick": "hd" },
+    { "what": "two of 1080p: the list's first", "list": ["a 1080p", "b 1080p"], "pick": "a" },
+    { "what": "720p beside 4K", "list": ["uhd 4K", "sd 720p"], "pick": "sd" },
+    { "what": "480p beside 4K: 4K", "list": ["low 480p", "uhd 4K"], "pick": "uhd" },
+    { "what": "a size nobody names beside 4K: 4K", "list": ["odd ", "uhd 4K"], "pick": "uhd" },
+    { "what": "only 4K", "list": ["uhd 4K", "uhd2 4K"], "pick": "uhd" },
+    { "what": "only 480p", "list": ["low 480p"], "pick": "low" },
+    { "what": "the reviewer's: a dubbed 480p beside the original in 4K", "list": ["rus 480p d", "uhd 4K"], "pick": "uhd" },
+    { "what": "a dubbed 1080p beside the original in 4K", "list": ["ita 1080p d", "uhd 4K"], "pick": "uhd" },
+    { "what": "a dubbed 1080p beside the original in 480p", "list": ["ita 1080p d", "low 480p"], "pick": "low" },
+    { "what": "only dubs left: 1080p of them", "list": ["d4 4K d", "d7 720p d", "d1 1080p d", "d3 480p d"], "pick": "d1" },
+    { "what": "only dubs, no 1080p: 720p, before 4K", "list": ["d4 4K d", "d3 480p d", "d7 720p d"], "pick": "d7" },
+    { "what": "only dubs, 4K and 480p: 4K", "list": ["d3 480p d", "d4 4K d"], "pick": "d4" },
+    { "what": "both 1080p tried: 720p", "list": ["a 1080p", "b 1080p", "uhd 4K", "sd 720p"], "avoid": ["a", "b"], "pick": "sd" },
+    { "what": "all tried but 4K", "list": ["a 1080p", "uhd 4K", "sd 720p"], "avoid": ["a", "sd"], "pick": "uhd" },
+    { "what": "the 1080p failed lately: 720p", "list": ["a 1080p s", "sd 720p"], "pick": "sd" },
+    { "what": "every original failed lately: a dub that may play", "list": ["a 1080p s", "uhd 4K s", "ita 1080p d"], "pick": "ita" },
+    { "what": "the file he used last, in 4K", "list": ["hd 1080p", "uhd 4K"], "last": "uhd", "pick": "uhd" },
+    { "what": "the file he used last, a dub", "list": ["hd 1080p", "ita 1080p d"], "last": "ita", "pick": "ita" }
+  ]
+}
