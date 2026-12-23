@@ -258,6 +258,37 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
         m.status = TVBridge.tv
         check(!m.names(TVBridge.tv, st), "H2: S1 E1 on the TV doesn't name a throw of S1 E12")
     }
+    // Round 36, from r35's films. The lip stood on "Playing" for good whenever the start was let go inside the landing's own 0.3 s
+    // animation: named by the TV's reading at once, it stays landed until that is over, then goes.
+    do {
+        let m = world()
+        TVBridge.answer = { s, say in say("got"); TVBridge.tv.session = film(playing: true); say("playing"); return ["ok": true, "token": "s0"] }
+        m.startStream(item: heat, stream: s0, list: [s0, s1], receipt: ["id": "flick-1"], velocity: .zero, again: false, thrownAt: Date(), byHand: true)
+        var landedFor = 0.0, seen: Date?
+        for _ in 0..<150 {
+            if m.starting?.landed == true { if seen == nil { seen = Date() }; landedFor = Date().timeIntervalSince(min(seen!, max(m.landedAt, seen!.addingTimeInterval(-1)))) } else if seen != nil { break }
+            await m.load(); try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        check(seen != nil && landedFor >= 0.33 && landedFor < 1.2, String(format: "the start is let go after the landing's animation, not inside it (%.2f s)", landedFor))
+        check(m.starting == nil && HandFeel.felt == ["landed"], "and it is let go, one landing felt")
+    }
+    // A row of the show's page thrown, E2 over E3 (r35's pagerow-throw): the TV's reading says E3 for 2.6 s after the Mac's word.
+    do {
+        let e3 = TVStatus.Session(playing: true, description: ["Sample Show"], show: "Sample Show", season: 2, episode: 3), m = world(e3)
+        func ep(_ n: Int) -> MediaItem { MediaItem(title: "Sample Show", subtitle: "S2 E\(n)", id: NextUp.link("tt1234567", "tt1234567:2:\(n)"), kind: "series") }
+        check(on(m, ep(3)), "pagerow: E3 is on before the throw")
+        TVBridge.answer = { s, say in say("got"); say("playing"); return ["ok": true, "token": "s0"] }
+        m.startStream(item: ep(2), stream: s0, list: [s0, s1], receipt: ["id": "flick-1"], velocity: .zero, again: false, thrownAt: Date(), byHand: true)
+        await m.shelfStart?.value
+        check(m.starting?.landed == true, "pagerow: landed on the Mac's word")
+        check(!on(m, ep(3)), "pagerow: from then on E3 is no longer said to be on")
+        try? await Task.sleep(nanoseconds: 2_100_000_000)
+        check(m.starting?.landed == true, "pagerow: the old episode in the reading doesn't end it (the lip said S2 E3)")
+        TVBridge.tv.session?.episode = 2; TVBridge.tv.session?.sampledAt = nil
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        check(m.starting == nil && on(m, ep(2)) && !on(m, ep(3)), "pagerow: the reading of E2 does, and E2 alone is on")
+        check(HandFeel.felt == ["landed"], "pagerow: one landing (\(HandFeel.felt))")
+    }
     // An episode the show's list lacks: the one he chose, never the one playing.
     do {
         let m = world(.init(playing: true, description: ["The Bear"], show: "The Bear", season: 2, episode: 3))
@@ -277,17 +308,45 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
         // The table the Mac's own choice is held to as well (pick-cases.json, beside this file).
         let table = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments.last!)))) as? [String: Any]
         let cases = table?["cases"] as? [[String: Any]] ?? []
-        check(cases.count >= 19, "the table of cases is there (\(cases.count))")
+        check(cases.count >= 39, "the table of cases is there (\(cases.count))")
         for c in cases {
-            let rows = (c["list"] as? [String] ?? []).map { r -> StremioStream in
-                let p = r.components(separatedBy: " ")
-                return StremioStream(token: p[0], description: "Harbour.Lights.2019." + p[0], quality: p[1], dubbed: p.dropFirst(2).contains("d"), stalled: p.dropFirst(2).contains("s") ? true : nil)
+            let order = c["order"] as? [String]
+            // By the app's own rule (a Mac that sends no places), then by the Mac's places.
+            for placed in [false, true] where !placed || order != nil {
+                var farAway = false
+                let rows = (c["list"] as? [String] ?? []).map { r -> StremioStream in
+                    let p = r.components(separatedBy: " "), marks = p.dropFirst(2)
+                    if marks.contains("x") { farAway = true }
+                    return StremioStream(token: p[0], description: "Harbour.Lights.2019." + p[0], quality: p[1], dubbed: marks.contains("d"), stalled: marks.contains("s") ? true : nil,
+                                         gb: marks.contains("h") ? 35.2 : 4, place: placed ? order?.firstIndex(of: p[0]) : nil).sized(for: "movie")
+                }
+                // An add-on out of reach is something only the Mac knows.
+                if farAway, !placed { check(order != nil, "a case only the Mac's places can settle has them: \(c["what"] ?? "")"); continue }
+                PlayedStream.files = [:]
+                if let l = c["last"] as? String { PlayedStream.set("tt9000001/", "Harbour.Lights.2019." + l) }
+                let got = TitleState.preferred(rows, key: "tt9000001/", avoid: Set(c["avoid"] as? [String] ?? []))?.token
+                check(got == c["pick"] as? String, "the TV's stream\(placed ? " by the Mac's places" : ""), \(c["what"] ?? ""): \(got ?? "none")")
             }
-            PlayedStream.files = [:]
-            if let l = c["last"] as? String { PlayedStream.set("tt9000001/", "Harbour.Lights.2019." + l) }
-            let got = TitleState.preferred(rows, key: "tt9000001/", avoid: Set(c["avoid"] as? [String] ?? []))?.token
-            check(got == c["pick"] as? String, "the TV's stream, \(c["what"] ?? ""): \(got ?? "none")")
         }
+        // Passed over, but still his to pick: the row he puts his finger on goes as he picked it, failed lately or not.
+        do {
+            let hd = StremioStream(token: "s0", description: "A.1080p"), bad = StremioStream(token: "s1", description: "B.720p", quality: "720p", stalled: true)
+            let m = world(); TVBridge.answer = { s, say in say("got"); say("playing"); return ["ok": true, "token": "s1"] }
+            Thrower.sendStream(m, item: heat, stream: bad, list: [hd, bad], velocity: .zero, picked: true); await m.shelfStart?.value
+            check(TVBridge.sends.first?.body["token"] as? String == "s1", "a row that failed lately goes when he picks it himself")
+        }
+        // The Mac's places win over the app's own rule, and what is set apart on the page is still passed over.
+        PlayedStream.files = [:]
+        let sent = [StremioStream(token: "p0", place: 2), StremioStream(token: "p1", quality: "4K", place: 0), StremioStream(token: "p2", quality: "720p", place: 1)]
+        check(ShelfSend.best(sent)?.token == "p1", "the Mac's first is the first")
+        check(ShelfSend.best(sent, avoid: ["p1"])?.token == "p2", "and with that one tried, its next")
+        check(ShelfSend.best(sent, avoid: ["p0", "p1", "p2"]) == nil, "and with all tried, none")
+        // Huge, by the Mac's own limit.
+        func huge(_ gb: Double?, _ type: String) -> Bool { StremioStream(token: "g", gb: gb).sized(for: type).huge == true }
+        check(!huge(25, "movie") && huge(25.1, "movie") && !huge(7.5, "series") && huge(7.6, "series") && !huge(nil, "movie"), "huge is over 25 GB for a film, 7.5 GB for an episode")
+        let plain = StremioStream(token: "h1", description: "H1"), remux = StremioStream(token: "h2", description: "H2", huge: true), other = StremioStream(token: "h3", description: "H3")
+        check(ShelfSend.body(heat, plain, [remux, plain, other], avoid: [], fromStart: false, spot: nil)["fallbacks"] as? [String] == ["h3"], "a huge file doesn't stand in for an ordinary one")
+        check(ShelfSend.body(heat, remux, [remux, plain, other], avoid: [], fromStart: false, spot: nil)["fallbacks"] as? [String] == ["h1", "h3"], "an ordinary one does for a huge one he chose")
         var unnamed = uhd; unnamed.quality = nil; unnamed.name = "4K HDR"
         check(ShelfSend.best([unnamed, hd])?.token == "s3", "4K known by its name alone")
         let m = world(); TVBridge.answer = { s, say in say("got"); say("playing"); return ["ok": true, "token": "s2"] }

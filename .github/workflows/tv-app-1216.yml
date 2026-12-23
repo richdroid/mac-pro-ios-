@@ -237,7 +237,8 @@ jobs:
               after = hand[hand.index(' haptic landing'):]
               chips = re.findall(r' chip .* -> (.+?) at ', hand)
               if re.match(r'(flick|throw|stream-throw|switch|episode)-', name) and chips and chips[-1] != 'on the TV': print('%s: the film is on and the card says otherwise at the end (%s)' % (name, chips[-1]))
-              if re.search(r'chip on the TV -> (card|starting)', after): print('%s: the card let go of "Playing on the TV" after the landing' % name)
+              # (On a show's page one of its rows is thrown over the episode on the card: the card's is on no longer.)
+              if re.search(r'chip on the TV -> (card|starting)', after) and not name.startswith('pagerow'): print('%s: the card let go of "Playing on the TV" after the landing' % name)
               lip = re.findall(r'lip says "(.*)"', hand)
               if lip and not re.search(r'left$', lip[-1]) and not re.match(r'(shelf-nogot|pagerow|episode|calloff)', name): print('%s: the lip ends on "%s", not the time left' % (name, lip[-1]))
           # A thrown card leaves the screen whole: its bottom edge, as drawn, above the display's top as the flight ends.
@@ -321,7 +322,7 @@ jobs:
             python3 ci/title-asked.py $name "${EPISODES:-}" "${TVGOESTO:-}" | tee -a dist/PROBLEMS.txt
             handlog $name
             # Round 35: a film of a throw in which nothing was thrown shows nothing (r34's throw-medium-sideways went unsaid).
-            case $name in throw-*|flick-*|stream-throw-*|pagerow-throw-*|remote-page-*) grep -q 'release thrown' dist/tv-$name-hand.log || echo "$name: the finger let go and nothing was thrown" | tee -a dist/PROBLEMS.txt;; esac
+            case $name in flick-already-*) grep -q 'Already on the TV\|already on' dist/tv-$name-hand.log || echo "$name: the card of what is on was not put back" | tee -a dist/PROBLEMS.txt;; throw-*|flick-*|stream-throw-*|pagerow-throw-*|remote-page-*) grep -q 'release thrown' dist/tv-$name-hand.log || echo "$name: the finger let go and nothing was thrown" | tee -a dist/PROBLEMS.txt;; esac
           }
           # Round 30's throws: the same card thrown slow (the carry above), medium and fast, at an angle, and a short slow
           # drag that springs back (fractions of the screen per segment).
@@ -528,8 +529,8 @@ jobs:
                 AWAY=38 STARTS=1 AFTER=12 flickfilm away-stopped-$p fawaystop $d 0 -0.25 0.10 0
                 AWAY=38 STARTS=1 AFTER=12 flickfilm away-paused-$p fawaypause $d 0 -0.25 0.10 0
                 STARTS=1 AFTER=20 flickfilm flick-restart-$p frestart $d 0 -0.25 0.10 0
-                STARTS=1 SPOT=stream flickfilm switch-stream-$p falready $d 0 -0.25 0.10 0
-                STARTS=0 AFTER=6 flickfilm flick-already-$p falready $d 0 -0.25 0.10 0
+                FLICK_EXTRA="-pageOfOn YES" STARTS=1 SPOT=stream flickfilm switch-stream-$p falready $d 0 -0.25 0.10 0
+                FLICK_EXTRA="-pageOfOn YES" STARTS=0 AFTER=6 flickfilm flick-already-$p falready $d 0 -0.25 0.10 0
                 FLICK_EXTRA="-openEpisodes YES -chooseEpisode 4" POSE=realseries SETTLE=4 AFTER=20 flickfilm episode-over-$p real $d 0 -0.25 0.10 0
               fi
               # The Remote's next-episode key, then the system's Back from the page it opened.
