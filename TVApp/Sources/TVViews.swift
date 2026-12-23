@@ -409,14 +409,30 @@ private struct StatusFollower: View {
                     model.moodArt = nil; model.mood = nil
                 }
             }
+            // The build's proof that a turn's parts keep step however long the main thread is held ("-turnStall 900", the
+            // films only): once, as the first reading's update is drawn and before its first frame, the main thread is held
+            // that many ms, as the keyboard's warm-up held it in r32's kept-old-film-folded (gate A on r32, H2).
+            .onChange(of: model.staleStatus) { _, stale in
+                guard !stale, Self.turnStall > 0, !Self.stalled else { return }
+                Self.stalled = true
+                let ms = Self.turnStall
+                DispatchQueue.main.async {
+                    PicLog.note("probe: main thread held \(ms) ms over the first reading's turn")
+                    Thread.sleep(forTimeInterval: Double(ms) / 1000)
+                    PicLog.note("probe: main thread let go")
+                }
+            }
             .allowsHitTesting(false).accessibilityHidden(true)
     }
+    private static let turnStall = UserDefaults.standard.integer(forKey: "turnStall")
+    @MainActor private static var stalled = false
 }
 // A short note, where no key and no tab is, and letting every touch through. It sat over the page's foot, on the transport
 // folded and on the tab bar upright, across the very keys it was about (gate A on r31, 1). Its places:
 // - on every tab but the Remote, in the lip, in its words' place (Lip);
 // - on the Remote, the middle of the picture, clear of the name at its top and the bar at its foot;
-// - on a page over the Remote (Settings, all apps, the episodes), which has neither, at the top right beside the page's name;
+// - on a page pushed over the Remote (Settings, all apps), which has neither, at the page's foot; over the episodes, at the
+//   top right (RemoteCoveredNote);
 // - searching folded with the keyboard up, when the lip has stepped aside, on the keyboard's top edge.
 struct NoteBubble: View {
     @Environment(TVModel.self) var model
@@ -438,10 +454,33 @@ struct NoteBubble: View {
     }
 }
 // The note over a page on the Remote's own stack, or over the episodes, where the picture it would sit on is covered.
+// - Over a pushed page (Settings, Apps on the TV, TV settings, Connection): at the page's foot, in the middle, above
+//   whatever the system keeps there (the tab bar open upright is outside the page's safe area). At the top right it began
+//   beside "Settings" and dipped below the top of its letters, and a longer name ("Apps on the TV") would have run under
+//   it (gate A on r32, M7); the foot of a pushed page has no key of the Remote's and no name.
+// - Over the episodes, the top right as before: the transport can still be under the panel's foot. And over a pushed page
+//   while one of its fields has the keyboard, which covers the foot (the Remote's tab ignores the keyboard's room).
 private struct RemoteCoveredNote: View {
+    @Environment(TVModel.self) private var model
     let pushed: Bool
     @ObservedObject private var panel = EpisodesPanel.shared
-    var body: some View { NoteBubble(on: pushed || panel.open).padding(.trailing, 20).padding(.leading, 20).padding(.top, 4) }
+    var body: some View {
+        let typing = model.typingIn != nil
+        ZStack {
+            NoteBubble(on: pushed && !typing).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 12)
+            NoteBubble(on: pushed ? typing : panel.open).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(.top, 4)
+        }
+        .padding(.horizontal, 20)
+    }
+}
+// What a note is laid over steps out for as long as the note is up, on the note's own fade, and comes back after it.
+// Reads the note itself, so a note coming or going works out only this.
+private struct UnderNote: ViewModifier {
+    @Environment(TVModel.self) private var model
+    func body(content: Content) -> some View {
+        let up = model.toast != nil
+        content.opacity(up ? 0 : 1).animation(.easeOut(duration: 0.18), value: up)
+    }
 }
 
 // What stands for a song, or any one thing, changed for the next in its place on the turn's curve: the old out over the first
@@ -573,6 +612,11 @@ struct Page<C: View>: View {
     var gearInBar: Bool { stripSide || tab == 0 }
     var barShown: Bool { showsBar || gearInBar }
     var barRoom: CGFloat { barShown && !(hSize == .regular && !panes) ? 43.0 / 3 : 0 }
+    // Searching folded with the keyboard up: the lip and the page's name step aside for the results.
+    var searchTyping: Bool { tab == 6 && hSize == .compact && model.typingIn != nil }
+    // Where Search's page begins on the screen, as last laid out with the lip and name up and with them aside.
+    @State private var restTop: CGFloat?
+    @State private var typingTop: CGFloat?
     var body: some View {
         // The lip: the TV, along the top of this tab and of every page opened on it. Above the stack, not in it, so a push
         // moves under it and it never redraws; the stack's own bar (Back) sits beneath it, clear of the status area.
@@ -581,14 +625,28 @@ struct Page<C: View>: View {
         // the height goes to the picture and the pad. On every other tab it stays.
         // Searching folded with the keyboard up, the lip steps aside with the name, so the results have the room (12-16
         // designer review: the top result and one row were all that showed); it comes back with the keyboard.
-        if tab != 0, !(tab == 6 && hSize == .compact && model.typingIn != nil) {
-            Lip(tab: tab).environment(\.pagePush, pagePush).transition(.opacity.combined(with: .move(edge: .top)))
+        if tab != 0, !searchTyping {
+            Lip(tab: tab).environment(\.pagePush, pagePush)
+                // Gone at once as Search's keyboard is asked for, and back over the end of the page's way down (RiseAsOne).
+                .transition(.searchAside)
         }
             // Its right end in line with the page's under it, the rail's column clear from top to foot.
             
         // The art and the edge setting sit on the stack, not the page. The fade itself is on each scroll view (backToTop).
         NavigationStack(path: $path) {
             content()
+                // Searching folded, the field and its list go up into the lip's and the name's room as one piece, and come
+                // down as one (RiseAsOne): the page's own layout changes at once, and the whole page is moved from where it
+                // was to where it now is.
+                .transaction(value: searchTyping) { $0.animation = nil }
+                .modifier(RiseAsOne(p: searchTyping ? 1 : 0, up: searchTyping ? 1 : 0, from: tab == 6 ? (searchTyping ? restTop : typingTop) : nil))
+                .animation(.easeOut(duration: 0.25), value: searchTyping)
+                // Where the page's top is laid out on the screen in each state, for the other state's move to start from.
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
+                    guard tab == 6 else { return }
+                    if searchTyping { if typingTop.map({ abs($0 - y) > 0.5 }) ?? true { typingTop = y } }
+                    else if restTop.map({ abs($0 - y) > 0.5 }) ?? true { restTop = y }
+                }
                 .ignoresSafeArea(tab == 0 ? .keyboard : [], edges: .bottom)
                 .underFlick(warms: alwaysInline)
                 .modifier(TabBarFade())
@@ -609,9 +667,9 @@ struct Page<C: View>: View {
                     // the page at all, the keys sitting in the system's top bar beside the gear.
                     if tab == 0 {
                         if stripSide { CompactHeading(title: title, accessory: accessory) }
-                    } else if !alwaysInline && !(tab == 6 && hSize == .compact && model.typingIn != nil) {
+                    } else if !alwaysInline && !searchTyping {
                         MovingTitle(title: title, scrolled: scrolled, accessory: accessory)
-                            .transition(.opacity)
+                            .transition(tab == 6 ? .searchAside : .opacity)
                     }
                 }
                 // Clear of the rail, keys, last rows and all: nothing of the page sits under the pill. Inside the stack, on
@@ -680,9 +738,11 @@ struct Page<C: View>: View {
                 .navigationBarTitleDisplayMode(.inline)
         }
         }
+        // The stack's own frame takes the lip's room at once (RiseAsOne moves what is in it).
+        .transaction(value: searchTyping) { $0.animation = nil }
         .task { await ShotPages.open(tab: tab, model: model) { push($0) } }
         // A note where this page has neither the lip nor the Remote's picture to say it (NoteBubble).
-        .overlay(alignment: .topTrailing) { if tab == 0 { RemoteCoveredNote(pushed: pushed) } }
+        .overlay { if tab == 0 { RemoteCoveredNote(pushed: pushed) } }
         .overlay(alignment: .bottom) { if tab == 6 { NoteBubble(on: hSize == .compact && model.typingIn != nil).padding(.bottom, 8) } }
         // The Remote's whole tab ignores the keyboard, not just the Remote under its name: the Remote moved 44 to 61 pt for
         // a frame as the keyboard came (gate on c6da256), so something above it took the keyboard's room.
@@ -868,6 +928,42 @@ enum ScrollHold {
                 onRelease?()
             }
         }
+    }
+}
+// Search, folded, as its keyboard comes and goes. The lip and the page's name step aside so the results have the room, and
+// the field and the list under it take that room. Left to the layout's own animation, the pieces went separately: the list
+// (a scroll view, whose new size is applied at once) jumped the name's height in one frame and printed "Recent searches" and
+// "Clear" on the field, which was still on its way up by an animation of its own; then both jumped the lip's height when the
+// stack's frame caught up (gate A on r32, M3: search-typing-folded 14.597-14.98 s; field 102, 90, 72, 58, 33 pt against the
+// list's 137, 92, 92, 92, 67).
+// Here the layout changes at once and without animation (the lip and name gone, the stack and everything in it in their new
+// places), and in the same update the whole page is drawn back where it was, then brought to rest on one curve, frame by
+// frame: one number moves the field and the list, so neither can lead, and a main thread held by the keyboard's arrival
+// holds both. How far back is read off the layout itself in that update (where the page is now, against where it was
+// laid out in the other state), never added up from the lip's and the name's heights: the stack's own top inset changes
+// when the lip leaves it the screen's top, and a sum that missed it would be a jump.
+private struct RiseAsOne: ViewModifier, Animatable {
+    // Moves to `up` on the page's curve; `up` itself changes at once (1 with the keyboard up, 0 without).
+    var p: Double
+    let up: Double
+    // The page's top on the screen as it was laid out in the state it is leaving; nil when that isn't known (no move).
+    let from: CGFloat?
+    var animatableData: Double { get { p } set { p = newValue } }
+    func body(content: Content) -> some View {
+        let left = CGFloat(abs(up - p)), from = from
+        content.visualEffect { c, proxy in
+            guard let from, left > 0.001 else { return c.offset(y: 0) }
+            let back = from - proxy.frame(in: .global).minY
+            // A fold or a turn between the two states: the tops are another posture's, and nothing is moved.
+            return c.offset(y: abs(back) < 200 ? back * left : 0)
+        }
+    }
+}
+private extension AnyTransition {
+    // The lip and Search's name: gone in the frame the keyboard is asked for (the field and list are on their way up into
+    // their room), and faded back in over the end of the page's way down, once it has cleared them.
+    static var searchAside: AnyTransition {
+        .asymmetric(insertion: AnyTransition.opacity.animation(.easeOut(duration: 0.12).delay(0.16)), removal: .identity)
     }
 }
 struct PageHeading: View {
@@ -1744,12 +1840,6 @@ struct RemoteTab: View {
     // Typing is RemoteTyping's (TVTyping.swift), read here only where it is acted on, never to draw: turning it on or off
     // works out the few small views TypingLook changes, not the whole Remote (gate on f244ef2).
     private var typing: Bool { RemoteTyping.shared.on }
-    // What the wake key says after a press: waking for 10 s, then still asleep until 40 s, then itself again. Plain state
-    // moved on by a task (a TimelineView reading the press time never showed "Waking the TV…" in CI a05ac5c: the words
-    // stayed "Wake the TV" at 2, 7 and 14 s after a finger's press that sent the key).
-    enum WakeWords: Equatable { case waking, stuck }
-    @State private var wakeWords: WakeWords?
-    @State private var wakeTimer: Task<Void, Never>?
     // The layout's own idea of typing: on with the keyboard key, and off only once the keyboard has gone, so the page
     // never lays itself out in the room a keyboard still on its way down leaves (Remote gate 4: for half a second it
     // split into two columns upright, crushed open flat, and came back under the keyboard folded).
@@ -1873,17 +1963,32 @@ struct RemoteTab: View {
                         // Fully black: a faint last frame through it read as the TV still showing something (r26).
                         Color.black
                         VStack(spacing: 8) {
+                            // Power held for the TV's own word a second on: "Reaching the TV…", which no key of the pad says.
+                            let reaching = unreachable ? nil : model.powerAsk.flatMap { $0.want == nil ? $0.words : nil }
                             Image(systemName: unreachable ? "wifi.slash" : away?.glyph ?? "moon.fill").font(.system(size: 26, weight: .medium)).foregroundStyle(.white.opacity(0.55))
-                                // Power pressed: what was asked for, under a glyph that stays where it is.
+                                // Power pressed is said once, on the pad's own key ("Waking the TV…" in the Wake ring,
+                                // "Switching…" on Switch to Google TV), which is always up while this is dark: written under
+                                // this glyph as well, the same words stood twice on one screen (gate A on r32, M4). Only
+                                // the wait before either is known is written here, under a glyph that stays where it is.
                                 .overlay(alignment: .top) {
-                                    if !unreachable, let w = model.powerAsk?.words {
-                                        Text(w).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+                                    if let reaching, away == nil || away == .off {
+                                        Text(reaching).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
                                             .fixedSize().offset(y: 38).transition(.opacity)
                                     }
                                 }
-                                .animation(.easeOut(duration: 0.15), value: model.powerAsk?.words)
+                                .animation(.easeOut(duration: 0.15), value: reaching)
                                 // Seen once the picture under it has gone, not through it.
                                 .modifier(AfterBlack())
+                            // The television on something else: which, in the words Status and the lip use ("On PlayStation 5",
+                            // "On another input" when it gives no name). Only ever from a reading that names another input
+                            // (TVStatus.away is nil whenever the input isn't known), so nothing here is a guess. A glyph alone
+                            // over a live bar said neither where the TV was nor what the bar was of (gate A on r32, M6).
+                            if !unreachable, let a = away, a != .off {
+                                Text(reaching ?? a.line).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+                                    .lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 12)
+                                    .contentTransition(.opacity).animation(.easeOut(duration: 0.15), value: reaching)
+                                    .modifier(AfterBlack())
+                            }
                             // Out of reach, said in words where he is looking (whole-app review 12-11: a black box with a
                             // glyph and every key grey said nothing). Asleep or off, the wake key says the rest.
                             if unreachable {
@@ -1900,6 +2005,9 @@ struct RemoteTab: View {
                                 .buttonStyle(.plain)
                             }
                         }
+                        // Out of the way of a note: the note is laid over the picture's middle, where these are, and the
+                        // glyph showed through "The TV is still on PlayStation 5" (gate A on r32, M2).
+                        .modifier(UnderNote())
                     }
                     .clipShape(RoundedRectangle(cornerRadius: TVLook.card, style: .continuous))
                     .transition(.modifier(active: BlackTurn(p: 0), identity: BlackTurn(p: 1)))
@@ -1921,36 +2029,25 @@ struct RemoteTab: View {
     @ViewBuilder var wake: some View {
         // The television off with the box still up is the same key, in the same place: it turns the television on.
         if wakeShown {
+            // The same ask as Power's by the Remote's name and the lip's Wake key (TVModel.pressPower): one send, one hold
+            // (10 s for the box, 25 s for a television that has to come on, 40 s once it says it is coming), and one way of
+            // saying it didn't come, the note "The TV is still asleep". The ring kept a timer, words and a send of its own,
+            // so the same failure was said on the ring by one key and as a note by the other (gate B on r31, 8, and r32, P2).
             Button {
-                model.tick(); if asleep { model.key("wake") } else { model.post("tv-on") }
-                // Said on the key at once, until the TV answers (or 10 s): a press with nothing to show for it read as dead.
-                wakeTimer?.cancel()
-                wakeWords = .waking
                 #if os(iOS)
                 HitchLog.shared.note("wake pressed")
                 #endif
-                // The television itself coming on (the box up, HDMI-CEC) takes the Sony 12 to 20 s: given 25 s before it's
-                // called still off (gate of 80d0ecb).
-                let wait: UInt64 = asleep ? 10_000_000_000 : 25_000_000_000
-                wakeTimer = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: wait)
-                    guard !Task.isCancelled else { return }
-                    withAnimation(.easeOut(duration: 0.2)) { wakeWords = .stuck }
-                    try? await Task.sleep(nanoseconds: 30_000_000_000)
-                    guard !Task.isCancelled else { return }
-                    withAnimation(.easeOut(duration: 0.2)) { wakeWords = nil }
-                }
+                model.pressPower(.on)
             } label: {
                 // The whole ring is the key: the glyph over the words, never cut. "Waking the TV…" with the light running round
-                // it after a press; still asleep 10 s on, it says so (tv-pass-1122).
-                // Asked on by the power key by the Remote's name too: one state, said in both places.
-                let waking = wakeWords == .waking || model.powerAsk?.want == .on, stuck = !waking && wakeWords == .stuck
+                // it from the press until the TV is on, or the note that it isn't.
+                let waking = model.powerAsk?.want == .on
                 Group {
                     GeometryReader { g in
                         let d = min(g.size.width, g.size.height)
                         VStack(spacing: d * 0.04) {
                             Image(systemName: "power").font(.system(size: max(16, d * 0.16), weight: .semibold))
-                            Text(waking ? "Waking the TV…" : stuck ? "Still asleep. Try again" : "Wake the TV")
+                            Text(waking ? "Waking the TV…" : "Wake the TV")
                                 .font(.system(size: max(12, min(20, d * 0.12)), weight: .semibold))
                                 .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
                                 .contentTransition(.opacity)
@@ -1962,6 +2059,7 @@ struct RemoteTab: View {
                     }
                 }
                 .contentShape(Circle())
+                .animation(.easeOut(duration: 0.2), value: waking)
             }
             .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Circle()).accessibilityLabel("Wake the TV")
             .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
@@ -2027,9 +2125,6 @@ struct RemoteTab: View {
     var pad: some View {
         DPad(bare: asleep || away != nil).opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable && !asleep && away == nil)
             .overlay { wake }
-            // Awake, the key's words go with it: put to sleep again within 40 s, it came back saying "Still asleep. Try
-            // again" (gate of 80d0ecb).
-            .onChange(of: wakeShown) { _, shown in if !shown { wakeTimer?.cancel(); wakeWords = nil } }
             .settledAnimation(PictureTurn.curve, value: asleep || away != nil, evenQuiet: true)
     }
     // Only when the music is what's on: a song's player beside a film's was two now-playings on one TV.
@@ -2071,8 +2166,13 @@ struct RemoteTab: View {
         // a frame before anything else moved (gate A on r9, A: remote-cycle 56.205 s).
         .settledAnimation(PictureTurn.curve, value: musicShown, evenQuiet: true)
         .frame(width: grid.width + grid.gap).padding(.horizontal, -grid.gap / 2)
+        // Power pressed with the TV on: dimmed in their places from the press, as they will be once it sleeps, and back
+        // with the note if it doesn't. The pause key and the bar stood bright under "Turning off…" (gate A on r31 and r32).
+        .sleepDim(turningOff)
         .opacity(model.flickHandoff ? 0 : unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
     }
+    // Asked off by Power and not asleep yet.
+    var turningOff: Bool { model.powerAsk?.want == .off }
     // Open flat, the left pane: the picture with what's on written on it and the bar at its foot (as in every posture),
     // the transport under it at its width, the apps at the pane's foot; the room over is shared between the gaps, never
     // one band (gate on 528c3f6). The pane ignores the keyboard: typing, the transport and the apps fade where they are
@@ -2317,13 +2417,23 @@ struct RemoteTab: View {
         let now = TVNow.read(model)
         // Power pressed, what was asked for is what's written, whatever was on ("Turning off…").
         let asked = model.powerAsk?.words != nil
-        let named = ([.video, .music, .starting].contains(now.kind) || asked) && !dark
+        // The television off or on another input with a film still up on the box: the film keeps its name on the dark
+        // picture, over its bar, which stays (designer review 11-10: a film left paused for the PlayStation keeps its bar
+        // and keys, and Play brings the TV back). "On PlayStation 5" in the middle says where the TV is, the name says what
+        // the bar is of. The bar alone, with no name, was a live bar of nothing he could see (gate A on r32, M6).
+        let awayFilm = away != nil && model.videoIsCurrent ? model.status?.session.flatMap { $0.showName.isEmpty ? nil : $0 } : nil
+        let awayLine: String? = awayFilm.flatMap { f in f.episodeLine ?? f.seasonEpisode.map { "S\($0.season) E\($0.episode)" } ?? f.channel }
+        // Away with nothing the reading names: no bar.
+        let bare = away != nil && awayFilm == nil
+        let named = (([.video, .music, .starting].contains(now.kind) || asked) && !dark) || awayFilm != nil
         ZStack {
             if named {
                 // The words change with the picture, not before it: "Heat" and its times were written over the last show's art
                 // while Heat's poster loaded (gate A on r8, A: 21.645 s upright, 26.303 s folded). Held while the picture
                 // waits for its new art (PictureTurn), at most 1.5 s.
-                HeldWords(title: now.title, line: asked ? nil : model.status?.session?.episodeLine ?? now.line)
+                // Away, the same two lines the film had lit (TVNow's), so going dark changes neither.
+                HeldWords(title: awayFilm?.showName ?? now.title,
+                          line: awayFilm != nil ? awayLine : asked ? nil : model.status?.session?.episodeLine ?? now.line)
                 .skipDim(now.kind == .music)
                 .foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 4)
                 .padding(.horizontal, 14).padding(.top, 10)
@@ -2341,6 +2451,13 @@ struct RemoteTab: View {
                     .background(alignment: .bottom) { LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).frame(height: 70) }
                     // Typing, the field takes the bar's place on the picture's foot (gate on 4b26cb8: the title stays).
                     .modifier(AwayWhileTyping())
+                    // The television off or on another input: the bar stays under the film's name (awayFilm, above), and
+                    // goes only when the reading has no name to put with it. Out and back on the turn's curve, in its place
+                    // (nothing under the picture moves for it).
+                    // Turning off, dimmed with the transport's keys (transportRow).
+                    .modifier(TurnOpacity(p: bare ? 0 : turningOff ? Self.dim : 1))
+                    .settledAnimation(PictureTurn.curve, value: bare, evenQuiet: true)
+                    .settledAnimation(PictureTurn.curve, value: turningOff, evenQuiet: true)
             }
             // A song gets its bar on the picture's foot too, as a video does (backlog 5; gate B on r2: no bar for a song on
             // the Remote in any posture). Mint can't be moved from here, so it only shows.
@@ -2359,7 +2476,7 @@ struct RemoteTab: View {
         // ("ple Song", "· Episode Two") for a frame or two (gate A on r7, rc-song and real-rc-a).
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: TVLook.card, style: .continuous))
-        .allowsHitTesting(bar && session && !musicShown)
+        .allowsHitTesting(bar && session && !musicShown && !bare && !turningOff)
         // On the turn's own curve, as the picture and the bar: on a quicker ease-out the words came up a frame ahead of the
         // picture on idle to episode and home to song (gate brief r12, A). The first reading after opening too (evenQuiet).
         .settledAnimation(PictureTurn.curve, value: named, evenQuiet: true)
@@ -2624,7 +2741,7 @@ struct RemoteTab: View {
             Task { await SpeakerStore.shared.loadIfDue() }
             #if os(iOS)
             Self.slowWindows()
-            if !typing { KeyboardWarm.warmSoon() } else { RemoteTyping.shared.retake("opened typing") }
+            if !typing { let model = model; KeyboardWarm.warmSoon(quiet: { !model.staleStatus && !model.turning && model.starting == nil }) } else { RemoteTyping.shared.retake("opened typing") }
             #endif
         }
         // The TV wants text (a search box, a sign-in field has its keyboard up there): the phone's keyboard opens by itself,
@@ -4010,13 +4127,18 @@ struct DiscoverColumn: View {
         // Films or shows and the genre are one key beside the page's name (WatchFilterKey), not three rows in the middle
         // of the shelves; searching is the Search tab's (2026-11-20).
         if store.query.isEmpty { RecentRow(kind: kind) }
-        if store.rows.isEmpty {
+        // The waiting shelves stay until the rows made from the list are on the page, and fade out where the rows fade in
+        // (both on the rows' own animation below). Taken down as the list itself arrived, an update before its rows were
+        // worked out (built), they vanished at once and their space stood empty until the rows had faded in (gate A on r32,
+        // low: open-realshow-upright 12.293-12.83 s).
+        if rows.isEmpty {
             Group {
-                if store.loading { VStack(alignment: .leading, spacing: 22) { ForEach(0..<3, id: \.self) { _ in PlaceholderShelf(headed: true) } } }
+                if store.loading || (!store.rows.isEmpty && !computeRows().isEmpty) { VStack(alignment: .leading, spacing: 22) { ForEach(0..<3, id: \.self) { _ in PlaceholderShelf(headed: true) } } }
                 else if store.failed { ContentUnavailableView("Can’t reach the TV", systemImage: "wifi.exclamationmark", description: Text("Pull down to try again.")) }
                 else { ContentUnavailableView.search }
             }
             .frame(maxWidth: .infinity)
+            .transition(.opacity)
         }
     }
     var body: some View {
@@ -4486,8 +4608,8 @@ final class AmbienceStore {
     private(set) var key: String?
     // The picture before this one, drawn whole under it while it fades in.
     private(set) var under: TVImage?
-    // The picture cleared (nothing on), fading out where it is until it is let go; and which picture is shown, for its
-    // fade in.
+    // The picture cleared (nothing on), faded out where it is until the next one takes its place; and which picture is
+    // shown, for its fade in.
     private(set) var faded = false
     private(set) var shownID = 0
     // The last few, so going back to something played lately needs no fetching.
@@ -4566,14 +4688,14 @@ final class AmbienceStore {
         wanted = nil
         // No withAnimation here (nor in commit): called from a reading's update, it made SwiftUI apply that update in two
         // (gate A on r25, A3). The wall moves these on the picture's curve by itself (Ambience).
+        // The picture stays where it is, faded out, until another takes its place (commit): nothing lets go of it by the
+        // clock. Dropped 0.6 s on by a timer, it was cut out whole whenever the main thread was held that long as the
+        // reading landed (the keyboard's warm-up, 0.84 s, begun 140 ms after it): the timer ran out before the fade's first
+        // frame was drawn, so that frame had the wall at its end and the keys over it darker, while the picture, its words
+        // and the keys' own colour were only starting (gate A on r32, H2: kept-old-film-folded 10.298 s, wall 76 %, keys
+        // 60 %, picture 3 %; log "wall drawn none plain" 6.479 inside "main turn 1150 ms" 6.497; r26 A3 and r31 the same
+        // frame). Upright the warm-up had run before the reading, so the timer fell after the fade and nothing showed.
         under = nil; faded = image != nil; band = nil; key = nil
-        let mine = shownID
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 600_000_000)
-            guard let self, self.shownID == mine, self.faded else { return }
-            var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { self.image = nil; self.faded = false }
-        }
         // Nor kept for the next launch: it opens on the plain wall it closed on.
         #if canImport(UIKit)
         UserDefaults.standard.removeObject(forKey: "ambienceArt"); UserDefaults.standard.removeObject(forKey: "ambienceBand")
@@ -4855,17 +4977,35 @@ struct RemoteAppsKey: View {
     // 3ddc7a8).
     // 1.2 s on, not 0.6: the warm holds the app for 0.9-1.9 s on CI, and at 0.6 s it froze the open Remote's first picture
     // as an empty box (round 3, HOLD 6).
-    static func warmSoon(tries: Int = 8) {
+    // And never over a change of what's on: it holds the main thread for 0.8 to 1.9 s, and 1.2 s after the tab showed is
+    // about when the TV's first reading lands. Folded it began 140 ms after that reading and froze the turn before its
+    // first frame (gate A on r32, H2: kept-old-film-folded, "main stuck 842 ms", the stall's stacks all the keyboard's).
+    // `quiet` (the Remote's: the first reading is in and no turn is held) and half a second of a still screen are waited
+    // for, 8 s at most, so a TV that never answers still gets its keyboard loaded.
+    static func warmSoon(tries: Int = 8, quiet: @escaping @MainActor () -> Bool = { true }) {
         guard !done else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             guard !done, !RemoteField.shared.allowFocus else { return }
             #if os(iOS)
             if UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first == nil {
-                if tries > 0 { warmSoon(tries: tries - 1) }
+                if tries > 0 { warmSoon(tries: tries - 1, quiet: quiet) }
                 return
             }
             #endif
-            warm()
+            Task { @MainActor in
+                let began = Date()
+                while Date().timeIntervalSince(began) < 8, !(quiet() && Stillness.stillFor > 0.5) {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    // He has asked for the keyboard meanwhile: it loads as it comes, and warming now would take it from him.
+                    #if os(iOS)
+                    if done || RemoteField.shared.allowFocus { return }
+                    #endif
+                }
+                #if os(iOS)
+                guard !done, !RemoteField.shared.allowFocus else { return }
+                #endif
+                warm()
+            }
         }
     }
     static func warm() {

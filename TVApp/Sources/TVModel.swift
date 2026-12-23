@@ -757,12 +757,14 @@ final class TVModel {
         // Not known yet: pressed on an old reading, held until the TV's own word says which it means.
         var want: Want?
         var sent: Date?
+        // Held a second with the TV's own word still not in: said, where the answer will be.
+        var slow = false
         var words: String? {
             switch want {
             case .off: return "Turning off…"
             case .on: return "Waking the TV…"
             case .here: return "Switching…"
-            case nil: return nil
+            case nil: return slow ? "Reaching the TV…" : nil
             }
         }
     }
@@ -790,7 +792,19 @@ final class TVModel {
         // Only on a reading from the last few seconds of this visit. Pressed on last night's "Asleep" with the TV on, it sent wake and
         // then said so with the done tap (gate B on r31, B3): held instead, lit, until the first reading, under a second as a rule.
         else if !staleStatus, let s = status, s.online, tvReadAt >= foregroundAt, at.timeIntervalSince(tvReadAt) < 5 { sendPower(Self.powerWant(s), s) }
-        else { PicLog.note("power waits for the TV's own word") }
+        else {
+            PicLog.note("power waits for the TV's own word")
+            // A second on and still waiting: "Reaching the TV…", the flick's own phrase for the same wait, on the picture, the
+            // lip and Status, until the TV's word turns it into what was asked ("Turning off…") or the hold runs out with its
+            // note. The light round the key alone, with no word for 4 to 5 s, read as a press that had done nothing (gate A
+            // on r32, M5: press-lost-upright 27.94-32.55 s, power-kept-upright 14.94-19.78 s).
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, let ask = self.powerAsk, ask.at == at, ask.want == nil, !ask.slow else { return }
+                self.powerAsk?.slow = true
+                PicLog.note("power: Reaching the TV…")
+            }
+        }
         Task { [weak self] in
             while true {
                 guard let self, self.powerAsk?.at == at else { return }

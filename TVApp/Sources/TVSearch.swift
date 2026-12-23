@@ -962,7 +962,10 @@ private struct SearchIdle: View {
                 tryList
             }
         }
-        .animation(.snappy, value: tries)
+        // The titles to try come a moment after the page (Stremio's home): what is under them takes its new place at once,
+        // and they fade in where it was. Eased down, "Recently flicked" was still in that place while "Try searching" faded
+        // in over it, one heading printed on the other (gate A on r32, M3: search-typing-folded 14.98 s).
+        .transaction(value: tries) { $0.animation = nil }
     }
     @ViewBuilder var tryList: some View {
         if !tries.isEmpty {
@@ -981,7 +984,7 @@ private struct SearchIdle: View {
                     .padding(.horizontal, 20)
                 }
             }
-            .transition(.opacity)
+            .transition(.asymmetric(insertion: AnyTransition.opacity.animation(.easeOut(duration: 0.2)), removal: .identity))
         }
     }
     // The first of Stremio's own rows (not Continue watching, which lives on Watch).
