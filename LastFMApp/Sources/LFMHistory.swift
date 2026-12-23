@@ -35,42 +35,56 @@ actor HistoryDB {
     // Both kinds are opened on their first question, on the actor's own thread (#42: the writer opened its file, with its
     // journal and eight indexes to look over, where it was first named, on the main thread inside the launch: 228 samples in
     // HistoryDB.init across run 180's stalls). Nothing can be asked before it is open: every question goes through prepare().
+    // The writer's is opened once for the whole app, and a reader opens only after it (LFMHistoryFile.swift: three opening
+    // together after the app had been ended refused each other's questions, and a refused question read as "0 plays").
     init(reader: Bool = false) { isReader = reader }
     private var opened = false
-    private func openWriter() {
-        opened = true
+    private static let writer: OpaquePointer? = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = Self.url
+        let url = HistoryDB.url
         // The build starts each launch it asks for afresh (-fresh YES), to film the first read.
         if UserDefaults.standard.bool(forKey: "fresh") { for s in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + s) } }
-        var h: OpaquePointer?
-        if sqlite3_open_v2(url.path, &h, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK { db = h }
-        for sql in [
-            "PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL",
-            "CREATE TABLE IF NOT EXISTS plays(uts INTEGER NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, track TEXT NOT NULL, day INTEGER NOT NULL, hour INTEGER NOT NULL, PRIMARY KEY(uts, artist, track)) WITHOUT ROWID",
-            "ALTER TABLE plays ADD COLUMN month INTEGER NOT NULL DEFAULT 0",
-            "CREATE INDEX IF NOT EXISTS plays_artist ON plays(artist, uts)",
-            "CREATE INDEX IF NOT EXISTS plays_day ON plays(day)",
-            "CREATE TABLE IF NOT EXISTS art(artist TEXT NOT NULL, album TEXT NOT NULL, url TEXT NOT NULL, PRIMARY KEY(artist, album)) WITHOUT ROWID",
-            "CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL)",
-            // Phase 2: albums and tracks read as fast as artists (the library, the pages, the charts), and each track's
-            // length as Last.fm gives it, for listening time.
-            "CREATE INDEX IF NOT EXISTS plays_album ON plays(artist, album, uts)",
-            "CREATE INDEX IF NOT EXISTS plays_track ON plays(artist, track, uts)",
-            "CREATE TABLE IF NOT EXISTS durations(artist TEXT NOT NULL COLLATE NOCASE, track TEXT NOT NULL COLLATE NOCASE, secs INTEGER NOT NULL, PRIMARY KEY(artist, track)) WITHOUT ROWID",
-            "CREATE TABLE IF NOT EXISTS filled(artist TEXT NOT NULL, album TEXT NOT NULL, PRIMARY KEY(artist, album)) WITHOUT ROWID",
-        ] { sqlite3_exec(db, sql, nil, nil, nil) }
+        return HistoryFile.openWriter(url.path)
+    }()
+    private func open() {
+        opened = true
+        // A reader waits here until the writer has the file open (Swift makes `writer` once, whoever asks first).
+        let w = Self.writer
+        db = isReader ? HistoryFile.openReader(Self.url.path) : w
+        if db == nil { opened = false; misses += 1 }
+    }
+
+    // Questions this connection could not ask, or that did not run to their end. A screen never reads one as "none":
+    // it asks through `known`, or compares this before and after.
+    private(set) var misses = 0
+    private func miss(_ rc: Int32, _ what: String) { misses += 1; HistoryFile.check(rc, db, String(what.prefix(48))) }
+
+    // The one way to ask when "nothing" and "not known" must not be mixed up: nil if anything asked inside was refused or
+    // cut short (never 0, never an empty list). Everything inside reads the file as it stood at one moment, so a count and
+    // the list it belongs to agree. On any of the three connections:
+    //     let week = await HistoryDB.reader.known { $0.between(from, to) }      // Int?; nil = not known yet
+    private var asking = 0
+    func known<T>(_ ask: (isolated HistoryDB) -> T) -> T? {
+        if !opened { open() }
+        guard db != nil else { return nil }
+        let before = misses
+        let outer = asking == 0
+        if outer, !HistoryFile.exec(db, "BEGIN") { misses += 1; return nil }
+        asking += 1
+        let v = ask(self)
+        asking -= 1
+        if outer, !HistoryFile.exec(db, "COMMIT") { misses += 1; sqlite3_exec(db, "ROLLBACK", nil, nil, nil) }
+        return misses == before ? v : nil
     }
 
     func prepare(_ sql: String) -> OpaquePointer? {
-        if !isReader { if !opened { openWriter() } }
-        else if db == nil {
-            var h: OpaquePointer?
-            if sqlite3_open_v2(Self.url.path, &h, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK { db = h } else { sqlite3_close(h) }
-        }
+        if !opened { open() }
+        guard db != nil else { return nil }
         var s: OpaquePointer?
-        return sqlite3_prepare_v2(db, sql, -1, &s, nil) == SQLITE_OK ? s : nil
+        let rc = sqlite3_prepare_v2(db, sql, -1, &s, nil)
+        if rc != SQLITE_OK { miss(rc, sql); sqlite3_finalize(s); return nil }
+        return s
     }
     func rows(_ sql: String, _ binds: [Any] = [], _ each: (OpaquePointer) -> Void) {
         guard let s = prepare(sql) else { return }
@@ -79,24 +93,38 @@ actor HistoryDB {
             if let n = b as? Int { sqlite3_bind_int64(s, Int32(i + 1), sqlite3_int64(n)) }
             else if let t = b as? String { sqlite3_bind_text(s, Int32(i + 1), t, -1, TRANSIENT) }
         }
-        while sqlite3_step(s) == SQLITE_ROW { each(s) }
+        var rc = sqlite3_step(s)
+        while rc == SQLITE_ROW { each(s); rc = sqlite3_step(s) }
+        // Ended by anything but its last row: what was read is not the answer.
+        if rc != SQLITE_DONE { miss(rc, sql) }
     }
     func text(_ s: OpaquePointer, _ i: Int32) -> String { sqlite3_column_text(s, i).map { String(cString: $0) } ?? "" }
     func int(_ s: OpaquePointer, _ i: Int32) -> Int { Int(sqlite3_column_int64(s, i)) }
 
     func meta(_ k: String) -> String? { var v: String?; rows("SELECT v FROM meta WHERE k=?", [k]) { v = text($0, 0) }; return v }
     func setMeta(_ k: String, _ v: String) {
-        guard let s = prepare("INSERT OR REPLACE INTO meta(k, v) VALUES(?, ?)") else { return }
+        // (A reader keeps nothing: what it worked out is worked out again.)
+        guard !isReader, let s = prepare("INSERT OR REPLACE INTO meta(k, v) VALUES(?, ?)") else { return }
         sqlite3_bind_text(s, 1, k, -1, TRANSIENT); sqlite3_bind_text(s, 2, v, -1, TRANSIENT)
-        sqlite3_step(s); sqlite3_finalize(s)
+        let rc = sqlite3_step(s)
+        if rc != SQLITE_DONE { miss(rc, "meta " + k) }
+        sqlite3_finalize(s)
     }
 
     // A page's plays and their covers, in one transaction. Plays already kept are left as they are.
     @discardableResult func insert(_ rs: [Row]) -> Int {
+        guard !rs.isEmpty else { return 0 }
+        if !opened { open() }
+        guard db != nil, HistoryFile.exec(db, "BEGIN IMMEDIATE") else { misses += 1; return 0 }
+        let added = put(rs)
+        if !HistoryFile.exec(db, "COMMIT") { misses += 1; sqlite3_exec(db, "ROLLBACK", nil, nil, nil); return 0 }
+        return added
+    }
+    // The rows themselves, inside whoever's transaction it is.
+    private func put(_ rs: [Row]) -> Int {
         guard !rs.isEmpty, let p = prepare("INSERT OR IGNORE INTO plays(uts, artist, album, track, day, hour, month) VALUES(?,?,?,?,?,?,?)"),
               let a = prepare("INSERT OR IGNORE INTO art(artist, album, url) VALUES(?,?,?)") else { return 0 }
         defer { sqlite3_finalize(p); sqlite3_finalize(a) }
-        sqlite3_exec(db, "BEGIN", nil, nil, nil)
         var added = 0
         for r in rs {
             sqlite3_reset(p)
@@ -104,30 +132,45 @@ actor HistoryDB {
             sqlite3_bind_text(p, 2, r.artist, -1, TRANSIENT); sqlite3_bind_text(p, 3, r.album, -1, TRANSIENT); sqlite3_bind_text(p, 4, r.track, -1, TRANSIENT)
             let day = LocalDay.key(r.uts)
             sqlite3_bind_int64(p, 5, sqlite3_int64(day)); sqlite3_bind_int64(p, 6, sqlite3_int64(LocalDay.hour(r.uts))); sqlite3_bind_int64(p, 7, sqlite3_int64(LocalDay.month(day)))
-            if sqlite3_step(p) == SQLITE_DONE, sqlite3_changes(db) > 0 { added += 1 }
+            let rc = sqlite3_step(p)
+            if rc == SQLITE_DONE { if sqlite3_changes(db) > 0 { added += 1 } } else { miss(rc, "keep a play") }
             if let u = r.image, !r.album.isEmpty {
                 sqlite3_reset(a)
                 sqlite3_bind_text(a, 1, r.artist, -1, TRANSIENT); sqlite3_bind_text(a, 2, r.album, -1, TRANSIENT); sqlite3_bind_text(a, 3, u, -1, TRANSIENT)
                 sqlite3_step(a)
             }
         }
-        sqlite3_exec(db, "COMMIT", nil, nil, nil)
         return added
     }
 
     // A stretch read again whole from Last.fm: what's kept for it is replaced, so a play he deleted or edited on the
     // website leaves the phone too (function-audit-1214 F3). Returns the change in the count.
+    // Taken out and put back as one change (run 185: they were two, and the last two weeks are read again at every launch,
+    // so a chart or a tile that read between them counted a fortnight with nothing in it: "7 days, 0 plays"). If any part
+    // of it is refused the stretch stays as it was.
     @discardableResult func replace(from: Int, to: Int, with rs: [Row]) -> Int {
-        let before = count()
-        guard let d = prepare("DELETE FROM plays WHERE uts >= ? AND uts <= ?") else { return 0 }
-        sqlite3_bind_int64(d, 1, sqlite3_int64(from)); sqlite3_bind_int64(d, 2, sqlite3_int64(to))
-        sqlite3_step(d); sqlite3_finalize(d)
-        insert(rs)
-        return count() - before
+        if !opened { open() }
+        let before = misses
+        guard let n = HistoryFile.number(db, "SELECT COUNT(*) FROM plays"), HistoryFile.exec(db, "BEGIN IMMEDIATE") else { misses += 1; return 0 }
+        if let d = prepare("DELETE FROM plays WHERE uts >= ? AND uts <= ?") {
+            sqlite3_bind_int64(d, 1, sqlite3_int64(from)); sqlite3_bind_int64(d, 2, sqlite3_int64(to))
+            let rc = sqlite3_step(d)
+            if rc != SQLITE_DONE { miss(rc, "replace a stretch") }
+            sqlite3_finalize(d)
+        }
+        _ = put(rs)
+        guard misses == before, let after = HistoryFile.number(db, "SELECT COUNT(*) FROM plays"), HistoryFile.exec(db, "COMMIT") else {
+            sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+            HistoryFile.say("history: a stretch read again was not kept; it stays as it was")
+            return 0
+        }
+        return after - n
     }
     // What the first read had reached when the app was last open.
     struct Standing: Sendable { var complete = false, pin = 0, total = 0, coveredFrom = Int.max, read = 0; var done: [Bool]?; var years: [Int: Int] = [:] }
-    func standing() -> Standing {
+    // nil when the file didn't answer: never "nothing read yet" (that began a read of his whole history again).
+    func standing() -> Standing? { known { $0.stand() } }
+    private func stand() -> Standing {
         var k = Standing()
         k.complete = meta("complete") == "1"
         k.pin = Int(meta("pin") ?? "") ?? 0
@@ -166,20 +209,22 @@ actor HistoryDB {
         let today = LocalDay.today
         if let raw = meta("canon"), let d = raw.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
            o["day"] as? Int == today, let m = o["months"] as? Int, let n = o["names"] as? [String] { return (m, Set(n)) }
+        let asked = misses
         backfillMonths()
         var months = 0
         rows("SELECT COUNT(DISTINCT month) FROM plays") { months = int($0, 0) }
         var names = Set<String>()
         rows("SELECT artist, COUNT(DISTINCT month) m FROM plays GROUP BY artist HAVING m >= ?", [max(1, Int((Double(months) * share).rounded(.up)))]) { names.insert(text($0, 0)) }
-        if let d = try? JSONSerialization.data(withJSONObject: ["day": today, "months": months, "names": Array(names)]), let s = String(data: d, encoding: .utf8) { setMeta("canon", s) }
+        // Kept for the day only if every part of it was answered.
+        if misses == asked, let d = try? JSONSerialization.data(withJSONObject: ["day": today, "months": months, "names": Array(names)]), let s = String(data: d, encoding: .utf8) { setMeta("canon", s) }
         return (months, names)
     }
     // Plays kept before months were (none on a phone that started with this build), given theirs once.
     func backfillMonths() {
         var missing = 0
         rows("SELECT COUNT(*) FROM plays WHERE month = 0") { missing = int($0, 0) }
-        guard missing > 0 else { return }
-        sqlite3_exec(db, "UPDATE plays SET month = CAST(strftime('%Y', uts, 'unixepoch', 'localtime') AS INTEGER) * 12 + CAST(strftime('%m', uts, 'unixepoch', 'localtime') AS INTEGER) - 1 WHERE month = 0", nil, nil, nil)
+        guard missing > 0, !isReader else { return }
+        if !HistoryFile.exec(db, "UPDATE plays SET month = CAST(strftime('%Y', uts, 'unixepoch', 'localtime') AS INTEGER) * 12 + CAST(strftime('%m', uts, 'unixepoch', 'localtime') AS INTEGER) - 1 WHERE month = 0") { misses += 1 }
     }
     // Artists first heard after a moment, with how much since.
     // Kept for the day too: it reads every artist's first play.
@@ -190,8 +235,9 @@ actor HistoryDB {
             return list.compactMap { e in e.count == 3 ? (e[0] as? String).flatMap { n in (e[1] as? Int).flatMap { f in (e[2] as? Int).map { (n, f, $0) } } } : nil }
         }
         var out: [(String, Int, Int)] = []
+        let asked = misses
         rows("SELECT artist, MIN(uts) f, COUNT(*) c FROM plays GROUP BY artist HAVING f >= ? AND c >= ? ORDER BY c DESC LIMIT 12", [since, minPlays]) { out.append((text($0, 0), int($0, 1), int($0, 2))) }
-        if let d = try? JSONSerialization.data(withJSONObject: ["day": today, "list": out.map { [$0.0, $0.1, $0.2] }]), let s = String(data: d, encoding: .utf8) { setMeta("discoveries", s) }
+        if misses == asked, let d = try? JSONSerialization.data(withJSONObject: ["day": today, "list": out.map { [$0.0, $0.1, $0.2] }]), let s = String(data: d, encoding: .utf8) { setMeta("discoveries", s) }
         return out
     }
 }
@@ -239,7 +285,9 @@ actor HistoryDB {
         running = true
         caughtUp = false
         Task {
-            await load()
+            // The file didn't answer (HistoryDB.standing): nothing is known to have changed, so nothing is told, saved or
+            // read again; what the last launch kept stays on the screens, and the next time the app comes forward asks again.
+            guard await load() else { running = false; return }
             onProgress?()
             if !complete { await firstRead() }
             if complete { await catchUp() }
@@ -250,18 +298,35 @@ actor HistoryDB {
         }
     }
 
-    private func load() async {
+    // Whether the history has been read back to a moment (all of it: from 0), for anything that shows a figure of his:
+    // before it is, the figure is not known, and "0" or "nothing played" would be false.
+    func knows(from: Int) -> Bool { complete || coveredFrom <= from }
+
+    private func load() async -> Bool {
         LaunchLog.mark("history load")
         // Everything read and added up on the database's own thread, then set here in one step (#42: seven trips between it
         // and the main thread, each waiting its turn behind the launch, and thousands of days turned into years in between).
-        let k = await HistoryDB.shared.standing()
+        // Asked again if it is refused (run 185: a refused standing was taken as "nothing read yet", saved, and the whole
+        // history read from Last.fm again, with every figure on Home at 0 meanwhile).
+        var standing: HistoryDB.Standing?
+        for wait in [0.0, 0.5, 2.0] {
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
+            standing = await HistoryDB.shared.standing()
+            if standing != nil { break }
+        }
+        guard let k = standing else {
+            LaunchLog.mark("history not loaded: the file did not answer")
+            HistoryFile.say("history: the file did not answer at launch; left as the last launch knew it")
+            return false
+        }
         complete = k.complete; pin = k.pin; total = k.total
         coveredFrom = k.complete ? 0 : k.coveredFrom
         if let d = k.done { done = d }
         read = k.read
         if k.read > 0 { years = k.years }
         save()
-        LaunchLog.mark("history loaded")
+        LaunchLog.mark("history loaded" + (complete ? "" : coveredFrom == .max ? ", none read yet" : ", part read"))
+        return true
     }
 
     // Off the main thread: two hundred plays a page, up to sixty pages in a re-read (#42).
@@ -341,7 +406,10 @@ actor HistoryDB {
     // One page in: kept, counted, drawn into its year, and the stretch read without a gap moved back if it joins up.
     private func take(_ page: Int, _ rows: [Row]) async {
         let db = HistoryDB.shared
+        // A page the file would not take is not a page read: left for the next start, never a hole called done.
+        let refused = await db.misses
         let added = await db.insert(rows)
+        guard await db.misses == refused else { return }
         read += added
         for r in rows { years[Calendar.current.component(.year, from: Date(timeIntervalSince1970: TimeInterval(r.uts))), default: 0] += 1 }
         guard page - 1 < done.count else { return }
@@ -471,7 +539,18 @@ struct Insights: Sendable, Codable {
     }
     func keep() { if let d = try? JSONEncoder().encode(self) { try? d.write(to: Insights.file, options: .atomic) } }
 
-    static func work(coveredFrom: Int, complete: Bool) async -> Insights {
+    // Whether every one of his last `days` days is read: only then is a week's or a month's figure known (before, a tile
+    // shows its picture and no number: "0" would be false).
+    func knows(days n: Int) -> Bool { complete || (coveredFrom != .max && LocalDay.key(coveredFrom) <= LocalDay.today - n) }
+
+    // nil when the file refused any part of it: what was known before stays (never a week of 0).
+    static func work(coveredFrom: Int, complete: Bool) async -> Insights? {
+        let db = HistoryDB.shared
+        let refused = await db.misses
+        let s = await worked(coveredFrom: coveredFrom, complete: complete)
+        return await db.misses == refused ? s : nil
+    }
+    private static func worked(coveredFrom: Int, complete: Bool) async -> Insights {
         let db = HistoryDB.shared
         var s = Insights(coveredFrom: coveredFrom, complete: complete)
         guard coveredFrom != .max else { return s }

@@ -6,16 +6,21 @@ import ImageIO
 // Something real on screen in the app's first frame (#32: "never black"). Home's own first frame costs the launch most of its
 // time (the views made, their types resolved, the panorama laid out: about a second of main thread on CI, a few hundred ms
 // on his phone), and until it was done the screen was the launch screen's black. Now the first frame is Home as he last
-// saw it: a picture taken as the app goes to the back, kept one per window size, so the posture he opens in gets its own.
+// saw it: a picture taken as he leaves, kept one per window size, so the posture he opens in gets its own.
 // Home is made under it in the next turn of the main thread and the picture fades (WinJS's crossFade, 167 ms) as soon as
 // Home has drawn; its turnstile entrance is left out then, as Home is already there. A size with no picture yet (the first
-// launch, a posture never used) opens as before, entrance and all.
+// launch of a build, a posture never used) opens on Home's own ground alone, made first (PanoramaController, "ground
+// first"; open flat, the Windows 8 ground from LaunchGate), and the title and the tiles come in over it: the platforms'
+// own order, and never a black screen while they are made.
 @MainActor final class LaunchPicture {
     static let shared = LaunchPicture()
     // A picture was shown at this launch: Home comes in whole under it.
     private(set) static var shown = false
     nonisolated private static let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("launch", isDirectory: true)
-    nonisolated private static func file(_ s: CGSize) -> URL { dir.appendingPathComponent("\(Int(s.width.rounded()))x\(Int(s.height.rounded())).jpg") }
+    // One per window size and per build: a picture of another build's Home (its layout as it then was) would be a first frame
+    // that jumps as the real one fades in; the first launch of a new build opens with the entrance instead.
+    nonisolated private static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+    nonisolated private static func file(_ s: CGSize) -> URL { dir.appendingPathComponent("\(Int(s.width.rounded()))x\(Int(s.height.rounded()))-b\(build).jpg") }
     nonisolated private static func decode(_ u: URL) -> CGImage? {
         guard let src = CGImageSourceCreateWithURL(u as CFURL, nil), let raw = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         return ArtStore.ready(raw)
@@ -25,7 +30,10 @@ import ImageIO
     private final class Box: @unchecked Sendable { var url: URL?; var image: CGImage? }
     nonisolated private static let box = Box()
     nonisolated private static let early = DispatchWorkItem(qos: .userInteractive) {
-        let all = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let every = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        // Other builds' pictures are let go.
+        let all = every.filter { $0.lastPathComponent.hasSuffix("-b\(build).jpg") }
+        for u in every where !all.contains(u) { try? FileManager.default.removeItem(at: u) }
         func when(_ u: URL) -> Date { (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
         guard let u = all.max(by: { when($0) < when($1) }) else { return }
         box.image = decode(u); box.url = u
@@ -47,43 +55,148 @@ import ImageIO
 
     // MARK: Taking it
 
-    // As the app goes to the back with Home in front and at rest at its start: the panorama on its first section (or the
-    // W8 hub at its left), nothing scrolled, not editing, no fold under way. Left anywhere else, the last picture stays.
-    func take() {
-        guard let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first, win.bounds.width > 200,
-              let nav = TopBar.navigation(), nav.viewControllers.count == 1, nav.presentedViewController == nil, nav.transitionCoordinator == nil,
-              let home = nav.topViewController?.view, !StartLayout.shared.editing, !PostureStill.shared.isUp, !HomeSwipe.moving, PushTurn.shared.busy == false, PinMenu.shared.open == nil,
-              HomeRest.page == 0, Self.atStart(home, win) else { return }
+    // With Home in front and at rest at its start: the panorama on its first section (or the W8 hub at its left), nothing
+    // scrolled, not editing, no fold under way. Anywhere else, the last picture stays.
+    // Run 185 (both reviews): upright, his main posture, no picture was ever kept ("first frame: no picture yet" on every
+    // launch; folded it worked once in 59). It was taken at one moment only, after the app had gone to the back, where the
+    // system may refuse to draw, behind eleven conditions that said nothing when one of them refused. Now:
+    // - taken as he leaves, while the app is still on the screen (scene inactive), and again in the back only if that failed;
+    // - taken once by itself when Home has come to rest in a posture that has no picture yet (the first opening of a build,
+    //   the first time in a posture), so the second opening has one however he left;
+    // - whatever refuses says so in the launch log ("picture not taken: ...").
+    private var tookAt: (size: CGSize, when: CFTimeInterval)?
+    @discardableResult func take(_ why: String) -> Bool {
+        func no(_ what: String) -> Bool { LaunchLog.mark("picture not taken (\(why)): \(what)"); return false }
+        let wins = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).filter { !$0.isHidden && $0.bounds.width > 200 }
+        guard let win = wins.first(where: \.isKeyWindow) ?? wins.max(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }) else { return no("no window") }
+        // Just taken at this size (leaving: inactive, then the back): once is enough.
+        if let t = tookAt, t.size == win.bounds.size, CACurrentMediaTime() - t.when < 20 { return true }
+        guard let nav = TopBar.navigation() else { return no("no navigation") }
+        guard nav.viewControllers.count == 1 else { return no("a page is open (\(nav.viewControllers.count) deep)") }
+        guard nav.presentedViewController == nil, nav.transitionCoordinator == nil else { return no("a page is on its way") }
+        guard let home = nav.topViewController?.view else { return no("no home") }
+        if StartLayout.shared.editing { return no("start is being edited") }
+        if PostureStill.shared.isUp { return no("a fold is under way") }
+        if HomeSwipe.moving { return no("home is moving") }
+        if PushTurn.shared.busy { return no("a page is turning") }
+        if PinMenu.shared.open != nil { return no("a menu is open") }
+        // The panorama's own section (upright and folded); the Windows 8 hub, wider than tall, is one strip, and whether it
+        // is at its left is read from its scroll below (run 185 O4: no picture of it was ever kept).
+        if win.bounds.width <= win.bounds.height, HomeRest.page != 0 { return no("home rests on section \(HomeRest.page)") }
+        if let s = Self.scrolled(home, win) { return no("scrolled, \(s)") }
         let size = win.bounds.size
         let f = UIGraphicsImageRendererFormat(); f.opaque = true; f.scale = win.screen.scale
         let ok = OkBox()
         let img = UIGraphicsImageRenderer(size: size, format: f).image { _ in ok.v = win.drawHierarchy(in: win.bounds, afterScreenUpdates: false) }
-        guard ok.v, let cg = img.cgImage else { return }
+        guard ok.v, let cg = img.cgImage else { return no("the system would not draw the window") }
+        tookAt = (size, CACurrentMediaTime())
         let task = UIApplication.shared.beginBackgroundTask(withName: "launch picture")
         DispatchQueue.global(qos: .utility).async {
             // A picture that came out black is no picture (the system may refuse to draw once the app is in the back).
             if let p = ArtStore.extract(cg), max(p.average.r, p.average.g, p.average.b) > 0.01, let d = UIImage(cgImage: cg).jpegData(compressionQuality: 0.88) {
                 try? FileManager.default.createDirectory(at: Self.dir, withIntermediateDirectories: true)
                 try? d.write(to: Self.file(size), options: .atomic)
-                LaunchLog.mark("picture kept \(Int(size.width))x\(Int(size.height)) \(d.count / 1024) KB")
+                LaunchLog.mark("picture kept \(Int(size.width))x\(Int(size.height)) \(d.count / 1024) KB (\(why))")
+            } else {
+                LaunchLog.mark("picture not taken (\(why)): it came out black")
+                DispatchQueue.main.async { self.tookAt = nil }
             }
             DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(task) }
         }
+        return true
     }
     private final class OkBox { var v = false }
-    // Every scroll that covers the middle or the left of the screen is at its top left.
-    private static func atStart(_ v: UIView, _ win: UIWindow) -> Bool {
-        if let s = v as? UIScrollView, s.convert(s.bounds, to: win).contains(CGPoint(x: win.bounds.width * 0.3, y: win.bounds.height * 0.75)) {
+    // The first scroll under the middle left of the screen that is not at its start, named; nil when all are. Each way is
+    // looked at only if the scroll can move that way: a list that only scrolls up and down was read as scrolled sideways
+    // whenever it had an inset at its left and no offset to match.
+    private static func scrolled(_ v: UIView, _ win: UIWindow) -> String? {
+        if let s = v as? UIScrollView, !s.isHidden, s.convert(s.bounds, to: win).contains(CGPoint(x: win.bounds.width * 0.3, y: win.bounds.height * 0.75)) {
             let o = s.contentOffset, i = s.adjustedContentInset
-            if o.y + i.top > 2 || o.x + i.left > 2 { return false }
+            let tall = s.contentSize.height + i.top + i.bottom > s.bounds.height + 1, wide = s.contentSize.width + i.left + i.right > s.bounds.width + 1
+            if tall, o.y + i.top > 2 { return String(format: "%.0f down", o.y + i.top) }
+            if wide, o.x + i.left > 2 { return String(format: "%.0f across", o.x + i.left) }
         }
-        return v.subviews.allSatisfy { atStart($0, win) }
+        for c in v.subviews { if let s = scrolled(c, win) { return s } }
+        return nil
+    }
+
+    // Home has come to rest (the launch is over, a fold has ended, Back has come home): if this window size has no picture
+    // yet, one is taken once nothing has been touched for a while. One drawing of the window, once per posture and build.
+    private var settling = false
+    func settle() {
+        guard !settling else { return }
+        settling = true
+        Task { @MainActor in
+            defer { settling = false }
+            for n in 0..<6 {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard UIApplication.shared.applicationState == .active,
+                      let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+                if FileManager.default.fileExists(atPath: Self.file(win.bounds.size).path) { return }
+                // Not under his finger, nor in the first moments after one; and with its covers in (the first two looks wait
+                // for them: a picture of flat squares would be the next opening's first frame).
+                if TouchClock.shared.fingers == 0, Date().timeIntervalSince(TouchClock.shared.lastTouch) > 2,
+                   ArtWait.count == 0 || n >= 2, take("home at rest") { return }
+            }
+        }
     }
 }
 
 // Where Home's panorama rests, for the picture (PanoramaController sets it).
 @MainActor enum HomeRest { static var page = 0 }
+
+// A page owed at launch (a widget's link, a build's pose) is pushed just after Home's first frame (RootView: Home made
+// under a page at launch was offered no size). Run 185 showed what that looked like: Home for up to 0.6 s, then the page,
+// and open flat the page growing out of the top left corner over black for 0.3 s (friends-walk-open 22.30,
+// range-preset-open 9.9). The launch's first frame now stays over all of it until the page is in the stack and every
+// view from it up to the stack is drawn at its own size; then it lets go and the page is there whole.
+@MainActor enum DeepLaunch {
+    // Calls back once the page is whole on the screen (1.5 s at most), with how long it took and whether it was seen
+    // on its way to its size.
+    static func whole(_ done: @escaping (_ ms: Int, _ grew: Bool, _ found: Bool) -> Void) {
+        let t0 = CACurrentMediaTime()
+        Task { @MainActor in
+            var steady = 0, grew = false, found = false
+            while CACurrentMediaTime() - t0 < 1.5, steady < 3 {
+                try? await Task.sleep(nanoseconds: 16_000_000)
+                guard let nav = TopBar.navigation(), nav.viewControllers.count > 1, nav.transitionCoordinator == nil,
+                      let v = nav.topViewController?.view, v.window != nil, v.bounds.width > 100 else { continue }
+                found = true
+                if settled(v, upTo: nav.view) { steady += 1 } else { grew = true; steady = 0 }
+            }
+            done(Int((CACurrentMediaTime() - t0) * 1000), grew, found)
+        }
+    }
+    // Each view from the page up to the stack, and the page's own first layers, shown at the size it has (its
+    // presentation), not on the way to it.
+    private static func settled(_ v: UIView, upTo top: UIView) -> Bool {
+        func at(_ l: CALayer) -> Bool {
+            guard let p = l.presentation() else { return true }
+            return abs(p.bounds.width - l.bounds.width) <= 1 && abs(p.bounds.height - l.bounds.height) <= 1
+        }
+        var u: UIView? = v
+        while let x = u {
+            if !at(x.layer) { return false }
+            if x === top { break }
+            u = x.superview
+        }
+        for a in v.layer.sublayers ?? [] {
+            if !at(a) { return false }
+            for b in a.sublayers ?? [] where !at(b) { return false }
+        }
+        return true
+    }
+}
 #endif
+
+// Covers on their way to the screen (ArtView counts them). While any is, the launch's kept picture of Home stays up
+// (LaunchGate: it showed Home whole, and the live Home under it had flat squares where its covers were still coming), and
+// the warm-ups wait (HubWarm.quiet).
+@MainActor enum ArtWait {
+    private(set) static var count = 0
+    static func begin() { count += 1 }
+    static func end() { count = max(0, count - 1) }
+}
 
 // The app's content, made in the turn after the first frame has gone to the screen; the picture over it until it has drawn.
 struct LaunchGate<C: View>: View {
@@ -91,10 +204,12 @@ struct LaunchGate<C: View>: View {
     @ViewBuilder let content: () -> C
     @State private var up = false
     @State private var over = true
+    // A page is owed at this launch (DeepLaunch): the first frame stays over Home until the page is whole.
+    @State private var deep = false
     var body: some View {
         ZStack {
             if up { content() }
-            if over { picture.transition(.opacity).allowsHitTesting(!up) }
+            if over { picture.transition(.opacity).allowsHitTesting(!up || deep) }
         }
         .onAppear {
             guard !up else { return }
@@ -104,15 +219,24 @@ struct LaunchGate<C: View>: View {
     }
     @ViewBuilder private var picture: some View {
         #if canImport(UIKit)
+        ZStack {
+        // On the way to a page nothing of Home is shown: black under the picture (or alone, with none).
+        if deep || Home.launchedDeep { Color.black.ignoresSafeArea() }
         if !Home.launchedDeep {
             GeometryReader { g in
                 let s = CGSize(width: g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing, height: g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom)
                 if let i = LaunchPicture.shared.image(s) {
                     Image(decorative: i, scale: 1).resizable().interpolation(.none).frame(width: s.width, height: s.height)
                         .offset(x: -g.safeAreaInsets.leading, y: -g.safeAreaInsets.top)
+                } else if s.width > s.height {
+                    // No picture of the Windows 8 home yet (run 185 O4: black until the whole hub was made): its own ground
+                    // in the first frame, the same one the hub then stands on, and its groups enter over it (EnterPage).
+                    // Upright and folded the panorama does the same itself (PanoramaController, "ground first").
+                    W8Background(pans: true)
                 }
             }
             .accessibilityHidden(true)
+        }
         }
         #endif
     }
@@ -122,13 +246,34 @@ struct LaunchGate<C: View>: View {
         LaunchLog.mark(pictured ? "first frame: home as last seen" : "first frame: no picture yet")
         #endif
         var t = Transaction(); t.disablesAnimations = true
+        #if canImport(UIKit)
+        // Read before RootView is made (it takes the link up and clears it).
+        let owed = Home.launchedDeep || Links.shared.go != nil
+        withTransaction(t) { up = true; deep = owed }
+        #else
         withTransaction(t) { up = true }
+        #endif
         mounted()
         #if canImport(UIKit)
+        if owed {
+            DeepLaunch.whole { ms, grew, found in
+                LaunchLog.mark("page whole after \(ms) ms" + (found ? "" : " (none found)") + (grew ? ", seen growing under the first frame" : "") + ": first frame lets go")
+                withAnimation(.linear(duration: W8.crossFade)) { over = false } completion: { LaunchPicture.shared.letGo() }
+            }
+            return
+        }
+        // A posture with no picture yet gets one once Home has come to rest (LaunchPicture.settle).
+        LaunchPicture.shared.settle()
         guard pictured else { withTransaction(t) { over = false }; return }
         FirstFrames.shared.after {
-            LaunchLog.mark("home drawn, picture fades")
-            withAnimation(.linear(duration: W8.crossFade)) { over = false } completion: { LaunchPicture.shared.letGo() }
+            // Home has drawn; its covers too before the picture goes (1.2 s at most, and never once he has touched it): the
+            // picture showed them all, and the live Home's came in as flat squares for a moment under it (run 185).
+            Task { @MainActor in
+                let t0 = CACurrentMediaTime()
+                while ArtWait.count > 0, CACurrentMediaTime() - t0 < 1.2, TouchClock.shared.fingers == 0 { try? await Task.sleep(nanoseconds: 33_000_000) }
+                LaunchLog.mark("home drawn, picture fades" + (CACurrentMediaTime() - t0 > 0.05 ? String(format: " (its covers after %.0f ms)", (CACurrentMediaTime() - t0) * 1000) : ""))
+                withAnimation(.linear(duration: W8.crossFade)) { over = false } completion: { LaunchPicture.shared.letGo() }
+            }
         }
         #else
         over = false

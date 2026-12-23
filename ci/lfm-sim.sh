@@ -260,7 +260,7 @@ hitches() {
   cp "$c/Library/Caches/hitches.txt" dist/hitches-$1.txt 2>/dev/null || echo "no hitch log: $1"
   # What the main thread was doing in each stall (LFMStalls.swift), named later by ci/lfm-stall-stacks.py.
   cp "$c/Library/Caches/stalls.txt" dist/stalls-$1.txt 2>/dev/null || true
-  # The launch's own steps (LaunchLog): app init, the first frame and what it showed, home drawn, the types resolved.
+  # The launch's own steps (LaunchLog): app init, the first frame and what it showed, home drawn.
   cp "$c/Library/Caches/launch-log.txt" dist/launch-$1.txt 2>/dev/null || true
 }
 
@@ -297,6 +297,14 @@ film() {
       edgeslow) $D "$DEVICE" drag ${EX:-0.01} 0.5 0.85 0.5 2.5 || echo "drag failed";;
       # Closed and opened again, as he does: the second opening is the one that must be whole in its first frame.
       relaunch) xcrun simctl terminate "$DEVICE" $APP || true; sleep 1; xcrun simctl launch "$DEVICE" $APP -launchLog YES -hitchLog YES "$@";;
+      # Closed and opened again without the film's own -startReset (which would give Start back its first tiles): what he
+      # changed on Start before the app closed has to be there when it opens (a pin made from nothing, run 185 #9).
+      reopen) xcrun simctl terminate "$DEVICE" $APP || true; sleep 1
+        local keep=() skip=0 a; for a in "$@"; do
+          if [ $skip = 1 ]; then skip=0; continue; fi
+          if [ "$a" = "-startReset" ]; then skip=1; continue; fi
+          keep+=("$a"); done
+        xcrun simctl launch "$DEVICE" $APP -launchLog YES -hitchLog YES ${keep[@]+"${keep[@]}"};;
       # Gone to the back, as he leaves it: another app in front for two seconds (the app keeps its picture of home for the
       # next launch, LFMLaunch.swift; a terminate alone never puts it in the back), then the Home Screen.
       away) xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null 2>&1; sleep 3; xcrun simctl terminate "$DEVICE" com.apple.Preferences > /dev/null 2>&1;;
