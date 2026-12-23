@@ -191,7 +191,10 @@ struct MusicTab: View {
     static let topID = "music.top"
     // From the player's top to the foot of what the page shows: the cover takes what the names, bar and keys leave of it
     // (2026-11-21: a 280 pt cover inset in a 336 pt column was "terrible"). 0 while not yet measured.
-    var coverRoom: CGFloat { visibleBottom > 0 && stackTop > 0 ? visibleBottom - stackTop : seen }
+    // Less the key under the player when it's there ("Show the song on the TV", with Mint behind another app), so the key
+    // stays on the first screen with the player rather than under the tab bar.
+    var coverRoom: CGFloat { visibleBottom > 0 && stackTop > 0 ? visibleBottom - stackTop - (showsOnTVKey ? 58 : 0) : seen }
+    var showsOnTVKey: Bool { !model.staleStatus && model.status?.app != MediaSource.mint.pkg && model.nowMusic != nil }
     // The song's cover, the one picture both as the player's and as Up next's thumbnail: its size, corner and shadow change
     // with the layout's move, never a second copy.
     func songCover(_ m: TVStatus.Music, queue q: Bool) -> some View {
@@ -234,7 +237,7 @@ struct MusicTab: View {
     // Brings Mint's screen for this song to the front of the TV; it sends nothing, the song is already the TV's.
     @ViewBuilder var showOnTV: some View {
         // Only once the TV has said what's in front: from the kept reading it showed for a moment and went (gate A on r7).
-        if !model.staleStatus, model.status?.app != MediaSource.mint.pkg, model.nowMusic != nil {
+        if showsOnTVKey {
             Button { model.tick(); model.post("music-now") } label: { Label("Show the song on the TV", systemImage: "tv") }
                 .font(.footnote.weight(.medium)).foregroundStyle(.secondary).frame(minHeight: 44)
         }
@@ -585,7 +588,19 @@ private struct MusicVisible: ViewModifier {
     @Binding var atTop: Bool
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY - $0.safeAreaInsets.bottom } action: { y in if abs(bottom - y) > 1 { bottom = y } }
+            // The scroll view's frame already stops at the tab bar's top (open upright) or the home indicator's strip
+            // (folded), and its bottom inset is the room under that frame: taken off the frame's foot as well, the page's
+            // foot came out 83 pt above the tab bar upright and 34 pt short folded, and the cover that much smaller than
+            // the page allows, with the room left empty under the keys (r35's own log: "music foot y=868 inset=83", the
+            // window's foot 951; folded "y=644 inset=34", the window's 678; Richard, 2026-11-21: the cover "as large as
+            // the column and the screen allow"). Only the part of the inset that lies inside the frame comes off.
+            .onGeometryChange(for: CGSize.self) { CGSize(width: $0.frame(in: .global).maxY, height: $0.safeAreaInsets.bottom) } action: { v in
+                var y = v.width - v.height
+                #if canImport(UIKit)
+                if let w = MusicFoot.window?.bounds.maxY, w > 0 { y = min(v.width, w - v.height) }
+                #endif
+                if abs(bottom - y) > 1 { bottom = y }
+            }
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 2 } action: { _, t in if atTop != t { atTop = t } }
     }
 }

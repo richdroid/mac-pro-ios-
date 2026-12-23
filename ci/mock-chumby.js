@@ -315,32 +315,103 @@ const homeStill = paint(960, 540, (x, y) => {
 });
 const pictures = { wide: png(284, 160, [200, 40, 60], [240, 150, 40]), square: png(160, 160, [230, 230, 240], [120, 200, 240]), poster: png(234, 352, [40, 70, 120], [220, 120, 70]), art: png(300, 300, [190, 40, 120], [30, 90, 200]) };
 const tvBase = 'http://127.0.0.1:9002';
+// Covers of our own, painted here (no film's or record's art): six kinds of picture, light and dark, busy and plain, chosen
+// and coloured by the name they are asked for, at a poster's, a still's or a record's shape. So a row of cards, a title
+// page and the wall behind them can be judged as they will look with real covers, not on one gradient (12-23).
+const hashOf = s => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+const hsl = (h, s, l) => { h = ((h % 360) + 360) % 360 / 360; const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q, f = t => { t = (t + 1) % 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; }; return [f(h + 1 / 3) * 255, f(h) * 255, f(h - 1 / 3) * 255]; };
+const mixc = (a, b, t) => { t = Math.max(0, Math.min(1, t)); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; };
+const painted = {};
+const coverSize = { poster: [280, 420], art: [300, 300], square: [300, 300], still: [400, 225] };
+const cover = (w, h, seed) => {
+  const key = w + 'x' + h + ':' + seed; if (painted[key]) return painted[key];
+  const k = hashOf(seed), style = k % 6, hue = (k >>> 5) % 360, r = ((k >>> 14) & 255) / 255, m = Math.min(w, h), A = w / h;
+  const rnd = n => { const v = Math.sin(n * 12.9898 + (k % 997)) * 43758.5453; return v - Math.floor(v); };
+  const near = (x, y, cx, cy, rad) => (x - cx * w) ** 2 + (y - cy * h) ** 2 < (rad * m) ** 2;
+  const light = style === 1 || style === 4;
+  const at = (x, y) => {
+    const u = x / w, v = y / h;
+    if (style === 0) {  // a town at night: dark, busy
+      const c = Math.floor(u * 9), top = 1 - (0.22 + 0.45 * rnd(c));
+      if (v > top) {
+        const fx = (u * 9) % 1, row = Math.floor(y / (h * 0.028));
+        if (((fx > 0.2 && fx < 0.4) || (fx > 0.6 && fx < 0.8)) && row % 2 === 0 && rnd(c * 31 + row) > 0.45) return [250, 212, 120];
+        return hsl(hue, 0.3, 0.05 + 0.03 * (c % 3));
+      }
+      if (near(x, y, 0.72, 0.2, 0.09)) return [240, 235, 212];
+      return mixc(hsl(hue, 0.5, 0.1), hsl(hue + 40, 0.6, 0.34), v);
+    }
+    if (style === 1) {  // a sun over hills: light, plain
+      let c = near(x, y, 0.5, 0.38, 0.22) ? hsl(hue + 20, 0.9, 0.56) : mixc(hsl(hue, 0.7, 0.88), hsl(hue + 30, 0.8, 0.72), v);
+      for (let i = 0; i < 3; i++) if (v > 0.56 + 0.12 * i + 0.05 * Math.sin(u * (4 + i * 2) + i * 2 + r * 6)) c = hsl(hue + 180, 0.35, 0.46 - 0.12 * i);
+      return c;
+    }
+    if (style === 2) {  // bold bands: busy, bright
+      const b = Math.floor((u * A + v) * 4 + r * 3) % 3;
+      return b === 0 ? hsl(hue, 0.75, 0.5) : b === 1 ? hsl(hue + 140, 0.7, 0.6) : [245, 240, 230];
+    }
+    if (style === 3) {  // a figure on a plain field: dark, plain
+      if (near(x, y, 0.5, 0.4, 0.13) || ((x - 0.5 * w) / (0.3 * w)) ** 2 + ((y - 0.8 * h) / (0.24 * h)) ** 2 < 1) return hsl(hue + 30, 0.6, 0.62);
+      return mixc(hsl(hue, 0.45, 0.18), hsl(hue, 0.5, 0.32), v);
+    }
+    if (style === 4) {  // a boat on the sea: light
+      if (v < 0.5) {
+        if (y > 0.3 * h && Math.abs(x - 0.35 * w) < (y - 0.3 * h) * 0.35 * A + 1 && y < 0.47 * h) return [252, 252, 252];
+        if (y >= 0.47 * h && Math.abs(x - 0.35 * w) < 0.08 * w) return [70, 44, 40];
+        return mixc([236, 243, 250], hsl(hue, 0.5, 0.8), v * 2);
+      }
+      const band = Math.floor((v - 0.5) * 14 + 0.6 * Math.sin(u * 10 + Math.floor((v - 0.5) * 14)));
+      return hsl(200 + hue % 40, 0.6, 0.36 + 0.05 * (((band % 3) + 3) % 3));
+    }
+    const ring = Math.floor(Math.hypot(x - 0.3 * w, y - 0.65 * h) / m * 9);  // rings: dark, busy
+    return ring % 2 ? hsl(hue + ring * 18, 0.7, 0.5) : hsl(hue, 0.4, 0.12);
+  };
+  return painted[key] = paint(w, h, (x, y) => {
+    let c = at(x, y);
+    // A poster's lettering, as two bars at its foot (no words): pale on a dark cover, dark on a light one.
+    if (h > w) { const u = x / w, v = y / h, ink = light ? [30, 30, 40] : [250, 250, 250];
+      if (v > 0.86 && v < 0.888 && u > 0.1 && u < 0.4 + 0.45 * r) c = mixc(c, ink, 0.9); else if (v > 0.906 && v < 0.922 && u > 0.1 && u < 0.42) c = mixc(c, ink, 0.6); }
+    return [c[0], c[1], c[2], 255];
+  });
+};
+const posterFor = t => tvBase + '/poster.png?n=' + encodeURIComponent(t), artFor = t => tvBase + '/art.png?n=' + encodeURIComponent(t), stillFor = t => tvBase + '/still.png?n=' + encodeURIComponent(t);
+// After the three rows every scene has had: a full row with long and short names in it, and a row with nothing in it.
+const tvMoreRows = [
+  { title: 'New and notable', items: ['Io', 'The Long Goodbye of the Last Lighthouse Keeper on the Northern Shore', 'Late Train', 'Night Harbour', 'A Quiet Valley in Winter', 'Up North', 'Paper Town', 'The Glass Orchard', 'Seven Bridges', 'Ash', 'An Unreasonably Long Title That Goes On and Then Some More', 'Low Tide', 'Signal', 'The Cartographer’s Daughter']
+    .map((t, n) => ({ title: t, subtitle: `${2011 + n} · ★ ${(6.1 + (n * 7 % 30) / 10).toFixed(1)}`, art: posterFor(t), id: 'tt88800' + (10 + n), kind: n % 4 === 3 ? 'series' : 'movie', about: n % 2 ? 'A made-up film.' : 'A made-up film about a long night on the coast, a borrowed car and three people who each think the other two know the way home. It runs a little long, and the description does too, so that the page shows what a real one looks like when it wraps over several lines.' })) },
+  { title: 'From your list', items: [] }];
+
 // Mint's queue as the mock holds it (see /api/tv/queue-op): 242 songs, the first dozen with real names.
 const mockQueue = ['Lazy Days', 'To the Moon', 'Orinoco Flow', 'Sail Away', 'Evening Falls', 'Anywhere Is', 'Caribbean Blue', 'Book of Days', 'Only Time', 'Wild Child', 'Storms in Africa', 'Exile']
-  .map((title, i) => ({ id: 'i.' + (1000 + i), title, artist: i % 2 ? 'Smokepurpp' : 'Enya', album: 'Sample Album', art: tvBase + '/art.png', duration_ms: 200000 }))
-  .concat(Array.from({ length: 230 }, (_, i) => ({ id: 'i.' + (2000 + i), title: 'Queued Song ' + (i + 1), artist: 'Sample Artist', album: 'Sample Album', art: tvBase + '/art.png', duration_ms: 190000 })));
+  .map((title, i) => ({ id: 'i.' + (1000 + i), title, artist: i % 2 ? 'Smokepurpp' : 'Enya', album: 'Sample Album', art: artFor(title), duration_ms: 200000 }))
+  .concat(Array.from({ length: 230 }, (_, i) => ({ id: 'i.' + (2000 + i), title: 'Queued Song ' + (i + 1), artist: 'Sample Artist', album: 'Sample Album', art: artFor('q' + i % 6), duration_ms: 190000 })));
 const mockModes = { shuffle: 0, repeat: 0 };
 const mockQueue0 = JSON.stringify(mockQueue);
 const tvApps = [['com.codex.musicwebtv', 'Mint Music', 1], ['com.mint.letterboxd', 'Letterboxd', 1], ['com.stremio.one', 'Stremio', 1], ['com.google.android.youtube.tv', 'YouTube', 1], ['com.google.android.youtube.tvmusic', 'YouTube Music', 1], ['com.netflix.ninja', 'Netflix', 1], ['com.plexapp.android', 'Plex', 1], ['com.apple.atve.androidtv.appletv', 'Apple TV', 1], ['com.android.tv.settings', 'Settings', 1], ['com.google.android.play.games', 'Google Play Games', 1], ['flar2.homebutton', 'Button Mapper', 1]];
 const tvStatus = JSON.stringify({ online: true, screen: 'on', app: 'com.stremio.one', volume: 12, volumeMax: 25,
-  music: { title: 'Sample Song', artist: 'Sample Artist', album: 'Sample Album', art: tvBase + '/art.png', playing: true, position: 40000, duration: 180000, sampledAt: Date.now() },
+  music: { title: 'Sample Song', artist: 'Sample Artist', album: 'Sample Album', art: artFor('Sample Song'), playing: true, position: 40000, duration: 180000, sampledAt: Date.now() },
   apps: tvApps.map(([pkg, name, wide]) => ({ pkg, name, hasIcon: true, wide: !!wide })) });
-const film = (t, more) => ({ film_slug: t.toLowerCase().replace(/[ ,]+/g, '-'), film_title: t, film_year: '1971', poster_url: tvBase + '/poster.png', ...more });
+const film = (t, more) => ({ film_slug: t.toLowerCase().replace(/[ ,]+/g, '-'), film_title: t, film_year: '1971', poster_url: posterFor(t), ...more });
 const tvFilms = JSON.stringify({ signedIn: true,
   watchlist: ['Dirty Harry', 'Chinatown', 'Heat', 'Alien', 'Ran', 'Klute', 'Thief', 'Le Samourai'].map(t => film(t, { friends_count: '4', friends_rating_avg: '3.5' })),
   friends: ['Battle Heater', 'Paris, Texas', 'Ran', 'Vertigo', 'Stalker', 'Tampopo', 'Ikiru', 'Paris, Texas'].map(t => film(t, { friend_name: 'a friend', rating: '4.0' })) });
-const tvMint = JSON.stringify({ rows: ['Recently played', 'Made for you', 'New releases'].map(title => ({ title, items: ['Sample Album', 'Another Album', 'Third Album', 'Fourth Album'].map(t => ({ title: t, subtitle: 'Sample Artist', art: tvBase + '/art.png', id: 'https://music.apple.com/us/album/' + title + t, kind: 'album' })) })) });
+const tvMint = JSON.stringify({ rows: ['Recently played', 'Made for you', 'New releases'].map(title => ({ title, items: ['Sample Album', 'Another Album', 'Third Album', 'Fourth Album'].map(t => ({ title: t, subtitle: 'Sample Artist', art: artFor(t), id: 'https://music.apple.com/us/album/' + title + t, kind: 'album' })) })) });
 // Continue watching leads with a YouTube video left half-watched on the TV, as the Mac sends it (kind youtube, a wide still,
 // the second to resume from), ahead of Stremio's own.
 const tvYouTubeCard = { title: 'A sample video that goes on a bit', subtitle: '1 h 20 min left · Sample Channel', art: tvBase + '/api/tv/shot', id: 'dQw4w9WgXcQ', kind: 'youtube', resume: 754, progress: 0.4 };
-const tvStremio = JSON.stringify({ rows: ['Continue watching', 'Popular movies', 'Popular series'].map(title => ({ title, items: [...(title === 'Continue watching' ? [tvYouTubeCard] : []), ...['Heat', 'Alien', 'Chinatown', 'Thief', 'Collateral', 'Ronin', 'Sorcerer'].map((t, n) => ({ title: t, subtitle: title === 'Continue watching' ? `Continue · ${85 - 11 * n}m left` : '1995 · ★ 8.3', art: tvBase + '/poster.png', id: (title === 'Popular series' ? 'tt123456' : 'tt765432') + n, kind: title === 'Popular series' ? 'series' : 'movie', progress: title === 'Continue watching' ? +(1 - (85 - 11 * n) / 170).toFixed(3) : t === 'Alien' ? 0.4 : undefined, about: 'A sample description of the film.' }))] })) });
+const tvStremio = JSON.stringify({ rows: ['Continue watching', 'Popular movies', 'Popular series'].map(title => ({ title, items: [...(title === 'Continue watching' ? [tvYouTubeCard] : []), ...['Heat', 'Alien', 'Chinatown', 'Thief', 'Collateral', 'Ronin', 'Sorcerer'].map((t, n) => ({ title: t, subtitle: title === 'Continue watching' ? `Continue · ${85 - 11 * n}m left` : '1995 · ★ 8.3', art: posterFor(t), id: (title === 'Popular series' ? 'tt123456' : 'tt765432') + n, kind: title === 'Popular series' ? 'series' : 'movie', progress: title === 'Continue watching' ? +(1 - (85 - 11 * n) / 170).toFixed(3) : t === 'Alien' ? 0.4 : undefined, about: n ? 'A sample description of the film.' : 'A made-up film about a long night in a big city: a careful man who plans everything, another who never lets go, and the hours in which each works out what the other will do next. The description runs on for a few lines, as a real one does, so that the page shows how it reads closed and opened.' }))] })).concat(tvMoreRows) });
+// Painted ahead, one at a time between requests, so the first page that asks for a row of them isn't kept waiting on
+// the painting (about a tenth of a second each).
+{ const ahead = [...new Set((tvStremio + tvFilms + tvMint + mockQueue0.slice(0, 4000)).match(/\/(poster|art|still)\.png\?n=[^"]*/g) || [])];
+  const next = () => { const u = ahead.shift(); if (!u) return; const m = /^\/(\w+)\.png\?n=(.*)$/.exec(u), [w, h] = coverSize[m[1]]; cover(w, h, m[1] + ':' + decodeURIComponent(m[2])); setImmediate(next); };
+  setImmediate(next); }
 // A TV with a player open, for the shots of what the app shows then. Asked for by putting /stremio or /youtube in front
 // of the address, so every other shot gets the same answers as before.
 const tvScene = scene => {
   const v = JSON.parse(tvStatus), now = Date.now();
-  if (scene === 'stremio') { v.app = 'com.stremio.one'; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Sample Series', 'S1E2 Episode 2'], position: 1260000, sampledAt: now, duration: 3480000, canSeek: true, art: tvBase + '/poster.png' }; }
+  if (scene === 'stremio') { v.app = 'com.stremio.one'; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Sample Series', 'S1E2 Episode 2'], position: 1260000, sampledAt: now, duration: 3480000, canSeek: true, art: posterFor('Sample Series') }; }
   // A film nearly over, for Start over and for skips still on their way.
-  if (scene === 'ending') { v.app = 'com.stremio.one'; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Heat'], position: 7600000, sampledAt: now, duration: 8000000, canSeek: true, art: tvBase + '/poster.png' }; }
+  if (scene === 'ending') { v.app = 'com.stremio.one'; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Heat'], position: 7600000, sampledAt: now, duration: 8000000, canSeek: true, art: posterFor('Heat') }; }
   // The Mac looks a YouTube video up by its title and sends its still as the session's art, and its length.
   if (scene === 'youtube') { v.app = 'com.google.android.youtube.tv'; v.session = { pkg: 'com.google.android.youtube.tv', playing: true, description: ['A sample video', 'Sample Channel'], position: 95000, sampledAt: now, duration: 600000, canSeek: false, art: tvBase + '/api/tv/shot' }; }
   return JSON.stringify(v);
@@ -435,7 +506,7 @@ function tvRoute(q, s) {
   }
   // The TV's settings and its apps, for Settings' pages (TV settings, Apps on the TV).
   if (q.url === '/api/tv/manage') { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ settings: { sleep_after: 3600000, screensaver_after: 600000, animations: 0.5, cec_auto_off: 1 }, volume: 8, volumeMax: 15, canArrange: true, apps: tvApps.filter(a => a[0] !== 'com.google.android.play.games').map((a, i) => ({ pkg: a[0], name: a[1], hasIcon: true, wide: true, removable: !['com.codex.musicwebtv', 'com.android.tv.settings', 'flar2.homebutton'].includes(a[0]), row: 'APPS' })) })); }
-  if (q.url.startsWith('/api/tv/stremio-meta')) { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ about: 'A sample series, for the screenshot.', episodes: [1, 2, 3, 4].flatMap(n => [1, 2, 3].map(season => ({ id: 'tt1234567:' + season + ':' + n, season, episode: n, name: n % 2 ? 'Episode ' + n : 'Episode ' + n + ': The One Where Everybody Finally Comes Home for the Long Weekend', thumb: tvBase + '/still.png', runtime: 21 + (n % 3), overview: 'A made-up afternoon goes sideways when the family visits.' }))) })); }
+  if (q.url.startsWith('/api/tv/stremio-meta')) { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ about: 'A sample series, for the screenshot.', episodes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].flatMap(n => [1, 2, 3, 4, 5, 6, 7, 8, 9].filter(season => n <= (season % 3 ? 10 : 6)).map(season => ({ id: 'tt1234567:' + season + ':' + n, season, episode: n, name: n % 2 ? 'Episode ' + n : 'Episode ' + n + ': The One Where Everybody Finally Comes Home for the Long Weekend', thumb: stillFor(season * 100 + n), runtime: 21 + (n % 3), overview: 'A made-up afternoon goes sideways when the family visits.' }))) })); }
   // Mint's queue and the phone's edits to it (Mint 0.9.109): a list kept here, so a film of a drag, a swipe and a jump
   // shows the list changing as the real one does. The play modes too.
   if (q.url === '/api/tv/queue-reset') { mockQueue.splice(0, mockQueue.length, ...JSON.parse(mockQueue0)); mockModes.shuffle = 0; mockModes.repeat = 0; s.setHeader('content-type', 'application/json'); return s.end('{"ok":true}'); }
@@ -466,12 +537,12 @@ function tvRoute(q, s) {
       lyrics: { status: '', synced: true, line: 3, lines: words.map((w, i) => [25000 + i * 5000, 30000 + i * 5000, w]) },
       queue: { remaining: mockQueue.length, items: mockQueue.slice(0, 12) } }));
   }
-  if (q.url.startsWith('/api/tv/recs')) { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ films: ['Rope', 'Match Point', 'Blue Velvet', 'Klute'].map(title => ({ title, year: '1990', slug: title.toLowerCase(), imdb: 'tt1234567', art: tvBase + '/poster.png', why: 'Because you liked Heat' })) })); }
+  if (q.url.startsWith('/api/tv/recs')) { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ films: ['Rope', 'Match Point', 'Blue Velvet', 'Klute'].map(title => ({ title, year: '1990', slug: title.toLowerCase(), imdb: 'tt1234567', art: posterFor(title), why: 'Because you liked Heat' })) })); }
   // A search for the show on the TV finds it, as the real catalogue would (the app looks a series up by name when its
   // rows don't carry it).
   if (q.url.startsWith('/api/tv/stremio') && /sample\+?%20?series|sample series/i.test(decodeURIComponent(q.url.replace(/\+/g, ' ')))) {
     s.setHeader('content-type', 'application/json');
-    return s.end(JSON.stringify({ rows: [{ title: 'Series', items: [{ title: 'Sample Series', subtitle: '2 seasons', art: tvBase + '/poster.png', id: 'tt1234567', kind: 'series' }] }] }));
+    return s.end(JSON.stringify({ rows: [{ title: 'Series', items: [{ title: 'Sample Series', subtitle: '2 seasons', art: posterFor('Sample Series'), id: 'tt1234567', kind: 'series' }] }] }));
   }
   // The app says Continue watching is on screen (r27: asked for, but never applied, open).
   // What a held card sends from a shelf (the tv-flick shelf films): logged beside the app's own word of where it is.
@@ -498,9 +569,9 @@ function tvRoute(q, s) {
   }
   // Sending to the TV takes a moment there, so the waiting can be seen.
   if (q.method === 'POST' && /play-stream|stremio-open|mint-open/.test(q.url)) { s.setHeader('content-type', 'application/json'); return setTimeout(() => s.end('{"ok":true}'), 3000); }
-  if (q.url === '/poster.png' || q.url === '/art.png' || q.url === '/square.png') { s.setHeader('content-type', 'image/png'); return s.end(pictures[q.url.slice(1, -4)]); }
+  { const m = /^\/(poster|art|square|still)\.png(?:\?n=(.*))?$/.exec(q.url); if (m) { s.setHeader('content-type', 'image/png'); const [w, h] = coverSize[m[1]]; return s.end(cover(w, h, m[1] + ':' + decodeURIComponent(m[2] || ''))); } }
   // An episode's own still, wide as a real one is (the episodes' rows, the Remote's and Playing's picture of one).
-  if (q.url === '/still.png') { s.setHeader('content-type', 'image/png'); return s.end(pictures.wide); }
+  
   s.setHeader('content-type', 'application/json');
   s.end(q.url === '/api/tv/status' ? tvStatus : q.url === '/api/tv/letterboxd' ? tvFilms : '{"ok":true}');
 }
@@ -1027,7 +1098,7 @@ function tvPose(q, s) {
       const v = JSON.parse(tvStatus);
       if (/^raway/.test(scene)) {
         delete v.music; v.app = 'com.stremio.one';
-        v.session = { pkg: 'com.stremio.one', playing: false, description: ['Heat'], position: 3000000, sampledAt: now, duration: 10200000, canSeek: true, art: tvBase + '/poster.png' };
+        v.session = { pkg: 'com.stremio.one', playing: false, description: ['Heat'], position: 3000000, sampledAt: now, duration: 10200000, canSeek: true, art: posterFor('Heat') };
         v.cec = st.here ? { enabled: true, tv: 'on', input: 'box', brand: 'Sony' } : st.unknown ? { enabled: true, tv: 'on', input: '', brand: 'Sony' } : { enabled: true, tv: 'on', input: 'other', source: 'PlayStation 5', brand: 'Sony' };
       } else if (scene === 'rwakecec') {
         delete v.music; v.app = 'com.google.android.tvlauncher';
@@ -1037,7 +1108,7 @@ function tvPose(q, s) {
       } else if (/^r(power|seeklost)/.test(scene)) {
         delete v.music;
         if (st.home) { v.app = 'com.google.android.tvlauncher'; if (st.asleep) v.screen = 'asleep'; }
-        else { v.app = 'com.stremio.one'; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Heat'], position: 3000000 + (now - st.began), sampledAt: now, duration: 10200000, canSeek: true, art: tvBase + '/poster.png' }; }
+        else { v.app = 'com.stremio.one'; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Heat'], position: 3000000 + (now - st.began), sampledAt: now, duration: 10200000, canSeek: true, art: posterFor('Heat') }; }
       } else if (scene === 'rsongend') {
         st.first = st.first || now;
         v.app = 'com.google.android.tvlauncher';
@@ -1095,7 +1166,7 @@ function tvPose(q, s) {
     const words = [...verse, ...verse, ...verse, 'And the last line, on its own'];
     return json({ ok: true, title: 'Sample Song', artist: 'Sample Artist', album: 'Sample Album', playing: true, position_ms: 40000, duration_ms: 180000, airplay: false, asked_at: Date.now(),
       lyrics: { status: '', synced: false, lines: words.map(w => [0, 0, w]) },
-      queue: { remaining: 7, items: ['Next Song', 'Another Song', 'Third Song'].map(title => ({ title, artist: 'Sample Artist', album: 'Sample Album', duration_ms: 200000, art: tvBase + '/art.png' })) } });
+      queue: { remaining: 7, items: ['Next Song', 'Another Song', 'Third Song'].map(title => ({ title, artist: 'Sample Artist', album: 'Sample Album', duration_ms: 200000, art: artFor(title) })) } });
   }
   // No picture to be had: the stream answers and stays silent, and no still comes either.
   if (scene === 'rstall' && path === '/api/tv/screen-live') { s.writeHead(200, { 'content-type': 'video/h264', 'cache-control': 'no-store' }); s.flushHeaders(); return true; }
@@ -1150,7 +1221,7 @@ function tvPose(q, s) {
     if (sc === 'rtvwaking') { v.app = 'com.google.android.tvlauncher'; delete v.session; delete v.music; v.cec = { enabled: true, tv: 'waking', input: 'other', source: 'PlayStation 5', brand: 'Sony', others: ['PlayStation 5'] }; }
     if (sc === 'rtvaway') { v.app = 'com.google.android.tvlauncher'; delete v.session; delete v.music; v.cec = { enabled: true, tv: 'on', input: 'other', source: 'PlayStation 5', brand: 'Sony', keys: true, others: ['PlayStation 5'] }; }
     // His real case: a film left paused for the PlayStation. The bar and keys stay under the dark picture; play brings the TV back.
-    if (sc === 'rtvawayfilm') { v.app = 'com.stremio.one'; delete v.music; v.session = { pkg: 'com.stremio.one', playing: false, description: ['Heat'], position: 3000000, sampledAt: now, duration: 10200000, canSeek: true, art: tvBase + '/poster.png' }; v.cec = { enabled: true, tv: 'on', input: 'other', source: 'PlayStation 5', brand: 'Sony' }; }
+    if (sc === 'rtvawayfilm') { v.app = 'com.stremio.one'; delete v.music; v.session = { pkg: 'com.stremio.one', playing: false, description: ['Heat'], position: 3000000, sampledAt: now, duration: 10200000, canSeek: true, art: posterFor('Heat') }; v.cec = { enabled: true, tv: 'on', input: 'other', source: 'PlayStation 5', brand: 'Sony' }; }
     if (sc === 'rcecoff') { v.app = 'com.google.android.tvlauncher'; delete v.session; delete v.music; v.cec = { enabled: false }; }
     // A video the Mac hasn't found yet: no still, no length, only where it's got to (the yt-dlp search can take half a
     // minute or miss; r35: the Playing tab showed an empty box).
@@ -1161,7 +1232,7 @@ function tvPose(q, s) {
     if (sc === 'rmint' || sc === 'rmintplain') { v.app = 'com.codex.musicwebtv'; delete v.session; v.music.sampledAt = now; }
     if (sc === 'ridle') { v.app = 'com.google.android.tvlauncher'; delete v.session; delete v.music; }
     if (sc === 'rjoin' || sc === 'rstall') { v.app = 'com.google.android.tvlauncher'; delete v.session; delete v.music; }
-    if (sc === 'rfilm') { v.app = 'com.stremio.one'; delete v.music; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Heat'], position: 3000000, sampledAt: now, duration: 10200000, canSeek: true, art: tvBase + '/poster.png' }; }
+    if (sc === 'rfilm') { v.app = 'com.stremio.one'; delete v.music; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Heat'], position: 3000000, sampledAt: now, duration: 10200000, canSeek: true, art: posterFor('Heat') }; }
     if (sc === 'repisode') { v.app = 'com.stremio.one'; delete v.music; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Sample Series', 'S1E2 Episode Two'], position: 1260000, sampledAt: now, duration: 3480000, canSeek: true }; }
     return json(v);
   }
@@ -1230,7 +1301,7 @@ function tvGoesOn(q, s) {
   }
   if (u.pathname === '/api/tv/stremio' && !u.searchParams.get('q')) {
     const v = JSON.parse(tvStremio);
-    v.rows[0].items.unshift({ title: 'Sample Series', subtitle: '2 seasons', art: tvBase + '/poster.png', id: 'tt1234567', kind: 'series' });
+    v.rows[0].items.unshift({ title: 'Sample Series', subtitle: '2 seasons', art: posterFor('Sample Series'), id: 'tt1234567', kind: 'series' });
     return json(v);
   }
   return false;
@@ -1249,7 +1320,7 @@ function tvFlickStart(kind, q, s, path, json) {
   // The same with the time it is written, for a line from a start's own clock.
   const note = (what, body) => fs.appendFileSync(LOG, JSON.stringify({ at: Date.now(), scene: kind, what, body }) + '\n');
   const read = f => { let b = ''; q.on('data', c => b += c); q.on('end', () => { let v = {}; try { v = JSON.parse(b || '{}'); } catch {} f(v); }); return true; };
-  const film = { pkg: 'com.stremio.one', description: ['Heat'], sampledAt: now, duration: 10200000, canSeek: true, art: tvBase + '/poster.png' };
+  const film = { pkg: 'com.stremio.one', description: ['Heat'], sampledAt: now, duration: 10200000, canSeek: true, art: posterFor('Heat') };
   // Where things are on the phone's screen is the film's own business: told also while the stand-in Mac is silent (r34: the
   // key on the lip told its place into the silence, and no finger could press it).
   if (path === '/api/tv/applied') return false;
@@ -1462,12 +1533,12 @@ function tvReal(q, s, path, query, json) {
   const ABOUT = tvReal.long
     ? 'A made-up comedy about a made-up family who run the last hardware shop in a valley that keeps flooding. Each season follows one winter: the river rises, the shop moves its stock upstairs, and someone in the family falls for someone they should not. Nobody in it is real, and none of it happened, but it goes on long enough to need a More.'
     : 'A made-up comedy about a made-up family.';
-  const show = { title: NAME, subtitle: 'S2 E3', art: tvBase + '/poster.png', id: 'tt1234567', kind: 'series', progress: 0.1, about: ABOUT };
+  const show = { title: NAME, subtitle: 'S2 E3', art: posterFor(NAME), id: 'tt1234567', kind: 'series', progress: 0.1, about: ABOUT };
   const home = { rows: [
-    { title: 'Continue watching', items: [show, { title: 'A Long Film', subtitle: '88 min left', art: tvBase + '/poster.png', id: 'tt7654321', kind: 'movie', progress: 0.3, about: 'A made-up film.' }] },
-    { title: 'Popular movies', items: ['Heat', 'Night Harbour'].map((title, n) => ({ title, subtitle: '1995 · ★ 8.3', art: tvBase + '/poster.png', id: 'tt76543' + n, kind: 'movie', about: 'A made-up film.' })) },
-    { title: 'Popular series', items: [NAME, 'Quiet Valley', 'Paper Town'].map((title, n) => ({ title, subtitle: '2004 · ★ 8.7', art: tvBase + '/poster.png', id: n ? 'tt12345' + n : 'tt1234567', kind: 'series', about: 'A made-up series.' })) },
-    { title: 'New and notable', items: [{ title: 'Late Train', subtitle: '2025', art: tvBase + '/poster.png', id: 'tt7654399', kind: 'movie', about: 'A made-up film.' }] },
+    { title: 'Continue watching', items: [show, { title: 'A Long Film', subtitle: '88 min left', art: posterFor('A Long Film'), id: 'tt7654321', kind: 'movie', progress: 0.3, about: 'A made-up film.' }] },
+    { title: 'Popular movies', items: ['Heat', 'Night Harbour'].map((title, n) => ({ title, subtitle: '1995 · ★ 8.3', art: posterFor(title), id: 'tt76543' + n, kind: 'movie', about: 'A made-up film.' })) },
+    { title: 'Popular series', items: [NAME, 'Quiet Valley', 'Paper Town'].map((title, n) => ({ title, subtitle: '2004 · ★ 8.7', art: posterFor(title), id: n ? 'tt12345' + n : 'tt1234567', kind: 'series', about: 'A made-up series.' })) },
+    { title: 'New and notable', items: [{ title: 'Late Train', subtitle: '2025', art: posterFor('Late Train'), id: 'tt7654399', kind: 'movie', about: 'A made-up film.' }] },
   ] };
   if (path === '/api/tv/status') {
     r.asks++;
@@ -1475,17 +1546,17 @@ function tvReal(q, s, path, query, json) {
     if (t >= 30 && (t < 35 || tvReal.hold) && !r.back) { v.online = false; delete v.music; return late(400, () => json(v)); }
     v.app = 'com.stremio.one';
     // Mint's session stays listed, paused, after a film has started over it.
-    v.music = { title: 'A Paused Song', artist: 'Some Band', album: 'Some Album', art: tvBase + '/art.png', playing: false, position: 61000, duration: 214000, sampledAt: now - 600000 };
+    v.music = { title: 'A Paused Song', artist: 'Some Band', album: 'Some Album', art: artFor('A Paused Song'), playing: false, position: 61000, duration: 214000, sampledAt: now - 600000 };
     // The episode a throw has put on, from when it plays (r35), else the third.
     const [se, ep] = r.thrown || [2, 3], two = n => String(n).padStart(2, '0');
-    const session = { pkg: 'com.stremio.one', playing: r.playing, description: [NAME + ` - S${two(se)}E${two(ep)} - ` + (ep === 3 ? 'The Third One' : 'Episode ' + ep)], position: Math.max(0, Math.round(here())), sampledAt: now, canSeek: true, art: tvBase + '/poster.png', show: NAME, season: se, episode: ep, episodeTitle: ep === 3 ? 'The Third One' : 'Episode ' + ep };
+    const session = { pkg: 'com.stremio.one', playing: r.playing, description: [NAME + ` - S${two(se)}E${two(ep)} - ` + (ep === 3 ? 'The Third One' : 'Episode ' + ep)], position: Math.max(0, Math.round(here())), sampledAt: now, canSeek: true, art: posterFor(NAME), show: NAME, season: se, episode: ep, episodeTitle: ep === 3 ? 'The Third One' : 'Episode ' + ep };
     if (r.seeked || tvReal.known) session.duration = REAL_MS; else if (t >= 20) session.duration = CATALOGUE_MS;
     v.session = session;
     return late(r.asks % 7 === 0 ? 2000 : 300 + Math.round(Math.random() * 600), () => json(v));
   }
   // The series lookup takes a few seconds, as the real catalogue can, so ⏭ pressed before it's in shows its light (r21).
   if (path === '/api/tv/stremio-meta') {
-    const eps = [1, 2, 3, 4].flatMap(n => [1, 2, 3].map(season => ({ id: 'tt1234567:' + season + ':' + n, season, episode: n, name: n % 2 ? 'Episode ' + n : 'Episode ' + n + ': The One Where Everybody Finally Comes Home for the Long Weekend', thumb: tvBase + '/still.png', runtime: 21 + (n % 3), overview: 'A made-up afternoon goes sideways when the family visits.' })));
+    const eps = [1, 2, 3, 4].flatMap(n => [1, 2, 3].map(season => ({ id: 'tt1234567:' + season + ':' + n, season, episode: n, name: n % 2 ? 'Episode ' + n : 'Episode ' + n + ': The One Where Everybody Finally Comes Home for the Long Weekend', thumb: stillFor(season * 100 + n), runtime: 21 + (n % 3), overview: 'A made-up afternoon goes sideways when the family visits.' })));
     return late(3000, () => json({ about: ABOUT, episodes: eps }));
   }
   if (path === '/api/tv/stremio' || (path === '/api/tv/discover' && !query.get('genre'))) {

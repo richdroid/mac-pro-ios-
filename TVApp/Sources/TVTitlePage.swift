@@ -242,10 +242,31 @@ struct TitlePage: View {
                             VStack(alignment: .leading, spacing: 0) {
                                 // The 20 pt that stood here are the header's own now (NoteRoom).
                                 header
-                                details
+                                details()
                             }
                             .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
                         }
+                    }
+                } else if g.size.width >= 560 {
+                    // Open upright the page is wide: the card at the left, as big as the page's height spares, and beside
+                    // it the title, the line under it and what the film or the episode is about, so neither side of the
+                    // card is an empty band and the description is read before the flick, not found under the streams
+                    // (Richard, 2026-11-05: "spacing is ugly the elements dont make sense in terms of size against each
+                    // other", the description by the picture; 11-12: unfolded "feel barren"; 11-14: "fill" their room).
+                    // The streams keep the page's whole width under them, starting no lower than before.
+                    VStack(spacing: 0) {
+                        HStack(alignment: .top, spacing: 20) {
+                            card(maxH: g.size.height * 0.56, maxW: g.size.width * 0.4)
+                                .zIndex(1)
+                            VStack(alignment: .leading, spacing: 6) {
+                                header
+                                if let a = aboutWords { Blurb(text: a, lines: 5) }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
+                        .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 14)
+                        .zIndex(1)
+                        words { details(about: false).padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
                     }
                 } else {
                     VStack(spacing: 0) {
@@ -254,7 +275,7 @@ struct TitlePage: View {
                             // The header keeps two lines under the title (NoteRoom): some of that is taken back here.
                             .padding(.top, 8).padding(.bottom, 10)
                             .zIndex(1)
-                        words { details.padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
+                        words { details().padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
                     }
                 }
             }
@@ -354,6 +375,7 @@ struct TitlePage: View {
             ScrollView { page }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
+                .modifier(SoftTop())
                 // Where the page's words stop being seen: the tab bar's top, open upright.
                 .onGeometryChange(for: CGRect.self) { g in var r = g.frame(in: .global); r.size.height -= g.safeAreaInsets.bottom; return r } action: { seen.rect = $0 }
                 // After a failure the page ticks the next stream by itself: brought up when the tab bar covers it (gate A on
@@ -370,6 +392,12 @@ struct TitlePage: View {
                 // The build's film of an episode's row thrown from this page ("-openEpisodes YES", under a pose): the episodes
                 // opened as his tap opens them, and the second one brought where a finger can take it. The list is closed
                 // when the page opens, so the row was never there to throw (r33: "no card position for pagerow-throw").
+                // The build's shot of About ("-pose about"): brought up from under the streams, where a finger scrolls to it.
+                .task {
+                    guard UserDefaults.standard.string(forKey: "pose") == "about" else { return }
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    withAnimation(.snappy(duration: 0.35)) { sp.scrollTo("about", anchor: .top) }
+                }
                 .task(id: st.meta == nil) {
                     guard HandLog.on, UserDefaults.standard.bool(forKey: "openEpisodes"), st.meta != nil, !choosingEpisode else { return }
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -895,7 +923,16 @@ struct TitlePage: View {
         if let l = Hand.shared.lifted, l.carry !== carry { return }
         st.followTV(model)
     }
-    @ViewBuilder var details: some View {
+    // What the page says it is about: the episode the card carries, in that episode's own words, and the show's only when
+    // it has none; a film's own (Richard, 2026-11-05: "make the description an episode description unless not
+    // available". The page gave the show's under every episode).
+    var aboutWords: String? {
+        if st.isSeries, let o = st.episode?.overview, !o.isEmpty { return o }
+        if let a = st.about ?? st.item.about, !a.isEmpty { return a }
+        return nil
+    }
+    // `about` false where the page shows it beside the card (open upright): never the same words twice.
+    @ViewBuilder func details(about: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             resumeLine
             // A show: which episode the card carries, and the way to another, first under the card (12-16 reviews: the
@@ -916,8 +953,8 @@ struct TitlePage: View {
                 streamList
             }
 
-            if let a = st.about ?? st.item.about, !a.isEmpty {
-                SectionTitle("About").padding(.top, 24)
+            if about, let a = aboutWords {
+                SectionTitle("About").padding(.top, 24).id("about")
                 Blurb(text: a)
             }
         }
@@ -1206,18 +1243,47 @@ struct StreamRow: View {
 // Two full lines, and "More" to read the rest in place.
 struct Blurb: View {
     let text: String
+    // How many lines it shows closed: two under the streams, more beside the card, where it has the room.
+    var lines = 2
     @State private var all = false
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(text).font(.system(size: 17)).foregroundStyle(.white.opacity(0.82)).lineLimit(all ? nil : 2)
+            Text(text).font(.system(size: 17)).foregroundStyle(.white.opacity(0.82)).lineLimit(all ? nil : lines)
                 .fixedSize(horizontal: false, vertical: true)
-            if !all && text.count > 90 {
+            if !all && text.count > (lines == 2 ? 90 : lines * 38) {
                 Button { withAnimation(.easeOut(duration: 0.2)) { all = true } } label: {
                     Text("More").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
+        // The build's shot of About ("-pose about"): opened in its place, as his tap on More opens it.
+        .task {
+            guard UserDefaults.standard.string(forKey: "pose") == "about" else { return }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            withAnimation(.easeOut(duration: 0.2)) { all = true }
+        }
+    }
+}
+
+// The top of a list that scrolls under something that stays (the card, the lip): once scrolled, its rows go out softly
+// over their last points there, not cut flat through their words (r35, flick-fail-upright: "1080p" cut in half at the
+// card's foot). At rest at its top nothing is faded, so the first heading stands at full strength. The same kind of mask
+// as every tab's own top (TopFade), on this list's own top edge; it reaches past the list's frame below and at the sides,
+// where the rows run on under the tab bar and the side bar. Its own state, so crossing the top redraws nothing of the page.
+struct SoftTop: ViewModifier {
+    @State private var scrolled = false
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 2 } action: { _, s in scrolled = s }
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.black.opacity(scrolled ? 0 : 1), .black], startPoint: .top, endPoint: .bottom).frame(height: 18)
+                        .animation(.easeOut(duration: 0.15), value: scrolled)
+                    Color.black.padding(.bottom, -600)
+                }
+                .padding(.horizontal, -200)
+            }
     }
 }
 
