@@ -389,8 +389,8 @@ struct MacFilesView: View {
         } else if !panes { waiting }
     }
     @ViewBuilder var waiting: some View {
-        if let f = store.failed[key] { Section { FailText(f) } }
-        else if publicLink { Section { Label("Files come over Tailscale only. Connect through Tailscale in Settings to see them.", systemImage: "lock.shield").font(.footnote).foregroundStyle(.secondary) } }
+        if publicLink { Section { Label("Files come over Tailscale only. Connect through Tailscale in Settings to see them.", systemImage: "lock.shield").font(.footnote).foregroundStyle(.secondary) } }
+        else if let f = store.failed[key] { Section { FailText(f) } }
         else if !store.away.contains(key) { Section { HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Reading \(folder.name)…").foregroundStyle(.secondary) } } }
     }
 
