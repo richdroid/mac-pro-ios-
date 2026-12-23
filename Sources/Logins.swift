@@ -28,7 +28,7 @@ enum LoginVault {
     // Asks for Face ID, off the main thread so the interface keeps moving.
     static func read(_ name: String) async -> (String, String)? {
         if ci != nil { return ("user@example.com", "example-password") }
-        await Task.detached { () -> (String, String)? in
+        return await Task.detached { () -> (String, String)? in
             let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: name, kSecReturnData as String: true, kSecUseOperationPrompt as String: "Fill \(name) on the Mac"]
             var out: CFTypeRef?
             guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data,
