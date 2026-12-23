@@ -1048,5 +1048,21 @@ do {
     check(T.ground([], width: 30, height: 40, cols: 3, rows: 4).isEmpty, "turn: no picture, no ground")
 }
 
+// Which way the window lies with a keyboard up (run 200, type-tag folded; the ask box; search over the library).
+do {
+    let folded = CGSize(width: 466, height: 678), typing = CGSize(width: 466, height: 340), side = CGSize(width: 678, height: 466), up = CGSize(width: 669, height: 951), flat = CGSize(width: 951, height: 669)
+    func see(_ s: [CGSize]) -> LiesRule { var r = LiesRule(); for x in s { r.see(x) }; return r }
+    check(!see([folded]).sideways && !see([folded, typing]).sideways && !see([folded, typing, folded, typing]).short, "lies: folded, a keyboard up is no turn")
+    check(see([folded, typing, side]).short && see([side, CGSize(width: 678, height: 200)]).short, "lies: turned sideways, typing or not")
+    check(!see([side, folded, typing]).short && !see([up, CGSize(width: 669, height: 601)]).sideways, "lies: back from sideways; open upright with a keyboard")
+    check(see([flat]).sideways && !see([flat]).short && !see([flat, CGSize(width: 951, height: 340)]).short, "lies: open flat is never short, keyboard or not")
+    // A view made while the keyboard is already up knows the window's own height; another window's is not taken.
+    var r = LiesRule(); r.see(typing, window: folded)
+    check(!r.sideways, "lies: made under the keyboard, it goes by the window")
+    var o = LiesRule(); o.see(folded, window: side); o.see(side, window: folded)
+    check(o.short, "lies: a window still in its old shape is not mixed in")
+    var z = LiesRule(); z.see(.zero, window: folded); check(!z.sideways, "lies: no size, no turn")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

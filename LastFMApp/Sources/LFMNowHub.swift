@@ -116,6 +116,7 @@ func share(_ part: Int, of whole: Int) -> String? {
 }
 
 struct NowPlayingHub: View {
+    @State private var lies = Lies()
     @Environment(\.paneLayout) private var pane
     @Environment(\.horizontalSizeClass) private var size
     @State private var page: Int
@@ -128,7 +129,7 @@ struct NowPlayingHub: View {
             // Read here, inside the reader that lays out the pivot: read outside it, the title missed Last.fm going away
             // upright (gate 2a, item 6: NOW PLAYING over LAST HEARD).
             let playing = (store.shown?.nowPlaying ?? false) && !store.trouble
-            let sideways = g.size.width > g.size.height * 1.15
+            let sideways = lies.see(g).sideways
             Group {
                 if pane {
                     // Open flat, a Windows 8.1 hub: the song and its pages as sections (fable-audit-1209 fix 3).
