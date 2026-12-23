@@ -78,6 +78,11 @@ films_upright() {
   # The date picker used upright (#61): a month, a day, then done.
   STEPS="shot:6 tap=0.5,0.72:1 shot:2 aim=date-done,0.12,0.88:1 shot:3" film date-pick-portrait 3 18 -tab 0 -pose date
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 sideback:2 shot:2" film pivot-charts-portrait 3 18 -tab 1
+  # The all-time chart kept across launches (KeptCharts): counted once and kept, the app ended while the mock goes on playing
+  # (a song every 4 s, so the plays kept have changed), then opened again: the kept chart is there with the page, and the
+  # count behind it takes its place as a cut, no bare header and no blink. launch-charts-kept-portrait.txt says which it was:
+  # "chart all … kept shown", then "counted again" (or "kept is current" if nothing had changed).
+  STEPS="shot:8 relaunch:2 shot:1 shot:1 shot:2 shot:4" film charts-kept-portrait 3 24 -tab 1 -period 6 -mockAdvance 4
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-now-portrait 3 18 -hub nowPlaying
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-charts-portrait 3 26 -tab 1
   # A row pressed and let go (#37, #35): the tilt, then the name's flight. Then Back by the bar's button (#39).
