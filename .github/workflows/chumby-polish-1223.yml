@@ -1,0 +1,146 @@
+name: Chumby polish check (chumby-polish-1223)
+# Branch-only (12-23): the alarm rules (ci/chumby-tests.sh), the Chumby app built for the device (Release) and the
+# simulator, then, on the Duo folded (closed), open upright (open) and open sideways (openup), light:
+#  - stills, unchanged pages: Home (home-*), Alarms (alarms-*), Sounds (sounds-*), Tinker (tinker-*); and Pinned to read
+#    with See all: pins-*, pins-scrolled-*, pinsone-* (a list of one sample pin), pinsoneedit-* (its page in Edit);
+#  - typing-*.mp4: Tinker taken to the X widget's account field by the page itself, the keyboard up at about 8 s after
+#    launch, "sample" typed, the keyboard down. Sideways the right pane must stay where it is as the keyboard comes, and
+#    in every posture the typed letters must sit whole above the keyboard. typing-*-log.txt has the split's size
+#    ("split size", which must not change when the keyboard comes) and the room given under it ("split under keyboard");
+#  - tone-*.mp4 (the mock's toneslow scene): an alarm's sound page pushed, a tone tried at about 11 s (a wheel, then
+#    Stop), Stop pressed 4 s later (a wheel, then the play mark back). tonefail-open.mp4: the Stop is turned down, Stop
+#    comes back with its note, and both go when the tone is over by itself;
+#  - pins-edit-film-*.mp4: See all pushed, Edit, two removals, Done and Back, with pins-swipe-log-*.txt and the stalls;
+#  - stopnever-open.mp4: Stop on the Now card never lands; its note opens in a row of its own and closes after its words;
+#  - macfail-open.mp4, macfail-openup.mp4: a song from the Mac that the Chumby turns down; its note in a row of its own
+#    under the card (it sat inside the card), at about 22 s.
+# Published to the chumby-polish-1223-shots release (shots.zip, films.zip). Removed before the branch merges.
+on:
+  push:
+    branches: [chumby-polish-1223]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: chumby-polish-1223-shots
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Alarm rules
+        run: |
+          mkdir -p dist
+          set -o pipefail
+          bash ci/chumby-tests.sh 2>&1 | tee dist/chumby-tests.txt
+      - name: Draw the Chumby launch sea and wordmark
+        run: swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the device (Release)
+        run: |
+          set -o pipefail
+          xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Release -sdk iphoneos \
+            -derivedDataPath build-dev CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build-device.log | tail -1
+          grep -E "error:" dist/build-device.log | sort -u | head -40 > dist/build-device-errors.txt || true
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Release -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
+          grep -E "error:" dist/build.log | sort -u | head -40 > dist/build-notes.txt || true
+      - name: Shots
+        continue-on-error: true
+        timeout-minutes: 32
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          M=http://127.0.0.1:9000
+          node ci/mock-chumby.js &
+          sleep 2
+          T() { local lim=$1; shift; "$@" & local p=$!; ( sleep $lim; kill -9 $p 2>/dev/null && echo "TIMED OUT ($lim s): $*" ) & local w=$!; wait $p; local r=$?; kill $w 2>/dev/null; return $r; }
+          say() { echo "== $(date -u +%H:%M:%S) $*"; }
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+          T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/Chumby.app || true
+          C=$(xcrun simctl get_app_container "$DEVICE" local.macpro.Chumby data 2>/dev/null)
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
+          xcrun simctl ui "$DEVICE" appearance light
+          # name, seconds to wait, then the launch arguments
+          shot() {
+            local n=$1 secs=$2; shift 2
+            T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby "$@" || true
+            sleep $secs
+            T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$n-$P.png || true
+            T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+          }
+          stoprec() { kill -INT $REC; for i in $(seq 1 30); do kill -0 $REC 2>/dev/null || break; sleep 1; done; kill -9 $REC 2>/dev/null; wait $REC; }
+          # name, seconds filmed after launch, then the launch arguments. Each film's log of what the pages did, with the
+          # main thread's stalls, is kept beside it.
+          film() {
+            local n=$1 secs=$2; shift 2
+            say "film $n $P"
+            rm -f "$C/Library/Caches/swipe-log.txt" "$C/Library/Caches/stalls.txt"
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$n-$P.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby "$@" -swipeLog YES || true
+            sleep $secs
+            stoprec; echo "film $n $P exit $?"
+            T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+            cp "$C/Library/Caches/swipe-log.txt" dist/$n-$P-log.txt 2>/dev/null || echo "no log for $n $P"
+            cp "$C/Library/Caches/stalls.txt" dist/$n-stalls-$P.txt 2>/dev/null || true
+          }
+          for P in closed open openup; do
+            case $P in
+              closed) $D "$DEVICE" rotate 0 || true; $D "$DEVICE" pose closed || true; d=1 ;;
+              open) $D "$DEVICE" rotate 0 || true; $D "$DEVICE" pose open || true; d=3 ;;
+              openup) $D "$DEVICE" rotate 1 || true; d=3 ;;
+            esac
+            sleep 5
+            say "$P"
+            # The films first: they are what this round is judged on.
+            film typing 20 -address $M -tab 4 -pose typing
+            film tone 22 -address $M/toneslow -tab 3 -pose tonetry
+            film pins-edit-film 34 -address $M -tab 4 -pose pinsedit
+            mv dist/pins-edit-film-$P-log.txt dist/pins-swipe-log-$P.txt 2>/dev/null
+            mv dist/pins-edit-film-stalls-$P.txt dist/pins-stalls-$P.txt 2>/dev/null
+            if [ $P != closed ]; then film macfail 32 -address $M -mac $M/macfail-$P -tab 3 -pose macfail; fi
+            if [ $P = open ]; then
+              film tonefail 28 -address $M/tonefail -tab 3 -pose tonetry
+              film stopnever 52 -address $M/stopnever -tab 3 -pose stopmusic
+            fi
+            shot home 12 -address $M -tab 0
+            shot alarms 12 -address $M -tab 2
+            shot sounds 12 -address $M -tab 3
+            shot tinker 12 -address $M -tab 4
+            shot pins 14 -address $M -tab 4 -pose pins
+            shot pins-scrolled 14 -address $M -tab 4 -pose pinsscrolled
+            shot pinsone 14 -address $M -tab 4 -pose pinsone
+            shot pinsoneedit 14 -address $M -tab 4 -pose pinsoneedit
+          done
+          ls dist/pins-stalls-*.txt >/dev/null 2>&1 && T 300 python3 ci/stall-names.py build-sim/Build/Products/Release-iphonesimulator/Chumby.app dist/pins-stalls-*.txt > dist/pins-stalls-named.txt 2>&1 || true
+          T 60 xcrun simctl shutdown "$DEVICE" || true
+          ls dist
+      - name: Publish
+        if: always()
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          T() { local lim=$1; shift; "$@" & local p=$!; ( sleep $lim; kill -9 $p 2>/dev/null && echo "TIMED OUT ($lim s): $*" ) & local w=$!; wait $p; local r=$?; kill $w 2>/dev/null; return $r; }
+          (cd dist && zip -qr ../shots.zip . -i '*.png' '*.log' '*.txt' '*.json' || zip -q ../shots.zip /dev/null)
+          (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          gh release view chumby-polish-1223-shots >/dev/null 2>&1 || T 300 gh release create chumby-polish-1223-shots --target "$GITHUB_SHA" --prerelease --title "Chumby polish check (chumby-polish-1223)" --notes "Branch chumby-polish-1223: typing sideways, a Stop for a tried tone, the Mac song's note in its own row, See all. Stills and films of each." || true
+          for f in shots.zip films.zip status.txt; do
+            for i in 1 2 3; do T 600 gh release upload chumby-polish-1223-shots "$f" --clobber && break; sleep 15; done
+          done
