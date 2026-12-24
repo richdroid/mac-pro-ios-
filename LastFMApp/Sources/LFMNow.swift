@@ -381,16 +381,14 @@ struct NowHero: View {
     }
     private func art(_ s: Scrobble, _ playing: Bool) -> some View {
         let tint = ArtStore.shared.palette(s.art)?.vivid.color ?? Palette.from(name: s.artist + s.album).vivid.color
-        return Button { open(Go(route: .track(s), zoom: "hero|\(s.id)")) } label: {
-            // One view across songs: it crossfades its own picture over the last one (no new view per cover, which
-            // showed the stand-in between). Still, no breathing: a forever animation with a 38 pt shadow redrew the
-            // hero every frame (run 39 review, fault 8).
-            ArtView(s.art, px: 1000, corner: 14)
-                .zoomSource("hero|\(s.id)")
-        }
-        .buttonStyle(Press())
-        .accessibilityLabel("\(s.title) by \(s.artist)")
-        .accessibilityHint("Shows the song")
+        // Not a button: it opened the song's own page, which is this page under another name (now playing's first page has
+        // all of it since 12-23). Press and hold it for what that page's head alone had: "pin to start".
+        // One view across songs: it crossfades its own picture over the last one (no new view per cover, which
+        // showed the stand-in between). Still, no breathing: a forever animation with a 38 pt shadow redrew the
+        // hero every frame (run 39 review, fault 8).
+        return ArtView(s.art, px: 1000, corner: 14)
+            .pinsToStart(.page(PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: s.image))) { ArtView(s.art, px: 1000, corner: 14) }
+            .accessibilityLabel("\(s.title) by \(s.artist)")
     }
     // Which play of the song this is. While it plays it isn't scrobbled yet, so it's one more than his plays so far.
     private func nth(_ d: Depth, _ playing: Bool) -> Int { d.track + (playing ? 1 : 0) }
