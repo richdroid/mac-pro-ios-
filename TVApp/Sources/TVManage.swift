@@ -271,11 +271,8 @@ struct ManageAppsView: View {
         }
     }
     @Environment(\.paneLayout) private var panes
-    // Open flat: the list on the left, never one card across the fold; the way back to the automatic order and the
-    // note on the right, level with the list's top (gate 276, fifth pass).
-    func note(_ s: ManageState) -> String {
-        (s.canArrange ? "Tap Edit to drag apps into your order on the TV’s home screen, or to delete one. " : "Swipe an app to delete it from the TV. ") + "Locked apps are what this setup depends on."
-    }
+    // Open flat: the list on the left, never one card across the fold; the way back to the automatic order on the right,
+    // level with the list's top (gate 276, fifth pass). No note under it: it told him how Edit works ("No hint lines").
     var body: some View {
         Group {
             if panes {
@@ -289,7 +286,6 @@ struct ManageAppsView: View {
                                         // Its words' top on the list card's top (sixth pass: 14 pt lower), the 44 pt target below.
                                         .foregroundStyle(TVLook.accent).frame(minHeight: 44, alignment: .top)
                                 }
-                                Text(note(s)).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         .padding(.horizontal, 24).padding(.top, 4)
@@ -355,8 +351,6 @@ struct ManageAppsView: View {
                         .foregroundStyle(TVLook.accent)
                         .listRowBackground(Color.clear)
                     }
-                } footer: {
-                    Text(note(s))
                 } }
             } else if store.failed {
                 ContentUnavailableView("Can’t reach the TV", systemImage: "wifi.exclamationmark", description: Text("Pull down to try again."))
