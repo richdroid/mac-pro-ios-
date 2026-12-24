@@ -186,7 +186,7 @@ struct RootView: View {
             if case .artist(let a) = g.route { ArtistPage.prefetch(a) }
             // The page's own ground, known from the row he pressed: under the leaving page from the tap (LFMTap.swift).
             let ground = g.route.ground
-            PushTurn.shared.forward("page", waitsForPage: true, ground: { AnyView(PageGround(ref: ground)) }) {
+            PushTurn.shared.forward("page", waitsForPage: true, ground: { AnyView(PageGround(ref: ground, laid: true)) }) {
                 var t = Transaction(); t.disablesAnimations = true
                 withTransaction(t) { stack.wrappedValue.append(.page(g)) }
             }
@@ -303,6 +303,8 @@ struct RootView: View {
         } }
         // WP7's ContextMenu (LFMPin.swift): the page behind, as a picture, zooms to 0.94 while an item's menu is open.
         .overlay { PinMenuLayer() }
+        // Windows 8.1's side pane for Start's colour, open flat (StartColourPanel, LFMStartTiles.swift).
+        .overlay { StartColourLayer() }
         // WP's progress dots across the top edge while a refresh he asked for takes over half a second (Store.asking).
         .overlay(alignment: .top) { RefreshDots() }
         // The short note when something he pressed didn't go through (PressNote, LFMTheme.swift).
@@ -419,7 +421,11 @@ struct RootView: View {
         case nil: return W8.on ? { AnyView(W8Background(pans: true)) } : { AnyView(Backdrop(ref: Ground.hubs.pick?.ref)) }
         case .hub(.nowPlaying, _)?: return { AnyView(NowBackdrop(song: Store.shared.shown)) }
         case .page(let g)?: let r = g.route.ground; return { AnyView(PageGround(ref: r)) }
-        case .tagEdit?, .datePick?, .bio?: return nil
+        // The tags' page stands on its thing's picture, a biography on its artist's, the date picker on the hubs' open flat
+        // and on Windows Phone's black folded and upright (nil: black is its ground).
+        case .tagEdit(let r)?: let a = r.ref; return { AnyView(Backdrop(ref: a)) }
+        case .bio(let a)?: let r = ArtistPhotos.shared.photo(a) ?? Seed.art[a] ?? ArtistPage.kept[a]?.cover; return { AnyView(PageGround(ref: r)) }
+        case .datePick?: return W8.on ? { AnyView(Backdrop(ref: Ground.hubs.pick?.ref)) } : nil
         default: return { AnyView(Backdrop(ref: Ground.hubs.pick?.ref)) }
         }
     }

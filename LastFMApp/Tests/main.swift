@@ -1119,6 +1119,105 @@ do {
     check(!T.comesIn(freed: 0.5, frames: 0.2, onTime: 9, ended: true, sized: false, ran: 0.6, lasts: 0.4) && !T.comesIn(freed: 0.2, frames: 0.1, onTime: 5, ended: false, sized: true, ran: 0.5, lasts: 0.4), "turn: no page into a turn still going")
 }
 
+// The motions taken from Microsoft's code (LFMMotionRule.swift; animation-sources A12, A13, A30, B12, B15, D2, D3, D8-D10).
+do {
+    func near(_ a: Double, _ b: Double, _ by: Double = 1e-6) -> Bool { abs(a - b) <= by }
+    // A curve begins at nothing and ends at all of it; a straight line is its own time.
+    for c in [Bezier.w8, .easeInOut, .linear, Continuum.outCurve, Continuum.pageCurve, Continuum.placeCurve, Continuum.lettersCurve, ListMotion.removeCurve] {
+        check(c.at(0) == 0 && c.at(1) == 1 && c.at(-1) == 0 && c.at(2) == 1, "curve: from 0 to 1, and held outside its time", "\(c)")
+    }
+    check(near(Bezier.linear.at(0.3), 0.3, 1e-9) && near(Bezier.easeInOut.at(0.5), 0.5, 1e-9), "curve: a line is its time; ease in-out is half way at half time")
+    // Windows 8's curve is most of the way after a fifth of its time (the published curve: 0.1, 0.9, 0.2, 1).
+    check(Bezier.w8.at(0.2) > 0.75 && Bezier.w8.at(0.2) < 0.9, "curve: Windows 8's is most of the way after a fifth", "\(Bezier.w8.at(0.2))")
+    // WinJS's two opacity curves are steps: all there from the first moment, all there until the last.
+    check(Bezier.snapIn.at(0.02) >= 1 && Bezier.snapOut.at(0.9) <= 0 && Bezier.snapOut.at(0.999) < 1, "curve: snap-in is whole at once, snap-out whole until its end")
+
+    // Continuum out: the page 120 ms to 1.1, the name 152 ms.
+    typealias C = Continuum
+    check(C.pageOut == 0.120 && C.nameOut == 0.152 && C.inTime == 0.350, "continuum: 120 ms, 152 ms and 350 ms")
+    check(C.pageLeaving(0) == 1 && near(C.pageLeaving(C.pageOut), 1.1) && C.pageComing(0) == 0.5 && C.pageComing(C.inTime) == 1, "continuum: the page leaves to 1.1 and comes from 0.5")
+    let w = C.screen
+    let l0 = C.leaving(0, width: w), l1 = C.leaving(C.nameOut, width: w)
+    check(l0 == C.Pose(sx: 1, sy: 1, dy: 0), "continuum: the name begins as the row drew it", "\(l0)")
+    let c80 = cos(80 * Double.pi / 180)
+    check(near(l1.sx, 1.5) && near(l1.sy, 1.5 * c80) && near(l1.dy, 150 * 1.5 * c80), "continuum: the name ends 1.5 wide, tipped to 80 degrees, its 150 px drop inside the tip", "\(l1)")
+    // It is an ease in: next to nothing in the first half, and it sinks further on the way than where it ends.
+    let lh = C.leaving(C.nameOut / 2, width: w)
+    check(lh.dy < 20 && lh.sx < 1.06, "continuum: the name has hardly moved at half time", "\(lh)")
+    let deepest = stride(from: 0.0, through: C.nameOut, by: 0.001).map { C.leaving($0, width: w).dy }.max() ?? 0
+    check(deepest > 70 && deepest < 90, "continuum: the name sinks about 79 px of the source's screen at its deepest", "\(deepest)")
+    check(near(C.leaving(C.nameOut, width: w / 2).dy, l1.dy / 2), "continuum: its distances are by the screen's width")
+    // In: the title from 225 px below, 1.5 wide and tipped; at rest exactly the title; a little past its place on the way.
+    let t0 = C.coming(0, width: w), t1 = C.coming(C.inTime, width: w)
+    check(near(t0.dy, 225) && near(t0.sx, 1.5) && near(t0.sy, 1.5 * c80), "continuum: the title begins 225 px below, 1.5 wide, tipped to 80 degrees", "\(t0)")
+    check(t1 == C.Pose(sx: 1, sy: 1, dy: 0), "continuum: the title ends as the page draws it", "\(t1)")
+    let highest = stride(from: 0.0, through: C.inTime, by: 0.001).map { C.coming($0, width: w).dy }.min() ?? 0
+    check(highest < -1 && highest > -40, "continuum: the title's place goes a little past and comes back (the source's curve)", "\(highest)")
+    check(C.coming(0.1, width: w).dy < 225 * 0.35, "continuum: the title is most of the way up after 100 ms", "\(C.coming(0.1, width: w))")
+    // One name on the glass at every moment, never two, never none.
+    var names: [C.Name] = []
+    for i in 0...600 { let n = C.name(at: Double(i) / 1000); if names.last != n { names.append(n) } }
+    check(names == [.row, .title] && C.name(at: C.nameOut - 0.0001) == .row && C.name(at: C.nameOut) == .title, "continuum: the row's name, then the title, in one frame", "\(names)")
+    // The plan: a page built in time comes with its title; a late one after it, the same way; the page's own title last.
+    let quick = C.plan(pageReady: 0.09), late = C.plan(pageReady: 0.6)
+    check(quick.titleAt == C.nameOut && quick.together && near(quick.landsAt, 0.502), "continuum: a page built in time comes with its title", "\(quick)")
+    check(late.titleAt == C.nameOut && late.pageAt == 0.6 && !late.together && near(late.landsAt, 0.95), "continuum: a late page never holds the title back, and the page's own title waits for both", "\(late)")
+    check(C.steps(C.nameOut) >= 18 && C.steps(C.inTime) == 42, "continuum: a look every 120th of a second", "\(C.steps(C.nameOut)) \(C.steps(C.inTime))")
+
+    // Back from a continuum page: the page shrinks to half in 167 ms; then the one under it from 1.25 in 200 ms and the row
+    // from 80 degrees and 100 px above in 250 ms.
+    check(C.backOut == 0.167 && C.backIn == 0.2 && C.backNameIn == 0.25, "continuum back: 167 ms, 200 ms and 250 ms")
+    check(C.backLeaving(0) == 1 && near(C.backLeaving(C.backOut), 0.5) && C.backLeaving(C.backOut / 2) > 0.93, "continuum back: the page shrinks to half, late", "\(C.backLeaving(C.backOut / 2))")
+    check(C.backComing(0) == 1.25 && C.backComing(C.backIn) == 1 && C.backComing(0.1) < 1.06, "continuum back: the page under it from 1.25, most of the way in 100 ms", "\(C.backComing(0.1))")
+    let b0 = C.backName(0, width: w), b1 = C.backName(C.backNameIn, width: w)
+    check(near(b0.sx, 1) && near(b0.sy, c80) && near(b0.dy, -100 * c80), "continuum back: the row begins tipped to 80 degrees, its 100 px lift inside the tip, not grown", "\(b0)")
+    check(b1 == C.Pose(sx: 1, sy: 1, dy: 0), "continuum back: the row ends as the list draws it", "\(b1)")
+    check(near(C.backName(0, width: 200).dy, b0.dy / 2), "continuum back: its lift is by the screen's width")
+    let bq = C.backPlan(pageReady: 0.02), bl = C.backPlan(pageReady: 0.3)
+    check(bq.pageAt == C.backOut && near(bq.restAt, 0.417) && bl.pageAt == 0.3 && near(bl.restAt, 0.55), "continuum back: the page under comes when the other is gone, or when it is drawn", "\(bq) \(bl)")
+
+    // The source's px are view pixels of a Windows Runtime phone app, 400 wide, not Silverlight's wider screen.
+    check(C.screen == 400, "continuum: the source's screen is 400 view pixels wide")
+    // The pivot's lines: 200, 400 and 600 px of that screen behind a page a whole width away, in step with it at rest.
+    check(near(PivotSlide.behind(group: 1, distance: w, width: w), 200) && near(PivotSlide.behind(group: 2, distance: w, width: w), 400) && near(PivotSlide.behind(group: 3, distance: w, width: w), 600), "pivot: three groups 200, 400 and 600 px behind")
+    check(PivotSlide.behind(group: 2, distance: 0, width: 390) == 0 && PivotSlide.behind(group: 0, distance: 300, width: 390) == 0, "pivot: at rest, and what rides with the page, nothing")
+    check(near(PivotSlide.behind(group: 1, distance: -195, width: 390), -195 * 200 / C.screen) && PivotSlide.behind(group: 1, distance: 900, width: 390) == PivotSlide.behind(group: 1, distance: 390, width: 390), "pivot: from the left too, and never more than a page away")
+    check(PivotSlide.behind(group: 7, distance: w, width: w) == 600, "pivot: three groups at most")
+
+    // The side panel: 364 px, 550 ms, Windows 8's curve, both ways.
+    check(SidePanel.x(0, showing: true) == 364 && SidePanel.x(SidePanel.time, showing: true) == 0 && SidePanel.x(0, showing: false) == 0 && SidePanel.x(0.55, showing: false) == 364, "panel: 364 px in 550 ms, in and out")
+    check(SidePanel.x(0.11, showing: true) < 364 * 0.25, "panel: on Windows 8's curve", "\(SidePanel.x(0.11, showing: true))")
+
+    // Rows added and removed.
+    check(ListMotion.addDelay(othersMove: true) == 0.24 && ListMotion.addDelay(othersMove: false) == 0 && ListMotion.closeDelay(removed: true) == 0.06, "rows: a new row waits 240 ms for the others; they close up 60 ms after one goes")
+    check(near(ListMotion.added(othersMove: true), 0.4) && near(ListMotion.added(othersMove: false), 0.12) && near(ListMotion.removed(othersMove: true), 0.46) && near(ListMotion.removed(othersMove: false), 0.12), "rows: how long a change takes")
+    check(ListMotion.grows == 0.85 && ListMotion.foundTime == 0.117 && ListMotion.lostTime == 0.093, "rows: from 0.85; search results 117 ms in, 93 ms out")
+
+    // The dots, the switch, the zoom.
+    check(DotsFade.shown == 0.25 && DotsFade.hidden == 0.75, "dots: in over 0.25 s, out over 0.75 s")
+    check(SwitchRule.place(on: false, dx: 23, travel: 46) == 0.5 && SwitchRule.place(on: true, dx: -100, travel: 46) == 0 && SwitchRule.place(on: false, dx: 500, travel: 46) == 1, "switch: the thumb follows the finger between its ends")
+    check(!SwitchRule.lifted(on: false, dx: 2, travel: 46) && SwitchRule.lifted(on: true, dx: -2, travel: 46), "switch: a drag that comes back leaves it as it was")
+    check(SwitchRule.lifted(on: false, dx: 30, travel: 46) && !SwitchRule.lifted(on: false, dx: 15, travel: 46) && !SwitchRule.lifted(on: true, dx: -30, travel: 46) && SwitchRule.lifted(on: true, dx: -10, travel: 46), "switch: a drag leaves it on the side the thumb is nearer")
+    check(SwitchRule.eased(0) == 0 && SwitchRule.eased(0.05) == 1 && SwitchRule.eased(0.01) > 0.9, "switch: all but over in its first fifth (ExponentialEase out, 15)", "\(SwitchRule.eased(0.01))")
+    check(ZoomRule.ask(zoomedOut: false, magnification: 0.8) == .zoom && ZoomRule.ask(zoomedOut: false, magnification: 1.3) == .bounce && ZoomRule.ask(zoomedOut: false, magnification: 0.95) == .nothing, "zoom: together zooms out, apart bounces")
+    check(ZoomRule.ask(zoomedOut: true, magnification: 1.3) == .zoom && ZoomRule.ask(zoomedOut: true, magnification: 0.8) == .bounce, "zoom: zoomed out, the other way round")
+    check(ZoomRule.bounced(zoomedOut: false) == 1.05 && near(ZoomRule.bounced(zoomedOut: true), 0.95) && ZoomRule.bounceTime == 0.333 && ZoomRule.factor == 0.65, "zoom: 1.05 and back, 333 ms each")
+
+    // A press Last.fm must confirm: sent until it says yes, sure again after a refusal (back at what it last confirmed).
+    var q = Settle(false)
+    check(q.sure && Sent.strength(sure: true) == 1, "sent: nothing pressed is sure")
+    _ = q.press(true)
+    check(!q.sure && Sent.strength(sure: q.sure) == 0.6, "sent: pressed and out is drawn as sent, not as done")
+    _ = q.press(false)
+    check(!q.sure, "sent: pressed back while the first is out is still not sure")
+    var a = q.answered(true)
+    check(a.send == false && !q.sure, "sent: the second press goes next, still not sure")
+    a = q.answered(true)
+    check(q.sure && !q.confirmed, "sent: sure once Last.fm has answered the last press")
+    _ = q.press(true); a = q.answered(false)
+    check(a.failed && q.sure && !q.confirmed && !q.wanted, "sent: refused, it is back at what Last.fm last confirmed, and that is sure")
+}
+
 // His plays of what Last.fm names, whatever capitals it names it in (LFMPlaysOf.swift).
 do {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rules-plays-\(UUID().uuidString)")
@@ -1229,6 +1328,28 @@ do {
     empty(); net.reset()
     let (streak, _) = load("streak")
     check(streak.scrobbles == 4321 && streak.song?.title == "Marble" && net.most == 2, "widget: the streak's too")
+}
+
+// The phone pages' sizes against Windows Phone's own table (LFMMetrics.swift; Theme resources for Windows Phone,
+// ff769552(v=vs.105)): a Windows Phone pixel is 0.8 pt, type is never under 15 pt and nothing touched is under 44 pt.
+do {
+    let table: [(String, CGFloat, CGFloat)] = [
+        ("PhoneFontSizeSmall 18.667", WP.small, 15), ("PhoneFontSizeNormal 20", WP.normal, 16), ("PhoneFontSizeMedium 22.667", WP.medium, 18),
+        ("PhoneFontSizeMediumLarge 25.333", WP.mediumLarge, 20), ("PhoneFontSizeLarge 32", WP.large, 26), ("PhoneFontSizeExtraLarge 42.667", WP.extraLarge, 34),
+        ("PhoneFontSizeExtraExtraLarge 72", WP.title1, 58), ("PhoneFontSizeHuge 186.667", WP.huge, 149), ("the 24 px margin", WP.margin, 19),
+        ("the 12 px gutter", WP.gutter, 10), ("PivotItem's 28 px top", WP.pivotTop, 22), ("the 173 px tile", WP.tile, 138),
+    ]
+    for (name, got, want) in table { check(got == want, "metrics: \(name) is \(Int(want)) pt", "\(got)") }
+    check(WP.title1 < WP.huge && WP.sectionHeader <= WP.title1 && WP.large < WP.extraLarge && WP.normal < WP.large && WP.small <= WP.normal, "metrics: the ramp stands in order")
+    check((17...40).allSatisfy { WP.pt(CGFloat($0)) >= WP.leastType && WP.pt(CGFloat($0)) <= CGFloat($0) }, "metrics: no type under 15 pt, none larger than it was")
+    check(WP.rowArt + WP.rowGap >= WP.touch, "metrics: a list's row is a touch tall", "\(WP.rowArt + WP.rowGap)")
+    // Folded (466 pt), open upright (669 pt) and three iPhone widths: Start's room is the section less its margin and 12 pt.
+    for (w, peek, cols) in [(466.0, 38.0, 3), (669.0, 56.0, 4), (375.0, 38.0, 2), (390.0, 38.0, 2), (430.0, 38.0, 2)] as [(CGFloat, CGFloat, Int)] {
+        let room = w - peek - WP.margin - 12
+        let n = WP.columns(room, gap: 12)
+        let tile = ((room - 12 * CGFloat(n - 1)) / CGFloat(n)).rounded(.down)
+        check(n == cols && tile >= 110 && tile <= 175 && (tile - 12) / 2 >= WP.touch, "metrics: \(Int(w)) pt across is \(cols) tiles", "\(n) of \(tile)")
+    }
 }
 
 print("\(passed) passed, \(failed) failed")

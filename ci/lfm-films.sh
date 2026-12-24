@@ -46,7 +46,10 @@ films_upright() {
   # picture of home as last seen; and the first 25 s of it untouched, so everything the launch still does shows in the frame
   # times (#42). Before any other film, on a simulator that has just been warmed.
   STEPS="shot:1 shot:2 shot:6 away:1 relaunch:3 shot:1 shot:1 shot:3 shot:10 shot:10" film launch-home-portrait 3 44 -hub home
-  # The first tap (#35, #25, #26, #34, #33): the artist's name flies from its row to the title's place; Back by a slow drag.
+  # The first tap (#35, #25, #26, #34, #33): continuum as WinJS plays it (A12, A13): the artist's name tips, grows and sinks
+  # out of its row in 152 ms while the page grows to 1.1 and goes (120 ms); in the frame it is gone the title is 225 px (of
+  # 480) below its place, tipped, and comes up in 350 ms; the page grows from half its size. Read at 0.017 s steps from the
+  # log's "turn page out at tap"; "turn page page in at" says whether the page came with its title. Back by a slow drag.
   STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-portrait 3 20 -tab 1 -kind 0
   # First and second visit in one launch: row 1's artist, Back by the bar's button, row 2's artist.
   STEPS="aim=row1,0.4,0.75:7 shot:2 tap=0.06,0.04:2 shot:1 aim=row2,0.4,0.8:3 shot:2" film tap-twice-portrait 3 24 -tab 1 -kind 0
@@ -90,7 +93,10 @@ films_upright() {
   # row opened and Back by the bar's button. (Charts' own flings are scroll-charts-portrait, above.)
   STEPS="ready=hub-discover:1 fling:0 fling:1 shot:1 flingback:1 flingback:1 shot:2" film rows-flick-portrait 3 18 -hub discover
   STEPS="ready=hub-discover:1 fling:1 fling:1 shot:2 tap=0.4,0.5:1 shot:3 tap=0.06,0.04:1 shot:1 shot:2" film rows-back-portrait 3 24 -hub discover
-  # A row pressed and let go (#37, #35): the tilt, then the name's flight. Then Back by the bar's button (#39).
+  # A row pressed and let go (#37, #35): the tilt, then continuum (the name drops, the title rises, the page grows on a still
+  # ground, its figures fading in). Then Back by the bar's button (#39), continuum's way back: the page shrinks to half in
+  # 167 ms, the list comes from 1.25 in 200 ms with the row's name coming down to its place in 250; one name at every
+  # moment. The log says "continuum back" and "its row's name coming back".
   STEPS="aimpress=row1,0.4,0.75:7 shot:3 tap=0.06,0.04:1 shot:1 shot:2" film press-artist-portrait 3 18 -tab 1 -kind 0
   # A pivot's name tapped (#44): the names in 250 ms, the page in 350.
   STEPS="shot:6 tap=0.42,0.122:1 shot:2 tap=0.42,0.122:1 shot:2" film pivot-name-portrait 3 16 -tab 2
@@ -168,6 +174,10 @@ films_upright() {
   STEPS="shot:6 shot:2 away:1 comeback:3 shot:1 shot:2 shot:3 shot:8 away:1 comeback:3 shot:2 away:2 comeback:3 shot:3" film dots-return-portrait 3 30 -tab 0 -pose bio -mockHold artist.getinfo
   # The scrobbler's switch thrown off and on again (D3: 0.05 s, all but a cut). Last: the switch is a setting that is kept.
   STEPS="shot:5 aim=toggle,0.5,0.25:1 shot:1 shot:1 aim=toggle,0.5,0.25:1 shot:1 shot:2" film switch-portrait 3 14 -hub scrobbling -panel 1 -scrobbleState connected
+  # The same switch taken by its thumb (D3: "it follows the finger while dragged"): from on, the thumb dragged to the off end
+  # and let go there (off), dragged back (on); the pivot's page holds still under the finger both times. After the tap film,
+  # for the same reason: it ends on, as it began.
+  STEPS="shot:5 aimmove=toggle-on,toggle-off:1 shot:1 shot:2 aimmove=toggle-off,toggle-on:1 shot:1 shot:2" film switch-drag-portrait 3 16 -hub scrobbling -panel 1 -scrobbleState connected
 }
 
 # The keyboard's first-use card ("Speed up your typing by sliding your finger across the letters", seen over the keys in run
@@ -311,6 +321,9 @@ films_open() {
   STEPS="aim=heart,0.28,0.24:6 shot:1 shot:1 shot:3" film love-fails-open 3 16 -tab 0 -pose track -mockLoveFail YES
   STEPS="shot:7 shot:2 tap=0.62,0.5:2 shot:1 shot:3" film semantic-zoom 3 18 -hub home -zoomOut YES
   STEPS="shot:7 shot:2 tap=0.70,0.45:2 shot:1 shot:3" film semantic-zoom-menu 3 18 -hub home -zoomOut YES
+  # A pinch apart, which the hub zoomed in cannot follow (B12; CI's touch tool cannot pinch, so -zoomBounce makes the swell a
+  # pinch makes): 4 s in the hub swells to 1.05 in 333 ms, holds, and goes back in 333 ms. The log says "zoom bounce".
+  STEPS="shot:3 shot:1 shot:1 shot:2" film semantic-zoom-bounce 3 10 -hub home -zoomBounce YES
   Y=0.55 STEPS="shot:3 side:2 side:2 shot:1 side:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 sideback:2 shot:1 flick:2 shot:2 sideshort:2 shot:3" film home-open-pan 3 40 -hub home
   Y=0.6 STEPS="ready=charts-list:1 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-charts-open 3 22 -hub charts
   Y=0.6 STEPS="ready=hub-profile:3 shot:2 side:2 shot:2 sideback:2 shot:2" film hub-profile-open 3 18 -hub profile
@@ -344,6 +357,10 @@ films_open() {
   Y=0.55 STEPS="shot:5 side:2 shot:2 sideback:2 aim=tile-charts,0.56,0.55:2 ready=charts-list:3 aimhold=row1,0.70,0.45:2 shot:2 aim=menu-pin,0.72,0.5:1 shot:1 tap=0.948,0.22:2 shot:2 shot:2 reopen:1 shot:6 side:2 shot:2" film pin-made-open 3 46 -hub home -startReset YES
   pin_proof pin-made-open
   STEPS="shot:5 aimhold=tile-today,0.8,0.35:1 shot:2 aim=bar-resize,0.14,0.92:1 shot:1 aim=size-wide,0.16,0.72:1 shot:2 aimmove=tile-today,tile-profile:1 shot:2 aim=bar-done,0.93,0.92:1 shot:3" film start-edit-open 3 28 -hub home -startReset YES
+  # Start's colour, open flat (never filmed before 12-23; B15): a tile held for the edit bar, "colour" pressed: the pane comes
+  # from the right edge, 364 px in 550 ms, Start still showing beside it; a colour picked (Start changes under it); done: out
+  # the same way. The log says "colour panel shown".
+  STEPS="shot:5 aimhold=tile-today,0.8,0.35:1 shot:2 aim=bar-colour,0.86,0.92:1 shot:1 shot:1 aim=pair-teal,0.83,0.16:1 shot:2 aim=colour-done,0.96,0.07:1 shot:1 shot:2" film start-colour-open 3 26 -hub home -startReset YES
   STEPS="shot:6 shot:8" film now-open-drift 3 18 -hub nowPlaying
   X=0.72 STEPS="fling:7 fling:1 shot:2 tap=0.15,0.13:2 shot:2" film top-tap-open 3 18 -tab 1
   # Typed, open flat (run 185, 8c): the library's own box, results in the list beside it, the first opened, Back.

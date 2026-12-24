@@ -244,7 +244,7 @@ struct TastePortrait: View {
             VStack(alignment: .leading, spacing: S.section) {
                 VStack(alignment: .leading, spacing: S.inner) {
                     ForEach(lines, id: \.self) { l in
-                        Text(l).font(.zune(size: 22, .light)).foregroundStyle(.white.opacity(0.94)).fixedSize(horizontal: false, vertical: true)
+                        Text(l).font(.zune(size: WP.pt(22), .light)).foregroundStyle(.white.opacity(0.94)).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(.horizontal, S.margin)
@@ -269,7 +269,7 @@ struct TasteWeekNote: View {
     private var t: Taste { Taste.shared }
     var body: some View {
         if t.on, let note = t.kept.week?.data {
-            Text(note).font(.zune(size: 22, .light)).foregroundStyle(.white.opacity(0.94))
+            Text(note).font(.zune(size: WP.pt(22), .light)).foregroundStyle(.white.opacity(0.94))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, S.margin)
                 // The pivot's first line, beside the strip's Back folded (run 164 review, #52: "Nadia Sorel" cut at Back).
@@ -497,7 +497,8 @@ struct TasteAsk: View {
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { AskKeyboard.shared.field = $0 }
                         .onChange(of: focused) { _, f in AskKeyboard.shared.up = f }
                         .modifier(FilmAim(name: "ask-field"))
-                    if t.asking { ProgressView().tint(.white).frame(width: 44, height: 44) }
+                    // Windows Phone's dots while it waits, in the button's own place (an iOS wheel stood here: warden's gap 10).
+                    if t.asking { WPDots(wait: 0).frame(width: 44, height: 44).accessibilityLabel("Asking") }
                     else {
                         // Dimmed until there's a question to send.
                         Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 17)).foregroundStyle(.white).frame(width: 42, height: 42).overlay { Circle().strokeBorder(.white, lineWidth: 2) }.opacity(ready ? 1 : 0.3) }
@@ -511,7 +512,7 @@ struct TasteAsk: View {
                 ForEach(t.kept.asked.prefix(3), id: \.self) { a in
                     VStack(alignment: .leading, spacing: S.pair) {
                         Text(a.q).font(.zune(.subheadline)).foregroundStyle(S.soft)
-                        Text(a.answer).font(.zune(size: 20, .light)).foregroundStyle(.white.opacity(0.94)).fixedSize(horizontal: false, vertical: true)
+                        Text(a.answer).font(.zune(size: WP.pt(20), .light)).foregroundStyle(.white.opacity(0.94)).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.top, S.pair)
                 }

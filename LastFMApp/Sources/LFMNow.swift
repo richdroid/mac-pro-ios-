@@ -10,8 +10,8 @@ struct TodayFigures: View {
         let today = store.today
         VStack(alignment: .leading, spacing: S.inner) {
             VStack(alignment: .leading, spacing: S.pair) {
-                Counting(today.count, key: "today").font(.zune(size: 64, .thin)).monospacedDigit().foregroundStyle(.white)
-                Text(today.count == 1 ? "play" : "plays").font(.zune(size: 20)).foregroundStyle(Z.subtle)
+                Counting(today.count, key: "today").font(.zune(size: WP.pt(64), .thin)).monospacedDigit().foregroundStyle(.white)
+                Text(today.count == 1 ? "play" : "plays").font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle)
             }
             .accessibilityElement(children: .combine)
             FigureGrid(items: [
@@ -43,9 +43,9 @@ ArtView(s.art, px: 300, corner: 10).frame(width: 80).zoomSource("last|\(s.id)")
                     }
                     .lineLimit(1)
                     // (The same three sizes as now playing's "played 2 min ago" and a list's row.)
-                    .font(.zune(size: 18)).textCase(.lowercase).foregroundStyle(Z.subtle)
-                    Text(s.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(2)
-                    Text(s.artist).font(.zune(size: 19)).foregroundStyle(Z.subtle).lineLimit(2)
+                    .font(.zune(size: WP.pt(18))).textCase(.lowercase).foregroundStyle(Z.subtle)
+                    Text(s.title).font(.zune(size: WP.pt(25.333), .light)).foregroundStyle(.white).lineLimit(2)
+                    Text(s.artist).font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).lineLimit(2)
                 }
                 Spacer(minLength: 0)
             }
@@ -66,12 +66,12 @@ struct WeekGlance: View {
                 SectionHead(text: "this week")
                 VStack(alignment: .leading, spacing: S.inner) {
                     HStack(alignment: .top, spacing: S.figures) {
-                        Figure(value: number(p.now), label: "plays so far", size: 30)
+                        Figure(value: number(p.now), label: "plays so far", size: WP.pt(30))
                         let against = Against(now: p.now, usual: p.usual)
                         if against.known { VStack(alignment: .leading, spacing: S.pair) {
                             HStack(spacing: 4) {
                                 if let arrow = against.arrow { Text(arrow).font(.zune(.body)) }
-                                Text(against.figure).font(.zune(size: 30, .light)).monospacedDigit()
+                                Text(against.figure).font(.zune(size: WP.pt(30), .light)).monospacedDigit()
                             }
                             .foregroundStyle(.white)
                             Text(against.words).font(.zune(.subheadline)).foregroundStyle(S.soft)
@@ -115,11 +115,11 @@ struct TroubleNote: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 // Words only, wrapping inside its column (run 150 review B2: "and ther…" cut; F18: no SF glyphs).
                 Text((Net.shared.online ? "Last.fm isn't answering" : "You're offline") + (nothing ? ", and there's nothing saved for this yet." : ". Showing what it last said."))
-                    .font(.zune(size: 19)).foregroundStyle(Z.subtle)
+                    .font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button { withAnimation(Z.easeOut(0.25)) { hide.until = Date().addingTimeInterval(1800) } } label: {
-                    Text("hide").font(.zune(size: 19)).foregroundStyle(.white)
+                    Text("hide").font(.zune(size: WP.pt(19))).foregroundStyle(.white)
                         .frame(minWidth: 44, minHeight: 32).contentShape(Rectangle())
                 }
                 .buttonStyle(Tilt())
@@ -144,7 +144,9 @@ struct TroubleNote: View {
 // (ExponentialEase out, exponent 1), two thirds by 2.0 s (linear), off the far edge by 2.5 s (ExponentialEase in, exponent 1),
 // seen only for its run; the dots start 0.2 s apart; the bar fades in over 0.25 s. `wait`: how long the page has to be
 // waiting before the dots show at all, 0.5 s (his 12-02 ruling: never at once); 0 where the caller has already waited.
-// Not built: the 0.75 s fade out (D2). What the dots stood for arrives in their place, and nothing fades over it.
+// And they go over 0.75 s (D2). Most stand in the very place of what they wait for, and are taken off the page in the frame
+// it arrives: then a copy of them, at the same point of its run, is left on the page for that fade, over what arrived,
+// taking no room and no touch (DotsView.linger). In one frame under Reduce Motion.
 struct WPDots: View {
     var wait = 0.5
     var body: some View {
@@ -195,6 +197,43 @@ private struct DotsLayer: UIViewRepresentable {
         required init?(coder: NSCoder) { fatalError() }
         @objc private func again() { laidFor = -1; setNeedsLayout() }
         override func didMoveToWindow() { super.didMoveToWindow(); laidFor = -1; setNeedsLayout() }
+        override func willMove(toWindow to: UIWindow?) {
+            super.willMove(toWindow: to)
+            if to == nil, window != nil, laidFor > 0, !UIAccessibility.isReduceMotionEnabled { linger() }
+        }
+        // Taken off the page while they showed: what they waited for has come. A copy stays for the toolkit's fade out, on
+        // the page's scroll view, so it moves with the page, is cut by it and leaves with it (a page going away takes its
+        // dots along, unseen). Dots on no scrolling page, and dots not seen (their wait not over, or under something that
+        // is itself fading out, which is then their fade), leave none.
+        private func linger() {
+            var up = superview
+            while let u = up, !(u is UIScrollView) { up = u.superview }
+            guard let page = up else { return }
+            var seen = Double(layer.presentation()?.opacity ?? layer.opacity)
+            var above = layer.superlayer
+            while let l = above, l !== page.layer {
+                seen *= l.isHidden ? 0 : Double(l.presentation()?.opacity ?? l.opacity)
+                above = l.superlayer
+            }
+            guard seen > 0.05 else { return }
+            let ghost = CALayer()
+            ghost.frame = convert(bounds, to: page)
+            ghost.masksToBounds = true
+            ghost.opacity = 0
+            for d in dots {
+                let c = CALayer()
+                c.backgroundColor = d.backgroundColor; c.bounds = d.bounds; c.position = d.position; c.opacity = 0
+                // The same run, begun at the same moment: each dot goes on from where it was.
+                if let run = d.animation(forKey: "run")?.copy() as? CAAnimation { c.add(run, forKey: "run") }
+                ghost.addSublayer(c)
+            }
+            let go = CABasicAnimation(keyPath: "opacity")
+            go.fromValue = seen; go.toValue = 0; go.duration = DotsFade.hidden
+            ghost.add(go, forKey: "go")
+            page.layer.addSublayer(ghost)
+            DispatchQueue.main.asyncAfter(deadline: .now() + DotsFade.hidden + 0.05) { ghost.removeFromSuperlayer() }
+            HitchLog.shared.note("dots let go, fading")
+        }
         override func layoutSubviews() {
             super.layoutSubviews()
             let w = bounds.width
@@ -254,7 +293,7 @@ struct NowHero: View {
             let playing = s.nowPlaying
             VStack(alignment: .leading, spacing: S.head) {
                 if titled {
-                    HubTitle(text: s.artist, size: layout == .column || layout == .short ? 64 : 88)
+                    HubTitle(text: s.artist, size: layout == .column || layout == .short ? WP.title1 : WP.pt(88))
                         .id(s.artist).transition(.opacity)
                 }
                 Group {
@@ -320,7 +359,7 @@ struct NowHero: View {
             }
         } else {
             VStack(alignment: .leading, spacing: S.head) {
-                if titled { HubTitle(text: "listening", size: 72) }
+                if titled { HubTitle(text: "listening", size: WP.title1) }
                 // Before the very first answer: a record turning slowly, never an empty box. (The symbol's own
                 // rotation, not a timeline worked out thirty times a second.)
                 Image(systemName: "opticaldisc").resizable().scaledToFit().foregroundStyle(.white.opacity(0.35))
@@ -395,7 +434,7 @@ struct NowHero: View {
                 }
             }
             // WP's label over the song: 18.667 px subtle, lowercase (fidelity-audit-1214 F3).
-            .font(.zune(size: 18)).textCase(.lowercase)
+            .font(.zune(size: WP.pt(18))).textCase(.lowercase)
             .foregroundStyle(Z.subtle)
             .padding(.bottom, S.pair)
             }
@@ -412,7 +451,7 @@ struct NowHero: View {
             // Previous, play/pause, next while the song plays on this phone (fable-audit-1209 fix 7).
             NowTransport().padding(.top, S.pair)
             if line {
-                Text(depthLine(s, playing) ?? " ").font(.zune(size: 18)).monospacedDigit().foregroundStyle(Z.subtle)
+                Text(depthLine(s, playing) ?? " ").font(.zune(size: WP.pt(18))).monospacedDigit().foregroundStyle(Z.subtle)
                     .lineLimit(1).padding(.top, S.pair)
             }
         }

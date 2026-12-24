@@ -155,13 +155,13 @@ struct StoryFigures: View {
             VStack(alignment: .leading, spacing: S.pair) {
                 // Its place held until known, never a big dash (review 2026-11-14, item 4); none yet is a first listen.
                 if st?.plays == 0 {
-                    // Words, not a figure: WP's TextExtraLarge (42.667 px Semilight) on up to two lines, never cut ("first
-                    // list…", run 157 lfm-track folded).
-                    Text("first listen").font(.zune(size: 42.667, .light)).foregroundStyle(.white).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    // Words, not a figure, at the size of the figures beside it (Figure's 30 px: 24 pt), on up to two lines, never
+                    // cut ("first list…", run 157 lfm-track folded). At 42.667 px it stood as large as a title (12-23).
+                    Text("first listen").font(.zune(size: WP.pt(30), .light)).foregroundStyle(.white).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 } else {
                     // Nothing drawn until his plays are known, and the figure set in one step when they are: the stand-in "0"
                     // cross-faded into the count as the part came in ("0 your plays" under 24,935, run 185 second review 4).
-                    Text(st.map { number($0.plays) } ?? "0").font(.zune(size: 64, .thin)).monospacedDigit().foregroundStyle(.white)
+                    Text(st.map { number($0.plays) } ?? "0").font(.zune(size: WP.pt(64), .thin)).monospacedDigit().foregroundStyle(.white)
                         .lineLimit(1).minimumScaleFactor(0.6)
                         .contentTransition(.identity)
                         .opacity(st == nil ? 0 : 1)
@@ -169,7 +169,7 @@ struct StoryFigures: View {
                 }
                 // PhoneTextSubtleStyle (20 px Regular, the subtle colour), as every label under a figure is Regular: under the
                 // big ones it was Light, and read fainter than the small figures' labels beside it.
-                Text(st?.plays == 1 ? "your play" : "your plays").font(.zune(size: 20)).foregroundStyle(Z.subtle).opacity(st?.plays == 0 ? 0 : 1)
+                Text(st?.plays == 1 ? "your play" : "your plays").font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle).opacity(st?.plays == 0 ? 0 : 1)
             }
             // No fade of its own: the page sets it at once before its turn-in is pictured, and with WinJS's fadeIn when it
             // lands after (fidelity-audit-1214 F24: a 0.2 s fade here was mid-way when the turn-in's picture was taken 50 ms
@@ -225,7 +225,7 @@ struct PageHead<Byline: View>: View {
                 AppTitle(text: noun == "artists" ? "artist" : noun == "albums" ? "album" : "song")
                     .frame(height: across ? PageCaps.height : nil, alignment: .center)
                     .padding(.leading, across ? 64 : 0)
-                HubTitle(text: title, size: 72)
+                HubTitle(text: title, size: WP.title1)
             }
             }
             Group {
@@ -584,7 +584,7 @@ struct ArtistPage: View {
                         Text("the one you play most").hidden()
                         if let lead { Text(lead) }
                     }
-                    .font(.zune(size: 18)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading)
+                    .font(.zune(size: WP.pt(18))).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -616,8 +616,8 @@ struct ArtistPage: View {
                                  context: "theirs", trailing: you > 0 ? nil : " ", under: mine.first { $0.track.lowercased() == e.track.lowercased() }?.album ?? "")
                     }
                 case .waiting: WPDots()
-                case .none: Text("Last.fm lists no songs for them.").font(.zune(size: 19)).foregroundStyle(Z.subtle)
-                case .away: Text(Net.shared.online ? "Last.fm isn't answering." : "You're offline.").font(.zune(size: 19)).foregroundStyle(Z.subtle)
+                case .none: Text("Last.fm lists no songs for them.").font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle)
+                case .away: Text(Net.shared.online ? "Last.fm isn't answering." : "You're offline.").font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle)
                 }
             }
             .padding(.horizontal, S.margin)
@@ -634,7 +634,7 @@ struct ArtistPage: View {
                 // summary: WP's HyperlinkButton, lowercase words in the accent.
                 if let full = info.bioFull, full.count > (info.bio?.count ?? 0) + 40 {
                     Button { open.bio(name) } label: {
-                        Text("biography").font(.zune(size: 20)).foregroundStyle(.white).frame(minHeight: 44).contentShape(Rectangle())
+                        Text("biography").font(.zune(size: WP.pt(20))).foregroundStyle(.white).frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(Press())
                 }
@@ -981,7 +981,7 @@ struct TrackPage: View {
                         Text("played \(dayName(d) == "today" ? "today" : dayName(d) == "yesterday" ? "yesterday" : dayName(d).lowercased()) at \(d.formatted(date: .omitted, time: .shortened).plainSpaces)")
                     }
                 }
-                .font(.zune(size: 18)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).padding(.top, S.pair)
+                .font(.zune(size: WP.pt(18))).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).padding(.top, S.pair)
             }
         }
     }
@@ -1040,7 +1040,7 @@ struct MoreText: View {
     // Text to read is PhoneTextNormalStyle, 20 px, as the biography's own page sets the same words (17 here, 20 there); open
     // flat, in a section's narrower column, as it was.
     @Environment(\.w8Section) private var w8
-    private var face: Font { w8 ? .zune(.body) : .zune(scaled: 20, relativeTo: .body) }
+    private var face: Font { w8 ? .zune(.body) : .zune(scaled: WP.pt(20), relativeTo: .body) }
     var body: some View {
         let cut = full > short + 1
         // It opens as a frame growing over words already in their places, and what is under it moves with the frame's
@@ -1116,11 +1116,11 @@ struct BioPage: View {
     private func column(_ ps: [String], last: Bool) -> some View {
         VStack(alignment: .leading, spacing: S.head) {
             ForEach(Array(ps.enumerated()), id: \.offset) { _, p in
-                Text(p).font(.zune(size: 20)).foregroundStyle(.white.opacity(0.92)).fixedSize(horizontal: false, vertical: true)
+                Text(p).font(.zune(size: WP.pt(20))).foregroundStyle(.white.opacity(0.92)).fixedSize(horizontal: false, vertical: true)
             }
             if last {
                 Text("From Last.fm. User-contributed text under the Creative Commons By-SA licence.")
-                    .font(.zune(size: 18.667)).foregroundStyle(S.soft).padding(.top, S.head)
+                    .font(.zune(size: WP.pt(18.667))).foregroundStyle(S.soft).padding(.top, S.head)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1156,11 +1156,11 @@ struct BioPage: View {
         if let text {
             VStack(alignment: .leading, spacing: S.head) {
                 ForEach(Array(text.components(separatedBy: "\n\n").enumerated()), id: \.offset) { _, p in
-                    Text(p.trimmingCharacters(in: .whitespacesAndNewlines)).font(.zune(size: 20)).foregroundStyle(.white.opacity(0.92))
+                    Text(p.trimmingCharacters(in: .whitespacesAndNewlines)).font(.zune(size: WP.pt(20))).foregroundStyle(.white.opacity(0.92))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Text("From Last.fm. User-contributed text under the Creative Commons By-SA licence.")
-                    .font(.zune(size: 18.667)).foregroundStyle(S.soft).padding(.top, S.head)
+                    .font(.zune(size: WP.pt(18.667))).foregroundStyle(S.soft).padding(.top, S.head)
             }
             .transition(.opacity)
         } else { WPDots() }
@@ -1211,7 +1211,7 @@ struct BioPage: View {
             VStack(alignment: .leading, spacing: S.head) {
                 VStack(alignment: .leading, spacing: 0) {
                     AppTitle(text: artist, besideBack: true)
-                    HubTitle(text: "biography", size: 72)
+                    HubTitle(text: "biography", size: WP.title1)
                 }
                 VStack(alignment: .leading, spacing: S.section) {
                     if text != nil {

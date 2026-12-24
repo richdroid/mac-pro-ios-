@@ -275,6 +275,8 @@ struct CycleTile: View {
     let name: String
     let icon: String
     let cards: [TileCard]
+    // The tile's colour with no card to show (nil: the accent, as an icon tile's is).
+    var bare: Color? = nil
     // The card on each side; open flat the picture's is `a` and the words' `said`.
     @State private var a = 0
     @State private var b = 1
@@ -282,7 +284,7 @@ struct CycleTile: View {
     @Environment(\.w8Mode) private var w8
     var body: some View {
         if cards.isEmpty {
-            LiveTile(id: id, name: name, w8Face: W8Face(icon: icon)) { TileIcon(name: icon) } back: { TileIcon(name: icon) }
+            LiveTile(id: id, name: name, fill: bare ?? Z.magenta, w8Face: W8Face(icon: icon)) { TileIcon(name: icon) } back: { TileIcon(name: icon) }
         } else {
             let front = cards[a % cards.count], back = cards[b % cards.count], words = w8 ? cards[said % cards.count] : front
             LiveTile(id: id, name: name, fill: tileColor(front.ref),
@@ -356,7 +358,7 @@ struct DropWords: View {
         GeometryReader { g in
             let room = max(0, g.size.height * 94 / 173 - 12)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.zune(size: 21)).foregroundStyle(.white).lineLimit(1)
+                Text(title).font(.zune(size: WP.pt(21))).foregroundStyle(.white).lineLimit(1)
                 Text(line).font(.zune(size: 15)).foregroundStyle(.white.opacity(0.85)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 10)

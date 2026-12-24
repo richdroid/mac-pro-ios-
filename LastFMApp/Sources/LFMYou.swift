@@ -26,7 +26,7 @@ struct ProfileHead: View {
                     // WP's contact card: details in Semilight, one line, no Semibold (fidelity-audit-1214 F19).
                     Text("scrobbling since \(p.registered.formatted(.dateTime.month(.wide).year()))").font(.zune(.title3, .light)).foregroundStyle(.white)
                         .lineLimit(1).minimumScaleFactor(0.7)
-                    if let pace = Self.pace(p) { Text(pace).font(.zune(size: 18)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8) }
+                    if let pace = Self.pace(p) { Text(pace).font(.zune(size: WP.pt(18))).monospacedDigit().foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8) }
                 } else {
                     Text(" ").font(.zune(.title3, .light))
                 }
@@ -87,9 +87,9 @@ struct Totals: View {
                 Group {
                     if let p { Counting(p.playcount, key: "scrobbles") } else { Text(" ") }
                 }
-                .font(.zune(size: 64, .thin)).monospacedDigit().foregroundStyle(.white)
+                .font(.zune(size: WP.pt(64), .thin)).monospacedDigit().foregroundStyle(.white)
                 .lineLimit(1).minimumScaleFactor(0.6)
-                Text("scrobbles").font(.zune(size: 20)).foregroundStyle(Z.subtle)
+                Text("scrobbles").font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle)
             }
             .accessibilityElement(children: .combine)
             if let p {
@@ -127,12 +127,12 @@ struct StreakCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 // No flame: WP said it in words (fidelity-audit-1214 F18); the figure in the accent instead.
                 Group { if let n = i.streak { Counting(n, key: "streak") { "\($0)" } } else { Text("–") } }
-                    .font(.zune(size: 44, .light)).monospacedDigit().foregroundStyle(S.accent)
+                    .font(.zune(size: WP.pt(44), .light)).monospacedDigit().foregroundStyle(S.accent)
                 // One line, shrinking a little where the card is narrow, never "days in / a row".
-                Text(i.streak == 1 ? "day in a row" : "days in a row").font(.zune(size: 20)).foregroundStyle(Z.subtle)
+                Text(i.streak == 1 ? "day in a row" : "days in a row").font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle)
                     .lineLimit(1).minimumScaleFactor(0.7).layoutPriority(-1)
                 Spacer(minLength: 0)
-                if let best = i.best { Figure(value: "\(best)", label: "best", size: 22).fixedSize() }
+                if let best = i.best { Figure(value: "\(best)", label: "best", size: WP.pt(22)).fixedSize() }
             }
             GeometryReader { g in
                 // Dots no bigger than 10 pt, spread across the card.
@@ -170,9 +170,9 @@ struct PaceCard: View {
                 HStack(alignment: .top, spacing: S.figures) {
                     VStack(alignment: .leading, spacing: S.pair) {
                         Counting(held.flatMap { p.thisWeek.indices.contains($0) ? p.thisWeek[$0] : p.thisWeek.last } ?? p.now, key: "week")
-                            .font(.zune(size: 40, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+                            .font(.zune(size: WP.pt(40), .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
                             .frame(height: 48, alignment: .bottom)
-                        Text(held.map { "by \(Self.dayName($0))" } ?? "plays so far").font(.zune(size: 18)).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(held.map { "by \(Self.dayName($0))" } ?? "plays so far").font(.zune(size: WP.pt(18))).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .accessibilityElement(children: .combine)
                     // Nothing against a usual that isn't known ("↑ 0% more than usual by now" stood there a second while his weeks
@@ -181,13 +181,13 @@ struct PaceCard: View {
                     if against.known { VStack(alignment: .leading, spacing: S.pair) {
                         HStack(spacing: 4) {
                             if let arrow = against.arrow { Text(arrow).font(.zune(.title3)) }
-                            Text(against.figure).font(.zune(size: 40, .light)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                            Text(against.figure).font(.zune(size: WP.pt(40), .light)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                         }
                         .foregroundStyle(.white)
-                        Text(against.words + " by now").font(.zune(size: 18)).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(against.words + " by now").font(.zune(size: WP.pt(18))).foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
                             .opacity(held == nil ? 1 : 0)
                             .overlay(alignment: .leading) {
-                                if let d = held { Text("usual \(number(p.usualBand[d].mid))").font(.zune(size: 18)).monospacedDigit().foregroundStyle(S.soft).fixedSize() }
+                                if let d = held { Text("usual \(number(p.usualBand[d].mid))").font(.zune(size: WP.pt(18))).monospacedDigit().foregroundStyle(S.soft).fixedSize() }
                             }
                     }
                     .accessibilityElement(children: .combine) }
@@ -284,7 +284,7 @@ struct RisingCard: View {
                     }
                     LinearGradient(colors: [.clear, .black.opacity(0.35), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
                     VStack(alignment: .leading, spacing: S.gap) {
-                        Text(r.artist).font(.zune(size: 38, .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
+                        Text(r.artist).font(.zune(size: WP.pt(38), .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
                         share(r.weekShare, "of your week", strong: true)
                         share(r.yearShare, "of your year before", strong: false)
                     }
@@ -480,8 +480,8 @@ struct CanonCard: View {
                 SectionHead(text: "your canon")
                 VStack(alignment: .leading, spacing: S.inner) {
                     HStack(alignment: .top, spacing: S.figures) {
-                        Figure(value: "\(c.artists)", label: "artists in most months", size: 40)
-                        Figure(value: "\(Int((c.share * 100).rounded()))%", label: "of this week", size: 40)
+                        Figure(value: "\(c.artists)", label: "artists in most months", size: WP.pt(40))
+                        Figure(value: "\(Int((c.share * 100).rounded()))%", label: "of this week", size: WP.pt(40))
                         Spacer(minLength: 0)
                     }
                     GeometryReader { g in
@@ -563,7 +563,7 @@ struct ClockCard: View {
                             ctx.fill(Path(ellipseIn: CGRect(x: c.x - inner + 6, y: c.y - inner + 6, width: (inner - 6) * 2, height: (inner - 6) * 2)), with: .color(.black.opacity(0.35)))
                         }
                         VStack(spacing: 0) {
-                            Text("\(Int((late * 100).rounded()))%").font(.zune(size: 30, .light)).monospacedDigit().foregroundStyle(.white)
+                            Text("\(Int((late * 100).rounded()))%").font(.zune(size: WP.pt(30), .light)).monospacedDigit().foregroundStyle(.white)
                             Text("after midnight").font(.zune(.caption)).foregroundStyle(S.soft)
                         }
                         ForEach([0, 6, 12, 18], id: \.self) { h in
@@ -632,8 +632,8 @@ struct TodayGlance: View {
         let n = store.today.filter { !$0.nowPlaying }.count
         VStack(alignment: .leading, spacing: S.inner) {
             VStack(alignment: .leading, spacing: S.pair) {
-                Counting(n, key: "glance").font(.zune(size: 64, .thin)).monospacedDigit().foregroundStyle(.white).lineLimit(1)
-                Text(n == 1 ? "play today" : "plays today").font(.zune(size: 20)).foregroundStyle(Z.subtle)
+                Counting(n, key: "glance").font(.zune(size: WP.pt(64), .thin)).monospacedDigit().foregroundStyle(.white).lineLimit(1)
+                Text(n == 1 ? "play today" : "plays today").font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle)
             }
             .accessibilityElement(children: .combine)
             if !store.insights.week.isEmpty {

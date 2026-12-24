@@ -100,9 +100,9 @@ struct BigFigures: View {
     var body: some View {
         if !items.isEmpty {
             if below {
-                FigureGrid(items: items, size: 40).padding(.trailing, strip > 0 ? 0 : (bleed.trailing > 0 ? ClearOfStrip.backOverhang : 0))
+                FigureGrid(items: items, size: WP.pt(40)).padding(.trailing, strip > 0 ? 0 : (bleed.trailing > 0 ? ClearOfStrip.backOverhang : 0))
             } else {
-                FigureGrid(items: items, size: 40).clearOfStrip()
+                FigureGrid(items: items, size: WP.pt(40)).clearOfStrip()
             }
         }
     }
@@ -334,12 +334,12 @@ struct AlbumStats: View {
                                 let lit = AnyShapeStyle(Z.magenta.mix(with: .white, by: 0.3))
                                 Opens(route: .track(Scrobble.song(artist: s.artist, title: t.title, album: s.album, image: s.image)), seed: s.art) {
                                 HStack(spacing: S.gap) {
-                                    Text("\(i + 1)").font(.zune(size: 22, .light)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 30, alignment: .trailing)
+                                    Text("\(i + 1)").font(.zune(size: WP.pt(22), .light)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 30, alignment: .trailing)
                                     VStack(alignment: .leading, spacing: 4) {
                                         // WP's list item (25.333 px Semilight); the song on now in the accent, never bold (run 157 early review).
                                         // (Open flat a section's list item, 22, as every list there.)
                                         Text(t.title).font(.zune(size: w8 ? 22 : 25.333, .light)).foregroundStyle(on ? lit : AnyShapeStyle(.white)).lineLimit(1)
-                                            .fliesName(t.title, size: w8 ? 22 : 25.333, .light)
+                                            .fliesName(t.title, size: w8 ? 22 : WP.mediumLarge, .light)
                                         GeometryReader { g in
                                             Rectangle().fill(on ? lit : AnyShapeStyle(.white.opacity(0.5)))
                                                 .frame(width: n > 0 ? max(2, g.size.width * CGFloat(n) / CGFloat(peak)) : 0, height: 3)
@@ -380,7 +380,7 @@ struct TagsBlock: View {
                     }
                 }
                 if let r = reach, tags.contains(r.tag) {
-                    Text("\(compact(r.reach)) people listen to \(r.tag) on Last.fm").font(.zune(size: 18)).foregroundStyle(Z.subtle)
+                    Text("\(compact(r.reach)) people listen to \(r.tag) on Last.fm").font(.zune(size: WP.pt(18))).foregroundStyle(Z.subtle)
                 }
             }
             .padding(.horizontal, S.margin)

@@ -256,7 +256,7 @@ struct Profile: Sendable, Equatable {
         let started = Date()
         let dots = Task { @MainActor in
             if !pulled { try? await Task.sleep(nanoseconds: 500_000_000) }
-            if !Task.isCancelled { withAnimation(.linear(duration: W8.fadeIn)) { asking = true } }
+            if !Task.isCancelled { withAnimation(.linear(duration: DotsFade.shown)) { asking = true } }
         }
         polled = true
         await refresh()
@@ -267,7 +267,8 @@ struct Profile: Sendable, Equatable {
         } else {
             dots.cancel()
         }
-        if asking { withAnimation(.linear(duration: W8.fadeOut)) { asking = false } }
+        // (The dots go over Windows Phone's own 0.75 s: RefreshDots.)
+        if asking { withAnimation(.linear(duration: DotsFade.hidden)) { asking = false } }
         // The refresh he asked for that brought nothing says so, once; the lists stay as they were.
         if failingSince != nil { PressNote.show(Trouble.why(nil) + " This is what it last said.") }
         Fresh.note("refresh", Date().timeIntervalSince(started) * 1000)

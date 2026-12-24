@@ -509,7 +509,6 @@ struct StartTileFace: View, Equatable {
 struct StartEditBar: View {
     private var layout: StartLayout { StartLayout.shared }
     @State private var sizes = false
-    @State private var colour = false
     static var band: CGFloat { 88 }
     var body: some View {
         if layout.editing {
@@ -520,7 +519,7 @@ struct StartEditBar: View {
                     command("arrow.up.left.and.arrow.down.right", "resize", dim: none) { withAnimation(W8.decelerate(0.367)) { sizes.toggle() } }
                         .overlay(alignment: .bottom) { if sizes && !none { sizeFlyout.offset(y: -Self.band + 4).transition(.opacity) } }
                     Spacer(minLength: 20)
-                    command("paintpalette", "colour") { colour = true }
+                    command("paintpalette", "colour") { sizes = false; StartColourPanel.shared.show() }
                     command("checkmark", "done") { sizes = false; layout.end() }
                 }
                 .padding(.horizontal, 24)
@@ -530,7 +529,6 @@ struct StartEditBar: View {
                 .frame(maxHeight: .infinity, alignment: .bottom)
             }
             .frame(height: Self.band)
-            .cover(isPresented: $colour) { PaneReader { StartColourView { colour = false } } }
             .transition(.offset(y: Self.band).animation(W8.decelerate(0.367)))
             .onChange(of: layout.selected) { _, _ in sizes = false }
         }
@@ -867,7 +865,7 @@ struct FriendsLiveTile: View {
         return d == 1 ? "yesterday" : d < 14 ? "\(d) days ago" : "a while ago"
     }
     var body: some View {
-        CycleTile(id: "friends", name: "friends", icon: "person.2", cards: Self.cards(friends.heard))
+        CycleTile(id: "friends", name: "friends", icon: "person.2", cards: Self.cards(friends.heard), bare: S.chrome)
             .task { while !Task.isCancelled { try? await Task.sleep(nanoseconds: 4_000_000_000); await friends.load(); try? await Task.sleep(nanoseconds: 300_000_000_000) } }
     }
 }
@@ -915,34 +913,94 @@ extension StartLayout {
     func remove(_ k: TileKind) { replace(tiles.filter { $0.kind != k }) }
 }
 
-// Windows 8.1's Personalize for Start's colour (open flat only): the colour pairs, on Start's own background.
+// Windows 8.1's Personalize for Start's colour (open flat only): a pane that comes from the right edge over Start, as
+// Windows 8.1's settings panes did (animation-sources B15; WinJS showPanel / hidePanel: from 364 px to the right of its
+// place, 550 ms on cubic-bezier(0.1, 0.9, 0.2, 1), and out the same way; SidePanel in LFMMotionRule.swift, tested), 346 px
+// wide, Start showing beside it and changing colour as he picks. A touch anywhere else closes it (Windows' light dismiss).
+// Until 12-23 it was iOS's full-screen cover, rising from the foot (warden's gaps 2c and 10).
+@MainActor @Observable final class StartColourPanel {
+    static let shared = StartColourPanel()
+    // In the views at all; and at its place (else 364 px to the right of it).
+    private(set) var up = false
+    private(set) var placed = false
+    @ObservationIgnored private var serial = 0
+    func show() {
+        guard !up else { return }
+        serial += 1
+        up = true
+        #if canImport(UIKit)
+        HitchLog.shared.note("colour panel shown")
+        #endif
+        // Laid out off the edge first, then told to come: the move is from where it is seen to stand.
+        DispatchQueue.main.async { withAnimation(self.curve) { self.placed = true } }
+    }
+    func close() {
+        guard up, placed else { return }
+        serial += 1
+        let id = serial
+        withAnimation(curve) { placed = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (UIAccessibilityReduceMotion.on ? W8.crossFade : SidePanel.time)) { MainActor.assumeIsolated { if self.serial == id { self.up = false } } }
+    }
+    // A fold or a turn: gone at once, with the Start it stood over.
+    func drop() { if up { serial += 1; placed = false; up = false } }
+    // Reduce Motion: nothing slides; it fades (WinJS crossFade, 167 ms, linear).
+    private var curve: Animation { UIAccessibilityReduceMotion.on ? .linear(duration: W8.crossFade) : W8.decelerate(SidePanel.time) }
+}
+struct StartColourLayer: View {
+    private var panel: StartColourPanel { .shared }
+    @Environment(\.accessibilityReduceMotion) private var still
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .trailing) {
+                if panel.up {
+                    Color.black.opacity(0.001).contentShape(Rectangle()).ignoresSafeArea().onTapGesture { panel.close() }
+                    StartColourView { panel.close() }
+                        .frame(width: min(CGFloat(SidePanel.width), g.size.width))
+                        .frame(maxHeight: .infinity)
+                        .offset(x: panel.placed || still ? 0 : W8.panelOffset)
+                        .opacity(panel.placed || !still ? 1 : 0)
+                        .accessibilityAddTraits(.isModal)
+                }
+            }
+            .frame(width: g.size.width, height: g.size.height, alignment: .trailing)
+            // Cut at the pane's own edge, so it comes out from beside the side strip and never across it.
+            .mask { Rectangle().padding(.vertical, -400) }
+            // Start gone from under it (folded, turned): the pane goes with it.
+            .onChange(of: g.size) { _, _ in panel.drop() }
+        }
+        .allowsHitTesting(panel.up)
+    }
+}
 struct StartColourView: View {
     let done: () -> Void
     @State private var shown = false
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            W8Background()
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("start colour").font(.zuneLower(size: 42)).foregroundStyle(.white).lineLimit(1)
-                    Spacer()
-                    Button(action: done) {
-                        Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                            .frame(width: 42, height: 42).overlay { Circle().strokeBorder(.white, lineWidth: 2) }
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(W8Press())
-                    .accessibilityLabel("Done")
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("start colour").font(.zuneLower(size: WP.pt(36))).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 8)
+                Button(action: done) {
+                    Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 42, height: 42).overlay { Circle().strokeBorder(.white, lineWidth: 2) }
+                        .contentShape(Rectangle())
                 }
-                W8PairPicker()
-                    // WinJS enterContent: from 40 px right, the move 550 ms and the fade 170 ms on the decelerate curve.
-                    .offset(x: shown ? 0 : W8.enterContentOffset)
-                    .animation(W8.decelerate(W8.enterContentMove), value: shown)
-                    .opacity(shown ? 1 : 0)
-                    .animation(W8.decelerate(W8.enterContentFade), value: shown)
+                .buttonStyle(W8Press())
+                .modifier(FilmAim(name: "colour-done"))
+                .accessibilityLabel("Done")
             }
-            .padding(.horizontal, S.margin).padding(.top, 24)
+            W8PairPicker()
+                // WinJS enterContent: from 40 px right, the move 550 ms and the fade 170 ms on the decelerate curve.
+                .offset(x: shown ? 0 : W8.enterContentOffset)
+                .animation(W8.decelerate(W8.enterContentMove), value: shown)
+                .opacity(shown ? 1 : 0)
+                .animation(W8.decelerate(W8.enterContentFade), value: shown)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 24).padding(.top, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // The edit bar's own ground (Start's colour, darkened), so the pane stands off Start and belongs to the bar that opened it.
+        .background { W8Theme.shared.pair.background.mix(with: .black, by: 0.35).ignoresSafeArea(edges: .vertical) }
+        .contentShape(Rectangle())
         .onAppear { shown = true }
     }
 }
@@ -968,7 +1026,7 @@ struct TileList: View {
         let face = HStack(spacing: 14) {
             StartTileFace(tile: StartTile(id: "list|" + k.rawValue, kind: k, size: .small)).frame(width: 52, height: 52)
                 .environment(\.w8Mode, w8)
-            Text(k.name).font(w8 ? .w8UI(20) : .zuneLower(size: 28)).foregroundStyle(.white).lineLimit(1).fixedSize()
+            Text(k.name).font(w8 ? .w8UI(20) : .zuneLower(size: WP.pt(28))).foregroundStyle(.white).lineLimit(1).fixedSize()
         }
         .contentShape(Rectangle())
         return Button {

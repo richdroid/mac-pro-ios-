@@ -14,16 +14,18 @@ import AppKit
 // round it; square covers with tight gaps. Glass is kept for what iOS 26 puts in it and what he touches.
 enum S {
     // Spacing: one system, and nothing else anywhere (Richard, 2026-11-13: "spacing is bad rn").
-    // WP7's grid (lastfm.md §27.1, Richard 2026-11-25 "make this work as a zune windows phone app"): content hung 24
-    // from the left (12 + 12); folded, the outer display is about WP7's 480 px across, so a WP7 pixel is about a point.
-    static let margin: CGFloat = 24      // a page's side inset
-    static let section: CGFloat = 36     // between sections
+    // WP7's grid (lastfm.md §27.1, Richard 2026-11-25 "make this work as a zune windows phone app"): content hung 24 px
+    // from the left (12 + 12). In Windows Phone's own physical size (WP, LFMMetrics.swift: a pixel is 0.8 pt), not a
+    // pixel as a point: that drew everything a quarter larger than WP and left no air (Richard, 12-23: "elements r too
+    // big … not enough space … too SQUISHED, doesnt fit WP conventions at all").
+    static let margin: CGFloat = WP.margin    // a page's side inset (24 px: 19 pt; it was 24 pt)
+    static let section: CGFloat = WP.section  // between sections (38 pt; it was 36)
     static let head: CGFloat = 12        // a section head (or a hub title) to its content
     static let gap: CGFloat = 12         // between rows, tiles, chips and cards side by side
     static let inner: CGFloat = 16       // a card's padding, and between the blocks inside it
     static let pair: CGFloat = 4         // a figure and its label; a title and its second line
     static let figures: CGFloat = 24     // between figures side by side
-    static let row: CGFloat = 12         // between rows (the same as gap: rows are 52 pt art, 6 above and below)
+    static let row: CGFloat = WP.rowGap  // between rows: 16 pt, 8 above and below a row (it was 12 under larger covers and names)
     static let corner: CGFloat = 22      // cards
     static let art: CGFloat = 52         // a row's cover
     static let tile: CGFloat = 136       // a panorama's cover
@@ -34,9 +36,12 @@ enum S {
     // The one dim white, PhoneSubtleBrush (#99FFFFFF, 0.6), Z.subtle by its older name: it was 0.66, so half the second lines
     // on a page were one grey and half another (fidelity-audit-1214 F2).
     static let soft = Color.white.opacity(0.6)
-    // PhoneTextLargeStyle, 32 px Semilight, as the app sets it (30 pt on a 466 pt screen): a list's names, a section's head
+    // PhoneTextLargeStyle, 32 px Semilight (WP.large, 26 pt; it was 30): a list's names, a section's head
     // (PhoneTextGroupHeaderStyle is the same 32), the presets, the tags. They were 28, 30 and 32 for the one style.
-    static let large: CGFloat = 30
+    static let large: CGFloat = WP.large
+    // Windows Phone's dark chrome (PhoneChromeBrush, #1F1F1F): a tile or a ground with no picture and no colour of its own.
+    // Never the accent for those: his friends, most without a picture, stood pink (Richard, 12-23).
+    static let chrome = Color(white: 0.12)
     // Zune's magenta (the gradient's start, Z.accent): love, the streak, the history bars. Marks only.
     static let accent = Color(red: 0.85, green: 0.0, blue: 0.45)
 }
@@ -46,7 +51,7 @@ enum S {
 // on purpose, never stopped at the bar's edge (Richard's phone, 2026-11-14: his name cut mid-word at the bar).
 struct HubTitle: View {
     let text: String
-    var size: CGFloat = 80
+    var size: CGFloat = WP.title1
     // How far it may shrink to fit. WP's page title is one size always, cut at the edge (fidelity-audit-1214 F4); only his
     // own name keeps his exception and is always whole (0.3, "also look at my username", 11-14).
     var least: CGFloat = 1
@@ -192,7 +197,7 @@ extension W8 {
 struct Figure: View {
     let value: String
     let label: String
-    var size: CGFloat = 30
+    var size: CGFloat = WP.pt(30)
     // In a grid of equal columns, how far a label may run into the gap after its column before it is drawn smaller: "vs the
     // week before" stood about 5 % smaller than the labels beside it in the report's 137 pt columns upright (run 185).
     var labelSpill: CGFloat = 0
@@ -216,7 +221,7 @@ struct Figure: View {
                 .frame(height: ceil(size * 1.2), alignment: .bottom)
             // What it counts, as WP labels a value: PhoneTextSmallStyle, 18.667 px, lowercase, in the subtle colour; never
             // tracked bold capitals (fidelity-audit-1214 F3: two label systems side by side, "plays" beside "LISTENING").
-            Text(label.lowercased()).font(.zune(size: 18)).foregroundStyle(Z.subtle).lineLimit(1).minimumScaleFactor(0.75)
+            Text(label.lowercased()).font(.zune(size: WP.pt(18))).foregroundStyle(Z.subtle).lineLimit(1).minimumScaleFactor(0.75)
                 .padding(.trailing, -labelSpill)
                 .opacity(pending ? 0.45 : 1)
         }
@@ -282,10 +287,12 @@ struct Backdrop: View {
         ScreenBleed { g in
             ZStack(alignment: .topLeading) {
                 Color.black
-                // No picture at all (nothing played yet, Last.fm not answering): a dark wash of the accent rather than a
-                // pitch-black page (audit items 16 and 19, lfm-charts-down).
+                // No picture at all (nothing played yet, Last.fm not answering, a friend with no picture): a soft grey
+                // light from the top right rather than a pitch-black page (audit items 16 and 19, lfm-charts-down). It was
+                // a wash of the accent, which turned every such page pink: his friends, most of whom have no picture
+                // (Richard, 12-23: "dont like the friends tab being pink"). The accent is for marks only (S.accent).
                 if ref == nil {
-                    LinearGradient(colors: [S.accent.opacity(0.22), S.accent.opacity(0.06), .black], startPoint: .topTrailing, endPoint: .bottomLeading)
+                    LinearGradient(colors: [.white.opacity(0.10), .white.opacity(0.03), .black], startPoint: .topTrailing, endPoint: .bottomLeading)
                 }
                 if let ref {
                     let side = max(g.height, g.width) * 1.08
@@ -552,20 +559,6 @@ extension View {
         self
         #endif
     }
-    @ViewBuilder func cover<C: View>(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> C) -> some View {
-        #if os(iOS)
-        fullScreenCover(isPresented: isPresented, content: content)
-        #else
-        sheet(isPresented: isPresented, content: content)
-        #endif
-    }
-    @ViewBuilder func cover<Item: Identifiable, C: View>(item: Binding<Item?>, @ViewBuilder content: @escaping (Item) -> C) -> some View {
-        #if os(iOS)
-        fullScreenCover(item: item, content: content)
-        #else
-        sheet(item: item, content: content)
-        #endif
-    }
 }
 
 // Zune's tilt: what's under the finger tips back in three dimensions and sinks a little, and springs back with a small
@@ -612,7 +605,7 @@ struct PressNoteBar: View {
         ZStack(alignment: .bottom) {
             if let t = PressNote.shared.text {
                 Button { PressNote.hide() } label: {
-                    Text(t).font(.zune(size: 19)).foregroundStyle(.white).multilineTextAlignment(.leading)
+                    Text(t).font(.zune(size: WP.pt(19))).foregroundStyle(.white).multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, S.margin).padding(.vertical, 14)

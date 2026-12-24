@@ -13,6 +13,10 @@ import SwiftUI
     private(set) var on: Set<String> = []         // the ones checked now
     private(set) var loaded = false
     private(set) var failed = false
+    // The tag he last typed that made a new row: that row joins its list (AnyTransition.joinsList); no other row moves.
+    private(set) var typed: String?
+    // The tags whose press is out with Last.fm and not yet answered: drawn as sent, not as done (Sent, LFMMotionRule.swift).
+    private(set) var out: Set<String> = []
     init(ref: PinRef) { self.ref = ref }
 
     private var prefix: String { ref.kind == .artist ? "artist" : ref.kind == .album ? "album" : "track" }
@@ -61,6 +65,7 @@ import SwiftUI
         let send = q.press(!was)
         queues[t] = q
         apply(t, !was)
+        mark(t, q)
         guard let send else { return }
         Task {
             var next: Bool? = send
@@ -74,6 +79,8 @@ import SwiftUI
                     apply(t, q.confirmed)
                     PressNote.show(t + (to ? " wasn't added. " : " wasn't taken off. ") + Trouble.why(trouble))
                 }
+                // Sure only now: Last.fm has answered his last press of it (or refused, and it is back as it was).
+                mark(t, q)
                 next = r.send
             }
         }
@@ -92,8 +99,15 @@ import SwiftUI
     }
     private func apply(_ t: String, _ to: Bool) {
         // A cut, as a WP toggle was: the tag is on or off in the frame of the tap (it was an iOS ease that cross-faded the two looks).
-        if to { on.insert(t); if !yours.contains(t), !suggested.contains(t) { yours.append(t) } } else { on.remove(t) }
+        if to {
+            on.insert(t)
+            // A new one typed: its row joins "yours" and what stands under it makes way (W8.1's AddToList; D8).
+            if !yours.contains(t), !suggested.contains(t) { typed = t; withAnimation(Ease.rowsPart) { yours.append(t) } }
+        } else { on.remove(t) }
     }
+    private func mark(_ t: String, _ q: Settle) { if q.sure { out.remove(t) } else { out.insert(t) } }
+    // Out with Last.fm, not yet answered.
+    func sent(_ t: String) -> Bool { out.contains(t) }
 }
 
 struct TagEditPage: View {
@@ -160,7 +174,7 @@ struct TagEditPage: View {
     private var newRow: some View {
         HStack(spacing: S.gap) {
             TextField("", text: $new, prompt: Text("a new tag").foregroundStyle(.black.opacity(0.45)))
-                .font(.zune(size: 20)).foregroundStyle(.black).tint(S.accent)
+                .font(.zune(size: WP.pt(20))).foregroundStyle(.black).tint(S.accent)
                 .focused($typing).submitLabel(.done).autocorrectionDisabled().textInputAutocapitalization(.never)
                 .onSubmit { add() }
                 .padding(.horizontal, 10).frame(height: 48)
@@ -168,7 +182,7 @@ struct TagEditPage: View {
                 .overlay { Rectangle().strokeBorder(typing ? S.accent : .white.opacity(0.75), lineWidth: 2.5) }
                 .modifier(FilmAim(name: "tag-field"))
             Button(action: add) {
-                Text("add").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 20).frame(height: 48).wpButton()
+                Text("add").font(.zune(size: WP.pt(20))).foregroundStyle(.white).padding(.horizontal, 20).frame(height: 48).wpButton()
             }
             .buttonStyle(Press())
             .modifier(FilmAim(name: "tag-add"))
@@ -181,7 +195,7 @@ struct TagEditPage: View {
             VStack(alignment: .leading, spacing: S.section) {
                 VStack(alignment: .leading, spacing: 0) {
                     AppTitle(text: name, besideBack: true)
-                    HubTitle(text: "tags", size: 72)
+                    HubTitle(text: "tags", size: WP.title1)
                 }
                 // (S.head from a title to what follows, on every pushed page: BioPage.)
                 .padding(.bottom, S.head - S.section)
@@ -204,15 +218,18 @@ struct TagEditPage: View {
             if let head { SectionHead(text: head) }
             if tags.isEmpty {
                 // One line of it while nothing failed, so a tick never changes its height and moves the rows under his finger.
-                if let empty { Text(empty).font(.zune(size: 20)).foregroundStyle(S.soft).lineLimit(ed.failed ? nil : 1) } else { WPDots() }
+                if let empty { Text(empty).font(.zune(size: WP.pt(20))).foregroundStyle(S.soft).lineLimit(ed.failed ? nil : 1) } else { WPDots() }
             }
-            ForEach(tags, id: \.self) { t in row(t).modifier(FilmAim(name: t == ed.suggested.first ? "tag1" : "")) }
+            ForEach(tags, id: \.self) { t in row(t).modifier(FilmAim(name: t == ed.suggested.first ? "tag1" : "")).transition(t == ed.typed ? .joinsList() : .identity) }
         }
         .padding(.horizontal, S.margin)
     }
     // WP's CheckBox: a 32 px square with a 3 px border, filled with the accent and checked when on; the words Semilight 32.
+    // The box changes in the frame of the press and stands at 0.6 until Last.fm has answered (Sent: "sent", not yet "done";
+    // no source, neither platform had a pending look: the app's own, as its "send now" while it sends). Then it is whole, in
+    // one frame; refused, it goes back and the note says why in words.
     private func row(_ t: String) -> some View {
-        let on = ed.has(t)
+        let on = ed.has(t), sent = ed.sent(t)
         return Button { ed.toggle(t) } label: {
             HStack(spacing: S.gap) {
                 ZStack {
@@ -221,6 +238,7 @@ struct TagEditPage: View {
                     if on { Image(systemName: "checkmark").font(.system(size: 16, weight: .bold)).foregroundStyle(.white) }
                 }
                 .frame(width: 32, height: 32)
+                .opacity(Sent.strength(sure: !sent))
                 Text(t).font(.zune(size: S.large, .light)).foregroundStyle(.white).lineLimit(1)
                 Spacer(minLength: 0)
             }
@@ -229,5 +247,6 @@ struct TagEditPage: View {
         }
         .buttonStyle(Press())
         .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityValue(sent ? "Sending" : "")
     }
 }

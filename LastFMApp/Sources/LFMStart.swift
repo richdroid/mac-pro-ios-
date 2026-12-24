@@ -27,7 +27,7 @@ struct ProfileHub: View {
                     Page {
                         VStack(alignment: .leading, spacing: S.head) {
                             AppTitle(text: "profile").turnstile(0)
-                            HubTitle(text: ProfileHead.name, size: 80, least: 0.3).turnstile(0)
+                            HubTitle(text: ProfileHead.name, size: WP.pt(80), least: 0.3).turnstile(0)
                             stats(wide: false).turnstile(1)
                         }.padding(.top, S.head)
                     }
@@ -154,7 +154,7 @@ struct NowStrip: View {
                                 Text("Played \(when(s.date))")
                             }
                         }
-                        .font(.zune(size: 18)).textCase(.lowercase).foregroundStyle(Z.subtle).lineLimit(1)
+                        .font(.zune(size: WP.pt(18))).textCase(.lowercase).foregroundStyle(Z.subtle).lineLimit(1)
                         Text(s.title).font(.zune(.title3, .light)).foregroundStyle(.white).lineLimit(1)
                         Text(s.artist).font(.zune(.subheadline)).foregroundStyle(S.soft).lineLimit(1)
                     }
@@ -226,7 +226,7 @@ struct FriendsList: View {
         let side: CGFloat = w8 ? S.art : ListItem.art(false)
         LazyVStack(alignment: .leading, spacing: w8 ? S.row : 0) {
             if friends.heard.isEmpty {
-                Text("Friends you follow on Last.fm show here, with what they're playing.").font(.zune(size: 19)).foregroundStyle(Z.subtle)
+                Text("Friends you follow on Last.fm show here, with what they're playing.").font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle)
             }
             ForEach(Array(friends.heard.enumerated()), id: \.element.id) { i, f in
                 let song = Scrobble(id: "friend|\(f.name)|\(f.track)", title: f.track, artist: f.artist, album: "", image: f.image, date: nil,
@@ -251,8 +251,8 @@ struct FriendsList: View {
                                 // The name whole, as a list's names are (RowName's steps): a step smaller, then two lines.
                                 ViewThatFits(in: .horizontal) {
                                     Text(f.name.lowercased()).font(ListItem.title(false)).lineLimit(1)
-                                    Text(f.name.lowercased()).font(.zune(size: 25.333, .light)).lineLimit(1)
-                                    Text(f.name.lowercased()).font(.zune(size: 25.333, .light)).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
+                                    Text(f.name.lowercased()).font(.zune(size: WP.pt(25.333), .light)).lineLimit(1)
+                                    Text(f.name.lowercased()).font(.zune(size: WP.pt(25.333), .light)).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
                                 }
                                 .foregroundStyle(.white)
                                 // The song and its artist; where both won't fit, the song alone (never dots).

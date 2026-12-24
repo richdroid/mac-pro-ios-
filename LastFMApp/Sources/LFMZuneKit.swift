@@ -70,8 +70,8 @@ struct HubPivot: View {
             FoldSplit {
                 Page {
                     VStack(alignment: .leading, spacing: 0) {
-                        AppTitle(text: title ?? hubName ?? Home.title).frame(height: ceil(20 * min(max(k, 0.9), 1.3)) + 2, alignment: .top).turnstile(0)
-                        Text(first.header).font(.zuneLower(size: 58 * min(max(k, 0.9), 1.2))).tracking(-1).foregroundStyle(.white)
+                        AppTitle(text: title ?? hubName ?? Home.title).frame(height: ceil(WP.normal * 1.25 * min(max(k, 0.9), 1.3)) + 2, alignment: .top).turnstile(0)
+                        Text(first.header).font(.zuneLower(size: WP.title1 * min(max(k, 0.9), 1.2))).tracking(-1).foregroundStyle(.white)
                             .lineLimit(1).fixedSize().padding(.leading, S.margin - 2).turnstile(0)
                             .accessibilityAddTraits(.isHeader)
                         first.content.padding(.top, S.head * 2)
@@ -120,7 +120,7 @@ struct AppTitle: View {
         // spacing (fidelity-audit-1214 F5: it was 18 pt, tracked 0.6).
         let across = besideBack && !pane && TopBar.across() != nil
         Text(text.uppercased())
-            .font(.zuneCaps(size: 19.5))
+            .font(.zuneCaps(size: WP.pt(19.5)))
             .foregroundStyle(.white)
             .lineLimit(1)
             .frame(height: across ? PageCaps.height : nil, alignment: .center)
@@ -844,7 +844,7 @@ struct LiveTile<Front: View, Back: View>: View {
                     .frame(height: g.size.height * 0.4).frame(maxWidth: .infinity).allowsHitTesting(false)
             }
             // Only on the picture's side: the back's words say what the tile is (run 135 gate: "this week" under its words).
-            Text(name).font(.zune(size: 17, .regular)).foregroundStyle(.white).lineLimit(1)
+            Text(name).font(.zune(size: WP.pt(17), .regular)).foregroundStyle(.white).lineLimit(1)
                 .padding(.leading, 10).padding(.bottom, 6)
                 .opacity(named && (isFront || twin) ? 1 : 0)
         }
@@ -1117,7 +1117,7 @@ struct TileGrid<Item: Identifiable, Cell: View>: View {
                 // Room on Ease.room, the tiles fading in when it is made (A37; B18 open flat), as the lists that open in place;
                 // the button's words change in one frame (they were cross-faded on a 0.35 s ease, with the tiles).
                 Button { withAnimation(Ease.room) { all.toggle() } } label: {
-                    Text(all ? "Show fewer" : "Show all \(items.count)").contentTransition(.identity).textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
+                    Text(all ? "Show fewer" : "Show all \(items.count)").contentTransition(.identity).textCase(.lowercase).font(.zune(size: WP.pt(18))).foregroundStyle(.white)
                         .frame(maxWidth: .infinity).frame(height: 44).wpButton()
                 }
                 .buttonStyle(Press())
@@ -1505,13 +1505,13 @@ struct WPListPicker<T: Hashable>: View {
         let cur = chosen ?? selection
         let i = CGFloat(items.firstIndex(of: cur) ?? 0)
         VStack(alignment: .leading, spacing: 4) {
-            if !header.isEmpty { Text(header).font(.zune(size: 20)).foregroundStyle(Z.subtle) }
+            if !header.isEmpty { Text(header).font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle) }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(items, id: \.self) { t in
                     Button {
                         if open { choose(t) } else { withAnimation(Self.ease) { open = true } }
                     } label: {
-                        Text(label(t)).font(.zune(size: 25))
+                        Text(label(t)).font(.zune(size: WP.pt(25)))
                             .foregroundStyle((open || chosen != nil) && t == cur ? S.accent : .black)
                             .frame(maxWidth: .infinity, minHeight: row, maxHeight: row, alignment: .leading)
                             .padding(.horizontal, 10)
@@ -1704,5 +1704,41 @@ extension AnyTransition {
     // frame when it closes, before they close up: its words never show through words that are still moving.
     @MainActor static var opensInPlace: AnyTransition {
         .asymmetric(insertion: .opacity.animation(.linear(duration: W8.crossFade).delay(Ease.roomWait)), removal: .identity)
+    }
+}
+
+// A row joining a list and one leaving it (animation-sources D8, D9; WinJS AddToListAnimation, DeleteFromListAnimation; the
+// figures are ListMotion's in LFMMotionRule.swift, tested), and search results as he types (D10; AddToSearchListAnimation,
+// DeleteFromSearchListAnimation). They are Windows 8.1's: open
+// flat the platform's own. Folded and upright no source has a "new row" motion for Windows Phone: W8.1's, borrowed.
+// Under Reduce Motion (C2) nothing moves or grows: a row is there, or gone, in one frame.
+extension Ease {
+    // The rows that make way for a new one: 400 ms on Windows 8's curve, at once.
+    static var rowsPart: Animation? { still ? nil : W8.decelerate(ListMotion.moveTime) }
+    // The rows that close up after one has gone: the same, 60 ms after it begins to go.
+    static var rowsClose: Animation? { still ? nil : W8.decelerate(ListMotion.moveTime).delay(ListMotion.moveWait) }
+    // The results that stay while he types, moving to their new places. A letter mostly takes rows away and brings others
+    // in the same change, so they move as after a row has gone (the source starts them 60 ms sooner when rows only come).
+    static var found: Animation? { rowsClose }
+}
+extension AnyTransition {
+    // In: from 0.85 on Windows 8's curve and faded in on a straight line, 120 ms, after the 240 ms the others take to begin
+    // making way (none when nothing has to move). Out: to 0.85 on cubic-bezier(0.11, 0.5, 0.24, 0.96), faded out, 120 ms.
+    @MainActor static func joinsList(othersMove: Bool = true) -> AnyTransition {
+        if Ease.still { return .identity }
+        let wait = ListMotion.addDelay(othersMove: othersMove), c = ListMotion.removeCurve
+        return .asymmetric(
+            insertion: AnyTransition.scale(scale: ListMotion.grows).animation(W8.decelerate(ListMotion.addTime).delay(wait))
+                .combined(with: AnyTransition.opacity.animation(.linear(duration: ListMotion.addTime).delay(wait))),
+            removal: AnyTransition.scale(scale: ListMotion.grows).animation(.timingCurve(c.x1, c.y1, c.x2, c.y2, duration: ListMotion.removeTime))
+                .combined(with: AnyTransition.opacity.animation(.linear(duration: ListMotion.removeTime))))
+    }
+    // A search result as he types (D10): in on a straight line over 117 ms, after the 240 ms the others take to begin making
+    // way (none when nothing has to move); out on a straight line over 93 ms. No growth, unlike a row he added himself.
+    @MainActor static func found(othersMove: Bool = true) -> AnyTransition {
+        if Ease.still { return .identity }
+        return .asymmetric(
+            insertion: AnyTransition.opacity.animation(.linear(duration: ListMotion.foundTime).delay(ListMotion.addDelay(othersMove: othersMove))),
+            removal: AnyTransition.opacity.animation(.linear(duration: ListMotion.lostTime)))
     }
 }
