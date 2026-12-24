@@ -473,8 +473,8 @@ private struct RemoteCoveredNote: View {
     @ObservedObject private var panel = EpisodesPanel.shared
     var body: some View {
         let typing = model.typingIn != nil
-        // A title's page has the lip, which says it.
-        let lip = model.titleGrounds.contains { $0.tab == 0 }
+        // Every page opened on the Remote has the lip, which says it.
+        let lip = pushed
         ZStack {
             NoteBubble(on: pushed && !typing && !lip).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 12)
             NoteBubble(on: pushed ? typing && !lip : panel.open).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(.top, 4)
@@ -598,6 +598,20 @@ struct Page<C: View>: View {
     // on r10, J: upright, status, connection, TV settings and apps on the TV all showed Settings on top).
     func appendLifting(_ v: any Hashable) {
         if heldPushes != nil { heldPushes?.append(v); return }
+        // The Remote: its lip goes up two frames before the first push, so the page arrives under it with Back where it
+        // stays, and the push itself changes nothing (remoteLip).
+        if tab == 0 {
+            guard path.isEmpty, !remoteLip else { path.append(v); return }
+            remoteLip = true
+            heldPushes = [v]
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 34_000_000)
+                let all = heldPushes ?? []
+                heldPushes = nil
+                for x in all { path.append(x) }
+            }
+            return
+        }
         guard liftsBar, path.isEmpty, !barForPush else { path.append(v); return }
         barForPush = true
         heldPushes = [v]
@@ -617,6 +631,11 @@ struct Page<C: View>: View {
     @State private var pushed = false
     // The system's bar up on the tab's own page around a push (appendLifting).
     @State private var barForPush = false
+    // The Remote has no lip of its own (Richard, 2026-11-29), and every page opened on it has one, above its Back, as on
+    // every other tab: the same title page had Back above the lip from the Remote and under it from Watch (r37; the judge's
+    // main reason to hold). Up while a page is pushed. The Remote under it, and a page on its way off, keep the room they
+    // had (KeepsRoom), so only the lip and the bar change as it comes and goes.
+    @State private var remoteLip = false
     @State private var scrolled = PageScrollY()
     // With the bar shown (Status' gear), the room it takes above the heading where iOS puts its items in the side strip
     // (folded, open flat): taken back, so the heading sits where every other tab's does (gate of 96f5f42: 15 pt lower).
@@ -649,6 +668,11 @@ struct Page<C: View>: View {
         if tab != 0 {
             Lip(tab: tab, aside: searchTyping).environment(\.pagePush, pagePush)
                 .modifier(StepAside(on: searchTyping))
+        } else {
+            // Over a page opened from the Remote: where a thrown card goes, what became of it, and the way on when it failed,
+            // as on every other tab's pages. A tap on it goes back to the Remote.
+            Group { if remoteLip { Lip(tab: 0, page: true).environment(\.pagePush, pagePush).transition(.opacity) } }
+                .animation(.easeOut(duration: 0.15), value: remoteLip)
         }
             // Its right end in line with the page's under it, the rail's column clear from top to foot.
             
@@ -700,8 +724,8 @@ struct Page<C: View>: View {
                             .transition(.opacity)
                     }
                 }
-                // Clear of the rail, keys, last rows and all: nothing of the page sits under the pill. Inside the stack, on
-                // each page pushed too, so a pushed page's own Back strip is counted once, not added to it.
+                // The Remote keeps its room while its lip is up over a page opened on it.
+                .modifier(KeepsRoom(on: tab == 0, free: !remoteLip))
                 
                 // Status' page, heading and all, moved up by the bar's room as one: a move, not a new layout, so nothing
                 // under it measures itself again; its foot reaches down as far.
@@ -712,7 +736,7 @@ struct Page<C: View>: View {
                 .offset(y: -barRoom)
                 .toolbar(barShown ? .automatic : barForPush ? .visible : .hidden, for: .navigationBar)
                 .toolbar {
-                    if tab == 0 && !stripSide, let accessory {
+                    if tab == 0 && !stripSide && !remoteLip, let accessory {
                         // Open upright the Remote's keys (episodes, speaker, apps, power) ride in the top bar, as drawn,
                         // without the bar's own glass behind them.
                         // Rebuilt when the speaker is known: in the system's top bar the key didn't follow the store and its
@@ -725,7 +749,7 @@ struct Page<C: View>: View {
                     // reading, 1.8 s later): folded, a title page had no Back for 1.8 s, then the gear swapped for it in front
                     // of him (gate A on r8, H, osf 11.735-13.528 s). Changing the root's items as the push starts makes the
                     // bar take the pushed page's at once.
-                    if gearInBar && !pushed {
+                    if gearInBar && !pushed && !remoteLip {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button { model.tick(); push(SettingsRoute.root) } label: { Label("Settings", systemImage: "gearshape") }
                                 // Plain, as the lip's gear is: the app's cyan read as a selected tab beside the strip's tabs
@@ -737,17 +761,15 @@ struct Page<C: View>: View {
                 }
                 // Lets the page push a page of its own when asked from elsewhere (Settings, from a link or tab 9).
                 .environment(\.pagePush, pagePush)
-                .navigationDestination(for: RowRoute.self) { $0.page.underFlick(barHidden: true) }
+                .navigationDestination(for: RowRoute.self) { $0.page.underFlick(barHidden: true).keepsRoomUnderRemoteLip() }
                 // A title's page: its poster a card for his hand. Pushed here, so Back is the system's and returns to this
                 // tab exactly as he left it.
                 .navigationDestination(for: TitleRoute.self) { r in
                     if let t = TitleRoutes.target(r) {
                         #if os(iOS)
                         TitlePage(target: t)
-                            // Opened from the Remote, which has no lip of its own, the page brings one: where a thrown card
-                            // goes, what became of it, and the way on when it failed ("Try again"), as on every other tab's
-                            // pages. Without it a failure there left ten seconds of advice and nothing to press (gate A on r34).
-                            .safeAreaInset(edge: .top, spacing: 0) { if tab == 0 { Lip(tab: 0, page: true).environment(\.pagePush, pagePush) } }
+                            // Opened from the Remote, the lip is the tab's, above the stack and this page's Back (remoteLip).
+                            .keepsRoomUnderRemoteLip()
                             .holdsWhileMoving("title")
                             .containerBackground(for: .navigation) { TitleGround(art: t.item.art) }
                         #else
@@ -757,6 +779,7 @@ struct Page<C: View>: View {
                 }
                 .modifier(SettingsPages(tab: tab))
                 .environment(\.pagePush, pagePush)
+                .environment(\.remoteLip, tab == 0 ? remoteLip : nil)
                 .containerBackground(.clear, for: .navigation)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .navigationTitle(title)
@@ -773,6 +796,8 @@ struct Page<C: View>: View {
         }
         // The stack's own frame takes the lip's room at once (RiseAsOne moves what is in it).
         .transaction(value: searchTyping) { $0.animation = nil }
+        // For every page on the stack, pushed ones too.
+        .environment(\.remoteLip, tab == 0 ? remoteLip : nil)
         .task { await ShotPages.open(tab: tab, model: model) { push($0) } }
         // A note where this page has neither the lip nor the Remote's picture to say it (NoteBubble).
         .overlay { if tab == 0 { RemoteCoveredNote(pushed: pushed) } }
@@ -800,6 +825,8 @@ struct Page<C: View>: View {
         .background {
             PathWatch(path: $path) { was, now in
                 if pushed != (now > 0) { pushed = now > 0 }
+                // The Remote's lip, for a page pushed some other way, and down again as the last page starts to come off.
+                if tab == 0, remoteLip != (now > 0) { remoteLip = now > 0 }
                 // Pushed some other way (a link by value): the bar stays up from here. The last page off: the bar goes once
                 // its move has ended, so the pop doesn't change it either.
                 if now > 0, liftsBar, !barForPush { barForPush = true }
@@ -820,6 +847,39 @@ struct Page<C: View>: View {
     }
 }
 
+// Whether the Remote's lip is up, for the pages on its stack; nil on every other tab, whose lip is always there.
+private struct RemoteLipKey: EnvironmentKey { static let defaultValue: Bool? = nil }
+extension EnvironmentValues { var remoteLip: Bool? { get { self[RemoteLipKey.self] } set { self[RemoteLipKey.self] = newValue } } }
+// A page that keeps the room it had while the stack's top moves under it. The Remote's lip takes its room from the top of
+// the stack as a page is opened, and gives it back as the last one comes off: the Remote under the page, and the page on
+// its way off, would be laid out again in other room while he looks at them (a pop "that resizes, re-splits or snaps
+// anything", Richard, 11-10). While it is not free the page stays the height it last had, its foot where the room's foot
+// is, which doesn't move; so it is drawn exactly where it was.
+struct KeepsRoom: ViewModifier {
+    let on: Bool
+    let free: Bool
+    @State private var kept: CGSize?
+    func body(content: Content) -> some View {
+        if on {
+            GeometryReader { g in
+                // Only by a lip's and a bar's worth, and only at the width it was kept at: after a fold or a turn it is laid
+                // out afresh.
+                let held = free ? nil : kept.flatMap { abs($0.width - g.size.width) < 1 && abs($0.height - g.size.height) < 240 ? $0.height : nil }
+                content.frame(width: g.size.width, height: held ?? g.size.height)
+                    .frame(width: g.size.width, height: g.size.height, alignment: .bottom)
+                    .onChange(of: g.size, initial: true) { _, s in if free { kept = s } }
+            }
+        } else {
+            content
+        }
+    }
+}
+private struct KeepsRoomUnderRemoteLip: ViewModifier {
+    @Environment(\.remoteLip) private var lip
+    // A pushed page is free while the lip is up, and held from the moment it goes.
+    func body(content: Content) -> some View { content.modifier(KeepsRoom(on: lip != nil, free: lip ?? true)) }
+}
+extension View { func keepsRoomUnderRemoteLip() -> some View { modifier(KeepsRoomUnderRemoteLip()) } }
 // Each push and pop, followed from a view of its own. Read in Page's body, the path worked the whole tab out again at the
 // start of every push and pop: Watch and every card on it, under Settings, for about 300 ms as Back was tapped (gate on
 // polish-1127), and through Settings' first push.
@@ -4561,6 +4621,8 @@ struct Ambience: View {
     @State private var appeared = false
     @Environment(\.tabInFront) private var front
     @Environment(\.self) private var environment
+    // A page pushed on a tab, under the lip: its wall is the screen's, from the screen's top (WholeScreenWall).
+    var underLip = false
     var tint: Color { model.mood ?? store.band ?? Color(hex: 0x4A1A5C) }
     var body: some View {
         ZStack {
@@ -4597,6 +4659,8 @@ struct Ambience: View {
             WallTint(c: Self.calm(tint.resolve(in: environment)))
                 .settledAnimation(PictureTurn.curve, value: tint, evenQuiet: true)
         }
+        // One wall for the whole screen, whichever part of it this page covers (WholeScreenWall).
+        .modifier(WholeScreenWall(on: underLip))
         // The picture's fade in and its clearing on the picture's curve, set by the wall itself rather than by a withAnimation
         // in the store: the reading lands as one update, and the wall's parts start with the picture's (gate A on r25, A3).
         // Not held back in a first reading's quiet (evenQuiet), which the picture and the keys aren't either; the same gate as
@@ -4615,6 +4679,35 @@ struct Ambience: View {
         .onChange(of: front) { _, f in if !f { appeared = false } else { Task { appeared = true } } }
     }
 }
+// The wall laid out over the whole screen from the screen's top, and only the part behind this page shown. A pushed page
+// has a wall of its own (so the page it slides over never shows through it), and it begins under the lip: laid out in that
+// smaller room, its colours ran from the lip's foot while the tab's own wall behind the lip ran from the screen's top, a
+// band of another shade behind the lip that ended in a hard line (r37, open flat, six pages; Richard, 11-03: "block of
+// differently layered translucent background in the top right").
+// Only on those pages (Ambience.underLip), and only by the lip's own room: anything further down is a page on its way
+// somewhere, and is left as it is laid out.
+private struct WholeScreenWall: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on {
+            GeometryReader { g in
+                let y = g.frame(in: .global).minY, up = y > 0 && y <= 220 ? y : 0
+                content.frame(width: g.size.width, height: g.size.height + up).offset(y: -up)
+            }
+            .clipped()
+            .ignoresSafeArea()
+        } else {
+            content.ignoresSafeArea()
+        }
+    }
+}
+extension Ambience {
+    static func calm(_ c: Color.Resolved) -> Color.Resolved {
+        let k = Float(Soft.factor(Double(c.red), Double(c.green), Double(c.blue), cap: Soft.wash))
+        guard k < 1 else { return c }
+        return Color.Resolved(colorSpace: .sRGB, red: c.red * k, green: c.green * k, blue: c.blue * k, opacity: c.opacity)
+    }
+}
 // The wall's parts move by values worked out frame by frame with everything else on a turn (the picture's SwapIn, the
 // words, the transport), never as animations the render server runs by itself: under a main thread stuck for a second, the
 // wall's colour and fade ran on to their end while the picture, its words and the transport stood at their start, a frame of
@@ -4622,8 +4715,6 @@ struct Ambience: View {
 // Moved together, a stall holds every part at the same point of the turn and they go on together after it.
 struct TurnOpacity: ViewModifier, Animatable {
     var p: Double
-    // A page pushed on a tab, under the lip: its wall is the screen's, from the screen's top (WholeScreenWall).
-    var underLip = false
     var animatableData: Double { get { p } set { p = newValue } }
     func body(content: Content) -> some View { content.opacity(min(1, max(0, p))) }
 }
@@ -4658,8 +4749,6 @@ private struct WallTint: View, Animatable {
     var body: some View {
         let tint = Color(c)
         LinearGradient(colors: [tint.opacity(0.8), tint.opacity(0.45), .black.opacity(0.75)], startPoint: .topLeading, endPoint: .bottom)
-        // One wall for the whole screen, whichever part of it this page covers (WholeScreenWall).
-        .modifier(WholeScreenWall(on: underLip))
     }
 }
 extension Color.Resolved {
@@ -4679,35 +4768,6 @@ extension Ambience {
         Color.black
             .overlay { Image(tv: i).resizable().interpolation(.high).scaledToFill().opacity(0.55) }
             .clipped()
-// The wall laid out over the whole screen from the screen's top, and only the part behind this page shown. A pushed page
-// has a wall of its own (so the page it slides over never shows through it), and it begins under the lip: laid out in that
-// smaller room, its colours ran from the lip's foot while the tab's own wall behind the lip ran from the screen's top, a
-// band of another shade behind the lip that ended in a hard line (r37, open flat, six pages; Richard, 11-03: "block of
-// differently layered translucent background in the top right").
-// Only on those pages (Ambience.underLip), and only by the lip's own room: anything further down is a page on its way
-// somewhere, and is left as it is laid out.
-private struct WholeScreenWall: ViewModifier {
-    let on: Bool
-    func body(content: Content) -> some View {
-        if on {
-            GeometryReader { g in
-                let y = g.frame(in: .global).minY, up = y > 0 && y <= 220 ? y : 0
-                content.frame(width: g.size.width, height: g.size.height + up).offset(y: -up)
-            }
-            .clipped()
-            .ignoresSafeArea()
-        } else {
-            content.ignoresSafeArea()
-        }
-    }
-}
-extension Ambience {
-    static func calm(_ c: Color.Resolved) -> Color.Resolved {
-        let k = Float(Soft.factor(Double(c.red), Double(c.green), Double(c.blue), cap: Soft.wash))
-        guard k < 1 else { return c }
-        return Color.Resolved(colorSpace: .sRGB, red: c.red * k, green: c.green * k, blue: c.blue * k, opacity: c.opacity)
-    }
-}
     }
 }
 // The picture behind every page, held once for the whole app. It changes only when a new one is ready, never to

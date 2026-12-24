@@ -78,9 +78,9 @@ struct SettingsPages: ViewModifier {
                     case .root: TVSettingsPage()
                     case .box: BoxPage()
                     }
-                }.holdsWhileMoving("settings")
+                }.holdsWhileMoving("settings").keepsRoomUnderRemoteLip()
             }
-            .navigationDestination(for: AppsRoute.self) { _ in AppsPage().holdsWhileMoving("apps") }
+            .navigationDestination(for: AppsRoute.self) { _ in AppsPage().holdsWhileMoving("apps").keepsRoomUnderRemoteLip() }
             .navigationDestination(for: ManagePage.self) { page in
                 Group {
                     switch page {
@@ -88,7 +88,7 @@ struct SettingsPages: ViewModifier {
                     case .settings: ManageSettingsView(store: store)
                     case .connection: ConnectionView()
                     }
-                }.holdsWhileMoving("manage")
+                }.holdsWhileMoving("manage").keepsRoomUnderRemoteLip()
             }
             // For the build's film where touches can't reach: Settings pushed and popped, then TV settings, at a finger's pace.
             .onAppear {
