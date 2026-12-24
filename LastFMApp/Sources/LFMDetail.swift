@@ -966,13 +966,18 @@ struct TrackPage: View {
                 }
             }
             .accessibilityHint("Opens the artist")
-            if !s.album.isEmpty {
-                Opens(route: .album(s.artist, s.album)) {
+            // A song opened from "like this" or "songs to try" came without its album (the row knew none): Last.fm's answer
+            // for the song names it. Its line is kept, empty, while that answer is awaited, so the head doesn't move twice.
+            let album = s.album.isEmpty ? (info?.album ?? "") : s.album
+            if !album.isEmpty {
+                Opens(route: .album(s.artist, album)) {
                     HStack(spacing: 6) {
-                        Text(s.album).font(.zune(.title3, .light)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading).fliesName(s.album, size: 20, .light)
+                        Text(album).font(.zune(.title3, .light)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading).fliesName(album, size: 20, .light)
                     }
                 }
                 .accessibilityHint("Opens the album")
+            } else if !infoIn {
+                Text(" ").font(.zune(.title3, .light)).accessibilityHidden(true)
             }
             // Live only while it's still the song on now and Last.fm is answering: the page was opened on a snapshot, and
             // it said "Now playing" with live bars long after the song had ended.

@@ -499,6 +499,7 @@ struct TrackInfo: Sendable {
     var tags: [String] = []
     var summary: String?
     var url: String?
+    var album: String?                 // the record Last.fm has it on, for a song opened from a row that named none
 
     static func load(_ s: Scrobble, keptOnly: Bool = false) async -> TrackInfo? {
         guard let j = try? await LastFM.shared.call("track.getinfo", ["artist": s.artist, "track": s.title], fresh: 3600, keptOnly: keptOnly) else { return nil }
@@ -518,6 +519,7 @@ struct TrackInfo: Sendable {
             info.summary = words.isEmpty ? nil : words
         }
         info.url = t["url"].string
+        info.album = t["album"]["title"].string.flatMap { $0.isEmpty ? nil : $0 }
         return info
     }
 }
