@@ -1422,7 +1422,10 @@ struct EpisodesPanelHost: View {
             // does (Richard, 2026-11-10: "i dont like thats its not edge to edge"; folded it ended in a flat line above the
             // foot with a band of the wall under it and beside it). Only the glass: the name, the seasons and the rows keep
             // the page's width and the safe area, where they were.
-            let reach = EdgeInsets(top: 0, leading: g.safeAreaInsets.leading, bottom: g.safeAreaInsets.bottom, trailing: g.safeAreaInsets.trailing)
+            // Open flat the left pane stands 14 pt in from the display's bare edge, which is no safe area: the glass goes on
+            // to that edge too, as it does upright, never a card with a strip of the wall at its left (r37, episodes flat).
+            let x = g.frame(in: .global).minX
+            let reach = EdgeInsets(top: 0, leading: max(g.safeAreaInsets.leading, x > 0 && x <= 40 ? x : 0), bottom: g.safeAreaInsets.bottom, trailing: g.safeAreaInsets.trailing)
             ZStack(alignment: .topLeading) {
             if panel.built {
                 EpisodePanel(opens: panel.opens, reach: reach)

@@ -256,7 +256,10 @@ struct TitlePage: View {
                     // The streams keep the page's whole width under them, starting no lower than before.
                     VStack(spacing: 0) {
                         HStack(alignment: .top, spacing: 20) {
+                            // On the page's own left line, with Back, "Resumes at" and "Streams" (20 pt): left to take half
+                            // the row, it stood centred in that half, 31 pt further in (r37).
                             card(maxH: g.size.height * 0.56, maxW: g.size.width * 0.4)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .zIndex(1)
                             VStack(alignment: .leading, spacing: 6) {
                                 header
@@ -388,6 +391,7 @@ struct TitlePage: View {
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
                 .modifier(SoftTop())
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { listRoom.rect = $0 }
                 // Where the page's words stop being seen: the tab bar's top, open upright.
                 .onGeometryChange(for: CGRect.self) { g in var r = g.frame(in: .global); r.size.height -= g.safeAreaInsets.bottom; return r } action: { seen.rect = $0 }
                 // After a failure the page ticks the next stream by itself: brought up when the tab bar covers it (gate A on
@@ -397,8 +401,17 @@ struct TitlePage: View {
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 350_000_000)
                         guard st.chosen == c, carry.phase != .held, let row = tickedRow.rect, let page = seen.rect, row.maxY > page.maxY - 6,
-                              let s = st.streams.first(where: { $0.token == c }) else { return }
-                        withAnimation(.snappy(duration: 0.35)) { sp.scrollTo(s.id, anchor: UnitPoint(x: 0.5, y: 0.6)) }
+                              let i = st.streams.firstIndex(where: { $0.token == c }) else { return }
+                        // The list lands on whole rows: as many as the room shows whole, the ticked one the last of them. The
+                        // first begins a row's gap under the list's top, so the row before it is wholly out and this one's
+                        // words (11 pt into it) stand clear of the soft edge under the card (SoftTop.reach). Brought to a
+                        // point six tenths down, the row above came to rest half under that edge, its "1080p" faded out over
+                        // its "Didn’t start" (r37, flick-fail-upright: read as cut words).
+                        let gap: CGFloat = 8, pitch = StreamRow.height + gap
+                        let room = max(listRoom.rect?.height ?? 0, page.height)
+                        let whole = max(1, Int(page.height / pitch))
+                        let top = st.streams[max(0, i - (whole - 1))]
+                        withAnimation(.snappy(duration: 0.35)) { sp.scrollTo(top.id, anchor: UnitPoint(x: 0.5, y: min(0.5, gap / max(1, room - StreamRow.height)))) }
                     }
                 }
                 // The build's film of an episode's row thrown from this page ("-openEpisodes YES", under a pose): the episodes
@@ -424,6 +437,8 @@ struct TitlePage: View {
     }
     // Where the ticked stream's row is, and what of the page is in sight; kept without drawing anything.
     @State private var tickedRow = FrameBox()
+    // The list's own frame, whole (what scrollTo measures in).
+    @State private var listRoom = FrameBox()
     @State private var seen = FrameBox()
     // What the card's pill says for a start that failed, read off the start itself: kept by the page a step later, the pill
     // showed the last failure's word first ("Didn’t start" for 0.15 s before "Can’t reach the TV": gate A on r33).
@@ -856,7 +871,10 @@ struct TitlePage: View {
     }
     var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(st.item.title).font(.system(size: 28, weight: .bold)).lineLimit(2).minimumScaleFactor(0.8)
+            // The title, its line and the description follow his text size, as the card's pill, "Resumes at" and the lip
+            // already did: at large text they alone stayed small (r37, flick-covered-big). Their sizes at the ordinary
+            // setting are what they were (28, 17).
+            Text(st.item.title).font(.title.weight(.bold)).lineLimit(2).minimumScaleFactor(0.8)
             // A note (a start that failed, nothing to play) takes this line's own place for a while, over it, so nothing on
             // the page moves (12-16 reviews: the note under the card pushed "Streams" down 17 pt and back up 6 s later).
             // Never beside a film that is starting or on: what it says is of a throw that is over.
@@ -865,9 +883,9 @@ struct TitlePage: View {
                 if let e = st.episode, st.isSeries {
                     let _ = PicLog.once("title page \(st.target.id)", "title page says S\(e.season) E\(e.episode)")
                     Text("S\(e.season) E\(e.episode)" + (Wording.episodeName(e.name, number: e.episode).map { " · " + $0 } ?? ""))
-                        .font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        .font(.body.weight(.medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text(facts.isEmpty ? " " : facts).font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                    Text(facts.isEmpty ? " " : facts).font(.body.weight(.medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                 }
             }
             // The line is gone before the note comes, and the note before the line is back, all off one number: faded through each
@@ -1107,7 +1125,7 @@ struct TitlePage: View {
                         Text(e.title).font(.system(size: 17, weight: .semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         if playing { Image(systemName: "play.tv.fill").font(.system(size: 13)).foregroundStyle(TVLook.accent) }
                     }
-                    Text(e.overview ?? (e.runtime.map { "\($0) min" } ?? "")).font(.system(size: 15)).foregroundStyle(.white.opacity(0.65)).lineLimit(2)
+                    Text(e.overview ?? (e.runtime.map { "\($0) min" } ?? "")).font(.system(size: 15)).foregroundStyle(TVLook.grey).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
             }
@@ -1264,14 +1282,14 @@ struct StreamRow: View {
         Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: chosen ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
-                    .foregroundStyle(chosen ? TVLook.accent : .white.opacity(0.35))
+                    .foregroundStyle(chosen ? TVLook.accent : .white.opacity(0.35)).opacity(failed ? 0.55 : 1)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text(StreamWords.quality(stream)).font(.system(size: 17, weight: .bold))
-                        if let twin { Text("#\(twin)").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.5)) }
+                        Text(StreamWords.quality(stream)).font(.system(size: 17, weight: .bold)).foregroundStyle(failed ? TVLook.grey : .white)
+                        if let twin { Text("#\(twin)").font(.system(size: 13, weight: .semibold)).foregroundStyle(TVLook.grey) }
                     }
                     let l = failed ? "Didn’t start" : [StreamWords.line(stream), usedLast ? "Used last time" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
-                    if !l.isEmpty { Text(l).font(.system(size: 15)).foregroundStyle(failed ? TVLook.away : .white.opacity(0.65)).lineLimit(1) }
+                    if !l.isEmpty { Text(l).font(.system(size: 15)).foregroundStyle(failed ? TVLook.away : TVLook.grey).lineLimit(1) }
                 }
                 Spacer(minLength: 0)
             }
@@ -1280,7 +1298,8 @@ struct StreamRow: View {
             .background(.white.opacity(chosen ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay { if chosen { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TVLook.accent.opacity(0.7), lineWidth: 1.5) } }
             .contentShape(Rectangle())
-            .opacity(failed ? 0.55 : 1)
+            // A stream that didn't start steps back by its ring and its name going grey; what it has to say ("Didn’t
+            // start") stays at full strength. The whole row at 55 % put those words at 2.3 to 1 (r37, flick-fail).
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(chosen ? .isSelected : [])
@@ -1291,20 +1310,51 @@ struct StreamRow: View {
 // Two full lines, and "More" to read the rest in place.
 struct Blurb: View {
     let text: String
+    private func words(_ t: String) -> some View {
+        Text(t).font(.body).foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal: false, vertical: true)
+    }
+    // The text cut after each whole word, longest first, each ending in the dots: from about as much as the lines could
+    // ever hold (some 90 letters a line at the page's widest) down to its first words.
+    static func cuts(_ text: String, lines: Int) -> [String] {
+        let most = lines * 90
+        var out: [String] = []
+        var end = text.endIndex
+        if text.count > most { end = text.index(text.startIndex, offsetBy: most) }
+        while let space = text[..<end].lastIndex(where: { $0 == " " || $0 == "\n" }) {
+            let head = text[..<space].trimmingCharacters(in: CharacterSet(charactersIn: " \n.,;:–—-"))
+            if !head.isEmpty, out.last != head + "…" { out.append(head + "…") }
+            end = space
+            if out.count >= 140 { break }
+        }
+        return out
+    }
     // How many lines it shows closed: two under the streams, more beside the card, where it has the room.
     var lines = 2
     @State private var all = false
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(text).font(.system(size: 17)).foregroundStyle(.white.opacity(0.82)).lineLimit(all ? nil : lines)
-                .fixedSize(horizontal: false, vertical: true)
+            if all {
+                words(text)
+            } else {
+                // Closed, it ends on a whole word: the system cuts a last line wherever the room ends ("The descri…", r37).
+                // The room is the same lines of the same words, unseen; over it, the longest run of whole words that fits it.
+                words(text).lineLimit(lines).hidden().accessibilityHidden(true)
+                    .overlay(alignment: .topLeading) {
+                        ViewThatFits(in: .vertical) {
+                            words(text)
+                            ForEach(Self.cuts(text, lines: lines), id: \.self) { words($0) }
+                        }
+                    }
+            }
             if !all && text.count > (lines == 2 ? 90 : lines * 38) {
                 Button { withAnimation(.easeOut(duration: 0.2)) { all = true } } label: {
-                    Text("More").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).frame(minHeight: 44).contentShape(Rectangle())
+                    Text("More").font(.body.weight(.semibold)).foregroundStyle(.white).frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
+        // With his text size, as far as the title beside it goes.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         // The build's shot of About ("-pose about"): opened in its place, as his tap on More opens it.
         .task {
             guard UserDefaults.standard.string(forKey: "pose") == "about" else { return }
@@ -1320,13 +1370,15 @@ struct Blurb: View {
 // as every tab's own top (TopFade), on this list's own top edge; it reaches past the list's frame below and at the sides,
 // where the rows run on under the tab bar and the side bar. Its own state, so crossing the top redraws nothing of the page.
 struct SoftTop: ViewModifier {
+    // How far down the soft edge reaches.
+    static let reach: CGFloat = 18
     @State private var scrolled = false
     func body(content: Content) -> some View {
         content
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 2 } action: { _, s in scrolled = s }
             .mask {
                 VStack(spacing: 0) {
-                    LinearGradient(colors: [.black.opacity(scrolled ? 0 : 1), .black], startPoint: .top, endPoint: .bottom).frame(height: 18)
+                    LinearGradient(colors: [.black.opacity(scrolled ? 0 : 1), .black], startPoint: .top, endPoint: .bottom).frame(height: Self.reach)
                         .animation(.easeOut(duration: 0.15), value: scrolled)
                     Color.black.padding(.bottom, -600)
                 }
@@ -1348,6 +1400,12 @@ struct SectionTitle: View {
 // The page's ground: the poster's own colour, darkened, never a black void.
 struct TitleGround: View {
     let art: String
+    // How strongly the cover's blur is drawn: all of its 45 % for a dark cover, less for a light one, by the cover's own
+    // brightness, so the stream rows' second lines and "Didn’t start" can be read over it (r37: 4.1 and 2.3 to 1 over a
+    // pale cover). Known with the cover, which the card he opened the page from has already shown; a cover measured only
+    // after the page is up eases to it.
+    @State private var measured: Double?
+    private var strength: Double { ImageStore.shared.strength(URL(string: art), weight: Soft.groundOpacity, cap: Soft.ground) ?? measured ?? 1 }
     // The plain top colour the wash starts from.
     static let base = Color(hex: 0x0E0B16)
     // One wash for the whole screen, laid out from the screen's top to its foot wherever it is drawn: behind the lip (the
@@ -1364,6 +1422,12 @@ struct TitleGround: View {
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
+        .animation(.easeOut(duration: 0.25), value: measured)
+        .task(id: art) {
+            guard let u = URL(string: art), ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground) == nil else { return }
+            _ = await ImageStore.shared.band(u)
+            measured = ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground)
+        }
     }
     static var screenHeight: CGFloat {
         #if os(iOS)
@@ -1376,7 +1440,7 @@ struct TitleGround: View {
         ZStack {
             Self.base
             Art(url: URL(string: art)) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
-                .blur(radius: 60).opacity(0.45).clipped()
+                .blur(radius: 60).opacity(Soft.groundOpacity * strength).clipped()
                 .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.28)], startPoint: .top, endPoint: .bottom))
             LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
         }
