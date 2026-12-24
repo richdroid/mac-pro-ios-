@@ -199,7 +199,7 @@ struct PlayedRow<Lead: View>: View {
     var mark: String? = nil
     var markTint: Color = Z.subtle
     var loved = false
-    // "more" / "less": an album's run, opening in place.
+    // "show" / "hide": an album's run, opening in place.
     var more: String? = nil
     // Among a page's first rows, which may stand beside the strip's clock and Back.
     var high = false
