@@ -319,7 +319,7 @@ struct MediaCard: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title).font(.system(size: width > 200 ? 18 : 14)).lineLimit(2).multilineTextAlignment(.leading)
                 let under = item.shownSubtitle
-                if !under.isEmpty { Text(under).font(.system(size: width > 200 ? 14 : 11.5)).foregroundStyle(.white.opacity(0.72)).lineLimit(1) }
+                if !under.isEmpty { Text(under).font(.system(size: width > 200 ? 14 : 11.5)).foregroundStyle(TVLook.grey).lineLimit(1) }
             }
             .foregroundStyle(.white)
             .padding(.horizontal, width > 200 ? 14 : 10)

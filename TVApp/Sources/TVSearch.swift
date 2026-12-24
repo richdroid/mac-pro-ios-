@@ -625,7 +625,8 @@ struct SearchPage: View {
         HStack(spacing: 8) {
             Image(systemName: link ? "paperplane" : "magnifyingglass").foregroundStyle(.secondary).padding(.leading, 14)
                 .contentTransition(.symbolEffect(.replace))
-            TextField("Shows, films, music, apps", text: $draft.text)
+            // The field's waiting words in the grey of every second line: the system's own are at 30 %, 2 to 1 on any wall (r37).
+            TextField("Shows, films, music, apps", text: $draft.text, prompt: Text("Shows, films, music, apps").foregroundStyle(TVLook.grey))
                 .focused($focused).autocorrectionDisabled().textInputAutocapitalization(.never)
                 .submitLabel(link ? .send : .search)
                 // The bar follows the keyboard only once it has settled: a focus that flickers on and off as the page lays
@@ -719,7 +720,7 @@ struct OpensSearchField: View {
         Button { SearchStore.show(model, text: "") } label: {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                Text(prompt).foregroundStyle(.tertiary).lineLimit(1)
+                Text(prompt).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16).frame(height: 46).contentShape(Capsule())

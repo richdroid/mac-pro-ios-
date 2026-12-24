@@ -130,7 +130,7 @@ struct BoxPage: View {
         DeviceTab()
             .summonsBar()
             .topShade()
-            .background { Ambience() }
+            .background { Ambience(underLip: true) }
             .navigationTitle("The TV").toolbar(removing: .title).navigationBarTitleDisplayMode(.inline)
             .barPage()
     }
@@ -184,7 +184,7 @@ struct TVSettingsPage: View {
         .summonsBar()
         .topShade().topFade()
         // The same wall as the pages opened from here, outside the fade's mask so its top isn't a black band.
-        .background { Ambience() }
+        .background { Ambience(underLip: true) }
         .navigationTitle("Settings").toolbar(removing: .title).navigationBarTitleDisplayMode(.inline)
         .barPage()
         // "open settings N ms" in the build's hitch log, from the gear's tap to the page's first frame (Page.push).

@@ -300,7 +300,7 @@ struct ManageAppsView: View {
         .summonsBar()
         .topShade().topFade()
         // The same wall as the rest of Settings, outside the fade's mask so its top isn't a black band.
-        .background { Ambience() }
+        .background { Ambience(underLip: true) }
         .navigationTitle("Apps on the TV").toolbar(removing: .title).navigationBarTitleDisplayMode(.inline)
         // Edit is the system's own item in the page's bar: on the Duo, in the side bar under Back (folded, and open in
         // landscape), in the top bar open in portrait. It sat in a glass capsule of this page's own at the foot (ruling
@@ -461,7 +461,7 @@ struct ManageSettingsView: View {
         .summonsBar()
         .topShade().topFade()
         // The same wall as Settings and Connection, outside the fade's mask so its top isn't a black band.
-        .background { Ambience() }
+        .background { Ambience(underLip: true) }
         .navigationTitle("TV settings").toolbar(removing: .title).navigationBarTitleDisplayMode(.inline)
         .barPage()
         .refreshable { await store.load() }

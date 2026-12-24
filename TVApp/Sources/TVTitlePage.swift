@@ -1113,7 +1113,7 @@ struct TitlePage: View {
                         Text(e.title).font(.system(size: 17, weight: .semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         if playing { Image(systemName: "play.tv.fill").font(.system(size: 13)).foregroundStyle(TVLook.accent) }
                     }
-                    Text(e.overview ?? (e.runtime.map { "\($0) min" } ?? "")).font(.system(size: 15)).foregroundStyle(.white.opacity(0.65)).lineLimit(2)
+                    Text(e.overview ?? (e.runtime.map { "\($0) min" } ?? "")).font(.system(size: 15)).foregroundStyle(TVLook.grey).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
             }
@@ -1216,14 +1216,14 @@ struct StreamRow: View {
         Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: chosen ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
-                    .foregroundStyle(chosen ? TVLook.accent : .white.opacity(0.35))
+                    .foregroundStyle(chosen ? TVLook.accent : .white.opacity(0.35)).opacity(failed ? 0.55 : 1)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text(StreamWords.quality(stream)).font(.system(size: 17, weight: .bold))
-                        if let twin { Text("#\(twin)").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.5)) }
+                        Text(StreamWords.quality(stream)).font(.system(size: 17, weight: .bold)).foregroundStyle(failed ? TVLook.grey : .white)
+                        if let twin { Text("#\(twin)").font(.system(size: 13, weight: .semibold)).foregroundStyle(TVLook.grey) }
                     }
                     let l = failed ? "Didn’t start" : [StreamWords.line(stream), usedLast ? "Used last time" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
-                    if !l.isEmpty { Text(l).font(.system(size: 15)).foregroundStyle(failed ? TVLook.away : .white.opacity(0.65)).lineLimit(1) }
+                    if !l.isEmpty { Text(l).font(.system(size: 15)).foregroundStyle(failed ? TVLook.away : TVLook.grey).lineLimit(1) }
                 }
                 Spacer(minLength: 0)
             }
@@ -1232,7 +1232,8 @@ struct StreamRow: View {
             .background(.white.opacity(chosen ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay { if chosen { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TVLook.accent.opacity(0.7), lineWidth: 1.5) } }
             .contentShape(Rectangle())
-            .opacity(failed ? 0.55 : 1)
+            // A stream that didn't start steps back by its ring and its name going grey; what it has to say ("Didn’t
+            // start") stays at full strength. The whole row at 55 % put those words at 2.3 to 1 (r37, flick-fail).
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(chosen ? .isSelected : [])
@@ -1328,7 +1329,7 @@ struct TitleGround: View {
         ZStack {
             Self.base
             Art(url: URL(string: art)) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
-                .blur(radius: 60).opacity(0.45).clipped()
+                .blur(radius: 60).opacity(Soft.groundOpacity * strength).clipped()
                 .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.28)], startPoint: .top, endPoint: .bottom))
             LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
         }
@@ -1351,6 +1352,12 @@ struct StartChip: UIViewRepresentable {
     let lit: Bool
     func makeUIView(context: Context) -> StartChipView {
         let v = StartChipView()
+    // How strongly the cover's blur is drawn: all of its 45 % for a dark cover, less for a light one, by the cover's own
+    // brightness, so the stream rows' second lines and "Didn’t start" can be read over it (r37: 4.1 and 2.3 to 1 over a
+    // pale cover). Known with the cover, which the card he opened the page from has already shown; a cover measured only
+    // after the page is up eases to it.
+    @State private var measured: Double?
+    private var strength: Double { ImageStore.shared.strength(URL(string: art), weight: Soft.groundOpacity, cap: Soft.ground) ?? measured ?? 1 }
         v.show(word, icon: icon, lit: lit, animated: false)
         return v
     }
@@ -1367,6 +1374,12 @@ final class StartChipView: UIView {
     // The pill, and over it a plain (square-cornered) clip the same size that holds the words: a wider old line never shows
     // past the pill's ends while the pill narrows, with no rounded mask to draw offscreen.
     private let pill = UIView()
+        .animation(.easeOut(duration: 0.25), value: measured)
+        .task(id: art) {
+            guard let u = URL(string: art), ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground) == nil else { return }
+            _ = await ImageStore.shared.band(u)
+            measured = ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground)
+        }
     private let clip = UIView()
     private var face: StartChipFace?
     private var going: [StartChipFace] = []

@@ -32,6 +32,9 @@ struct TVApp: App {
     var body: some Scene {
         WindowGroup {
             RootView().environment(model).preferredColorScheme(.dark).tint(TVLook.accent)
+                // Every second line in one grey that can be read over any wall (TVLook.grey), set once for the whole app:
+                // the system's own is half white, which the walls would have to be near black to carry.
+                .foregroundStyle(.white, TVLook.grey, .white.opacity(0.3))
                 // Once, as the app comes up (initial), then on every change: not also on appear, which started it twice.
                 // Inactive (Notification Centre pulled down, the app switcher, a call) keeps polling: stopping there froze
                 // the Remote's picture and the Now Playing card the moment he glanced at a notification. Only leaving the
@@ -1077,7 +1080,7 @@ struct ConnectionView: View {
         // Open flat, the page keeps to the left pane, never one card across the fold (gate 276, fifth pass).
         Group { if panes { FoldSplit { page } right: { Color.clear } } else { page } }
         // The wall behind the whole page, both panes, not only the one holding the card (sixth pass: the right half black).
-        .background { Ambience() }
+        .background { Ambience(underLip: true) }
         // No title in the bar: the page draws its own large heading, and the system printed the title above it a second
         // time (c2db3e9's and bff5ee8's runs; emptied from outside, the page's own won). Back over this page reads "Back".
         .navigationTitle("Connection").toolbar(removing: .title).navigationBarTitleDisplayMode(.inline)
@@ -1131,12 +1134,12 @@ struct SendBar: View {
             if opensSearch {
                 Button { SearchStore.show(model) } label: {
                     // Always its own words: the last search's words belong to the Search tab, not to this page.
-                    Text("Search, or send a link").foregroundStyle(.tertiary)
+                    Text("Search, or send a link").foregroundStyle(.secondary)
                         .lineLimit(1).frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityLabel("Search, or send a link")
             } else {
-            TextField("Search, or send a link", text: $draft.text)
+            TextField("Search, or send a link", text: $draft.text, prompt: Text("Search, or send a link").foregroundStyle(TVLook.grey))
                 .focused($focused).autocorrectionDisabled().submitLabel(link ? .send : .search)
                 .hidesTabBar(while: focused, "send")
                 // For the build's shots: whether the field took the keyboard, and when it let it go, in the mock's log,
@@ -1259,7 +1262,7 @@ struct RowList<Content: View>: View {
             .scrollDismissesKeyboard(.immediately)
             .summonsBar()
             .topShade().topFade()
-            .background { Ambience() }
+            .background { Ambience(underLip: true) }
             .navigationTitle(title).toolbar(removing: .title).navigationBarTitleDisplayMode(.inline)
             .barPage()
     }
@@ -3171,15 +3174,17 @@ struct PosterOnBlur: View {
             if wide {
                 Color.clear.overlay { Art(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear } }.clipped()
             } else {
-                // The blur fills the frame at full strength, a little richer than the poster, so the picture reads as the
-                // poster's own colour edge to edge: at 70 % over black a dark poster (Heat) was a dark grey slab with the
-                // poster in its right third, like a placeholder (gate A on r10 and r11, note: tv-remote-rfilm).
+                // The blur fills the frame at full strength, so the picture reads as the poster's own colour edge to edge: at
+                // 70 % over black a dark poster (Heat) was a dark grey slab with the poster in its right third, like a
+                // placeholder (gate A on r10 and r11, note: tv-remote-rfilm). The poster's colours and no louder: made richer
+                // (saturation 1.3) and stretched from a copy that still had the cover's shapes in it, it was a second, blocky
+                // picture beside the first (r37, the Remote with a song). The copy is blurred smooth when it is made, and its
+                // light parts brought down so the name and the artist over it can be read (ImageStore.behindCopy).
                 if let soft = soft ?? url.flatMap({ ImageStore.shared.small($0, 16) }) {
                     Color.clear.overlay { Image(tv: soft).resizable().interpolation(.high).scaledToFill() }.clipped()
-                        .saturation(1.3).brightness(0.04)
                 } else {
                     Color.clear.overlay { Art(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear } }
-                        .clipped().blur(radius: 24).saturation(1.3).brightness(0.04)
+                        .clipped().blur(radius: 40).overlay { Color.black.opacity(0.4) }
                 }
                 Art(url: url) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -4587,7 +4592,9 @@ struct Ambience: View {
             // On the picture's own gate (SettledAnimation, evenQuiet), as the picture, its words and the keys are: gated on
             // the wall's own appearance instead, it ran on another clock from the picture's (gate A on r26, A3 folded:
             // kept-old-film 11.060 s, the wall 72 % and the keys 54 % with the picture at 9 %).
-            WallTint(c: tint.resolve(in: environment))
+            // The colour brought under the words' ceiling by its own brightness (Soft): a light cover's colour, or Mint's own
+            // green, washed the wall so light that the grey second lines over it stood at 2 to 3 to 1 (r37).
+            WallTint(c: Self.calm(tint.resolve(in: environment)))
                 .settledAnimation(PictureTurn.curve, value: tint, evenQuiet: true)
         }
         // The picture's fade in and its clearing on the picture's curve, set by the wall itself rather than by a withAnimation
@@ -4599,7 +4606,6 @@ struct Ambience: View {
         // For the build's films: what the wall shows, logged in the update that draws it, beside the picture's and the keys';
         // and what it shows on the first frame, so a cold open's wall is in the log beside "picture first" (gate A on r26, A4).
         .onChange(of: WallDrawn.key(store, model.mood), initial: true) { _, k in if front { WallDrawn.note(k) } }
-        .ignoresSafeArea()
         .allowsHitTesting(false)
         // Arriving on a page it's simply there, as it was: nothing eases in as the page appears.
         .transaction { if !appeared { $0.animation = nil } }
@@ -4616,6 +4622,8 @@ struct Ambience: View {
 // Moved together, a stall holds every part at the same point of the turn and they go on together after it.
 struct TurnOpacity: ViewModifier, Animatable {
     var p: Double
+    // A page pushed on a tab, under the lip: its wall is the screen's, from the screen's top (WholeScreenWall).
+    var underLip = false
     var animatableData: Double { get { p } set { p = newValue } }
     func body(content: Content) -> some View { content.opacity(min(1, max(0, p))) }
 }
@@ -4650,6 +4658,8 @@ private struct WallTint: View, Animatable {
     var body: some View {
         let tint = Color(c)
         LinearGradient(colors: [tint.opacity(0.8), tint.opacity(0.45), .black.opacity(0.75)], startPoint: .topLeading, endPoint: .bottom)
+        // One wall for the whole screen, whichever part of it this page covers (WholeScreenWall).
+        .modifier(WholeScreenWall(on: underLip))
     }
 }
 extension Color.Resolved {
@@ -4669,6 +4679,35 @@ extension Ambience {
         Color.black
             .overlay { Image(tv: i).resizable().interpolation(.high).scaledToFill().opacity(0.55) }
             .clipped()
+// The wall laid out over the whole screen from the screen's top, and only the part behind this page shown. A pushed page
+// has a wall of its own (so the page it slides over never shows through it), and it begins under the lip: laid out in that
+// smaller room, its colours ran from the lip's foot while the tab's own wall behind the lip ran from the screen's top, a
+// band of another shade behind the lip that ended in a hard line (r37, open flat, six pages; Richard, 11-03: "block of
+// differently layered translucent background in the top right").
+// Only on those pages (Ambience.underLip), and only by the lip's own room: anything further down is a page on its way
+// somewhere, and is left as it is laid out.
+private struct WholeScreenWall: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on {
+            GeometryReader { g in
+                let y = g.frame(in: .global).minY, up = y > 0 && y <= 220 ? y : 0
+                content.frame(width: g.size.width, height: g.size.height + up).offset(y: -up)
+            }
+            .clipped()
+            .ignoresSafeArea()
+        } else {
+            content.ignoresSafeArea()
+        }
+    }
+}
+extension Ambience {
+    static func calm(_ c: Color.Resolved) -> Color.Resolved {
+        let k = Float(Soft.factor(Double(c.red), Double(c.green), Double(c.blue), cap: Soft.wash))
+        guard k < 1 else { return c }
+        return Color.Resolved(colorSpace: .sRGB, red: c.red * k, green: c.green * k, blue: c.blue * k, opacity: c.opacity)
+    }
+}
     }
 }
 // The picture behind every page, held once for the whole app. It changes only when a new one is ready, never to
@@ -4699,7 +4738,8 @@ final class AmbienceStore {
     init() {
         #if canImport(UIKit)
         if let d = try? Data(contentsOf: Self.keptFile), let i = UIImage(data: d) {
-            image = i
+            // Under the words' ceiling, as every wall is made now: one kept by an older build was not.
+            image = ImageStore.calmed(i, weight: Soft.wallOpacity, cap: Soft.wall, blur: 0)
             key = UserDefaults.standard.string(forKey: "ambienceArt")
             if let c = UserDefaults.standard.array(forKey: "ambienceBand") as? [Double], c.count == 3 { band = Color(red: c[0], green: c[1], blue: c[2]) }
         }
@@ -4735,8 +4775,7 @@ final class AmbienceStore {
         var r = 0.0, g = 0.0, b = 0.0
         for k in stride(from: 0, to: px.count, by: 4) { r += Double(px[k]); g += Double(px[k + 1]); b += Double(px[k + 2]) }
         // As ImageStore.band works it out, so the first reading's own wall is the same colour.
-        let rgb = (r / 64 / 255, g / 64 / 255, b / 64 / 255), k = 0.42 / max(rgb.0, rgb.1, rgb.2, 0.01)
-        return Color(red: rgb.0 * k, green: rgb.1 * k, blue: rgb.2 * k)
+        return ImageStore.bandColor((r / 64 / 255, g / 64 / 255, b / 64 / 255))
         #else
         return nil
         #endif
