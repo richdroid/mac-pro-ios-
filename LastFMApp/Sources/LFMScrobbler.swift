@@ -280,7 +280,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
                 await Scrobbler.shared.catchUp()
                 await Scrobbler.shared.flush()
                 Scrobbler.shared.glance()
-                Scrobbler.shared.lane.drain()
+                Scrobbler.shared.lane.drain(); WidgetLane.drain()
                 // What was just sent shows on the Home Screen now, not at the widgets' next half-hourly reload (12-09).
                 WidgetCenter.shared.reloadAllTimelines()
                 task.setTaskCompleted(success: true)
@@ -681,7 +681,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     // with its cover small and his figures with it once known.
     private func handOff(item: MPMediaItem? = nil) {
         guard let l = live else {
-            PlayingFacts.clear(); WidgetCenter.shared.reloadTimelines(ofKind: "now"); return
+            WidgetLane.run { PlayingFacts.clear(); return true }; return
         }
         handOff(l, item: item, playing: player?.playbackState == .playing)
     }
@@ -696,23 +696,27 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         // they send must reach it (an artist with more than one spelling on Last.fm; nearly always nil).
         let under = Loves.name(l.artist, l.title)
         f.loveArtist = under.lowercased() == l.artist.lowercased() ? nil : under
-        // The same song still on (a pause, a resume): the figures already known stay with it.
-        if let was = PlayingFacts.read(), was.title == f.title, was.artist == f.artist { f.listeners = was.listeners; f.scrobbles = was.scrobbles; f.yours = was.yours }
         if let art = item?.artwork?.image(at: CGSize(width: 240, height: 240)) {
             f.cover = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 240)).jpegData(withCompressionQuality: 0.72) { _ in art.draw(in: CGRect(x: 0, y: 0, width: 240, height: 240)) }
         }
         let base = f
-        if base.write() { WidgetCenter.shared.reloadTimelines(ofKind: "now") }
+        WidgetLane.run {
+            // The same song still on (a pause, a resume): the figures already known stay with it.
+            var f = base
+            if let was = PlayingFacts.read(), was.title == f.title, was.artist == f.artist { f.listeners = was.listeners; f.scrobbles = was.scrobbles; f.yours = was.yours }
+            return f.write()
+        }
         // Last.fm's figures for it: everyone's listeners and his plays.
         Task {
             guard let j = try? await LastFM.shared.call("track.getinfo", ["artist": l.artist, "track": l.title, "autocorrect": "1"], fresh: 3600) else { return }
             // Into what is there now, never the copy taken before the wait: a heart pressed meanwhile (here or on the widget)
             // stays as pressed, and another song that has come on keeps its own figures.
-            guard var g = PlayingFacts.read(), g.title == base.title, g.artist == base.artist else { return }
-            g.listeners = j["track"]["listeners"].int
-            g.scrobbles = j["track"]["playcount"].int
-            g.yours = j["track"]["userplaycount"].int
-            if g.write() { WidgetCenter.shared.reloadTimelines(ofKind: "now") }
+            let listeners = j["track"]["listeners"].int, everyone = j["track"]["playcount"].int, yours = j["track"]["userplaycount"].int
+            WidgetLane.run {
+                guard var g = PlayingFacts.read(), g.title == base.title, g.artist == base.artist else { return false }
+                g.listeners = listeners; g.scrobbles = everyone; g.yours = yours
+                return g.write()
+            }
         }
     }
 
@@ -722,7 +726,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
         guard !fronted, library == .authorized else { return }
         let p = MPMusicPlayerController.systemMusicPlayer
         guard p.playbackState == .playing, let it = p.nowPlayingItem, let title = it.title, let artist = it.artist ?? it.albumArtist else {
-            if PlayingFacts.read() != nil { PlayingFacts.clear() }
+            WidgetLane.run { if PlayingFacts.read() != nil { PlayingFacts.clear() }; return false }
             return
         }
         handOff(Live(item: it.persistentID, artist: artist, title: title, album: it.albumTitle ?? "", albumArtist: it.albumArtist ?? "",

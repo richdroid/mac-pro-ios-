@@ -9,6 +9,36 @@ import MediaPlayer
 // ability to take actions on things"). No bar holds them (12-08: the bottom bars are gone): they sit on the canvas, as
 // Xbox Music 8.1's on-canvas commands did, and in the hold menu.
 
+// Every change to the song handed to the now-playing widget, one after another and off the main thread; `work` says whether
+// the widget is to be drawn again.
+enum WidgetLane {
+    private static let queue = DispatchQueue(label: "rotation.widget", qos: .utility)
+    static func run(_ work: @escaping @Sendable () -> Bool) { queue.async { if work() { WidgetCenter.shared.reloadTimelines(ofKind: "now") } } }
+    // All of it done (a background refresh about to say it is over).
+    static func drain() { queue.sync {} }
+}
+
+// The heart's tap in the hand, after the heart itself has been drawn. The first one a system gives after it starts loads the
+// haptics' own service on the main thread, and pressed with the heart it held the heart back with it: run 217, 198 and 207,
+// one frame of 1.2 to 2.0 s at the first press in a fresh simulator, and 0.1 to 0.2 s at the first press of every launch after
+// it, though both do all the rest the press does. So it is made ready once while nothing is touched after a launch, one
+// generator is kept, and it taps two frames after the press. What it takes is said in the log.
+@MainActor enum HeartTap {
+    #if canImport(UIKit)
+    private static let light = UIImpactFeedbackGenerator(style: .light)
+    private static func timed(_ what: String, _ f: () -> Void) {
+        let t = CACurrentMediaTime(); f()
+        let ms = (CACurrentMediaTime() - t) * 1000
+        if ms > 20 { HitchLog.shared.note(String(format: "love %@ took %.0f ms", what, ms)) }
+    }
+    static func warm() { timed("tap made ready") { light.prepare() } }
+    static func after() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) { MainActor.assumeIsolated { timed("tap") { light.impactOccurred() } } } }
+    #else
+    static func warm() {}
+    static func after() {}
+    #endif
+}
+
 @MainActor @Observable final class Loves {
     static let shared = Loves()
     // What he loved or unloved here, ahead of Last.fm's lists catching up; kept on disk for two days, so a relaunch inside
@@ -90,9 +120,7 @@ import MediaPlayer
         let artist = Self.name(artist, title)
         let k = Store.key(artist, title)
         let now = !was
-        #if canImport(UIKit)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        #endif
+        let began = Date()
         note("press \(now ? "love" : "unlove")")
         var q = queues[k] ?? Settle(was)
         let send = q.press(now)
@@ -102,18 +130,33 @@ import MediaPlayer
         mark(k)
         LovedEdits.shared.pressed(artist, title, on: now)
         if let send { run(k, artist, title, send) }
+        let took = Date().timeIntervalSince(began) * 1000
+        if took > 20 { note(String(format: "press took %.0f ms of the main thread", took)) }
+        HeartTap.after()
     }
     private func show(_ k: String, _ on: Bool) {
         set[k] = on
-        // The Keychain and the widget a turn later: the heart's own frame waits for neither.
-        DispatchQueue.main.async { [self] in
-            save()
-            guard var f = PlayingFacts.read(), Self.key(f.artist, f.title) == k, let now = set[k] else { return }
-            f.loved = now; f.lovedAt = when[k]
-            // (And the name this press went under, for the widget's heart and "Love this song": PlayingFacts.loveArtist.)
-            let under = Self.name(f.artist, f.title)
-            f.loveArtist = under.lowercased() == f.artist.lowercased() ? nil : under
-            if f.write() { WidgetCenter.shared.reloadTimelines(ofKind: "now") }
+        // What is kept, a turn later; the Keychain (the song handed to the widget, its cover with it: read, compared, taken
+        // out and put back) and the widget's reload never on the main thread (WidgetLane). Which song this heart is can only
+        // be told here, between the two.
+        DispatchQueue.main.async { [self] in save() }
+        WidgetLane.run {
+            guard let f = PlayingFacts.read() else { return false }
+            DispatchQueue.main.async { MainActor.assumeIsolated { Loves.shared.hand(f.artist, f.title, ifKey: k) } }
+            return false
+        }
+    }
+    // The widget's song is the one whose heart was pressed: its love as it stands now.
+    private func hand(_ artist: String, _ title: String, ifKey k: String) {
+        guard Self.key(artist, title) == k, let on = set[k] else { return }
+        // (And the name this press went under, for the widget's heart and "Love this song": PlayingFacts.loveArtist.)
+        let under = Self.name(artist, title), at = when[k]
+        WidgetLane.run {
+            // Into what is there now: another song may have come on meanwhile.
+            guard var f = PlayingFacts.read(), f.artist == artist, f.title == title, (f.lovedAt ?? 0) <= (at ?? 0) else { return false }
+            f.loved = on; f.lovedAt = at
+            f.loveArtist = under.lowercased() == artist.lowercased() ? nil : under
+            return f.write()
         }
     }
     private func run(_ k: String, _ artist: String, _ title: String, _ first: Bool) {

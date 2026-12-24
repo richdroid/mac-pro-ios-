@@ -109,6 +109,7 @@ import ImageIO
         guard nav.presentedViewController == nil, nav.transitionCoordinator == nil else { return no("a page is on its way") }
         guard let home = nav.topViewController?.view else { return no("no home") }
         if StartLayout.shared.editing { return no("start is being edited") }
+        if LaunchHandover.up { return no("the last picture is still over it") }
         if PostureStill.shared.isUp { return no("a fold is under way") }
         if HomeSwipe.moving { return no("home is moving") }
         if PushTurn.shared.busy { return no("a page is turning") }
@@ -272,19 +273,26 @@ private struct LaunchCover: UIViewRepresentable {
     let image: CGImage
     let going: Bool
     let gone: () -> Void
-    func makeUIView(context: Context) -> UIImageView {
-        let v = UIImageView(image: UIImage(cgImage: image))
-        v.contentMode = .scaleToFill
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView(), i = UIImageView(image: UIImage(cgImage: image))
+        i.contentMode = .scaleToFill
+        i.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        i.frame = v.bounds
+        v.addSubview(i)
         v.isUserInteractionEnabled = false
+        LaunchHandover.begin()
         return v
     }
-    func updateUIView(_ v: UIImageView, context: Context) {
+    // Gone, however it went: his tiles may move by themselves.
+    static func dismantleUIView(_ v: UIView, coordinator: ()) { LaunchHandover.end() }
+    func updateUIView(_ v: UIView, context: Context) {
         guard going, v.tag == 0 else { return }
         v.tag = 1
-        let gone = gone
-        UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { v.alpha = 0 } completion: { _ in gone() }
+        // (In the turn after this update: the live Home is drawn and pictured there.)
+        let gone = gone, image = image
+        DispatchQueue.main.async { LaunchHandover.run(v, picture: image, fade: Self.fade, done: gone) }
     }
-    func sizeThatFits(_ p: ProposedViewSize, uiView: UIImageView, context: Context) -> CGSize? { p.replacingUnspecifiedDimensions() }
+    func sizeThatFits(_ p: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? { p.replacingUnspecifiedDimensions() }
 }
 #endif
 
@@ -374,7 +382,7 @@ struct LaunchGate<C: View>: View {
                 LaunchLog.mark(String(format: "home drawn, picture fades (%@ after %.0f ms)", lacks.map { "still " + $0 } ?? "whole", (CACurrentMediaTime() - t0) * 1000))
                 going = true
                 // (The picture may have left with its window's size, turned as it opened: nothing of it then says that it has gone.)
-                try? await Task.sleep(nanoseconds: 400_000_000)
+                try? await Task.sleep(nanoseconds: 9_000_000_000)
                 if over { over = false; LaunchPicture.shared.letGo() }
             }
         }

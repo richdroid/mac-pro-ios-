@@ -354,6 +354,7 @@ struct RootView: View {
             // the turn (run 164 review, blocker 1).
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             await Task.detached(priority: .utility) { await HistoryDB.pages.warmRanks() }.value
+            if await HubWarm.rest(pushed: true) { HeartTap.warm() }
         }
         .task {
             // The build's poses for the 12-16 pages: tags, a friend, a biography, the date picker, a chosen stretch's report.

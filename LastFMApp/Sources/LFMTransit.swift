@@ -1806,6 +1806,8 @@ struct PostureFreeze: ViewModifier {
     private var target: CGSize = .zero
     // The page is out of the still for this turn (12-23, below).
     private var bare = false
+    // It has come back: the turn is over and the new page is not yet drawn. When it did.
+    private var backAt: CFTimeInterval = 0
 
     // Run 173 review (#40): the still stood 1.0-3.7 s. The app was held at its old size until the system's turn reported
     // done (600-2600 ms on CI: "posture release after 1943 ms"), and only then laid out; and the still kept its own size,
@@ -1860,6 +1862,9 @@ struct PostureFreeze: ViewModifier {
         guard abs(old.width - size.width) > 40 || abs(old.height - size.height) > 40 else { return }
         target = size
         turnAt = 0; freed = 0; endedAt = 0; firstFrame = 0; madeAt = 0
+        // (Another turn before the last one's page was drawn: the old page goes round as ground again.)
+        if backAt > 0, let snap = still { UIView.performWithoutAnimation { snap.layer.removeAllAnimations(); snap.transform = .identity; snap.alpha = 0 } }
+        backAt = 0
         serial += 1
         let id = serial
         lasts = min(1, max(0, coordinator.transitionDuration))
@@ -1926,6 +1931,26 @@ struct PostureFreeze: ViewModifier {
         snap.layer.add(a, forKey: "pageLeaves")
         HitchLog.shared.note(String(format: "posture page out of the turn at %.0f ms, its ground turns", (CACurrentMediaTime() - began) * 1000))
     }
+    // And back, once the turn has played and before the app is laid out anew: whole in the new shape, upright in the middle of its
+    // own ground, a tenth of a second in. What he then looks at while the new page is made is the page he had. (Run 217: he
+    // looked at the ground alone, 0.8 to 2.8 s of it, most of it the making of the new page, not the turn.) Nothing squeezes it
+    // here: the window has its last shape. Sent to the screen at once: the layout that follows holds the main thread.
+    private func pageReturns() {
+        guard bare, backAt == 0, let snap = still, let w = cover?.window?.bounds.size, snap.bounds.width > 1, snap.bounds.height > 1 else { return }
+        backAt = CACurrentMediaTime()
+        let k = TurnRule.whole(snap.bounds.size, in: w)
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = 0; a.toValue = 1; a.duration = 0.1; a.timingFunction = CAMediaTimingFunction(name: .linear)
+        UIView.performWithoutAnimation {
+            snap.layer.removeAllAnimations()
+            snap.transform = CGAffineTransform(scaleX: k, y: k)
+            snap.center = CGPoint(x: w.width / 2, y: w.height / 2)
+            snap.alpha = 1
+        }
+        snap.layer.add(a, forKey: "pageReturns")
+        CATransaction.flush()
+        HitchLog.shared.note(String(format: "posture page back at %.0f ms, %.0f %% of its size, until the new one is drawn", (backAt - began) * 1000, k * 100))
+    }
     // The still itself, over its ground.
     private var still: UIView? { cover?.subviews.last }
     // One calm colour of the page's own: a point of its left margin, where a page has nothing but its ground, drawn over the whole
@@ -1946,6 +1971,7 @@ struct PostureFreeze: ViewModifier {
     // The app laid out at the window's own size, under the still.
     private func free(_ why: String) {
         guard cover != nil, freed == 0 else { return }
+        pageReturns()
         freed = CACurrentMediaTime(); onTime = 0
         var t = Transaction(); t.disablesAnimations = true
         withTransaction(t) { PostureHold.shared.letGo() }
@@ -1970,7 +1996,7 @@ struct PostureFreeze: ViewModifier {
         if animated { place(); return }
         UIView.performWithoutAnimation {
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            c.layer.removeAllAnimations(); if !self.bare { snap.layer.removeAllAnimations() }
+            c.layer.removeAllAnimations(); if !self.bare || self.backAt > 0 { snap.layer.removeAllAnimations() }
             place()
             CATransaction.commit()
         }
@@ -2028,8 +2054,8 @@ struct PostureFreeze: ViewModifier {
         downAt = now + Self.fade
         if bare {
             let made = max(madeAt, firstFrame)
-            HitchLog.shared.note(String(format: "posture empty ground %.0f ms: the turn %.0f, the new page made %.0f (our work), then %.0f to its fade", (now - bareAt - Self.leave) * 1000,
-                                        (freed - bareAt - Self.leave) * 1000, (made - freed) * 1000, (now - made) * 1000) + (endedAt == 0 ? "; the turn's word still not in" : ""))
+            HitchLog.shared.note(String(format: "posture empty ground %.0f ms (the turn), then the old page %.0f ms: the new page made %.0f (our work), then %.0f to its fade", ((backAt > 0 ? backAt : now) - bareAt - Self.leave) * 1000,
+                                        (now - (backAt > 0 ? backAt : now)) * 1000, (made - freed) * 1000, (now - made) * 1000) + (endedAt == 0 ? "; the turn's word still not in" : ""))
         }
         HitchLog.shared.note(String(format: "posture fade after %.0f ms (%.0f ms from the app let go) cpu %.0f ms", (now - began) * 1000, (now - freed) * 1000, ThreadCPU.ms() - beganCPU))
         UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { c.alpha = 0 } completion: { _ in c.removeFromSuperview() }
