@@ -171,6 +171,8 @@ struct NowPlayingHub: View {
                 // of its own over the artists like them, so nothing is ever written across it.
                 if playing { MixName(text: s.artist, size: layout == .wide ? 88 : 72, moving: true).id(s.artist).padding(.bottom, -S.inner) }
                 Later { MixView(artist: s.artist, center: s.art).padding(.horizontal, S.margin) }
+                // The ways out the song's own page ends with, so nothing of it is missing here.
+                if whole { WaysOut(what: .song, artist: s.artist, title: s.title, lastfm: (NowStats.shared.track?.url ?? s.url).flatMap(URL.init(string:))).padding(.horizontal, S.margin) }
             }
         } else {
             Text("Nothing played yet").font(.zune(.title3, .light)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin)
@@ -259,6 +261,8 @@ struct SongStats: View {
                 ].compactMap { $0 }, below: under).padding(.horizontal, S.margin)
                 let when = WhenFigures.items(stats.trackStory, noun: "songs")
                 if !when.isEmpty { BigFigures(items: when, below: true).padding(.horizontal, S.margin) }
+                // His tide with the song, as its own page draws it: on the first page, where that page's other parts now are.
+                if under, let st = stats.trackStory, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil) }
                 if let t = stats.track, t.listeners.map({ $0 > 0 }) == true, let mine = t.userPlays, mine > 0, let all = t.plays, all > 0 {
                     // How much of the world's listening to it is his.
                     let per = Double(all) / Double(max(t.listeners ?? 1, 1))
