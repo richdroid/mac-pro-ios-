@@ -189,6 +189,10 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
     // Carries the tapped notification's identifier, so the app can open where it points.
     static let openAlert = Notification.Name("macproOpenAlert")
     static var pending: String?
+    // The tapped notice was Claude's "needs you to sign in" (its own level, and not the quiet "signed in again", which
+    // has the same id): the sign-in may start by itself. Taken once.
+    static var claudeAsked = false
+    static func takeClaudeAsked() -> Bool { defer { claudeAsked = false }; return claudeAsked }
     static let openLink = Notification.Name("macproOpenLink")
     static var pendingLink: URL?
     private static let ledgerKey = "alertLedger", askedKey = "alertsAsked"
@@ -305,6 +309,8 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
         // The Mac's notifications carry the alert's id; one made here is named by it.
         let id = response.notification.request.content.userInfo["alert"] as? String ?? response.notification.request.identifier
+        let told = response.notification.request.content.userInfo
+        Self.claudeAsked = id.hasPrefix("claude:") && told["cleared"] == nil && ["critical", "warning"].contains(told["level"] as? String ?? "")
         // Handoff from the Mac's Console: the page it names, opened as its link would be.
         // 12-02: kept as pending and posted, as an alert is: a tap that launched the app opens it once the app is up (the
         // system's open after a guessed 0.8 s could land before the window, or ask "Open in Mac Pro?").

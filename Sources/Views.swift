@@ -82,8 +82,8 @@ struct MacProApp: App {
         // 2026-11-07: "a method to remotely push updates").
         // Usage near its limit: the Claude tab, scrolled to the usage.
         // Claude needs signing in (claude-auth.js): the Claude tab, with the sign-in sheet over it.
-        // Started at once only while the Mac still says it needs him: the same notice later says "signed in again".
-        if id.hasPrefix("claude:") { model.tab = 2; model.claudeSignInGo = model.status?.claude.auth.map { $0.needed || $0.expiring } ?? false; model.claudeSignIn = true; return }
+        // Started at once only from the notice that asked him to (AlertWatch.claudeAsked, the push's own word).
+        if id.hasPrefix("claude:") { model.tab = 2; model.claudeSignInGo = AlertWatch.takeClaudeAsked(); model.claudeSignIn = true; return }
         if id.hasPrefix("session:") { model.openSession(key: String(id.dropFirst(8))) } else if id.hasPrefix("usage:") || id.hasPrefix("credits:") { model.show(tab: 3) } else if id == "ios:waiting" { model.tab = 1 } else { model.tab = 0 }
     }
     // The build's tour of the five tabs (-pose tour), once the Mac has first answered, so each first visit draws the tab
@@ -727,7 +727,8 @@ struct RootView: View {
         .screenCover(isPresented: $model.screenOpen) { NavigationStack { RemoteScreenView(model: model) }.modifier(ReportsScreen(model: model)) }
         .screenCover(isPresented: $model.signInSheet) { SignInView().environmentObject(model) }
         // Claude's sign-in, up here for the same reason: a fold mid-sign-in keeps the code and the step.
-        .sheet(isPresented: $model.claudeSignIn) { ClaudeSignInSheet().environmentObject(model) }
+        // (A start asked for while the sheet was already up is not kept for its next opening.)
+        .sheet(isPresented: $model.claudeSignIn, onDismiss: { model.claudeSignInGo = false }) { ClaudeSignInSheet().environmentObject(model) }
     }
 }
 

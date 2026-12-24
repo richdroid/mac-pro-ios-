@@ -66,7 +66,8 @@ enum MacDeepLink {
             model.tab = 6
         case "claude":
             model.tab = 2
-            if parts.first == "signin" { model.claudeSignIn = true }
+            // From the notice that asks him to sign in, the page opens at once; from any other link, the steps first.
+            if parts.first == "signin" { model.claudeSignInGo = AlertWatch.takeClaudeAsked(); model.claudeSignIn = true }
         case "music":
             model.tab = 6; model.musicAsked += 1
             // The session read at once, not once the Dashboard has drawn after the Mac's status (gate on 195ffde: the card

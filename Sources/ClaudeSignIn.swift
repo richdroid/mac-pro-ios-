@@ -120,6 +120,9 @@ struct ClaudeSignInSheet: View {
     @State private var flat = false
     @State private var posture = SheetPosture()
     @FocusState private var typing: Bool
+    // Whether the sheet is still up, for work that outlives it (a start still on its way to the Mac).
+    private final class Up { var open = true }
+    @State private var up = Up()
 
     private var valid: Bool { ClaudeCode.clean(code) != nil }
     private var knownEmail: String? { email ?? model.status?.claude.auth?.email }
@@ -169,7 +172,7 @@ struct ClaudeSignInSheet: View {
         // Back from Safari with the code copied: filled in and sent, no paste needed.
         .onChange(of: phase) { _, p in if p == .active { pickUpCode() } }
         // A sign-in left open on the Mac is ended with the sheet; a finished one has nothing to end.
-        .onDisappear { if url != nil, step != .done { Task { _ = try? await model.api.claudeLogin("cancel") } } }
+        .onDisappear { up.open = false; model.claudeSignInGo = false; if url != nil, step != .done { Task { _ = try? await model.api.claudeLogin("cancel") } } }
     }
 
     // Where the hinge is, in the sheet's own space, when the sheet lies across it (open flat); nil otherwise.
@@ -323,6 +326,9 @@ struct ClaudeSignInSheet: View {
             defer { busy = false }
             do {
                 let a = try await model.api.claudeLogin("start")
+                // Closed while the Mac was getting the page (up to 40 s): Safari is not opened behind his back, and the
+                // sign-in just started on the Mac is ended.
+                guard up.open else { if a.ok { _ = try? await model.api.claudeLogin("cancel") }; return }
                 guard a.ok, let s = a.url, let u = URL(string: s) else { note = a.say ?? "The Mac didn’t give a sign-in page."; return }
                 url = u; email = a.email ?? email
                 step = .code
