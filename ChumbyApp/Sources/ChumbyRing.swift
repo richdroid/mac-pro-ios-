@@ -478,6 +478,8 @@ struct RingScreen: View {
 
     func stop() {
         guard !stopping else { return }
+        // For the build's logs: which side of the press a late frame is on.
+        SwipeLog.mark("ring page: Stop pressed")
         withAnimation(.easeOut(duration: 0.2)) { stopping = true }
         Task {
             // "Stopping…" is held long enough to be read, however quickly the Chumby answers.
@@ -491,6 +493,7 @@ struct RingScreen: View {
     }
     func snooze() {
         guard !snoozing else { return }
+        SwipeLog.mark("ring page: Snooze pressed")
         snoozing = true
         Task { _ = await model.ringSnoozeTask().value; snoozing = false }
     }
@@ -516,12 +519,16 @@ struct SlideToStop: View {
             let k = landed || busy ? 1 : max(min(max(pull / run, 0), 1), from)
             ZStack(alignment: .leading) {
                 ChumbyGel(colors: ChumbyGel.stop.colors, rim: ChumbyGel.stop.rim)
-                Text("Slide to stop").font(.custom("Trebuchet MS", size: 20).weight(.bold)).foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.18), radius: 1, y: 1)
+                // The words go as the key crosses, by their own colour and their shadow's, never by the opacity of the two
+                // together: that is drawn off screen first, with a shader of its own, and the first frame to need it
+                // (the key's first move, or a Stop pressed elsewhere landing here) held the main thread 1.56 s while it
+                // was built (stopqueued-open-log 7.00 to 8.56, 12-23), "Stopping…" not yet on the page.
+                let words = max(0, 1 - Double(k) * 1.8)
+                Text("Slide to stop").font(.custom("Trebuchet MS", size: 20).weight(.bold)).foregroundStyle(.white.opacity(words))
+                    .shadow(color: .black.opacity(0.18 * words), radius: 1, y: 1)
                     .lineLimit(1).minimumScaleFactor(0.75)
                     .padding(.leading, Self.key + Self.inset * 2).padding(.trailing, 16)
                     .frame(maxWidth: .infinity)
-                    .opacity(1 - Double(k) * 1.8)
                 RoundedRectangle(cornerRadius: 19, style: .continuous).fill(.white)
                     .shadow(color: ChumbyPalette.hex(0x9c2c08).opacity(0.35), radius: 3, y: 2)
                     .overlay {
