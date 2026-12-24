@@ -112,6 +112,8 @@ final class RemoteScreen: ObservableObject {
     // from the byte it last had: no new sign-in, no new picture, no "Reconnecting…" unless the reattach fails.
     private var resumeToken: String?
     private var resuming: URLSessionWebSocketTask?
+    // Reattaches that never arrived (the tunnel not up yet after an app switch), since the session was last joined.
+    private var resumeMisses = 0
     private var lastResumeTry = Date.distantPast
     private var canResume: Bool { resumeToken != nil && hasPicture && (decoder?.resumable ?? false) }
     private var attempts = 0
@@ -275,9 +277,10 @@ final class RemoteScreen: ObservableObject {
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
                 guard let self, self.resuming === task, self.socket === task else { return }
-                self.resuming = nil; self.resumeToken = nil
+                // Let go of here, so its end isn't also read as a drop of a session that was up.
+                self.resuming = nil; self.socket = nil; self.running = false
                 task.cancel(with: .abnormalClosure, reason: nil)
-                self.connect(base: base)
+                self.reattachMissed(base: base, after: 0)
             }
             Task.detached(priority: .userInitiated) { [weak self] in await Self.receiveLoop(task, decoder: kept, owner: self) }
             return
@@ -382,7 +385,7 @@ final class RemoteScreen: ObservableObject {
         if let token = o["resume"] as? String { resumeToken = token }
         if o["resumed"] as? Bool == true, resuming === task {
             // Back on the same session: the picture never went, so there's nothing to show but the picture.
-            resuming = nil
+            resuming = nil; resumeMisses = 0
             attempts = 0
             if phase == .reconnecting || phase == .connecting { phase = .connected }
             slowTimer?.cancel(); slowTimer = nil; slowReconnect = false
@@ -393,6 +396,22 @@ final class RemoteScreen: ObservableObject {
         }
         return true
     }
+    // A reattach that never got through (no answer at all: the tunnel still coming up after an app switch, a slow link)
+    // is not the Mac letting the session go; only its 410 is. Tried twice more on the same session before starting
+    // afresh: one such miss used to throw the session away, so every return from another app was a new sign-in and
+    // "Reconnecting…" over a picture that could have simply carried on. From the first miss the wait is said (after its
+    // usual 1.5 s), since the picture on screen is no longer live.
+    private func reattachMissed(base: URL, after wait: Double) {
+        guard wanted, !backgrounded else { return }
+        resumeMisses += 1
+        if resumeMisses > 2 || !canResume { resumeToken = nil; resumeMisses = 0; connect(base: base); return }
+        if phase == .connected { phase = .reconnecting; watchSlowReconnect() }
+        retry?.cancel()
+        retry = Task { [weak self] in
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            if !Task.isCancelled, let self, self.wanted, !self.backgrounded { self.connect(base: base) }
+        }
+    }
     private func dropped(_ task: URLSessionWebSocketTask, code: Int) {
         guard running, socket === task else { return }
         stopMeasuring()
@@ -402,7 +421,8 @@ final class RemoteScreen: ObservableObject {
         if code == 409 { phase = .needsLogin; return }
         // A reattach that was refused (the bridge let that session go) starts afresh at once; a session that was up and
         // dropped is reattached to at once, without a banner, unless it was only just tried.
-        if resuming === task || code == 410 { resuming = nil; resumeToken = nil; if let base, wanted, !backgrounded { connect(base: base) }; return }
+        if code == 410 { resuming = nil; resumeToken = nil; resumeMisses = 0; if let base, wanted, !backgrounded { connect(base: base) }; return }
+        if resuming === task { resuming = nil; if let base { reattachMissed(base: base, after: 0.5) } else { resumeToken = nil }; return }
         if canResume, wanted, !backgrounded, let base, Date().timeIntervalSince(lastResumeTry) > 2 { connect(base: base); return }
         // Dropped: try again quietly. Only say so if it keeps failing.
         if attempts >= 8 && !hasPicture { phase = .failed("Can’t reach the Mac’s screen."); return }
