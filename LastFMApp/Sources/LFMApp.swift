@@ -421,7 +421,11 @@ struct RootView: View {
         case nil: return W8.on ? { AnyView(W8Background(pans: true)) } : { AnyView(Backdrop(ref: Ground.hubs.pick?.ref)) }
         case .hub(.nowPlaying, _)?: return { AnyView(NowBackdrop(song: Store.shared.shown)) }
         case .page(let g)?: let r = g.route.ground; return { AnyView(PageGround(ref: r)) }
-        case .tagEdit?, .datePick?, .bio?: return nil
+        // The tags' page stands on its thing's picture, a biography on its artist's, the date picker on the hubs' open flat
+        // and on Windows Phone's black folded and upright (nil: black is its ground).
+        case .tagEdit(let r)?: let a = r.ref; return { AnyView(Backdrop(ref: a)) }
+        case .bio(let a)?: let r = ArtistPhotos.shared.photo(a) ?? Seed.art[a] ?? ArtistPage.kept[a]?.cover; return { AnyView(PageGround(ref: r)) }
+        case .datePick?: return W8.on ? { AnyView(Backdrop(ref: Ground.hubs.pick?.ref)) } : nil
         default: return { AnyView(Backdrop(ref: Ground.hubs.pick?.ref)) }
         }
     }

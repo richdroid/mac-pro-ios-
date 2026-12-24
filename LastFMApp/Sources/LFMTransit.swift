@@ -580,6 +580,10 @@ extension EnvironmentValues {
     var continuumFrom: CGRect? { didSet { continuumAt = CACurrentMediaTime() } }
     private var continuumAt: CFTimeInterval = 0
     private var flight: NameFlight?
+    // The rows that opened the pages now above them by continuum (how deep the stack was when each was tapped), and the one
+    // this Back goes back to: Back from such a page is continuum's too (run(), turn()).
+    private var opened: [(depth: Int, row: NameFlight.Source)] = []
+    private var backRow: NameFlight.Source?
     // When the turn-out began, if it began at the tap (WP7 folded and upright, not continuum).
     private var outAt: CFTimeInterval?
     // Where a page's title lies in the window, by window size: learnt from each page opened and from the pages drawn off
@@ -641,7 +645,12 @@ extension EnvironmentValues {
         // WP's feathered turnstile (fable-audit-1209 fix 9): the screen leaves in bands, top first, each 50 ms after the one
         // above it (Z.feather), every band hinged at the screen's left edge. W8 fades the whole still (one band).
         // (Continuum's page leaves as one too: WinJS grows the whole page to 1.1.)
-        let bands = W8.on || (what == "page" && name != nil) ? [box.bounds] : Self.bands(box.bounds)
+        // Back from a page a row's name opened (folded and upright) is continuum's way back; from any other, the turnstile's.
+        let depth = nav.viewControllers.count
+        backRow = what == "back" && !W8.on ? opened.last { $0.depth == depth - 1 }?.row : nil
+        opened.removeAll { $0.depth >= (what == "back" ? depth - 1 : depth) }
+        if what == "page", !W8.on, let name { opened.append((depth, name)) }
+        let bands = W8.on || (what == "page" && name != nil) || backRow != nil ? [box.bounds] : Self.bands(box.bounds)
         for r in bands {
             let still = bands.count == 1 ? snapshot : (win.resizableSnapshotView(from: r, afterScreenUpdates: false, withCapInsets: .zero) ?? UIView())
             still.layer.anchorPoint = CGPoint(x: 0, y: 0.5)
@@ -749,6 +758,20 @@ extension EnvironmentValues {
                     firstMotion = nil
                 }
                 HitchLog.shared.note("turn \(what) out at tap" + (f.goal == nil ? ", name waits for its title" : ", name leaves, title rises") + (ground != nil ? ", ground under it" : ""))
+            } else if let row = backRow {
+                // Continuum's way back (WinJS continuumBackwardOut, continuumBackwardIn; Continuum.backPlan, tested). T the press:
+                //   T          the page he leaves (a picture of it) shrinks to half in 167 ms and is gone, over the ground of
+                //              the page he goes back to;
+                //   T+0.167    that page, or as soon after as it is drawn, from 1.25 to its size in 200 ms, and on it the
+                //              name of the row he had tapped, down from 100 px above its place and from 80 degrees to flat
+                //              in 250 ms; the row draws no name of its own until that one is at rest (NameReturn).
+                // At the press, as the way in: nothing waits for the page.
+                let at = CACurrentMediaTime() + 0.01
+                outAt = at
+                continuumOut(box, at: at, back: true)
+                if let spot = row.spot { NameReturn.shared.hold(spot) }
+                firstMotion = 0.01
+                HitchLog.shared.note("turn \(what) out at tap, continuum back" + (ground != nil ? ", ground under it" : ""))
             } else {
                 // With no name to carry over (a hub, Back, a cover with no name: the page turns in whole, over WP7's black)
                 // the turn-out is timed to END as the page is expected, by how long this kind of page took the last times on this
@@ -1026,6 +1049,60 @@ extension EnvironmentValues {
             busy = false
             return
         }
+        if let row = backRow, let box = still, let v = vc?.view, v.window != nil {
+            backRow = nil
+            flight?.drop(); flight = nil
+            // Continuum's way back (see run()). The out has begun at the press.
+            if outAt == nil { continuumOut(box, at: t0, back: true) }
+            let outStart = outAt ?? t0
+            outAt = nil
+            let plan = Continuum.backPlan(pageReady: t0 - outStart)
+            let begin = outStart + plan.pageAt
+            // The ground of the page he goes back to stays under it until it is at rest, as on every Back.
+            let under = groundHost
+            groundHost = nil
+            if let under, let sh, let sup = v.superview {
+                sh.frame = sup.convert(sh.frame, from: sh.superview)
+                sup.insertSubview(sh, belowSubview: v)
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, begin - CACurrentMediaTime()) + Continuum.backIn + 0.05) { sh.removeFromSuperview(); _ = under }
+            } else if let sh {
+                // No ground known for it: the black stays over the bars and the page until the picture has gone.
+                under?.view.removeFromSuperview()
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, begin - CACurrentMediaTime())) { sh.removeFromSuperview() }
+            }
+            let from = CACurrentMediaTime()
+            if begin > from {
+                let o = CABasicAnimation(keyPath: "opacity")
+                o.fromValue = 0; o.toValue = 0
+                o.beginTime = from; o.duration = begin - from; o.fillMode = .backwards
+                v.layer.add(o, forKey: "cIn")
+            }
+            // continuumBackwardIn's page: from 1.25 to its size, 200 ms on cubic-bezier(0.33, 0.18, 0.11, 1), whole from its
+            // first moment. The model stays at rest.
+            let g = CABasicAnimation(keyPath: "transform.scale")
+            g.fromValue = Continuum.backFrom; g.toValue = 1
+            g.beginTime = begin; g.duration = Continuum.backIn
+            g.timingFunction = CAMediaTimingFunction(controlPoints: Float(Continuum.pageCurve.x1), Float(Continuum.pageCurve.y1), Float(Continuum.pageCurve.x2), Float(Continuum.pageCurve.y2))
+            g.fillMode = .backwards
+            g.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            v.layer.add(g, forKey: "cGrow")
+            // And its item: the row's name, in the page's own view.
+            let named = NameBack.play(row, on: v, at: begin)
+            TurnState.shared.arrive(at: begin)
+            CATransaction.commit()
+            CATransaction.flush()
+            let land = (begin - CACurrentMediaTime()) + (named ? max(Continuum.backIn, Continuum.backNameIn) : Continuum.backIn)
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) { TurnState.shared.quiet(after: 0); BarClock.shared.refresh() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, outStart + Continuum.backOut - CACurrentMediaTime()) + 0.05) { box.removeFromSuperview() }
+            TurnState.shared.quiet(after: max(0, land) + 0.6)
+            let ms = (now - started) * 1000
+            HitchLog.shared.note(String(format: "turn %@ continuum back moves at %.0f ms (ready %@) %@", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-", costs()))
+            HitchLog.shared.note(String(format: "turn %@ page in at %.0f ms, %@", label, (begin - started) * 1000, named ? "its row's name coming back" : "no row to come back to"))
+            MotionProbe.shared.note(String(format: "turn %@ continuum back moves %.0f", label, ms))
+            busy = false
+            return
+        }
+        backRow = nil
         flight?.drop(); flight = nil
         let under = groundHost
         groundHost = nil
@@ -1096,15 +1173,16 @@ extension EnvironmentValues {
     // continuumForwardOut's page (animation-sources A12): the picture of the page he tapped grows to 1.1 about its middle in
     // 120 ms on cubic-bezier(0.3825, 0.0025, 0.8775, -0.1075), whole until its last moment (snap-out), then gone. Handed to
     // the render server as the rule's own sizes a 120th of a second apart (LFMMotionRule.swift).
-    private func continuumOut(_ box: UIView, at t0: CFTimeInterval) {
-        let n = Continuum.steps(Continuum.pageOut)
+    private func continuumOut(_ box: UIView, at t0: CFTimeInterval, back: Bool = false) {
+        let time = back ? Continuum.backOut : Continuum.pageOut
+        let n = Continuum.steps(time)
         let k = CAKeyframeAnimation(keyPath: "transform.scale")
-        k.values = (0...n).map { Continuum.pageLeaving(Continuum.pageOut * Double($0) / Double(n)) }
+        k.values = (0...n).map { let t = time * Double($0) / Double(n); return back ? Continuum.backLeaving(t) : Continuum.pageLeaving(t) }
         k.calculationMode = .linear
         let o = CAKeyframeAnimation(keyPath: "opacity")
         o.values = [1, 1, 0]; o.keyTimes = [0, 0.999, 1]
         for a in [k, o] as [CAAnimation] {
-            a.beginTime = t0; a.duration = Continuum.pageOut
+            a.beginTime = t0; a.duration = time
             a.fillMode = .both; a.isRemovedOnCompletion = false
             a.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         }

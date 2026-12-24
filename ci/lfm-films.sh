@@ -93,7 +93,10 @@ films_upright() {
   # row opened and Back by the bar's button. (Charts' own flings are scroll-charts-portrait, above.)
   STEPS="ready=hub-discover:1 fling:0 fling:1 shot:1 flingback:1 flingback:1 shot:2" film rows-flick-portrait 3 18 -hub discover
   STEPS="ready=hub-discover:1 fling:1 fling:1 shot:2 tap=0.4,0.5:1 shot:3 tap=0.06,0.04:1 shot:1 shot:2" film rows-back-portrait 3 24 -hub discover
-  # A row pressed and let go (#37, #35): the tilt, then the name's flight. Then Back by the bar's button (#39).
+  # A row pressed and let go (#37, #35): the tilt, then continuum (the name drops, the title rises, the page grows on a still
+  # ground, its figures fading in). Then Back by the bar's button (#39), continuum's way back: the page shrinks to half in
+  # 167 ms, the list comes from 1.25 in 200 ms with the row's name coming down to its place in 250; one name at every
+  # moment. The log says "continuum back" and "its row's name coming back".
   STEPS="aimpress=row1,0.4,0.75:7 shot:3 tap=0.06,0.04:1 shot:1 shot:2" film press-artist-portrait 3 18 -tab 1 -kind 0
   # A pivot's name tapped (#44): the names in 250 ms, the page in 350.
   STEPS="shot:6 tap=0.42,0.122:1 shot:2 tap=0.42,0.122:1 shot:2" film pivot-name-portrait 3 16 -tab 2
