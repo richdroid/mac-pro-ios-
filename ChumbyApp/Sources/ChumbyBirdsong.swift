@@ -90,11 +90,15 @@ struct BirdsongCard: View {
     @EnvironmentObject var model: ChumbyModel
     // Its words, kept while the card fades after Stop.
     @State private var frozen: RingBirdsong?
+    // The Stop's word ("Stopping…"), kept while the card leaves after a Stop that landed: it leaves as it stood, dimmed,
+    // never back at full strength for a frame (12-23, the film).
+    @State private var leavingAs: String?
     var body: some View {
+        let working = model.ringWorking ?? leavingAs
         VStack(spacing: 14) {
             VStack(spacing: 3) {
                 ZStack {
-                    Text(model.ringWorking ?? "Backup beep").id(model.ringWorking ?? "birdsong")
+                    Text(working ?? "Backup beep").id(working ?? "birdsong")
                         .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)), removal: .opacity.animation(.easeOut(duration: 0.14))))
                 }
                 .font(.custom("Trebuchet MS", size: 24).weight(.bold))
@@ -111,7 +115,7 @@ struct BirdsongCard: View {
             }
             .buttonStyle(.plain)
             .font(.custom("Trebuchet MS", size: 20).weight(.bold))
-            .opacity(model.ringWorking != nil ? 0.45 : 1).allowsHitTesting(model.ringWorking == nil)
+            .opacity(working != nil ? 0.45 : 1).allowsHitTesting(working == nil)
             .accessibilityLabel("Stop the backup beep")
             if let f = model.failed("ring") { FailNote(text: f) }
         }
@@ -119,5 +123,7 @@ struct BirdsongCard: View {
         .frame(maxWidth: .infinity)
         .onAppear { frozen = model.birdsong }
         .onChange(of: model.birdsong) { _, b in if let b { frozen = b } }
+        // The word stays once the backup is gone with it (the Stop landed); it goes when the backup is still here (it didn't).
+        .onChange(of: model.ringWorking) { _, w in if let w { leavingAs = w } else if model.birdsong != nil { leavingAs = nil } }
     }
 }

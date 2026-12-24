@@ -880,6 +880,13 @@ final class ChumbyModel: ObservableObject {
             Task.detached { await ChumbyRingActions.report("app", "stop", out, since: Date(timeIntervalSince1970: tapped), backup: "the app’s own") }
             hold(0)
             stopInFlight = false
+            // 12-23 (the film of a good Stop on the backup beep): its card goes in the same breath as "Stopping…" does.
+            // The word went first and the card a moment later, so for a frame the card stood at full strength again,
+            // Stop and all. (A reading taken before the Stop may still say it plays: not believed for ten seconds.)
+            if out.cardAfterStop.over, birdsong != nil {
+                birdsongQuietUntil = Date().addingTimeInterval(10)
+                withAnimation(Self.stopSpring) { birdsong = nil }
+            }
             withAnimation(.easeOut(duration: 0.2)) { ringWorking = nil }
             switch out {
             case .confirmed, .nothingRinging:
