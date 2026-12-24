@@ -14,6 +14,23 @@ import CoreHaptics
 
 // Every haptic, decision and flight of the hand, timed, for the build's films (never on his phone: only under a pose or
 // -handLog YES). Written to Caches/hand-log.txt, which CI collects beside each film.
+// Something done as the next frame begins, once what is drawn in this one is on the screen.
+@MainActor final class NextFrame: NSObject {
+    private var work: (() -> Void)?
+    private init(_ work: @escaping () -> Void) { self.work = work }
+    static func then(_ work: @escaping () -> Void) {
+        #if os(iOS)
+        // The link holds its target until it is stopped, below.
+        CADisplayLink(target: NextFrame(work), selector: #selector(tick(_:))).add(to: .main, forMode: .common)
+        #else
+        DispatchQueue.main.async(execute: work)
+        #endif
+    }
+    #if os(iOS)
+    @objc private func tick(_ l: CADisplayLink) { l.invalidate(); let w = work; work = nil; w?() }
+    #endif
+}
+
 @MainActor enum HandLog {
     static let on = UserDefaults.standard.string(forKey: "pose") != nil || UserDefaults.standard.bool(forKey: "handLog")
     private static let start = Date()
@@ -432,7 +449,8 @@ import CoreHaptics
         // (r30 to r32) there were two cards at once, the page's half back under "Sending…" while the thrown one was still
         // leaving (gate A on r32, M1; the warden's C1: one object, never a second copy); waiting for the landing's
         // callback and a pause left the place empty 300 ms (gate A on r29).
-        if let leaving { Task { @MainActor in try? await Task.sleep(nanoseconds: UInt64(plan.off * 1_000_000_000)); leaving() } }
+        // (A frame before the flight's end: the card is over the edge well before, and the drawing can run behind the clock.)
+        if let leaving { Task { @MainActor in try? await Task.sleep(nanoseconds: UInt64(max(plan.off, dur - ThrowRules.lastFrame) * 1_000_000_000)); leaving() } }
         HandLog.note(String(format: "release thrown v=%.0f,%.0f y=%.0f projectedY=%.0f commitY=%.0f speed=%.0f lean=%.2f spin=%.1f flight=%.0fpt %.3fs, off the top after %.3fs, its bottom edge at %.0f in the end, at %.3f",
                             v.width, v.height, center.y, projectedY, commitY, sp, lean, spin, dist, dur, plan.off, plan.bottom, Date().timeIntervalSince1970))
         // A row turns into the film's card as it leaves his hand, and only then: under his finger it is the row he picked.
@@ -445,7 +463,11 @@ import CoreHaptics
         withAnimation(.timingCurve(ThrowRules.curve.x1, ThrowRules.curve.y1, ThrowRules.curve.x2, ThrowRules.curve.y2, duration: dur)) {
             offset = to; scale = end; tilt = spin
         } completion: { [weak self] in
-            guard let self else { return }
+          // Its last place, past the edge, is on the screen before it is taken away: done in this turn, that frame was never drawn, and
+          // the one before it was the last he saw.
+          NextFrame.then {
+            // (Unless he has it in his hand again by then.)
+            guard let self, self.phase != .held else { return }
             FlickMeter.shared.gone()
             Hand.shared.carrying = false
             if wasOver { Hand.shared.committed = false }
@@ -456,6 +478,7 @@ import CoreHaptics
             landed()
             // The poll may land again once the send's own redraw is past.
             Task { @MainActor in try? await Task.sleep(nanoseconds: 300_000_000); self.releaseHold() }
+          }
         }
     }
     // Takes over another carry exactly as it is (where it is, its size and tilt), to fly it from the window's layer.

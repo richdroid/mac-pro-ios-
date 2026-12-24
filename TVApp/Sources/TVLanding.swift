@@ -55,6 +55,12 @@ enum LandRule {
     }
 }
 
+// One failure, one instruction. While the lip says why a throw failed and has "Try again", the page under it gives him nothing else
+// to do ("Flick again in a moment." stood beside that key for 6.7 s, warden on r37). It adds only the one cause the lip doesn't
+// know, as a fact: Tailscale, when this phone has no way onto the Mac's network now.
+enum FailWords {
+    static func page(unreached: Bool, tailscaleMissing: Bool) -> String? { unreached && tailscaleMissing ? "This phone isn’t on Tailscale." : nil }
+}
 // What may still be sent for a throw after its first send. The first leaves in the release, and is him. Anything after it
 // (the line lost, a list gone stale, the Mac asked how it went) is the phone's own doing, and only while the throw is
 // young: he threw a film, locked the phone, watched it and stopped it, and the phone, opened hours later, must not put it
