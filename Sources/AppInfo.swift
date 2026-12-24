@@ -343,11 +343,12 @@ struct AppRemoval: View {
     @State private var stage: Stage = .idle
     @State private var asking = false
 
-    // Only what he put there himself (`picked`, the Mac's mark for an app added from the phone). Never his own apps:
-    // the three from TestFlight, Rotation, or anything carrying his apps' bundle prefix, whatever the Mac marks.
+    // Any app the Mac holds a package of (the ones he added: Nuvio, Stremio…; the Mac's "added from the phone" mark is
+    // not on the ones added before it existed, so it isn't asked for). Never his own apps: the three from TestFlight,
+    // Rotation, or anything carrying his apps' bundle prefix, whatever the Mac marks.
     static let never: Set<String> = Status.SeedApp.ourFiles.union(["LastFM.ipa", "Rotation.ipa"])
     static func offered(_ a: Status.SeedApp, bundle: String?) -> Bool {
-        guard a.picked == true, a.own, !a.testFlight, !a.file.isEmpty, !never.contains(a.file) else { return false }
+        guard a.own, !a.testFlight, !a.file.isEmpty, !never.contains(a.file) else { return false }
         if let b = bundle, b.hasPrefix("local.macpro.") { return false }
         return !["Rotation", "Mac Pro", "Chumby", "Mint Remote", "TV Remote"].contains(a.name)
     }
@@ -406,6 +407,6 @@ struct AppRemoval: View {
             }
         }
         Haptic.fire(.fail)
-        withAnimation(Motion.quick) { stage = .failed(heard ? "Not removed: the Mac still lists \(app.name)." : "The Mac was asked, but hasn’t answered since. Its list will show whether it went.") }
+        withAnimation(Motion.quick) { stage = .failed(heard ? "The Mac still lists it. Look again in a minute." : "The Mac was asked, but hasn’t answered since. Its list will show whether it went.") }
     }
 }
