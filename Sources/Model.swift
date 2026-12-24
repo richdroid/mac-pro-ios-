@@ -339,6 +339,8 @@ final class AppModel: ObservableObject {
     // What came in while a page was moving, put on screen the moment it settles.
     private var heldStatus: Status?
     private var heldLive: LiveStatus?
+    // Live figures missed in a row (not read, or not answered), since the last that landed.
+    private var liveMisses = 0
     // Only a settled page with something already on it is worth protecting: never the first reading, nor while a page is
     // open over a tab (a history waits on its chart; designer HOLD, 2026-11-08: the first status parked at launch left
     // the history in portrait on an empty chart).
@@ -381,6 +383,10 @@ final class AppModel: ObservableObject {
         // Status's health chip, from a Mac whose status doesn't count its parts yet: read from its Health now and then.
         if tab == 0, fresh.healthBad == nil, pose != "checking" { HealthSummary.shared.refresh(api) }
         AlertWatch.shared.sawInForeground(fresh.alerts ?? [])
+        // The live figures have missed five times running and a full status has just come: the tiles take the status,
+        // which is the newer of the two. They held the last live reading for as long as only the live figures failed,
+        // an old number under a "Live" chip (the note in refreshLive said it was dropped; nothing dropped it).
+        if liveMisses >= 5, liveStore.live != nil { SwipeLog.note("live dropped: status is newer"); liveStore.live = nil; heldLive = nil }
     }
     private func releaseHeld() {
         if let s = heldStatus { heldStatus = nil; SwipeLog.note("held status landed"); apply(s) }
@@ -473,8 +479,10 @@ final class AppModel: ObservableObject {
             // figures: the red card on and off every 10 s; the brief's "cause unproven" flash).
             if Task.isCancelled { return }
             SwipeLog.note(error is DecodingError ? "live unread" : "live missed: \(error)")
+            liveMisses += 1
             return
         }
+        liveMisses = 0
         // Not while a page is moving under his finger: a row changing height mid-bounce snaps the page back.
         if parks { heldLive = l; return }
         if liveStore.live != l { SwipeLog.note("live landed"); liveStore.live = l }
