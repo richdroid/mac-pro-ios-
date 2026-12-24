@@ -21,6 +21,8 @@ final class StreamCache {
         return a.streams
     }
     private static let fresh: TimeInterval = 600
+    // How many streams a title had at its last answer (four when it's never been asked), for its page to hold their room.
+    static func keptCount(_ imdb: String) -> Int { (UserDefaults.standard.dictionary(forKey: "streamCounts") as? [String: Int])?[imdb] ?? 4 }
     static func key(_ type: String, _ imdb: String, _ video: String) -> String { "\(type)/\(imdb)/\(video)" }
     func streams(type: String, imdb: String, video: String, again: Bool = false) async -> [StremioStream]? {
         let k = Self.key(type, imdb, video)
@@ -32,11 +34,15 @@ final class StreamCache {
         let task = Task<[StremioStream]?, Never> {
             struct Answer: Decodable { let streams: [StremioStream] }
             guard let d = await TVBridge.data(address, timeout: 25) else { return nil }
-            return (try? JSONDecoder().decode(Answer.self, from: d))?.streams
+            return (try? JSONDecoder().decode(Answer.self, from: d))?.streams.map { $0.sized(for: type) }
         }
         entries[k] = Entry(at: Date(), task: task)
         let s = await task.value
-        if let s, !s.isEmpty { answered[k] = (Date(), s) }
+        if let s, !s.isEmpty {
+            answered[k] = (Date(), s)
+            var counts = UserDefaults.standard.dictionary(forKey: "streamCounts") as? [String: Int] ?? [:]
+            if counts[imdb] != s.count { counts[imdb] = s.count; UserDefaults.standard.set(counts.count > 200 ? [imdb: s.count] : counts, forKey: "streamCounts") }
+        }
         // Nothing found is worth asking again for next time.
         if s?.isEmpty != false, entries[k]?.task == task { entries[k] = nil }
         return s
@@ -90,11 +96,34 @@ enum Warm {
 // link on the TV ahead of the throw (§2.5a C6). The same ask isn't repeated within 20 s; a new one (a token now known) is.
 enum Prepare {
     @MainActor private static var last = (key: "", at: Date.distantPast)
+    // Whether a throw is out and not yet ended (the model's word, set once at its start). No prepare leaves after its
+    // own send: readying the TV under a start that is already running could take down the player the throw is bringing
+    // up (gate B on r32, M1: the sends log showed prepares after play-stream). Asked when the prepare is armed and again
+    // as it is about to leave, since a throw can go in between.
+    @MainActor static var thrown: () -> Bool = { false }
     @MainActor static func arm(_ body: [String: Any] = [:]) {
+        guard !thrown() else { HandLog.note("prepare not sent: a throw is out"); return }
         let key = body.keys.sorted().map { "\($0)=\(body[$0] ?? "")" }.joined(separator: "&")
         guard key != last.key || Date().timeIntervalSince(last.at) > 20 else { return }
         last = (key, Date())
-        Task { _ = try? await TVBridge.post("prepare", body, timeout: 20) }
+        Task { @MainActor in
+            guard !thrown() else { last = ("", .distantPast); HandLog.note("prepare not sent: a throw went first"); return }
+            _ = try? await TVBridge.post("prepare", body, timeout: 20)
+        }
+    }
+    // A card under his finger on a shelf or in a list: the TV readies the stream a throw from here would send (the one he
+    // used last for this title, else the best), named by its token when the list is in hand; else the title and the file
+    // he used last, and the Mac readies its own pick, the same one its `pick` would play. Never wakes a sleeping box and
+    // never touches a TV that is playing (the Mac's rule for every prepare).
+    @MainActor static func card(_ item: MediaItem) {
+        guard let r = item.stremioRef, !item.isYouTube else { arm(); return }
+        var b: [String: Any] = ["type": r.type, "imdb": r.imdb]
+        let v = r.type == "series" ? r.video : r.imdb
+        if r.type == "series", let v { b["video"] = v }
+        let key = r.imdb + "/" + (r.type == "series" ? v ?? "" : "")
+        if let v, let list = StreamCache.shared.inHand(type: r.type, imdb: r.imdb, video: v), !list.isEmpty, let s = TitleState.preferred(list, key: key) { b["token"] = s.token }
+        else if let f = PlayedStream.file(key) { b["prefer"] = f }
+        arm(b)
     }
 }
 
@@ -111,10 +140,24 @@ final class FlickClock {
     static func now() -> Double { Date().timeIntervalSince1970 * 1000 }
     // The card picked up: kept for the throw that may follow.
     static func touched() { touchAt = now() }
-    // The release: a new flick, starting with its touch if there was one.
+    // The release: a new flick, starting with its touch if there was one. A clock the release itself began a moment ago
+    // (FlickAttempt, in the touch-up) is this flick's: the send keeps it rather than starting one late, after a lookup.
+    private static var opened: (clock: FlickClock, at: Double)?
     static func begin() {
+        if let o = opened, o.clock === current, now() - o.at < 8000 { opened = nil; return }
+        opened = nil
+        start(nil)
+    }
+    // Let go toward the TV: the attempt's own line (what, lift, release) opens this flick's clock.
+    static func released(_ attempt: [String: Any]) {
+        watchBackground()
+        start(attempt)
+        opened = (current, now())
+    }
+    private static func start(_ attempt: [String: Any]?) {
         current.flush()
         let c = FlickClock()
+        c.attempt = attempt
         if let t = touchAt { c.events.append(("touch", t)) }
         touchAt = nil
         c.mark("release")
@@ -124,16 +167,60 @@ final class FlickClock {
             c?.flush()
         }
     }
+    private var attempt: [String: Any]?
     func mark(_ name: String) { events.append((name, Self.now())) }
-    // The answer, or the failure: sent once the Remote's landing is in too (it may come either side).
-    func finished(onStage: Bool = false) { answered = true; if landed || onStage { flush() } }
+    // The answer, or the failure: the line goes now. It waited for the Remote's landing, which nothing reports any more
+    // since the flick screen went, so a throw's line sat 25 s and was lost if the app went to the back (gate on 9908bc8).
+    func finished(onStage: Bool = false) { answered = true; flush() }
+    // The app going to the back sends what this flick has so far, rather than losing it.
+    private static var watching = false
+    static func watchBackground() {
+        #if canImport(UIKit)
+        guard !watching else { return }
+        watching = true
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { current.flush() }
+        }
+        #endif
+    }
     func remoteLanded() { mark("remote"); landed = true; FlickMeter.shared.landed(); if answered { flush() } }
     func flush() {
         guard !sent, !events.isEmpty else { return }
         sent = true
-        let body: [String: Any] = ["events": events.map { ["name": $0.0, "at": $0.1] }]
+        var list: [[String: Any]] = events.map { ["name": $0.0, "at": $0.1] }
+        if let a = attempt { list.insert(a, at: 0) }
+        let body: [String: Any] = ["events": list]
         Task { _ = try? await TVBridge.post("timing", body, timeout: 10) }
     }
+}
+
+// Whether Tailscale is what stands between this phone and the Mac: the Mac's address is one only the tailnet reaches (a
+// .ts.net name, or an address in Tailscale's own range, 100.64.0.0/10) and no interface of this phone has an address in
+// that range now. Read off the phone's own interfaces; when they can't be read, nothing is blamed on Tailscale.
+enum Tailnet {
+    private static func onTailnet(_ ip: UInt32) -> Bool { ip >> 22 == 0x191 }
+    static var up: Bool? {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return nil }
+        defer { freeifaddrs(list) }
+        var p: UnsafeMutablePointer<ifaddrs>? = first
+        while let i = p {
+            if let a = i.pointee.ifa_addr, a.pointee.sa_family == sa_family_t(AF_INET), i.pointee.ifa_flags & UInt32(IFF_UP) != 0 {
+                let ip = a.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+                if onTailnet(ip) { return true }
+            }
+            p = i.pointee.ifa_next
+        }
+        return false
+    }
+    static func needed(_ address: String) -> Bool {
+        guard let host = URL(string: address)?.host?.lowercased() else { return false }
+        if host.hasSuffix(".ts.net") { return true }
+        let parts = host.split(separator: ".").compactMap { UInt32($0) }
+        guard parts.count == 4, parts.allSatisfy({ $0 < 256 }) else { return false }
+        return onTailnet(parts[0] << 24 | parts[1] << 16 | parts[2] << 8 | parts[3])
+    }
+    static var missing: Bool { needed(TVBridge.address) && up == false }
 }
 
 // The streams the Mac tried under the last send that failed (the pick and its fallbacks).
@@ -141,6 +228,37 @@ final class FlickClock {
 // his to pick. Nil when the Mac didn't say (an older one).
 @MainActor enum TriedStreams { static var last: [String]? }
 extension TVBridge {
+    // Whether this Mac says "got" as a send arrives (seen once, and kept): then no word within a few seconds means the
+    // send never got there. An older Mac's first word comes only after its first look at the TV (0.4 to 1.0 s as a rule,
+    // 2.5 s at its slowest on record), so it is given longer.
+    // 12-23 (gate B on r32, H1): which kind of Mac this is comes from the Mac itself, in every reading (`got: true` in its
+    // status, bridge patch F10), so it is known before the throw and it follows the Mac if its patch is ever taken out
+    // again; a "got" heard on a send says so too. Kept between launches for the first throw after opening.
+    @MainActor static var saysGot = UserDefaults.standard.bool(forKey: "macSaysGot") { didSet { if saysGot != oldValue { UserDefaults.standard.set(saysGot, forKey: "macSaysGot") } } }
+    // How long a send may go without a word before the app looks into it. On a Mac that says "got", silence that long
+    // means the send (or its answer) was lost, and it is asked `again`. On an older one silence says nothing (its first
+    // word comes after its look at the TV, or after a pick's lookup), so the Mac is asked on the side whether it is up and
+    // what it is starting (`reach`, then its status) before anything is concluded.
+    @MainActor static var firstWordWithin: Double { 3 }
+    // Whether the Mac answers at all, asked on its own short line: `throw-state` is answered at once by a patched Mac
+    // (what is starting there, whether this throw arrived) and with a 404 at once by an older one, which is an answer too.
+    // Only no answer at all within the time means the Mac can't be reached; nothing else may be said to be that.
+    enum Reach: Equatable { case none, old, up(starting: Bool, seen: Bool) }
+    static func reach(id: String?, imdb: String?, timeout: TimeInterval = 4) async -> Reach {
+        let q = (id ?? "").addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        guard let u = url("/api/tv/throw-state?id=" + q) else { return .none }
+        var r = URLRequest(url: u); r.timeoutInterval = timeout; r.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (d, resp) = try? await URLSession.shared.data(for: r), let http = resp as? HTTPURLResponse else { return .none }
+        guard http.statusCode == 200, let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], j["got"] as? Bool == true else { return .old }
+        await MainActor.run { saysGot = true }
+        let st = j["starting"] as? [String: Any]
+        let ours = st != nil && (imdb == nil || (st?["imdb"] as? String ?? "").isEmpty || st?["imdb"] as? String == imdb)
+        return .up(starting: ours || j["flight"] as? Bool == true, seen: j["seen"] as? Bool == true)
+    }
+    // The ended start's answer heard again (asked `again`, the Mac's line carries `again: true`): what it was, kept, so a
+    // "Try again" that hears an old failure knows the earlier start is over and may send afresh, once.
+    // `ago`: seconds since that start ended, from a Mac that says (r35).
+    struct Reanswer: Error { let was: Error; var ago: Double? = nil }
     // The start of a stream, followed as the Mac reports it: a line as the TV wakes, as Stremio opens, as its player
     // comes up and as the film plays, then the answer. A Mac from before this answers once, at the end, in the old way,
     // and that's taken as it always was. Each line goes to `phase` as it comes; `opened` says which kind of answer it is.
@@ -166,23 +284,34 @@ extension TVBridge {
         for try await line in bytes.lines {
             let text = line.trimmingCharacters(in: .whitespaces)
             guard !text.isEmpty, let d = text.data(using: .utf8), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { continue }
-            if let p = j["phase"] as? String { await phase(p); continue }
+            // "got": the Mac's first word, written the moment the send arrives (bridge patch 1223) and before it has looked
+            // at the TV. It is no step of the start: it only says the send got there, in one trip's time, so a send that got
+            // nowhere is known in seconds (TVModel.startStream's watch) rather than at the request's own minute.
+            if let p = j["phase"] as? String { if p == "got" { await MainActor.run { saysGot = true } } else { await phase(p) }; continue }
             if j["ok"] as? Bool == true { return d }
             if j["error"] != nil || j["failed"] != nil {
+                let said: Error
                 // Every stream the Mac tried, kept for the flick to set apart; and a start called off (his own Home, another
                 // app, a newer send) is not a failure.
-                if j["failed"] as? String == "start" { await MainActor.run { TriedStreams.last = j["tried"] as? [String] }; throw DidNotStart() }
+                if j["failed"] as? String == "start" { await MainActor.run { TriedStreams.last = j["tried"] as? [String] }; said = DidNotStart() }
                 // Asked `again` about a send the Mac never saw (lost on the way out) while something else is its own: the
                 // flick may send it once as itself.
-                if j["error"] as? String == "Stopped", j["unseen"] as? Bool == true { throw Unseen() }
-                if j["error"] as? String == "Stopped" { throw CancellationError() }
-                if j["retry"] as? Bool == true { throw Slow() }
-                if j["failed"] as? String == "gone" || j["gone"] as? Bool == true { throw Gone() }
-                throw TVIntentError.noAnswer
+                else if j["error"] as? String == "Stopped", j["unseen"] as? Bool == true { said = Unseen() }
+                else if j["error"] as? String == "Stopped", j["over"] as? Bool == true { said = Over() }
+                else if j["error"] as? String == "Stopped", j["covered"] != nil { said = Covered() }
+                else if j["failed"] as? String == "none" { said = NoStreams() }
+                else if j["error"] as? String == "Stopped" { said = CancellationError() }
+                else if j["retry"] as? Bool == true { said = Slow() }
+                else if j["failed"] as? String == "gone" || j["gone"] as? Bool == true || (j["error"] as? String ?? "").contains("has gone") { said = Gone() }
+                // The Mac was reached and the TV was not: its own reason kept (tv-offline, tv-link, tv-slow…).
+                else { said = TVDown(reason: j["reason"] as? String ?? "tv-no-answer") }
+                // An old answer heard again is marked as that (never an `unseen`, which is about now).
+                if j["again"] as? Bool == true, !(said is Unseen) { throw Reanswer(was: said, ago: (j["ago"] as? Double).map { $0 / 1000 }) }
+                throw said
             }
         }
-        // Cut off before the answer.
-        throw TVIntentError.noAnswer
+        // Cut off before the answer, however tidily the connection was closed: a line lost, and asked about as one.
+        throw URLError(.networkConnectionLost)
     }
     // What a whole answer means, as `post` reads it.
     private static func answer(_ d: Data, code: Int?) throws -> Data {
@@ -191,6 +320,7 @@ extension TVBridge {
             throw retry ? Slow() as Error : Gone()
         }
         if code == 422, (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["failed"] as? String == "start" { throw DidNotStart() }
+        if code == 502 || code == 504 { throw TVDown(reason: (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["reason"] as? String ?? "tv-no-answer") }
         guard code == 200 else { throw TVIntentError.noAnswer }
         return d
     }
@@ -223,9 +353,20 @@ final class HitchLog: NSObject {
     // What he just did (a tab changed, a page pushed or popped), written between the slow frames with its own time, so the
     // log says which move each stall belongs to. Only in the build's films run with -swipeLog YES; never on the phone.
     func note(_ text: String) {
-        guard link != nil, SwipeLog.on else { return }
-        hitches.append(["ms": 0, "at": Date().timeIntervalSince1970 * 1000, "mark": text])
+        guard SwipeLog.on else { return }
+        // Into the swipe log in every logged film, with or without a pose: the turn's holds and landings and the first
+        // reading went nowhere in the films that set no pose (remote-cycle, cold-open), so the gate brief r12's cold-open cut
+        // had no trace.
         SwipeLog.note(text)
+        guard link != nil else { return }
+        hitches.append(["ms": 0, "at": Date().timeIntervalSince1970 * 1000, "mark": text])
+        flushSoon()
+    }
+    // A mark in any build film (a pose set), with or without -swipeLog: where a page and its safe area are, as they change,
+    // so a page that moves after it has settled is read in numbers (gate A on r8, C).
+    func mark(_ text: String) {
+        guard link != nil else { return }
+        hitches.append(["ms": 0, "at": Date().timeIntervalSince1970 * 1000, "mark": text])
         flushSoon()
     }
     private func flushSoon() {

@@ -53,7 +53,73 @@ struct TVEntry: TimelineEntry {
     // Said small, in place of the progress line, when what's shown is the last known rather than live.
     var lastSeen: String? {
         guard !reachable, status != nil else { return nil }
-        return "Last seen " + tvWidgetTime(readAt ?? date)
+        return "Last seen " + tvWidgetSeen(readAt ?? date)
+    }
+}
+// When it was last heard from always names its day ("today 3:42 PM", "Tue 3:42 PM"): a bare time read as this
+// moment's, or as last night's.
+func tvWidgetSeen(_ d: Date) -> String {
+    Calendar.current.isDateInToday(d) ? "today " + d.formatted(date: .omitted, time: .shortened) : tvWidgetTime(d)
+}
+// A name in a widget is never cut with dots (Richard, 11-12): whole at its size, then a size down, then only the whole
+// words that fit, with no loose "of" or "·" left at the end.
+enum WholeWords {
+    static let loose: Set<String> = ["a", "an", "the", "of", "or", "and", "to", "in", "on", "for", "by", "with", "at", "from", "·", "-", "–", "—", "&"]
+    static func cuts(_ text: String) -> [String] {
+        var words = text.split(separator: " ").prefix(14).map(String.init)
+        var out: [String] = []
+        while words.count > 1 {
+            words.removeLast()
+            while words.count > 1, let last = words.last, loose.contains(last.lowercased()) { words.removeLast() }
+            var s = words.joined(separator: " ")
+            while let c = s.last, ",:;·-–— ".contains(c) { s.removeLast() }
+            if !s.isEmpty, out.last != s { out.append(s) }
+        }
+        return out
+    }
+    // What to try, in order: the whole name, the whole name smaller, then fewer words at the first size.
+    static func tries(_ text: String, _ font: Font, _ smaller: Font?) -> [(String, Font)] {
+        [(text, font)] + (smaller.map { [(text, $0)] } ?? []) + cuts(text).map { ($0, font) }
+    }
+}
+// One line.
+struct WholeLine: View {
+    let text: String
+    var font: Font
+    var smaller: Font? = nil
+    var body: some View {
+        let tries = WholeWords.tries(text, font, smaller)
+        Text("X").font(font).lineLimit(1).hidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                ViewThatFits(in: .horizontal) {
+                    ForEach(tries.indices, id: \.self) { i in Text(tries[i].0).font(tries[i].1).lineLimit(1).fixedSize() }
+                    // One word wider than the widget: smaller, never cut.
+                    Text(tries.last?.0 ?? text).font(smaller ?? font).lineLimit(1).minimumScaleFactor(0.5)
+                }
+            }
+            .accessibilityElement().accessibilityLabel(text)
+    }
+}
+// A few lines.
+struct WholeLines: View {
+    let text: String
+    var font: Font
+    var smaller: Font? = nil
+    var lines = 2
+    var body: some View {
+        let tries = WholeWords.tries(text, font, smaller)
+        Text(text).font(font).lineLimit(lines).multilineTextAlignment(.leading).hidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .topLeading) {
+                ViewThatFits(in: .vertical) {
+                    ForEach(tries.indices, id: \.self) { i in
+                        Text(tries[i].0).font(tries[i].1).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            .accessibilityElement().accessibilityLabel(text)
     }
 }
 // "3:42 PM" today, "Tue 3:42 PM" before: the one way every widget says when it last heard.
@@ -359,7 +425,7 @@ struct ProgressLine: View {
         }.frame(height: 4)
     }
 }
-// The cover in its own shape: a poster upright, an album square, a still wide (to 4:3 at most), at the height given. Real
+// The cover in its own shape: a poster upright, an album square, a still wide (to 16:9 at most), at the height given. Real
 // art stays real on a tinted or clear Home Screen. With none, the app in front's banner, or a quiet tile with a glyph.
 struct CoverView: View {
     let image: TVImage?
@@ -402,7 +468,7 @@ struct NowBody: View {
     var under: some View {
         Group {
             if canPlay, entry.now?.timed == true { ProgressLine(fraction: entry.fraction) }
-            else if let seen = entry.lastSeen { Text(seen).font(.caption2).foregroundStyle(.white.opacity(0.55)).lineLimit(1) }
+            else if let seen = entry.lastSeen { Text(seen).font(.caption2).foregroundStyle(.white.opacity(0.55)).lineLimit(1).minimumScaleFactor(0.8) }
             else if entry.now?.airplay == true { Label("From this iPhone", systemImage: "airplayaudio").font(.caption2).foregroundStyle(.white.opacity(0.6)).lineLimit(1) }
         }
     }
@@ -417,16 +483,33 @@ struct NowBody: View {
                     else if entry.liveStatus && entry.asleep { WidgetPower() }
                 }
                 Spacer(minLength: 4)
-                Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(1).invalidatableContent()
-                if !entry.caption.isEmpty { Text(entry.caption).font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(1) }
+                // A name that fits keeps its line and the line under it; a long one takes both lines for itself.
+                ViewThatFits(in: .horizontal) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
+                        if !entry.caption.isEmpty { WholeLine(text: entry.caption, font: .caption).foregroundStyle(.white.opacity(0.75)) }
+                    }
+                    WholeLines(text: entry.title, font: .subheadline.weight(.semibold), smaller: .footnote.weight(.semibold))
+                }
+                .invalidatableContent()
                 under.padding(.top, 7)
             }
             .opacity(dim)
             .padding(14)
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 1) {
-                Text(entry.title).font(.headline).lineLimit(1)
-                if let line = entry.lastSeen ?? (entry.caption.isEmpty ? nil : entry.caption) { Text(line).font(.caption).lineLimit(1) }
+                if let seen = entry.lastSeen {
+                    WholeLine(text: entry.title, font: .headline, smaller: .subheadline.weight(.semibold))
+                    Text(seen).font(.caption).lineLimit(1).minimumScaleFactor(0.8)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(entry.title).font(.headline).lineLimit(1).fixedSize()
+                            if !entry.caption.isEmpty { WholeLine(text: entry.caption, font: .caption) }
+                        }
+                        WholeLines(text: entry.title, font: .headline, smaller: .subheadline.weight(.semibold))
+                    }
+                }
                 if canPlay, entry.now?.timed == true { ProgressView(value: entry.fraction).tint(.white) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -435,8 +518,8 @@ struct NowBody: View {
                 // A quiet tile half the size when there's no picture and nothing playing (asleep, never reached).
                 CoverView(image: picture, glyph: glyph, height: picture == nil && entry.now == nil ? 64 : 130, maxWidth: 140).shadow(color: .black.opacity(0.3), radius: 8, y: 4)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(entry.title).font(.headline).lineLimit(2).minimumScaleFactor(0.9).invalidatableContent()
-                    if !entry.caption.isEmpty { Text(entry.caption).font(.footnote).foregroundStyle(.white.opacity(0.75)).lineLimit(1).padding(.top, 1) }
+                    WholeLines(text: entry.title, font: .headline, smaller: .subheadline.weight(.semibold)).invalidatableContent()
+                    if !entry.caption.isEmpty { WholeLine(text: entry.caption, font: .footnote, smaller: .caption).foregroundStyle(.white.opacity(0.75)).padding(.top, 1) }
                     under.padding(.top, 9)
                     if canPlay, let n = entry.now, n.timed, let len = n.length ?? nil {
                         HStack {
@@ -588,11 +671,16 @@ struct TVBoxEntry: TimelineEntry {
     }
     // Not live, the last figures are shown with when they were read: never an alarm for a reading missed.
     // Not live: the time it was last seen, by a grey dot (the full phrase didn't fit beside the photo).
-    var state: String { !reachable ? tvWidgetTime(readAt ?? date) : screen == "asleep" ? "Asleep" : screen == "screensaver" ? "Screensaver" : screen == "on" ? "Awake" : "Online" }
+    var state: String { info == nil ? "Waiting" : !reachable ? tvWidgetSeen(readAt ?? date) : screen == "asleep" ? "Asleep" : screen == "screensaver" ? "Screensaver" : screen == "on" ? "Awake" : "Online" }
     var dot: Color { !reachable ? .gray : screen == "on" || screen == "screensaver" ? .green : .gray }
     var memory: Double { (info?.memTotal ?? 0) > 0 ? info!.memUsed / info!.memTotal : 0 }
     var storage: Double { (info?.diskTotal ?? 0) > 0 ? info!.diskUsed / info!.diskTotal : 0 }
     var fahrenheit: Int { Int(((info?.tempC ?? 0) * 9 / 5 + 32).rounded()) }
+    // Before the first reading the widget keeps its layout, with a dash where each figure will be.
+    var waiting: Bool { info == nil }
+    func percent(_ v: Double) -> String { waiting ? "–" : "\(Int((v * 100).rounded()))%" }
+    var cpuText: String { waiting ? "–" : "\(Int(info?.cpu ?? 0))%" }
+    var heatText: String { waiting ? "–" : "\(fahrenheit)°F" }
 }
 struct TVBoxProvider: TimelineProvider {
     static var sample: TVBoxEntry {
@@ -631,12 +719,13 @@ struct TVBoxProvider: TimelineProvider {
 }
 struct BoxBar: View {
     let value: Double
-    var color: Color { value > 0.9 ? .red : value > 0.75 ? .orange : TVLook.accent }
+    static func color(_ value: Double) -> Color { value > 0.9 ? .red : value > 0.75 ? .orange : TVLook.accent }
+    var color: Color { Self.color(value) }
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.16))
-                Capsule().fill(color).frame(width: max(5, g.size.width * min(max(value, 0), 1))).widgetAccentable()
+                if value > 0 { Capsule().fill(color).frame(width: max(5, g.size.width * min(max(value, 0), 1))).widgetAccentable() }
             }
         }
         .frame(height: 6)
@@ -651,6 +740,10 @@ struct BoxRow: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(label).font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
                 Spacer(minLength: 4)
+                // High is said by a mark as well as the colour: on a tinted screen, or to his eye, red alone says nothing.
+                if let value, value > 0.75 {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(BoxBar.color(value)).widgetAccentable().accessibilityLabel("High")
+                }
                 Text(text).font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1)
             }
             if let value { BoxBar(value: value) }
@@ -686,34 +779,28 @@ struct TVBoxBody: View {
             Text(entry.state).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
         }
     }
-    var dim: Double { entry.reachable ? 1 : 0.55 }
+    var dim: Double { entry.reachable && !entry.waiting ? 1 : 0.55 }
     var body: some View {
-        if entry.info == nil {
-            VStack(alignment: .leading, spacing: 6) {
-                photo.frame(width: 56, height: 44)
-                Spacer(minLength: 0)
-                Text("TV box").font(.system(size: 15, weight: .semibold))
-                Text("Waiting for the box").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.6))
-            }
-            .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        } else if family == .systemSmall {
+        // Before the first reading the layout is the live one, waiting: the state says so and each figure is a dash.
+        if family == .systemSmall {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     photo.frame(width: 40, height: 40)
                     VStack(alignment: .leading, spacing: 1) {
-                        if entry.reachable {
+                        if entry.waiting { state }
+                        else if entry.reachable {
                             state
                             Text("Up \(entry.uptime)").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                         } else { seen }
                     }
                 }
                 // CPU and temperature across the full width (beside the photo the temperature was cut).
-                Text("CPU \(Int(entry.info?.cpu ?? 0))% · \(entry.fahrenheit)°F").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.75)).monospacedDigit().lineLimit(1)
+                Text("CPU \(entry.cpuText) · \(entry.heatText)").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.75)).monospacedDigit().lineLimit(1)
                     .opacity(dim)
                 Spacer(minLength: 0)
                 Group {
-                    BoxRow(label: "Memory", text: "\(Int((entry.memory * 100).rounded()))%", value: entry.memory)
-                    BoxRow(label: "Storage", text: "\(Int((entry.storage * 100).rounded()))%", value: entry.storage)
+                    BoxRow(label: "Memory", text: entry.percent(entry.memory), value: entry.memory)
+                    BoxRow(label: "Storage", text: entry.percent(entry.storage), value: entry.storage)
                 }
                 .opacity(dim)
             }
@@ -722,22 +809,23 @@ struct TVBoxBody: View {
             HStack(spacing: 14) {
                 VStack(spacing: 4) {
                     photo.frame(width: 88, height: 70)
-                    if entry.reachable {
+                    if entry.waiting { state }
+                    else if entry.reachable {
                         state
                         Text("Up \(entry.uptime)").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                     } else {
-                        Text("Last seen " + entry.state).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center).lineLimit(2)
+                        Text("Last seen\n" + entry.state).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center).lineLimit(2)
                     }
                 }
                 .frame(width: 100)
                 VStack(alignment: .leading, spacing: 0) {
-                    BoxRow(label: "CPU", text: "\(Int(entry.info?.cpu ?? 0))%", value: (entry.info?.cpu ?? 0) / 100)
+                    BoxRow(label: "CPU", text: entry.cpuText, value: (entry.info?.cpu ?? 0) / 100)
                     Spacer(minLength: 4)
-                    BoxRow(label: "Memory", text: "\(Int((entry.memory * 100).rounded()))%", value: entry.memory)
+                    BoxRow(label: "Memory", text: entry.percent(entry.memory), value: entry.memory)
                     Spacer(minLength: 4)
-                    BoxRow(label: "Storage", text: "\(Int((entry.storage * 100).rounded()))%", value: entry.storage)
+                    BoxRow(label: "Storage", text: entry.percent(entry.storage), value: entry.storage)
                     Spacer(minLength: 4)
-                    BoxRow(label: "Temperature", text: "\(entry.fahrenheit)°F")
+                    BoxRow(label: "Temperature", text: entry.heatText)
                 }
                 .opacity(dim)
             }
@@ -849,16 +937,69 @@ struct AppsBody: View {
                 (mode == .fullColor ? TVLook.bannerTile : Color.white.opacity(0.14))
                 if let logo = entry.logos[pkg], app?.wide != false {
                     Image(tv: logo).resizable().widgetAccentedRenderingMode(.fullColor).scaledToFill()
-                } else {
+                } else if let logo = entry.logos[pkg] {
                     VStack(spacing: 2) {
-                        if let logo = entry.logos[pkg] { Image(tv: logo).resizable().widgetAccentedRenderingMode(.fullColor).scaledToFit().frame(width: h * 0.42, height: h * 0.42) }
-                        Text(name(pkg, app)).font(.caption2.weight(.medium)).lineLimit(1).padding(.horizontal, 4).widgetAccentable()
+                        Image(tv: logo).resizable().widgetAccentedRenderingMode(.fullColor).scaledToFit().frame(width: h * 0.42, height: h * 0.42)
+                        Text(name(pkg, app)).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 4).widgetAccentable()
                     }
+                } else {
+                    AppStandIn(pkg: pkg, name: name(pkg, app), height: h, colour: mode == .fullColor)
                 }
             }
             .frame(width: w, height: h)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }.buttonStyle(.plain).accessibilityLabel(app?.name ?? "App")
+    }
+}
+// A tile whose banner has never been fetched: the app's own colours and a plain mark over its name, never six grey
+// tiles of words. On a tinted or clear screen, the mark and the name in the screen's one tone.
+struct AppStandIn: View {
+    let pkg: String, name: String
+    var height: CGFloat
+    var colour = true
+    var look: (name: String, ground: Color, ink: Color) {
+        switch pkg {
+        case "com.codex.musicwebtv": return ("Mint Music", Color(hex: 0x7FD9B0), Color(hex: 0x0F3D2A))
+        case "com.mint.letterboxd": return ("Letterboxd", Color(hex: 0x14181C), .white)
+        case "com.stremio.one": return ("Stremio", Color(hex: 0x1B1133), .white)
+        case "com.google.android.youtube.tv": return ("YouTube", .white, Color(hex: 0x111111))
+        case "com.netflix.ninja": return ("Netflix", .black, Color(hex: 0xE50914))
+        case "com.apple.atve.androidtv.appletv": return ("Apple TV", .black, .white)
+        default: return ("", TVLook.bannerTile, .white)
+        }
+    }
+    @ViewBuilder var mark: some View {
+        let s = height * 0.3
+        switch pkg {
+        case "com.mint.letterboxd":
+            HStack(spacing: -s * 0.2) {
+                Circle().fill(colour ? Color(hex: 0xFF8000) : .white).frame(width: s, height: s)
+                Circle().fill(colour ? Color(hex: 0x00E054) : .white.opacity(0.7)).frame(width: s, height: s)
+                Circle().fill(colour ? Color(hex: 0x40BCF4) : .white).frame(width: s, height: s)
+            }
+        case "com.google.android.youtube.tv": Image(systemName: "play.rectangle.fill").font(.system(size: s)).foregroundStyle(colour ? Color(hex: 0xFF0033) : .white)
+        case "com.stremio.one": Image(systemName: "diamond.fill").font(.system(size: s * 1.1)).foregroundStyle(colour ? Color(hex: 0x9B7BE0) : .white)
+                .overlay { Image(systemName: "play.fill").font(.system(size: s * 0.36)).foregroundStyle(colour ? Color.white : Color.black.opacity(0.6)) }
+        case "com.apple.atve.androidtv.appletv": Image(systemName: "appletv.fill").font(.system(size: s))
+        case "com.codex.musicwebtv": Image(systemName: "play.fill").font(.system(size: s * 0.85))
+        case "com.netflix.ninja": EmptyView()
+        default: Image(systemName: "app.fill").font(.system(size: s)).opacity(0.7)
+        }
+    }
+    var body: some View {
+        let l = look, shown = name.isEmpty ? l.name : name, word = pkg == "com.netflix.ninja"
+        ZStack {
+            if colour { l.ground }
+            VStack(spacing: 3) {
+                mark
+                if !shown.isEmpty {
+                    Text(shown).font(.system(size: height * (word ? 0.34 : 0.22), weight: word ? .heavy : .semibold)).lineLimit(1).minimumScaleFactor(0.6)
+                }
+            }
+            .foregroundStyle(colour ? l.ink : .white)
+            .padding(.horizontal, 5)
+            .widgetAccentable()
+        }
     }
 }
 struct TVAppsWidget: Widget {

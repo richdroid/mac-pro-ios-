@@ -127,6 +127,7 @@ struct DeviceTab: View {
     // is here (it said "Awake" beside the Remote's "Asleep", gate of 8446178).
     var screenWords: String {
         guard let s = model.status else { return "Awake" }
+        if let w = model.powerAsk?.words { return w }
         if s.screen == "asleep" { return "Asleep" }
         if let a = s.away { return a.line }
         if s.comingOn { return TVStatus.comingOnLine }
@@ -222,8 +223,7 @@ struct DeviceTab: View {
                     .font(.body.weight(.medium)).foregroundStyle(TVLook.accent).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).disabled(tidying)
-                Text(tidyNote ?? "Closes idle apps. Never what’s playing.")
-                    .font(.footnote).foregroundStyle(.secondary).contentTransition(.opacity)
+                WordsInTurn(text: tidyNote ?? "Closes idle apps. Never what’s playing.") { Text($0).font(.footnote).foregroundStyle(.secondary) }
             }
             .padding(14)
         }

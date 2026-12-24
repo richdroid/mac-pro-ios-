@@ -16,6 +16,20 @@ struct MediaItem: Codable, Identifiable, Hashable {
 struct MediaRow: Codable, Identifiable, Hashable {
     let title: String, items: [MediaItem]
     var id: String { title }
+    init(title: String, items: [MediaItem]) { self.title = title; self.items = items }
+    // Stremio's own shelf names say "movies" and "series"; everywhere else the app says Films and Shows (the 2026-11-29
+    // audit of TV 328: "Popular movies" over a "Film ·" line), so they're named the same here.
+    private enum CodingKeys: String, CodingKey { case title, items }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = Self.worded(try c.decode(String.self, forKey: .title))
+        items = try c.decode([MediaItem].self, forKey: .items)
+    }
+    static func worded(_ t: String) -> String {
+        t.split(separator: " ", omittingEmptySubsequences: false).map { w -> String in
+            switch w { case "movies": "films"; case "Movies": "Films"; case "series": "shows"; case "Series": "Shows"; default: String(w) }
+        }.joined(separator: " ")
+    }
 }
 enum MediaSource: String, CaseIterable, Identifiable {
     case mint, stremio
@@ -305,7 +319,7 @@ struct MediaCard: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title).font(.system(size: width > 200 ? 18 : 14)).lineLimit(2).multilineTextAlignment(.leading)
                 let under = item.shownSubtitle
-                if !under.isEmpty { Text(under).font(.system(size: width > 200 ? 14 : 11.5)).foregroundStyle(.white.opacity(0.72)).lineLimit(1) }
+                if !under.isEmpty { Text(under).font(.system(size: width > 200 ? 14 : 11.5)).foregroundStyle(TVLook.grey).lineLimit(1) }
             }
             .foregroundStyle(.white)
             .padding(.horizontal, width > 200 ? 14 : 10)
@@ -426,7 +440,7 @@ struct BrowseColumn: View {
                 if store.rows.isEmpty && part != .right {
                     Group {
                         if store.loading { VStack(spacing: 22) { ForEach(0..<3, id: \.self) { _ in PlaceholderShelf() } } }
-                        else if store.failed { ContentUnavailableView("Can’t reach \(store.source.name)", systemImage: "wifi.exclamationmark", description: Text("Pull down to try again.")) }
+                        else if store.failed { ContentUnavailableView("Can’t reach the TV right now", systemImage: "wifi.exclamationmark", description: Text("Pull down to try again.")) }
                         else { ContentUnavailableView.search }
                     }
                     .frame(maxWidth: .infinity).padding(.top, 60)
@@ -475,17 +489,18 @@ struct FlickCardButton: View {
     // Where the tile is, kept without redrawing anything while the row scrolls.
     @State private var place = FrameBox()
     @Environment(\.openRow) private var openRow
+    @Environment(\.pagePush) private var pagePush
     // A film or show from Stremio's catalogue has its details a tap away, on the "i" at the picture's corner.
     // No badge on the art (2026-11-20: it covered the poster's own lettering): the title's page is the details.
     var hasInfo: Bool { false }
-    // What a tap on a card does; the build's real-data flows tap through here too.
-    @MainActor static func tap(_ model: TVModel, _ item: MediaItem, _ source: MediaSource, ready: Bool = false, origin: CGRect? = nil, held: Bool = false) {
+    // What a tap on a card does (`chosen`: the card is one episode he picked out, not a show); the build's real-data flows tap through here too.
+    @MainActor static func tap(_ model: TVModel, _ item: MediaItem, _ source: MediaSource, ready: Bool = false, origin: CGRect? = nil, held: Bool = false, chosen: Bool = false) {
         // A card picked from anywhere (a search result, Return on the field) takes the keyboard down with it (gate of 0472bce).
         SearchStore.shared.putKeyboardAway()
         // The tap iOS reports with the release of a card that was held (thrown, put back, or let go as a tap) is that.
         // The held card's own release (`held`) is the one that counts.
         if !held, Date().timeIntervalSince(ShelfHand.shared.handledAt) < 0.35 { return }
-        if model.isOnTV(item, source) { model.showOnRemote(); return }
+        if model.isShowingOnTV(item, source) { model.showOnRemote(); return }
         if item.isYouTube {
             // A YouTube video from Continue watching: thrown like anything else, and on the TV it opens in YouTube where
             // he left it, the way a pasted link does. Under half a minute in isn't worth resuming: it starts from the top.
@@ -494,14 +509,14 @@ struct FlickCardButton: View {
             model.flick(FlickTarget(item: item, source: source, send: ("send", ["text": link]), lands: "com.google.android.youtube.tv", origin: origin))
             return
         }
-        model.flick(FlickTarget(item: item, source: source, ready: ready, origin: origin))
+        model.flick(FlickTarget(item: item, source: source, ready: ready, chosen: chosen, origin: origin))
     }
     var body: some View {
         Button { Self.tap(model, item, source, ready: ready, origin: place.rect) } label: { MediaCard(item: item, source: source, width: width) }
             // A sleeping box takes seconds to bring Stremio up, so it's told the moment a finger lands, not at the throw.
             // Whether it's what's on is asked at the press, not while drawing: read here, every card on every page was
             // redrawn each time the TV's status changed (once a second with something playing).
-            .buttonStyle(PressCard(onPress: source == .stremio && !item.isYouTube ? { [model] in if !model.isOnTV(item, source) { StreamCache.shared.prefetch(item); Prepare.arm() } } : nil))
+            .buttonStyle(PressCard(onPress: source == .stremio && !item.isYouTube ? { [model] in if !model.isShowingOnTV(item, source) { StreamCache.shared.prefetch(item); Prepare.card(item) } } : nil, lifts: true))
             // Outside the press's own squeeze, so the measure never moves with what it measures.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place.rect = $0 }
             // Held, it lifts off the shelf; thrown up, it goes to the TV (ShelfFlick, the streams page's own hand).
@@ -518,6 +533,7 @@ struct FlickCardButton: View {
                 HiddenInHand(id: item.id) {
                     if hasInfo {
                         if let openRow { InfoBadge { model.tick(); openRow(.info(item, source)) } }
+                        else if pagePush.stack >= 0 { InfoBadge { model.tick(); pagePush.push(RowRoute.info(item, source)) } }
                         else { NavigationLink(value: RowRoute.info(item, source)) { InfoBadge.mark }.buttonStyle(.plain).accessibilityLabel("Details").simultaneousGesture(TapGesture().onEnded { model.tick() }) }
                     }
                 }
@@ -527,12 +543,15 @@ struct FlickCardButton: View {
             .onAppear { if source == .stremio, item.progress != nil { NextUp.prefetch(item) } }
     }
 }
-final class FrameBox { var rect: CGRect? }
+final class FrameBox { var rect: CGRect?; var atSwell: CGRect? }
 // The one card the shelf films touch: the first drawn under the "shelf" pose (the first shelf's first card).
 @MainActor enum ShelfSpot {
     private static var first: String?
     static func claim(_ id: String) -> Bool {
         guard UserDefaults.standard.string(forKey: "pose") == "shelf" else { return false }
+        // "-shelfCard <id>": that title's card, for a film that must throw the very thing the TV has (r33: shelf-already and
+        // shelf-paused threw another title's, whichever shelf had come first).
+        if let want = UserDefaults.standard.string(forKey: "shelfCard"), id != want { return false }
         if first == nil { first = id }
         return first == id
     }
@@ -560,7 +579,7 @@ struct FlickRowBox: View {
     var label: (FrameBox) -> AnyView
     var body: some View {
         Button { FlickCardButton.tap(model, item, source, origin: place.rect) } label: { label(place) }
-            .buttonStyle(PressCard(onPress: source == .stremio && !item.isYouTube ? { [model] in if !model.isOnTV(item, source) { StreamCache.shared.prefetch(item); Prepare.arm() } } : nil))
+            .buttonStyle(PressCard(onPress: source == .stremio && !item.isYouTube ? { [model] in if !model.isShowingOnTV(item, source) { StreamCache.shared.prefetch(item); Prepare.card(item) } } : nil, lifts: true))
             .modifier(RowFlick(item: item, source: source, width: width, place: place))
             .accessibilityLabel(item.shownSubtitle.isEmpty ? item.title : "\(item.title), \(item.shownSubtitle)")
     }

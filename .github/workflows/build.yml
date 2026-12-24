@@ -44,6 +44,8 @@ jobs:
           ls build/Build/Products/Release-iphoneos/MacPro.app/PlugIns
       # The simulator builds on their own, so the screenshot step's time is all screenshots.
       - name: Build for the simulator
+        # A commit tagged [no shots] builds the apps and nothing more (12-24): its pages were filmed on their own branches.
+        if: ${{ !contains(github.event.head_commit.message, '[no shots]') }}
         continue-on-error: true
         timeout-minutes: 25
         run: |
@@ -52,6 +54,7 @@ jobs:
               -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -1
           done
       - name: Screenshot in the simulator
+        if: ${{ !contains(github.event.head_commit.message, '[no shots]') }}
         continue-on-error: true
         # Raised from 40 for the Mac Pro state shots, about 3.5 minutes more across both displays, then to 60 for the TV
         # app's flick, tour and scrolled shots, about 6 minutes more across the three postures, then to 80 for the real-data

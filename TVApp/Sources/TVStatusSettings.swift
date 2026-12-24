@@ -37,10 +37,25 @@ struct SettingsPages: ViewModifier {
         #if os(iOS)
         guard !PageWarm.asked("tv settings") else { return }
         let model = self.model, store = self.store, panes = self.panes
+        // Only once the TV's first reading has landed and its turn is done, and the screen has then sat still for about a
+        // second (no change of what's on, no panel or Up next moving, no page sliding, no scroll): two seconds after the tab
+        // showed, it ran over the cold open's turn and the upright episodes panel's opening, which stepped at 80-117 ms
+        // (gate A on r14, A cold opens and E).
+        // Round 30: still for 3 s, no flick in the air or starting and none for 5 s, and never forced: run anyway after 20 s,
+        // its 345 ms freeze and its 306 ms let-go landed on the Remote's own turns (r29b remote-cycle folded 9.265 and
+        // 9.627 s, "tv settings prewarmed 345 ms", late frames 386 and 306 ms) and could land on a flick's landing. A launch
+        // that never sits still that long skips it, and the first push of Settings pays instead.
+        func still() async -> Bool {
+            for _ in 0..<600 {
+                if !model.staleStatus, !model.turning, Stillness.stillFor > 3, !NavTransit.shared.active, !ScrollHold.holding,
+                   model.starting == nil, !model.startOpen, !Hand.shared.carrying, Date().timeIntervalSince(model.startEndedAt) > 5 { return true }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            return false
+        }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            for _ in 0..<20 where NavTransit.shared.active { try? await Task.sleep(nanoseconds: 250_000_000) }
-            guard UIApplication.shared.applicationState == .active, !NavTransit.shared.active else { return }
+            guard await still(), UIApplication.shared.applicationState == .active, !NavTransit.shared.active else { return }
             PageWarm.run("tv settings", [
                 AnyView(TVSettingsPage().environment(model).environment(\.paneLayout, panes)),
                 AnyView(ManageSettingsView(store: store).environment(model).environment(\.paneLayout, panes)),
@@ -48,7 +63,7 @@ struct SettingsPages: ViewModifier {
             // TV settings again once the TV's settings are in: made before they came, only its waiting rows were made, and
             // the push from Settings still stopped 317 ms open upright on the build's Release run (CI e49abf6).
             for _ in 0..<40 where store.state == nil { try? await Task.sleep(nanoseconds: 250_000_000) }
-            guard store.state != nil, !NavTransit.shared.active else { return }
+            guard await still(), store.state != nil, !NavTransit.shared.active else { return }
             PageWarm.run("tv manage", [AnyView(ManageSettingsView(store: store).environment(model).environment(\.paneLayout, panes))])
         }
         #endif
@@ -63,9 +78,9 @@ struct SettingsPages: ViewModifier {
                     case .root: TVSettingsPage()
                     case .box: BoxPage()
                     }
-                }.holdsWhileMoving("settings")
+                }.holdsWhileMoving("settings").keepsRoomUnderRemoteLip()
             }
-            .navigationDestination(for: AppsRoute.self) { _ in AppsPage().holdsWhileMoving("apps") }
+            .navigationDestination(for: AppsRoute.self) { _ in AppsPage().holdsWhileMoving("apps").keepsRoomUnderRemoteLip() }
             .navigationDestination(for: ManagePage.self) { page in
                 Group {
                     switch page {
@@ -73,7 +88,7 @@ struct SettingsPages: ViewModifier {
                     case .settings: ManageSettingsView(store: store)
                     case .connection: ConnectionView()
                     }
-                }.holdsWhileMoving("manage")
+                }.holdsWhileMoving("manage").keepsRoomUnderRemoteLip()
             }
             // For the build's film where touches can't reach: Settings pushed and popped, then TV settings, at a finger's pace.
             .onAppear {
@@ -115,7 +130,7 @@ struct BoxPage: View {
         DeviceTab()
             .summonsBar()
             .topShade()
-            .background { Ambience() }
+            .background { Ambience(underLip: true) }
             .navigationTitle("The TV").toolbar(removing: .title).navigationBarTitleDisplayMode(.inline)
             .barPage()
     }
@@ -169,7 +184,7 @@ struct TVSettingsPage: View {
         .summonsBar()
         .topShade().topFade()
         // The same wall as the pages opened from here, outside the fade's mask so its top isn't a black band.
-        .background { Ambience() }
+        .background { Ambience(underLip: true) }
         .navigationTitle("Settings").toolbar(removing: .title).navigationBarTitleDisplayMode(.inline)
         .barPage()
         // "open settings N ms" in the build's hitch log, from the gear's tap to the page's first frame (Page.push).
@@ -181,23 +196,47 @@ struct TVSettingsPage: View {
 // (what=NAME&x=&y=) so a real touch through Device Hub can land on it. Nothing happens without the matching pose.
 private struct ShotSpot: ViewModifier {
     let what: String, pose: String
+    @State private var probe = SpotProbe()
     func body(content: Content) -> some View {
         if !what.isEmpty, UserDefaults.standard.string(forKey: "pose") == pose {
-            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { r in
-                #if os(iOS)
-                guard let screen = (UIApplication.shared.connectedScenes.first { $0 is UIWindowScene } as? UIWindowScene)?.screen.bounds,
-                      screen.width > 0, r.width > 0 else { return }
-                let x = r.midX / screen.width, y = r.midY / screen.height
-                Task { _ = await TVBridge.data(TVBridge.url(String(format: "/api/tv/applied?what=%@&x=%.3f&y=%.3f", what, x, y)), timeout: 3) }
-                // The system's Back for a page pushed from here: in the side strip, where this item sits; in the top bar
-                // (open upright), at its leading end on this item's line.
-                if what == "gear" {
-                    let bx = r.minY < screen.height * 0.12 && r.midX > screen.width / 2 ? 43 / screen.width : x
-                    Task { _ = await TVBridge.data(TVBridge.url(String(format: "/api/tv/applied?what=back&x=%.3f&y=%.3f", bx, y)), timeout: 3) }
-                }
-                #endif
-            }
+            #if os(iOS)
+            // Measured against the UIKit window the view is really drawn in, as fractions of it, which is what that
+            // display's screenshot shows: the scene's screen, and then its key window, were the other display's when
+            // folded, and the sideways card read y=1.5, the finger landing off the card (flick CI rounds 2 and 3).
+            content
+                .background(SpotProbe.Host(probe: probe).allowsHitTesting(false))
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { _ in probe.tell(what) }
+            #else
+            content
+            #endif
         } else { content }
     }
 }
+#if os(iOS)
+@MainActor final class SpotProbe {
+    weak var view: UIView?
+    func tell(_ what: String) {
+        Task { @MainActor in
+            await Task.yield()
+            guard let v = view, let w = v.window, w.bounds.width > 0, v.bounds.width > 0 else { return }
+            let r = v.convert(v.bounds, to: w), screen = w.bounds
+            let x = r.midX / screen.width, y = r.midY / screen.height
+            _ = await TVBridge.data(TVBridge.url(String(format: "/api/tv/applied?what=%@&x=%.3f&y=%.3f", what, x, y)), timeout: 3)
+            // The system's Back for a page pushed from here: in the side strip, where this item sits; in the top bar
+            // (open upright), at its leading end on this item's line.
+            if what == "gear" {
+                let bx = r.minY < screen.height * 0.12 && r.midX > screen.width / 2 ? 43 / screen.width : x
+                _ = await TVBridge.data(TVBridge.url(String(format: "/api/tv/applied?what=back&x=%.3f&y=%.3f", bx, y)), timeout: 3)
+            }
+        }
+    }
+    struct Host: UIViewRepresentable {
+        let probe: SpotProbe
+        func makeUIView(context: Context) -> UIView { let v = UIView(); v.isUserInteractionEnabled = false; probe.view = v; return v }
+        func updateUIView(_ v: UIView, context: Context) { probe.view = v }
+    }
+}
+#else
+final class SpotProbe {}
+#endif
 extension View { func shotSpot(_ what: String, pose: String) -> some View { modifier(ShotSpot(what: what, pose: pose)) } }

@@ -10,35 +10,40 @@ import SwiftUI
 // - what's playing is paused where it is when the television goes off or to another input (the Mac again).
 
 // The one key over the pad while the television is on another input. It says what it's doing from the press on, until
-// the television's own word changes the page under it (twelve seconds at most, then it offers itself again). Its glass
-// keeps the width of its longer words, so nothing but the words changes.
+// the television's own word changes the page under it (twelve seconds at most, then it offers itself again, with a note).
+// The same ask as Power's by the Remote's name (TVModel.powerAsk), so either key pressed, this one, the lip and the picture
+// say one thing (gate B on r31, B1). Its glass keeps the width of its longer words, so nothing but the words changes.
 struct TelevisionKey: View {
     @Environment(TVModel.self) var model
-    let away: TVStatus.Away
-    @State private var asked = false
-    private func words(_ t: String) -> some View {
-        Label(t, systemImage: "rectangle.2.swap").font(.title3.weight(.semibold)).lineLimit(1)
+    private static let ask = "Switch to Google TV"
+    private func words(_ t: String, lines: Int) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "rectangle.2.swap")
+            Text(t).multilineTextAlignment(.leading).lineLimit(lines).minimumScaleFactor(lines == 1 ? 1 : 0.6)
+        }
+        .font(.title3.weight(.semibold))
+    }
+    private func face(_ asked: Bool, lines: Int) -> some View {
+        ZStack {
+            words(Self.ask, lines: lines).hidden()
+            WordsInTurn(text: asked ? "Switching…" : Self.ask, alignment: .center) { words($0, lines: lines) }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 8)
     }
     var body: some View {
-        Button {
-            model.tick(); asked = true
-            model.post("tv-on")
-        } label: {
-            ZStack {
-                words("Switch to Google TV").hidden()
-                words(asked ? "Switching…" : "Switch to Google TV").contentTransition(.opacity)
+        let asked = model.powerAsk?.want == .here
+        Button { model.pressPower(.here) } label: {
+            // On one line where the dial has room for it, on two where it hasn't (folded on its side, or larger text): never
+            // cut to "Switch to Goo…" (gate A on r33), the only key on the pad there.
+            ViewThatFits(in: .horizontal) {
+                face(asked, lines: 1).fixedSize()
+                face(asked, lines: 2)
             }
-            .padding(.horizontal, 20).frame(height: 60)
+            .frame(minHeight: 60)
         }
         .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())
         .disabled(asked)
         .animation(.easeOut(duration: 0.2), value: asked)
-        .task(id: asked) {
-            guard asked else { return }
-            try? await Task.sleep(nanoseconds: 12_000_000_000)
-            if !Task.isCancelled { asked = false }
-        }
-        .onChange(of: away) { _, _ in asked = false }
     }
 }
 
@@ -63,7 +68,7 @@ struct TelevisionRow: View {
                 HStack {
                     Text(status?.cec?.brand.map { "\($0) TV" } ?? "Television")
                     Spacer()
-                    Text(value).foregroundStyle(.secondary).contentTransition(.opacity)
+                    WordsInTurn(text: value, alignment: .trailing) { Text($0).foregroundStyle(.secondary) }
                 }
                 .padding(14)
                 .transition(.opacity)

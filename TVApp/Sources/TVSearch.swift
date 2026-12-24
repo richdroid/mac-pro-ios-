@@ -111,6 +111,8 @@ struct SearchHit: Identifiable, Hashable {
     // A show asked for at an episode ("the bear s2e5").
     var season: Int?
     var episode: Int?
+    // It names one episode: what a tap opens is that one, whatever the TV has on (FlickTarget.chosen).
+    var asksEpisode: Bool { kind == .show && season != nil && episode != nil }
     var id: String { kind.rawValue + ":" + (item.stremioRef?.imdb ?? item.id) }
     var source: MediaSource { kind == .music ? .mint : .stremio }
     // Exact first, then strong matches with his own first, then how well the match reads, then the closest title.
@@ -390,6 +392,9 @@ final class SearchStore: ObservableObject {
         }
         // Words of one letter only find what's his or what starts with it.
         if q.count < 2 { hits.removeAll { $0.match < 90 && $0.mine == 0 } }
+        // Slips of a key only when nothing is found for the words he typed: "Heat" listed "Heart of the Beast", "Robin
+        // Hood" and "Heartstopper" above the show Heat (whole-app review 12-11; 12-03 "rank by relevance across kinds").
+        if hits.contains(where: { $0.match >= 90 }) { hits.removeAll { $0.match <= 55 && $0.mine == 0 } }
         // Stable: on a full tie the order the sources gave.
         hits = hits.enumerated().sorted { a, b in a.element.rank != b.element.rank ? a.element.rank > b.element.rank : a.offset < b.offset }.map(\.element)
         // The one he most likely means, when it's clear enough: an exact or strong match, or one of his own.
@@ -479,7 +484,7 @@ final class SearchStore: ObservableObject {
             model.tab = 0
             return
         }
-        FlickCardButton.tap(model, Self.target(h), h.source, origin: origin)
+        FlickCardButton.tap(model, Self.target(h), h.source, origin: origin, chosen: h.asksEpisode)
     }
     // MARK: recent searches
     func remember(_ words: String? = nil) {
@@ -550,6 +555,8 @@ struct SearchPage: View {
     @ObservedObject private var store = SearchStore.shared
     @FocusState private var focused: Bool
     @State private var barAway = false
+    // The system's keyboard is up, or has said it is starting up.
+    @State private var keysComing = false
     var body: some View {
         let _ = Timing.body("search")
         // The field stays put above what scrolls, as the system's own search does. Inside the scroll view, open upright
@@ -618,14 +625,34 @@ struct SearchPage: View {
         HStack(spacing: 8) {
             Image(systemName: link ? "paperplane" : "magnifyingglass").foregroundStyle(.secondary).padding(.leading, 14)
                 .contentTransition(.symbolEffect(.replace))
-            TextField("Shows, films, apps", text: $draft.text)
+            // The field's waiting words in the grey of every second line: the system's own are at 30 %, 2 to 1 on any wall (r37).
+            TextField("Shows, films, music, apps", text: $draft.text, prompt: Text("Shows, films, music, apps").foregroundStyle(TVLook.grey))
                 .focused($focused).autocorrectionDisabled().textInputAutocapitalization(.never)
                 .submitLabel(link ? .send : .search)
                 // The bar follows the keyboard only once it has settled: a focus that flickers on and off as the page lays
                 // out never flickers the bar (the review of 43a292b: an empty capsule open upright).
                 .hidesTabBar(while: barAway, "search")
+                // And it goes with the keyboard, not with the tap: the first keyboard of a launch holds the main thread for
+                // up to a second before it comes, and everything that made room for it at the tap stood half done
+                // meanwhile (gate A on r33). iOS says when it starts up; a focus it says nothing about (a keyboard that is
+                // up already) is taken at its word after 0.6 s.
+                #if os(iOS)
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                    guard !KeyboardWarm.warming else { return }
+                    KeyboardMove.began(for: 2)
+                    keysComing = true
+                    if focused { barAway = true }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in KeyboardMove.began(for: 1.5); keysComing = false }
+                #endif
                 .onChange(of: focused) { _, on in
-                    if on { barAway = true; return }
+                    // Long enough for a launch's first keyboard, which holds the main thread for a second before the page can move.
+                    KeyboardMove.began(for: on ? 3 : 1.5)
+                    if on {
+                        if keysComing { barAway = true }
+                        else { Task { try? await Task.sleep(nanoseconds: 600_000_000); if focused { barAway = true } } }
+                        return
+                    }
                     Task { try? await Task.sleep(nanoseconds: 400_000_000); if !focused { barAway = false } }
                 }
                 .onChange(of: focused) { _, on in
@@ -688,12 +715,12 @@ struct SearchPage: View {
 // Every other search field in the app: it looks the same and opens the one search.
 struct OpensSearchField: View {
     @Environment(TVModel.self) var model
-    var prompt = "Shows, films, apps"
+    var prompt = "Shows, films, music, apps"
     var body: some View {
         Button { SearchStore.show(model, text: "") } label: {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                Text(prompt).foregroundStyle(.tertiary).lineLimit(1)
+                Text(prompt).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16).frame(height: 46).contentShape(Capsule())
@@ -719,7 +746,7 @@ private struct ResultList: View {
             if SendBar.isLink(results.text) {
                 if part != .right { LinkRow(text: results.text) }
             } else {
-                if part != .right, let top = results.top { TopHit(hit: top).transition(.opacity) }
+                if part != .right, let top = results.top { TopHit(hit: top).id(top.id) }
                 ForEach(showsGroups ? results.groups : []) { g in
                     let open = opened.contains(g.kind)
                     let few = 4
@@ -741,11 +768,10 @@ private struct ResultList: View {
                         }
                         .padding(.horizontal, 12)
                     }
-                    .transition(.opacity)
                 }
                 if part != .left, results.isEmpty, !results.short {
                     if results.offline {
-                        ContentUnavailableView("Can’t reach the Mac", systemImage: "wifi.exclamationmark", description: Text("Is Tailscale on?")).frame(maxWidth: .infinity).padding(.top, 30)
+                        ContentUnavailableView("Can’t reach the TV right now", systemImage: "wifi.exclamationmark", description: Text("Trying again. If it lasts, see Settings › Connection.")).frame(maxWidth: .infinity).padding(.top, 30)
                     } else if results.settled {
                         ContentUnavailableView.search(text: results.text).frame(maxWidth: .infinity).padding(.top, 30)
                     } else {
@@ -755,7 +781,9 @@ private struct ResultList: View {
                 }
             }
         }
-        .animation(.snappy(duration: 0.28), value: results)
+        // New answers take the old ones' place at once: eased, each keystroke's rows were printed over the last one's while he
+        // typed (gate A on r31, later).
+        .transaction(value: results) { $0.animation = nil }
         // "Show all" is for these words: new words start folded again.
         .onChange(of: SearchQuery.key(results.text)) { _, _ in if !opened.isEmpty { opened = [] } }
     }
@@ -765,6 +793,7 @@ private struct ResultList: View {
 // poster comes up out of the row and goes to the TV; a show throws as itself, so it opens on its episodes at the one he's
 // up to. An app has nothing to throw. The tap stays as it was.
 struct HitFlick: ViewModifier {
+    @Environment(TVModel.self) private var model
     let hit: SearchHit
     let place: FrameBox
     let width: CGFloat
@@ -772,7 +801,9 @@ struct HitFlick: ViewModifier {
     var item: MediaItem?
     @ViewBuilder func body(content: Content) -> some View {
         if hit.kind == .app { content }
-        else { content.modifier(ShelfFlick(item: item ?? SearchStore.target(hit), source: hit.source, width: width, rect: { [place] in place.rect ?? .zero })) }
+        else { content.modifier(ShelfFlick(item: item ?? SearchStore.target(hit), source: hit.source, width: width, rect: { [place] in place.rect ?? .zero },
+                                          // Held and let go still, it is the row's tap: an episode asked for by number opens as that one.
+                                          onTap: hit.asksEpisode ? { FlickCardButton.tap(model, SearchStore.target(hit), hit.source, held: true, chosen: true) } : nil)) }
     }
 }
 
@@ -795,10 +826,16 @@ private struct TopHit: View {
                     Text(hit.item.title).font(compact ? .headline : .title3.weight(.bold)).lineLimit(compact ? 1 : 2).multilineTextAlignment(.leading)
                     if !compact { Text(hit.line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
                     Spacer(minLength: compact ? 2 : 4)
-                    Label(hit.action, systemImage: hit.kind == .app ? "tv" : "play.fill")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(.black.opacity(0.85))
-                        .padding(.horizontal, 14).frame(height: compact ? 30 : 36)
-                        .background(TVLook.accent, in: Capsule())
+                    // A key only where one tap really plays (a song, a video, an app). A film or show opens its page like any
+                    // row, so its card says what it is, not a "Choose a stream" key that read as play (designer audit, 12-09).
+                    if [.music, .video, .app].contains(hit.kind) {
+                        Label(hit.action, systemImage: hit.kind == .app ? "tv" : "play.fill")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(.black.opacity(0.85))
+                            .padding(.horizontal, 14).frame(height: compact ? 30 : 36)
+                            .background(TVLook.accent, in: Capsule())
+                    } else if compact {
+                        Text(hit.line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -807,10 +844,10 @@ private struct TopHit: View {
             .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: TVLook.card, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: TVLook.card, style: .continuous))
         }
-        .buttonStyle(PressCard(onPress: hit.kind == .film ? { StreamCache.shared.prefetch(SearchStore.target(hit)); Prepare.arm() } : nil))
+        .buttonStyle(PressCard(onPress: hit.kind == .film ? { StreamCache.shared.prefetch(SearchStore.target(hit)); Prepare.card(SearchStore.target(hit)) } : nil, lifts: true))
         .modifier(HitFlick(hit: hit, place: place, width: HitArt.width(hit, compact ? 76 : 118)))
         .padding(.horizontal, 12)
-        .accessibilityLabel("\(hit.item.title), \(hit.line). \(hit.action)")
+        .accessibilityLabel("\(hit.item.title), \(hit.line)" + ([.music, .video, .app].contains(hit.kind) ? ". \(hit.action)" : ""))
     }
 }
 
@@ -838,7 +875,7 @@ private struct HitRow: View {
             .frame(minHeight: 72)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressCard(onPress: hit.kind == .film ? { StreamCache.shared.prefetch(SearchStore.target(hit)); Prepare.arm() } : nil))
+        .buttonStyle(PressCard(onPress: hit.kind == .film ? { StreamCache.shared.prefetch(SearchStore.target(hit)); Prepare.card(SearchStore.target(hit)) } : nil, lifts: true))
         .modifier(HitFlick(hit: hit, place: place, width: HitArt.width(hit, 60)))
         .accessibilityLabel("\(hit.item.title), \(hit.line)")
     }
@@ -873,7 +910,9 @@ private struct HitArt: View {
     var body: some View {
         Group {
             if hit.item.art.isEmpty { CoverFallback(title: hit.item.title, tint: CoverWait.band) }
-            else { Art(url: URL(string: hit.item.art)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() } }
+            // Its own picture or none: kept from the hit before it in this place, another title's poster stood beside this one
+            // until its own came (Spider-Man's beside SpongeBob for 6 s, gate A on r31, later).
+            else { Art(url: URL(string: hit.item.art)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() }.id(hit.item.art) }
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: height > 80 ? 9 : 6, style: .continuous))
@@ -918,9 +957,12 @@ private struct SearchIdle: View {
     let part: Part
     @ObservedObject private var home = BrowseStore.shared(.stremio)
     @ObservedObject private var flicks = RecentFlicks.shared
+    // The titles to try weren't in hand when the page came up (below).
+    @State private var triesLate = false
     // Titles to try: the films and shows of Stremio's home that aren't his own (Continue watching has its home on Watch).
     var tries: [String] {
-        var seen = Set<String>(), out: [String] = []
+        // Never one of his recent searches again (12-16 designer review: "Heat" under Recent and again under Try searching).
+        var seen = Set<String>(store.recent.map { $0.lowercased() }), out: [String] = []
         let shownLeft = Set((flicked.isEmpty ? popular?.items.prefix(5).map { $0.title.lowercased() } : nil) ?? [])
         for r in home.rows where r.title != "Continue watching" {
             for i in r.items where !i.title.isEmpty && !i.isYouTube && !shownLeft.contains(i.title.lowercased()) && seen.insert(i.title.lowercased()).inserted { out.append(i.title); if out.count == 6 { return out } }
@@ -936,8 +978,9 @@ private struct SearchIdle: View {
             case .all:
                 RecentSearches(store: store)
                 if flicked.isEmpty { popularList }
-                tryList
+                if !triesLate { tryList }
                 flickedList
+                if triesLate { tryList }
             case .left:
                 // His own first; with none yet, what's popular on Stremio, as posters he can flick. Never an empty pane.
                 // Under a few recent searches, the rest of the pane too: what he flicked, else what's popular (gate on
@@ -949,7 +992,13 @@ private struct SearchIdle: View {
                 tryList
             }
         }
-        .animation(.snappy, value: tries)
+        // The titles to try come a moment after the page (Stremio's home), and nothing he is looking at makes way for them:
+        // not in hand as the page came up, they go under what is on it, for this visit. Over it, eased, one heading was
+        // printed on the other (gate A on r32, M3); over it, at once, "Recently flicked" was at the foot of the screen under
+        // an empty place for the half second their fade waited on a main thread the keyboard was holding (gate A on r33:
+        // search-typing-folded 11.823-12.3 s).
+        .onAppear { triesLate = tries.isEmpty }
+        .transaction(value: tries) { $0.animation = nil }
     }
     @ViewBuilder var tryList: some View {
         if !tries.isEmpty {
@@ -968,7 +1017,7 @@ private struct SearchIdle: View {
                     .padding(.horizontal, 20)
                 }
             }
-            .transition(.opacity)
+            .transition(.asymmetric(insertion: AnyTransition.opacity.animation(.easeOut(duration: 0.2)), removal: .identity))
         }
     }
     // The first of Stremio's own rows (not Continue watching, which lives on Watch).
@@ -1090,7 +1139,7 @@ private struct SuggestionRow: View {
             }
             .padding(.horizontal, 8).padding(.vertical, 6).frame(minHeight: 72).contentShape(Rectangle())
         }
-        .buttonStyle(PressCard(onPress: { if !model.isOnTV(hit.item, .stremio) { StreamCache.shared.prefetch(hit.item); Prepare.arm() } }))
+        .buttonStyle(PressCard(onPress: { if !model.isShowingOnTV(hit.item, .stremio) { StreamCache.shared.prefetch(hit.item); Prepare.card(hit.item) } }, lifts: true))
         .modifier(HitFlick(hit: hit, place: place, width: HitArt.width(hit, 60), item: hit.item))
         .onAppear { if hit.item.progress != nil, hit.kind == .show { NextUp.prefetch(hit.item) } }
     }

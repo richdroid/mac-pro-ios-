@@ -396,32 +396,103 @@ const homeStill = paint(960, 540, (x, y) => {
 });
 const pictures = { wide: png(284, 160, [200, 40, 60], [240, 150, 40]), square: png(160, 160, [230, 230, 240], [120, 200, 240]), poster: png(234, 352, [40, 70, 120], [220, 120, 70]), art: png(300, 300, [190, 40, 120], [30, 90, 200]) };
 const tvBase = 'http://127.0.0.1:9002';
+// Covers of our own, painted here (no film's or record's art): six kinds of picture, light and dark, busy and plain, chosen
+// and coloured by the name they are asked for, at a poster's, a still's or a record's shape. So a row of cards, a title
+// page and the wall behind them can be judged as they will look with real covers, not on one gradient (12-23).
+const hashOf = s => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+const hsl = (h, s, l) => { h = ((h % 360) + 360) % 360 / 360; const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q, f = t => { t = (t + 1) % 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; }; return [f(h + 1 / 3) * 255, f(h) * 255, f(h - 1 / 3) * 255]; };
+const mixc = (a, b, t) => { t = Math.max(0, Math.min(1, t)); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; };
+const painted = {};
+const coverSize = { poster: [280, 420], art: [300, 300], square: [300, 300], still: [400, 225] };
+const cover = (w, h, seed) => {
+  const key = w + 'x' + h + ':' + seed; if (painted[key]) return painted[key];
+  const k = hashOf(seed), style = k % 6, hue = (k >>> 5) % 360, r = ((k >>> 14) & 255) / 255, m = Math.min(w, h), A = w / h;
+  const rnd = n => { const v = Math.sin(n * 12.9898 + (k % 997)) * 43758.5453; return v - Math.floor(v); };
+  const near = (x, y, cx, cy, rad) => (x - cx * w) ** 2 + (y - cy * h) ** 2 < (rad * m) ** 2;
+  const light = style === 1 || style === 4;
+  const at = (x, y) => {
+    const u = x / w, v = y / h;
+    if (style === 0) {  // a town at night: dark, busy
+      const c = Math.floor(u * 9), top = 1 - (0.22 + 0.45 * rnd(c));
+      if (v > top) {
+        const fx = (u * 9) % 1, row = Math.floor(y / (h * 0.028));
+        if (((fx > 0.2 && fx < 0.4) || (fx > 0.6 && fx < 0.8)) && row % 2 === 0 && rnd(c * 31 + row) > 0.45) return [250, 212, 120];
+        return hsl(hue, 0.3, 0.05 + 0.03 * (c % 3));
+      }
+      if (near(x, y, 0.72, 0.2, 0.09)) return [240, 235, 212];
+      return mixc(hsl(hue, 0.5, 0.1), hsl(hue + 40, 0.6, 0.34), v);
+    }
+    if (style === 1) {  // a sun over hills: light, plain
+      let c = near(x, y, 0.5, 0.38, 0.22) ? hsl(hue + 20, 0.9, 0.56) : mixc(hsl(hue, 0.7, 0.88), hsl(hue + 30, 0.8, 0.72), v);
+      for (let i = 0; i < 3; i++) if (v > 0.56 + 0.12 * i + 0.05 * Math.sin(u * (4 + i * 2) + i * 2 + r * 6)) c = hsl(hue + 180, 0.35, 0.46 - 0.12 * i);
+      return c;
+    }
+    if (style === 2) {  // bold bands: busy, bright
+      const b = Math.floor((u * A + v) * 4 + r * 3) % 3;
+      return b === 0 ? hsl(hue, 0.75, 0.5) : b === 1 ? hsl(hue + 140, 0.7, 0.6) : [245, 240, 230];
+    }
+    if (style === 3) {  // a figure on a plain field: dark, plain
+      if (near(x, y, 0.5, 0.4, 0.13) || ((x - 0.5 * w) / (0.3 * w)) ** 2 + ((y - 0.8 * h) / (0.24 * h)) ** 2 < 1) return hsl(hue + 30, 0.6, 0.62);
+      return mixc(hsl(hue, 0.45, 0.18), hsl(hue, 0.5, 0.32), v);
+    }
+    if (style === 4) {  // a boat on the sea: light
+      if (v < 0.5) {
+        if (y > 0.3 * h && Math.abs(x - 0.35 * w) < (y - 0.3 * h) * 0.35 * A + 1 && y < 0.47 * h) return [252, 252, 252];
+        if (y >= 0.47 * h && Math.abs(x - 0.35 * w) < 0.08 * w) return [70, 44, 40];
+        return mixc([236, 243, 250], hsl(hue, 0.5, 0.8), v * 2);
+      }
+      const band = Math.floor((v - 0.5) * 14 + 0.6 * Math.sin(u * 10 + Math.floor((v - 0.5) * 14)));
+      return hsl(200 + hue % 40, 0.6, 0.36 + 0.05 * (((band % 3) + 3) % 3));
+    }
+    const ring = Math.floor(Math.hypot(x - 0.3 * w, y - 0.65 * h) / m * 9);  // rings: dark, busy
+    return ring % 2 ? hsl(hue + ring * 18, 0.7, 0.5) : hsl(hue, 0.4, 0.12);
+  };
+  return painted[key] = paint(w, h, (x, y) => {
+    let c = at(x, y);
+    // A poster's lettering, as two bars at its foot (no words): pale on a dark cover, dark on a light one.
+    if (h > w) { const u = x / w, v = y / h, ink = light ? [30, 30, 40] : [250, 250, 250];
+      if (v > 0.86 && v < 0.888 && u > 0.1 && u < 0.4 + 0.45 * r) c = mixc(c, ink, 0.9); else if (v > 0.906 && v < 0.922 && u > 0.1 && u < 0.42) c = mixc(c, ink, 0.6); }
+    return [c[0], c[1], c[2], 255];
+  });
+};
+const posterFor = t => tvBase + '/poster.png?n=' + encodeURIComponent(t), artFor = t => tvBase + '/art.png?n=' + encodeURIComponent(t), stillFor = t => tvBase + '/still.png?n=' + encodeURIComponent(t);
+// After the three rows every scene has had: a full row with long and short names in it, and a row with nothing in it.
+const tvMoreRows = [
+  { title: 'New and notable', items: ['Io', 'The Long Goodbye of the Last Lighthouse Keeper on the Northern Shore', 'Late Train', 'Night Harbour', 'A Quiet Valley in Winter', 'Up North', 'Paper Town', 'The Glass Orchard', 'Seven Bridges', 'Ash', 'An Unreasonably Long Title That Goes On and Then Some More', 'Low Tide', 'Signal', 'The Cartographer’s Daughter']
+    .map((t, n) => ({ title: t, subtitle: `${2011 + n} · ★ ${(6.1 + (n * 7 % 30) / 10).toFixed(1)}`, art: posterFor(t), id: 'tt88800' + (10 + n), kind: n % 4 === 3 ? 'series' : 'movie', about: n % 2 ? 'A made-up film.' : 'A made-up film about a long night on the coast, a borrowed car and three people who each think the other two know the way home. It runs a little long, and the description does too, so that the page shows what a real one looks like when it wraps over several lines.' })) },
+  { title: 'From your list', items: [] }];
+
 // Mint's queue as the mock holds it (see /api/tv/queue-op): 242 songs, the first dozen with real names.
 const mockQueue = ['Lazy Days', 'To the Moon', 'Orinoco Flow', 'Sail Away', 'Evening Falls', 'Anywhere Is', 'Caribbean Blue', 'Book of Days', 'Only Time', 'Wild Child', 'Storms in Africa', 'Exile']
-  .map((title, i) => ({ id: 'i.' + (1000 + i), title, artist: i % 2 ? 'Smokepurpp' : 'Enya', album: 'Sample Album', art: tvBase + '/art.png', duration_ms: 200000 }))
-  .concat(Array.from({ length: 230 }, (_, i) => ({ id: 'i.' + (2000 + i), title: 'Queued Song ' + (i + 1), artist: 'Sample Artist', album: 'Sample Album', art: tvBase + '/art.png', duration_ms: 190000 })));
+  .map((title, i) => ({ id: 'i.' + (1000 + i), title, artist: i % 2 ? 'Smokepurpp' : 'Enya', album: 'Sample Album', art: artFor(title), duration_ms: 200000 }))
+  .concat(Array.from({ length: 230 }, (_, i) => ({ id: 'i.' + (2000 + i), title: 'Queued Song ' + (i + 1), artist: 'Sample Artist', album: 'Sample Album', art: artFor('q' + i % 6), duration_ms: 190000 })));
 const mockModes = { shuffle: 0, repeat: 0 };
 const mockQueue0 = JSON.stringify(mockQueue);
 const tvApps = [['com.codex.musicwebtv', 'Mint Music', 1], ['com.mint.letterboxd', 'Letterboxd', 1], ['com.stremio.one', 'Stremio', 1], ['com.google.android.youtube.tv', 'YouTube', 1], ['com.google.android.youtube.tvmusic', 'YouTube Music', 1], ['com.netflix.ninja', 'Netflix', 1], ['com.plexapp.android', 'Plex', 1], ['com.apple.atve.androidtv.appletv', 'Apple TV', 1], ['com.android.tv.settings', 'Settings', 1], ['com.google.android.play.games', 'Google Play Games', 1], ['flar2.homebutton', 'Button Mapper', 1]];
 const tvStatus = JSON.stringify({ online: true, screen: 'on', app: 'com.stremio.one', volume: 12, volumeMax: 25,
-  music: { title: 'Sample Song', artist: 'Sample Artist', album: 'Sample Album', art: tvBase + '/art.png', playing: true, position: 40000, duration: 180000, sampledAt: Date.now() },
+  music: { title: 'Sample Song', artist: 'Sample Artist', album: 'Sample Album', art: artFor('Sample Song'), playing: true, position: 40000, duration: 180000, sampledAt: Date.now() },
   apps: tvApps.map(([pkg, name, wide]) => ({ pkg, name, hasIcon: true, wide: !!wide })) });
-const film = (t, more) => ({ film_slug: t.toLowerCase().replace(/[ ,]+/g, '-'), film_title: t, film_year: '1971', poster_url: tvBase + '/poster.png', ...more });
+const film = (t, more) => ({ film_slug: t.toLowerCase().replace(/[ ,]+/g, '-'), film_title: t, film_year: '1971', poster_url: posterFor(t), ...more });
 const tvFilms = JSON.stringify({ signedIn: true,
   watchlist: ['Dirty Harry', 'Chinatown', 'Heat', 'Alien', 'Ran', 'Klute', 'Thief', 'Le Samourai'].map(t => film(t, { friends_count: '4', friends_rating_avg: '3.5' })),
   friends: ['Battle Heater', 'Paris, Texas', 'Ran', 'Vertigo', 'Stalker', 'Tampopo', 'Ikiru', 'Paris, Texas'].map(t => film(t, { friend_name: 'a friend', rating: '4.0' })) });
-const tvMint = JSON.stringify({ rows: ['Recently played', 'Made for you', 'New releases'].map(title => ({ title, items: ['Sample Album', 'Another Album', 'Third Album', 'Fourth Album'].map(t => ({ title: t, subtitle: 'Sample Artist', art: tvBase + '/art.png', id: 'https://music.apple.com/us/album/' + title + t, kind: 'album' })) })) });
+const tvMint = JSON.stringify({ rows: ['Recently played', 'Made for you', 'New releases'].map(title => ({ title, items: ['Sample Album', 'Another Album', 'Third Album', 'Fourth Album'].map(t => ({ title: t, subtitle: 'Sample Artist', art: artFor(t), id: 'https://music.apple.com/us/album/' + title + t, kind: 'album' })) })) });
 // Continue watching leads with a YouTube video left half-watched on the TV, as the Mac sends it (kind youtube, a wide still,
 // the second to resume from), ahead of Stremio's own.
 const tvYouTubeCard = { title: 'A sample video that goes on a bit', subtitle: '1 h 20 min left · Sample Channel', art: tvBase + '/api/tv/shot', id: 'dQw4w9WgXcQ', kind: 'youtube', resume: 754, progress: 0.4 };
-const tvStremio = JSON.stringify({ rows: ['Continue watching', 'Popular movies', 'Popular series'].map(title => ({ title, items: [...(title === 'Continue watching' ? [tvYouTubeCard] : []), ...['Heat', 'Alien', 'Chinatown', 'Thief', 'Collateral', 'Ronin', 'Sorcerer'].map((t, n) => ({ title: t, subtitle: title === 'Continue watching' ? `Continue · ${85 - 11 * n}m left` : '1995 · ★ 8.3', art: tvBase + '/poster.png', id: (title === 'Popular series' ? 'tt123456' : 'tt765432') + n, kind: title === 'Popular series' ? 'series' : 'movie', progress: title === 'Continue watching' ? +(1 - (85 - 11 * n) / 170).toFixed(3) : t === 'Alien' ? 0.4 : undefined, about: 'A sample description of the film.' }))] })) });
+const tvStremio = JSON.stringify({ rows: ['Continue watching', 'Popular movies', 'Popular series'].map(title => ({ title, items: [...(title === 'Continue watching' ? [tvYouTubeCard] : []), ...['Heat', 'Alien', 'Chinatown', 'Thief', 'Collateral', 'Ronin', 'Sorcerer'].map((t, n) => ({ title: t, subtitle: title === 'Continue watching' ? `Continue · ${85 - 11 * n}m left` : '1995 · ★ 8.3', art: posterFor(t), id: (title === 'Popular series' ? 'tt123456' : 'tt765432') + n, kind: title === 'Popular series' ? 'series' : 'movie', progress: title === 'Continue watching' ? +(1 - (85 - 11 * n) / 170).toFixed(3) : t === 'Alien' ? 0.4 : undefined, about: n ? 'A sample description of the film.' : 'A made-up film about a long night in a big city: a careful man who plans everything, another who never lets go, and the hours in which each works out what the other will do next. The description runs on for a few lines, as a real one does, so that the page shows how it reads closed and opened.' }))] })).concat(tvMoreRows) });
+// Painted ahead, one at a time between requests, so the first page that asks for a row of them isn't kept waiting on
+// the painting (about a tenth of a second each).
+{ const ahead = [...new Set((tvStremio + tvFilms + tvMint + mockQueue0.slice(0, 4000)).match(/\/(poster|art|still)\.png\?n=[^"]*/g) || [])];
+  const next = () => { const u = ahead.shift(); if (!u) return; const m = /^\/(\w+)\.png\?n=(.*)$/.exec(u), [w, h] = coverSize[m[1]]; cover(w, h, m[1] + ':' + decodeURIComponent(m[2])); setImmediate(next); };
+  setImmediate(next); }
 // A TV with a player open, for the shots of what the app shows then. Asked for by putting /stremio or /youtube in front
 // of the address, so every other shot gets the same answers as before.
 const tvScene = scene => {
   const v = JSON.parse(tvStatus), now = Date.now();
-  if (scene === 'stremio') { v.app = 'com.stremio.one'; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Sample Series', 'S1E2 Episode 2'], position: 1260000, sampledAt: now, duration: 3480000, canSeek: true, art: tvBase + '/poster.png' }; }
+  if (scene === 'stremio') { v.app = 'com.stremio.one'; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Sample Series', 'S1E2 Episode 2'], position: 1260000, sampledAt: now, duration: 3480000, canSeek: true, art: posterFor('Sample Series') }; }
   // A film nearly over, for Start over and for skips still on their way.
-  if (scene === 'ending') { v.app = 'com.stremio.one'; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Heat'], position: 7600000, sampledAt: now, duration: 8000000, canSeek: true, art: tvBase + '/poster.png' }; }
+  if (scene === 'ending') { v.app = 'com.stremio.one'; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Heat'], position: 7600000, sampledAt: now, duration: 8000000, canSeek: true, art: posterFor('Heat') }; }
   // The Mac looks a YouTube video up by its title and sends its still as the session's art, and its length.
   if (scene === 'youtube') { v.app = 'com.google.android.youtube.tv'; v.session = { pkg: 'com.google.android.youtube.tv', playing: true, description: ['A sample video', 'Sample Channel'], position: 95000, sampledAt: now, duration: 600000, canSeek: false, art: tvBase + '/api/tv/shot' }; }
   return JSON.stringify(v);
@@ -516,7 +587,7 @@ function tvRoute(q, s) {
   }
   // The TV's settings and its apps, for Settings' pages (TV settings, Apps on the TV).
   if (q.url === '/api/tv/manage') { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ settings: { sleep_after: 3600000, screensaver_after: 600000, animations: 0.5, cec_auto_off: 1 }, volume: 8, volumeMax: 15, canArrange: true, apps: tvApps.filter(a => a[0] !== 'com.google.android.play.games').map((a, i) => ({ pkg: a[0], name: a[1], hasIcon: true, wide: true, removable: !['com.codex.musicwebtv', 'com.android.tv.settings', 'flar2.homebutton'].includes(a[0]), row: 'APPS' })) })); }
-  if (q.url.startsWith('/api/tv/stremio-meta')) { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ about: 'A sample series, for the screenshot.', episodes: [1, 2, 3, 4].flatMap(n => [1, 2, 3].map(season => ({ id: 'tt1234567:' + season + ':' + n, season, episode: n, name: n % 2 ? 'Episode ' + n : 'Episode ' + n + ': The One Where Everybody Finally Comes Home for the Long Weekend', thumb: tvBase + '/still.png', runtime: 21 + (n % 3), overview: 'A made-up afternoon goes sideways when the family visits.' }))) })); }
+  if (q.url.startsWith('/api/tv/stremio-meta')) { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ about: 'A sample series, for the screenshot.', episodes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].flatMap(n => [1, 2, 3, 4, 5, 6, 7, 8, 9].filter(season => n <= (season % 3 ? 10 : 6)).map(season => ({ id: 'tt1234567:' + season + ':' + n, season, episode: n, name: n % 2 ? 'Episode ' + n : 'Episode ' + n + ': The One Where Everybody Finally Comes Home for the Long Weekend', thumb: stillFor(season * 100 + n), runtime: 21 + (n % 3), overview: 'A made-up afternoon goes sideways when the family visits.' }))) })); }
   // Mint's queue and the phone's edits to it (Mint 0.9.109): a list kept here, so a film of a drag, a swipe and a jump
   // shows the list changing as the real one does. The play modes too.
   if (q.url === '/api/tv/queue-reset') { mockQueue.splice(0, mockQueue.length, ...JSON.parse(mockQueue0)); mockModes.shuffle = 0; mockModes.repeat = 0; s.setHeader('content-type', 'application/json'); return s.end('{"ok":true}'); }
@@ -547,12 +618,12 @@ function tvRoute(q, s) {
       lyrics: { status: '', synced: true, line: 3, lines: words.map((w, i) => [25000 + i * 5000, 30000 + i * 5000, w]) },
       queue: { remaining: mockQueue.length, items: mockQueue.slice(0, 12) } }));
   }
-  if (q.url.startsWith('/api/tv/recs')) { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ films: ['Rope', 'Match Point', 'Blue Velvet', 'Klute'].map(title => ({ title, year: '1990', slug: title.toLowerCase(), imdb: 'tt1234567', art: tvBase + '/poster.png', why: 'Because you liked Heat' })) })); }
+  if (q.url.startsWith('/api/tv/recs')) { s.setHeader('content-type', 'application/json'); return s.end(JSON.stringify({ films: ['Rope', 'Match Point', 'Blue Velvet', 'Klute'].map(title => ({ title, year: '1990', slug: title.toLowerCase(), imdb: 'tt1234567', art: posterFor(title), why: 'Because you liked Heat' })) })); }
   // A search for the show on the TV finds it, as the real catalogue would (the app looks a series up by name when its
   // rows don't carry it).
   if (q.url.startsWith('/api/tv/stremio') && /sample\+?%20?series|sample series/i.test(decodeURIComponent(q.url.replace(/\+/g, ' ')))) {
     s.setHeader('content-type', 'application/json');
-    return s.end(JSON.stringify({ rows: [{ title: 'Series', items: [{ title: 'Sample Series', subtitle: '2 seasons', art: tvBase + '/poster.png', id: 'tt1234567', kind: 'series' }] }] }));
+    return s.end(JSON.stringify({ rows: [{ title: 'Series', items: [{ title: 'Sample Series', subtitle: '2 seasons', art: posterFor('Sample Series'), id: 'tt1234567', kind: 'series' }] }] }));
   }
   // The app says Continue watching is on screen (r27: asked for, but never applied, open).
   // What a held card sends from a shelf (the tv-flick shelf films): logged beside the app's own word of where it is.
@@ -579,9 +650,9 @@ function tvRoute(q, s) {
   }
   // Sending to the TV takes a moment there, so the waiting can be seen.
   if (q.method === 'POST' && /play-stream|stremio-open|mint-open/.test(q.url)) { s.setHeader('content-type', 'application/json'); return setTimeout(() => s.end('{"ok":true}'), 3000); }
-  if (q.url === '/poster.png' || q.url === '/art.png' || q.url === '/square.png') { s.setHeader('content-type', 'image/png'); return s.end(pictures[q.url.slice(1, -4)]); }
+  { const m = /^\/(poster|art|square|still)\.png(?:\?n=(.*))?$/.exec(q.url); if (m) { s.setHeader('content-type', 'image/png'); const [w, h] = coverSize[m[1]]; return s.end(cover(w, h, m[1] + ':' + decodeURIComponent(m[2] || ''))); } }
   // An episode's own still, wide as a real one is (the episodes' rows, the Remote's and Playing's picture of one).
-  if (q.url === '/still.png') { s.setHeader('content-type', 'image/png'); return s.end(pictures.wide); }
+  
   s.setHeader('content-type', 'application/json');
   s.end(q.url === '/api/tv/status' ? tvStatus : q.url === '/api/tv/letterboxd' ? tvFilms : '{"ok":true}');
 }
@@ -1016,6 +1087,41 @@ function chumbyScene(q, s) {
 //                 may be sent. Status carries starting and lastStart, prepare answers {ok, awake, fresh}, and every send is
 //                 logged to /tmp/tv-flick-sends.log (GET /<scene>/reset clears it). bridgeon: the bridge finds it already
 //                 on and answers {ok, alreadyOn} at once; joined: the answer carries joined:true. Both are plain successes.
+//   /funreach /fcovered /ftvdown
+//                 Round 33. unreach: play-stream is taken and never answered, not a byte (the phone away with no way to the
+//                 Mac), while readings go on answering: the app's own watch must say "Reaching the TV…" and then "Can't
+//                 reach the TV right now", with the same send as the way on. tvdown: the Mac answers "got" and then that
+//                 the TV isn't answering (reason tv-offline): said as that, no stream set apart. covered: the start gets its player, another app comes up
+//                 over it twice, and the Mac ends it as {error:"Stopped", covered:"<package>"} (bridge patch 1223).
+//                 Every NDJSON start (but offline's and unreach's) opens with {"phase":"got"} the moment it arrives, as the
+//                 patched bridge does.
+//   /fnogot /fpick /flost /flostquiet /fpaused /fpausedfront
+//                 Gate B on round 32 (12-23). nogot: the bridge as it is live today: no "got", no `got` in its status, 404
+//                 for throw-state, and not a byte of the start for 6 s (its look at the box on a slow night), while its
+//                 status says the start is under way: the app may say it is reaching the TV and must never say it can't.
+//                 pick: the same older bridge with the start unknown to its status for the first 4 s (a pick's lookup): the
+//                 app asks `again` and joins, and one start is logged. lost: the first send is taken and its start runs
+//                 (playing at 16 s), its answer never comes, and the Mac answers nothing at all for 9 s (the tailnet out
+//                 one way); after that readings and `again` are answered. lostquiet: the same with playing at 9 s and a
+//                 status that says nothing of it until an `again` has been answered. In both, the sends log's "start"
+//                 lines count the starts: one, whatever is pressed. unreach (changed): nothing at all is answered from the
+//                 first throw on (the phone away with no way to the Mac), where it used to go on answering readings.
+//                 paused: Heat paused at 30:00 behind the home screen; a throw of it must be sent and bring it back,
+//                 playing. pausedfront: paused with Stremio in front; the Mac answers {ok, alreadyOn} and plays it on.
+//                 And in every flick scene: a second send marked `again` joins the start in flight or hears the ended
+//                 one's answer (logged "again-joined", "again-answered"), each start is logged as "start", and
+//                 stop-playing ends the start there and then (it used to play on: r32's call-off film ended "on the TV").
+//   /fother       Round 34. Another film is playing when one is thrown, the status still says the start before it went well
+//                 (lastStart ok, token s0, the token this throw has too), and the TV has the thrown film's name only 1.2 s
+//                 after the Mac's "playing". The landing must be on that word: not on the old one, not on the other film,
+//                 not on the late name. Every flick scene now logs "plays" and "start-ended" with their own times.
+//   /flostlong /fawaystop /fawaypause /frestart
+//                 Round 35. lostlong: lost, silent for 16 s and playing at 21 s: "Try again" is pressed by a finger while it is
+//                 the only thing that helps. awaystop, awaypause: the throw is taken and plays at 3.2 s, its line goes silent at
+//                 1.5 s and every other with it (the phone in his pocket) until GET /<scene>/back, when they are all dead and
+//                 the film has been stopped, or paused, at the TV: nothing may start. restart: the Mac goes 1.8 s in and comes
+//                 back knowing nothing, the link already out and playing at 12 s, as his starts do: one "start", and it lands. falready: another
+//                 stream of Heat goes with `switch` and is played in its place; the same one is answered alreadyOn.
 //   /real         The real bridge's quirks, not the sample's perfect answers (Richard, 2026-11-05: bugs on his TV never
 //                 showed here). A Stremio episode playing from 0:00 with no length for its first 20 s, then the catalogue's
 //                 rounded 26 min against a real 21:55 (put right by the first seek); Mint's paused song still listed beside
@@ -1025,18 +1131,96 @@ function chumbyScene(q, s) {
 //                 send to the TV is logged to /tmp/tv-real-sends.log, so a flow that must not re-send can be checked.
 // And /api/tv/screen-live, a short canned H.264 stream of a drawn home screen, sent at 30 frames a second, looping.
 function tvPose(q, s) {
+  if (tvGoesOn(q, s)) return true;
   const fs = require('fs');
   const json = v => { s.setHeader('content-type', 'application/json'); s.end(typeof v === 'string' ? v : JSON.stringify(v)); return true; };
-  const scene = (q.url.match(/^\/(tour|flickstream|blankbanner|cold|rtvoff|rtvwaking|rtvawayfilm|rtvaway|rcecoff|rasleep|roffline|ryoutubebare|ryoutube|rmintplain|rmint|rcycle|ridle|repisode|rfilm|rjoin|rstall|rnoruntime|realscrub|reallong|real|live|fnormal|fslow|ffail|foffline|falready|fbridgeon|fjoined|slowhome|slowdev|outage|fslowlist|freal|wsparse)(?=\/)/) || [])[1];
+  const scene = (q.url.match(/^\/(tour|flickstream|blankbanner|cold|rtvoff|rtvwaking|rtvawayfilm|rtvaway|rcecoff|rasleep|roffline|ryoutubebare|ryoutube|rmintplain|rmidturn|rskip|rsame|rlost|rseeklost|rawaystuck|raway|rwakecec|rpressfail|rpowerstuck|rpowerslow|rpower|rsongend|rmint|rcycle|ridle|repisode|rfilm|rjoin|rstall|rnoruntime|realscrub|reallong|real|live|fnormal|fslow|ffail|foffline|funreach|fcovered|ftvdown|falready|fbridgeon|fjoined|fnogot|fpick|flostquiet|flost|fpausedfront|fpaused|fother|flostlong|fawaystop|fawaypause|frestart|slowhome|slowdev|outage|fslowlist|freal|wsparse)(?=\/)/) || [])[1];
   if (scene) q.url = q.url.slice(scene.length + 1);
   const path = q.url.split('?')[0], query = new URL(q.url, 'http://x').searchParams;
+  // /rmidturn (r26, gate A on r25: the mid-turn wait never logged): Heat, then the song for one reading only, then the home
+  // screen. With the app's -midTurnProbe asking again 150 ms into the song's turn, the home screen's reading lands inside
+  // that turn and must wait for it ("waits … for the turn under way").
+  // r27 (gate A on r26: no evidence, the probe's reading came 1.56 s and 0.79 s after the song's): counted from the app's
+  // own first reading, not from the reset. Timed from the reset, a slow launch made the first reading the song itself, a
+  // cold reading the probe leaves alone, and the turn it did probe (song to home) had nothing after it. Now the first
+  // reading is always Heat; the song comes on the first reading 6.5 s after that, past the launch's prewarms and stalls
+  // (3.5-5 s after the first reading on CI), and is answered once; every reading after it is the home screen.
+  if (scene === 'rmidturn' && path === '/reset') { tvPose.midturn = { first: 0, phase: 0 }; return json({ ok: true }); }
+  // Round 31, a press and its answer (GET /<scene>/reset first; the app's "-press next@9" presses):
+  //   /rskip        Mint playing, its clock running; next and previous change the song 2 s after each key.
+  //   /rpressfail   the same song with every key, queue edit and TV setting refused after 0.4 s.
+  //   /rpower       a film playing; sleep and wake take effect 2.5 s after the key.
+  //   /rpowerstuck  the same, the key taken and the TV never going to sleep.
+  //   /rsongend     Mint playing behind the home screen, 12 s from its end on the first reading, that same reading ever
+  //                 after: the song runs out by the clock alone, and the face must turn whole.
+  // Round 32:
+  //   /raway        a film paused on the box, the Sony on PlayStation 5; "tv-on" (or the sleep key, as the bridge takes it
+  //                 then) brings the Sony to the box 3 s later.
+  //   /rawaystuck   the same, the Sony never coming over.
+  //                 Round 33, reset with ?unknown=1: 3 s after "tv-on" the box no longer hears which input the Sony
+  //                 shows (input '', as the bridge has it until an active-source message comes) and never hears "box".
+  //                 The phone must stop saying "On PlayStation 5", claim nothing, and let the ask go unsaid, two
+  //                 seconds after that reading (round 34; at 12 s before).
+  //   /rpowerslow   rpower with the first reading 4 s late: Power pressed before it, on the kept reading.
+  //   /rsame        Mint playing, next taken and the song never changing.
+  //   /rlost        Mint playing; once any key has been taken, no reading is ever answered again.
+  //   /rseeklost    a film; Start over takes effect 3 s later and its own answer never comes.
+  //   /rwakecec     box and Sony asleep; wake brings the box up at once and the Sony says "coming on" for 28 s.
+  if (/^r(skip|same|lost|seeklost|away|awaystuck|wakecec|pressfail|power|powerstuck|powerslow|songend)$/.test(scene || '')) {
+    if (path === '/reset' || !tvPose.press || tvPose.press.scene !== scene) tvPose.press = { scene, song: 0, began: Date.now() - 40000, asleep: false, home: false, first: 0, unknownMode: path === '/reset' && query.get('unknown') === '1' };
+    if (path === '/reset') return json({ ok: true });
+    const st = tvPose.press, now = Date.now();
+    if (q.method === 'POST' && scene === 'rpressfail' && /\/(key|queue-op|setting)$/.test(path)) { q.resume(); setTimeout(() => { s.statusCode = 503; json({ error: 'refused' }); }, 400); return true; }
+    if (q.method === 'POST' && path === '/api/tv/key') {
+      let b = ''; q.on('data', c => b += c); q.on('end', () => {
+        let k = ''; try { k = JSON.parse(b).key; } catch {}
+        if (scene !== 'rsame' && scene !== 'rlost' && (k === 'next' || k === 'previous')) setTimeout(() => { st.song = Math.max(0, st.song + (k === 'next' ? 1 : -1)); st.began = Date.now(); }, 2000);
+        st.keyed = true;
+        if (scene === 'raway' && k === 'sleep') setTimeout(() => { st.here = true; }, 3000);
+        if (scene === 'rwakecec' && k === 'wake') st.woke = Date.now();
+        if (/^rpower(slow)?$/.test(scene) && (k === 'sleep' || k === 'wake')) setTimeout(() => { st.asleep = k === 'sleep'; st.home = true; }, 2500);
+        json({ ok: true });
+      });
+      return true;
+    }
+    if (q.method === 'POST' && path === '/api/tv/tv-on') { q.resume(); if (scene === 'raway') setTimeout(() => { st.here = true; }, 3000); if (scene === 'rawaystuck' && st.unknownMode) setTimeout(() => { st.unknown = true; }, 3000); json({ ok: true }); return true; }
+    if (q.method === 'POST' && path === '/api/tv/player-seek-to' && scene === 'rseeklost') { q.resume(); setTimeout(() => { st.began = Date.now() + 3000000; }, 3000); return true; }
+    if (path === '/api/tv/status') {
+      if (scene === 'rlost' && st.keyed) return true;
+      if (scene === 'rpowerslow' && !st.first) { st.first = now + 4000; }
+      if (scene === 'rpowerslow' && now < st.first) { setTimeout(() => tvPose(Object.assign(q, { url: '/rpowerslow/api/tv/status' }), s), st.first - now + 5); return true; }
+      const v = JSON.parse(tvStatus);
+      if (/^raway/.test(scene)) {
+        delete v.music; v.app = 'com.stremio.one';
+        v.session = { pkg: 'com.stremio.one', playing: false, description: ['Heat'], position: 3000000, sampledAt: now, duration: 10200000, canSeek: true, art: posterFor('Heat') };
+        v.cec = st.here ? { enabled: true, tv: 'on', input: 'box', brand: 'Sony' } : st.unknown ? { enabled: true, tv: 'on', input: '', brand: 'Sony' } : { enabled: true, tv: 'on', input: 'other', source: 'PlayStation 5', brand: 'Sony' };
+      } else if (scene === 'rwakecec') {
+        delete v.music; v.app = 'com.google.android.tvlauncher';
+        const up = st.woke ? now - st.woke : -1;
+        if (up < 0) v.screen = 'asleep';
+        v.cec = { enabled: true, tv: up < 0 ? 'off' : up < 28000 ? 'waking' : 'on', input: 'box', brand: 'Sony' };
+      } else if (/^r(power|seeklost)/.test(scene)) {
+        delete v.music;
+        if (st.home) { v.app = 'com.google.android.tvlauncher'; if (st.asleep) v.screen = 'asleep'; }
+        else { v.app = 'com.stremio.one'; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Heat'], position: 3000000 + (now - st.began), sampledAt: now, duration: 10200000, canSeek: true, art: posterFor('Heat') }; }
+      } else if (scene === 'rsongend') {
+        st.first = st.first || now;
+        v.app = 'com.google.android.tvlauncher';
+        v.music = { ...v.music, position: 168000, duration: 180000, sampledAt: st.first };
+      } else {
+        v.app = 'com.codex.musicwebtv';
+        v.music = { ...v.music, title: ['Sample Song', 'Second Song', 'Third Song', 'Fourth Song'][st.song % 4], art: tvBase + '/art' + (st.song % 3) + '.png', position: now - st.began, sampledAt: now };
+      }
+      return json(v);
+    }
+  }
   if (scene === 'real') { tvReal.known = false; tvReal.long = false; return tvReal(q, s, path, query, json); }
   // The same show with a name that takes two lines and words that run past every reserve: the cut description (faded,
   // "More") and, open flat, the poster's budget under a two-line name with "On the TV" at the foot.
   if (scene === 'reallong') { tvReal.known = false; tvReal.long = true; return tvReal(q, s, path, query, json); }
   // The real scene with the episode's length known from the start, for the shot of a drag along the bar with its bubble.
   if (scene === 'realscrub') { tvReal.known = true; tvReal.long = false; return tvReal(q, s, path, query, json); }
-  if (/^f(normal|real|slowlist|slow|fail|offline|already|bridgeon|joined)$/.test(scene || '')) return tvFlickStart(scene.slice(1), q, s, path, json);
+  if (/^f(normal|real|slowlist|slow|fail|offline|unreach|covered|tvdown|already|bridgeon|joined|nogot|pick|lostquiet|lost|pausedfront|paused|other|lostlong|awaystop|awaypause|restart)$/.test(scene || '')) return tvFlickStart(scene.slice(1), q, s, path, json);
   // The prepare call's answer everywhere else too, in the bridge's own shape.
   if (q.method === 'POST' && path === '/api/tv/prepare') { let b = ''; q.on('data', c => b += c); q.on('end', () => { let v = {}; try { v = JSON.parse(b || '{}'); } catch {} json({ ok: true, awake: true, fresh: !!v.token }); }); return true; }
   // /slowdev: the box slow to answer (its readings take 4 s), so leaving Status or pushing Settings cuts a request short,
@@ -1076,7 +1260,7 @@ function tvPose(q, s) {
     const words = [...verse, ...verse, ...verse, 'And the last line, on its own'];
     return json({ ok: true, title: 'Sample Song', artist: 'Sample Artist', album: 'Sample Album', playing: true, position_ms: 40000, duration_ms: 180000, airplay: false, asked_at: Date.now(),
       lyrics: { status: '', synced: false, lines: words.map(w => [0, 0, w]) },
-      queue: { remaining: 7, items: ['Next Song', 'Another Song', 'Third Song'].map(title => ({ title, artist: 'Sample Artist', album: 'Sample Album', duration_ms: 200000, art: tvBase + '/art.png' })) } });
+      queue: { remaining: 7, items: ['Next Song', 'Another Song', 'Third Song'].map(title => ({ title, artist: 'Sample Artist', album: 'Sample Album', duration_ms: 200000, art: artFor(title) })) } });
   }
   // No picture to be had: the stream answers and stays silent, and no still comes either.
   if (scene === 'rstall' && path === '/api/tv/screen-live') { s.writeHead(200, { 'content-type': 'video/h264', 'cache-control': 'no-store' }); s.flushHeaders(); return true; }
@@ -1107,7 +1291,16 @@ function tvPose(q, s) {
   }
   // /rcycle: what's on changes every 8 s, as it does on his TV (a show, a film, nothing, Mint, then an episode whose
   // length isn't known), so the Remote is filmed for anything that moves or resizes as a state comes and goes.
-  const sc = scene === 'rcycle' ? ['repisode', 'rfilm', 'ridle', 'rmint', 'rnoruntime'][Math.floor(Date.now() / 8000) % 5] : scene;
+  const midTurn = () => {
+    const m = tvPose.midturn || (tvPose.midturn = { first: 0, phase: 0 });
+    if (path === '/api/tv/status') {
+      const now = Date.now();
+      if (!m.first) m.first = now;
+      if (m.phase === 0 && now - m.first >= 6500) m.phase = 1; else if (m.phase === 1) m.phase = 2;
+    }
+    return ['rfilm', 'rmint', 'ridle'][m.phase];
+  };
+  const sc = scene === 'rcycle' ? ['repisode', 'rfilm', 'ridle', 'rmint', 'rnoruntime'][Math.floor(Date.now() / 8000) % 5] : scene === 'rmidturn' ? midTurn() : scene;
   if (/^r(tvoff|tvwaking|tvawayfilm|tvaway|cecoff|asleep|offline|youtube|youtubebare|mint|idle|episode|film|join|stall|noruntime)$/.test(sc || '') && path === '/api/tv/status') {
     const v = JSON.parse(tvStatus), now = Date.now();
     // Which sc's status the app really asked for, so a shot showing the sample's song can be told apart from one that
@@ -1122,7 +1315,7 @@ function tvPose(q, s) {
     if (sc === 'rtvwaking') { v.app = 'com.google.android.tvlauncher'; delete v.session; delete v.music; v.cec = { enabled: true, tv: 'waking', input: 'other', source: 'PlayStation 5', brand: 'Sony', others: ['PlayStation 5'] }; }
     if (sc === 'rtvaway') { v.app = 'com.google.android.tvlauncher'; delete v.session; delete v.music; v.cec = { enabled: true, tv: 'on', input: 'other', source: 'PlayStation 5', brand: 'Sony', keys: true, others: ['PlayStation 5'] }; }
     // His real case: a film left paused for the PlayStation. The bar and keys stay under the dark picture; play brings the TV back.
-    if (sc === 'rtvawayfilm') { v.app = 'com.stremio.one'; delete v.music; v.session = { pkg: 'com.stremio.one', playing: false, description: ['Heat'], position: 3000000, sampledAt: now, duration: 10200000, canSeek: true, art: tvBase + '/poster.png' }; v.cec = { enabled: true, tv: 'on', input: 'other', source: 'PlayStation 5', brand: 'Sony' }; }
+    if (sc === 'rtvawayfilm') { v.app = 'com.stremio.one'; delete v.music; v.session = { pkg: 'com.stremio.one', playing: false, description: ['Heat'], position: 3000000, sampledAt: now, duration: 10200000, canSeek: true, art: posterFor('Heat') }; v.cec = { enabled: true, tv: 'on', input: 'other', source: 'PlayStation 5', brand: 'Sony' }; }
     if (sc === 'rcecoff') { v.app = 'com.google.android.tvlauncher'; delete v.session; delete v.music; v.cec = { enabled: false }; }
     // A video the Mac hasn't found yet: no still, no length, only where it's got to (the yt-dlp search can take half a
     // minute or miss; r35: the Playing tab showed an empty box).
@@ -1133,7 +1326,7 @@ function tvPose(q, s) {
     if (sc === 'rmint' || sc === 'rmintplain') { v.app = 'com.codex.musicwebtv'; delete v.session; v.music.sampledAt = now; }
     if (sc === 'ridle') { v.app = 'com.google.android.tvlauncher'; delete v.session; delete v.music; }
     if (sc === 'rjoin' || sc === 'rstall') { v.app = 'com.google.android.tvlauncher'; delete v.session; delete v.music; }
-    if (sc === 'rfilm') { v.app = 'com.stremio.one'; delete v.music; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Heat'], position: 3000000, sampledAt: now, duration: 10200000, canSeek: true, art: tvBase + '/poster.png' }; }
+    if (sc === 'rfilm') { v.app = 'com.stremio.one'; delete v.music; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Heat'], position: 3000000, sampledAt: now, duration: 10200000, canSeek: true, art: posterFor('Heat') }; }
     if (sc === 'repisode') { v.app = 'com.stremio.one'; delete v.music; v.session = { pkg: 'com.stremio.one', playing: true, description: ['Sample Series', 'S1E2 Episode Two'], position: 1260000, sampledAt: now, duration: 3480000, canSeek: true }; }
     return json(v);
   }
@@ -1176,24 +1369,109 @@ function tvPose(q, s) {
   return false;
 }
 
+// Round 34. /rgoeson: an episode playing (S1 E2) and the TV going on to another by itself, `after` seconds after the app's
+// first reading (GET /rgoeson/reset?after=14&to=3 first). A page of an episode he chose must stay on it through that; a show's
+// own page, opened from its card in Continue watching here, goes with the TV. Everything else is the sample's.
+function tvGoesOn(q, s) {
+  // Round 35. /rgodead: the same episode staying on, and from the first throw on nothing at all is answered (the phone cut off).
+  const kind = (q.url.match(/^\/(rgoeson|rgodead)(?=\/)/) || [])[1];
+  if (!kind) return false;
+  q.url = q.url.slice(kind.length + 1);
+  const u = new URL(q.url, 'http://x'), json = v => { s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(v)); return true; };
+  if (u.pathname === '/reset' || !tvGoesOn.st) tvGoesOn.st = { first: 0, after: +(u.searchParams.get('after') || 14) * 1000, to: +(u.searchParams.get('to') || 3) };
+  if (u.pathname === '/reset') return json({ ok: true });
+  const st = tvGoesOn.st, now = Date.now();
+  if (kind === 'rgodead') {
+    st.after = Infinity;
+    if (q.method === 'POST' && u.pathname === '/api/tv/play-stream') st.dead = true;
+    if (st.dead) { q.resume(); return true; }
+  }
+  if (u.pathname === '/api/tv/status') {
+    st.first = st.first || now;
+    const v = JSON.parse(tvStatus), on = now - st.first >= st.after, n = on ? st.to : 2;
+    v.app = 'com.stremio.one'; delete v.music;
+    v.session = { pkg: 'com.stremio.one', playing: true, description: ['Sample Series', 'S1E' + n + ' Episode ' + n], position: on ? now - st.first - st.after : 1260000 + now - st.first, sampledAt: now, duration: 3480000, canSeek: true };
+    return json(v);
+  }
+  if (u.pathname === '/api/tv/stremio' && !u.searchParams.get('q')) {
+    const v = JSON.parse(tvStremio);
+    v.rows[0].items.unshift({ title: 'Sample Series', subtitle: '2 seasons', art: posterFor('Sample Series'), id: 'tt1234567', kind: 'series' });
+    return json(v);
+  }
+  return false;
+}
+
 // The flick scenes. The film thrown is the first in Continue watching ("Heat", a made-up sample's title already used above).
 function tvFlickStart(kind, q, s, path, json) {
   const fs = require('fs'), now = Date.now(), LOG = '/tmp/tv-flick-sends.log';
-  if (path === '/reset') { tvFlickStart.st = null; tvFlickStart.alreadyAt = 0; try { fs.unlinkSync(LOG); } catch {} return json({ ok: true }); }
+  if (path === '/reset') {
+    // A start still running from the film before ends with it.
+    if (tvFlickStart.flight) { tvFlickStart.flight.timers.forEach(clearTimeout); for (const o of tvFlickStart.flight.outs) { try { o.end(); } catch {} } }
+    tvFlickStart.flight = null; tvFlickStart.st = null; tvFlickStart.alreadyAt = 0; try { fs.unlinkSync(LOG); } catch {} return json({ ok: true });
+  }
   const st = tvFlickStart.st && tvFlickStart.st.kind === kind ? tvFlickStart.st : (tvFlickStart.st = { kind, sent: 0, token: '', result: '', endedAt: 0, phase: '' });
   const log = (what, body) => fs.appendFileSync(LOG, JSON.stringify({ at: now, scene: kind, what, body }) + '\n');
+  // The same with the time it is written, for a line from a start's own clock.
+  const note = (what, body) => fs.appendFileSync(LOG, JSON.stringify({ at: Date.now(), scene: kind, what, body }) + '\n');
   const read = f => { let b = ''; q.on('data', c => b += c); q.on('end', () => { let v = {}; try { v = JSON.parse(b || '{}'); } catch {} f(v); }); return true; };
-  const film = { pkg: 'com.stremio.one', description: ['Heat'], sampledAt: now, duration: 10200000, canSeek: true, art: tvBase + '/poster.png' };
+  const film = { pkg: 'com.stremio.one', description: ['Heat'], sampledAt: now, duration: 10200000, canSeek: true, art: posterFor('Heat') };
+  // Where things are on the phone's screen is the film's own business: told also while the stand-in Mac is silent (r34: the
+  // key on the lip told its place into the silence, and no finger could press it).
+  if (path === '/api/tv/applied') return false;
+  // Round 35. awaystop, awaypause: GET /back, as he opens the app again: every line held since is dead, the Mac answers, and
+  // the film that played meanwhile has been stopped (or paused) with the TV's own remote.
+  if (path === '/back') { for (const h of st.held || []) { try { h.destroy(); } catch {} } st.held = []; st.deafUntil = 0; st.left = kind === 'awaypause' ? 'paused' : 'stopped'; note('back', { left: st.left }); return json({ ok: true }); }
+  if (/^away/.test(kind) && st.deafUntil && now < st.deafUntil) (st.held = st.held || []).push(s);
+  // Answering nothing at all (unreach from its first throw on; lost for 9 s after its first): the socket is kept, silent.
+  if (st.deafUntil && now < st.deafUntil) { if (q.method === 'POST') read(b => log('unanswered ' + path.slice(8), b)); return true; }
+  // Whether this stand-in is the patched bridge (says "got", and says so in its status) or the one live today.
+  const says = !['offline', 'nogot', 'pick'].includes(kind);
+  if (path === '/api/tv/throw-state') {
+    if (!says) { s.statusCode = 404; return json({ error: 'unknown' }); }
+    const fl = tvFlickStart.flight;
+    return json({ got: true, seen: (st.seen || []).includes(new URL(q.url, 'http://x').searchParams.get('id') || ''), flight: !!(fl && !fl.ended), ...(fl && !fl.ended ? { starting: { imdb: 'tt7654320', token: st.token, phase: st.phase || 'start', since: st.sent } } : {}) });
+  }
   if (path === '/api/tv/status') {
     const v = JSON.parse(tvStatus);
     delete v.music;
+    if (says) v.got = true;
+    // Paused at 30:00 until something is thrown: behind the home screen, or with Stremio in front.
+    if ((kind === 'paused' || kind === 'pausedfront') && !st.sent) { v.app = kind === 'paused' ? 'com.google.android.tvlauncher' : 'com.stremio.one'; v.session = { ...film, playing: false, position: 1800000 }; return json(v); }
+    // lostquiet: nothing of the start is said until an `again` has been answered.
+    if (kind === 'lostquiet' && !st.told) { v.app = 'com.google.android.tvlauncher'; return json(v); }
     // Already playing: the clock runs on from 30:00, as a real one does, rather than one spot repeated with a fresh time.
-    if (kind === 'already') { tvFlickStart.alreadyAt = tvFlickStart.alreadyAt || now; v.app = 'com.stremio.one'; v.session = { ...film, playing: true, position: 1800000 + (now - tvFlickStart.alreadyAt) }; return json(v); }
+    // The Mac names the file it started; another stream thrown at it (`switch`) is played in its place, the old one on until then.
+    if (kind === 'already') { tvFlickStart.alreadyAt = tvFlickStart.alreadyAt || now; v.app = 'com.stremio.one'; v.session = { ...film, playing: true, position: 1800000 + (now - tvFlickStart.alreadyAt), streamFile: st.result === 'ok' ? 'switched' : 'Sample.File.1080p.WEB', streamOf: 'tt7654320' }; if (st.sent && !st.result) v.starting = { imdb: 'tt7654320', token: st.token, phase: st.phase || 'awake', since: st.sent }; if (st.result && now - st.endedAt < 30000) v.lastStart = { result: st.result, token: st.token, at: st.endedAt }; return json(v); }
+    // Back from his pocket: the film he had put on, stopped or paused at the TV.
+    if (st.left) { v.app = st.left === 'paused' ? 'com.stremio.one' : 'com.google.android.tvlauncher'; if (st.left === 'paused') v.session = { ...film, playing: false, position: 1500000 }; if (st.result && now - st.endedAt < 30000) v.lastStart = { result: st.result, token: st.token, at: st.endedAt }; return json(v); }
+    // Restarted in the middle: it knows nothing of the start, and the link that had gone out plays all the same.
+    if (kind === 'restart' && st.forgot) { v.app = 'com.stremio.one'; if (now - st.sent > 12000) v.session = { ...film, playing: true, position: now - st.sent - 12000 }; return json(v); }
     const t = st.sent ? now - st.sent : -1;
-    const playAt = kind === 'slow' ? 9000 : 3200;
+    const playAt = st.playAt || (kind === 'slow' ? 9000 : 3200);
+    // other: another film on the TV, playing on until the thrown one's player comes; the Mac's status still carries how the
+    // last start ended, under the token (s0) this throw sends too, as the bridge's does for 30 s after a start; and the
+    // TV's own name for the thrown film comes 1.2 s after the Mac has said it plays (Stremio's title follows its player).
+    if (kind === 'other' && (t < 0 || t < playAt + 1200)) {
+      v.app = 'com.stremio.one';
+      v.lastStart = { result: 'ok', token: 's0', at: (st.sent || now) - 5000 };
+      if (t < playAt) { if (t < 2000) v.session = { ...film, description: ['Night Harbour'], playing: true, position: 2400000 + (t < 0 ? now % 600000 : t) }; if (t >= 0) v.starting = { imdb: 'tt7654320', token: st.token, phase: st.phase || 'awake', since: st.sent }; }
+      else { v.session = { ...film, description: [], playing: true, position: t - playAt }; delete v.session.art; if (st.result === 'ok') v.lastStart = { result: 'ok', token: st.token, at: st.endedAt }; }
+      return json(v);
+    }
     if (t < 0 || (st.result && st.result !== 'ok')) v.app = 'com.google.android.tvlauncher';
-    else if (st.result === 'ok' || t >= playAt) { v.app = 'com.stremio.one'; v.session = { ...film, playing: true, position: Math.round((st.resume || 0) * film.duration) + Math.max(0, t - playAt) }; }
-    else { v.app = t >= 2000 ? 'com.stremio.one' : 'com.google.android.tvlauncher'; v.starting = { imdb: 'tt7654320', token: st.token, phase: st.phase || 'awake', since: st.sent }; }
+    // A failing start (ffail) never reads as playing on its own clock: it ends in its error (12-15, gate A on bee4e25:
+    // the status said playing at 3.2 s, before the 4 s failure, and the phone confirmed a start that failed).
+    else if (st.result === 'ok' || (t >= playAt && kind !== 'fail' && kind !== 'covered' && kind !== 'unreach' && kind !== 'tvdown')) {
+      // What plays is what was thrown (round 33): the film by default, else the title the throw's receipt named, with its
+      // season and episode when it was an episode. Until now every start read as "Heat", so an episode thrown from a
+      // shelf was never named by the TV and its landing came by the late way out (r32 shelf-throw: "names it (late)").
+      const ep = /:(\d+):(\d+)$/.exec(st.video || '');
+      const named = st.title && st.title !== 'Heat' ? { description: [st.title], ...(ep ? { show: st.title, season: +ep[1], episode: +ep[2] } : {}) } : {};
+      v.app = 'com.stremio.one'; v.session = { ...film, ...named, playing: true, position: Math.round((st.resume || 0) * film.duration) + Math.max(0, t - playAt) };
+    }
+    // pick: the older bridge's status knows nothing of the start while its pick is looked up (4 s here).
+    else if (kind === 'pick' && t < 4000) v.app = 'com.google.android.tvlauncher';
+    else { v.app = t >= 2000 + (st.playAt ? st.playAt - 3200 : 0) ? 'com.stremio.one' : 'com.google.android.tvlauncher'; v.starting = { imdb: 'tt7654320', token: st.token, phase: st.phase || 'awake', since: st.sent }; }
     if (st.result && now - st.endedAt < 30000) v.lastStart = { result: st.result, token: st.token, at: st.endedAt };
     return json(v);
   }
@@ -1217,6 +1495,8 @@ function tvFlickStart(kind, q, s, path, json) {
     if (kind === 'slowlist') { setTimeout(() => json({ streams: rows }), 2000); return true; }
     return json({ streams: rows });
   }
+  // Watch's first card is the film itself here (elsewhere a video leads the row), so the shelf films throw what is on.
+  if (path === '/api/tv/stremio' && !/[?&]q=/.test(q.url)) { const v = JSON.parse(tvStremio); v.rows[0].items = v.rows[0].items.filter(i => /^tt/.test(i.id)); return json(v); }
   if (q.method === 'POST' && path === '/api/tv/prepare') return read(b => { log('prepare', b); setTimeout(() => json({ ok: true, awake: true, fresh: !!b.token }), 300); });
   if (q.method === 'POST' && path === '/api/tv/key') return read(b => { log('key', b); json({ ok: true }); });
   if (q.method === 'POST' && /^\/api\/tv\/flick-(lift|cancel)$/.test(path)) return read(b => { log(path.slice(8), b); json({ ok: true }); });
@@ -1224,13 +1504,64 @@ function tvFlickStart(kind, q, s, path, json) {
   // Volume: only ever the "setting" (the box's own HDMI volume), never a CEC volume key.
   if (q.method === 'POST' && path === '/api/tv/setting') return read(b => { log('setting', b); json({ ok: true }); });
   if (q.method === 'POST' && path === '/api/tv/timing') return read(b => { log('timing', b); json({ ok: true }); });
-  if (q.method === 'POST' && /^\/api\/tv\/(flick|open|stremio-open|film|send|mint-open|music|stop-playing)$/.test(path)) return read(b => { log(path.slice(8), b); if (path.endsWith('stop-playing')) { st.result = 'stopped'; st.endedAt = Date.now(); } json({ ok: true }); });
+  if (q.method === 'POST' && /^\/api\/tv\/(flick|open|stremio-open|film|send|mint-open|music|stop-playing)$/.test(path)) return read(b => {
+    log(path.slice(8), b);
+    if (path.endsWith('stop-playing')) {
+      // The start ends here: no step of it comes after, whoever is listening hears Stopped, and the status stays on
+      // the home screen (gate B on r32, M4: the slow scene played on after the call-off).
+      const fl = tvFlickStart.flight;
+      if (fl && !fl.ended) { fl.timers.forEach(clearTimeout); fl.ended = true; fl.answer = { error: 'Stopped' }; for (const o of fl.outs) { try { o.write(JSON.stringify(fl.answer) + '\n'); o.end(); } catch {} } fl.outs.clear(); log('start-stopped', {}); }
+      st.result = 'stopped'; st.endedAt = Date.now();
+    }
+    json({ ok: true });
+  });
   if (q.method === 'POST' && path === '/api/tv/play-stream') return read(b => {
     log('play-stream', b);
+    const head = () => { if (!s.headersSent) s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' }); };
+    const ndjson = /ndjson/.test(q.headers.accept || '');
+    if (b.receipt && b.receipt.id) st.seen = [...(st.seen || []), String(b.receipt.id)];
+    // unreach: never answered and never begun, and from here on nothing else is answered either.
+    if (kind === 'unreach') { st.deafUntil = Infinity; return; }
+    // `again`, as the bridge has it: the same send joins the start in flight (hearing the step it is on, then the rest),
+    // or hears the ended one's answer once more; nothing starts twice. With neither, it starts here as itself.
+    const fl0 = tvFlickStart.flight;
+    if (b.again && ndjson && fl0 && !fl0.ended) {
+      log('again-joined', { phase: st.phase });
+      head(); if (says) s.write(JSON.stringify({ phase: 'got', at: 0 }) + '\n');
+      // The older bridge says nothing to a joiner while the start is still at its first step.
+      if (st.phase && st.phase !== 'start') s.write(JSON.stringify({ phase: st.phase, at: 0 }) + '\n');
+      fl0.joined = true; fl0.outs.add(s);
+      return;
+    }
+    if (b.again && ndjson && fl0 && fl0.ended && fl0.answer && Date.now() - st.endedAt < 120000) {
+      log('again-answered', fl0.answer);
+      st.told = true;
+      head(); if (says) s.write(JSON.stringify({ phase: 'got', at: 0 }) + '\n');
+      if (fl0.answer.ok) s.write(JSON.stringify({ phase: 'playing', at: 0 }) + '\n');
+      s.end(JSON.stringify({ ...fl0.answer, again: true, ago: Date.now() - st.endedAt }) + '\n');
+      return;
+    }
+    // restart: a Mac that knows nothing, told it has had this throw, starts nothing (bridge patch r35); untold, it starts.
+    if (kind === 'restart' && st.forgot && b.again && b.heard === true) { log('over', {}); head(); s.write(JSON.stringify({ phase: 'got', at: 0 }) + '\n'); s.end(JSON.stringify({ error: 'Stopped', over: true }) + '\n'); return; }
+    log('start', { title: (b.receipt && b.receipt.title) || '', again: !!b.again });
     const begun = Date.now(), tokens = [b.token, ...(Array.isArray(b.fallbacks) ? b.fallbacks : [])].filter(x => typeof x === 'string').slice(0, 3);
-    Object.assign(st, { sent: begun, token: tokens[0] || '', result: '', endedAt: 0, phase: 'awake', resume: typeof b.resume === 'number' ? b.resume : 0 });
+    // lost, lostquiet: taken, and then the Mac is not heard from at all for 9 s; this send's own answer never comes.
+    // lostlong: silent for 16 s, so "Try again" stands long enough for a finger, and is the only thing that helps.
+    const lost = kind === 'lost' || kind === 'lostquiet' || kind === 'lostlong';
+    if (lost) st.deafUntil = begun + (kind === 'lostlong' ? 16000 : 9000);
+    if (/^away/.test(kind)) setTimeout(() => { const fl = tvFlickStart.flight; if (fl) fl.outs.delete(s); (st.held = st.held || []).push(s); st.deafUntil = Infinity; }, 1500);
+    if (kind === 'restart') setTimeout(() => { const fl = tvFlickStart.flight; if (fl) { fl.timers.forEach(clearTimeout); fl.outs.clear(); } tvFlickStart.flight = null; st.forgot = true; note('restarted', {}); try { s.destroy(); } catch {} }, 1800);
+    const old = kind === 'nogot' || kind === 'pick';
+    st.playAt = kind === 'lost' ? 16000 : kind === 'lostlong' ? 21000 : kind === 'lostquiet' ? 9000 : old ? 9200 : 0;
+    Object.assign(st, { sent: begun, token: tokens[0] || '', result: '', endedAt: 0, phase: old ? 'start' : 'awake', resume: typeof b.resume === 'number' ? b.resume : 0 , title: (b.receipt && b.receipt.title) || '', video: typeof b.video === 'string' ? b.video : '' });
     const steps = [];
-    if (kind === 'fail') {
+    if (kind === 'tvdown') {
+      // The Mac is there and the TV is not (the bridge's own 502 line): its reason, 1.5 s in.
+      steps.push([1500, { error: 'The TV isn’t answering on the network', reason: 'tv-offline' }]);
+    } else if (kind === 'covered') {
+      steps.push([0, { phase: 'awake' }], [120, { phase: 'sent' }], [2000, { phase: 'player' }], [3400, { phase: 'covered' }], [3600, { phase: 'sent' }],
+        [6000, { error: 'Stopped', covered: 'com.android.vending', token: tokens[0] || '' }]);
+    } else if (kind === 'fail') {
       // Each stream tried in turn, the next one after a failed start, then given up.
       tokens.forEach((tok, n) => {
         const base = n * 2000;
@@ -1238,30 +1569,35 @@ function tvFlickStart(kind, q, s, path, json) {
         if (!n) steps.push([0, { phase: 'awake' }]);
         steps.push([base + 120, { phase: 'sent' }]);
       });
-      steps.push([tokens.length * 2000, { error: 'That stream didn’t start on the TV', failed: 'start', token: tokens[tokens.length - 1] || '' }]);
-    } else if (kind === 'bridgeon') {
+      // As the bridge says it (tv.js answer.tried): every stream it tried under this send.
+      steps.push([tokens.length * 2000, { error: 'That stream didn’t start on the TV', failed: 'start', token: tokens[tokens.length - 1] || '', tried: tokens }]);
+    } else if (kind === 'bridgeon' || kind === 'pausedfront' || kind === 'already' && !b.switch) {
       // The bridge found it already on the TV (the phone hadn't known): every step at once and a plain yes, nothing sent.
       steps.push([0, { phase: 'awake' }], [60, { phase: 'player' }], [120, { phase: 'playing' }], [180, { ok: true, alreadyOn: true, token: tokens[0] || '' }]);
     } else {
-      const playAt = kind === 'slow' ? 9000 : 3200;
+      // nogot, pick: the first step is 6 s in (the older bridge's look at the box, or its pick's lookup, on a slow night).
+      const playAt = st.playAt || (kind === 'slow' ? 9000 : 3200), d = old ? 6000 : playAt > 9000 ? playAt - 9000 : 0;
       // Joined: a second identical send rides along with the start already under way, and hears the same yes.
-      steps.push([0, { phase: 'awake' }], [120, { phase: 'sent' }], [2000, { phase: 'player' }], [playAt, { phase: 'playing' }], [playAt + 200, { ok: true, token: tokens[0] || '', ...(kind === 'joined' ? { joined: true } : {}) }]);
+      steps.push([old ? d : 0, { phase: 'awake' }], [120 + d, { phase: 'sent' }], [2000 + d, { phase: 'player' }], [playAt, { phase: 'playing' }], [playAt + 200, { ok: true, token: tokens[0] || (b.pick ? 's0' : ''), ...(b.pick ? { description: 'Picked by the Mac (1080p)' } : {}), ...(kind === 'joined' ? { joined: true } : {}) }]);
     }
     // Not answering: not a byte for 2 s, then the start as usual.
     const delay = kind === 'offline' ? 2000 : 0;
-    const finish = v => { if (v.ok) { st.result = 'ok'; } else if (v.error) { st.result = v.error; } if (v.ok || v.error) st.endedAt = Date.now(); if (v.phase) st.phase = v.phase; if (v.phase === 'retry') st.token = tokens[v.n] || st.token; };
-    if (!/ndjson/.test(q.headers.accept || '')) {
+    const finish = v => { if (v.ok) { st.result = 'ok'; } else if (v.error) { st.result = v.error; } if (v.ok || v.error) st.endedAt = Date.now(); if (v.phase) st.phase = v.phase; if (v.phase === 'playing') note('plays', { at: Date.now() }); if (v.ok || v.error) note('start-ended', { at: Date.now(), result: v.ok ? 'ok' : v.error }); if (v.phase === 'retry') st.token = tokens[v.n] || st.token; };
+    if (!ndjson) {
       const last = steps[steps.length - 1];
       return setTimeout(() => { steps.forEach(([, v]) => finish(v)); json(last[1]); }, delay + last[0]);
     }
-    setTimeout(() => {
-      s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' });
-      steps.forEach(([at, v]) => setTimeout(() => {
-        finish(v);
-        s.write(JSON.stringify({ ...v, at: Date.now() - begun }) + '\n');
-        if (v.ok || v.error) s.end();
-      }, at));
-    }, delay);
+    // The start, on its own clock: whoever is listening (this send, unless its answer is lost; and any that join) hears
+    // each step, and stop-playing ends it.
+    const fl = tvFlickStart.flight = { ended: false, begun: false, answer: null, timers: [], outs: new Set(lost ? [] : [s]) };
+    // The patched bridge's first word, in one trip's time.
+    if (says && !lost) { head(); s.write(JSON.stringify({ phase: 'got', at: 0 }) + '\n'); }
+    for (const [at, v] of steps) fl.timers.push(setTimeout(() => {
+      if (fl.ended) return;
+      finish(v); fl.begun = true;
+      for (const o of fl.outs) { try { if (o === s) head(); o.write(JSON.stringify({ ...v, ...(fl.joined && v.ok ? { joined: true } : {}), at: Date.now() - begun }) + '\n'); if (v.ok || v.error) o.end(); } catch {} }
+      if (v.ok || v.error) { fl.ended = true; fl.answer = v; fl.outs.clear(); }
+    }, at + delay));
   });
   return false;
 }
@@ -1291,12 +1627,12 @@ function tvReal(q, s, path, query, json) {
   const ABOUT = tvReal.long
     ? 'A made-up comedy about a made-up family who run the last hardware shop in a valley that keeps flooding. Each season follows one winter: the river rises, the shop moves its stock upstairs, and someone in the family falls for someone they should not. Nobody in it is real, and none of it happened, but it goes on long enough to need a More.'
     : 'A made-up comedy about a made-up family.';
-  const show = { title: NAME, subtitle: 'S2 E3', art: tvBase + '/poster.png', id: 'tt1234567', kind: 'series', progress: 0.1, about: ABOUT };
+  const show = { title: NAME, subtitle: 'S2 E3', art: posterFor(NAME), id: 'tt1234567', kind: 'series', progress: 0.1, about: ABOUT };
   const home = { rows: [
-    { title: 'Continue watching', items: [show, { title: 'A Long Film', subtitle: '88 min left', art: tvBase + '/poster.png', id: 'tt7654321', kind: 'movie', progress: 0.3, about: 'A made-up film.' }] },
-    { title: 'Popular movies', items: ['Heat', 'Night Harbour'].map((title, n) => ({ title, subtitle: '1995 · ★ 8.3', art: tvBase + '/poster.png', id: 'tt76543' + n, kind: 'movie', about: 'A made-up film.' })) },
-    { title: 'Popular series', items: [NAME, 'Quiet Valley', 'Paper Town'].map((title, n) => ({ title, subtitle: '2004 · ★ 8.7', art: tvBase + '/poster.png', id: n ? 'tt12345' + n : 'tt1234567', kind: 'series', about: 'A made-up series.' })) },
-    { title: 'New and notable', items: [{ title: 'Late Train', subtitle: '2025', art: tvBase + '/poster.png', id: 'tt7654399', kind: 'movie', about: 'A made-up film.' }] },
+    { title: 'Continue watching', items: [show, { title: 'A Long Film', subtitle: '88 min left', art: posterFor('A Long Film'), id: 'tt7654321', kind: 'movie', progress: 0.3, about: 'A made-up film.' }] },
+    { title: 'Popular movies', items: ['Heat', 'Night Harbour'].map((title, n) => ({ title, subtitle: '1995 · ★ 8.3', art: posterFor(title), id: 'tt76543' + n, kind: 'movie', about: 'A made-up film.' })) },
+    { title: 'Popular series', items: [NAME, 'Quiet Valley', 'Paper Town'].map((title, n) => ({ title, subtitle: '2004 · ★ 8.7', art: posterFor(title), id: n ? 'tt12345' + n : 'tt1234567', kind: 'series', about: 'A made-up series.' })) },
+    { title: 'New and notable', items: [{ title: 'Late Train', subtitle: '2025', art: posterFor('Late Train'), id: 'tt7654399', kind: 'movie', about: 'A made-up film.' }] },
   ] };
   if (path === '/api/tv/status') {
     r.asks++;
@@ -1304,15 +1640,17 @@ function tvReal(q, s, path, query, json) {
     if (t >= 30 && (t < 35 || tvReal.hold) && !r.back) { v.online = false; delete v.music; return late(400, () => json(v)); }
     v.app = 'com.stremio.one';
     // Mint's session stays listed, paused, after a film has started over it.
-    v.music = { title: 'A Paused Song', artist: 'Some Band', album: 'Some Album', art: tvBase + '/art.png', playing: false, position: 61000, duration: 214000, sampledAt: now - 600000 };
-    const session = { pkg: 'com.stremio.one', playing: r.playing, description: [NAME + ' - S02E03 - The Third One'], position: Math.max(0, Math.round(here())), sampledAt: now, canSeek: true, art: tvBase + '/poster.png', show: NAME, season: 2, episode: 3, episodeTitle: 'The Third One' };
+    v.music = { title: 'A Paused Song', artist: 'Some Band', album: 'Some Album', art: artFor('A Paused Song'), playing: false, position: 61000, duration: 214000, sampledAt: now - 600000 };
+    // The episode a throw has put on, from when it plays (r35), else the third.
+    const [se, ep] = r.thrown || [2, 3], two = n => String(n).padStart(2, '0');
+    const session = { pkg: 'com.stremio.one', playing: r.playing, description: [NAME + ` - S${two(se)}E${two(ep)} - ` + (ep === 3 ? 'The Third One' : 'Episode ' + ep)], position: Math.max(0, Math.round(here())), sampledAt: now, canSeek: true, art: posterFor(NAME), show: NAME, season: se, episode: ep, episodeTitle: ep === 3 ? 'The Third One' : 'Episode ' + ep };
     if (r.seeked || tvReal.known) session.duration = REAL_MS; else if (t >= 20) session.duration = CATALOGUE_MS;
     v.session = session;
     return late(r.asks % 7 === 0 ? 2000 : 300 + Math.round(Math.random() * 600), () => json(v));
   }
   // The series lookup takes a few seconds, as the real catalogue can, so ⏭ pressed before it's in shows its light (r21).
   if (path === '/api/tv/stremio-meta') {
-    const eps = [1, 2, 3, 4].flatMap(n => [1, 2, 3].map(season => ({ id: 'tt1234567:' + season + ':' + n, season, episode: n, name: n % 2 ? 'Episode ' + n : 'Episode ' + n + ': The One Where Everybody Finally Comes Home for the Long Weekend', thumb: tvBase + '/still.png', runtime: 21 + (n % 3), overview: 'A made-up afternoon goes sideways when the family visits.' })));
+    const eps = [1, 2, 3, 4].flatMap(n => [1, 2, 3].map(season => ({ id: 'tt1234567:' + season + ':' + n, season, episode: n, name: n % 2 ? 'Episode ' + n : 'Episode ' + n + ': The One Where Everybody Finally Comes Home for the Long Weekend', thumb: stillFor(season * 100 + n), runtime: 21 + (n % 3), overview: 'A made-up afternoon goes sideways when the family visits.' })));
     return late(3000, () => json({ about: ABOUT, episodes: eps }));
   }
   if (path === '/api/tv/stremio' || (path === '/api/tv/discover' && !query.get('genre'))) {
@@ -1348,7 +1686,8 @@ function tvReal(q, s, path, query, json) {
     // As the real box: the episode playing is stopped and the stream starts over from 0:00 about 12 s later.
     const steps = [[800, { phase: 'awake' }], [1400, { phase: 'opening' }], [7100, { phase: 'player' }], [12000, { phase: 'playing' }], [12400, { ok: true }]];
     r.playing = false; r.pos = 0; r.posAt = Date.now(); r.seeked = false;
-    setTimeout(() => { r.playing = true; r.pos = 0; r.posAt = Date.now(); }, 12000);
+    const put = /:(\d+):(\d+)$/.exec(String(b.video || ''));
+    setTimeout(() => { r.playing = true; r.pos = 0; r.posAt = Date.now(); if (put) r.thrown = [+put[1], +put[2]]; }, 11900);
     if (!/ndjson/.test(q.headers.accept || '')) return late(12400, () => json({ ok: true }));
     s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' });
     steps.forEach(([at, v]) => setTimeout(() => { s.write(JSON.stringify(v) + '\n'); if (v.ok) s.end(); }, at));

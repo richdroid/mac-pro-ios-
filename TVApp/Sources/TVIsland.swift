@@ -154,6 +154,10 @@ enum TVIsland {
     static func timing(_ st: inout TVIslandAttributes.ContentState, position: Double?, sampledAt: Double?, duration: Double?) {
         guard let p = position, let d = duration, d > 1000 else { return }
         let since = sampledAt.map { max(0, Date().timeIntervalSince1970 * 1000 - $0) } ?? 0
+        // Played past the length the Mac was given: that length was the show's usual running time, not this episode's
+        // (an 11 minute "runtime" on a 22 minute episode). No bar then, rather than one held at its end: held there, every
+        // reading moved the card's start by the time since the last and the card was re-sent each time (12-09).
+        if p + (st.playing ? since : 0) > d + 5000 { return }
         let at = min(p + (st.playing ? since : 0), d) / 1000
         st.progress = at / (d / 1000); st.length = d / 1000
         if st.playing { st.start = Date().addingTimeInterval(-at); st.end = st.start!.addingTimeInterval(d / 1000) }

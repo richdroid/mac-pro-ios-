@@ -26,7 +26,7 @@ private func glyphTint(_ app: String) -> Color {
     }
 }
 // The cover of what's on, carried in the activity: the poster, the video's still or the album. In its own shape where
-// there's room (a poster upright, an album square, a still wide, to 4:3 at most); cut square for the small island.
+// there's room (a poster upright, an album square, a still wide and whole); in a square's room for the small island.
 // Corners as the system's own covers have them, small, so it reads as a cover and never as an app's icon. With none,
 // the kind of thing on a quiet tile, the size a cover would be, never a loose glyph.
 // The cover as the card draws it: decoded at no more than the size it's shown at (the activity's own thumbnail is 168 px
@@ -49,17 +49,23 @@ struct IslandCover: View {
     let state: TVIslandAttributes.ContentState
     var height: CGFloat
     var square = false
-    // How wide a still may be for its height: 4:3 on the Lock Screen; square in the opened island, where the width is
-    // the name's (a video's name beside a 4:3 still and ⏯ was cut to "Every Frame a Painting:…").
-    var widest: CGFloat = 1.33
+    // How wide a still may be for its height: half as wide again on the Lock Screen; a square's width in the opened island,
+    // where the width is the name's (a video's name beside a 4:3 still and ⏯ was cut to "Every Frame a Painting:…").
+    // A wide still is shown whole, never cut to the room: cut to 4:3 or to a square it lost the lettering on it
+    // ("CK STLEY" for a video's title card). Where the room is narrower than the still, the still is shorter.
+    var widest: CGFloat = 1.5
     var body: some View {
         let radius: CGFloat = height >= 40 ? 6 : 5
         if let d = state.art, let i = IslandArt.image(d) {
-            let shape = i.size.width / max(i.size.height, 1)
+            let shape = i.size.width / max(i.size.height, 1), room = square ? 1 : widest
+            let wide = shape > room + 0.02
+            let w = height * (wide ? room : square ? 1 : max(shape, 0.66)), h = wide ? w / shape : height
+            let corner = h >= 40 ? radius : min(radius, 4)
             Image(uiImage: i).resizable().aspectRatio(contentMode: .fill)
-                .frame(width: height * (square ? 1 : min(max(shape, 0.66), widest)), height: height)
-                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 0.5) }
+                .frame(width: w, height: h)
+                .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 0.5) }
+                .frame(height: height)
                 .accessibilityHidden(true)
         } else {
             Image(systemName: glyph(state.app)).font(.system(size: height * (height < 30 ? 0.5 : 0.42), weight: .semibold)).foregroundStyle(glyphTint(state.app))
@@ -85,7 +91,11 @@ struct IslandTitles: View {
         // Whole, never cut: each on one line when they fit, else both wrap (to two lines at most).
         ViewThatFits(in: .horizontal) {
             titles(titleLines: 1, subLines: 1)
-            titles(titleLines: 2, subLines: 2)
+            // Two lines each, and past that the whole words that fit: never dots.
+            VStack(alignment: .leading, spacing: 2) {
+                WholeLines(text: state.title, font: .system(size: under ? 16 : 15, weight: .semibold), smaller: .system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                if under { WholeLines(text: state.subtitle, font: .system(size: 13), smaller: .system(size: 12)).foregroundStyle(.white.opacity(0.62)) }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -305,25 +315,25 @@ struct IslandSmallCover: View {
     var height: CGFloat
     var body: some View {
         IslandCover(state: state, height: height, square: true)
-            .opacity(!stale && !state.playing ? 0.4 : 1)
+            .opacity(!stale && !state.playing ? 0.6 : 1)
             .accessibilityValue(!stale && !state.playing ? "Paused" : "")
     }
 }
-// The small island, either side of the camera: the cover, and what it's doing. Playing, the time left, counting down
-// by itself; paused, nothing (the cover beside it is dimmed). Never a key's glyph: nothing here can be pressed, and "⏸"
-// read as a key. Out of date, the cover alone.
+// The small island, either side of the camera: the cover, and beside it a sound mark while it plays (paused: the cover
+// dimmed, no mark). No time here: a running clock takes whatever room the system gives and was cut to "6:1" (Richard, 12-04: "looks
+// retarded"; he is fine with the time and bar only in the opened island). Never a key's glyph: nothing here can be
+// pressed, and "⏸" read as a key (11-10). Out of date, the cover alone.
 struct IslandCompactTrailing: View {
     let state: TVIslandAttributes.ContentState
     let stale: Bool
     var body: some View {
+        // Paused, no mark: the dimmed cover says it, and a faint sound mark on a paused film said nothing (gate, 12-09).
         if stale || !state.playing { EmptyView() }
-        else if let a = state.start, let b = state.end, b > a {
-            // A running time takes all the room it's offered, so it's given exactly its own: "13:16" at 12 pt is 36 pt wide, and
-            // the 40 it had left "13:1(" cut on the glass (Richard, 2026-11-14: "look at the corner"). Whole, never cut.
-            Text(timerInterval: a...b, countsDown: true).font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(TVLook.accent)
-                .multilineTextAlignment(.trailing).lineLimit(1).minimumScaleFactor(0.8).frame(width: b.timeIntervalSince(a) >= 3600 ? 52 : 44, alignment: .trailing)
-        } else {
-            Image(systemName: "waveform").font(.system(size: 14, weight: .semibold)).foregroundStyle(TVLook.accent).accessibilityLabel("Playing")
+        else {
+            Image(systemName: "waveform").font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(TVLook.accent)
+                .frame(width: 24, height: 24)
+                .accessibilityLabel("Playing")
         }
     }
 }

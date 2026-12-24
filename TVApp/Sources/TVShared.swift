@@ -15,7 +15,7 @@ extension Image { init(tv i: NSImage) { self.init(nsImage: i) } }
 #endif
 
 struct TVStatus: Decodable, Equatable {
-    struct Music: Decodable, Equatable { let title: String; let artist: String; let album: String; let art: String; let playing: Bool; let position: Double; let duration: Double; let sampledAt: Double }
+    struct Music: Codable, Equatable { let title: String; let artist: String; let album: String; let art: String; let playing: Bool; let position: Double; let duration: Double; let sampledAt: Double }
     struct Session: Decodable, Equatable {
         let pkg: String; let playing: Bool; let description: [String]
         // Where it is when the Mac looked, in ms, and on the Mac's clock; how long it runs if known; whether it can jump.
@@ -89,12 +89,17 @@ struct TVStatus: Decodable, Equatable {
     var session: Session?
     var apps: [App]?
     var airplay: AirPlayState?
+    // A text field on the TV has its keyboard up (the bridge reads the box's input method): the phone's keyboard opens by
+    // itself (Richard, 12-02: "when the TV wants text, the phone keyboard opens by itself").
+    var text: Bool?
     // A stream start the Mac is running, and how the last one ended (for 30 s after), so the Remote can follow a start
     // even after the flick screen that sent it has closed. Both absent on a Mac from before.
     struct Start: Decodable, Equatable { var imdb: String?; var video: String?; var token: String?; var phase: String?; var since: Double? }
     struct LastStart: Decodable, Equatable { var result: String?; var token: String?; var at: Double? }
     var starting: Start?
     var lastStart: LastStart?
+    // This Mac writes "got" the moment a throw arrives (bridge patch 1223). Absent from one that doesn't.
+    var got: Bool?
     // Sound coming from the phone. Anything but music stays out of Mint.
     struct AirPlayState: Decodable, Equatable {
         var active: Bool
@@ -268,6 +273,13 @@ enum TVBridge {
     struct DidNotStart: Error {}
     // An `again` about a send the Mac never saw: the first try was lost on the way, so it can go once as itself.
     struct Unseen: Error {}
+    // The start was given up on the TV because another app came up over it twice; and a throw whose title has no streams.
+    struct Covered: Error {}
+    // Asked how a throw went, the Mac says that start is long over and starts nothing (`over`, bridge patch F13).
+    struct Over: Error {}
+    struct NoStreams: Error {}
+    // The Mac answered and the TV did not (or would not): the Mac's own reason, e.g. tv-offline, tv-link, tv-slow.
+    struct TVDown: Error { let reason: String }
     // Too busy to answer in time. Asking again usually works.
     struct Slow: Error {}
     @discardableResult
@@ -285,6 +297,7 @@ enum TVBridge {
             throw retry ? Slow() as Error : Gone()
         }
         if code == 422, (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["failed"] as? String == "start" { throw DidNotStart() }
+        if code == 502 || code == 504 { throw TVDown(reason: (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["reason"] as? String ?? "tv-no-answer") }
         guard code == 200 else { throw TVIntentError.noAnswer }
         return d
     }

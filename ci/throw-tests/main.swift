@@ -1,0 +1,230 @@
+import Foundation
+import CoreGraphics
+
+// The throw's arithmetic, run on its own (warden, 12-23, call 5b): TVApp/Sources/TVThrow.swift and TVLanding.swift compiled with this
+// file alone, on the Mac that builds the app.   swiftc TVApp/Sources/TVThrow.swift TVApp/Sources/TVLanding.swift ci/throw-tests/main.swift -o /tmp/throw-tests
+// What it proves: the flight's length over 400 to 4,000 pt/s (never longer when he throws faster, held to 0.16 and
+// 0.45 s, the whole card past the top edge, worked out the same every time it is asked), and the finger's speed as the
+// sampler reads it at 2,000 pt/s. What it cannot: his own thumb, and how the flight is drawn.
+var failed = 0, passed = 0
+func check(_ ok: Bool, _ what: String) { if ok { passed += 1 } else { failed += 1; print("FAIL " + what) } }
+func near(_ a: Double, _ b: Double, _ tol: Double) -> Bool { abs(a - b) <= tol }
+// From the release to the card taken away: the flight, and the frame its last place is on the screen.
+func whole(_ f: ThrowFlight) -> Double { f.dur + ThrowRules.lastFrame }
+
+// The card where a throw leaves it: screens and rests as in the four postures (points).
+struct Case { let name: String; let screen: CGSize; let card: CGSize; let center: CGPoint; let scale: CGFloat }
+let cases = [
+    Case(name: "folded, page card", screen: CGSize(width: 420, height: 912), card: CGSize(width: 187, height: 280), center: CGPoint(x: 210, y: 300), scale: 0.9),
+    Case(name: "upright open, page card low", screen: CGSize(width: 884, height: 1200), card: CGSize(width: 260, height: 390), center: CGPoint(x: 442, y: 760), scale: 0.95),
+    // As logged in r34's films: the page's card let go at the lip's height, and a shelf's poster from the foot of the screen.
+    Case(name: "upright, flick-upright", screen: CGSize(width: 669, height: 951), card: CGSize(width: 260, height: 390), center: CGPoint(x: 334, y: 113), scale: 0.72),
+    Case(name: "upright, shelf-throw", screen: CGSize(width: 669, height: 951), card: CGSize(width: 126, height: 189), center: CGPoint(x: 82, y: 514), scale: 0.93),
+    Case(name: "upright, a big card thrown low", screen: CGSize(width: 669, height: 951), card: CGSize(width: 368, height: 552), center: CGPoint(x: 334, y: 700), scale: 1.03),
+    Case(name: "flat, shelf poster", screen: CGSize(width: 1200, height: 884), card: CGSize(width: 120, height: 180), center: CGPoint(x: 300, y: 420), scale: 1.0),
+    Case(name: "sideways, stream row", screen: CGSize(width: 912, height: 420), card: CGSize(width: 380, height: 64), center: CGPoint(x: 456, y: 250), scale: 1.0),
+    Case(name: "in the lip already", screen: CGSize(width: 420, height: 912), card: CGSize(width: 187, height: 280), center: CGPoint(x: 210, y: 40), scale: 0.7),
+]
+for c in cases {
+    var last = Double.infinity
+    var sawMin = false, sawMax = false
+    for speed in stride(from: 400.0, through: 4000.0, by: 50.0) {
+        let v = CGSize(width: 0, height: -speed)
+        let off = CGSize(width: 0, height: -120)
+        let f = ThrowRules.flight(v: v, center: c.center, offset: off, card: c.card, scale: c.scale, tilt: 0, top: 0)
+        check(f.dur <= last + 1e-12, "\(c.name): a faster throw is never a longer flight (\(speed) pt/s: \(f.dur) after \(last))")
+        last = f.dur
+        check(whole(f) >= ThrowRules.flightMin - 1e-12 && whole(f) <= ThrowRules.flightMax + 1e-12, "\(c.name): \(speed) pt/s flies \(f.dur) s, outside 0.16 to 0.45")
+        if near(whole(f), ThrowRules.flightMin, 1e-12) { sawMin = true }
+        if near(whole(f), ThrowRules.flightMax, 1e-12) { sawMax = true }
+        let way = c.center.y + ThrowRules.halfHeight(c.card, scale: c.scale * ThrowRules.endScale, tilt: 0)
+        // The distance over his speed (never under the floor), opened at 1.3 times its average, then held to the limits.
+        let want = min(ThrowRules.flightMax, max(ThrowRules.flightMin, 1.3 * Double(max(40, f.dist - ThrowRules.clear(CGFloat(speed), way: way) + 16)) / max(speed, Double(ThrowRules.floorSpeed))))
+        check(near(whole(f), want, 1e-9), "\(c.name): \(speed) pt/s takes the distance over the speed (\(whole(f)) against \(want))")
+        check(Double(f.speed) == speed, "\(c.name): the speed kept is the one he let go at")
+        // The whole card is past the display's top at the end, by its own numbers, and is said to be.
+        let endY = c.center.y + (f.to.height - off.height)
+        let edge = endY + ThrowRules.halfHeight(c.card, scale: c.scale * ThrowRules.endScale, tilt: f.spin)
+        check(edge < 0 && abs(edge - f.bottom) < 0.01, "\(c.name): \(speed) pt/s ends with the card off the top (its bottom edge at \(edge), said \(f.bottom))")
+        // Told gone when it goes: its edge at the top at that moment, a hair before the end, and moving.
+        let k = ThrowRules.along(f.off / f.dur)
+        let then = c.center.y + (f.to.height - off.height) * k + ThrowRules.halfHeight(c.card, scale: c.scale * (1 - (1 - ThrowRules.endScale) * k), tilt: f.spin * k)
+        check(abs(then) < 0.5 && f.off <= f.dur && f.off > f.dur * 0.4, "\(c.name): \(speed) pt/s is off the top when the TV is told it is (\(then) pt at \(f.off) of \(f.dur) s)")
+        let pace = Double(f.dist) * (ThrowRules.along(min(1, f.off / f.dur + 0.01)) - ThrowRules.along(f.off / f.dur - 0.01)) / 0.02 / f.dur
+        check(pace > 150, "\(c.name): \(speed) pt/s, still moving as it goes (\(pace) pt/s)")
+        // A frame held just before the end (r37's stood 37 and 39 ms, then the card was taken away): what stands in it is past the
+        // edge already. (50 ms at the speeds his thumb and the films' finger have let go at, 250 to 1,300 pt/s; two
+        // frames at any.)
+        func edgeAt(_ t: Double) -> CGFloat {
+            let k = ThrowRules.along(max(0, t) / f.dur)
+            return c.center.y + (f.to.height - off.height) * k + ThrowRules.halfHeight(c.card, scale: c.scale * (1 - (1 - ThrowRules.endScale) * k), tilt: 0)
+        }
+        check(edgeAt(f.dur - 0.034) < 0, "\(c.name): \(speed) pt/s, two frames before the end the card is over the edge (\(edgeAt(f.dur - 0.034)))")
+        if speed <= 1500 && whole(f) > 0.2 { check(edgeAt(f.dur - 0.05) < 0, "\(c.name): \(speed) pt/s, and 50 ms before it (\(edgeAt(f.dur - 0.05)))") }
+        // No slower than r37's flight anywhere on the screen: 16 pt past the edge in the same time to its being taken away.
+        let was = whole(f), rise = c.center.y + ThrowRules.halfHeight(c.card, scale: c.scale * ThrowRules.endScale, tilt: 0) + 16
+        for i in 1...8 {
+            let t = f.dur * Double(i) / 8, k = ThrowRules.along(t / was)
+            let then = c.center.y - max(40, rise) * k + ThrowRules.halfHeight(c.card, scale: c.scale * (1 - (1 - ThrowRules.endScale) * k), tilt: 0)
+            check(edgeAt(t) <= then + 0.01, "\(c.name): \(speed) pt/s, never behind r37's flight (\(edgeAt(t)) against \(then) at \(t) s)")
+        }
+        // To the old edge (82, the root view's top under the upright bar), the same throw stops in sight, and shows as that.
+        let old = ThrowRules.flight(v: v, center: c.center, offset: off, card: c.card, scale: c.scale, tilt: 0, top: 82)
+        // (Not the hardest throws: they are flown farther past the edge than 82 pt.)
+        if ThrowRules.clear(CGFloat(speed), way: way) < 82 { check(old.bottom > 0, "\(c.name): flown to 82, the card's bottom edge is still on the screen (\(old.bottom))") }
+        // Asked twice, the same answer: what the send tells the TV (asked in the release) is what the hand then flies.
+        let again = ThrowRules.flight(v: v, center: c.center, offset: off, card: c.card, scale: c.scale, tilt: 0, top: 0)
+        check(again == f, "\(c.name): the same release gives the same flight")
+    }
+    print(String(format: "%@: 400 pt/s %.3f s, 1100 %.3f, 2000 %.3f, 2400 %.3f, 4000 %.3f", c.name,
+                 ThrowRules.flight(v: CGSize(width: 0, height: -400), center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0).dur,
+                 ThrowRules.flight(v: CGSize(width: 0, height: -1100), center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0).dur,
+                 ThrowRules.flight(v: CGSize(width: 0, height: -2000), center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0).dur,
+                 ThrowRules.flight(v: CGSize(width: 0, height: -2400), center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0).dur,
+                 ThrowRules.flight(v: CGSize(width: 0, height: -4000), center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0).dur) + (sawMin ? " (reaches the 0.16 floor)" : "") + (sawMax ? " (reaches the 0.45 cap)" : ""))
+}
+// Under the floor speed every throw flies as the floor's: a card let go nearly still still leaves briskly.
+do {
+    let c = cases[1]
+    let slow = ThrowRules.flight(v: CGSize(width: 0, height: -400), center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0)
+    let floor = ThrowRules.flight(v: CGSize(width: 0, height: -ThrowRules.floorSpeed), center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0)
+    check(slow.dur == floor.dur, "400 pt/s flies as the floor speed does")
+}
+// The lean: his own line, never more than 35 degrees, and the card still clears the top.
+for lean in [-2.0, -0.7, -0.3, 0.0, 0.3, 0.7, 2.0] {
+    let c = cases[0], speed = 2000.0
+    let v = CGSize(width: lean * speed / (1 + lean * lean).squareRoot(), height: -speed / (1 + lean * lean).squareRoot())
+    let f = ThrowRules.flight(v: v, center: c.center, offset: .zero, card: c.card, scale: c.scale, tilt: 0, top: 0)
+    check(abs(f.lean) <= ThrowRules.maxLean + 1e-9, "lean \(lean) is held to 35 degrees (\(f.lean))")
+    check(near(Double(f.lean), max(-0.7, min(0.7, lean)), 1e-6), "lean \(lean) is his own line up to the limit (\(f.lean))")
+    check(abs(f.spin) <= ThrowRules.maxSpin, "the turn is held to 14 degrees")
+    check(f.bottom < 0, "leaning \(lean) and turned \(f.spin) degrees, the whole card is off the top (\(f.bottom))")
+    check(whole(f) >= ThrowRules.flightMin - 1e-12 && whole(f) <= ThrowRules.flightMax + 1e-12, "a leaning throw is held to the same limits")
+}
+// A release not going up (still, sideways, down) is flown straight up.
+for v in [CGSize.zero, CGSize(width: 900, height: 0), CGSize(width: 0, height: 300), CGSize(width: 100, height: -40)] {
+    check(ThrowRules.flight(v: v, center: cases[0].center, offset: .zero, card: cases[0].card, scale: 1, tilt: 0, top: 0).lean == 0, "a release at \(v) has no lean")
+}
+
+// The finger's speed as the sampler reads it. Made-up touches, straight up at 2,000 pt/s.
+func track(hz: Double, speed: Double, for seconds: Double, then extra: [(Double, CGPoint)] = []) -> VelocityTrack {
+    var t = VelocityTrack(), n = Int((seconds * hz).rounded())
+    for i in 0...n { let at = Double(i) / hz; t.add(CGPoint(x: 200, y: 700 - speed * at), at: 10 + at) }
+    let end = 10 + Double(n) / hz, y = 700 - speed * Double(n) / hz
+    for (dt, d) in extra { t.add(CGPoint(x: 200 + d.x, y: y + d.y), at: end + dt) }
+    return t
+}
+for hz in [60.0, 120.0, 240.0] {
+    let v = track(hz: hz, speed: 2000, for: 0.15).velocity
+    check(near(Double(v.height), -2000, 20) && abs(v.width) < 1, "\(Int(hz)) Hz touches at 2,000 pt/s read as 2,000 (\(v.height))")
+}
+for speed in [400.0, 1100.0, 2400.0, 4000.0] {
+    let v = track(hz: 120, speed: speed, for: 0.12).velocity
+    check(near(Double(v.height), -speed, speed * 0.01), "120 Hz touches at \(Int(speed)) pt/s read as that (\(v.height))")
+}
+do {
+    // A short flick: 50 ms of travel is enough to be read at its speed.
+    let v = track(hz: 120, speed: 2000, for: 0.05).velocity
+    check(near(Double(v.height), -2000, 20), "a 50 ms flick at 2,000 pt/s reads as 2,000 (\(v.height))")
+    // One touch, or two inside 8 ms, say nothing (no speed made up from a single sample).
+    var one = VelocityTrack(); one.add(CGPoint(x: 0, y: 0), at: 1)
+    check(one.velocity == .zero, "one touch has no speed")
+    one.add(CGPoint(x: 0, y: -40), at: 1.004)
+    check(one.velocity == .zero, "two touches 4 ms apart have no speed")
+    // Thrown, then held still for a tenth of a second before the lift: that is a card let go still.
+    let held = track(hz: 120, speed: 2000, for: 0.1, then: (1...12).map { (Double($0) / 120, CGPoint.zero) }).velocity
+    check(abs(held.height) < 1, "moved at 2,000 pt/s then held still 100 ms reads as still (\(held.height))")
+    // Only the last 80 ms count: slow for a while, then fast, reads fast.
+    var t = VelocityTrack()
+    for i in 0...24 { t.add(CGPoint(x: 0, y: 700 - 100 * Double(i) / 120), at: Double(i) / 120) }
+    for i in 1...12 { t.add(CGPoint(x: 0, y: 680 - 2000 * Double(i) / 120), at: 0.2 + Double(i) / 120) }
+    check(near(Double(t.velocity.height), -2000, 260), "slow, then 100 ms at 2,000 pt/s reads near 2,000 (\(t.velocity.height))")
+    t.reset(); check(t.velocity == .zero, "reset forgets")
+}
+// The build's forced speed: along his own line, only for a release going up, and off when not asked for.
+do {
+    let f = ThrowRules.forced(CGSize(width: 30, height: -300), to: 2400)
+    check(near(Double(hypot(f.width, f.height)), 2400, 0.001) && near(Double(f.width / f.height), 30.0 / -300.0, 1e-9), "forced to 2,400 pt/s along its own line")
+    check(ThrowRules.forced(CGSize(width: 30, height: -300), to: 0) == CGSize(width: 30, height: -300), "no forcing unless asked")
+    check(ThrowRules.forced(CGSize(width: 0, height: 200), to: 2400) == CGSize(width: 0, height: 200), "a release going down is left alone")
+    check(ThrowRules.forced(.zero, to: 2400) == .zero, "a tap is left alone")
+    check(ThrowRules.forcedSpeed == 0, "never forced outside the build's films")
+}
+// The landing (round 34): on the Mac's word when that word is about this throw, never on one that isn't. Times in ms.
+do {
+    let thrown = 1_000_000.0
+    func says(_ w: LandRule.Word, _ t: String? = "s0") -> LandRule.Verdict { LandRule.judge(w, token: t, since: thrown, now: thrown + 4000) }
+    check(says(.line) == .land, "the throw's own line: it lands on the word")
+    check(says(.line, "") == .land, "and when the Mac picked the stream")
+    check(says(.reading) == .land, "a reading that names it lands it")
+    check(says(.again(stepped: true)) == .land, "joined a start still running: its word is this throw's")
+    check(says(.again(stepped: false)) == .readFirst, "an old answer said again: the TV is asked before anything is felt")
+    check(says(.lastStart(token: "s0", at: thrown + 3200, startingNow: false)) == .readFirst, "the Mac's status: this start did play, some time in the last half minute; whether it does now is the TV's to say")
+    check(says(.lastStart(token: "s0", at: thrown - 5000, startingNow: false)) == .ignore, "the film before it, under the same token, is not this one")
+    check(says(.lastStart(token: "s0", at: thrown - 5000, startingNow: true)) == .ignore, "nor while this one is starting")
+    check(says(.lastStart(token: "s0", at: thrown + 1, startingNow: true)) == .ignore, "nothing has landed while the Mac says it is starting")
+    check(says(.lastStart(token: "s1", at: thrown + 3200, startingNow: false)) == .ignore, "another stream's ending is not this one's")
+    check(says(.lastStart(token: "s0", at: nil, startingNow: false)) == .ignore, "an ending with no time says nothing about when")
+    check(says(.lastStart(token: nil, at: thrown + 3200, startingNow: false)) == .readFirst, "an ending with no token: the TV is asked")
+    check(says(.lastStart(token: "s4", at: thrown + 3200, startingNow: false), "") == .readFirst, "a pick's ending names a token this phone never had: the TV is asked")
+}
+// Heard long after the throw (the phone back out of his pocket): never a landing.
+do {
+    let thrown = 1_000_000.0, hours = thrown + 3 * 3_600_000
+    let words: [LandRule.Word] = [.line, .reading, .again(stepped: true), .again(stepped: false), .lastStart(token: "s0", at: thrown + 3200, startingNow: false)]
+    for w in words { check(LandRule.judge(w, token: "s0", since: thrown, now: hours) == .old, "three hours on, \(w) is old news") }
+    check(LandRule.judge(.line, token: "s0", since: thrown, now: thrown + 95_000) == .land, "the slowest start there is still lands")
+    check(LandRule.judge(.lastStart(token: "s1", at: thrown + 3200, startingNow: false), token: "s0", since: thrown, now: hours) == .ignore, "another's ending stays another's")
+}
+// What the phone may send for a throw after its first send.
+do {
+    check(AgainRule.maySend(age: 0, startingThere: false) && AgainRule.maySend(age: 100, startingThere: false), "a young throw is asked about, and sent again if it was lost")
+    check(!AgainRule.maySend(age: 100.5, startingThere: false) && !AgainRule.maySend(age: 3 * 3600, startingThere: false), "an old one never starts anything")
+    check(AgainRule.maySend(age: 3 * 3600, startingThere: true), "unless the Mac is starting that very thing now: it is joined")
+    check(!AgainRule.maySend(age: -5, startingThere: false), "a clock set back is no proof of youth")
+    check(AgainRule.oldYes(playsNow: true, endedBeforeAct: false, switching: false) == .land, "an old yes over a film that plays: it landed")
+    check(AgainRule.oldYes(playsNow: false, endedBeforeAct: true, switching: false) == .sendAsNew, "an earlier start's answer: this throw is a start of its own")
+    check(AgainRule.oldYes(playsNow: false, endedBeforeAct: false, switching: false) == .end, "this throw's own start, and he has left it: over, and nothing felt")
+    check(AgainRule.oldYes(playsNow: true, endedBeforeAct: true, switching: true) == .sendAsNew, "another stream asked for, an earlier start's answer: the film playing is the old stream")
+    // Which start an old answer is of, by the Mac's word for when, its status, or nothing.
+    func before(ago: Double? = nil, at: Double? = nil, act: Double, pressed: Bool = false) -> Bool { AgainRule.endedBeforeAct(ago: ago, endedAt: at, act: 1000 - act, now: 1000, pressed: pressed) }
+    check(!before(ago: 37, act: 40) && before(ago: 60, act: 5), "by the Mac's own word for how long ago")
+    check(!before(at: 970, act: 40) && before(at: 950, act: 5), "by its status")
+    check(before(act: 5) && !before(act: 40) && before(act: 40, pressed: true), "by neither: over 30 s ago, so before a young act; a press is never refused")
+}
+// The episode the TV has on, and a start's line.
+do {
+    check(EpisodeRule.isOn(said: (1, 3), asked: (1, 3), listed: false), "the reading's own number decides")
+    check(!EpisodeRule.isOn(said: (1, 3), asked: (1, 2), listed: true), "over the looked-up series")
+    check(EpisodeRule.isOn(said: nil, asked: (1, 2), listed: true) && !EpisodeRule.isOn(said: nil, asked: (1, 2), listed: nil), "which is all there is without one")
+    check(EpisodeRule.line("S1 E12", is: (1, 12)) && !EpisodeRule.line("S1 E12", is: (1, 1)) && EpisodeRule.line("S1 E2 · Pilot", is: (1, 2)), "a start's line is the whole of its number")
+    check(EpisodeRule.number("tt1:2:15").map { $0 == (2, 15) } == true && EpisodeRule.number("tt1") == nil, "S2 E15 out of its id")
+}
+// The prepare: none from the release until the start has ended.
+do {
+    func may(out: Bool, failed: Bool = false, unheard: Bool = false, clear: Bool = false) -> Bool { PrepareRule.mayLeave(out: out, failed: failed, unheard: unheard, clearSince: clear) }
+    check(may(out: false), "nothing thrown: a card under his finger is readied")
+    check(!may(out: true), "a throw is out: none leaves")
+    check(may(out: true, failed: true), "the start has failed by the Mac's word: the next stream is readied")
+    check(may(out: false, failed: false), "it has landed or was called off: the next may go")
+    check(!may(out: true, failed: true, unheard: true), "the phone gave up without the Mac's word: the start may be running")
+    check(!may(out: false, unheard: true), "and still when the page has put the failed start away")
+    check(may(out: false, unheard: true, clear: true), "a reading since says nothing is starting: the next may go")
+}
+// A thrown row turns into the film's card early in the flight, whatever the flight is.
+for d in [ThrowRules.flightMin, 0.25, 0.35, ThrowRules.flightMax] {
+    let t = ThrowRules.turnTime(flight: d)
+    check(t <= d * 0.5 && t >= 0.06, "a \(d) s flight: the row is the card by half way (\(t) s)")
+}
+// A throw that failed with "Try again" on the lip: the page says nothing to do beside it.
+check(FailWords.page(unreached: false, tailscaleMissing: false) == nil && FailWords.page(unreached: true, tailscaleMissing: false) == nil && FailWords.page(unreached: false, tailscaleMissing: true) == nil,
+      "one failure, one instruction: the lip's")
+if let w = FailWords.page(unreached: true, tailscaleMissing: true) { check(!["flick", "again", "check", "try"].contains { w.lowercased().contains($0) }, "the page's one word beside it is a fact, not another thing to do (\(w))") } else { check(false, "Tailscale missing is said") }
+// A thrown row is the card from its first frame, in the card's own shape: taller than the row was, at least half its size, never over it.
+for (row, card) in [(CGSize(width: 387, height: 60), CGSize(width: 169, height: 254)), (CGSize(width: 340, height: 60), CGSize(width: 187, height: 280)), (CGSize(width: 600, height: 60), CGSize(width: 260, height: 390)),
+                    (CGSize(width: 340, height: 60), CGSize(width: 180, height: 101)), (CGSize(width: 340, height: 60), .zero)] {
+    let k = ThrowRules.cardFrom(row: row, card: card)
+    check(k >= 0.5 && k <= 1 && (card.height == 0 || k == 1 || card.height * k >= row.height * 1.6 - 0.01), "a \(Int(row.width)) pt row leaves as a card \(k) of its size")
+}
+print("\(passed) checks passed, \(failed) failed")
+exit(failed == 0 ? 0 : 1)

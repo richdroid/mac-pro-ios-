@@ -152,7 +152,7 @@ struct TitleInfoPage: View {
                 if ref?.type == "series", !episodes.isEmpty {
                     EpisodePicker(episodes: episodes, season: $season, current: resume?.id, currentLabel: resumeLabel,
                                   progress: resume?.id == resumeFrom?.stremioRef?.video ? resumeFrom?.progress : nil, info: seriesInfo,
-                                  choose: { e in model.tick(); FlickCardButton.tap(model, episodeItem(e), source); dismiss() },
+                                  choose: { e in model.tick(); FlickCardButton.tap(model, episodeItem(e), source, held: true, chosen: true); dismiss() },
                                   flickItem: { episodeItem($0) })
                         .padding(.horizontal, 22)
                 }
@@ -198,7 +198,7 @@ struct TitleInfoPage: View {
                 }
             }
         }
-        .background { Ambience() }
+        .background { Ambience(underLip: true) }
         // No title in the bar: the name is set large in the page. The bar keeps its Back.
         .navigationTitle(item.title).toolbar(removing: .title).navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
