@@ -269,6 +269,22 @@ private struct DotsLayer: UIViewRepresentable {
 }
 #endif
 
+// A song's name in the narrow room beside its cover: the largest size at which its longest word is whole. Folded,
+// "Northbound" stood there as "Northboun" and, under it, "d" (12-24).
+struct WholeWords: View {
+    let text: String
+    private var longest: String { text.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "/" }).map(String.init).max { $0.count < $1.count } ?? text }
+    private func at(_ size: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            // The room asked for is the longest word's, no more: the name itself wraps in whatever it is given.
+            Text(longest).font(.zune(size: size, .light)).lineLimit(1).fixedSize().hidden().accessibilityHidden(true)
+            Text(text).font(.zune(size: size, .light)).foregroundStyle(.white).lineLimit(4).minimumScaleFactor(0.7)
+                .frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+        }
+    }
+    var body: some View { ViewThatFits(in: .horizontal) { at(34); at(29); at(25); at(22); at(19); at(16) } }
+}
+
 struct NowHero: View {
     enum Layout { case column, wide, short, stage }
     let layout: Layout
@@ -450,7 +466,7 @@ struct NowHero: View {
             }
             // The heart beside the song's name (fable-audit-1209 fix 7): love from here, at once.
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(s.title).font(.zune(.largeTitle, .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
+                if heartUnder { WholeWords(text: s.title) } else { Text(s.title).font(.zune(.largeTitle, .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8) }
                 Spacer(minLength: 0)
                 if !heartUnder { LoveHeart(artist: s.artist, title: s.title, initial: Loves.told(s.artist, s.title, s.loved), ringed: true).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 } }
             }

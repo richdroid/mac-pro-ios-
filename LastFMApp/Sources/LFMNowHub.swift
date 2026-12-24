@@ -239,6 +239,24 @@ private struct WhenFigures {
             st.secs.map { (duration($0), "listening") },
         ].compactMap { $0 }
     }
+    // The artist's and the album's pane, as the song's: one grid, six facts, equal columns (12-24: four across and under them
+    // two and two, no column over another). What everyone plays and his share of it are the line under the grid.
+    static func six(_ mine: Int?, _ st: Story?, noun: String, listeners: Int?) -> [(String, String)] {
+        let st = st.flatMap { $0.plays > 0 ? $0 : nil }
+        return [
+            mine.map { (number($0), $0 == 1 ? "your play" : "your plays") },
+            st?.first.map { (dateShort($0), "first played") },
+            st?.last.map { (ago($0), "last played") },
+            st.flatMap { st in st.rank.map { ("#\(number($0))", "of your \(number(st.of)) \(noun)") } },
+            st?.secs.map { (duration($0), "listening") },
+            listeners.map { (compact($0), "listeners") },
+        ].compactMap { $0 }
+    }
+    @MainActor static func line(_ mine: Int?, plays: Int?) -> String? {
+        let part = mine.flatMap { m in share(m, of: Store.shared.profile?.playcount ?? 0) }.map { "\($0) of your scrobbles" }
+        let said = [part, plays.map { "\(compact($0)) plays on last.fm" }].compactMap { $0 }.joined(separator: " · ")
+        return said.isEmpty ? nil : said
+    }
 }
 
 struct SongStats: View {
@@ -304,14 +322,8 @@ struct ArtistStats: View {
         if let s = store.shown {
             let mine = HistorySync.shared.complete ? (stats.artistStory?.plays ?? stats.artist?.userPlays) : (stats.artist?.userPlays ?? stats.artistStory?.plays)
             StatsPage(title: s.artist, byline: stats.artist?.tags.prefix(3).joined(separator: " · "), open: .artist(s.artist)) {
-                BigFigures(items: [
-                    stats.artist?.listeners.map { (compact($0), "listeners") },
-                    stats.artist?.plays.map { (compact($0), "plays on Last.fm") },
-                    mine.map { (number($0), "your plays") },
-                    mine.flatMap { m in share(m, of: store.profile?.playcount ?? 0).map { ($0, "of your scrobbles") } },
-                ].compactMap { $0 }).padding(.horizontal, S.margin)
-                let when = WhenFigures.items(stats.artistStory, noun: "artists")
-                if !when.isEmpty { BigFigures(items: when, below: true).padding(.horizontal, S.margin) }
+                BigFigures(items: WhenFigures.six(mine, stats.artistStory, noun: "artists", listeners: stats.artist?.listeners)).padding(.horizontal, S.margin)
+                if let l = WhenFigures.line(mine, plays: stats.artist?.plays) { Text(l).font(.zune(.body)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).fixedSize(horizontal: false, vertical: true) }
                 if let st = stats.artistStory, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? Z.magenta, known: ArtStore.shared.palette(s.art) != nil) }
                 if let st = stats.artistStory, !st.top.isEmpty {
                     VStack(alignment: .leading, spacing: S.head) {
@@ -337,14 +349,8 @@ struct AlbumStats: View {
         if let s = store.shown, !s.album.isEmpty {
             let mine = HistorySync.shared.complete ? (stats.albumStory?.plays ?? stats.album?.userPlays) : (stats.album?.userPlays ?? stats.albumStory?.plays)
             StatsPage(title: s.album, byline: s.artist, open: .album(s.artist, s.album), by: .artist(s.artist)) {
-                BigFigures(items: [
-                    stats.album?.listeners.map { (compact($0), "listeners") },
-                    stats.album?.plays.map { (compact($0), "plays on Last.fm") },
-                    mine.map { (number($0), "your plays") },
-                    mine.flatMap { m in share(m, of: store.profile?.playcount ?? 0).map { ($0, "of your scrobbles") } },
-                ].compactMap { $0 }).padding(.horizontal, S.margin)
-                let when = WhenFigures.items(stats.albumStory, noun: "albums")
-                if !when.isEmpty { BigFigures(items: when, below: true).padding(.horizontal, S.margin) }
+                BigFigures(items: WhenFigures.six(mine, stats.albumStory, noun: "albums", listeners: stats.album?.listeners)).padding(.horizontal, S.margin)
+                if let l = WhenFigures.line(mine, plays: stats.album?.plays) { Text(l).font(.zune(.body)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).fixedSize(horizontal: false, vertical: true) }
                 if let tracks = stats.album?.tracks, !tracks.isEmpty {
                     let counts = Dictionary((stats.albumStory?.top ?? []).map { ($0.track.lowercased(), $0.plays) }) { a, _ in a }
                     let peak = max(counts.values.max() ?? 1, 1)
