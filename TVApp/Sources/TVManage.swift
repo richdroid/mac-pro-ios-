@@ -271,11 +271,8 @@ struct ManageAppsView: View {
         }
     }
     @Environment(\.paneLayout) private var panes
-    // Open flat: the list on the left, never one card across the fold; the way back to the automatic order and the
-    // note on the right, level with the list's top (gate 276, fifth pass).
-    func note(_ s: ManageState) -> String {
-        (s.canArrange ? "Tap Edit to drag apps into your order on the TV’s home screen, or to delete one. " : "Swipe an app to delete it from the TV. ") + "Locked apps are what this setup depends on."
-    }
+    // Open flat: the list on the left, never one card across the fold; the way back to the automatic order on the right,
+    // level with the list's top (gate 276, fifth pass). No note under it: it told him how Edit works ("No hint lines").
     var body: some View {
         Group {
             if panes {
@@ -289,7 +286,6 @@ struct ManageAppsView: View {
                                         // Its words' top on the list card's top (sixth pass: 14 pt lower), the 44 pt target below.
                                         .foregroundStyle(TVLook.accent).frame(minHeight: 44, alignment: .top)
                                 }
-                                Text(note(s)).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         .padding(.horizontal, 24).padding(.top, 4)
@@ -300,7 +296,7 @@ struct ManageAppsView: View {
         .summonsBar()
         .topShade().topFade()
         // The same wall as the rest of Settings, outside the fade's mask so its top isn't a black band.
-        .background { Ambience() }
+        .background { Ambience(underLip: true) }
         .navigationTitle("Apps on the TV").toolbar(removing: .title).navigationBarTitleDisplayMode(.inline)
         // Edit is the system's own item in the page's bar: on the Duo, in the side bar under Back (folded, and open in
         // landscape), in the top bar open in portrait. It sat in a glass capsule of this page's own at the foot (ruling
@@ -323,7 +319,7 @@ struct ManageAppsView: View {
         List {
             // On the page's own left line, with no hairlines round it, as its sibling pages set their names (gate B on r2:
             // 4 pt from the edge, boxed by separators).
-            Section { PageHeading("Apps on the TV").listRowSeparator(.hidden) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)).listSectionSeparator(.hidden)
+            Section { PageHeading("Apps on the TV").listRowSeparator(.hidden) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: panes ? 20 : 4, bottom: 0, trailing: 20)).listSectionSeparator(.hidden)
             if let s = store.state {
                 // An app can only move within its own row on the TV, so that's how they're grouped here.
                 ForEach(rows(s), id: \.self) { row in
@@ -355,8 +351,6 @@ struct ManageAppsView: View {
                         .foregroundStyle(TVLook.accent)
                         .listRowBackground(Color.clear)
                     }
-                } footer: {
-                    Text(note(s))
                 } }
             } else if store.failed {
                 ContentUnavailableView("Can’t reach the TV", systemImage: "wifi.exclamationmark", description: Text("Pull down to try again."))
@@ -374,9 +368,10 @@ struct ManageAppsView: View {
         // The page's name where the other pushed pages put theirs: the list's own room above its first section set it
         // about 23 pt lower (fourth pass).
         .contentMargins(.top, 0, for: .scrollContent)
-        // Open flat, the same 20 pt page inset as TV settings beside it, so sibling pages' titles and cards share an edge
-        // (sixth pass: 20 pt further left, the card's right edge on the hinge's band).
-        .contentMargins(.horizontal, panes ? 20 : 0, for: .scrollContent)
+        // The same 20 pt page inset as TV settings beside it, so sibling pages' titles and cards share an edge (sixth pass:
+        // open flat 20 pt further left, the card's right edge on the hinge's band). Upright too: with none, the rows ran
+        // edge to edge with no corners, the one Settings page not in rounded cards (r37).
+        .contentMargins(.horizontal, 20, for: .scrollContent)
         .listSectionSpacing(.compact)
     }
 }
@@ -461,7 +456,7 @@ struct ManageSettingsView: View {
         .summonsBar()
         .topShade().topFade()
         // The same wall as Settings and Connection, outside the fade's mask so its top isn't a black band.
-        .background { Ambience() }
+        .background { Ambience(underLip: true) }
         .navigationTitle("TV settings").toolbar(removing: .title).navigationBarTitleDisplayMode(.inline)
         .barPage()
         .refreshable { await store.load() }

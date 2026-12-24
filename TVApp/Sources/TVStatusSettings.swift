@@ -78,9 +78,9 @@ struct SettingsPages: ViewModifier {
                     case .root: TVSettingsPage()
                     case .box: BoxPage()
                     }
-                }.holdsWhileMoving("settings")
+                }.holdsWhileMoving("settings").keepsRoomUnderRemoteLip()
             }
-            .navigationDestination(for: AppsRoute.self) { _ in AppsPage().holdsWhileMoving("apps") }
+            .navigationDestination(for: AppsRoute.self) { _ in AppsPage().holdsWhileMoving("apps").keepsRoomUnderRemoteLip() }
             .navigationDestination(for: ManagePage.self) { page in
                 Group {
                     switch page {
@@ -88,7 +88,7 @@ struct SettingsPages: ViewModifier {
                     case .settings: ManageSettingsView(store: store)
                     case .connection: ConnectionView()
                     }
-                }.holdsWhileMoving("manage")
+                }.holdsWhileMoving("manage").keepsRoomUnderRemoteLip()
             }
             // For the build's film where touches can't reach: Settings pushed and popped, then TV settings, at a finger's pace.
             .onAppear {
@@ -130,7 +130,7 @@ struct BoxPage: View {
         DeviceTab()
             .summonsBar()
             .topShade()
-            .background { Ambience() }
+            .background { Ambience(underLip: true) }
             .navigationTitle("The TV").toolbar(removing: .title).navigationBarTitleDisplayMode(.inline)
             .barPage()
     }
@@ -184,7 +184,7 @@ struct TVSettingsPage: View {
         .summonsBar()
         .topShade().topFade()
         // The same wall as the pages opened from here, outside the fade's mask so its top isn't a black band.
-        .background { Ambience() }
+        .background { Ambience(underLip: true) }
         .navigationTitle("Settings").toolbar(removing: .title).navigationBarTitleDisplayMode(.inline)
         .barPage()
         // "open settings N ms" in the build's hitch log, from the gear's tap to the page's first frame (Page.push).

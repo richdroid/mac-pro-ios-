@@ -198,7 +198,7 @@ struct TitleInfoPage: View {
                 }
             }
         }
-        .background { Ambience() }
+        .background { Ambience(underLip: true) }
         // No title in the bar: the name is set large in the page. The bar keeps its Back.
         .navigationTitle(item.title).toolbar(removing: .title).navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)

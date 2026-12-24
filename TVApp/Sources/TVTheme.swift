@@ -8,7 +8,13 @@ import UIKit
 enum TVLook {
     static let accent = Color(hex: 0x3FE3E8)
     // "Can't reach the Mac": amber, calm, the same as the Chumby and Mac Pro apps say it. Red is for the TV itself down.
-    static let away = Color(hex: 0xE59A2E)
+    // A shade lighter than theirs (E59A2E): over this app's walls and cards that one stood at 3.5 to 4.1 to 1 with the walls
+    // as dark as they can go and still be the cover's colour; this stands at 4.7 or more (measured, tv-look-1223).
+    static let away = Color(hex: 0xFAB857)
+    // The grey of second lines and small figures: white at 75 %, which stands at 4.5 to 1 or more on any wall or card the
+    // app draws once the walls are under their ceiling (Soft). The system's secondary is about 50 %: 2.0 to 3.3 to 1 over
+    // a light cover (r37; Richard, 05-06: "also keep readibility in mind").
+    static let grey = Color.white.opacity(0.75)
     static let bannerTile = Color(hex: 0x3A4A52)
     static let bannerSize = CGSize(width: 142, height: 80)
     static let card: CGFloat = 22, banner: CGFloat = 12, gap: CGFloat = 12
@@ -22,6 +28,65 @@ extension Color { init(hex: UInt32) { self.init(red: Double(hex >> 16 & 255) / 2
 extension View {
     func tvCard(_ radius: CGFloat = TVLook.glass) -> some View {
         background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+}
+
+// Words over a picture's colours (Richard, 05-06: "also keep readibility in mind"; r37: grey words at 2.0 to 3.3 to 1 over
+// a light cover's wall). The walls are made from a cover's tiny copy and its colour; both are brought down by their own
+// brightness, to a ceiling under which white, the grey of second lines, the cyan and the amber all stand at 4.5 to 1 or
+// more. What is under the ceiling already (a dark cover) is left exactly as it is. Plain numbers on plain bytes, so the
+// same lines can be run and measured off the phone.
+enum Soft {
+    // The ceilings, as relative luminance (WCAG): the wall's colour wash, the wall's picture as drawn (at 55 %), and the
+    // blur behind a poster on the Remote, which carries the title and the artist.
+    static let wash = 0.05, wall = 0.042, behind = 0.085
+    // A shelf card's foot in its cover's colour, and a title page's ground (the cover's live blur at 45 %, measured by
+    // the cover's average, so with room for its lighter parts).
+    static let band = 0.075, ground = 0.035
+    static let groundOpacity = 0.45
+    static let wallOpacity = 0.55
+    static func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+    static func luminance(_ r: Double, _ g: Double, _ b: Double) -> Double { 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) }
+    // By how much a colour (0 to 1 a part, as drawn) is to be multiplied to come under the ceiling: 1 when it is already.
+    static func factor(_ r: Double, _ g: Double, _ b: Double, weight: Double = 1, cap: Double) -> Double {
+        let l = luminance(r * weight, g * weight, b * weight)
+        guard l > cap else { return 1 }
+        // Luminance goes roughly as the 2.4th power of what is drawn; one correction lands it on the ceiling.
+        var k = pow(cap / l, 1 / 2.4)
+        let l2 = luminance(r * weight * k, g * weight * k, b * weight * k)
+        if l2 > 0 { k *= pow(cap / l2, 1 / 2.4) }
+        return min(1, k)
+    }
+    // Every pixel of an RGBA picture brought under the ceiling, each by its own brightness.
+    static func calm(_ px: inout [UInt8], weight: Double, cap: Double) {
+        for i in stride(from: 0, to: px.count - 3, by: 4) {
+            let k = factor(Double(px[i]) / 255, Double(px[i + 1]) / 255, Double(px[i + 2]) / 255, weight: weight, cap: cap)
+            guard k < 1 else { continue }
+            px[i] = UInt8(Double(px[i]) * k); px[i + 1] = UInt8(Double(px[i + 1]) * k); px[i + 2] = UInt8(Double(px[i + 2]) * k)
+        }
+    }
+    // A real blur of an RGBA picture, in place: three box passes each way (near enough a Gaussian), the edges held. On a
+    // copy of a few dozen pixels a side it costs nothing, and stretched to the screen it has no shapes or steps left in
+    // it. The 16 pt copy stretched as it was kept the cover's shapes as soft blocks (r37, the Remote with a song).
+    static func blur(_ px: inout [UInt8], _ w: Int, _ h: Int, radius r: Int) {
+        guard r > 0, w > 1, h > 1, px.count >= w * h * 4 else { return }
+        var from = px.map(Double.init), to = from
+        func pass(_ count: Int, _ lines: Int, _ step: Int, _ lineStep: Int) {
+            for line in 0..<lines {
+                for c in 0..<3 {
+                    let base = line * lineStep + c
+                    var sum = 0.0
+                    for k in -r...r { sum += from[base + min(max(k, 0), count - 1) * step] }
+                    for i in 0..<count {
+                        to[base + i * step] = sum / Double(2 * r + 1)
+                        sum += from[base + min(i + r + 1, count - 1) * step] - from[base + max(i - r, 0) * step]
+                    }
+                }
+            }
+            swap(&from, &to)
+        }
+        for _ in 0..<3 { pass(w, h, 4, w * 4); pass(h, w, w * 4, 4) }
+        for i in 0..<(w * h) { for c in 0..<3 { px[i * 4 + c] = UInt8(min(255, max(0, from[i * 4 + c].rounded()))) } }
     }
 }
 
@@ -49,7 +114,7 @@ final class ImageStore {
         guard let rgb else { return nil }
         if let b = bands[url] { return b }
         let color = Self.bandColor(rgb)
-        bands[url] = color
+        bands[url] = color; averages[url] = rgb
         return color
         #else
         return nil
@@ -72,10 +137,52 @@ final class ImageStore {
         #endif
     }
     nonisolated static func bandColor(_ rgb: (Double, Double, Double)) -> Color {
-        let top = max(rgb.0, rgb.1, rgb.2, 0.01), k = 0.42 / top
+        // Its strongest part at 0.42, and then under the ceiling for a card's foot (Soft.band): at 0.42 a grey, green or
+        // yellow cover's band carried the card's second line at 3.6 to 1.
+        let top = max(rgb.0, rgb.1, rgb.2, 0.01)
+        var k = 0.42 / top
+        k *= Soft.factor(rgb.0 * k, rgb.1 * k, rgb.2 * k, cap: Soft.band)
         return Color(red: rgb.0 * k, green: rgb.1 * k, blue: rgb.2 * k)
     }
+    // A cover's average colour, kept with its band: how strongly a page may draw the cover's blur behind its words and
+    // stay under a ceiling (1 for a dark cover, less for a light one); nil until the cover has been measured.
+    private var averages: [URL: (Double, Double, Double)] = [:]
+    func strength(_ url: URL?, weight: Double, cap: Double) -> Double? {
+        guard let url, let a = averages[url] else { return nil }
+        return Soft.factor(a.0, a.1, a.2, weight: weight, cap: cap)
+    }
     func cachedBand(_ url: URL?) -> Color? { url.flatMap { bands[$0] } }
+    // A tiny copy made into what a wall or a poster's surround is drawn from: blurred smooth, then its light parts brought
+    // under the ceiling (Soft). Once, as the copy is made; nothing is blurred or dimmed while anything moves.
+    nonisolated static func calmed(_ i: TVImage, weight: Double, cap: Double, blur: Int = 6) -> TVImage {
+        #if canImport(UIKit)
+        guard let cg = i.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return i }
+        let w = cg.width, h = cg.height
+        guard w > 1, h > 1, w * h <= 160 * 160 else { return i }
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let info = CGImageAlphaInfo.noneSkipLast.rawValue
+        let drawn = px.withUnsafeMutableBytes { buf -> Bool in
+            guard let c = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: info) else { return false }
+            c.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return i }
+        // Blurred over a sixth of its side (an eighth behind a poster, which keeps more of the cover's colours); 0 for none.
+        if blur > 0 { Soft.blur(&px, w, h, radius: max(1, min(w, h) / blur)) }
+        Soft.calm(&px, weight: weight, cap: cap)
+        let made = px.withUnsafeMutableBytes { buf -> CGImage? in
+            CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: info)?.makeImage()
+        }
+        guard let made else { return i }
+        return TVImage(cgImage: made, scale: i.scale, orientation: .up)
+        #else
+        return i
+        #endif
+    }
+    // The two tiny copies as the walls draw them: the pages' wall (6 pt, drawn at 55 %) and the surround of a poster on the
+    // Remote (16 pt, drawn whole).
+    nonisolated static func wallCopy(_ i: TVImage) -> TVImage { calmed(i, weight: Soft.wallOpacity, cap: Soft.wall) }
+    nonisolated static func behindCopy(_ i: TVImage) -> TVImage { calmed(i, weight: 1, cap: Soft.behind, blur: 8) }
     // Memory only: never a disk read or a decode on the main thread, which is what drawing calls this from (r21: banners
     // read and decoded here, six at a time on the open Remote, froze the throw). The disk copies come in through warm().
     func cached(_ url: URL?) -> TVImage? {
@@ -166,12 +273,12 @@ final class ImageStore {
         cache.setObject(i, forKey: url as NSURL, cost: Int(i.size.width * i.size.height * scale * scale) * 4)
         let sixteen = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { _ in i.draw(in: CGRect(x: 0, y: 0, width: 16, height: 16)) }
         let six = UIGraphicsImageRenderer(size: CGSize(width: 6, height: 6)).image { _ in i.draw(in: CGRect(x: 0, y: 0, width: 6, height: 6)) }
-        smalls[url] = [16: sixteen, 6: six]
+        smalls[url] = [16: Self.behindCopy(sixteen), 6: Self.wallCopy(six)]
         // Its band measured now with its tiny copies, as load and prepare measure it (averageRGB, 8 by 8 of the picture
         // itself): read from disk without it, the wall made from this picture (AmbienceStore.fromPicture, adoptKept) took the
         // 6 px copy's average for its first turn, a stand-in a shade off the band every later turn uses (gate B on r28, code
         // review 5). One 8 by 8 draw, beside the two above, for the one or two pictures a cold open shows first.
-        if bands[url] == nil, let t = Self.averageRGB(i) { bands[url] = Self.bandColor(t) }
+        if bands[url] == nil, let t = Self.averageRGB(i) { bands[url] = Self.bandColor(t); averages[url] = t }
         #else
         cache.setObject(i, forKey: url as NSURL)
         #endif
@@ -196,7 +303,7 @@ final class ImageStore {
         // Its band with them, so it is known whenever the picture is ready (averageRGB).
         async let tone = Self.measured(i)
         let (a, b, t) = await (six, sixteen, tone)
-        if bands[url] == nil, let t { bands[url] = Self.bandColor(t) }
+        if bands[url] == nil, let t { bands[url] = Self.bandColor(t); averages[url] = t }
         var s = smalls[url] ?? [:]
         if s[6] == nil { s[6] = a }
         if s[16] == nil { s[16] = b }
@@ -247,7 +354,8 @@ final class ImageStore {
             #if canImport(UIKit)
             // The same renderer the pages used before, at the screen's own scale, so the stretched blur looks the same.
             func shrink(_ side: Int) -> TVImage {
-                UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in i.draw(in: CGRect(x: 0, y: 0, width: side, height: side)) }
+                let small = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in i.draw(in: CGRect(x: 0, y: 0, width: side, height: side)) }
+                return side == 6 ? ImageStore.wallCopy(small) : ImageStore.behindCopy(small)
             }
             // A picture's band with it (never an app's banner, which no wall shows), so it is known whenever the picture is
             // ready (averageRGB).
@@ -266,7 +374,7 @@ final class ImageStore {
             flats.insert(url)
             if let file = Self.bannerFile(url) { FileManager.default.createFile(atPath: file.path + ".flat", contents: Data()) }
         }
-        if bands[url] == nil, let t = r.tone { bands[url] = Self.bandColor(t) }
+        if bands[url] == nil, let t = r.tone { bands[url] = Self.bandColor(t); averages[url] = t }
         var s: [Int: TVImage] = [:]; s[6] = r.six; s[16] = r.sixteen
         if smalls.count > 400 { smalls.removeAll(keepingCapacity: true) }
         smalls[url] = s
@@ -300,7 +408,8 @@ final class ImageStore {
         struct Box: @unchecked Sendable { let i: TVImage }
         let box = Box(i: i)
         return await Task.detached(priority: .userInitiated) { () -> Box in
-            Box(i: UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in box.i.draw(in: CGRect(x: 0, y: 0, width: side, height: side)) })
+            let small = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in box.i.draw(in: CGRect(x: 0, y: 0, width: side, height: side)) }
+            return Box(i: side == 6 ? ImageStore.wallCopy(small) : ImageStore.behindCopy(small))
         }.value.i
         #else
         return i
