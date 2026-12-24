@@ -105,7 +105,8 @@ struct PageLayout<Head: View, Rest: View>: View {
                     // Less the 8 pt the scroll's stack puts after its top marker: the small capitals sat 8 pt lower than on every
                     // hub (caption top 70 px on hubs, 93 px here; audit item 16).
                     // (The 8 pt no longer comes: a capsRow page's top marker lies over its content.)
-                    LazyVStack(alignment: .leading, spacing: S.section) { head(wide); WarmPart(1) { rest() } }.padding(.top, TopBar.across() != nil ? 0 : S.head - 8)
+                    // Opened by a tap, the head alone is the page's first frame; the rest is built as it comes in (WithTurn).
+                    LazyVStack(alignment: .leading, spacing: S.section) { head(wide); WarmPart(1) { WithTurn { rest() } } }.padding(.top, TopBar.across() != nil ? 0 : S.head - 8)
                 }
             }
         }
