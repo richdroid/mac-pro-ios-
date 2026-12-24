@@ -880,7 +880,10 @@ struct TitlePage: View {
     }
     var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(st.item.title).font(.system(size: 28, weight: .bold)).lineLimit(2).minimumScaleFactor(0.8)
+            // The title, its line and the description follow his text size, as the card's pill, "Resumes at" and the lip
+            // already did: at large text they alone stayed small (r37, flick-covered-big). Their sizes at the ordinary
+            // setting are what they were (28, 17).
+            Text(st.item.title).font(.title.weight(.bold)).lineLimit(2).minimumScaleFactor(0.8)
             // A note (a start that failed, nothing to play) takes this line's own place for a while, over it, so nothing on
             // the page moves (12-16 reviews: the note under the card pushed "Streams" down 17 pt and back up 6 s later).
             // Never beside a film that is starting or on: what it says is of a throw that is over.
@@ -889,9 +892,9 @@ struct TitlePage: View {
                 if let e = st.episode, st.isSeries {
                     let _ = PicLog.once("title page \(st.target.id)", "title page says S\(e.season) E\(e.episode)")
                     Text("S\(e.season) E\(e.episode)" + (Wording.episodeName(e.name, number: e.episode).map { " · " + $0 } ?? ""))
-                        .font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        .font(.body.weight(.medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text(facts.isEmpty ? " " : facts).font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                    Text(facts.isEmpty ? " " : facts).font(.body.weight(.medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                 }
             }
             // The line is gone before the note comes, and the note before the line is back, all off one number: faded through each
@@ -1319,11 +1322,11 @@ struct TitleGround: View {
     // The plain top colour the wash starts from.
     static let base = Color(hex: 0x0E0B16)
     // One wash for the whole screen, laid out from the screen's top to its foot wherever it is drawn: behind the lip (the
+    // How far down the soft edge reaches.
+    static let reach: CGFloat = 18
     // tab's PageGround) and as the pushed page's own ground (its navigation container). Drawn from its own frame, the
     // page's copy began at the stack's top, under the lip, at 146 pt, while the tab drew the plain base behind the lip: a
     // flat strip from 421 to 436 px, then a step to the wash at 439 (gate A on r8, F: the same pixels as r7, because the
-    // How far down the soft edge reaches.
-    static let reach: CGFloat = 18
     // round 8 change moved a frame edge the container clips anyway). Both copies now place the same picture at the same
     // screen rows, so where the page's copy starts there is nothing to see.
     var body: some View {
@@ -1349,15 +1352,15 @@ struct TitleGround: View {
                 .blur(radius: 60).opacity(Soft.groundOpacity * strength).clipped()
                 .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.28)], startPoint: .top, endPoint: .bottom))
             LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
-        }
-    }
-}
     // How strongly the cover's blur is drawn: all of its 45 % for a dark cover, less for a light one, by the cover's own
     // brightness, so the stream rows' second lines and "Didn’t start" can be read over it (r37: 4.1 and 2.3 to 1 over a
     // pale cover). Known with the cover, which the card he opened the page from has already shown; a cover measured only
     // after the page is up eases to it.
     @State private var measured: Double?
     private var strength: Double { ImageStore.shared.strength(URL(string: art), weight: Soft.groundOpacity, cap: Soft.ground) ?? measured ?? 1 }
+        }
+    }
+}
 
 
 #if os(iOS)
@@ -1371,15 +1374,15 @@ struct TitleGround: View {
 // ms from the landing on). Its words follow Dynamic Type. Never touched: the card's own drag takes every touch through it.
 struct StartChip: UIViewRepresentable {
     let word: String?
-    let icon: String?
-    let lit: Bool
-    func makeUIView(context: Context) -> StartChipView {
         .animation(.easeOut(duration: 0.25), value: measured)
         .task(id: art) {
             guard let u = URL(string: art), ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground) == nil else { return }
             _ = await ImageStore.shared.band(u)
             measured = ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground)
         }
+    let icon: String?
+    let lit: Bool
+    func makeUIView(context: Context) -> StartChipView {
         let v = StartChipView()
         v.show(word, icon: icon, lit: lit, animated: false)
         return v
