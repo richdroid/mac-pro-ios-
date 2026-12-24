@@ -49,8 +49,14 @@ enum AlertDismissals {
     static func dismiss(_ a: Status.Alert) { stored.insert(a.dismissKey) }
     // A tapped notification brings its alert back to the banner, so the tap never lands on nothing.
     static func restore(id: String) { let kept = stored.filter { !$0.hasPrefix(id + "|") }; if kept != stored { stored = kept } }
-    // Only what's still raised is worth remembering.
-    static func prune(_ alerts: [Status.Alert]) { let live = Set(alerts.map(\.dismissKey)), kept = stored.intersection(live); if kept != stored { stored = kept } }
+    // Kept, not cleared by each reading: the Mac leaves a put-away alert out of its status, and sends an empty list for
+    // its first seconds after a restart, so pruning to "what's raised now" forgot every ✕ at the next reading, and one
+    // tapped while the Mac was out of reach came back ("i x out they come back next open"). A key carries the alert's own
+    // start, so one that cleared and came back is new anyway; only a long list is trimmed to what is live.
+    static func prune(_ alerts: [Status.Alert]) {
+        guard stored.count > 60 else { return }
+        let live = Set(alerts.map(\.dismissKey)), kept = stored.intersection(live); if kept != stored { stored = kept }
+    }
 }
 
 struct AlertBanner: View {
