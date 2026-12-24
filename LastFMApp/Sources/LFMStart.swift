@@ -38,7 +38,11 @@ struct ProfileHub: View {
                 // A pivot of three, his own first: him and his figures, what's moving him lately, his story. Every name
                 // a tap away; what's on now has its own hub (home's tile), his day and every play are history.
                 // His name big over the names, as a page title; the pivot's items short lowercase words (WP7).
-                Pager(.pivot, hero: ProfileHead.name, page: $page, top: 0,
+                // His name small, in capitals, on Back's line, as a person's card in Windows Phone's People hub and as every other
+                // pivot here ("NOW PLAYING", "CHARTS"); then the names: one big line. It stood big right on top of them, two
+                // big lines with nothing between (12-24: "some layout stuff is just ridiculous"; 12-23: "elements r too big …
+                // doesnt fit WP conventions"). This replaces the big name of 11-27 ("profile should be like big text on top").
+                Pager(.pivot, title: ProfileHead.name, page: $page, top: 0,
                       panels: [Panel(0, "profile") { stats(wide: size == .regular && !sideways) }, lately, story, friends])
             }
         }

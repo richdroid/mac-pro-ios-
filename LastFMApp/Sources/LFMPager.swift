@@ -530,13 +530,17 @@ struct Pager: View {
         // "everything's pushed like to accommodate it"); rows at the top stay clear of its clock, Wi-Fi and Back (clearOfStrip,
         // HubTitle, the pivot names). Open flat and sideways (W8) the strip is a column beside two panes: pages stay clear.
         let under: CGFloat = W8.on ? 0 : side.trailing
+        // The list is cut a few points under the names (or the row pinned under them), with clear ground between: cut at
+        // their very foot, a scrolled row's letters were sliced right against the names' own (12-24, run 222's films:
+        // "745" halved under "artists albums songs"). At rest nothing moves: the page's own top margin gives the points back.
+        let gap: CGFloat = 6
         return ScrollViewReader { proxy in
             WPScroll(keep: "\(caps ?? hero ?? "pager")|\(p.header)") {
                 Color.clear.frame(height: 0).id("top")
                 p.content
                     // WP's PivotItem stands 28 px under the names (WP.pivotTop, 22 pt): at 12 pt a list began almost against
                     // their descenders (Richard, 12-23: "not enough space … too SQUISHED").
-                    .padding(.top, WP.flat() ? S.head : WP.pivotTop)
+                    .padding(.top, max(0, (WP.flat() ? S.head : WP.pivotTop) - gap))
                     .padding(.bottom, S.section)
                     .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id("foot") }
                     .frame(width: pw, alignment: .topLeading)
@@ -549,7 +553,7 @@ struct Pager: View {
             .stripKeepOut(under)
                 // No mask (the keep-out box's): pages stay inside the strip's inset since 12-10, and a mask on every page's
                 // scroll was an offscreen pass in every frame, folds and turns included.
-            .padding(.top, cut)
+            .padding(.top, cut + gap)
             .contentMargins(.bottom, foot, for: .scrollContent)
             // A scroll bar only at a real edge of the screen (Richard, 11-26 on build 81 open flat: "the way this scroll bar
             // is placed is retarded"): a pane's edge is the seam, so open flat none.

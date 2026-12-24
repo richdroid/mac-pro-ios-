@@ -274,6 +274,11 @@ struct NowHero: View {
     let layout: Layout
     // In a panorama the section's header names it and the hub's title is his; the artist is said in the words.
     var titled = true
+    // Now playing's first page on the phone (12-24, "some layout stuff is just ridiculous"): Zune's now playing, the cover at
+    // the left and beside it the song, its artist, its album and the heart; his figures with it are the one grid under
+    // it (SongStats), so nothing of them is said here a second time, and the heart stands by the song, not at the far edge.
+    var beside = false
+    @Environment(\.pageWidth) private var pageWidth
     @Environment(\.openRoute) private var open
     // His history with the song on now: his plays of it and of the artist, and when he first heard it.
     @State private var depth: Depth?
@@ -286,7 +291,7 @@ struct NowHero: View {
     @State private var heroHeight: CGFloat = 0
     @State private var viewport: CGFloat = 0
     struct Depth: Equatable { let id: String; let track: Int; let artist: Int; let first: Int? }
-    init(layout: Layout, titled: Bool = true) { self.layout = layout; self.titled = titled; LaunchLog.mark("hero built") }
+    init(layout: Layout, titled: Bool = true, beside: Bool = false) { self.layout = layout; self.titled = titled; self.beside = beside; LaunchLog.mark("hero built") }
     private var store: Store { Store.shared }
     var body: some View {
         if let s = store.shown {
@@ -297,7 +302,13 @@ struct NowHero: View {
                         .id(s.artist).transition(.opacity)
                 }
                 Group {
-                    if layout == .wide {
+                    if beside {
+                        // The cover a little under half the page (upright 300 of 669, folded about 170), the words in the rest.
+                        HStack(alignment: .top, spacing: S.figures) {
+                            art(s, playing).frame(width: layout == .short ? 250 : min(300, max(150, (pageWidth - S.margin * 2) * 0.42)))
+                            words(s, playing, line: false, heartUnder: true)
+                        }
+                    } else if layout == .wide {
                         // Open upright: the cover with his history of the song beside it, and under it, on the page's left
                         // line, the song's name, artist and album across the page (12-23, thing 3: they stood under the
                         // figures at the right, and the cover had a hole under it).
@@ -381,16 +392,14 @@ struct NowHero: View {
     }
     private func art(_ s: Scrobble, _ playing: Bool) -> some View {
         let tint = ArtStore.shared.palette(s.art)?.vivid.color ?? Palette.from(name: s.artist + s.album).vivid.color
-        return Button { open(Go(route: .track(s), zoom: "hero|\(s.id)")) } label: {
-            // One view across songs: it crossfades its own picture over the last one (no new view per cover, which
-            // showed the stand-in between). Still, no breathing: a forever animation with a 38 pt shadow redrew the
-            // hero every frame (run 39 review, fault 8).
-            ArtView(s.art, px: 1000, corner: 14)
-                .zoomSource("hero|\(s.id)")
-        }
-        .buttonStyle(Press())
-        .accessibilityLabel("\(s.title) by \(s.artist)")
-        .accessibilityHint("Shows the song")
+        // Not a button: it opened the song's own page, which is this page under another name (now playing's first page has
+        // all of it since 12-23). Press and hold it for what that page's head alone had: "pin to start".
+        // One view across songs: it crossfades its own picture over the last one (no new view per cover, which
+        // showed the stand-in between). Still, no breathing: a forever animation with a 38 pt shadow redrew the
+        // hero every frame (run 39 review, fault 8).
+        return ArtView(s.art, px: 1000, corner: 14)
+            .pinsToStart(.page(PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: s.image))) { ArtView(s.art, px: 1000, corner: 14) }
+            .accessibilityLabel("\(s.title) by \(s.artist)")
     }
     // Which play of the song this is. While it plays it isn't scrobbled yet, so it's one more than his plays so far.
     private func nth(_ d: Depth, _ playing: Bool) -> Int { d.track + (playing ? 1 : 0) }
@@ -416,9 +425,10 @@ struct NowHero: View {
         let n = nth(d, playing), t = today(s, playing)
         // Lowercase, as every label beside it (run 157 early review: "First listen", "Your 4th play" beside "your plays").
         if n <= 1 { return "first listen" }
-        return "your \(Self.ordinal(n)) play" + (t > 1 ? " · \(Self.ordinal(t)) today" : "")
+        // How many plays is the figures' to say, once (12-24: "your 2nd play" beside "1 your play"); here only what they don't.
+        return t > 1 ? "\(Self.ordinal(t)) time today" : nil
     }
-    private func words(_ s: Scrobble, _ playing: Bool, line: Bool = true) -> some View {
+    private func words(_ s: Scrobble, _ playing: Bool, line: Bool = true, heartUnder: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: S.pair) {
             // Under the hub's own NOW PLAYING the status row is left out whole (gate 2a, item 15: a lone mark on its line).
             if titled || !playing || store.trouble {
@@ -442,11 +452,13 @@ struct NowHero: View {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(s.title).font(.zune(.largeTitle, .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
-                LoveHeart(artist: s.artist, title: s.title, initial: Loves.told(s.artist, s.title, s.loved), ringed: true).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
+                if !heartUnder { LoveHeart(artist: s.artist, title: s.title, initial: Loves.told(s.artist, s.title, s.loved), ringed: true).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 } }
             }
             // WP7's now playing: artist and album in Semilight, never bold (fidelity-audit-1214 F16: 25.333 px and 20 px subtle).
             Text(s.artist).font(.zune(.title2, .light)).foregroundStyle(.white).lineLimit(2)
             if !s.album.isEmpty { Text(s.album).font(.zune(.title3, .light)).foregroundStyle(Z.subtle).lineLimit(2) }
+            // Beside the cover: the heart under the song it loves, on the words' own left line.
+            if heartUnder { LoveHeart(artist: s.artist, title: s.title, initial: Loves.told(s.artist, s.title, s.loved), ringed: true).padding(.top, S.pair) }
             // A line of its own, its place held so the page doesn't jump when it's known.
             // Previous, play/pause, next while the song plays on this phone (fable-audit-1209 fix 7).
             NowTransport().padding(.top, S.pair)
@@ -671,20 +683,26 @@ struct RunRow: View {
     let toggle: () -> Void
     var body: some View {
         if let newest = run.first, let oldest = run.last {
-            Button(action: toggle) {
+            Button { if PinMenu.shared.swallowsTap() { return }; toggle() } label: {
                 // The same row as a song's (PlayedRow), its songs and their time on the line, WP's word at its end.
                 // The word says what the press does: it read "more" under an album's name, and the press opened no album.
                 // Beside Back, folded, "6 songs · 9:18 – 9:38 PM" was cut to "9:18 – 9:…" (run 185, history's first row): where
                 // the whole line won't fit, the times alone (the songs are counted when it opens).
-                PlayedRow(title: newest.album, line: "\(run.count) songs · " + (pageWidth >= 560 || w8 ? newest.artist : Self.span(oldest.date, newest.date)),
-                          lineShort: pageWidth >= 560 || w8 ? nil : Self.span(oldest.date, newest.date),
-                          mark: pageWidth >= 560 && !w8 ? Self.span(oldest.date, newest.date) : nil, more: open ? "hide" : "show", high: high) {
-                    ArtView(newest.art, px: 156, corner: 6)
-                }
+                row(newest, oldest)
             }
             .buttonStyle(Press())
             .accessibilityElement(children: .combine)
+            // Press and hold: the album's own menu, "open album" first (the press shows its songs; the album itself was two
+            // presses further, through one of them).
+            .pinsToStart(.album(PinRef(kind: .album, artist: newest.artist, album: newest.album, image: newest.image))) { row(newest, oldest) }
             .accessibilityHint(open ? "Hides the songs" : "Shows the songs")
+        }
+    }
+    private func row(_ newest: Scrobble, _ oldest: Scrobble) -> some View {
+        PlayedRow(title: newest.album, line: "\(run.count) songs · " + (pageWidth >= 560 || w8 ? newest.artist : Self.span(oldest.date, newest.date)),
+                  lineShort: pageWidth >= 560 || w8 ? nil : Self.span(oldest.date, newest.date),
+                  mark: pageWidth >= 560 && !w8 ? Self.span(oldest.date, newest.date) : nil, more: open ? "hide" : "show", high: high) {
+            ArtView(newest.art, px: 156, corner: 6)
         }
     }
     // "3:02 – 3:39 PM": the first time without its AM or PM when both share it.

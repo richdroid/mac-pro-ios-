@@ -29,14 +29,15 @@ struct Entry: Identifiable, Hashable, Sendable, Codable {
     var first: Int? = nil
     var last: Int? = nil
     var because: String? = nil         // a recommendation's reason, said quietly
+    var standIn: String? = nil         // the record whose cover `image` is, when borrowed (StandInRule): never the song's album
     var id: String { kind == .artists ? "a|\(artist)" : kind == .albums ? "l|\(artist)|\(album)" : "t|\(artist)|\(track)" }
     var title: String { kind == .artists ? artist : kind == .albums ? album : track }
-    var art: ArtRef { ArtRef(artist: artist, album: album, url: image) }
+    var art: ArtRef { ArtRef(artist: artist, album: StandInRule.pictureAlbum(album: album, standIn: standIn), url: image) }
     var route: Route {
         switch kind {
         case .artists: return .artist(artist)
         case .albums: return .album(artist, album)
-        case .tracks: return .track(Scrobble.song(artist: artist, title: track, album: album, image: image))
+        case .tracks: return .track(Scrobble.song(artist: artist, title: track, album: album, image: image, standIn: standIn))
         }
     }
 }
@@ -59,8 +60,8 @@ struct Go: Hashable, Sendable { let route: Route; let zoom: String? }
 
 extension Scrobble {
     // A song as a thing, not one play of it: for pages opened from a chart, the library or Last.fm's lists.
-    static func song(artist: String, title: String, album: String, image: String?) -> Scrobble {
-        Scrobble(id: "song|\(artist)|\(title)", title: title, artist: artist, album: album, image: image, date: nil, nowPlaying: false, loved: false, url: nil)
+    static func song(artist: String, title: String, album: String, image: String?, standIn: String? = nil) -> Scrobble {
+        Scrobble(id: "song|\(artist)|\(title)", title: title, artist: artist, album: album, image: image, date: nil, nowPlaying: false, loved: false, url: nil, standIn: standIn)
     }
 }
 
@@ -362,9 +363,14 @@ extension HistoryDB {
 }
 
 extension Entry {
+    // A cover found for a row that had none: the artist's best known, from his plays. An artist's row takes the cover's album
+    // as its own; a song's keeps what it knew of its album and holds the cover as a stand-in (StandInRule).
     func with(album: String, image: String?) -> Entry {
-        var e = Entry(kind: kind, artist: artist, album: album, track: track, plays: plays, secs: secs, image: image, rank: rank, move: move, first: first, last: last)
+        let b = StandInRule.borrow(artistRow: kind == .artists, album: self.album, cover: album)
+        var e = Entry(kind: kind, artist: artist, album: b.album, track: track, plays: plays, secs: secs, image: image, rank: rank, move: move, first: first, last: last)
         e.rank = rank
+        e.because = because
+        e.standIn = b.standIn
         return e
     }
 }

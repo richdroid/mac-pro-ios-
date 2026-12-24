@@ -12,8 +12,11 @@ struct Scrobble: Identifiable, Hashable, Sendable {
     let nowPlaying: Bool
     let loved: Bool
     let url: String?
+    // The record whose cover `image` is, when it was borrowed for a song that came without a picture (StandInRule): the
+    // picture is kept under that record, and `album` says only what is known of the song.
+    var standIn: String? = nil
 
-    var art: ArtRef { ArtRef(artist: artist, album: album, url: image) }
+    var art: ArtRef { ArtRef(artist: artist, album: StandInRule.pictureAlbum(album: album, standIn: standIn), url: image) }
 
     // Last.fm's star placeholder stands for "no picture"; so does an empty one.
     static func bestImage(_ j: J) -> String? {
@@ -499,6 +502,7 @@ struct TrackInfo: Sendable {
     var tags: [String] = []
     var summary: String?
     var url: String?
+    var album: String?                 // the record Last.fm has it on, for a song opened from a row that named none
 
     static func load(_ s: Scrobble, keptOnly: Bool = false) async -> TrackInfo? {
         guard let j = try? await LastFM.shared.call("track.getinfo", ["artist": s.artist, "track": s.title], fresh: 3600, keptOnly: keptOnly) else { return nil }
@@ -518,6 +522,7 @@ struct TrackInfo: Sendable {
             info.summary = words.isEmpty ? nil : words
         }
         info.url = t["url"].string
+        info.album = t["album"]["title"].string.flatMap { $0.isEmpty ? nil : $0 }
         return info
     }
 }

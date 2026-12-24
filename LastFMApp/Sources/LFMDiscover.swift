@@ -273,7 +273,8 @@ struct TrackRec: View {
     @Environment(\.w8Section) private var w8
     let r: Rec
     var body: some View {
-        let s = Scrobble.song(artist: r.name, title: r.track ?? "", album: r.album, image: r.image)
+        // The pick is the artist's, with a cover of theirs: the song to try is not said to be on that record (StandInRule).
+        let s = Scrobble.song(artist: r.name, title: r.track ?? "", album: "", image: r.image, standIn: r.album.isEmpty ? nil : r.album)
         HStack(spacing: S.gap) {
             Opens(route: .track(s), zoom: "try|\(s.id)") {
                 HStack(spacing: S.gap) {
