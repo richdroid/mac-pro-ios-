@@ -44,7 +44,7 @@ extension Route {
         switch self {
         case .artist(let a): return PinRef(kind: .artist, artist: a, album: seed?.album ?? "", image: seed?.url)
         case .album(let a, let l): return PinRef(kind: .album, artist: a, album: l, image: seed?.url)
-        case .track(let s): return PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: s.image)
+        case .track(let s): return PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: StandInRule.pinImage(s.image, standIn: s.standIn))
         }
     }
 }

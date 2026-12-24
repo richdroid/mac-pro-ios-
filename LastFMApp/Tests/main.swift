@@ -1372,5 +1372,27 @@ do {
     check(HandoverRule.changed(a, b, width: w, x: -20, y: 80, w: 40, h: 60) && !HandoverRule.changed(a, b, width: w, x: 200, y: 10, w: 40, h: 40) && HandoverRule.changed(a, [], width: w, x: 0, y: 0, w: 9, h: 9), "handover: half off the screen, wholly off it, nothing to compare with")
 }
 
+// A borrowed cover (LFMRowsRule.swift, StandInRule): no wrong album on the page, nothing false in the art cache.
+do {
+    // A song like the one playing, sent without a picture or an album; the artist's best known cover is "Winter Letters".
+    let song = StandInRule.borrow(artistRow: false, album: "", cover: "Winter Letters")
+    check(song.album == "" && song.standIn == "Winter Letters", "stand-in: a song's row takes the cover, never the cover's album as its own", "\(song)")
+    // A song whose album is known keeps it, whatever cover it is shown with.
+    let known = StandInRule.borrow(artistRow: false, album: "Amber Atlas", cover: "Winter Letters")
+    check(known.album == "Amber Atlas" && known.standIn == "Winter Letters", "stand-in: a known album is kept")
+    // The picture is kept under the record it is a picture of: not under the song's album, and not under no album at all.
+    check(StandInRule.pictureAlbum(album: song.album, standIn: song.standIn) == "Winter Letters"
+          && StandInRule.pictureAlbum(album: known.album, standIn: known.standIn) == "Winter Letters", "stand-in: the cache holds the cover under its own record only")
+    check(StandInRule.pictureAlbum(album: "Amber Atlas", standIn: nil) == "Amber Atlas", "stand-in: a row's own picture is under its own album")
+    // An artist's row: the cover's album is its album, as before, and nothing stands in.
+    let artist = StandInRule.borrow(artistRow: true, album: "", cover: "Winter Letters")
+    check(artist.album == "Winter Letters" && artist.standIn == nil, "stand-in: an artist's row is its cover's album")
+    // No cover found: nothing changes, nothing stands in.
+    let none = StandInRule.borrow(artistRow: false, album: "", cover: "")
+    check(none.album == "" && none.standIn == nil, "stand-in: no cover, no stand-in")
+    // A tile pinned from the row keeps no borrowed picture under the song's name.
+    check(StandInRule.pinImage("u", standIn: "Winter Letters") == nil && StandInRule.pinImage("u", standIn: nil) == "u", "stand-in: a pin never keeps a borrowed picture")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
