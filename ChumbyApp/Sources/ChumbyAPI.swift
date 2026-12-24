@@ -1063,6 +1063,17 @@ struct RingBirdsong: Decodable, Equatable, Sendable {
     }
 }
 
+// The foot of a page: which bottom inset is the tab bar's (or the home indicator's) and which a keyboard's. The page's
+// fade above the bar goes by the bar's alone, as last read with no keyboard up, so nothing under the keyboard is ever
+// faded out and drawn in again as it leaves (12-23, films typing-open 25.1 and typing-closed 8.9).
+enum FootInset {
+    // The tab bar's inset is under 100 pt, the smallest keyboard's over 200.
+    static let keyboardFrom: Double = 160
+    static func isBar(_ inset: Double) -> Bool { inset <= keyboardFrom }
+    // The bar's inset after a new reading: the reading itself, unless it is a keyboard's, which changes nothing.
+    static func bar(was: Double, read: Double) -> Double { isBar(read) ? read : was }
+}
+
 // One Stop, one way, wherever it is pressed (12-23, the films: the Now card's Stop that never landed held "Stopping…"
 // for 21.5 s before any word, while the ringing page said "Waiting for the Chumby…" 3 s after its press and gave the key
 // back, with "Sent. The Chumby hasn’t confirmed yet.", at 12 s). The ringing page's clock is the Chumby's own (its

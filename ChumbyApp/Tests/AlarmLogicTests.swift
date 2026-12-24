@@ -1908,5 +1908,18 @@ do {
     expect(RingOutcome.unconfirmed.cardAfterStop.problem == StopSteps.unconfirmed, "and the Lock Screen card's sentence is the same one")
 }
 
+section("the fade above the tab bar never follows the keyboard (12-23)")
+do {
+    // Folded and flat the foot is the home indicator's 34 pt; upright the bar's 83. A keyboard's reading changes neither.
+    var bar = 0.0
+    bar = FootInset.bar(was: bar, read: 34); expect(bar == 34, "the foot at rest is taken")
+    bar = FootInset.bar(was: bar, read: 304); expect(bar == 34, "the keyboard up: the fade stays where it was")
+    bar = FootInset.bar(was: bar, read: 264); expect(bar == 34, "a shorter keyboard: the same")
+    bar = FootInset.bar(was: bar, read: 34); expect(bar == 34, "the keyboard gone: nothing to move back")
+    bar = FootInset.bar(was: bar, read: 83); expect(bar == 83, "turned upright, the bar's own inset is taken")
+    bar = FootInset.bar(was: bar, read: 336); expect(bar == 83, "and a keyboard over the bar leaves it")
+    expect(FootInset.isBar(100) && !FootInset.isBar(200), "a bar is under 100 pt, a keyboard over 200")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

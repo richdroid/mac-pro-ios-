@@ -17,6 +17,8 @@ name: Chumby polish check (chumby-polish-1223)
 #    the keyboard's own height, once), and the inside of it: "pane right" (the right pane's frame and safe area, which
 #    must not change sideways) and "xaccount row" (the field's row: one x and one width from start to end). The pane
 #    moves once as the keyboard comes, by as much as shows the field, and nothing the keyboard doesn't cover moves else;
+#    As the keyboard leaves, in every posture, the page behind it is there whole from its first frame: no blank band
+#    under it, nothing drawn in afterwards (the fade above the tab bar no longer goes up and down with the keyboard);
 #  - tone-*.mp4 (the mock's toneslow scene): an alarm's sound page pushed, a tone tried at about 11 s (a wheel, then
 #    Stop), Stop pressed 4 s later (a wheel, then the play mark back). tonefail-open.mp4: the Stop is turned down, Stop
 #    comes back with its note, and both go when the tone is over by itself;

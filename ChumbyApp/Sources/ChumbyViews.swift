@@ -542,10 +542,12 @@ extension View {
 // The fade runs from the bar's top edge down its first 18 pt, so a card resting just above the bar is never touched.
 // The inset is read on the page itself: a reader inside the mask that ignores the safe area always saw 0, so the fade was
 // 0 pt tall and the words read through the bar anyway (r24/r25).
-// Typing (12-23). With the keyboard up the page's bottom inset is the keyboard's, so the fade above runs along the
-// keyboard's top edge, and that is just where iOS rests the field being typed in: its letters' feet were faded off
-// (gate A round 6, typing-openup 20.158-25.637). While the keyboard is up, each list on the page keeps the fade's height
-// and a little air clear above it (`typingPad`), so the field rests above the fade, whole.
+// Typing (12-23). The fade is the tab bar's alone and never follows the keyboard. With the keyboard up the page's
+// bottom inset is the keyboard's; the fade used to go up with it and come down after it, and as the keyboard left,
+// everything it had covered was blank for a frame or two and then drawn in from the top, once cut mid-glyph (films
+// typing-open 25.1, typing-closed 8.9), besides fading the feet off the letters being typed (gate A round 6). So the
+// page is whole under the keyboard all the time: the fade stays where the bar is, at the height last read without a
+// keyboard. One column, the list keeps a little air clear above the keyboard (`typingPad`); two panes keep none.
 private struct TypingAirKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 extension EnvironmentValues { var typingAir: CGFloat { get { self[TypingAirKey.self] } set { self[TypingAirKey.self] = newValue } } }
 struct TypingPad: ViewModifier {
@@ -577,18 +579,21 @@ extension View {
 struct TabBarFade: ViewModifier {
     static let fade: CGFloat = 18
     // A bottom inset this tall is the keyboard's (the tab bar's is under 100 pt, the smallest keyboard over 200).
-    static let keyboardFrom: CGFloat = 160
+    static let keyboardFrom = CGFloat(FootInset.keyboardFrom)
     // A pushed page open in portrait: its rows also fade out under the top bar (Back and the clock), never scrolling sharp
     // against Back so a heading read as Back's label (designer, 11-11: "< Awake before it starts").
     var top = false
     @State private var inset: CGFloat = 0
+    // The bottom inset as last read with no keyboard up: the bar's own, which is all the fade goes by.
+    @State private var barInset: CGFloat = 0
     @State private var topInset: CGFloat = 0
     func body(content: Content) -> some View {
         content
             .environment(\.typingAir, inset > Self.keyboardFrom ? Self.fade + 8 : 0)
-            // The keyboard's coming and going move the fade with it: set in one frame, everything under where the
-            // keyboard would be was gone before the keyboard had come up (typing-openup 19.195).
+            // The keyboard's coming and going ease the air above it in and out; the fade is not theirs to move.
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { v in
+                let bar = CGFloat(FootInset.bar(was: Double(barInset), read: Double(v)))
+                if bar != barInset { barInset = bar }
                 if abs(v - inset) > 100 { withAnimation(.easeOut(duration: 0.25)) { inset = v } } else { inset = v }
             }
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
@@ -596,7 +601,7 @@ struct TabBarFade: ViewModifier {
             GeometryReader { _ in
                 // Fades over the 18 pt above the bar's top edge, and nothing at all from that edge down, so no word reads
                 // through the bar. Only where a tab bar runs across the foot (an inset that tall); elsewhere, no mask.
-                let bar = inset > 40
+                let bar = barInset > 40
                 VStack(spacing: 0) {
                     if top && topInset > 0 {
                         Color.clear.frame(height: max(0, topInset - Self.fade))
@@ -605,7 +610,7 @@ struct TabBarFade: ViewModifier {
                     Color.black
                     if bar {
                         LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
-                        Color.clear.frame(height: inset)
+                        Color.clear.frame(height: barInset)
                     }
                 }
             }
