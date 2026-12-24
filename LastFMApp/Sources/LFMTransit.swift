@@ -613,7 +613,9 @@ extension EnvironmentValues {
     private var groundHost: UIViewController?
     private var liftedAt: CFTimeInterval = 0
 
-    private func run(_ what: String, out: CGFloat, in angle: CGFloat, waits: Bool, ground: (() -> AnyView)?, _ move: @escaping () -> Void) {
+    private func run(_ what: String, out: CGFloat, in angle: CGFloat, waits: Bool, ground given: (() -> AnyView)?, _ move: @escaping () -> Void) {
+        // Open flat a hub comes over black, as Windows 8's own did (run 179 review #38); its ground is for the phone's turn.
+        let ground = what == "hub" && W8.on ? nil : given
         let enteredAt = CACurrentMediaTime(), enteredAtCPU = ThreadCPU.ms()
         // The lift that made this tap, if it is the one just seen (else the tap came from code: measured from here).
         liftedAt = TouchClock.shared.liftedAt.flatMap { enteredAt - $0 < 0.5 && enteredAt >= $0 ? $0 : nil } ?? enteredAt
@@ -779,12 +781,15 @@ extension EnvironmentValues {
                 // at most; unknown, the 0.1 s it always was. Begun sooner than that it only ends on black and waits there (his 12-02
                 // ruling: 0.15 s of black at most; run 185 review, finding 2); a page ready early takes the turn at once (turn()
                 // drops the plan). No source: own.
-                let lead = min(0.25, max(0, Self.expects(what) - Self.outTime))
+                // With the ground of the page that comes laid under this one (a hub, Back: run 217, lfm-home-tap 34.7-35.4,
+                // 0.6 s of pure black after a tile's tap; Back by the ring 243-429 ms to its first motion), the turn-out
+                // uncovers that ground and never black, so it waits for nothing: it begins at the tap.
+                let lead = ground != nil ? 0 : min(0.25, max(0, Self.expects(what) - Self.outTime))
                 let at = CACurrentMediaTime() + 0.01 + lead
                 outAt = at
                 turnOut(box, at: at)
                 firstMotion = at - CACurrentMediaTime()
-                HitchLog.shared.note("turn \(what) out at tap" + String(format: ", begins in %.0f ms (page expected at %.0f)", lead * 1000, Self.expects(what) * 1000))
+                HitchLog.shared.note("turn \(what) out at tap" + (ground != nil ? ", ground under it" : String(format: ", begins in %.0f ms (page expected at %.0f)", lead * 1000, Self.expects(what) * 1000)))
             }
         }
         // With the render server now, whatever the main thread does next.
@@ -802,7 +807,7 @@ extension EnvironmentValues {
         groundHost = nil
         // Open flat it lies behind exitPage and enterPage (finding O2, tap-artist-open 34.7: one near-black frame of the whole
         // screen where the old page had faded out and the new one not yet in, both over black).
-        if w8 || flight != nil || what == "back", let ground {
+        if let ground {
             let host = UIHostingController(rootView: ground())
             host.safeAreaRegions = []
             host.view.frame = sh.bounds

@@ -441,6 +441,9 @@ film_once() {
   xcrun simctl io "$DEVICE" screenshot --display=$display dist/lfm-$name-end.png
   stop_rec $name
   hitches $name
+  # How long each tap waited, in the app's own words, for the run's summary: when the first thing moved ("answers at") and
+  # when the page that comes began to ("moves at"), for hubs, pages and Back.
+  grep -hoE "turn (hub|page|back) (answers at|moves at|w8 moves at|continuum moves at|continuum back moves at|page in at) [0-9]+ ms" dist/hitches-$name.txt 2>/dev/null | sed "s/^/MOVES $name: /" >> dist/lands.txt || true
   local size; size=$(stat -f %z dist/lfm-$name.mp4 2>/dev/null || echo 0)
   if [ "$size" -lt 20000 ]; then
     echo "::error::NOTHING FILMED $name: $size bytes"; rm -f dist/lfm-$name.mp4

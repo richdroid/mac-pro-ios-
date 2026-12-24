@@ -242,7 +242,10 @@ struct Pager: View {
         let start = panels.firstIndex { $0.id == page.wrappedValue } ?? 0
         let o = Self.arrange(start, panels.count)
         _order = State(initialValue: o)
-        _ready = State(initialValue: [o[Self.mid(panels.count)].key])
+        // Made as its hub is pushed, it opens with its names alone: the page it opens on is made once the turn has been handed
+        // to the render server (TurnState.arriving) and fades in, so what the tap waits for is the hub's first frame and not
+        // its lists (run 217, lfm-home-tap: "turn hub moves at 796 ms, cpu 653", all of it this page's build).
+        _ready = State(initialValue: TurnState.shared.quietNow ? [o[Self.mid(panels.count)].key] : [])
         // Where it opens, known before the first frame, so the name lit and the page shown agree from the start (run 36:
         // "lately" opened with the names unlit over his page until the placing loop caught up).
         let m = PagerMotion(); m.f = CGFloat(start); m.basePage = start; m.mid = Self.mid(panels.count)
@@ -321,6 +324,9 @@ struct Pager: View {
                                 if ready.contains(slot.key) || n == 1, panels.indices.contains(slot.page) {
                                     panel(panels[slot.page], head, cut, bars.bottom, pw, side)
                                         .environment(\.pivotPlace, PivotPlace(motion: motion, slot: order.firstIndex(of: slot) ?? 0, width: W))
+                                        // WinJS's fade for what comes after its page (167 ms, a straight line); the other pages
+                                        // are made off the screen, where it shows nothing.
+                                        .transition(.opacity.animation(.linear(duration: W8.crossFade)))
                                 } else { Color.clear }
                             }
                             .environment(\.turnstileUntil, born.addingTimeInterval(1.2))
@@ -367,6 +373,10 @@ struct Pager: View {
                     }
                 }
                 .task { await place() }
+                // The page it opens on, held back while its hub was pushed (init): made as the turn-in begins, or at rest.
+                .onChange(of: TurnState.shared.arriving || TurnState.shared.quiet, initial: true) { _, go in
+                    if go, order.indices.contains(mid), !ready.contains(order[mid].key) { ready.insert(order[mid].key) }
+                }
                 // The other slots' views, at rest, nearest first; again whenever the slots are dealt round (a new spare).
                 .task(id: order.map(\.key)) {
                     try? await Task.sleep(nanoseconds: opened ? 150_000_000 : 500_000_000)
