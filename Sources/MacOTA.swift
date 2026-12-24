@@ -139,6 +139,8 @@ final class OTAInstaller: ObservableObject {
         watches[item.file]?.cancel()
         let began = Date()
         watches[item.file] = Task { [weak self] in
+            // Answers in a row that weren't a way (an error from the Mac, or words this build can't read).
+            var unread = 0
             while !Task.isCancelled, let self, let model = self.model, Date().timeIntervalSince(began) < 1800 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 if Task.isCancelled { return }
@@ -146,10 +148,19 @@ final class OTAInstaller: ObservableObject {
                 do { w = try await model.api.installWay(item.file) }
                 catch APIError.status(404) { self.markOpened(item); self.ways[item.file] = nil; return }
                 catch {
+                    // The Mac answers, but can't say how the fetch goes (its own error, or words this build can't read):
+                    // after a quarter of a minute that is a Mac that can't say, as an older one. The row said
+                    // "Starting…" for half an hour, with no key.
+                    if !MacFiles.unreachable(error) {
+                        unread += 1
+                        if unread >= 15 { self.markOpened(item); self.ways[item.file] = nil; return }
+                        continue
+                    }
                     // The Mac itself out of reach: said, once it has been for a while, rather than a spinner for good.
                     if self.away || Date().timeIntervalSince(began) < 30 || model.problem == nil { continue }
                     self.ways[item.file] = .failed(AppModel.say(error)); return
                 }
+                unread = 0
                 guard let next = InstallStand.follow(state: w.state, ago: w.ago / 1000, got: w.got, size: w.size, began: Date().timeIntervalSince(began),
                                                      back: Date().timeIntervalSince(self.backAt), asking: self.away, byLink: model.route == "public link") else { continue }
                 if self.ways[item.file] != next { self.ways[item.file] = next }
