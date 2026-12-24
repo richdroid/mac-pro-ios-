@@ -344,14 +344,13 @@ struct TitlePage: View {
             if let why = model.starting?.againWhy {
                 st.sentToken = nil
                 if carry.phase != .rest { carry.dropBack() }
-                let covered = why == TVModel.coveredWord, unreached = why == TVModel.unreachedWord
                 st.failWord = Self.failWord(model.starting)
-                // The reason stands on the lip, above this page, with its key ("Try again"), for as long as it is true; the
-                // page adds only what he can do about it, once. The reason said in both places was a line too long to
-                // read whole (gate A on r33: "…then flick aga…").
+                // The reason stands on the lip, above this page, with its key ("Try again"), for as long as it is true, and that
+                // key is the one thing to do about it (FailWords). What the page said of an earlier throw goes too.
                 // Tailscale is named only when it is the reason: the Mac's address is on the tailnet and this phone has no
                 // way onto it now. At home with the Mac down it was wrong advice (warden, 12-23).
-                st.say(covered ? "Clear it on the TV, then flick again." : unreached && Tailnet.missing ? "Check Tailscale is on, then flick again." : "Flick again in a moment.")
+                if let w = FailWords.page(unreached: why == TVModel.unreachedWord, tailscaleMissing: Tailnet.missing) { st.say(w) }
+                else if st.note != nil { withAnimation(.easeOut(duration: 0.2)) { st.note = nil } }
                 st.failedAt = Date()
                 return
             }

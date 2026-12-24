@@ -9,6 +9,8 @@ import CoreGraphics
 var failed = 0, passed = 0
 func check(_ ok: Bool, _ what: String) { if ok { passed += 1 } else { failed += 1; print("FAIL " + what) } }
 func near(_ a: Double, _ b: Double, _ tol: Double) -> Bool { abs(a - b) <= tol }
+// From the release to the card taken away: the flight, and the frame its last place is on the screen.
+func whole(_ f: ThrowFlight) -> Double { f.dur + ThrowRules.lastFrame }
 
 // The card where a throw leaves it: screens and rests as in the four postures (points).
 struct Case { let name: String; let screen: CGSize; let card: CGSize; let center: CGPoint; let scale: CGFloat }
@@ -32,12 +34,13 @@ for c in cases {
         let f = ThrowRules.flight(v: v, center: c.center, offset: off, card: c.card, scale: c.scale, tilt: 0, top: 0)
         check(f.dur <= last + 1e-12, "\(c.name): a faster throw is never a longer flight (\(speed) pt/s: \(f.dur) after \(last))")
         last = f.dur
-        check(f.dur >= ThrowRules.flightMin - 1e-12 && f.dur <= ThrowRules.flightMax + 1e-12, "\(c.name): \(speed) pt/s flies \(f.dur) s, outside 0.16 to 0.45")
-        if f.dur == ThrowRules.flightMin { sawMin = true }
-        if f.dur == ThrowRules.flightMax { sawMax = true }
+        check(whole(f) >= ThrowRules.flightMin - 1e-12 && whole(f) <= ThrowRules.flightMax + 1e-12, "\(c.name): \(speed) pt/s flies \(f.dur) s, outside 0.16 to 0.45")
+        if near(whole(f), ThrowRules.flightMin, 1e-12) { sawMin = true }
+        if near(whole(f), ThrowRules.flightMax, 1e-12) { sawMax = true }
+        let way = c.center.y + ThrowRules.halfHeight(c.card, scale: c.scale * ThrowRules.endScale, tilt: 0)
         // The distance over his speed (never under the floor), opened at 1.3 times its average, then held to the limits.
-        let want = min(ThrowRules.flightMax, max(ThrowRules.flightMin, 1.3 * Double(f.dist) / max(speed, Double(ThrowRules.floorSpeed))))
-        check(near(f.dur, want, 1e-9), "\(c.name): \(speed) pt/s takes the distance over the speed (\(f.dur) against \(want))")
+        let want = min(ThrowRules.flightMax, max(ThrowRules.flightMin, 1.3 * Double(max(40, f.dist - ThrowRules.clear(CGFloat(speed), way: way) + 16)) / max(speed, Double(ThrowRules.floorSpeed))))
+        check(near(whole(f), want, 1e-9), "\(c.name): \(speed) pt/s takes the distance over the speed (\(whole(f)) against \(want))")
         check(Double(f.speed) == speed, "\(c.name): the speed kept is the one he let go at")
         // The whole card is past the display's top at the end, by its own numbers, and is said to be.
         let endY = c.center.y + (f.to.height - off.height)
@@ -46,12 +49,29 @@ for c in cases {
         // Told gone when it goes: its edge at the top at that moment, a hair before the end, and moving.
         let k = ThrowRules.along(f.off / f.dur)
         let then = c.center.y + (f.to.height - off.height) * k + ThrowRules.halfHeight(c.card, scale: c.scale * (1 - (1 - ThrowRules.endScale) * k), tilt: f.spin * k)
-        check(abs(then) < 0.5 && f.off <= f.dur && f.off > f.dur * 0.75, "\(c.name): \(speed) pt/s is off the top when the TV is told it is (\(then) pt at \(f.off) of \(f.dur) s)")
+        check(abs(then) < 0.5 && f.off <= f.dur && f.off > f.dur * 0.4, "\(c.name): \(speed) pt/s is off the top when the TV is told it is (\(then) pt at \(f.off) of \(f.dur) s)")
         let pace = Double(f.dist) * (ThrowRules.along(min(1, f.off / f.dur + 0.01)) - ThrowRules.along(f.off / f.dur - 0.01)) / 0.02 / f.dur
         check(pace > 150, "\(c.name): \(speed) pt/s, still moving as it goes (\(pace) pt/s)")
+        // A frame held just before the end (r37's stood 37 and 39 ms, then the card was taken away): what stands in it is past the
+        // edge already. (50 ms at the speeds his thumb and the films' finger have let go at, 250 to 1,300 pt/s; two
+        // frames at any.)
+        func edgeAt(_ t: Double) -> CGFloat {
+            let k = ThrowRules.along(max(0, t) / f.dur)
+            return c.center.y + (f.to.height - off.height) * k + ThrowRules.halfHeight(c.card, scale: c.scale * (1 - (1 - ThrowRules.endScale) * k), tilt: 0)
+        }
+        check(edgeAt(f.dur - 0.034) < 0, "\(c.name): \(speed) pt/s, two frames before the end the card is over the edge (\(edgeAt(f.dur - 0.034)))")
+        if speed <= 1500 && whole(f) > 0.2 { check(edgeAt(f.dur - 0.05) < 0, "\(c.name): \(speed) pt/s, and 50 ms before it (\(edgeAt(f.dur - 0.05)))") }
+        // No slower than r37's flight anywhere on the screen: 16 pt past the edge in the same time to its being taken away.
+        let was = whole(f), rise = c.center.y + ThrowRules.halfHeight(c.card, scale: c.scale * ThrowRules.endScale, tilt: 0) + 16
+        for i in 1...8 {
+            let t = f.dur * Double(i) / 8, k = ThrowRules.along(t / was)
+            let then = c.center.y - max(40, rise) * k + ThrowRules.halfHeight(c.card, scale: c.scale * (1 - (1 - ThrowRules.endScale) * k), tilt: 0)
+            check(edgeAt(t) <= then + 0.01, "\(c.name): \(speed) pt/s, never behind r37's flight (\(edgeAt(t)) against \(then) at \(t) s)")
+        }
         // To the old edge (82, the root view's top under the upright bar), the same throw stops in sight, and shows as that.
         let old = ThrowRules.flight(v: v, center: c.center, offset: off, card: c.card, scale: c.scale, tilt: 0, top: 82)
-        check(old.bottom > 0, "\(c.name): flown to 82, the card's bottom edge is still on the screen (\(old.bottom))")
+        // (Not the hardest throws: they are flown farther past the edge than 82 pt.)
+        if ThrowRules.clear(CGFloat(speed), way: way) < 82 { check(old.bottom > 0, "\(c.name): flown to 82, the card's bottom edge is still on the screen (\(old.bottom))") }
         // Asked twice, the same answer: what the send tells the TV (asked in the release) is what the hand then flies.
         let again = ThrowRules.flight(v: v, center: c.center, offset: off, card: c.card, scale: c.scale, tilt: 0, top: 0)
         check(again == f, "\(c.name): the same release gives the same flight")
@@ -79,7 +99,7 @@ for lean in [-2.0, -0.7, -0.3, 0.0, 0.3, 0.7, 2.0] {
     check(near(Double(f.lean), max(-0.7, min(0.7, lean)), 1e-6), "lean \(lean) is his own line up to the limit (\(f.lean))")
     check(abs(f.spin) <= ThrowRules.maxSpin, "the turn is held to 14 degrees")
     check(f.bottom < 0, "leaning \(lean) and turned \(f.spin) degrees, the whole card is off the top (\(f.bottom))")
-    check(f.dur >= ThrowRules.flightMin && f.dur <= ThrowRules.flightMax, "a leaning throw is held to the same limits")
+    check(whole(f) >= ThrowRules.flightMin - 1e-12 && whole(f) <= ThrowRules.flightMax + 1e-12, "a leaning throw is held to the same limits")
 }
 // A release not going up (still, sideways, down) is flown straight up.
 for v in [CGSize.zero, CGSize(width: 900, height: 0), CGSize(width: 0, height: 300), CGSize(width: 100, height: -40)] {
@@ -196,5 +216,9 @@ for d in [ThrowRules.flightMin, 0.25, 0.35, ThrowRules.flightMax] {
     let t = ThrowRules.turnTime(flight: d)
     check(t <= d * 0.5 && t >= 0.06, "a \(d) s flight: the row is the card by half way (\(t) s)")
 }
+// A throw that failed with "Try again" on the lip: the page says nothing to do beside it.
+check(FailWords.page(unreached: false, tailscaleMissing: false) == nil && FailWords.page(unreached: true, tailscaleMissing: false) == nil && FailWords.page(unreached: false, tailscaleMissing: true) == nil,
+      "one failure, one instruction: the lip's")
+if let w = FailWords.page(unreached: true, tailscaleMissing: true) { check(!["flick", "again", "check", "try"].contains { w.lowercased().contains($0) }, "the page's one word beside it is a fact, not another thing to do (\(w))") } else { check(false, "Tailscale missing is said") }
 print("\(passed) checks passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

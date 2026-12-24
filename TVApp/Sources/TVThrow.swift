@@ -25,7 +25,8 @@ enum ThrowRules {
     static let commitShare: CGFloat = 0.24
     static let commitReach: CGFloat = 0.55
     // The flight: at least this fast (a card let go still, over the line, still leaves briskly), and between these long,
-    // the distance to the top edge over his speed between (round 30: was a fixed 0.22 s at most into the lip).
+    // the distance to the top edge over his speed between (round 30: was a fixed 0.22 s at most into the lip). From the release
+    // to the card taken away: the last frame of it is `lastFrame`.
     static let floorSpeed: CGFloat = 1100
     static let flightMin: Double = 0.16
     static let flightMax: Double = 0.45
@@ -63,12 +64,15 @@ extension ThrowRules {
         if sp >= 120, v.height < -60 { lean = max(-maxLean, min(maxLean, v.width / -v.height)) }
         let spin = max(-maxSpin, min(maxSpin, tilt + Double(v.width) / 1500 * maxSpin))
         // Until the whole card, turned and at the size it has by then, is past the display's top edge, and its margin more.
-        let rise = max(40, center.y - top + halfHeight(card, scale: scale * endScale, tilt: spin) + clearBy)
+        let way = center.y - top + halfHeight(card, scale: scale * endScale, tilt: spin)
+        let rise = max(40, way + clear(sp, way: way))
         let to = CGSize(width: offset.width + lean * rise, height: offset.height - rise)
         let dist = rise * sqrt(1 + lean * lean)
+        // Timed as if it ended just past the edge (`timedBy`): the way beyond that is flown within the same time, never added to it.
+        let timed = max(40, way + timedBy) * sqrt(1 + lean * lean)
         let speed = max(sp, floorSpeed)
         // The curve opens at 1.3 times its average speed: started at his speed, it takes 1.3 x distance / speed.
-        let dur = min(flightMax, max(flightMin, Double(1.3 * dist / speed)))
+        let dur = min(flightMax, max(flightMin, Double(1.3 * timed / speed))) - lastFrame
         // Its bottom edge along the way (it shrinks and turns on the same curve it rises on), against the display's edge.
         func bottom(_ k: Double) -> CGFloat {
             center.y - rise * k + halfHeight(card, scale: scale * (1 - (1 - endScale) * k), tilt: tilt + (spin - tilt) * k)
@@ -77,8 +81,15 @@ extension ThrowRules {
         for _ in 0..<30 { let m = (a + b) / 2; if bottom(along(m)) > 0 { a = m } else { b = m } }
         return ThrowFlight(to: to, dur: dur, lean: lean, spin: spin, dist: dist, speed: sp, center: center, off: b * dur, bottom: bottom(1))
     }
-    // How far past the edge the card's bottom ends: enough for its shadow, and for it to be moving still as it leaves.
-    static let clearBy: CGFloat = 16
+    // How far past the edge the card's bottom ends: far enough that it is over the edge 50 ms before the flight is. At 16 it went
+    // over in the flight's last 34 ms, and a frame held there (the simulator's run to 76 ms) stood with 6 to 17 pt of the card at
+    // the top, which then vanished instead of leaving (warden on r37: flick-upright 34.468, flick-covered-upright 35.763).
+    // Farther for a hard throw or a long way, which cover more in the same two frames.
+    static let clearBy: CGFloat = 60
+    static func clear(_ speed: CGFloat, way: CGFloat) -> CGFloat { max(clearBy, speed * 0.03, way * 0.08) }
+    static let timedBy: CGFloat = 16
+    // The flight's own last frame, on the screen before the card is taken away (Carry.fly): out of the flight's time, not after it.
+    static let lastFrame = 1.0 / 60
     // The size it ends at, against its size as he let go.
     static let endScale: CGFloat = 0.9
     // Half the height of a card as it stands, turned.
