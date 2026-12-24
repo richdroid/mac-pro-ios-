@@ -163,7 +163,7 @@ struct NowPlayingHub: View {
     @ViewBuilder private func hero(_ layout: NowHero.Layout, playing: Bool, whole: Bool = false) -> some View {
         if store.trouble { TroubleNote().padding(.horizontal, S.margin).clearOfStrip() }
         if store.shown != nil {
-            NowHero(layout: layout, titled: false).clearOfStrip()
+            NowHero(layout: layout, titled: false, beside: whole).clearOfStrip()
             // Under the cover, so below Back's box: the page's width (BigFigures, below).
             if whole { SongStats(under: true) } else { NowFigures().padding(.horizontal, S.margin) }
             if let s = store.shown {
@@ -251,19 +251,33 @@ struct SongStats: View {
     var body: some View {
         if let s = store.shown {
             StatsPage(title: s.title, byline: s.artist, open: .track(s), by: .artist(s.artist), named: !under && !(w8 && Win.bounds.height >= 500)) {
-                BigFigures(items: [
-                    stats.track?.listeners.map { (compact($0), "listeners") },
-                    stats.track?.plays.map { (compact($0), "plays on Last.fm") },
-                    // One source with the now-playing line's "your 4th play" (run 157 review: "4 your plays" beside "first listen"): his
-                    // whole history on the phone once it's in, Last.fm's count before.
-                    (HistorySync.shared.complete ? (stats.trackStory?.plays ?? stats.track?.userPlays) : (stats.track?.userPlays ?? stats.trackStory?.plays)).map { (number($0), $0 == 1 ? "your play" : "your plays") },
-                    stats.track?.duration.map { (String(format: "%d:%02d", $0 / 60, $0 % 60), "length") },
-                ].compactMap { $0 }, below: under).padding(.horizontal, S.margin)
-                let when = WhenFigures.items(stats.trackStory, noun: "songs")
-                if !when.isEmpty { BigFigures(items: when, below: true).padding(.horizontal, S.margin) }
+                // His plays of it: one number, said the same wherever the page says it (12-24: "2nd play of this song", "1 your
+                // play" and "you've played it 4 times" stood on one page: the running play counted in the first, the phone's
+                // history in the second, Last.fm's own count in the sentence). His whole history on the phone once it's in,
+                // Last.fm's count before; the play running now is not one yet.
+                let mine = HistorySync.shared.complete ? (stats.trackStory?.plays ?? stats.track?.userPlays) : (stats.track?.userPlays ?? stats.trackStory?.plays)
+                let yours = mine.map { (number($0), $0 == 1 ? "your play" : "your plays") }
+                let length = stats.track?.duration.map { (String(format: "%d:%02d", $0 / 60, $0 % 60), "length") }
+                let listeners = stats.track?.listeners.map { (compact($0), "listeners") }
+                if under {
+                    // One grid under the song, equal columns, each fact once: his plays, first and last played, its place
+                    // among his songs, its length, everyone's listeners.
+                    let st = stats.trackStory.flatMap { $0.plays > 0 ? $0 : nil }
+                    BigFigures(items: [
+                        yours,
+                        st?.first.map { (dateShort($0), "first played") },
+                        st?.last.map { (ago($0), "last played") },
+                        st.flatMap { st in st.rank.map { ("#\(number($0))", "of your \(number(st.of)) songs") } },
+                        length, listeners,
+                    ].compactMap { $0 }, below: true).padding(.horizontal, S.margin)
+                } else {
+                    BigFigures(items: [listeners, stats.track?.plays.map { (compact($0), "plays on Last.fm") }, yours, length].compactMap { $0 }).padding(.horizontal, S.margin)
+                    let when = WhenFigures.items(stats.trackStory, noun: "songs")
+                    if !when.isEmpty { BigFigures(items: when, below: true).padding(.horizontal, S.margin) }
+                }
                 // His tide with the song, as its own page draws it: on the first page, where that page's other parts now are.
                 if under, let st = stats.trackStory, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil) }
-                if let t = stats.track, t.listeners.map({ $0 > 0 }) == true, let mine = t.userPlays, mine > 0, let all = t.plays, all > 0 {
+                if let t = stats.track, t.listeners.map({ $0 > 0 }) == true, let mine, mine > 0, let all = t.plays, all > 0 {
                     // How much of the world's listening to it is his.
                     let per = Double(all) / Double(max(t.listeners ?? 1, 1))
                     Text("Everyone who plays it averages \(String(format: "%.1f", per)) plays; you've played it \(mine == 1 ? "once" : number(mine) + " times").")
