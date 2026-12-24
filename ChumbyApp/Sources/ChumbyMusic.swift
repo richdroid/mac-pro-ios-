@@ -168,8 +168,10 @@ extension ChumbyModel {
             guard toneAsk == ask else { return }
             withAnimation(.snappy) { toneTry = .playing(tone) }
             try? await Task.sleep(nanoseconds: UInt64(Self.toneLength * 1_000_000_000))
-            // Over by itself (a Stop that landed has already put ▶︎ back, and made this try an old one).
-            if toneAsk == ask, toneTry != nil { withAnimation(.snappy) { toneTry = nil } }
+            // Over by itself (a Stop that landed has already put ▶︎ back, and made this try an old one). A note about
+            // this tone goes with it ("Couldn’t stop it. … It ends by itself in a few seconds." stood 4.5 s after the
+            // tone had ended, film tonefail, 12-23).
+            if toneAsk == ask, toneTry != nil { withAnimation(.snappy) { toneTry = nil }; clearFail("test") }
         }
     }
     func stopTone() {

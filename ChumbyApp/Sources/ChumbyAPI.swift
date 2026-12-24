@@ -1063,6 +1063,18 @@ struct RingBirdsong: Decodable, Equatable, Sendable {
     }
 }
 
+// A note's row opening (12-23, films tonefail 24.0 and stopnever 37.2: the row opened and then stood empty, its words
+// coming 0.5 s after it began, 0.7 s before they were whole). The words come with the row: unseen in its first frames,
+// while it is still short and the rows under it are on their way down, then eased in so they are whole as it comes to
+// rest. Never an open row with nothing in it.
+enum NoteSteps {
+    // The row's own opening, about a third of a second.
+    static let rowOpens: Double = 0.34
+    // The words start once the row is most of the way open, and are whole as it stops.
+    static let wordsAfter: Double = 0.1
+    static let wordsOver: Double = 0.22
+}
+
 // The foot of a page: which bottom inset is the tab bar's (or the home indicator's) and which a keyboard's. The page's
 // fade above the bar goes by the bar's alone, as last read with no keyboard up, so nothing under the keyboard is ever
 // faded out and drawn in again as it leaves (12-23, films typing-open 25.1 and typing-closed 8.9).

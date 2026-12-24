@@ -21,7 +21,8 @@ name: Chumby polish check (chumby-polish-1223)
 #    under it, nothing drawn in afterwards (the fade above the tab bar no longer goes up and down with the keyboard);
 #  - tone-*.mp4 (the mock's toneslow scene): an alarm's sound page pushed, a tone tried at about 11 s (a wheel, then
 #    Stop), Stop pressed 4 s later (a wheel, then the play mark back). tonefail-open.mp4: the Stop is turned down, Stop
-#    comes back with its note, and both go when the tone is over by itself;
+#    comes back with its note, whose row opens with its words in it (never open and empty), and both go when the tone
+#    is over by itself, about 2 s later;
 #  - pins-edit-film-*.mp4: See all pushed, Edit, two removals, Done and Back, with pins-swipe-log-*.txt and the stalls.
 #    Open flat, See all and Close change the right pane's page in one frame: the old page whole until the new one is
 #    in its place, the pane never empty and never both pages at once;

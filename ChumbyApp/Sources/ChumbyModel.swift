@@ -650,12 +650,12 @@ final class ChumbyModel: ObservableObject {
             self.fading.remove(row); self.arriving.remove(row)
         }
     }
-    // A note's row opens with its words unseen; they come in once it has opened.
+    // A note's row opens with its words: unseen in its first frames, whole as it comes to rest (NoteSteps).
     private func rowArrives(_ row: String) {
         fading.remove(row); arriving.insert(row)
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 520_000_000)
-            withAnimation(.easeIn(duration: 0.18)) { _ = self?.arriving.remove(row) }
+            try? await Task.sleep(nanoseconds: UInt64(NoteSteps.wordsAfter * 1e9))
+            withAnimation(.easeIn(duration: NoteSteps.wordsOver)) { _ = self?.arriving.remove(row) }
         }
     }
     // How long a row waits for its words' 150 ms fade before it closes. 160 ms left one late frame for the row to close
@@ -666,8 +666,8 @@ final class ChumbyModel: ObservableObject {
     func fail(_ id: String, _ text: String) {
         Haptic.fire(.warn)
         // The note's row comes and goes in one spring, never in one frame.
-        // Where the note has a row of its own (FailRow), its words wait for the row to open and go before it closes, as an
-        // alarm's note does (failnote gate 11-13; the Now card's dropped and was cut in half, gate A 12-23).
+        // Where the note has a row of its own (FailRow), its words come in as the row opens (NoteSteps) and go before it
+        // closes, as an alarm's note does (failnote gate 11-13; the Now card's dropped and was cut in half, gate A 12-23).
         let row = "row:" + id
         if Self.keptNotes.contains(id) {
             if Self.keptRows.contains(id), kept[id] == nil || fading.contains(row) { rowArrives(row) }
@@ -992,7 +992,7 @@ final class ChumbyModel: ObservableObject {
     private var retryAt: [String: Date] = [:]
     // Notes fading before their row closes: the words go first, then the rows below move up (no text over text).
     @Published private(set) var fading: Set<String> = []
-    // Notes arriving: their row opens with the words held back, which come in once the rows below have stopped.
+    // Notes arriving: their row opens with its words, held back only for its first frames (NoteSteps).
     @Published private(set) var arriving: Set<String> = []
     // A note leaving: fade its words (0.15 s), then close its row in one spring.
     func clearNote(_ mark: String, then: AlarmMark? = nil) {
@@ -1059,15 +1059,15 @@ final class ChumbyModel: ObservableObject {
                 if left > 0 { try? await Task.sleep(nanoseconds: UInt64(left * 1e9)) }
             }
             retryAt[mark] = nil
-            // A new note: its row springs open with the words held back, and they fade in once the rows have stopped.
-            // After a retry its words change in place.
+            // A new note: its row springs open with its words, unseen in its first frames and whole as the rows stop
+            // (NoteSteps). After a retry its words change in place.
             let new: Bool = { switch marks[mark] { case .failed, .retrying: return false; default: return true } }()
             if new {
                 arriving.insert(mark)
                 withAnimation(.snappy) { marks[mark] = .failed(head: p.change.failHead, why: why) }
                 Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: 520_000_000)
-                    withAnimation(.easeIn(duration: 0.18)) { _ = self?.arriving.remove(mark) }
+                    try? await Task.sleep(nanoseconds: UInt64(NoteSteps.wordsAfter * 1e9))
+                    withAnimation(.easeIn(duration: NoteSteps.wordsOver)) { _ = self?.arriving.remove(mark) }
                 }
             } else {
                 marks[mark] = .failed(head: p.change.failHead, why: why)

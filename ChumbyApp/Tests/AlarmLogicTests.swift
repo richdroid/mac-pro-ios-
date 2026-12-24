@@ -1908,6 +1908,13 @@ do {
     expect(RingOutcome.unconfirmed.cardAfterStop.problem == StopSteps.unconfirmed, "and the Lock Screen card's sentence is the same one")
 }
 
+section("a note's row opens with its words (12-23)")
+do {
+    expect(NoteSteps.wordsAfter + NoteSteps.wordsOver <= NoteSteps.rowOpens, "the words are whole by the time the row is open: no open row with nothing in it")
+    expect(NoteSteps.wordsAfter >= 0.05 && NoteSteps.wordsAfter <= 0.15, "they wait only for the row's first frames, while it is too short to hold them")
+    expect(NoteSteps.wordsOver >= 0.15, "and come in over the rest of the opening, never in one frame")
+}
+
 section("the fade above the tab bar never follows the keyboard (12-23)")
 do {
     // Folded and flat the foot is the home indicator's 34 pt; upright the bar's 83. A keyboard's reading changes neither.

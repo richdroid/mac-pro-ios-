@@ -122,7 +122,7 @@ struct MarkNote: View {
     @Environment(\.colorScheme) private var scheme
     let mark: String
     var open: (() -> Void)?
-    // Its words come in once its row has opened (model.arriving) and go before the row closes (model.fading), so the
+    // Its words come in as its row opens (model.arriving, NoteSteps) and go before the row closes (model.fading), so the
     // rows below never slide over them.
     // The words the title shows, a beat behind the mark: on a swap the old words go out, then the new come in, never
     // drawn over each other.

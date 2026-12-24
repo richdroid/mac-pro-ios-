@@ -2647,7 +2647,7 @@ struct NowPlaying: View {
     }
 }
 
-// A failure's note in a row of its own: the row opens, then the words come in; the words go, then it closes (ChumbyModel.fail).
+// A failure's note in a row of its own: the row opens with its words (NoteSteps); the words go, then it closes (ChumbyModel.fail).
 struct FailRow: View {
     let id: String
     @EnvironmentObject private var model: ChumbyModel
