@@ -259,7 +259,7 @@ struct SongStats: View {
                         .font(.zune(.body)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).fixedSize(horizontal: false, vertical: true)
                 }
                 TagsBlock(tags: stats.track?.tags ?? [], reach: stats.tagReach)
-                if let w = stats.track?.summary { VStack(alignment: .leading, spacing: S.head) { SectionHead(text: "about"); MoreText(text: w) }.padding(.horizontal, S.margin) }
+                if let w = stats.track?.summary { VStack(alignment: .leading, spacing: S.head) { SectionHead(text: "about"); AboutText(text: w) }.padding(.horizontal, S.margin) }
                 if !stats.similarTracks.isEmpty {
                     VStack(alignment: .leading, spacing: S.head) {
                         SectionHead(text: "like this")
@@ -298,7 +298,7 @@ struct ArtistStats: View {
                 if !stats.similarArtists.isEmpty {
                     Panorama(title: "similar", items: stats.similarArtists, tiles: true) { e in e.plays > 0 ? "\(number(e.plays)) plays" : "New to you" }
                 }
-                if let b = stats.artist?.bio { VStack(alignment: .leading, spacing: S.head) { SectionHead(text: "about"); MoreText(text: b) }.padding(.horizontal, S.margin) }
+                if let b = stats.artist?.bio { VStack(alignment: .leading, spacing: S.head) { SectionHead(text: "about"); AboutText(text: b) }.padding(.horizontal, S.margin) }
             }
         }
     }
@@ -357,7 +357,7 @@ struct AlbumStats: View {
                     }
                     .padding(.horizontal, S.margin)
                 }
-                if let w = stats.album?.wiki { VStack(alignment: .leading, spacing: S.head) { SectionHead(text: "about"); MoreText(text: w) }.padding(.horizontal, S.margin) }
+                if let w = stats.album?.wiki { VStack(alignment: .leading, spacing: S.head) { SectionHead(text: "about"); AboutText(text: w) }.padding(.horizontal, S.margin) }
             }
         }
     }
