@@ -266,7 +266,7 @@ struct JustOnceMenu: View {
         let t = j.at.formatted(date: .omitted, time: .shortened)
         VStack(alignment: .leading, spacing: 6) {
             if let o = j.original, let u = j.usual {
-                RowNote(icon: "exclamationmark.circle.fill", text: "Both will ring: \(alarmLabel(o).capitalizedFirst) at \(u.formatted(date: .omitted, time: .shortened)) and its ring at \(t). The skip moved to another alarm.")
+                RowNote(icon: "exclamationmark.circle.fill", text: "Both will ring: \(alarmLineStart(o)) at \(u.formatted(date: .omitted, time: .shortened)) and its ring at \(t). The skip moved to another alarm.")
             } else {
                 RowNote(icon: "exclamationmark.circle.fill", text: "\(j.alarm.name) still rings at \(t), though the alarm it stood in for is gone.")
             }
@@ -347,7 +347,7 @@ struct JustOnceSheet: View {
         }
         .buttonStyle(.plain).accessibilityLabel(label)
     }
-    var name: String { original.isCalendar ? String(original.name.dropFirst(Alarm.calendarPrefix.count)) : alarmLabel(original).capitalizedFirst }
+    var name: String { original.isCalendar ? String(original.name.dropFirst(Alarm.calendarPrefix.count)) : alarmLineStart(original) }
     var body: some View {
         NavigationStack {
             ScrollViewReader { scroll in

@@ -1908,6 +1908,15 @@ do {
     expect(RingOutcome.unconfirmed.cardAfterStop.problem == StopSteps.unconfirmed, "and the Lock Screen card's sentence is the same one")
 }
 
+section("an alarm's name is his spelling wherever it is shown (12-23)")
+do {
+    expect(AlarmNameLine.starting(name: "omg", label: "omg") == "omg", "a name he typed in small letters starts a line in small letters")
+    expect(AlarmNameLine.starting(name: "hell nah", label: "hell nah") == "hell nah", "more than one word: the same")
+    expect(AlarmNameLine.starting(name: "Work", label: "Work") == "Work", "and a capital he typed stays")
+    expect(AlarmNameLine.starting(name: "", label: "your 11:00 AM alarm") == "Your 11:00 AM alarm", "the app's own words for a nameless alarm take the capital")
+    expect(AlarmNameLine.starting(name: "Calendar: shift", label: "shift") == "shift", "an event's title is his too")
+}
+
 section("a note's row opens with its words (12-23)")
 do {
     expect(NoteSteps.wordsAfter + NoteSteps.wordsOver <= NoteSteps.rowOpens, "the words are whole by the time the row is open: no open row with nothing in it")

@@ -311,6 +311,8 @@ func alarmLabel(_ a: Alarm) -> String {
     if a.isCalendar { return String(a.name.dropFirst(Alarm.calendarPrefix.count)) }
     return a.name.isEmpty ? "your \(a.clock) \(a.meridiem) alarm" : a.name
 }
+// The same at the start of a line: his own spelling of a name, a capital only on the app's words for a nameless one.
+func alarmLineStart(_ a: Alarm) -> String { AlarmNameLine.starting(name: a.name, label: alarmLabel(a)) }
 
 // One alarm row, the same shape for his own alarms and the calendar's: the kind's tile, the time large, what it is, a line
 // about when (or which event), any word about it under that, and the switch alone on the right. Tapped anywhere but the
@@ -1359,7 +1361,7 @@ struct AlarmsTab: View {
                     // button beside it carries the usual time ("Back to 6:45 AM"), so it isn't said twice. Both lines
                     // keep one pitch, and the button centres on the two as Skip does.
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(dayWord(n.at)) · \((fromCalendar ? CalendarWake.shared.eventLine(name: shownAlarm.name, at: moved?.usual ?? n.at) : nil) ?? alarmLabel(shownAlarm).capitalizedFirst)" + (moved?.usual != nil ? " · just this once" : ""))
+                        Text("\(dayWord(n.at)) · \((fromCalendar ? CalendarWake.shared.eventLine(name: shownAlarm.name, at: moved?.usual ?? n.at) : nil) ?? alarmLineStart(shownAlarm))" + (moved?.usual != nil ? " · just this once" : ""))
                             .foregroundStyle(.secondary).lineLimit(2).contentTransition(.numericText())
                         UntilText(at: n.at).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -1747,7 +1749,6 @@ extension Alarm {
         if kind != "none" && duration == "0" { duration = "30" }
     }
 }
-extension String { var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() } }
 
 // MARK: - Sound
 // What an alarm plays, as the editor's pickers hold it, and how it's written into an alarm the way the Chumby reads it.

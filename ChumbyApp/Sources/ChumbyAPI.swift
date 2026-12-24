@@ -1063,6 +1063,12 @@ struct RingBirdsong: Decodable, Equatable, Sendable {
     }
 }
 
+// An alarm's name at the start of a line: his own name is his spelling, letter for letter (the hero said "Omg" over the
+// row's "omg", 12-23). Only the app's own words for an alarm he gave no name ("your 11:00 AM alarm") take a capital there.
+enum AlarmNameLine {
+    static func starting(name: String, label: String) -> String { name.isEmpty ? label.prefix(1).uppercased() + label.dropFirst() : label }
+}
+
 // A note's row opening (12-23, films tonefail 24.0 and stopnever 37.2: the row opened and then stood empty, its words
 // coming 0.5 s after it began, 0.7 s before they were whole). The words come with the row: unseen in its first frames,
 // while it is still short and the rows under it are on their way down, then eased in so they are whole as it comes to
