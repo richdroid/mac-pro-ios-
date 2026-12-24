@@ -2100,7 +2100,7 @@ struct ChannelsTab: View {
             var o: [(String, String)] = [("n", "\(u.rows.count)")]
             for (i, w) in u.rows.enumerated() { o += [("\(i)_id", w.id), ("\(i)_on", w.on ? "1" : "0"), ("\(i)_secs", "\(w.secs)")] }
             do {
-                let j = try await model.api?.post("chedit", extra: "&p=" + ChumbyAPI.enc(u.id), body: ChumbyAPI.form(o))
+                let j = try await model.api?.postWhole("chedit", extra: "&p=" + ChumbyAPI.enc(u.id), body: ChumbyAPI.form(o))
                 // The Chumby always says how many it couldn't fetch, so only a real one is worth a word. A plain save says
                 // nothing: the switch or picker already shows the change.
                 // Saved on the Chumby but not played yet: an alarm rang as it arrived, and it doesn't reload the channel then.
@@ -2111,6 +2111,8 @@ struct ChannelsTab: View {
                 await model.loadChannels()
                 if unsent == nil || unsent?.id != u.id { edited[u.id] = nil }
             } catch {
+                // It may have been taken though no answer came: what the Chumby holds is read before the list goes back to it.
+                if ChumbyAPI.lost(error) { await model.loadChannels() }
                 model.fail("chedit", "Couldn’t save that. \(AlarmWriter.explain(error))"); edited[u.id] = nil
                 // Not saved: the list goes back to what the Chumby holds, with the note saying why, rather than showing
                 // an order the Chumby doesn't have (unless something newer of his is still waiting to go).
@@ -3232,7 +3234,7 @@ struct TinkerTab: View {
         model.sys.tw = list
         model.hold(8)
         Task {
-            do { try await model.api?.post("twset", body: ChumbyAPI.form([("v", list.joined(separator: ", "))])) }
+            do { try await model.api?.postWhole("twset", body: ChumbyAPI.form([("v", list.joined(separator: ", "))])); model.accountsSent(list) }
             catch { model.sys.tw = before; model.fail("twset", "Couldn’t save. \(AlarmWriter.explain(error))") }
         }
     }
@@ -3256,9 +3258,12 @@ struct TinkerTab: View {
         })
     }
     func addAccount() {
-        let h = newAccount.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "@"))
+        let typed = newAccount.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { newAccount = ""; return }
+        // One the Chumby can't take was left out of the list without a word (12-24): said here, what he typed kept.
+        guard let h = XName.clean(typed) else { model.fail("twset", "That isn’t an X name: up to 15 letters, numbers and underscores."); return }
         newAccount = ""
-        guard !h.isEmpty, !model.sys.tw.contains(where: { $0.caseInsensitiveCompare(h) == .orderedSame }) else { return }
+        guard !model.sys.tw.contains(where: { $0.caseInsensitiveCompare(h) == .orderedSame }) else { return }
         saveAccounts(model.sys.tw + [h])
     }
 

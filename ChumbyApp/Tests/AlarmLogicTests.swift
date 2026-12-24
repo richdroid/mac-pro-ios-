@@ -1896,5 +1896,36 @@ do {
     expect(BackupPlan.quietNext([BackupPlan.Entry(id: id, ringAt: up, name: "omg", fireAt: up.addingTimeInterval(540))], now: first, asOf: first) == nil && BackupPlan.quietNext([], now: first, asOf: first) == nil, "nothing up: nothing to look at again")
 }
 
+section("What the Chumby answers to a press, and what is said of it (12-24)")
+do {
+    let air = CmdAnswer(["ok": true, "done": false, "held": "airplay", "now": ["night": 0]]), game = CmdAnswer(["ok": true, "done": false, "held": "nes-demo", "now": ["night": 0]])
+    expect(air.stoppedBy("night", lock: "") == "airplay" && air.stoppedBy("volume", lock: "") == "airplay", "a press held by AirPlay never happens")
+    expect(game.stoppedBy("night", lock: "") == nil, "the channel's own game ends for a press")
+    expect(CmdAnswer(["ok": true]).stoppedBy("next", lock: "airplay") == "airplay", "an older Chumby says a bare ok: the last reading's lock tells")
+    expect(CmdAnswer(["ok": true, "done": true, "now": ["night": 1]]).stoppedBy("night", lock: "airplay") == nil, "an old reading's lock says nothing against the Chumby's own answer")
+    expect(air.stoppedBy("stopmusic", lock: "airplay") == nil && CmdAnswer().stoppedBy("shuffle", lock: "airplay") == nil, "Stop goes to AirPlay itself, shuffle is kept in a file")
+    expect(ChumbyWords.refusal("airplay has the screen") == ChumbyWords.taken("airplay") && ChumbyWords.taken("airplay").contains("nothing changed"), "said as it is")
+    expect(ChumbyWords.notDone(ChumbyError.message("night mode is on")) == "The Chumby is in night mode. Switch to day first.", "the Chumby's own no isn't called a press that didn't arrive")
+    expect(ChumbyWords.notDone(ChumbyError.message("an alarm is snoozing")) == "Not while an alarm is snoozing.", "nor under an alarm")
+    expect(ChumbyWords.notDone(ChumbyError.deviceDown) == "The Chumby didn’t get that. The Chumby isn’t answering.", "no answer still is one")
+    let now = try? JSONDecoder().decode(NowAnswer.self, from: Data(#"{"ok":true,"now":{"t":1,"night":1,"chan":"News","widget":"Radar","lock":""}}"#.utf8))
+    expect(now?.shows("night", "dim") == true && now?.shows("night", "off") == false && now?.shows("widget", "Radar") == true && now?.shows("next", nil) == nil, "what a=now can tell of a press")
+    expect(ChumbyAPI.lost(URLError(.timedOut)) && ChumbyAPI.lost(ChumbyError.message("No answer from the Chumby.")) && !ChumbyAPI.lost(URLError(.cancelled)) && !ChumbyAPI.lost(ChumbyError.message("bad count")), "an answer that never came isn't a no")
+}
+section("An X name the Chumby can take (12-24: others were left out without a word)")
+do {
+    expect(XName.clean(" @NASA ") == "NASA" && XName.clean("https://x.com/nytimes?s=20") == "nytimes" && XName.clean("twitter.com/a_b/status/1") == "a_b", "typed, or a link pasted")
+    expect(XName.clean("not a name") == nil && XName.clean("sixteen_letters_") == nil && XName.clean("") == nil && XName.clean("é") == nil, "no others")
+}
+section("The list read back after a save (12-24)")
+do {
+    let a = alarm("Work", "weekday", "420"), b = alarm("omg", "daily", "720", on: false), past = once("Nap", now.addingTimeInterval(-600)), ahead = once("Calendar: Shift", now.addingTimeInterval(86400))
+    expect(AlarmWriter.holds([b, a, ahead], sent: [a, b, ahead], clock: now), "the same alarms in another order")
+    expect(!AlarmWriter.holds([a, ahead], sent: [a, b, ahead], clock: now) && !AlarmWriter.holds([a, b, ahead, alarm("Other", "daily", "5")], sent: [a, b, ahead], clock: now), "one missing, or one too many, is a list gone wrong")
+    var off = a; off.enabled = "0"; expect(!AlarmWriter.holds([off, b], sent: [a, b], clock: now), "one switched off")
+    var spent = past; spent.enabled = "0"; expect(AlarmWriter.holds([a, spent, once("Catch-up", now)], sent: [a, past], clock: now), "a one-off whose time came, and the Chumby's own Catch-up, are not")
+    var set = ahead; set.type = "audio"; set.arg = "pandora"; expect(AlarmWriter.holds([set], sent: [ahead], clock: now), "nor the shared sound the Chumby puts on a calendar alarm")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)
