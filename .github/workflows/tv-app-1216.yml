@@ -21,7 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(contains(github.event.head_commit.message, '[only open]') && '["open"]' || contains(github.event.head_commit.message, '[only closed]') && '["closed"]' || '["open","closed"]') }}
+        # 12-24: one job for both, "all" (closed first, then unfolded), unless a commit says [both halves]: a short list fits in one.
+        part: ${{ fromJSON(contains(github.event.head_commit.message, '[only open]') && '["open"]' || contains(github.event.head_commit.message, '[only closed]') && '["closed"]' || contains(github.event.head_commit.message, '[both halves]') && '["open","closed"]' || '["all"]') }}
     runs-on: xcode-27
     timeout-minutes: 150
     steps:
@@ -76,10 +77,17 @@ jobs:
           node ci/mock-chumby.js &
           sleep 2
           M=http://127.0.0.1:9002
-          WHAT=$(cat ci/tv-1216.txt 2>/dev/null)
+          # The first line: which groups run. Any names under it: only those films and stills are made of them (none: all).
+          WHAT=$(head -1 ci/tv-1216.txt 2>/dev/null)
+          ONLY=$(sed -e 1d -e 's/#.*//' ci/tv-1216.txt 2>/dev/null | tr -s ' \n' ' ')
+          ONLY=${ONLY# }; ONLY=${ONLY% }
+          # ("every-still" among the names: every still of every posture named above, whatever the films.)
           has() { case " $WHAT " in *" $1 "*) return 0;; esac; return 1; }
+          want() { [ -z "$ONLY" ] && return 0; case " $ONLY " in *" $1 "*) return 0;; esac; return 1; }
+          # The pose the phone is in, for asking Device Hub again without folding an open phone.
+          POSED=$([ "$PART" = open ] && echo open || echo closed)
           date
-          if [ "$PART" = closed ] && has island; then
+          if [ "$PART" != open ] && has island; then
             for P in island island-open1 island-open2 island-open3 island-lock0 island-lock1 island-lock2 island-art; do
               xcrun simctl launch "$DEVICE" local.macpro.GalleryTV -page $P
               sleep 12
@@ -89,7 +97,7 @@ jobs:
           fi
           # The widgets in every family, look and state, the Lock Screen's and StandBy's, as the gallery's own sheets (12-23:
           # no run of this app's had them).
-          if [ "$PART" = closed ] && has widgets; then
+          if [ "$PART" != open ] && has widgets; then
             xcrun simctl launch "$DEVICE" local.macpro.GalleryTV -sheets YES
             for i in $(seq 1 40); do c=$(xcrun simctl get_app_container "$DEVICE" local.macpro.GalleryTV data 2>/dev/null); [ -f "$c/Documents/sheets/tv-controls.png" ] && break; sleep 2; done
             sleep 2
@@ -112,8 +120,8 @@ jobs:
             local i out
             [ "${DH_DEAD:-0}" = 1 ] && return 1
             for i in $(seq 1 60); do
-              # The probe is the part's own pose, so asking again mid-run never folds an open phone.
-              out=$($D "$DEVICE" pose $([ "$PART" = open ] && echo open || echo closed) 2>&1)
+              # The probe is the pose it is in, so asking again mid-run never folds an open phone.
+              out=$($D "$DEVICE" pose $POSED 2>&1)
               if ! dh_detached "$out"; then echo "device hub ready after $((i * 5 - 5)) s"; return 0; fi
               # Brought forward, never quit: DeviceHub is Xcode 27's simulator host, and quitting it cut CoreSimulatorService
               # for the rest of a run (Rotation run 155, e580a7a).
@@ -137,10 +145,11 @@ jobs:
             DH_DEAD=1
             return 1
           }
-          dh_pose() { local out; out=$($D "$DEVICE" pose $1 2>&1); dh_detached "$out" && { echo "pose $1 refused: $out"; dh_ready && $D "$DEVICE" pose $1; }; return 0; }
+          dh_pose() { local out; POSED=$1; out=$($D "$DEVICE" pose $1 2>&1); dh_detached "$out" && { echo "pose $1 refused: $out"; dh_ready && $D "$DEVICE" pose $1; }; return 0; }
           dh_rot() { local out; out=$($D "$DEVICE" rotate $1 2>&1); dh_detached "$out" && { echo "rotate $1 refused"; dh_ready && $D "$DEVICE" rotate $1; }; return 0; }
           dh_ready
           shot() {
+            want $1 || want every-still || return 0
             local name=$1 display=$2 wait=$3 address=$4; shift 4
             xcrun simctl launch "$DEVICE" local.macpro.TV -address $address "$@"
             sleep $wait
@@ -226,6 +235,8 @@ jobs:
           }
           # Every film turned the way its own end screenshot reads; whatever ends the run, what was filmed is finished.
           finish() {
+            local n
+            for n in $ONLY; do [ $n = every-still ] && continue; [ -s dist/tv-$n.mp4 ] || [ -s dist/tv-$n.png ] || echo "$n: asked for and NOT MADE" | tee -a dist/PROBLEMS.txt; done
             [ -f dist/orient.txt ] && while read F R T; do
               [ -s "$F" ] && [ -s "$R" ] || continue
               perl -e 'alarm 150; exec @ARGV' xcrun swift ci/orient-1216.swift "$F" "$R" "$T" "${F%.mp4}-o.mp4" 2>/dev/null | grep orient >> dist/orient.log
@@ -237,6 +248,7 @@ jobs:
           }
           # A film: name, display, seconds, address, then the app's arguments. Ends with a screenshot the film is turned by.
           film() {
+            want $1 || return 0
             local name=$1 display=$2 secs=$3 address=$4; shift 4
             xcrun simctl terminate "$DEVICE" local.macpro.TV > /dev/null 2>&1 || true
             rm -f /tmp/tv-home-applied.log
@@ -342,6 +354,7 @@ jobs:
           # The card's position is waited for (up to 30 s) instead of a fixed 10 s: a slow launch left r29b's flick-upright
           # with no card and no flick. The app's swipe log and its stall stacks are kept beside each film.
           flickfilm() {
+            want $1 || return 0
             local name=$1 scene=$2 display=$3 at x y i c up=1 all=("$@")
             shift 3
             # Whether its finger goes up at all (a tap on a row, "0 0", doesn't).
@@ -435,8 +448,46 @@ jobs:
             x=${at#*x=}; x=${x%%&*}; y=${at##*y=}
             $D "$DEVICE" path $x $y 0.05 $x $y 0.03 1 || echo "tap failed"
           }
+          # Round 38 (the look, 00a8174): pages opened from the Remote, left by a real finger. The next episode's page opened, Back
+          # tapped; opened again and taken off slowly by the left edge; Settings opened, Back tapped. Back's place is the app's own
+          # word for it (-findBack: Caches/back-at.txt, first line, "none" with nothing to go back from).
+          backfilm() {
+            want $1 || return 0
+            local name=$1 display=$2 c f how x y i
+            curl -s $M/repisode/reset > /dev/null
+            c=$(xcrun simctl get_app_container "$DEVICE" local.macpro.TV data 2>/dev/null); f="$c/Library/Caches/back-at.txt"
+            rm -f "$f" "$c/Library/Caches/swipe-log.txt" "$c/Library/Caches/stalls.txt"
+            echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) FILM $name" >> /tmp/tv-hitches.log
+            local rec; rec=$(python3 -c 'import time; print("%.3f" % time.time())')
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 -swipeLog YES -findBack YES -pressFrom reading -press nextep@4,nextep@17,settings@31
+            for how in tap edge tap; do
+              x=""
+              for i in $(seq 1 80); do
+                read x y < "$f" 2>/dev/null
+                case "$x" in [0-9]*) break;; esac; x=""; sleep 0.5
+              done
+              [ -n "$x" ] || { echo "$name: the page to leave by $how never came" | tee -a dist/PROBLEMS.txt; break; }
+              # Settled, and its Back asked for again where it now stands.
+              sleep 2; read x y < "$f"
+              echo "$name leaves by $how, Back at $x $y"
+              if [ $how = tap ]; then $D "$DEVICE" path $x $y 0.06 $x $y 0.03 1 || echo "tap failed"
+              else $D "$DEVICE" path 0.004 0.55 0.05 0.35 0.55 0.9 0 0.8 0.55 0.7 0 || echo "swipe failed"; fi
+              for i in $(seq 1 8); do sleep 0.5; read x y < "$f"; [ "$x" = none ] && break; done
+              [ "$x" = none ] || { echo "$name: the page stayed after the $how" | tee -a dist/PROBLEMS.txt; break; }
+            done
+            sleep 3
+            xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name-end.png
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+            { echo "rec $rec"; cat "$c/Library/Caches/swipe-log.txt" 2>/dev/null || true; } > dist/tv-$name-swipe.log
+            cp "$c/Library/Caches/stalls.txt" dist/tv-$name-stalls.txt 2>/dev/null || true
+            echo "dist/tv-$name.mp4 dist/tv-$name-end.png -1" >> dist/orient.txt
+          }
           # Watch's first shelf card held and thrown up.
           shelffilm() {
+            want $1 || return 0
             local name=$1 display=$2 x y at i scene=${SCENE:-fnormal}
             curl -s $M/$scene/reset > /dev/null
             rm -f /tmp/tv-home-applied.log /tmp/tv-flick-sends.log
@@ -472,6 +523,7 @@ jobs:
           # scene's own reading (kept), dated now or 13 hours back (age), then the app is opened on another scene, so the
           # first reading turns the kept face in front of the camera.
           keptfilm() {
+            want $1 || return 0
             local name=$1 display=$2 kept=$3 age=$4 address=$5; shift 5
             xcrun simctl terminate "$DEVICE" local.macpro.TV > /dev/null 2>&1 || true
             local c; c=$(xcrun simctl get_app_container "$DEVICE" local.macpro.TV data 2>/dev/null)
@@ -630,6 +682,7 @@ jobs:
                 FLICK_EXTRA="-pageOfOn YES" STARTS=0 AFTER=6 flickfilm flick-already-$p falready $d 0 -0.25 0.10 0
                 FLICK_EXTRA="-openEpisodes YES -chooseEpisode 4" POSE=realseries SETTLE=4 AFTER=20 flickfilm episode-over-$p real $d 0 -0.25 0.10 0
               fi
+              backfilm remote-back-$p $d
               # The Remote's next-episode key, then the system's Back from the page it opened.
               D_=$d SECS=24 pressfilm next-back-$p repisode -tab 0 -pressFrom reading -press nextep@5,back@11
               # Round 35 (gate A on r34): a title's page opened from the Remote has the lip: the next episode's page, its card
@@ -674,7 +727,32 @@ jobs:
               film queue-$p $d 20 $M/rmint -tab 2 -pose queue
             fi
           }
-          if [ "$PART" = open ]; then
+          if [ "$PART" != open ]; then
+            if has sideways; then
+              dh_rot 3 || true; sleep 4
+              turn_to 1 landscape
+              has sweep && sweep 1 sideways
+              if has flick; then flickfilm flick-sideways fnormal 1; throws 1 sideways; SPOT=stream flickfilm stream-throw-sideways fnormal 1 0 -0.25 0.10 0; flickfilm flick-unreach-sideways funreach 1 0 -0.25 0.10 0; fi
+              if has presses; then D_=1; SECS=30 pressfilm press-fail-sideways rpressfail -tab 0 -pressFrom reading -press next@5,play@10,power@15; SECS=26 pressfilm power-sideways rpower -tab 0 -press power@9,power@17; SECS=30 pressfilm power-away-stuck-sideways rawaystuck -tab 0 -press switch@9; fi
+              if has flows; then film open-show-sideways 1 14 $M -tab 3 -pose details; film skip-music-sideways 1 18 $M/rskip -tab 2 -press next@9; fi
+              if has flick; then
+                # Round 34 (gate A on r33, high 2): the longest failure line in the narrowest place at the largest of the ordinary
+                # text sizes, whole. flick-unreach-sideways has it at the size as sent, flick-covered-folded folded.
+                xcrun simctl ui "$DEVICE" content_size extra-extra-extra-large
+                AFTER=12 flickfilm flick-covered-big-sideways fcovered 1 0 -0.25 0.10 0
+                xcrun simctl ui "$DEVICE" content_size large
+              fi
+              # r19 (gate B on r18: no film at all sideways): the Remote's states cycling and Up next.
+              if has flows; then film remote-cycle-sideways 1 48 $M/rcycle -tab 0; film queue-sideways 1 20 $M/rmint -tab 2 -pose queue; fi
+              dh_rot 1 || true; sleep 4
+            fi
+            if has folded; then
+              turn_to 1 portrait
+              has sweep && sweep 1 folded
+              flows 1 folded
+            fi
+          fi
+          if [ "$PART" != closed ]; then
             dh_rot 3 || true; sleep 4
             dh_rot 1 || true; sleep 4
             dh_pose open; sleep 5
@@ -699,30 +777,6 @@ jobs:
               if has presses; then D_=3; SECS=30 pressfilm press-fail-flat rpressfail -tab 0 -pressFrom reading -press next@5,play@10,power@15; SECS=26 pressfilm power-flat rpower -tab 0 -press power@9,power@17; SECS=30 pressfilm power-away-stuck-flat rawaystuck -tab 0 -press switch@9; fi
               # r19 (gate B on r18, evidence gap): the Remote's states cycling and Up next filmed flat too.
               if has flows; then film remote-cycle-flat 3 48 $M/rcycle -tab 0; film queue-flat 3 20 $M/rmint -tab 2 -pose queue; fi
-            fi
-          else
-            if has sideways; then
-              dh_rot 3 || true; sleep 4
-              turn_to 1 landscape
-              has sweep && sweep 1 sideways
-              if has flick; then flickfilm flick-sideways fnormal 1; throws 1 sideways; SPOT=stream flickfilm stream-throw-sideways fnormal 1 0 -0.25 0.10 0; flickfilm flick-unreach-sideways funreach 1 0 -0.25 0.10 0; fi
-              if has presses; then D_=1; SECS=30 pressfilm press-fail-sideways rpressfail -tab 0 -pressFrom reading -press next@5,play@10,power@15; SECS=26 pressfilm power-sideways rpower -tab 0 -press power@9,power@17; SECS=30 pressfilm power-away-stuck-sideways rawaystuck -tab 0 -press switch@9; fi
-              if has flows; then film open-show-sideways 1 14 $M -tab 3 -pose details; film skip-music-sideways 1 18 $M/rskip -tab 2 -press next@9; fi
-              if has flick; then
-                # Round 34 (gate A on r33, high 2): the longest failure line in the narrowest place at the largest of the ordinary
-                # text sizes, whole. flick-unreach-sideways has it at the size as sent, flick-covered-folded folded.
-                xcrun simctl ui "$DEVICE" content_size extra-extra-extra-large
-                AFTER=12 flickfilm flick-covered-big-sideways fcovered 1 0 -0.25 0.10 0
-                xcrun simctl ui "$DEVICE" content_size large
-              fi
-              # r19 (gate B on r18: no film at all sideways): the Remote's states cycling and Up next.
-              if has flows; then film remote-cycle-sideways 1 48 $M/rcycle -tab 0; film queue-sideways 1 20 $M/rmint -tab 2 -pose queue; fi
-              dh_rot 1 || true; sleep 4
-            fi
-            if has folded; then
-              turn_to 1 portrait
-              has sweep && sweep 1 folded
-              flows 1 folded
             fi
           fi
           finish

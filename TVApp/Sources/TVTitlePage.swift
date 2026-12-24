@@ -317,7 +317,20 @@ struct TitlePage: View {
         .onChange(of: model.status?.session.map(TVModel.onWords) ?? "") { _, _ in follow() }
         .onReceive(NextUp.shared.$series.removeDuplicates().receive(on: RunLoop.main)) { s in listedNow = s?.current ?? ""; follow() }
         // Put off while he has the card or the episodes open (follow), and done once he has let go of both.
-        .onChange(of: following) { _, free in if free { follow() } }
+        // (The card back at rest asks too: CardTouch.)
+        .onChange(of: choosingEpisode) { _, open in if !open { follow() } }
+        // What his hand can hold here, built once ahead of the first touch, the page long settled (Hand.warm).
+        .task(id: st.streams.isEmpty) {
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard !Task.isCancelled, carry.rest.width > 4 else { return }
+            Hand.shared.warm("card", .init(id: "warm card", art: art, wide: wideArt, rect: carry.rest, radius: Self.cardRadius, title: st.item.title))
+            guard let s = st.streams.first else { return }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            Hand.shared.warm("row", .init(id: "warm row", art: art, wide: true, rect: CGRect(x: 20, y: carry.rest.maxY, width: 340, height: StreamRow.height), radius: 14, title: st.item.title,
+                                          face: AnyView(StreamRow(stream: s, chosen: true, failed: false, usedLast: false) {}),
+                                          becomes: .init(art: art, size: carry.rest.size, radius: Self.cardRadius)))
+        }
         // Called off while it was still starting (the lip pulled down, or Stop held): the card comes back out of the lip.
         // A start of this very title that this page isn't following: the Mac had the throw after all and the app has taken the
         // start up again, "Try again" on the lip, or it was thrown from its shelf. The page takes it as its own, and what it
@@ -440,7 +453,7 @@ struct TitlePage: View {
                 else { Art(url: URL(string: art)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() } }
             }
             .frame(width: w, height: h).clipped()
-            chip.padding(10)
+            WhileAway(carry: carry) { away in chip(away) }.padding(10)
         }
         .frame(width: w, height: h)
         .clipShape(RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous))
@@ -465,31 +478,7 @@ struct TitlePage: View {
             // The rest, not where the hand has it.
             p.frame(in: .global)
         } action: { r in if carry.phase == .rest { carry.rest = r } }
-        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
-            .updating($touching) { _, state, _ in state = true }
-            .onChanged { v in
-                if carry.phase != .held {
-                    guard carry.phase == .rest else { return }
-                    touchDown()
-                }
-                carry.move(v.translation, velocity: v.velocity, finger: v.location)
-                if Hand.shared.committed, !committedOnce { committedOnce = true; committed() }
-            }
-            .onEnded { v in release(v) })
-        // A touch the system took away (the Home swipe, a call, Control Center) never reaches onEnded: the card stayed in
-        // the hand and the held status poll with it, so the app stopped following the TV (11-25 debug). A beat after the
-        // touch is gone, a card still held goes home; a real release has moved it on by then.
-        .onChange(of: touching) { _, now in
-            guard !now else { return }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 120_000_000)
-                if !touching, carry.phase == .held { HandLog.note("touch cancelled: home"); FlickAttempt.released("cancelled", v: .zero); carry.springHome(.zero) }
-            }
-        }
-        // Home again (let go below the line, or the touch taken away): the page draws it again, where it already is.
-        .onChange(of: carry.phase) { _, p in
-            if p == .rest, Hand.shared.lifted?.carry === carry { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { Hand.shared.lifted = nil } }
-        }
+        .modifier(CardTouch(carry: carry, down: touchDown, committed: committed, release: release, rested: follow))
         // For the build's films: where the card is, so a real touch can pick it up.
         .shotSpot("card", pose: UserDefaults.standard.string(forKey: "pose") ?? "-")
         .accessibilityElement(children: .combine)
@@ -516,14 +505,15 @@ struct TitlePage: View {
         return model.isOnTV(st.cardItem, st.target.source)
     }
     @State private var listedNow = ""
-    @GestureState private var touching = false
     @State private var nudge = false
     @State private var choosingEpisode = false
-    @State private var committedOnce = false
-    @State private var downAt = CGPoint.zero
+    @State private var wore = CardFace()
     // What the card wears: the stream it carries, and where it starts.
-    @ViewBuilder var chip: some View {
-        let onTV = playsHere
+    // `away`: the card is out of its place, thrown or lent to a row that is. What it wears stays as it was until it is back, already
+    // changed as it fades in: its words, a clock and the light's lap were made in the flight's first turns, behind the thrown
+    // card, where nobody sees them (r37's stall stacks: 30 to 187 ms at the take-off in every posture, worst sideways).
+    @ViewBuilder func chip(_ away: Bool) -> some View {
+        let onTV = away ? wore.onTV : playsHere
         // Held from the throw until the TV shows it or it fails: not dropped back to the stream's chip in the moment between
         // the player answering and the TV's own word (gate on b97a5e7).
         // And through the moment after the start is over and before the TV's status names it (gate on 654ff00: the
@@ -536,13 +526,14 @@ struct TitlePage: View {
         // nothing, the poster bare for 0.1 s, before "Playing on the TV" (gate A on r26: flick folded 25.635-25.765 s, upright
         // 26.065-26.200 s). Failed or called off, the page lets go of its token (sentToken), and the hold with it.
         let landing = !over && st.sentToken != nil && st.playedAt != nil && model.starting == nil && Date().timeIntervalSince(model.startEndedAt) < 2.5
-        let starting = mine || (landing && !onTV)
+        let starting = away ? wore.starting : mine || (landing && !onTV)
+        let _ = away ? () : wore.keep(onTV: onTV, starting: starting, token: st.sentToken)
         // One chip at a time, the going one and the coming one laid over each other in its place while they change. In a
         // ViewThatFits of a row and a column, the two side by side (each fixed at its own width) no longer fitted the row, so
         // the column took over mid-change: "Loading…" went in one frame and the poster stood bare for 0.1 s before "Playing
         // on the TV" faded in (gate A on r25, regressed: flick folded 27.675-27.757 s, upright 24.265-24.435 s).
         let face = onTV ? "on the TV" : starting ? "starting" : "card"
-        ZStack { chips(onTV: onTV, starting: starting) }
+        ZStack { chips(onTV: onTV, starting: starting, away: away) }
         .lineLimit(1)
         // Every change of which chip it is crossfades in place, whichever value moved and whatever update brought it, an
         // update with its animations turned off included: keyed to onTV alone, "Loading…" went in one frame when the start
@@ -584,7 +575,8 @@ struct TitlePage: View {
         if st.isSeries && st.meta == nil { return st.episodesFailed ? nil : ("Finding episodes…", nil) }
         return ("Finding streams…", nil)
     }
-    @ViewBuilder func chips(onTV: Bool, starting: Bool) -> some View {
+    @ViewBuilder func chips(onTV: Bool, starting: Bool, away: Bool) -> some View {
+        let token = away ? wore.token : st.sentToken
         // 12-15: the start's own step in place of a bare "Starting…" for its ten seconds (the Remote's words, StartingWords).
         let s = model.starting.flatMap { $0.token == st.sentToken && $0.phase == "player" && !$0.played ? $0 : nil }
         let card = cardChip
@@ -604,16 +596,17 @@ struct TitlePage: View {
         // line over the streams already says what the next flick sends.
         // Failing until the page has taken it (its token let go), then from failedAt: the lip goes on saying why for longer than
         // the card needs to.
-        let failing = !onTV && !starting && st.sentToken != nil && (startNow.map { $0.failed && $0.title == st.cardItem.title } ?? false)
+        let failing = !away && !onTV && !starting && token != nil && (startNow.map { $0.failed && $0.title == st.cardItem.title } ?? false)
         let failWord = failing ? Self.failWord(startNow) : st.failWord
         let failedNow = failing || (!onTV && !starting && Date().timeIntervalSince(st.failedAt) < 1.5)
         let failedSince = Date().timeIntervalSince(st.failedAt) < 1.5 ? st.failedAt : Date()
-        HeldWord(word: onTV ? "Playing on the TV" : starting ? startWord : failedNow ? failWord : card?.word ?? "", key: "card \(st.sentToken ?? "") \(st.cardItem.title)",
+        HeldWord(word: onTV ? "Playing on the TV" : starting ? startWord : failedNow ? failWord : card?.word ?? "", key: "card \(token ?? "") \(st.cardItem.title)",
                  hold: starting && !onTV ? 1.5 : 0,
                  later: starting && !onTV ? s.map { ($0.phaseAt, 8, "Still loading…") } : failedNow && !failing ? (failedSince, 1.5, card?.word ?? "") : nil,
                  live: (starting && !onTV) || failedNow,
-                 follows: starting && !onTV ? st.sentToken.map { ("lip \($0) \(st.cardItem.title)", st.sentAt) } : nil) { w in
-            StartChip(word: w.isEmpty ? nil : w, icon: onTV ? "play.tv.fill" : starting ? "tv" : w == failWord ? "exclamationmark.circle" : card?.icon, lit: lit)
+                 follows: starting && !onTV ? token.map { ("lip \($0) \(st.cardItem.title)", st.sentAt) } : nil) { w in
+            StartChip(word: w.isEmpty ? nil : w, icon: onTV ? "play.tv.fill" : starting ? "tv" : w == failWord ? "exclamationmark.circle" : card?.icon, lit: lit,
+                      still: Date().timeIntervalSince(carry.backAt) < 0.1)
                 .accessibilityElement(children: .ignore).accessibilityLabel(w).accessibilityHidden(w.isEmpty)
         }
         .allowsHitTesting(false)
@@ -703,7 +696,6 @@ struct TitlePage: View {
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }
     func touchDown() {
-        committedOnce = false
         // In his hand the card is drawn by the window's layer, over the lip it goes toward, from the first moment: the
         // same carry, so every move, spring and flight below drives it as before.
         if Hand.shared.lifted == nil, carry.rest.width > 4 {
@@ -1016,9 +1008,12 @@ struct TitlePage: View {
                               becomes: { .init(art: art, size: carry.rest.size, radius: Self.cardRadius) },
                               alreadyOn: { model.isPlayingOnTV(st.cardItem, .stremio) && !model.isOtherStream(st.cardItem, s, picked: true, among: st.streams) }, onTap: tick) { v in
                         // The row goes up as the card: the card's place on the page is empty until it has gone.
-                        carry.lend(for: FlickAttempt.lastFlight)
-                        var t = Transaction(); t.disablesAnimations = true
-                        withTransaction(t) { st.chosen = s.token }
+                        // The tick moves to this row then too: set in the release, the whole list was drawn again in the flight's
+                        // first frames (r37 sideways: 98 ms). While it flies no row is ticked (OneTick).
+                        carry.lend(for: FlickAttempt.lastHome) {
+                            var t = Transaction(); t.disablesAnimations = true
+                            withTransaction(t) { st.chosen = s.token }
+                        }
                         st.sentToken = s.token; st.sentAt = Date(); st.playedAt = nil
                         Thrower.sendStream(model, item: st.cardItem, stream: s, list: st.streams, velocity: v, avoid: st.failed.subtracting([s.token]), startOver: st.startOver, picked: true)
                     }
@@ -1135,6 +1130,60 @@ struct TitlePage: View {
 }
 
 // Where the hand has the card: its lift, size, tilt and place, all from the one Carry.
+// The card's words and light as they were when it left its place.
+@MainActor final class CardFace {
+    private(set) var onTV = false, starting = false, token: String?
+    func keep(onTV: Bool, starting: Bool, token: String?) { self.onTV = onTV; self.starting = starting; self.token = token }
+}
+// Told only when the card leaves its place and when it is back, so neither draws the page.
+struct WhileAway<Content: View>: View {
+    let carry: Carry
+    @ViewBuilder let content: (Bool) -> Content
+    var body: some View { content(carry.away) }
+}
+// His finger on the card. A view of its own: the touch beginning, crossing the line and ending are its state, not the page's,
+// which was drawn whole (its streams, its episodes, both sides of it sideways) for each of them.
+private struct CardTouch: ViewModifier {
+    let carry: Carry
+    let down: () -> Void
+    let committed: () -> Void
+    let release: (DragGesture.Value) -> Void
+    let rested: () -> Void
+    @GestureState private var touching = false
+    @State private var once = Once()
+    @MainActor final class Once { var committed = false }
+    func body(content: Content) -> some View {
+        content
+        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .updating($touching) { _, state, _ in state = true }
+            .onChanged { v in
+                if carry.phase != .held {
+                    guard carry.phase == .rest else { return }
+                    once.committed = false
+                    down()
+                }
+                carry.move(v.translation, velocity: v.velocity, finger: v.location)
+                if Hand.shared.committed, !once.committed { once.committed = true; committed() }
+            }
+            .onEnded { v in release(v) })
+        // A touch the system took away (the Home swipe, a call, Control Center) never reaches onEnded: the card stayed in
+        // the hand and the held status poll with it, so the app stopped following the TV (11-25 debug). A beat after the
+        // touch is gone, a card still held goes home; a real release has moved it on by then.
+        .onChange(of: touching) { _, now in
+            guard !now else { return }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                if !touching, carry.phase == .held { HandLog.note("touch cancelled: home"); FlickAttempt.released("cancelled", v: .zero); carry.springHome(.zero) }
+            }
+        }
+        // Home again (let go below the line, or the touch taken away): the page draws it again, where it already is.
+        .onChange(of: carry.phase) { _, p in
+            guard p == .rest else { return }
+            if Hand.shared.lifted?.carry === carry { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { Hand.shared.lifted = nil } }
+            rested()
+        }
+    }
+}
 struct Carried: ViewModifier {
     let carry: Carry
     func body(content: Content) -> some View {
@@ -1348,12 +1397,14 @@ struct StartChip: UIViewRepresentable {
     let word: String?
     let icon: String?
     let lit: Bool
+    // The card just back in its place, still unseen: its words are there as it fades in, not turning on it.
+    var still = false
     func makeUIView(context: Context) -> StartChipView {
         let v = StartChipView()
         v.show(word, icon: icon, lit: lit, animated: false)
         return v
     }
-    func updateUIView(_ v: StartChipView, context: Context) { v.show(word, icon: icon, lit: lit, animated: true) }
+    func updateUIView(_ v: StartChipView, context: Context) { v.show(word, icon: icon, lit: lit, animated: !still) }
     // As wide as it's offered (the card's foot), the pill centred in it: the room never changes with the words, so nothing
     // SwiftUI lays out or eases moves the pill; only the pill's own width turns. An unbounded offer counts as none (gate B on r29b: never an infinite width).
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: StartChipView, context: Context) -> CGSize? {

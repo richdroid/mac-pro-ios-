@@ -40,6 +40,8 @@ enum ThrowRules {
     static let maxTilt: Double = 6
     // How long a thrown row takes to turn into the film's card: over before the flight is half gone, so what goes up the
     // screen and off its top is the card.
+    // The size a thrown row is the card at in its first frame, of the card's own: taller than the row it was, never under half.
+    static func cardFrom(row: CGSize, card: CGSize) -> CGFloat { card.height > 1 ? min(1, max(0.5, row.height * 1.6 / card.height)) : 1 }
     static func turnTime(flight: Double) -> Double { min(0.16, max(0.06, flight * 0.45)) }
 }
 

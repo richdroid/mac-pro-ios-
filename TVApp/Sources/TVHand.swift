@@ -148,11 +148,14 @@ import CoreHaptics
         var how = "taps"
         #if os(iOS)
         how = usesEngine ? "engine not running" : "taps asked for"
+        // Made only where it can be played: made and thrown away, it was work in the flight's first turn.
+        if running {
         let r = CHHapticEvent(eventType: .hapticContinuous, parameters: [.init(parameterID: .hapticIntensity, value: ri), .init(parameterID: .hapticSharpness, value: 0.3)],
                               relativeTime: 0.015, duration: rumble)
         let fade = CHHapticParameterCurve(parameterID: .hapticIntensityControl, controlPoints: [.init(relativeTime: 0, value: 1), .init(relativeTime: rumble * 0.4, value: 0.55), .init(relativeTime: rumble, value: 0)],
                                           relativeTime: 0.015)
         if play([tap(0, ti, ts), r], [fade]) { how = "pattern" }
+        }
         #endif
         #if canImport(UIKit)
         if how != "pattern" {
@@ -268,6 +271,17 @@ import CoreHaptics
     }
     struct Becomes { let art: String; let size: CGSize; let radius: CGFloat }
     let liftCarry = Carry(lifted: true)
+    // The kinds of thing a hand can hold (a card, a stream's row), each built once unseen while nothing is going on, and let go:
+    // the first of each took the main thread 42 to 171 ms as the finger came down or let go, nine tenths of it SwiftUI making
+    // the views' types for the first time (r37's stall stacks).
+    private(set) var warming: [Lifted] = []
+    @ObservationIgnored private var warmed: Set<String> = []
+    func warm(_ kind: String, _ l: Lifted) {
+        guard !warmed.contains(kind), lifted == nil, !carrying else { return }
+        warmed.insert(kind)
+        warming.append(l)
+        Task { @MainActor in try? await Task.sleep(nanoseconds: 400_000_000); warming.removeAll { $0.id == l.id } }
+    }
     func land(title: String, art: String, tint: Color?) {
         withAnimation(.easeOut(duration: 0.18)) { landed = (title, art, tint, Date()) }
         Task { @MainActor in
@@ -291,6 +305,13 @@ import CoreHaptics
     var homeIn: Double?
     // How far a thrown row has turned into the film's card: 0 in his hand, 1 a moment after it has left it (RowCard).
     var turn: CGFloat = 0
+    // Thrown as the film's card: from the flight's first frame that is what is drawn, and no longer the row.
+    private(set) var turned = false
+    // Out of its place on the page, thrown or lent to a row that is: what it wears waits till it is back (TitlePage.chip), so the
+    // flight is the one thing drawn. `backAt`: when it last came back.
+    private(set) var away = false
+    @ObservationIgnored private(set) var backAt = Date.distantPast
+    private func goAway(_ on: Bool) { if away != on { away = on; if !on { backAt = Date() } } }
     // The card a row in the hand flies as, when it isn't the size it rests at: the flight ends with that card off the top.
     @ObservationIgnored var becomes: CGSize?
     // The card's rest, in the window's space, measured where it is drawn.
@@ -317,7 +338,7 @@ import CoreHaptics
         var t = Transaction(); t.disablesAnimations = true
         // From the size it has where it rests (swollen, or 1): never from the size the last flight left it at, which
         // drew the new card small for a frame and grew it under the finger.
-        withTransaction(t) { phase = .held; offset = .zero; tilt = 0; opacity = 1; scale = start; homeIn = nil; turn = 0 }
+        withTransaction(t) { phase = .held; offset = .zero; tilt = 0; opacity = 1; scale = start; homeIn = nil; turn = 0; turned = false; goAway(false) }
         withAnimation(.spring(response: 0.18, dampingFraction: 0.8)) { scale = liftScale }
         over = false; downAt = Date(); firstMoveLogged = false
         Hand.shared.carrying = true
@@ -431,6 +452,7 @@ import CoreHaptics
         // Planned before the phase changes, from where the card is in his hand.
         let plan = flightPlan(v)
         phase = .flying
+        goAway(true)
         // The lip is not told the hand is empty until the card has landed (below): changed in the release's turn, the
         // lip's redraw went into the flight's first frame and the card stood 33-52 ms where he let go, a 34-66 ms frame
         // in every throw (flick CI round 5, the release's own work under 6 ms).
@@ -458,6 +480,8 @@ import CoreHaptics
         if becomes != nil {
             let t = ThrowRules.turnTime(flight: dur)
             HandLog.note(String(format: "row turns into the card over %.3fs of the %.3fs flight", t, dur))
+            var cut = Transaction(); cut.disablesAnimations = true
+            withTransaction(cut) { turned = true }
             withAnimation(.easeOut(duration: t)) { turn = 1 }
         }
         withAnimation(.timingCurve(ThrowRules.curve.x1, ThrowRules.curve.y1, ThrowRules.curve.x2, ThrowRules.curve.y2, duration: dur)) {
@@ -485,25 +509,27 @@ import CoreHaptics
     func adopt(_ o: Carry) {
         rest = o.rest; becomes = nil
         var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { offset = o.offset; scale = o.scale; tilt = o.tilt; opacity = 1; phase = .held; turn = 0 }
+        withTransaction(t) { offset = o.offset; scale = o.scale; tilt = o.tilt; opacity = 1; phase = .held; turn = 0; turned = false }
     }
     // Out of sight where it is, its flight drawn by another carry; back with reappear().
     func hideForFlight() {
-        phase = .gone; opacity = 0
+        phase = .gone; opacity = 0; goAway(true)
         Hand.shared.carrying = false
         if over { over = false; Hand.shared.committed = false }
         releaseHold()
     }
     // The page's card, while a row thrown as it is in the air: the row has become the card, so its place on the page empties
     // as the row leaves his hand, and it comes back when that card is off the top, as after a throw of its own. One card.
-    func lend(for flight: Double) {
-        guard phase == .rest, flight > 0 else { return }
+    // `back`: what the page changes for the throw, as the card comes back and not in the flight's first frame.
+    func lend(for flight: Double, back: @escaping () -> Void) {
+        guard phase == .rest, flight > 0 else { back(); return }
         // Gone in the step the row begins to turn into it, never faded behind it: any fade, however short, stood behind the
         // card going up for a frame, two pictures of one film (gate A on r34, 5: stream-throw-folded 30.387 s).
         var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { phase = .gone; opacity = 0 }
+        withTransaction(t) { phase = .gone; opacity = 0; goAway(true) }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(flight * 1_000_000_000))
+            back()
             reappear(after: 0)
         }
     }
@@ -516,7 +542,7 @@ import CoreHaptics
     func comeHome() {
         guard phase == .flying, homeIn == nil else { return }
         var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { homeIn = 0 }
+        withTransaction(t) { homeIn = 0; goAway(false) }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 16_000_000)
             guard homeIn != nil else { return }
@@ -529,7 +555,7 @@ import CoreHaptics
             var t = Transaction(); t.disablesAnimations = true
             // The window's copy let go in the same update, or the page's card stood unseen under it for a frame.
             withTransaction(t) {
-                offset = .zero; scale = 1; tilt = 0; opacity = 1; phase = .rest; homeIn = nil
+                offset = .zero; scale = 1; tilt = 0; opacity = 1; phase = .rest; homeIn = nil; goAway(false)
                 if Hand.shared.lifted?.carry === self { Hand.shared.lifted = nil }
             }
             return
@@ -538,7 +564,7 @@ import CoreHaptics
             try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000))
             guard phase == .gone else { return }
             var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { offset = .zero; scale = 0.94; tilt = 0; opacity = 0 }
+            withTransaction(t) { offset = .zero; scale = 0.94; tilt = 0; opacity = 0; goAway(false) }
             phase = .rest
             // On the next turn, so the fade and settle are drawn rather than folded into the same frame (gate A on r2: the
             // card popped back whole in one frame).
@@ -550,7 +576,7 @@ import CoreHaptics
     func drop() {
         guard phase == .held || phase == .returning else { return }
         var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { offset = .zero; scale = 1; tilt = 0; opacity = 1; phase = .rest; homeIn = nil }
+        withTransaction(t) { offset = .zero; scale = 1; tilt = 0; opacity = 1; phase = .rest; homeIn = nil; goAway(false) }
         releaseHold()
         Hand.shared.carrying = false
         Hand.shared.glow = 0
@@ -560,7 +586,7 @@ import CoreHaptics
     // A throw the TV refused: the card drops back out of the lip to its place.
     func dropBack() {
         var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { offset = CGSize(width: 0, height: -(restCenter.y - lipY)); scale = ThrowRules.lipScale; opacity = 1; phase = .returning; homeIn = nil }
+        withTransaction(t) { offset = CGSize(width: 0, height: -(restCenter.y - lipY)); scale = ThrowRules.lipScale; opacity = 1; phase = .returning; homeIn = nil; goAway(false) }
         withAnimation(.spring(response: 0.45, dampingFraction: 0.78)) { offset = .zero; scale = 1 } completion: { [weak self] in self?.phase = .rest }
         HandLog.note("drop-back")
     }
@@ -827,6 +853,8 @@ import CoreHaptics
     // When the card thrown in this release has left the phone, its last edge off the top (Carry.flightPlan: `off`), set beside lastV before the
     // send; 0 for a send with no flight (a key, an accessibility action).
     static var lastFlight: Double = 0
+    // When a page's card may be back in its place after that throw: a frame before the thrown one is taken away (Carry.fly).
+    static var lastHome: Double = 0
     // The receipt the TV is told for an item: what it is and its shape.
     static func receiptFor(_ item: MediaItem, _ source: MediaSource, wide: Bool, art: String? = nil) -> [String: Any] {
         let kind = source == .mint ? "song" : item.isYouTube ? "video" : item.kind == "link" ? "link" : item.stremioRef?.type == "series" ? "episode" : "film"
@@ -1004,7 +1032,7 @@ struct Liftable: ViewModifier {
             FlickMeter.shared.released("thrown", speed: Double(hypot(v.width, v.height)), hand: c.rest); step("meter")
             FlickAttempt.lastV = v
             let plan = c.flightPlan(v)
-            FlickAttempt.lastFlight = plan.off
+            FlickAttempt.lastFlight = plan.off; FlickAttempt.lastHome = max(plan.off, plan.dur - ThrowRules.lastFrame)
             FlickAttempt.released("thrown", v: v); step("attempt")
             model.takeOff(flight: plan.dur); step("takeoff")
             send(v); step("send")
@@ -1261,29 +1289,46 @@ struct HandOverlay: View {
     var body: some View {
         let hand = Hand.shared
         ZStack {
-            if let l = hand.lifted {
-                let c = l.carry ?? hand.liftCarry
-                Group {
-                    if let f = l.face, let b = l.becomes { RowCard(t: c.turn, row: l.rect.size, rowRadius: l.radius ?? 10, card: b, title: l.title, face: f) }
-                    else if let f = l.face { f.background(Color(hex: 0x1F1A2E)) }
-                    else if l.art.isEmpty { CoverFallback(title: l.title, tint: Color(hex: 0x3A3152)) }
-                    else { Art(url: URL(string: l.art)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() } }
-                }
-                    .modifier(LiftedShape(size: l.becomes == nil ? l.rect.size : nil, radius: l.radius ?? (l.wide ? 10 : 8)))
-                    #if os(iOS)
-                    .background { if FlickMeter.on { FlickMeter.Probe().frame(width: l.rect.width, height: l.rect.height) } }
-                    #endif
-                    // Kept through the flight (taken off at the release, the render of it went into the flight's first frame).
-                    .shadow(color: .black.opacity(c.phase == .gone || hand.home != nil ? 0 : 0.5), radius: 18, y: 10)
-                    .scaleEffect(c.scale)
-                    .rotationEffect(.degrees(c.tilt))
-                    .opacity(c.opacity)
-                    .position(x: l.rect.midX + c.offset.width, y: l.rect.midY + c.offset.height)
-            }
+            if let l = hand.lifted { HandPiece(l: l, c: l.carry ?? hand.liftCarry, home: hand.home != nil) }
+            // Built once, unseen, ahead of the first touch (Hand.warm).
+            ForEach(hand.warming, id: \.id) { l in HandPiece(l: l, c: l.carry ?? hand.liftCarry, home: false, warm: true).opacity(0).accessibilityHidden(true) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
         .allowsHitTesting(false)
+        // A shelf's poster, once Watch has its pictures: the first lift of a launch had 46 to 118 ms of this in it.
+        .task {
+            for _ in 0..<10 {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard let art = BrowseStore.shared(.stremio).rows.first?.items.first?.art, !art.isEmpty, ImageStore.shared.cached(URL(string: art)!) != nil else { continue }
+                Hand.shared.warm("card", .init(id: "warm card", art: art, wide: false, rect: CGRect(x: 0, y: 0, width: 126, height: 189)))
+                return
+            }
+        }
+    }
+}
+struct HandPiece: View {
+    let l: Hand.Lifted
+    let c: Carry
+    let home: Bool
+    var warm = false
+    var body: some View {
+        Group {
+            if let f = l.face, let b = l.becomes { RowCard(t: c.turn, thrown: c.turned, row: l.rect.size, rowRadius: l.radius ?? 10, card: b, title: l.title, face: f) }
+            else if let f = l.face { f.background(Color(hex: 0x1F1A2E)) }
+            else if l.art.isEmpty { CoverFallback(title: l.title, tint: Color(hex: 0x3A3152)) }
+            else { Art(url: URL(string: l.art)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() } }
+        }
+        .modifier(LiftedShape(size: l.becomes == nil ? l.rect.size : nil, radius: l.radius ?? (l.wide ? 10 : 8)))
+        #if os(iOS)
+        .background { if FlickMeter.on, !warm { FlickMeter.Probe().frame(width: l.rect.width, height: l.rect.height) } }
+        #endif
+        // Kept through the flight (taken off at the release, the render of it went into the flight's first frame).
+        .shadow(color: .black.opacity(c.phase == .gone || home ? 0 : 0.5), radius: 18, y: 10)
+        .scaleEffect(c.scale)
+        .rotationEffect(.degrees(c.tilt))
+        .opacity(c.opacity)
+        .position(x: l.rect.midX + c.offset.width, y: l.rect.midY + c.offset.height)
     }
 }
 // A lifted thing cut to its own size and corner; a row that turns into a card cuts itself (RowCard).
@@ -1294,11 +1339,13 @@ private struct LiftedShape: ViewModifier {
         if let size { content.frame(width: size.width, height: size.height).clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous)) } else { content }
     }
 }
-// A stream's row on its way to being the film's card (the title page's own, its size and its corner). In his hand (0) it is
-// the row, to the pixel, with the card's picture already there behind it, so nothing is made as he lets go; thrown, its
-// shape opens from the row's to the card's while the row's words fade off the picture. The picture always fills the shape.
+// A stream's row on its way to being the film's card (the title page's own, its size and its corner). In his hand it is the row,
+// to the pixel, with the card already there behind it unseen, so nothing is made as he lets go. Thrown, it is the card from the
+// flight's first frame, whole and in its own shape, growing to its size as it goes. (Its shape was opened from the row's: for
+// 0.1 s a wide strip of the picture with the row's words still in it, gate on r37, stream-throw-sideways 31.38 to 31.44.)
 struct RowCard: View, Animatable {
     var t: CGFloat
+    let thrown: Bool
     let row: CGSize
     let rowRadius: CGFloat
     let card: Hand.Becomes
@@ -1306,23 +1353,23 @@ struct RowCard: View, Animatable {
     let face: AnyView
     var animatableData: CGFloat { get { t } set { t = newValue } }
     var body: some View {
-        let w = row.width + (card.size.width - row.width) * t, h = row.height + (card.size.height - row.height) * t
-        let fill = max(w / card.size.width, h / card.size.height)
-        let shape = RoundedRectangle(cornerRadius: rowRadius + (card.radius - rowRadius) * t, style: .continuous)
+        let from = ThrowRules.cardFrom(row: row, card: card.size)
+        let shape = RoundedRectangle(cornerRadius: card.radius, style: .continuous)
         ZStack {
             Group {
                 if card.art.isEmpty { CoverFallback(title: title, tint: Color(hex: 0x3A3152)) }
                 else { Art(url: URL(string: card.art)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() } }
             }
-            .frame(width: card.size.width, height: card.size.height).clipped()
-            .scaleEffect(fill)
-            // The row's words go in the first half, from its leading edge, where he read them.
+            .frame(width: card.size.width, height: card.size.height)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.white.opacity(0.12)) }
+            .scaleEffect(from + (1 - from) * t)
+            .opacity(thrown ? 1 : 0)
             face.frame(width: row.width, height: row.height).background(Color(hex: 0x1F1A2E))
-                .frame(width: w, height: max(h, row.height), alignment: .leading)
-                .opacity(Double(max(0, 1 - t * 2)))
+                .clipShape(RoundedRectangle(cornerRadius: rowRadius, style: .continuous))
+                .opacity(thrown ? 0 : 1)
         }
-        .frame(width: w, height: h)
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(.white.opacity(0.12 * Double(t))) }
+        // One or the other, never a fade between the two.
+        .transaction(value: thrown) { $0.animation = nil }
     }
 }

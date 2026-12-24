@@ -220,5 +220,11 @@ for d in [ThrowRules.flightMin, 0.25, 0.35, ThrowRules.flightMax] {
 check(FailWords.page(unreached: false, tailscaleMissing: false) == nil && FailWords.page(unreached: true, tailscaleMissing: false) == nil && FailWords.page(unreached: false, tailscaleMissing: true) == nil,
       "one failure, one instruction: the lip's")
 if let w = FailWords.page(unreached: true, tailscaleMissing: true) { check(!["flick", "again", "check", "try"].contains { w.lowercased().contains($0) }, "the page's one word beside it is a fact, not another thing to do (\(w))") } else { check(false, "Tailscale missing is said") }
+// A thrown row is the card from its first frame, in the card's own shape: taller than the row was, at least half its size, never over it.
+for (row, card) in [(CGSize(width: 387, height: 60), CGSize(width: 169, height: 254)), (CGSize(width: 340, height: 60), CGSize(width: 187, height: 280)), (CGSize(width: 600, height: 60), CGSize(width: 260, height: 390)),
+                    (CGSize(width: 340, height: 60), CGSize(width: 180, height: 101)), (CGSize(width: 340, height: 60), .zero)] {
+    let k = ThrowRules.cardFrom(row: row, card: card)
+    check(k >= 0.5 && k <= 1 && (card.height == 0 || k == 1 || card.height * k >= row.height * 1.6 - 0.01), "a \(Int(row.width)) pt row leaves as a card \(k) of its size")
+}
 print("\(passed) checks passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
