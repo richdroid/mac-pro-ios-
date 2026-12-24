@@ -379,6 +379,7 @@ struct TitlePage: View {
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
                 .modifier(SoftTop())
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { listRoom.rect = $0 }
                 // Where the page's words stop being seen: the tab bar's top, open upright.
                 .onGeometryChange(for: CGRect.self) { g in var r = g.frame(in: .global); r.size.height -= g.safeAreaInsets.bottom; return r } action: { seen.rect = $0 }
                 // After a failure the page ticks the next stream by itself: brought up when the tab bar covers it (gate A on
@@ -388,8 +389,17 @@ struct TitlePage: View {
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 350_000_000)
                         guard st.chosen == c, carry.phase != .held, let row = tickedRow.rect, let page = seen.rect, row.maxY > page.maxY - 6,
-                              let s = st.streams.first(where: { $0.token == c }) else { return }
-                        withAnimation(.snappy(duration: 0.35)) { sp.scrollTo(s.id, anchor: UnitPoint(x: 0.5, y: 0.6)) }
+                              let i = st.streams.firstIndex(where: { $0.token == c }) else { return }
+                        // The list lands on whole rows: as many as the room shows whole, the ticked one the last of them. The
+                        // first begins a row's gap under the list's top, so the row before it is wholly out and this one's
+                        // words (11 pt into it) stand clear of the soft edge under the card (SoftTop.reach). Brought to a
+                        // point six tenths down, the row above came to rest half under that edge, its "1080p" faded out over
+                        // its "Didn’t start" (r37, flick-fail-upright: read as cut words).
+                        let gap: CGFloat = 8, pitch = StreamRow.height + gap
+                        let room = max(listRoom.rect?.height ?? 0, page.height)
+                        let whole = max(1, Int(page.height / pitch))
+                        let top = st.streams[max(0, i - (whole - 1))]
+                        withAnimation(.snappy(duration: 0.35)) { sp.scrollTo(top.id, anchor: UnitPoint(x: 0.5, y: min(0.5, gap / max(1, room - StreamRow.height)))) }
                     }
                 }
                 // The build's film of an episode's row thrown from this page ("-openEpisodes YES", under a pose): the episodes
@@ -415,6 +425,8 @@ struct TitlePage: View {
     }
     // Where the ticked stream's row is, and what of the page is in sight; kept without drawing anything.
     @State private var tickedRow = FrameBox()
+    // The list's own frame, whole (what scrollTo measures in).
+    @State private var listRoom = FrameBox()
     @State private var seen = FrameBox()
     // What the card's pill says for a start that failed, read off the start itself: kept by the page a step later, the pill
     // showed the last failure's word first ("Didn’t start" for 0.15 s before "Can’t reach the TV": gate A on r33).
@@ -1282,7 +1294,7 @@ struct SoftTop: ViewModifier {
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 2 } action: { _, s in scrolled = s }
             .mask {
                 VStack(spacing: 0) {
-                    LinearGradient(colors: [.black.opacity(scrolled ? 0 : 1), .black], startPoint: .top, endPoint: .bottom).frame(height: 18)
+                    LinearGradient(colors: [.black.opacity(scrolled ? 0 : 1), .black], startPoint: .top, endPoint: .bottom).frame(height: Self.reach)
                         .animation(.easeOut(duration: 0.15), value: scrolled)
                     Color.black.padding(.bottom, -600)
                 }
@@ -1310,6 +1322,8 @@ struct TitleGround: View {
     // tab's PageGround) and as the pushed page's own ground (its navigation container). Drawn from its own frame, the
     // page's copy began at the stack's top, under the lip, at 146 pt, while the tab drew the plain base behind the lip: a
     // flat strip from 421 to 436 px, then a step to the wash at 439 (gate A on r8, F: the same pixels as r7, because the
+    // How far down the soft edge reaches.
+    static let reach: CGFloat = 18
     // round 8 change moved a frame edge the container clips anyway). Both copies now place the same picture at the same
     // screen rows, so where the page's copy starts there is nothing to see.
     var body: some View {
@@ -1338,6 +1352,12 @@ struct TitleGround: View {
         }
     }
 }
+    // How strongly the cover's blur is drawn: all of its 45 % for a dark cover, less for a light one, by the cover's own
+    // brightness, so the stream rows' second lines and "Didn’t start" can be read over it (r37: 4.1 and 2.3 to 1 over a
+    // pale cover). Known with the cover, which the card he opened the page from has already shown; a cover measured only
+    // after the page is up eases to it.
+    @State private var measured: Double?
+    private var strength: Double { ImageStore.shared.strength(URL(string: art), weight: Soft.groundOpacity, cap: Soft.ground) ?? measured ?? 1 }
 
 
 #if os(iOS)
@@ -1352,14 +1372,14 @@ struct TitleGround: View {
 struct StartChip: UIViewRepresentable {
     let word: String?
     let icon: String?
-    // How strongly the cover's blur is drawn: all of its 45 % for a dark cover, less for a light one, by the cover's own
-    // brightness, so the stream rows' second lines and "Didn’t start" can be read over it (r37: 4.1 and 2.3 to 1 over a
-    // pale cover). Known with the cover, which the card he opened the page from has already shown; a cover measured only
-    // after the page is up eases to it.
-    @State private var measured: Double?
-    private var strength: Double { ImageStore.shared.strength(URL(string: art), weight: Soft.groundOpacity, cap: Soft.ground) ?? measured ?? 1 }
     let lit: Bool
     func makeUIView(context: Context) -> StartChipView {
+        .animation(.easeOut(duration: 0.25), value: measured)
+        .task(id: art) {
+            guard let u = URL(string: art), ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground) == nil else { return }
+            _ = await ImageStore.shared.band(u)
+            measured = ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground)
+        }
         let v = StartChipView()
         v.show(word, icon: icon, lit: lit, animated: false)
         return v
@@ -1374,12 +1394,6 @@ struct StartChip: UIViewRepresentable {
     }
 }
 final class StartChipView: UIView {
-        .animation(.easeOut(duration: 0.25), value: measured)
-        .task(id: art) {
-            guard let u = URL(string: art), ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground) == nil else { return }
-            _ = await ImageStore.shared.band(u)
-            measured = ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground)
-        }
     // The pill, and over it a plain (square-cornered) clip the same size that holds the words: a wider old line never shows
     // past the pill's ends while the pill narrows, with no rounded mask to draw offscreen.
     private let pill = UIView()
