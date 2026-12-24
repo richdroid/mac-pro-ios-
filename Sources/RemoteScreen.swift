@@ -114,6 +114,8 @@ final class RemoteScreen: ObservableObject {
     private var resuming: URLSessionWebSocketTask?
     // Reattaches that never arrived (the tunnel not up yet after an app switch), since the session was last joined.
     private var resumeMisses = 0
+    // When this run of reattaches began: about 8 s in all, then a fresh session.
+    private var resumeBegan: Date?
     private var lastResumeTry = Date.distantPast
     private var canResume: Bool { resumeToken != nil && hasPicture && (decoder?.resumable ?? false) }
     private var attempts = 0
@@ -272,14 +274,18 @@ final class RemoteScreen: ObservableObject {
         if reattach, let kept = decoder {
             kept.reattach(to: task)
             resuming = task; running = true; lastResumeTry = Date()
+            if resumeMisses == 0 || resumeBegan == nil { resumeBegan = Date() }
             task.resume()
-            // No "resumed" from the bridge in 6 s: that session is gone, so start afresh (over the same picture).
+            // No "resumed" from the bridge in 6 s: tried again (reattachMissed), within about 8 s in all from the first
+            // try, so a session that is really gone costs little more than the 6 s it always did.
+            let limit = resumeMisses == 0 ? 6.0 : max(1, 8 - Date().timeIntervalSince(resumeBegan ?? Date()))
             Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
                 guard let self, self.resuming === task, self.socket === task else { return }
                 // Let go of here, so its end isn't also read as a drop of a session that was up.
                 self.resuming = nil; self.socket = nil; self.running = false
-                task.cancel(with: .abnormalClosure, reason: nil)
+                // "Going away": the only goodbye the bridge keeps a session for.
+                task.cancel(with: .goingAway, reason: nil)
                 self.reattachMissed(base: base, after: 0)
             }
             Task.detached(priority: .userInitiated) { [weak self] in await Self.receiveLoop(task, decoder: kept, owner: self) }
@@ -385,17 +391,17 @@ final class RemoteScreen: ObservableObject {
         if let token = o["resume"] as? String { resumeToken = token }
         if o["resumed"] as? Bool == true, resuming === task {
             // Back on the same session: the picture never went, so there's nothing to show but the picture.
-            resuming = nil; resumeMisses = 0
+            resuming = nil; resumeMisses = 0; resumeBegan = nil
             attempts = 0
             if phase == .reconnecting || phase == .connecting { phase = .connected }
             slowTimer?.cancel(); slowTimer = nil; slowReconnect = false
+            settleInput()
             send([251, 0, 0, 0])
             refresh()
             startMeasuring()
             watchWhole()
         }
         return true
-            settleInput()
     }
     // A reattach that never got through (no answer at all: the tunnel still coming up after an app switch, a slow link)
     // is not the Mac letting the session go; only its 410 is. Tried twice more on the same session before starting
@@ -405,8 +411,12 @@ final class RemoteScreen: ObservableObject {
     private func reattachMissed(base: URL, after wait: Double) {
         guard wanted, !backgrounded else { return }
         resumeMisses += 1
-        if resumeMisses > 2 || !canResume { resumeToken = nil; resumeMisses = 0; connect(base: base); return }
-        if phase == .connected { phase = .reconnecting; watchSlowReconnect() }
+        let spent = resumeBegan.map { Date().timeIntervalSince($0) } ?? 0
+        if resumeMisses > 2 || spent >= 7 || !canResume { resumeToken = nil; resumeMisses = 0; resumeBegan = nil; connect(base: base); return }
+        // The sign's 1.5 s starts whatever the phase: back from another app mid-retries it is already "reconnecting",
+        // with its timer cancelled on the way out.
+        if phase != .reconnecting { phase = .reconnecting }
+        watchSlowReconnect()
         retry?.cancel()
         retry = Task { [weak self] in
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
@@ -422,7 +432,7 @@ final class RemoteScreen: ObservableObject {
         if code == 409 { phase = .needsLogin; return }
         // A reattach that was refused (the bridge let that session go) starts afresh at once; a session that was up and
         // dropped is reattached to at once, without a banner, unless it was only just tried.
-        if code == 410 { resuming = nil; resumeToken = nil; resumeMisses = 0; if let base, wanted, !backgrounded { connect(base: base) }; return }
+        if code == 410 { resuming = nil; resumeToken = nil; resumeMisses = 0; resumeBegan = nil; if let base, wanted, !backgrounded { connect(base: base) }; return }
         if resuming === task { resuming = nil; if let base { reattachMissed(base: base, after: 0.5) } else { resumeToken = nil }; return }
         if canResume, wanted, !backgrounded, let base, Date().timeIntervalSince(lastResumeTry) > 2 { connect(base: base); return }
         // Dropped: try again quietly. Only say so if it keeps failing.
@@ -670,16 +680,6 @@ final class RemoteScreen: ObservableObject {
     }
 
     // MARK: Keys
-    func keyEvent(_ sym: UInt32, down: Bool) {
-        flushMove()
-        send([4, down ? 1 : 0, 0, 0, UInt8((sym >> 24) & 255), UInt8((sym >> 16) & 255), UInt8((sym >> 8) & 255), UInt8(sym & 255)])
-    }
-    // A key pressed on touch-down and let go on touch-up, so the Mac repeats a held key itself.
-    func keyDown(_ sym: UInt32) { keyEvent(sym, down: true) }
-    func keyUp(_ sym: UInt32) { keyEvent(sym, down: false) }
-    func key(_ sym: UInt32) { keyEvent(sym, down: true); keyEvent(sym, down: false) }
-    // A key with modifiers held around it.
-    func key(_ sym: UInt32, with modifiers: [UInt32]) {
     // Keys as his fingers have them now, and as the Mac was last told. A release made while the session was being
     // rejoined never reaches the Mac (nothing is sent outside "connected"), and the same session then carries on with
     // the key, or the mouse button, still down there: settled the moment it is joined again.
@@ -689,9 +689,19 @@ final class RemoteScreen: ObservableObject {
         for sym in keysOnMac.subtracting(keysWanted) { keyEvent(sym, down: false) }
         sendPointer(x: Int(cursor.x), y: Int(cursor.y), mask: buttons)
     }
-        for m in modifiers { keyEvent(m, down: true) }
+    func keyEvent(_ sym: UInt32, down: Bool) {
         if down { keysWanted.insert(sym) } else { keysWanted.remove(sym) }
         if phase == .connected { if down { keysOnMac.insert(sym) } else { keysOnMac.remove(sym) } }
+        flushMove()
+        send([4, down ? 1 : 0, 0, 0, UInt8((sym >> 24) & 255), UInt8((sym >> 16) & 255), UInt8((sym >> 8) & 255), UInt8(sym & 255)])
+    }
+    // A key pressed on touch-down and let go on touch-up, so the Mac repeats a held key itself.
+    func keyDown(_ sym: UInt32) { keyEvent(sym, down: true) }
+    func keyUp(_ sym: UInt32) { keyEvent(sym, down: false) }
+    func key(_ sym: UInt32) { keyEvent(sym, down: true); keyEvent(sym, down: false) }
+    // A key with modifiers held around it.
+    func key(_ sym: UInt32, with modifiers: [UInt32]) {
+        for m in modifiers { keyEvent(m, down: true) }
         key(sym)
         for m in modifiers.reversed() { keyEvent(m, down: false) }
     }
