@@ -56,3 +56,20 @@ enum RowsRule {
     // took an artist's figures for a row beside Back and set them in one column: run 198.)
     static func rest(_ inPage: CGFloat, origin: CGFloat?) -> CGFloat { origin.map { $0 + inPage } ?? .infinity }
 }
+
+// A picture borrowed for a row that came without one (Last.fm sends none for the songs like a song, or a chart's songs: the
+// row shows the artist's best known cover from his own plays). Borrowed, the picture stays what it is, that other record's
+// cover: it is kept and looked up under that record's own name and no other, and the row says nothing of the song's album
+// it didn't know before. Until 12-23 a song's row took the cover's album name with the cover, and the song's page named an
+// album the song was not on. Foundation only, so ci/lfm-rules-test.sh tests it.
+enum StandInRule {
+    // What a row holds after borrowing `cover` (an album's name): the album it says, and whose picture it shows (nil: its own).
+    // An artist's row has no album of its own: the cover's is its album, as it always was. A song's or an album's keeps its own.
+    static func borrow(artistRow: Bool, album: String, cover: String) -> (album: String, standIn: String?) {
+        artistRow ? (cover, nil) : (album, cover.isEmpty ? nil : cover)
+    }
+    // The album the picture is kept under in the art cache (artist|album): the record it is a picture of.
+    static func pictureAlbum(album: String, standIn: String?) -> String { standIn ?? album }
+    // The picture a tile pinned from the row keeps: none of a borrowed one (a pin is kept under the song's own name).
+    static func pinImage(_ image: String?, standIn: String?) -> String? { standIn == nil ? image : nil }
+}

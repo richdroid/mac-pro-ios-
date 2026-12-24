@@ -12,8 +12,11 @@ struct Scrobble: Identifiable, Hashable, Sendable {
     let nowPlaying: Bool
     let loved: Bool
     let url: String?
+    // The record whose cover `image` is, when it was borrowed for a song that came without a picture (StandInRule): the
+    // picture is kept under that record, and `album` says only what is known of the song.
+    var standIn: String? = nil
 
-    var art: ArtRef { ArtRef(artist: artist, album: album, url: image) }
+    var art: ArtRef { ArtRef(artist: artist, album: StandInRule.pictureAlbum(album: album, standIn: standIn), url: image) }
 
     // Last.fm's star placeholder stands for "no picture"; so does an empty one.
     static func bestImage(_ j: J) -> String? {
