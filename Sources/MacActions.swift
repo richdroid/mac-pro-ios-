@@ -222,7 +222,8 @@ struct MacRunActionIntent: AppIntent {
         if c.confirm {
             let dry: MPEnvelope, n: String?
             do { (dry, n) = try await api.mp(c.action, c.args, dryRun: true, timeout: 60) }
-            catch { let s = "Can’t reach the Mac, so nothing was done. Is Tailscale on?"; return .result(value: s, dialog: IntentDialog(stringLiteral: s)) }
+            // In the Mac's own words when it answered (busy, restarting, a refusal); Tailscale only when nothing came back.
+            catch { let s = MacFiles.unreachable(error) ? "Can’t reach the Mac, so nothing was done. Is Tailscale on?" : AppModel.say(error) + " Nothing was done."; return .result(value: s, dialog: IntentDialog(stringLiteral: s)) }
             guard dry.ok != false, let n, MPActionRow.wouldDo(dry.say) else { let s = dry.say ?? "The Mac said no."; return .result(value: s, dialog: IntentDialog(stringLiteral: s)) }
             try await requestConfirmation(result: .result(dialog: IntentDialog(stringLiteral: "This will " + MPActionRow.lowerFirst(dry.say ?? "go ahead"))))
             nonce = n

@@ -352,7 +352,8 @@ struct API {
 
     // Hands an app package to the Mac's library, ready to seed.
     func upload(_ file: URL) async throws {
-        let name = file.lastPathComponent.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? file.lastPathComponent
+        // A value in a query: "&", "+", "=" and "#" in a file's name must be escaped too, or the Mac reads a cut name.
+        let name = file.lastPathComponent.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=#?"))) ?? file.lastPathComponent
         var r = request("/api/ios-upload?name=\(name)", method: "POST")
         r.setValue("\(base.scheme ?? "https")://\(base.host ?? "")\(base.port.map { ":\($0)" } ?? "")", forHTTPHeaderField: "Origin")
         r.setValue("1", forHTTPHeaderField: "x-dash")

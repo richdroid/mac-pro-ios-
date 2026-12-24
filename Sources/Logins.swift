@@ -58,10 +58,12 @@ struct LoginSheet: View {
     // The saved login on its way to the Mac: its row waits.
     @State private var filling: String?
 
-    func send(_ u: String, _ p: String) {
+    // `unsaved`: the Keychain refused to keep it. Said after the fill, and the sheet stays so it can be read (the fill
+    // cleared the note and closed the sheet, so the login looked saved).
+    func send(_ u: String, _ p: String, unsaved: Bool = false) {
         Task {
             busy = true; note = nil; defer { busy = false; filling = nil }
-            if let e = await fill(u, p) { note = e } else { dismiss() }
+            if let e = await fill(u, p) { note = e } else if unsaved { note = "Filled on the Mac. This login couldn’t be saved on this iPhone." } else { dismiss() }
         }
     }
     var body: some View {
@@ -88,11 +90,12 @@ struct LoginSheet: View {
                     Toggle("Save on this iPhone", isOn: $keep)
                     if keep { TextField("Name, such as Apple or Google", text: $name) }
                     Button(busy ? "Filling…" : "Fill on Mac") {
+                        var unsaved = false
                         if keep, !name.isEmpty {
                             if LoginVault.save(name: name.trimmingCharacters(in: .whitespaces), username: username, password: password) { saved = LoginVault.all() }
-                            else { note = "Couldn’t save that login." }
+                            else { unsaved = true }
                         }
-                        send(username, password)
+                        send(username, password, unsaved: unsaved)
                     }
                     .disabled(password.isEmpty || busy || (keep && name.isEmpty))
                 } header: { Text("New sign-in") } footer: {
@@ -176,11 +179,12 @@ struct LoginRows: View {
     @State private var busy: String?
     @State private var done: String?
 
-    func send(_ key: String, _ u: String, _ p: String) async {
+    func send(_ key: String, _ u: String, _ p: String, unsaved: Bool = false) async {
         busy = key
         let e = await fill(u, p)
         // The wait ends with the Mac's answer: held on through the tick's own second and a half, the spinner hid the tick.
-        withAnimation(Motion.quick) { busy = nil; note = e; done = e == nil ? key : nil }
+        // A login the Keychain refused to keep is said once the fill is over (the fill's own answer wiped the note).
+        withAnimation(Motion.quick) { busy = nil; note = e ?? (unsaved ? "Filled on the Mac. This login couldn’t be saved on this iPhone." : nil); done = e == nil ? key : nil }
         guard e == nil else { return }
         if key == "new" { username = ""; password = ""; name = ""; keep = false; withAnimation(Motion.quick) { open = false } }
         try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -224,12 +228,13 @@ struct LoginRows: View {
             Toggle("Save on this iPhone", isOn: $keep)
             if keep { TextField("Name, such as Apple or Google", text: $name).clearOfKeyboard("logins.row.user") }
             Button(busy == "new" ? "Filling…" : "Fill on Mac") {
+                var unsaved = false
                 if keep, !name.isEmpty {
                     if LoginVault.save(name: name.trimmingCharacters(in: .whitespaces), username: username, password: password) { saved = LoginVault.all() }
-                    else { note = "Couldn’t save that login." }
+                    else { unsaved = true }
                 }
                 let u = username, p = password
-                Task { await send("new", u, p) }
+                Task { await send("new", u, p, unsaved: unsaved) }
             }
             .disabled(password.isEmpty || busy != nil || (keep && name.isEmpty))
             .accessibilityIdentifier("logins.fillnew")
