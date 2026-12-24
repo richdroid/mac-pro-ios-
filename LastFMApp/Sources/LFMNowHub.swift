@@ -136,18 +136,22 @@ struct NowPlayingHub: View {
                     W8Hub(title: playing ? "now playing" : "last played", sections: panels(.column, playing: playing), width: { $0 == 0 ? 420 : 480 }, start: page)
                 } else {
                     Pager(.pivot, title: playing ? "now playing" : "last played", page: $page, top: 0,
-                          panels: panels(sideways ? .short : size == .regular ? .wide : .column, playing: playing))
+                          panels: panels(sideways ? .short : size == .regular ? .wide : .column, playing: playing, whole: true))
                 }
             }
         }
         .task(id: store.shown?.id) { if let s = store.shown { stats.load(s) } }
     }
 
-    private func panels(_ layout: NowHero.Layout, playing: Bool) -> [Panel] {
+    // `whole` (the phone's pivot): the song's own figures, tags, words and the songs like it stand under it on the first page.
+    // He tapped the song's tile and got its cover and four numbers, the rest behind "song" in the pivot's names (Richard,
+    // 12-23: "why would i press more song details in a song tile i click"). Open flat the song is the section beside it,
+    // on screen at once, as it was. (The pages keep their numbers: 2 the artist, 3 the album.)
+    private func panels(_ layout: NowHero.Layout, playing: Bool, whole: Bool = false) -> [Panel] {
         var out = [Panel(0, playing ? "playing" : "played") {
-            VStack(alignment: .leading, spacing: S.section) { hero(layout, playing: playing) }
+            VStack(alignment: .leading, spacing: S.section) { hero(layout, playing: playing, whole: whole) }
         }]
-        out.append(Panel(1, "song") { SongStats() })
+        if !whole { out.append(Panel(1, "song") { SongStats() }) }
         out.append(Panel(2, "artist") { ArtistStats() })
         if !(store.shown?.album.isEmpty ?? true) { out.append(Panel(3, "album") { AlbumStats() }) }
         return out
@@ -156,12 +160,12 @@ struct NowPlayingHub: View {
     // Playing looks as the idle page does (12-23, thing 3: the figures stood on a bright wall of covers and couldn't be read):
     // the song's own ground, the cover, its name and artist under it on the page's left line, then the numbers. The wall of
     // his covers is gone from here; Start's tiles have his covers.
-    @ViewBuilder private func hero(_ layout: NowHero.Layout, playing: Bool) -> some View {
+    @ViewBuilder private func hero(_ layout: NowHero.Layout, playing: Bool, whole: Bool = false) -> some View {
         if store.trouble { TroubleNote().padding(.horizontal, S.margin).clearOfStrip() }
         if store.shown != nil {
             NowHero(layout: layout, titled: false).clearOfStrip()
             // Under the cover, so below Back's box: the page's width (BigFigures, below).
-            NowFigures().padding(.horizontal, S.margin)
+            if whole { SongStats(under: true) } else { NowFigures().padding(.horizontal, S.margin) }
             if let s = store.shown {
                 // Zune HD's now playing: the artist's name huge, faint and lowercase, drifting while the song plays, in a band
                 // of its own over the artists like them, so nothing is ever written across it.
@@ -239,9 +243,12 @@ struct SongStats: View {
     @Environment(\.w8Section) private var w8
     private var stats: NowStats { NowStats.shared }
     private var store: Store { Store.shared }
+    // Under the song's cover and name on now playing's first page (the phone's pivot): not named again, and its figures
+    // the page's width, as all that stands below the cover.
+    var under = false
     var body: some View {
         if let s = store.shown {
-            StatsPage(title: s.title, byline: s.artist, open: .track(s), by: .artist(s.artist), named: !(w8 && Win.bounds.height >= 500)) {
+            StatsPage(title: s.title, byline: s.artist, open: .track(s), by: .artist(s.artist), named: !under && !(w8 && Win.bounds.height >= 500)) {
                 BigFigures(items: [
                     stats.track?.listeners.map { (compact($0), "listeners") },
                     stats.track?.plays.map { (compact($0), "plays on Last.fm") },
@@ -249,7 +256,7 @@ struct SongStats: View {
                     // whole history on the phone once it's in, Last.fm's count before.
                     (HistorySync.shared.complete ? (stats.trackStory?.plays ?? stats.track?.userPlays) : (stats.track?.userPlays ?? stats.trackStory?.plays)).map { (number($0), $0 == 1 ? "your play" : "your plays") },
                     stats.track?.duration.map { (String(format: "%d:%02d", $0 / 60, $0 % 60), "length") },
-                ].compactMap { $0 }).padding(.horizontal, S.margin)
+                ].compactMap { $0 }, below: under).padding(.horizontal, S.margin)
                 let when = WhenFigures.items(stats.trackStory, noun: "songs")
                 if !when.isEmpty { BigFigures(items: when, below: true).padding(.horizontal, S.margin) }
                 if let t = stats.track, t.listeners.map({ $0 > 0 }) == true, let mine = t.userPlays, mine > 0, let all = t.plays, all > 0 {
