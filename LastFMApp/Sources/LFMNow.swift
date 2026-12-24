@@ -274,6 +274,11 @@ struct NowHero: View {
     let layout: Layout
     // In a panorama the section's header names it and the hub's title is his; the artist is said in the words.
     var titled = true
+    // Now playing's first page on the phone (12-24, "some layout stuff is just ridiculous"): Zune's now playing, the cover at
+    // the left and beside it the song, its artist, its album and the heart; his figures with it are the one grid under
+    // it (SongStats), so nothing of them is said here a second time, and the heart stands by the song, not at the far edge.
+    var beside = false
+    @Environment(\.pageWidth) private var pageWidth
     @Environment(\.openRoute) private var open
     // His history with the song on now: his plays of it and of the artist, and when he first heard it.
     @State private var depth: Depth?
@@ -286,7 +291,7 @@ struct NowHero: View {
     @State private var heroHeight: CGFloat = 0
     @State private var viewport: CGFloat = 0
     struct Depth: Equatable { let id: String; let track: Int; let artist: Int; let first: Int? }
-    init(layout: Layout, titled: Bool = true) { self.layout = layout; self.titled = titled; LaunchLog.mark("hero built") }
+    init(layout: Layout, titled: Bool = true, beside: Bool = false) { self.layout = layout; self.titled = titled; self.beside = beside; LaunchLog.mark("hero built") }
     private var store: Store { Store.shared }
     var body: some View {
         if let s = store.shown {
@@ -297,7 +302,13 @@ struct NowHero: View {
                         .id(s.artist).transition(.opacity)
                 }
                 Group {
-                    if layout == .wide {
+                    if beside {
+                        // The cover a little under half the page (upright 300 of 669, folded about 170), the words in the rest.
+                        HStack(alignment: .top, spacing: S.figures) {
+                            art(s, playing).frame(width: layout == .short ? 250 : min(300, max(150, (pageWidth - S.margin * 2) * 0.42)))
+                            words(s, playing, line: false, heartUnder: true)
+                        }
+                    } else if layout == .wide {
                         // Open upright: the cover with his history of the song beside it, and under it, on the page's left
                         // line, the song's name, artist and album across the page (12-23, thing 3: they stood under the
                         // figures at the right, and the cover had a hole under it).
@@ -416,7 +427,7 @@ struct NowHero: View {
         if n <= 1 { return "first listen" }
         return "your \(Self.ordinal(n)) play" + (t > 1 ? " · \(Self.ordinal(t)) today" : "")
     }
-    private func words(_ s: Scrobble, _ playing: Bool, line: Bool = true) -> some View {
+    private func words(_ s: Scrobble, _ playing: Bool, line: Bool = true, heartUnder: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: S.pair) {
             // Under the hub's own NOW PLAYING the status row is left out whole (gate 2a, item 15: a lone mark on its line).
             if titled || !playing || store.trouble {
@@ -440,11 +451,13 @@ struct NowHero: View {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(s.title).font(.zune(.largeTitle, .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
-                LoveHeart(artist: s.artist, title: s.title, initial: Loves.told(s.artist, s.title, s.loved), ringed: true).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
+                if !heartUnder { LoveHeart(artist: s.artist, title: s.title, initial: Loves.told(s.artist, s.title, s.loved), ringed: true).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 } }
             }
             // WP7's now playing: artist and album in Semilight, never bold (fidelity-audit-1214 F16: 25.333 px and 20 px subtle).
             Text(s.artist).font(.zune(.title2, .light)).foregroundStyle(.white).lineLimit(2)
             if !s.album.isEmpty { Text(s.album).font(.zune(.title3, .light)).foregroundStyle(Z.subtle).lineLimit(2) }
+            // Beside the cover: the heart under the song it loves, on the words' own left line.
+            if heartUnder { LoveHeart(artist: s.artist, title: s.title, initial: Loves.told(s.artist, s.title, s.loved), ringed: true).padding(.top, S.pair) }
             // A line of its own, its place held so the page doesn't jump when it's known.
             // Previous, play/pause, next while the song plays on this phone (fable-audit-1209 fix 7).
             NowTransport().padding(.top, S.pair)
