@@ -1724,8 +1724,10 @@ struct HeroChips: View {
             let tint: Color = said.contains { $0.level == "critical" } ? .red : .orange
             // Every alert put away with its ✕: the problem is still there, so this names the worst of them rather than
             // counting what the page no longer shows. Never green while one is live.
+            // The disk has no banner row (12-17), so it is named here too: alone it read "1 needs a look", which named
+            // nothing and opened nothing.
             let put = AlertDismissals.set(dismissedRaw)
-            if said.allSatisfy({ put.contains($0.dismissKey) }), let worst = said.first(where: { $0.level == "critical" }) ?? said.first { return (tint, worst.title) }
+            if said.allSatisfy({ $0.kind == "disk" || put.contains($0.dismissKey) }), let worst = said.first(where: { $0.level == "critical" }) ?? said.first { return (tint, worst.title) }
             return (tint, look(said.count))
         }
         // Nothing said yet, by the status or by the Mac's Health (a Mac that can't say how its parts are, an older
