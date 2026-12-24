@@ -186,6 +186,8 @@ final class RemoteScreen: ObservableObject {
     func enteredForeground() {
         inBackground = false
         endBackground()
+        // A new run of reattaches: one begun before he left has not been spending its time while he was away.
+        resumeMisses = 0; resumeBegan = nil
         guard wanted, let base else { return }
         attempts = 0
         retry?.cancel()
@@ -315,7 +317,7 @@ final class RemoteScreen: ObservableObject {
         liveCheck?.cancel()
         stopMeasuring()
         flushTimer = nil
-        resumeToken = nil; resuming = nil
+        resumeToken = nil; resuming = nil; resumeMisses = 0; resumeBegan = nil
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
         // Closed for good (45 s after Done): the next open is a first connection and says "Connecting…". With the old
@@ -691,7 +693,9 @@ final class RemoteScreen: ObservableObject {
     }
     func keyEvent(_ sym: UInt32, down: Bool) {
         if down { keysWanted.insert(sym) } else { keysWanted.remove(sym) }
-        if phase == .connected { if down { keysOnMac.insert(sym) } else { keysOnMac.remove(sym) } }
+        // Struck off only when the key-up really goes to a joined session: during a reattach's first try the phase still
+        // says connected, and the key-up may go into a socket that never opens.
+        if phase == .connected { if down { keysOnMac.insert(sym) } else if resuming == nil { keysOnMac.remove(sym) } }
         flushMove()
         send([4, down ? 1 : 0, 0, 0, UInt8((sym >> 24) & 255), UInt8((sym >> 16) & 255), UInt8((sym >> 8) & 255), UInt8(sym & 255)])
     }

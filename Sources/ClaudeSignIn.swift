@@ -164,6 +164,7 @@ struct ClaudeSignInSheet: View {
         }
         .interactiveDismissDisabled(step == .checking && !slow)
         .onAppear {
+            up.open = true
             stage()
             // From the card or the push the sign-in page opens at once: "Sign In" there was the ask, and a second
             // button to press said nothing new. (Sign In Again, a link, the banner row: the steps first, as before.)
@@ -328,7 +329,8 @@ struct ClaudeSignInSheet: View {
                 let a = try await model.api.claudeLogin("start")
                 // Closed while the Mac was getting the page (up to 40 s): Safari is not opened behind his back, and the
                 // sign-in just started on the Mac is ended.
-                guard up.open else { if a.ok { _ = try? await model.api.claudeLogin("cancel") }; return }
+                // (Not when the sheet is up again: that sign-in is the one the new sheet is using.)
+                guard up.open else { if a.ok, !model.claudeSignIn { _ = try? await model.api.claudeLogin("cancel") }; return }
                 guard a.ok, let s = a.url, let u = URL(string: s) else { note = a.say ?? "The Mac didn’t give a sign-in page."; return }
                 url = u; email = a.email ?? email
                 step = .code
