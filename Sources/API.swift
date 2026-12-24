@@ -134,7 +134,10 @@ struct Status: Decodable {
     // A temperature alert also carries its reading in °C, so it's shown in the unit chosen in Settings.
     struct Alert: Decodable, Identifiable { let id: String; let level: String; let kind: String; var metric: String?; let title: String; let detail: String; let since: Double; var c: Double?
         // Whether the Mac's own notification for it reached Apple, so the background check never repeats it.
-        var pushed: Bool? }
+        var pushed: Bool?
+        // Put away with its ✕, as the Mac remembers it: still raised, so the chip goes on naming it, but no row and no
+        // notification. (A Mac that leaves a put-away alert out of its status instead sends none of these.)
+        var dismissed: Bool? }
     // What the Anthropic API has cost, read on the Mac with its Admin key. Read leniently: a field it can't make sense of
     // is simply missing, rather than losing the whole status.
     struct APIUsage: Decodable {

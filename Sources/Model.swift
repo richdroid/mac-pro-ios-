@@ -367,7 +367,7 @@ final class AppModel: ObservableObject {
             guard let s else { return [] }
             var r: [String] = s.apps.filter { $0.mem != nil }.map { "\($0.pid)" }
             r += (s.iosApps?.apps ?? []).map { $0.id }
-            r += (s.alerts ?? []).map { "alert:" + $0.id }
+            r += (s.alerts ?? []).filter { $0.dismissed != true }.map { "alert:" + $0.id }
             r += s.claude.sessions.map { "session:" + $0.id }
             r += (s.temps ?? []).map { "temp:" + $0.name }
             r.append("procs:\(s.procs.count)")

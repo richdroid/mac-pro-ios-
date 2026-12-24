@@ -22,7 +22,7 @@ struct WidgetStatus: Decodable {
     struct SeedApp: Decodable { let name: String; let expires: Double?; let state: String?; let own: Bool?; let icon: String?; let build: String? }
     struct Seed: Decodable { let reachable: Bool?; let apps: [SeedApp]? }
     // What the Mac says needs him, named ("CPU is hot"), after it's lasted (the bridge's own rule).
-    struct Alert: Decodable { let title: String?; let level: String? }
+    struct Alert: Decodable { let title: String?; let level: String?; var dismissed: Bool? }
     let uptime: Double?
     let cpu: CPU?; let mem: Memory?; let disk: Disk?; let usage: Usage?; let temps: [Temp]?; let iosApps: Seed?; let alerts: [Alert]?
 }
@@ -358,7 +358,7 @@ struct StatusView: View {
                         MacPhoto().frame(maxHeight: 88)
                         // What needs him takes the uptime's line; the temperature has its own; the time (or the calm
                         // word) under it, two lines at most, in the column's fixed width.
-                        if let a = entry.status?.alerts?.first(where: { !($0.title ?? "").isEmpty }), entry.readAt == nil {
+                        if let a = entry.status?.alerts?.first(where: { !($0.title ?? "").isEmpty && $0.dismissed != true }), entry.readAt == nil {
                             Label(a.title ?? "", systemImage: "exclamationmark.triangle.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.orange)
                                 .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.8).labelStyle(.titleAndIcon)
                         } else if let up = entry.uptime { Text("Up \(up)").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.7)).lineLimit(1) }

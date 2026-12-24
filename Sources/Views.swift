@@ -1725,7 +1725,7 @@ struct HeroChips: View {
             // Every alert put away with its ✕: the problem is still there, so this names the worst of them rather than
             // counting what the page no longer shows. Never green while one is live.
             let put = AlertDismissals.set(dismissedRaw)
-            if said.allSatisfy({ put.contains($0.dismissKey) }), let worst = said.first(where: { $0.level == "critical" }) ?? said.first { return (tint, worst.title) }
+            if said.allSatisfy({ $0.dismissed == true || put.contains($0.dismissKey) }), let worst = said.first(where: { $0.level == "critical" }) ?? said.first { return (tint, worst.title) }
             return (tint, look(said.count))
         }
         // Nothing said yet, by the status or by the Mac's Health (a Mac that can't say how its parts are, an older

@@ -65,7 +65,7 @@ struct AlertBanner: View {
     let alerts: [Status.Alert]
     @AppStorage(AlertDismissals.key) private var dismissedRaw = ""
     private static var posed = false
-    var shown: [Status.Alert] { let d = AlertDismissals.set(dismissedRaw); return alerts.filter { !d.contains($0.dismissKey) && !($0.kind == "claude" && ClaudeSignedIn.justNow) } }
+    var shown: [Status.Alert] { let d = AlertDismissals.set(dismissedRaw); return alerts.filter { $0.dismissed != true && !d.contains($0.dismissKey) && !($0.kind == "claude" && ClaudeSignedIn.justNow) } }
     func dismiss(_ a: Status.Alert) {
         withAnimation(.snappy) { AlertDismissals.dismiss(a) }
         AlertWatch.shared.putAway(a.id)
@@ -244,7 +244,9 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
     static func isAlert(_ id: String) -> Bool {
         id == "several" || id == "disk" || ["temp:", "service:", "tv:", "testflight:", "youtube:", "credits:", "window:", "usage:", "session:", "ios:"].contains { id.hasPrefix($0) }
     }
-    private func update(_ alerts: [Status.Alert], notify: Bool) async {
+    private func update(_ raised: [Status.Alert], notify: Bool) async {
+        // One he put away is not news again, and its delivered notice goes with it.
+        let alerts = raised.filter { $0.dismissed != true }
         let now = Date().timeIntervalSince1970
         var ledger = UserDefaults.standard.dictionary(forKey: Self.ledgerKey) as? [String: Double] ?? [:]
         let due = alerts.filter { now - (ledger[$0.ledgerKey] ?? 0) >= Self.quietFor }
