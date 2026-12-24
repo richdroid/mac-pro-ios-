@@ -18,9 +18,12 @@ import SwiftUI
 enum PinItem: Equatable {
     case page(PinRef)
     case tile(TileKind)
+    // A row that stands for an album and doesn't open it at a press (history's album played through, which shows and hides
+    // its songs): the album's own menu, with "open album" first.
+    case album(PinRef)
     @MainActor var pinned: Bool {
         switch self {
-        case .page(let p): return StartLayout.shared.isPinned(p)
+        case .page(let p), .album(let p): return StartLayout.shared.isPinned(p)
         case .tile(let k): return StartLayout.shared.has(k)
         }
     }
@@ -28,7 +31,7 @@ enum PinItem: Equatable {
         let l = StartLayout.shared
         withAnimation(W8.decelerate(StartGrid.reposition)) {
             switch self {
-            case .page(let p): if l.isPinned(p) { l.unpin(p) } else { l.pin(p) }
+            case .page(let p), .album(let p): if l.isPinned(p) { l.unpin(p) } else { l.pin(p) }
             case .tile(let k): if l.has(k) { l.remove(k) } else { l.add(k) }
             }
         }
@@ -288,6 +291,9 @@ struct FrameProbe: View { let box: FrameBox; var body: some View { Color.clear }
 extension PinItem {
     @MainActor var pinnedLabel: String { pinned ? "Unpin from Start" : "Pin to Start" }
     @MainActor var words: String { pinned ? "unpin from start" : "pin to start" }
+    var ref: PinRef? {
+        switch self { case .page(let p), .album(let p): return p; case .tile: return nil }
+    }
     // A song's menu has "love" (or "unlove") above "pin to start" (fable-audit-1209 fix 7).
     @MainActor var song: (artist: String, title: String)? {
         if case .page(let p) = self, p.kind == .track, Loves.shared.canLove { return (p.artist, p.title) }
@@ -296,6 +302,9 @@ extension PinItem {
     // The menu's commands, in order: (WP7's lowercase words, W8's label, what it does).
     @MainActor var commands: [(wp: String, w8: String, act: () -> Void)] {
         var out: [(wp: String, w8: String, act: () -> Void)] = []
+        if case .album(let p) = self {
+            out.append(("open album", "Open album", { OpenRoute.main?.go(Go(route: .album(p.artist, p.album), zoom: nil)) }))
+        }
         if let s = song {
             // What Last.fm says of it (his recent plays carry the flag), unless he changed it here (run 133 gate: "love" on a
             // song already loved).
@@ -305,12 +314,12 @@ extension PinItem {
         }
         out.append((words, pinnedLabel, { self.toggle() }))
         // His tags on it (warden #69): WP7's menu word, then a page of its own.
-        if case .page(let p) = self, LFMAccount.shared.signedIn || LastFM.shared.mock {
+        if let p = ref, LFMAccount.shared.signedIn || LastFM.shared.mock {
             out.append(("tag", "Tag", { OpenRoute.main?.tagEdit(p) }))
         }
         // Play it in Apple Music, from any artist, album or song's hold (run 140 whole-app review: a lone Apple glyph on
         // Discover's rows; power list: "play in Apple Music anywhere"). WP7's menus hold a thing's commands; the row stays words.
-        if case .page(let p) = self {
+        if let p = ref {
             let what: AppleMusic.What = p.kind == .artist ? .artist : p.kind == .album ? .album : .song
             let title = p.kind == .album ? p.album : p.title
             out.append(("play in apple music", "Play in Apple Music", {
