@@ -331,6 +331,8 @@ struct API {
         // request still out at 12 s went down with the link (Wi-Fi to cellular, Tailscale waking), and the 25 s held
         // the loop's next ask (every 2 s while missing) back for all of it. Reach still waits 25 s of misses to say so.
         var r = request("/api/status"); r.timeoutInterval = 12
+        // Asks for alerts he put away too, marked `dismissed` (Status.Alert): without it the Mac leaves them out.
+        r.setValue("1", forHTTPHeaderField: "X-Alerts-Dismissed")
         let (data, response) = try await session.data(for: r)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 { throw APIError.signInNeeded }
@@ -404,6 +406,7 @@ struct API {
     func alerts() async throws -> [Status.Alert] {
         struct Answer: Decodable { let alerts: [Status.Alert] }
         var r = request("/api/alerts"); r.timeoutInterval = 15
+        r.setValue("1", forHTTPHeaderField: "X-Alerts-Dismissed")
         let (data, response) = try await session.data(for: r)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.status((response as? HTTPURLResponse)?.statusCode ?? 0) }
         return try JSONDecoder().decode(Answer.self, from: data).alerts
