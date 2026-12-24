@@ -256,7 +256,10 @@ struct TitlePage: View {
                     // The streams keep the page's whole width under them, starting no lower than before.
                     VStack(spacing: 0) {
                         HStack(alignment: .top, spacing: 20) {
+                            // On the page's own left line, with Back, "Resumes at" and "Streams" (20 pt): left to take half
+                            // the row, it stood centred in that half, 31 pt further in (r37).
                             card(maxH: g.size.height * 0.56, maxW: g.size.width * 0.4)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .zIndex(1)
                             VStack(alignment: .leading, spacing: 6) {
                                 header
@@ -1349,15 +1352,15 @@ struct TitleGround: View {
 struct StartChip: UIViewRepresentable {
     let word: String?
     let icon: String?
-    let lit: Bool
-    func makeUIView(context: Context) -> StartChipView {
-        let v = StartChipView()
     // How strongly the cover's blur is drawn: all of its 45 % for a dark cover, less for a light one, by the cover's own
     // brightness, so the stream rows' second lines and "Didn’t start" can be read over it (r37: 4.1 and 2.3 to 1 over a
     // pale cover). Known with the cover, which the card he opened the page from has already shown; a cover measured only
     // after the page is up eases to it.
     @State private var measured: Double?
     private var strength: Double { ImageStore.shared.strength(URL(string: art), weight: Soft.groundOpacity, cap: Soft.ground) ?? measured ?? 1 }
+    let lit: Bool
+    func makeUIView(context: Context) -> StartChipView {
+        let v = StartChipView()
         v.show(word, icon: icon, lit: lit, animated: false)
         return v
     }
@@ -1371,15 +1374,15 @@ struct StartChip: UIViewRepresentable {
     }
 }
 final class StartChipView: UIView {
-    // The pill, and over it a plain (square-cornered) clip the same size that holds the words: a wider old line never shows
-    // past the pill's ends while the pill narrows, with no rounded mask to draw offscreen.
-    private let pill = UIView()
         .animation(.easeOut(duration: 0.25), value: measured)
         .task(id: art) {
             guard let u = URL(string: art), ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground) == nil else { return }
             _ = await ImageStore.shared.band(u)
             measured = ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground)
         }
+    // The pill, and over it a plain (square-cornered) clip the same size that holds the words: a wider old line never shows
+    // past the pill's ends while the pill narrows, with no rounded mask to draw offscreen.
+    private let pill = UIView()
     private let clip = UIView()
     private var face: StartChipFace?
     private var going: [StartChipFace] = []
