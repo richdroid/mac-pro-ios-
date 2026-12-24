@@ -219,6 +219,9 @@ films_folded() {
   STEPS="shot:7 slow:1 shot:2 aimpress=now-song2,0.3,0.6:1 shot:1 shot:2 tap=0.895,0.29:2 shot:2" film now-album-song 1 22 -hub nowPlaying -panel 3
   STEPS="shot:4 aim=tile-profile,0.25,0.70:2 shot:1 shot:2 tap=0.895,0.29:2 shot:1 shot:2" film home-tap 1 18 -hub home
   STEPS="aim=row1,0.4,0.75:7 shot:3 edgeslow:1 shot:1 shot:3" film back-swipe-slow 1 20 -tab 1 -kind 0
+  # The same drag with the page's whole safe area held while it moves (-holdSafe YES, RestsWhileMoving): the two films' DRAG
+  # lines in lands.txt say what it is worth, and this film's frames whether anything on either page moves as it is dragged.
+  STEPS="aim=row1,0.4,0.75:7 shot:3 edgeslow:1 shot:1 shot:3" film back-swipe-held 1 20 -tab 1 -kind 0 -holdSafe YES
   STEPS="aimpress=row1,0.4,0.75:7 shot:3" film press-artist 1 13 -tab 1 -kind 0
   STEPS="shot:6 tap=0.55,0.11:1 shot:2" film pivot-name 1 12 -tab 1
   STEPS="shot:4 landscape:6 shot:2 portrait:6 shot:2" film posture-home 1 24 -hub home
@@ -240,7 +243,8 @@ films_folded() {
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 shot:2" film pivot-now 1 26 -hub nowPlaying
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-wrap 1 22 -hub profile
   Y=0.6 STEPS="side2:6 shot:2 side2:2 shot:2 sideback2:2 shot:2 sideback2:2 shot:2" film pivot-quick 1 24 -tab 1
-  Y=0.6 STEPS="side:6 shot:2 edgeslow:2 shot:1 shot:3" film edge-back-pivot 1 18 -hub discover
+  # Its first swipe only takes the pivot to its second page, for the drag from the edge that follows: a wide one (see `side`), begun clear of the strip on the right.
+  SX2=0.04 Y=0.6 STEPS="side:6 shot:2 edgeslow:2 shot:1 shot:3" film edge-back-pivot 1 18 -hub discover
   STEPS="tap=0.15,0.19:6 shot:2 shot:3 edgeslow:3 shot:2" film search-push 1 20 -tab 2
   # Typed, folded (run 185, 8c): "glass" into search with its results, the first opened, Back to the results; a new tag.
   films_typing_ready

@@ -194,49 +194,49 @@ struct RootView: View {
         }
         opener.report = { d in
             guard !PushTurn.shared.busy else { return }
-            PushTurn.shared.forward("hub", waitsForPage: true) {
+            PushTurn.shared.forward("hub", waitsForPage: true, ground: RootView.ground(.report(d))) {
                 var tr = Transaction(); tr.disablesAnimations = true
                 withTransaction(tr) { stack.wrappedValue.append(.report(d)) }
             }
         }
         opener.span = { f, t, n in
             guard !PushTurn.shared.busy else { return }
-            PushTurn.shared.forward("hub", waitsForPage: true) {
+            PushTurn.shared.forward("hub", waitsForPage: true, ground: RootView.ground(.span(f, t, n))) {
                 var tr = Transaction(); tr.disablesAnimations = true
                 withTransaction(tr) { stack.wrappedValue.append(.span(f, t, n)) }
             }
         }
         opener.stretch = { st in
             guard !PushTurn.shared.busy else { return }
-            PushTurn.shared.forward("hub", waitsForPage: true) {
+            PushTurn.shared.forward("hub", waitsForPage: true, ground: RootView.ground(.stretch(st))) {
                 var tr = Transaction(); tr.disablesAnimations = true
                 withTransaction(tr) { stack.wrappedValue.append(.stretch(st)) }
             }
         }
         opener.tagEdit = { r in
             guard !PushTurn.shared.busy else { return }
-            PushTurn.shared.forward("hub", waitsForPage: true) {
+            PushTurn.shared.forward("hub", waitsForPage: true, ground: RootView.ground(.tagEdit(r))) {
                 var tr = Transaction(); tr.disablesAnimations = true
                 withTransaction(tr) { stack.wrappedValue.append(.tagEdit(r)) }
             }
         }
         opener.datePick = { from in
             guard !PushTurn.shared.busy else { return }
-            PushTurn.shared.forward("hub") {
+            PushTurn.shared.forward("hub", ground: RootView.ground(.datePick(from))) {
                 var tr = Transaction(); tr.disablesAnimations = true
                 withTransaction(tr) { stack.wrappedValue.append(.datePick(from)) }
             }
         }
         opener.bio = { a in
             guard !PushTurn.shared.busy else { return }
-            PushTurn.shared.forward("hub", waitsForPage: true) {
+            PushTurn.shared.forward("hub", waitsForPage: true, ground: RootView.ground(.bio(a))) {
                 var tr = Transaction(); tr.disablesAnimations = true
                 withTransaction(tr) { stack.wrappedValue.append(.bio(a)) }
             }
         }
         opener.friend = { u in
             guard !PushTurn.shared.busy else { return }
-            PushTurn.shared.forward("hub", waitsForPage: true) {
+            PushTurn.shared.forward("hub", waitsForPage: true, ground: RootView.ground(.friend(u))) {
                 var tr = Transaction(); tr.disablesAnimations = true
                 withTransaction(tr) { stack.wrappedValue.append(.friend(u)) }
             }
@@ -244,28 +244,28 @@ struct RootView: View {
         OpenRoute.main = opener
         opener.search = {
             guard !PushTurn.shared.busy else { return }
-            PushTurn.shared.forward("hub") {
+            PushTurn.shared.forward("hub", ground: RootView.ground(.search)) {
                 var tr = Transaction(); tr.disablesAnimations = true
                 withTransaction(tr) { stack.wrappedValue.append(.search) }
             }
         }
         opener.weeks = {
             guard !PushTurn.shared.busy else { return }
-            PushTurn.shared.forward("hub") {
+            PushTurn.shared.forward("hub", ground: RootView.ground(.weeks)) {
                 var tr = Transaction(); tr.disablesAnimations = true
                 withTransaction(tr) { stack.wrappedValue.append(.weeks) }
             }
         }
         opener.tag = { t in
             guard !PushTurn.shared.busy else { return }
-            PushTurn.shared.forward("hub") {
+            PushTurn.shared.forward("hub", ground: RootView.ground(.tag(t))) {
                 var tr = Transaction(); tr.disablesAnimations = true
                 withTransaction(tr) { stack.wrappedValue.append(.tag(t)) }
             }
         }
         opener.hub = { h, panel in
             guard !PushTurn.shared.busy else { return }
-            PushTurn.shared.forward("hub") {
+            PushTurn.shared.forward("hub", ground: RootView.ground(.hub(h, panel))) {
                 var t = Transaction(); t.disablesAnimations = true
                 withTransaction(t) { stack.wrappedValue.append(.hub(h, panel)) }
             }
@@ -417,7 +417,7 @@ struct RootView: View {
         #endif
     }
 
-    // What a page stands on, for the moment before it is there again (Back); nil where it isn't known.
+    // What a page stands on, for the moment before it is there (a hub opened, Back); nil where it isn't known.
     static func ground(_ n: Nav?) -> (() -> AnyView)? {
         switch n {
         case nil: return W8.on ? { AnyView(W8Background(pans: true)) } : { AnyView(Backdrop(ref: Ground.hubs.pick?.ref)) }

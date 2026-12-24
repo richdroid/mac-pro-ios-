@@ -400,7 +400,10 @@ film_once() {
       ready) c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null); n=0
         while ! grep -qx "${arg}" "$c/Library/Caches/ready.txt" 2>/dev/null && [ $n -lt 90 ]; do sleep 0.5; n=$((n + 1)); done
         echo "ready $name $arg after $((n / 2)) s"; [ $n -ge 90 ] && echo "::warning::READY TIMEOUT $name $arg";;
-      side) $D "$DEVICE" drag 0.8 ${Y:-0.75} 0.2 ${Y:-0.75} 0.25 || echo "drag failed";;
+      # (SX1, SX2: a wider swipe for a film that is not about the swipe itself and must be on the next page whatever the
+      # runner does to it. 0.8 to 0.2 moves a pivot 0.56 of a page, let go at rest, with half a page the line: run 217's
+      # edge-back-pivot got the drag's first quarter second late, followed 0.44 and sprang back, "land 0 drag 0.44 v 0.00".)
+      side) $D "$DEVICE" drag ${SX1:-0.8} ${Y:-0.75} ${SX2:-0.2} ${Y:-0.75} 0.25 || echo "drag failed";;
       sideback) $D "$DEVICE" drag 0.2 ${Y:-0.75} 0.8 ${Y:-0.75} 0.25 || echo "drag failed";;
       sideslow) $D "$DEVICE" drag 0.75 ${Y:-0.75} 0.35 ${Y:-0.75} 1.2 || echo "drag failed";;
       # A slow drag well under half a page anywhere (a panorama section and an open-flat pane are narrower than the
@@ -441,6 +444,19 @@ film_once() {
   xcrun simctl io "$DEVICE" screenshot --display=$display dist/lfm-$name-end.png
   stop_rec $name
   hitches $name
+  # How long each tap waited, in the app's own words, for the run's summary: when the first thing moved ("answers at") and
+  # when the page that comes began to ("moves at"), for hubs, pages and Back.
+  grep -hoE "turn (hub|page|back) (answers at|moves at|w8 moves at|continuum moves at|continuum back moves at|page in at) [0-9]+ ms" dist/hitches-$name.txt 2>/dev/null | sed "s/^/MOVES $name: /" >> dist/lands.txt || true
+  # A long drag (a page dragged back from the edge), in numbers: for every press of a second or more that travelled 100 pt, the
+  # frames drawn in each whole second under the finger (least and mean, of the 60 a second the simulator draws), the longest
+  # frame, and how many times a second a page was laid out again ("laid": near none when the pages rest as they move). The
+  # main thread's stacks for the same seconds are in stalls-NAME.txt (the app writes them out as the finger lifts).
+  awk -v n="$name" '
+    / frames / { t[k] = $2; f[k] = $4; L[k] = 0; D[k] = -1; for (i = 5; i < NF; i++) { if ($i == "longest_ms") L[k] = $(i + 1); if ($i == "laid") D[k] = $(i + 1) }; k++ }
+    / touch press / { p = $5; tr = $8; if (p >= 1 && tr >= 100) { c = 0; s = 0; mn = 999; mx = 0; d = 0; dn = 0
+        for (i = 0; i < k; i++) if (t[i] > $2 - p + 1 && t[i] <= $2) { c++; s += f[i]; if (f[i] < mn) mn = f[i]; if (L[i] > mx) mx = L[i]; if (D[i] >= 0) { d += D[i]; dn++ } }
+        if (c > 0) printf "DRAG %s: %.1f s under the finger, %d pt: frames a second %d least, %.0f mean; longest frame %d ms; laid out %s a second\n", n, p, tr, mn, s / c, mx, (dn > 0 ? sprintf("%.0f", d / dn) : "?") } }
+  ' dist/hitches-$name.txt >> dist/lands.txt 2>/dev/null || true
   local size; size=$(stat -f %z dist/lfm-$name.mp4 2>/dev/null || echo 0)
   if [ "$size" -lt 20000 ]; then
     echo "::error::NOTHING FILMED $name: $size bytes"; rm -f dist/lfm-$name.mp4

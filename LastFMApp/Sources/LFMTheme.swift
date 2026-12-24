@@ -795,8 +795,9 @@ enum Diag {
         let lay = String(format: "%.0fx%.0f %@", wb.width, wb.height, wb.width > wb.height ? "w8" : "wp")
         if wb.width > 0, lay != layout { layout = lay; lines.append(String(format: "t %5.1f layout ", now - began) + lay) }
         // (pager: how many times a pivot told its names where it is in this second; in a drag it should match the frames.)
-        lines.append(String(format: "t %5.1f frames %3d late %2d missed %3d longest_ms %4.0f pager %3d", now - began, second.frames, second.late, second.missed, second.longest * 1000, PagerMotion.moves))
-        PagerMotion.moves = 0
+        // (laid: how many times a page's readers were asked for its layout in this second, LaidCount.)
+        lines.append(String(format: "t %5.1f frames %3d late %2d missed %3d longest_ms %4.0f pager %3d laid %3d", now - began, second.frames, second.late, second.missed, second.longest * 1000, PagerMotion.moves, LaidCount.n))
+        PagerMotion.moves = 0; LaidCount.n = 0
         second = (0, 0, 0, 0); mark = now
         peakMB = max(peakMB, Self.footprintMB())
         let head = String(format: "total seconds %.1f frames %d late %d missed %d longest_ms %.0f interval_ms %.1f peak_mb %.0f", now - began, total.frames, total.late, total.missed, total.longest * 1000, interval * 1000, peakMB)

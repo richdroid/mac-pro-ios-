@@ -38,10 +38,20 @@ struct RestsWhileMoving: ViewModifier {
     // that reads the sides was rebuilt on the main thread (530-785 ms) right while UIKit finished the slide, so the page
     // vanished in one frame, and the hub took the not-yet-settled insets for six frames, its title 45 pt off, then snapped).
     @State private var grace = false
+    // The whole safe area held, not only what the readers make of it (run 217, back-swipe-slow 28.9-42.9 and edge-back-pivot
+    // 20-31: 38 to 52 frames of 60 for as long as the finger drags a page). The readers below lay out from the insets they
+    // kept, so nothing moves, but they are still asked in every frame: the system hands the sliding page and the one under
+    // it new insets each frame, and each page's whole description is worked out again to arrive at the same picture. Held
+    // this way the page takes no notice of the system's insets while it moves: it runs to its container's edges and is given
+    // the insets it had at rest as its own, so what its readers are told does not change and nothing is asked again.
+    // Off unless -holdSafe YES: written from the films' numbers and the code, not yet from a sample of the drag or a film
+    // of itself. The film back-swipe-held has it on; "laid" on the hitch log's lines counts the pages laid out a second.
+    static let holdsSafe = UserDefaults.standard.string(forKey: "holdSafe") == "YES"
     init(name: String) { self.name = name }
     func body(content: Content) -> some View {
         let held = transit.active && transit.underFinger
-        content
+        // Decided once a launch: with the switch off a page is made exactly as it was before it existed.
+        Group { if Self.holdsSafe { content.modifier(SafeHeld(on: held || grace)) } else { content } }
             .environment(\.restSide, held || grace ? Win.insets : nil)
             .onChange(of: held) { _, h in
                 guard !h else { return }
@@ -50,10 +60,38 @@ struct RestsWhileMoving: ViewModifier {
             }
     }
 }
+// A page's own safe area as it last was at rest, and the window it was read in: nothing under a finger, no turn in flight,
+// no fold or turn of the phone, and the page in a window (taken out of one, its insets are all nothing).
+@MainActor final class RestSafe {
+    private var kept: EdgeInsets?
+    private var size: CGSize = .zero
+    func read(_ i: EdgeInsets) {
+        guard !NavTransit.shared.active, TurnState.shared.quietNow, PostureHold.shared.window == nil else { return }
+        guard i.top + i.bottom + i.leading + i.trailing > 0 else { return }
+        kept = i; size = Win.bounds.size
+    }
+    // Only for the window it was read in: a page last at rest in another shape is left to the system.
+    func kept(for s: CGSize) -> EdgeInsets? { size == s ? kept : nil }
+}
+private struct SafeHeld: ViewModifier {
+    let on: Bool
+    @State private var safe = RestSafe()
+    func body(content: Content) -> some View {
+        let frozen = on ? safe.kept(for: Win.bounds.size) : nil
+        content
+            .safeAreaPadding(frozen ?? EdgeInsets())
+            .ignoresSafeArea(.container, edges: frozen != nil ? .all : [])
+            .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safe.read($0) }
+    }
+}
+// How many times a page's readers were asked for its layout (RestInsets.read), for the hitch log's line a second ("laid"):
+// at rest and in a move nothing is asked; a number near the frames drawn is a page laid out again in every frame.
+enum LaidCount { nonisolated(unsafe) static var n = 0 }
 @MainActor final class RestInsets {
     private var kept: EdgeInsets?
     // The insets to lay out from: the live ones at rest (kept), the kept ones while held.
     func read(_ live: EdgeInsets, held: EdgeInsets?) -> EdgeInsets {
+        LaidCount.n += 1
         // Through a fold or a turn too, while the page is still laid out in the old shape (PostureHold).
         if PostureHold.shared.window != nil, let kept { return kept }
         guard let held else { kept = live; return live }
@@ -369,6 +407,28 @@ struct AfterTurn<C: View>: View {
     }
 }
 
+// What a page being opened leaves out of its first frame and builds the moment it has begun to come in (TurnState.arriving):
+// the turn then waits for the title and the head alone, so it starts on time from the tap whatever the page still lacks
+// (run 217: 519-704 ms from a row's tap to the page, 445-519 ms of it the main thread building the whole page behind a name
+// that stood alone). Made at rest (posed, warmed off screen, come back to) it is simply there. Its parts enter as every
+// late part does (Enters); what has no entrance of its own fades in (WinJS's 167 ms).
+@MainActor final class TurnLatch {
+    private var seen: Bool
+    init() { seen = TurnState.shared.quietNow }
+    // Read while the page is made: once open it stays open, and no later turn is listened to.
+    func open() -> Bool {
+        if !seen, TurnState.shared.arriving || TurnState.shared.quiet { seen = true }
+        return seen
+    }
+}
+struct WithTurn<C: View>: View {
+    @ViewBuilder let content: () -> C
+    @State private var latch = TurnLatch()
+    var body: some View {
+        if latch.open() { content().transition(.opacity.animation(.linear(duration: W8.crossFade))) }
+    }
+}
+
 // Windows Phone 8's feathered turnstile in, one item of it (the toolkit's TurnstileFeatherEffect.cs, forward in): from -80
 // degrees to flat in 350 ms on ExponentialEase(6) out, each item 40 ms after the one before it, unseen until its own turn
 // begins, all about an axis a fifth of the item's width to the left of it (CenterOfRotationX -0.2). The page's ground stays
@@ -588,7 +648,15 @@ extension EnvironmentValues {
     private var outAt: CFTimeInterval?
     // Where a page's title lies in the window, by window size: learnt from each page opened and from the pages drawn off
     // screen (OffscreenWarm), so continuum can fly the name to it at the tap, before the page is built.
-    static var titleGuess: [String: CGRect] = [:]
+    // Kept between launches, by build (a new build may set its titles elsewhere): the first row tapped after every launch
+    // found no place known and its name stood in its row until the page was built ("name waits for its title", run 217,
+    // tap-artist 15.4, back-swipe-slow 13.9: 519 and 704 ms with nothing moving).
+    static var titleGuess: [String: CGRect] = keptTitles() { didSet { if titleGuess != oldValue { keepTitles() } } }
+    private static let titlesKey = "titlePlace." + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0")
+    private static func keptTitles() -> [String: CGRect] {
+        (UserDefaults.standard.dictionary(forKey: titlesKey) as? [String: String] ?? [:]).mapValues { NSCoder.cgRect(for: $0) }.filter { $0.value.width > 1 && $0.value.height > 1 }
+    }
+    private static func keepTitles() { UserDefaults.standard.set(titleGuess.mapValues { NSCoder.string(for: $0) }, forKey: titlesKey) }
     static func sizeKey(_ s: CGSize) -> String { "\(Int(s.width))x\(Int(s.height))" }
     // When the W8 exitPage begun at the tap is over.
     private var exitEnds: CFTimeInterval = 0
@@ -598,6 +666,8 @@ extension EnvironmentValues {
     // Run 100 measured 0.18-0.2 s of black with 0.1 here: the turn-out's ease-in fade leaves the still all but gone for its
     // last ~0.1 s, so that tail is already the dark moment; 0.03 more brings it to ~0.13 s, WP7's measured ~0.15.
     nonisolated static let dark = 0.03
+    // How long after the finger left a turn may still wait for its page's frames to come on time (tick()); own.
+    nonisolated static let cap = 0.25
 
     // `ground`: the ground of the page that opens, when it is known at the tap (a detail page's: PageGround from the row's own
     // cover). It lies under the leaving page from the tap on, so what the turn-out uncovers is the new page's ground and never
@@ -613,7 +683,9 @@ extension EnvironmentValues {
     private var groundHost: UIViewController?
     private var liftedAt: CFTimeInterval = 0
 
-    private func run(_ what: String, out: CGFloat, in angle: CGFloat, waits: Bool, ground: (() -> AnyView)?, _ move: @escaping () -> Void) {
+    private func run(_ what: String, out: CGFloat, in angle: CGFloat, waits: Bool, ground given: (() -> AnyView)?, _ move: @escaping () -> Void) {
+        // Open flat a hub comes over black, as Windows 8's own did (run 179 review #38); its ground is for the phone's turn.
+        let ground = what == "hub" && W8.on ? nil : given
         let enteredAt = CACurrentMediaTime(), enteredAtCPU = ThreadCPU.ms()
         // The lift that made this tap, if it is the one just seen (else the tap came from code: measured from here).
         liftedAt = TouchClock.shared.liftedAt.flatMap { enteredAt - $0 < 0.5 && enteredAt >= $0 ? $0 : nil } ?? enteredAt
@@ -779,12 +851,15 @@ extension EnvironmentValues {
                 // at most; unknown, the 0.1 s it always was. Begun sooner than that it only ends on black and waits there (his 12-02
                 // ruling: 0.15 s of black at most; run 185 review, finding 2); a page ready early takes the turn at once (turn()
                 // drops the plan). No source: own.
-                let lead = min(0.25, max(0, Self.expects(what) - Self.outTime))
+                // With the ground of the page that comes laid under this one (a hub, Back: run 217, lfm-home-tap 34.7-35.4,
+                // 0.6 s of pure black after a tile's tap; Back by the ring 243-429 ms to its first motion), the turn-out
+                // uncovers that ground and never black, so it waits for nothing: it begins at the tap.
+                let lead = ground != nil ? 0 : min(0.25, max(0, Self.expects(what) - Self.outTime))
                 let at = CACurrentMediaTime() + 0.01 + lead
                 outAt = at
                 turnOut(box, at: at)
                 firstMotion = at - CACurrentMediaTime()
-                HitchLog.shared.note("turn \(what) out at tap" + String(format: ", begins in %.0f ms (page expected at %.0f)", lead * 1000, Self.expects(what) * 1000))
+                HitchLog.shared.note("turn \(what) out at tap" + (ground != nil ? ", ground under it" : String(format: ", begins in %.0f ms (page expected at %.0f)", lead * 1000, Self.expects(what) * 1000)))
             }
         }
         // With the render server now, whatever the main thread does next.
@@ -802,7 +877,7 @@ extension EnvironmentValues {
         groundHost = nil
         // Open flat it lies behind exitPage and enterPage (finding O2, tap-artist-open 34.7: one near-black frame of the whole
         // screen where the old page had faded out and the new one not yet in, both over black).
-        if w8 || flight != nil || what == "back", let ground {
+        if let ground {
             let host = UIHostingController(rootView: ground())
             host.safeAreaRegions = []
             host.view.frame = sh.bounds
@@ -865,12 +940,16 @@ extension EnvironmentValues {
         let period = max(l.targetTimestamp - l.timestamp, 1.0 / 120)
         onTime = now - lastTick < period * 1.6 ? onTime + 1 : 0
         lastTick = now
-        if onTime < 2, now - foundAt < 0.08 { return }
+        // Counted from the tap, not from when the page was found (run 217, the judge's cause for a row's 704 ms and Back's
+        // 243-429 ms: every wait here began after the build, so none of them ever bit): a page found later than `cap` after
+        // the finger left turns at the next frame, with what it has.
+        let late = now - liftedAt > Self.cap
+        if !late, onTime < 2, now - foundAt < 0.08 { return }
         // A detail page: its own figures first (0.25 s at most), so it turns in whole.
         // 0.35 s at most (open upright his figures came after 0.25 s and the picture showed dashes, run 113); with the
         // turn-out begun at the tap, no longer than WP7's dark moment past it (black ≤ 0.15 s, 12-02 ruling).
         let darkLeft = outAt.map { now < $0 + Self.outTime + 0.12 } ?? true
-        if waits, readyAt == nil, now - foundAt < 0.35, darkLeft { return }
+        if waits, readyAt == nil, now - liftedAt < 0.35, darkLeft { return }
         // Its figures drawn before its picture is taken (run 110: the picture had the "–" slots, the figures a frame later).
         if waits, let r = readyAt, now - r < 0.05 { return }
         turn(top, now)
