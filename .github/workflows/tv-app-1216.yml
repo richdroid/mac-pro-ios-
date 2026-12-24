@@ -170,6 +170,70 @@ jobs:
             xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 > /dev/null 2>&1; sleep 6
             ensure_turn "$@"
             xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+            STANDS="$*"; stand_up
+          }
+          hand_way() { python3 ci/rig-way.py "$(xcrun simctl get_app_container "$DEVICE" local.macpro.TV data 2>/dev/null)/Library/Caches/hand-log.txt"; }
+          no_hand_log() { rm -f "$(xcrun simctl get_app_container "$DEVICE" local.macpro.TV data 2>/dev/null)/Library/Caches/hand-log.txt"; }
+          # Up is up: a title's card drawn up a little by the rig's finger must go up. A phone standing on its head takes the same
+          # pictures as one that stands right (width and height agree), and every finger goes the other way (r36: the whole open
+          # half threw nothing). Turned and tried again, three tries; then the job ends here, failed, in plain words.
+          stand_up() {
+            local t i at x y way
+            has flick || return 0
+            for t in 1 2 3; do
+              curl -s $M/fnormal/reset > /dev/null; rm -f /tmp/tv-home-applied.log; no_hand_log
+              xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/fnormal -tab 3 -pose flick-starting > /dev/null
+              at=""
+              for i in $(seq 1 60); do
+                at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1); [ -n "$at" ] && break; sleep 0.5
+              done
+              sleep 3; at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
+              way="no card on the page"
+              if [ -n "$at" ]; then
+                x=${at#*x=}; x=${x%%&*}; y=${at##*y=}
+                $D "$DEVICE" path $x $y 0.3 $x $(echo "$y - 0.08" | bc -l) 0.35 1 || echo "path failed"
+                sleep 1.5; way=$(hand_way)
+              fi
+              xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+              echo "test drag $STANDS, try $t: $way (card at ${at:-nowhere})"
+              [ "$way" = up ] && return 0
+              [ $t = 3 ] && break
+              # No card is a page that didn't come, not a phone the wrong way up: only asked again.
+              [ -n "$at" ] || continue
+              # Half a turn: on its head. Were it only on its side, the shape says so and it is turned on from there.
+              dh_rot 1 || true; sleep 3; dh_rot 1 || true; sleep 4
+              xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 > /dev/null 2>&1; sleep 6
+              ensure_turn $STANDS
+              xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+            done
+            if [ -z "$at" ]; then echo "STOPPED: the title page never said where its card is ($STANDS), so no finger could be tried. No films from here on." | tee -a dist/PROBLEMS.txt
+            else echo "STOPPED: the simulated phone stands the wrong way up ($STANDS) and three tries didn't put it right: a finger going up took the card \"$way\". No films from here on; a fault of the machine, not of the app." | tee -a dist/PROBLEMS.txt; fi
+            finish; exit 1
+          }
+          # After a finger that went up: did the card go up with it? 0: film on. 1: it went the other way (or the finger never met it
+          # because the phone had turned over): the film is thrown away, the phone put right, and the caller makes it once more.
+          went_up() {
+            local name=$1 way i; sleep 1; way=$(hand_way)
+            # The app writes its log twice a second, later when the machine is slow.
+            for i in 1 2 3 4; do case $way in none|still) sleep 0.5; way=$(hand_way);; *) break;; esac; done
+            case $way in up|still) return 0;; esac
+            kill -INT $REC; wait $REC; rm -f dist/tv-$name.mp4
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+            echo "$name: the finger went up and the card \"$way\""
+            stand_up
+            if [ -n "${REMADE:-}" ]; then echo "$name: NOT FILMED, the rig's finger missed its card twice (\"$way\")" | tee -a dist/PROBLEMS.txt; return 2; fi
+            echo "$name: made once more"; return 1
+          }
+          # Every film turned the way its own end screenshot reads; whatever ends the run, what was filmed is finished.
+          finish() {
+            [ -f dist/orient.txt ] && while read F R T; do
+              [ -s "$F" ] && [ -s "$R" ] || continue
+              perl -e 'alarm 150; exec @ARGV' xcrun swift ci/orient-1216.swift "$F" "$R" "$T" "${F%.mp4}-o.mp4" 2>/dev/null | grep orient >> dist/orient.log
+              [ -s "${F%.mp4}-o.mp4" ] && mv "${F%.mp4}-o.mp4" "$F"
+            done < dist/orient.txt
+            cp /tmp/tv-hitches.log dist/tv-hitches.log 2>/dev/null || true
+            date
+            ls dist
           }
           # A film: name, display, seconds, address, then the app's arguments. Ends with a screenshot the film is turned by.
           film() {
@@ -278,8 +342,10 @@ jobs:
           # The card's position is waited for (up to 30 s) instead of a fixed 10 s: a slow launch left r29b's flick-upright
           # with no card and no flick. The app's swipe log and its stall stacks are kept beside each film.
           flickfilm() {
-            local name=$1 scene=$2 display=$3 at x y i c
+            local name=$1 scene=$2 display=$3 at x y i c up=1 all=("$@")
             shift 3
+            # Whether its finger goes up at all (a tap on a row, "0 0", doesn't).
+            [ $# -gt 0 ] && case " $2 " in " -"*) ;; *) up=0;; esac
             curl -s $M/$scene/reset > /dev/null
             rm -f /tmp/tv-home-applied.log /tmp/tv-flick-sends.log
             c=$(xcrun simctl get_app_container "$DEVICE" local.macpro.TV data 2>/dev/null) && rm -f "$c/Library/Caches/swipe-log.txt" "$c/Library/Caches/stalls.txt"
@@ -303,6 +369,7 @@ jobs:
             if [ -n "$at" ]; then
               x=${at#*x=}; x=${x%%&*}; y=${at##*y=}
               echo "$name card at $x $y after $((i / 2)) s"
+              no_hand_log
               if [ $# -eq 0 ]; then
                 $D "$DEVICE" path $x $y 0.7 $x 0.12 0.5 0 $x 0.12 0.2 0 || echo "path failed"
               else
@@ -314,10 +381,14 @@ jobs:
                 echo "$name path $x $y ${DWELL:-0.3}$pts"
                 $D "$DEVICE" path $x $y ${DWELL:-0.3} $pts || echo "path failed"
               fi
+              if [ $up = 1 ]; then
+                went_up $name; case $? in 1) REMADE=1 flickfilm "${all[@]}"; return;; 2) return;; esac
+              fi
             else echo "no card position for $name" | tee -a dist/PROBLEMS.txt; fi
             # AWAY: the phone put away a second after the throw (another app in front), the app opened again that many seconds on.
             if [ -n "${AWAY:-}" ]; then
-              sleep 1; xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null || true
+              # The second is went_up's.
+              xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null || true
               sleep $AWAY; curl -s $M/$scene/back > /dev/null
               xcrun simctl launch "$DEVICE" local.macpro.TV > /dev/null || true
             fi
@@ -366,7 +437,7 @@ jobs:
           }
           # Watch's first shelf card held and thrown up.
           shelffilm() {
-            local name=$1 display=$2 x=0.15 y=0.33 at scene=${SCENE:-fnormal}
+            local name=$1 display=$2 x y at i scene=${SCENE:-fnormal}
             curl -s $M/$scene/reset > /dev/null
             rm -f /tmp/tv-home-applied.log /tmp/tv-flick-sends.log
             echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) FILM $name" >> /tmp/tv-hitches.log
@@ -374,9 +445,15 @@ jobs:
             sleep 3
             xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/$scene -tab 3 -pose shelf ${CARD:+-shelfCard $CARD} $SHELF_EXTRA
             sleep 10
-            at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | head -1)
-            if [ -n "$at" ]; then x=${at#*x=}; x=${x%%&*}; y=${at##*y=}; else echo "no card position for $name" | tee -a dist/PROBLEMS.txt; fi
-            $D "$DEVICE" path $x $y 0.7 $x $(echo "$y - 0.25" | bc -l) 0.12 0 || echo "path failed"
+            # Where the app says the card is, as it last said it (up to 20 s more): never a fixed place on the glass.
+            for i in $(seq 1 40); do
+              at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1); [ -n "$at" ] && break; sleep 0.5
+            done
+            if [ -n "$at" ]; then
+              x=${at#*x=}; x=${x%%&*}; y=${at##*y=}
+              $D "$DEVICE" path $x $y 0.7 $x $(echo "$y - 0.25" | bc -l) 0.12 0 || echo "path failed"
+              went_up $name; case $? in 1) REMADE=1 shelffilm $name $display; return;; 2) return;; esac
+            else echo "no card position for $name" | tee -a dist/PROBLEMS.txt; fi
             tapagain $name
             sleep ${AFTER:-12}
             xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name-end.png
@@ -643,15 +720,7 @@ jobs:
               flows 1 folded
             fi
           fi
-          # Every film turned the way its own end screenshot reads.
-          while read F R T; do
-            [ -s "$F" ] && [ -s "$R" ] || continue
-            perl -e 'alarm 150; exec @ARGV' xcrun swift ci/orient-1216.swift "$F" "$R" "$T" "${F%.mp4}-o.mp4" 2>/dev/null | grep orient >> dist/orient.log
-            [ -s "${F%.mp4}-o.mp4" ] && mv "${F%.mp4}-o.mp4" "$F"
-          done < dist/orient.txt
-          cp /tmp/tv-hitches.log dist/tv-hitches.log 2>/dev/null || true
-          date
-          ls dist
+          finish
       - name: Publish
         if: always()
         env:
