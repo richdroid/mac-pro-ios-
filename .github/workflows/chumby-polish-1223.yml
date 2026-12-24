@@ -36,6 +36,11 @@ name: Chumby polish check (chumby-polish-1223)
 #    closes by itself. stopqueued-cmds.txt: the one "ringoff" the stand-in received;
 #  - macfail-open.mp4, macfail-openup.mp4: a song from the Mac that the Chumby turns down; its note in a row of its own
 #    under the card (it sat inside the card), at about 22 s.
+#  - the last run (12-23): typing 28 s, with a line in sim.log for what the field held; macfail 42 s; tone-*.mp4 again,
+#    each film's launch ending the app before it; homebare-*.png, Home with every alarm off (the mock's noalarm scene):
+#    no alarm card under the remote, the name whole. On Home the backup beep's card is the next alarm's size (nothing
+#    under it moves, the device keeps its size, a failed Stop is said in the card), and the ringing page is laid out at
+#    the fold from its first frame to its last, Home still under it when it goes.
 # Published to the chumby-polish-1223-shots release (shots.zip, films.zip). Removed before the branch merges.
 on:
   push:
@@ -114,7 +119,10 @@ jobs:
             rm -f "$C/Library/Caches/swipe-log.txt" "$C/Library/Caches/stalls.txt"
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$n-$P.mp4 > /dev/null 2>&1 & REC=$!
             sleep 3
-            T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby "$@" -swipeLog YES || true
+            # (the app from the film before is ended first: left running, this launch only brought it forward, and the
+            # tone film upright showed the typing film's Tinker)
+            T 30 xcrun simctl terminate "$DEVICE" local.macpro.Chumby > /dev/null 2>&1 || true
+            T 60 xcrun simctl launch --terminate-running-process "$DEVICE" local.macpro.Chumby "$@" -swipeLog YES || true
             sleep $secs
             stoprec; echo "film $n $P exit $?"
             T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
@@ -130,7 +138,8 @@ jobs:
             esac
             sleep 5
             say "$P"
-            film typing 20 -address $M -tab 4 -pose typing
+            film typing 28 -address $M -tab 4 -pose typing
+            grep -h "typing:" dist/typing-$P-log.txt || echo "typing $P: no word in the log of what was typed"
             shot alarms 12 -address $M/quietday -tab 2
             if [ $P != closed ]; then
               film stopnever 40 -address $M/stopnever -tab 3 -pose stopmusic
@@ -138,11 +147,13 @@ jobs:
               film birdsong 20 -address $M/birdsong -tab 0 -pose birdsong
               film birdsongfail 26 -address $M/birdsongfail -tab 0 -pose birdsong
               film tonefail 28 -address $M/tonefail -tab 3 -pose tonetry
-              film macfail 32 -address $M -mac $M/macfail-$P -tab 3 -pose macfail
+              film macfail 42 -address $M -mac $M/macfail-$P -tab 3 -pose macfail
+              film tone 22 -address $M/toneslow -tab 3 -pose tonetry
               film pins-edit-film 34 -address $M -tab 4 -pose pinsedit
               mv dist/pins-edit-film-$P-log.txt dist/pins-swipe-log-$P.txt 2>/dev/null
               mv dist/pins-edit-film-stalls-$P.txt dist/pins-stalls-$P.txt 2>/dev/null
               shot home 12 -address $M -tab 0
+              shot homebare 12 -address $M/noalarm -tab 0
               shot sounds 12 -address $M -tab 3
             fi
           done

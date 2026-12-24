@@ -3410,7 +3410,11 @@ struct TinkerTab: View {
                 try? await Task.sleep(nanoseconds: 2_500_000_000); accountFocused = true
                 try? await Task.sleep(nanoseconds: 3_500_000_000)
                 for c in "sample" { newAccount.append(c); try? await Task.sleep(nanoseconds: 180_000_000) }
-                try? await Task.sleep(nanoseconds: 3_500_000_000); accountFocused = false; newAccount = ""
+                // For the build's log: what became of the typed word, as typed and just before the keyboard is sent down.
+                SwipeLog.mark("typing: typed, the field holds \"\(newAccount)\", focused \(accountFocused)")
+                try? await Task.sleep(nanoseconds: 3_500_000_000)
+                SwipeLog.mark("typing: keyboard sent down, the field held \"\(newAccount)\", focused \(accountFocused); cleared")
+                accountFocused = false; newAccount = ""
             }
         }
         .seaList()

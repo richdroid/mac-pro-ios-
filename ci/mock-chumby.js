@@ -661,7 +661,7 @@ function chumbyScene(q, s) {
     return false;
   }
   if (a === 'shot' && !/^\/slow\//.test(q.url)) return shot();
-  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livequeued|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|stopsong|airplaying|toneslow|tonefail|birdsongfail|birdsong|quietday)\//);
+  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livequeued|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|stopsong|airplaying|toneslow|tonefail|birdsongfail|birdsong|quietday|noalarm)\//);
   if (!m) return false;
   const scene = m[1];
   // failonce…: a live copy of the sample whose first save is turned down after 3 s ("can't write") and whose next is
@@ -686,6 +686,8 @@ function chumbyScene(q, s) {
       return true;
     }
   }
+  // noalarm (12-23): every alarm switched off, so nothing rings next and Home has no alarm card under the remote.
+  if (scene === 'noalarm' && a === 'state') return json({ ...stateNow(data.state), skipped: null, alarms: data.state.alarms.map(x => ({ ...x, enabled: '0' })) });
   // quietday (12-23): today is a calendar day, so the daily alarm is passed over; the calendar's alarm rang 90 minutes
   // ago (in the day's first two hours: it rings 90 minutes from now), for the note on the daily alarm's row.
   if (scene === 'quietday' && a === 'state') {
