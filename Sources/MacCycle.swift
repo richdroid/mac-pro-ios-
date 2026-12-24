@@ -145,6 +145,8 @@ struct MacCycleButton: View {
                 do {
                     let c = try await model.api.macCycle()
                     missed = 0
+                    // A run that showed up after start() stopped looking: its "no check has started" is no longer true.
+                    if c.running, fail != nil { fail = nil }
                     if c != cycle {
                         if let m = mine, c.id == m || (c.startedAt ?? 0) >= m, !c.running, cycle?.running == true {
                             answerWarn = !c.needs.isEmpty; answered += 1; mine = nil

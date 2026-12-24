@@ -1029,10 +1029,17 @@ struct FansView: View {
         // Every 2 s, as often as the Mac reads its sensors: at 3 s every other reading was missed and the figures stepped.
         .taskInFront { await temps.loop(model, every: 2) }
         .task(id: fans.value?.fans.map(\.index) ?? []) {
-            for f in fans.value?.fans ?? [] where history[f.index] == nil {
-                if let p = try? await model.api.trend("fan:\(f.index)") { history[f.index] = p }
+            // "Its day fills in from now" only once the Mac has answered with no history: a read that failed is asked
+            // again, and says nothing meanwhile.
+            for round in 0..<4 {
+                var missed = false
+                for f in fans.value?.fans ?? [] where history[f.index] == nil {
+                    if let p = try? await model.api.trend("fan:\(f.index)") { history[f.index] = p } else { missed = true }
+                }
+                if !missed { historyRead = fans.value != nil; break }
+                if round < 3 { try? await Task.sleep(nanoseconds: 5_000_000_000) }
+                if Task.isCancelled { break }
             }
-            historyRead = fans.value != nil
         }
     }
 }

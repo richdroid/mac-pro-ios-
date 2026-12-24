@@ -718,7 +718,9 @@ struct EverythingParts: View {
     @State private var fixing: String?
     @State private var fail: String?
     var body: some View {
-        let r = fresh ?? health.last
+        // "Until the next report": a report read after the fix's answer replaces it (it stayed for the page's life, so a
+        // part that came up a minute later kept its red dot and its Fix).
+        let r = fresh.flatMap { f in (health.last?.at ?? 0) > f.at ? nil : f } ?? health.last
         ForEach(MacGroup.groups(for: r?.parts.map(\.part) ?? MacParts.health)) { g in
             let ps = g.parts.compactMap { id in r?.parts.first { $0.part == id } }
             let bad = ps.first(where: \.bad)
