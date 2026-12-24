@@ -309,6 +309,11 @@ final class RemoteScreen: ObservableObject {
         resumeToken = nil; resuming = nil
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
+        // Closed for good (45 s after Done): the next open is a first connection and says "Connecting…". With the old
+        // picture still counted as shown, a new view had nothing to draw and no sign either: plain black until the
+        // Mac's first whole picture.
+        hasPicture = false; decoder = nil
+        slowTimer?.cancel(); slowTimer = nil; slowReconnect = false
         if phase != .needsLogin { phase = .idle }
     }
 

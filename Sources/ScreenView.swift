@@ -112,6 +112,8 @@ struct RemoteScreenView: View {
     @State private var showPanel = false
     // The picture keeps to the front window after a switch or Zoom In, until he pinches, pans or fits.
     @State private var followWindow = false
+    // A finger on the picture has the Mac's mouse button down (directDrag).
+    @State private var dragPressed = false
     @State private var followWant: String?
     // What the Mac didn't do, over the picture for a moment, in the clipboard key's own words-on-red.
     @State private var askNote: String?
@@ -1066,15 +1068,19 @@ struct RemoteScreenView: View {
         if zoom > 1.001 {
             if phase == .began { followWindow = false }
             if phase == .changed { pan = clampedPan(CGSize(width: pan.width + delta.width, height: pan.height + delta.height)) }
+            // A drag that began before the picture was zoomed (a second finger, or the view following a window) still
+            // lets go of the Mac's mouse button when the finger lifts.
+            if phase == .ended, dragPressed { dragPressed = false; screen.hold(false); keys.consume() }
             return
         }
         switch phase {
         case .began:
+            dragPressed = true
             let m = macPoint(location); bump(follow: false); screen.move(to: m); screen.hold(true); tick(.light)
         case .changed:
             let m = macPoint(location); bump(follow: false); screen.moveCoalesced(to: m)
         case .ended:
-            screen.hold(false); keys.consume()
+            dragPressed = false; screen.hold(false); keys.consume()
         }
     }
     func pinch(_ phase: TouchPhase, _ scale: CGFloat, _ center: CGPoint) {
