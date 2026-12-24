@@ -904,10 +904,7 @@ struct TrackPage: View {
         let allIn = aboutIn && (similarIn || late)
         // As the album page: the artist's photo, else the cover's own colours.
         PageLayout(ref: ArtistPhotos.shared.photo(s.artist) ?? s.art, title: s.title, photoOf: s.artist) { wide in
-            PageHead(title: s.title, ref: s.art, wide: wide, story: story, noun: "songs", extra: [
-                (info?.listeners.map(compact) ?? "–", "listeners"),
-                (info?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) } ?? "–", "length"),
-            ]) { titles }
+            PageHead(title: s.title, ref: s.art, wide: wide, story: story, noun: "songs", extra: worldFigures) { titles }
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: s.image))) { EmptyView() }
         } rest: {
@@ -944,6 +941,14 @@ struct TrackPage: View {
         .task(id: s.id) { try? await Task.sleep(nanoseconds: Arrival.patience); if !late { Arrival.fade { late = true } } }
         .onReceive(NotificationCenter.default.publisher(for: PullRefresh.name)) { _ in Task { await load() } }
     }
+    // Everyone's listeners and the song's length, from Last.fm. Never a dash that stays (they read "–" until the answer, and
+    // for good when Last.fm had neither or didn't answer): while the answer is awaited their two places are kept, empty,
+    // so nothing moves when the figures come; once it is in, a figure it doesn't have is not on the page.
+    private var worldFigures: [(String, String)] {
+        let waiting = !infoIn
+        let l = info?.listeners.map(compact), d = info?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) }
+        return [l.map { ($0, "listeners") } ?? (waiting ? (" ", " ") : nil), d.map { ($0, "length") } ?? (waiting ? ("  ", "  ") : nil)].compactMap { $0 }
+    }
     private var titles: some View {
         VStack(alignment: .leading, spacing: S.pair) {
             // Love the song from its own page (fable-audit-1209 fix 7).
@@ -961,13 +966,18 @@ struct TrackPage: View {
                 }
             }
             .accessibilityHint("Opens the artist")
-            if !s.album.isEmpty {
-                Opens(route: .album(s.artist, s.album)) {
+            // A song opened from "like this" or "songs to try" came without its album (the row knew none): Last.fm's answer
+            // for the song names it. Its line is kept, empty, while that answer is awaited, so the head doesn't move twice.
+            let album = s.album.isEmpty ? (info?.album ?? "") : s.album
+            if !album.isEmpty {
+                Opens(route: .album(s.artist, album)) {
                     HStack(spacing: 6) {
-                        Text(s.album).font(.zune(.title3, .light)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading).fliesName(s.album, size: 20, .light)
+                        Text(album).font(.zune(.title3, .light)).foregroundStyle(Z.subtle).lineLimit(2).multilineTextAlignment(.leading).fliesName(album, size: 20, .light)
                     }
                 }
                 .accessibilityHint("Opens the album")
+            } else if !infoIn {
+                Text(" ").font(.zune(.title3, .light)).accessibilityHidden(true)
             }
             // Live only while it's still the song on now and Last.fm is answering: the page was opened on a snapshot, and
             // it said "Now playing" with live bars long after the song had ended.

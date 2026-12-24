@@ -220,7 +220,6 @@ struct ScrobbleSettingsPage: View {
     @Environment(\.w8Section) private var w8
     @Bindable private var sc = Scrobbler.shared
     private var account: LFMAccount { LFMAccount.shared }
-    @State private var howAll = false
     // A setting's name and the line under it: PhoneTextNormalStyle and PhoneTextSmallStyle, 20 px and 18.667 (they were 17 and
     // 15 in every posture); open flat as they were.
     private var name: Font { w8 ? .zune(.body) : .zune(size: WP.pt(20)) }
@@ -279,8 +278,8 @@ struct ScrobbleSettingsPage: View {
             .padding(.horizontal, S.margin)
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "how it works")
-                // Folded a few lines and the rest behind "more" (run 157 early review: six paragraphs read as a wall); upright
-                // and open flat there is half a page for it (12-23: settings stood half empty under a "more").
+                // All of it in every posture, nothing behind a "more" (12-23: he opened the page; its words are on it). Folded
+                // it was the first paragraph and a "more"; it stands at the page's foot, under the switches, and scrolls.
                 let how = [
                     "A song counts once it has played half its length or four minutes, whichever comes first, and it is longer than 30 seconds.",
                     "While the app is closed, iOS doesn't let it listen. When it opens again, or refreshes in the background, it reads your library's play counts and scrobbles what played, timed from when each song last played.",
@@ -289,19 +288,8 @@ struct ScrobbleSettingsPage: View {
                     "Background refresh needs Background App Refresh on, and Low Power Mode off. Otherwise what played is sent the next time you open it.",
                     "Before sending, it checks what Last.fm already has at that time, so nothing is counted twice if another app scrobbles too.",
                 ]
-                if pageWidth >= 560 || w8 {
-                    VStack(alignment: .leading, spacing: S.gap) {
-                        ForEach(how, id: \.self) { Text($0).font(name).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true) }
-                    }
-                } else {
-                    // The first paragraph whole, then "more" for the rest: three lines of it ended "30 seconds…." (stills
-                    // of 9747637, scrobble-settings folded).
-                    VStack(alignment: .leading, spacing: S.gap) {
-                        ForEach(howAll ? how : Array(how.prefix(1)), id: \.self) { Text($0).font(name).foregroundStyle(.white.opacity(0.9)).fixedSize(horizontal: false, vertical: true) }
-                        Button { withAnimation(.linear(duration: W8.fadeIn)) { howAll.toggle() } } label: {
-                            Text(howAll ? "less" : "more").font(.zune(size: WP.pt(18))).foregroundStyle(.white).frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
-                        }
-                    }
+                VStack(alignment: .leading, spacing: S.gap) {
+                    ForEach(how, id: \.self) { Text($0).font(name).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true) }
                 }
             }
             .padding(.horizontal, S.margin)

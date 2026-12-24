@@ -381,16 +381,14 @@ struct NowHero: View {
     }
     private func art(_ s: Scrobble, _ playing: Bool) -> some View {
         let tint = ArtStore.shared.palette(s.art)?.vivid.color ?? Palette.from(name: s.artist + s.album).vivid.color
-        return Button { open(Go(route: .track(s), zoom: "hero|\(s.id)")) } label: {
-            // One view across songs: it crossfades its own picture over the last one (no new view per cover, which
-            // showed the stand-in between). Still, no breathing: a forever animation with a 38 pt shadow redrew the
-            // hero every frame (run 39 review, fault 8).
-            ArtView(s.art, px: 1000, corner: 14)
-                .zoomSource("hero|\(s.id)")
-        }
-        .buttonStyle(Press())
-        .accessibilityLabel("\(s.title) by \(s.artist)")
-        .accessibilityHint("Shows the song")
+        // Not a button: it opened the song's own page, which is this page under another name (now playing's first page has
+        // all of it since 12-23). Press and hold it for what that page's head alone had: "pin to start".
+        // One view across songs: it crossfades its own picture over the last one (no new view per cover, which
+        // showed the stand-in between). Still, no breathing: a forever animation with a 38 pt shadow redrew the
+        // hero every frame (run 39 review, fault 8).
+        return ArtView(s.art, px: 1000, corner: 14)
+            .pinsToStart(.page(PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: s.image))) { ArtView(s.art, px: 1000, corner: 14) }
+            .accessibilityLabel("\(s.title) by \(s.artist)")
     }
     // Which play of the song this is. While it plays it isn't scrobbled yet, so it's one more than his plays so far.
     private func nth(_ d: Depth, _ playing: Bool) -> Int { d.track + (playing ? 1 : 0) }
@@ -671,20 +669,26 @@ struct RunRow: View {
     let toggle: () -> Void
     var body: some View {
         if let newest = run.first, let oldest = run.last {
-            Button(action: toggle) {
+            Button { if PinMenu.shared.swallowsTap() { return }; toggle() } label: {
                 // The same row as a song's (PlayedRow), its songs and their time on the line, WP's word at its end.
                 // The word says what the press does: it read "more" under an album's name, and the press opened no album.
                 // Beside Back, folded, "6 songs · 9:18 – 9:38 PM" was cut to "9:18 – 9:…" (run 185, history's first row): where
                 // the whole line won't fit, the times alone (the songs are counted when it opens).
-                PlayedRow(title: newest.album, line: "\(run.count) songs · " + (pageWidth >= 560 || w8 ? newest.artist : Self.span(oldest.date, newest.date)),
-                          lineShort: pageWidth >= 560 || w8 ? nil : Self.span(oldest.date, newest.date),
-                          mark: pageWidth >= 560 && !w8 ? Self.span(oldest.date, newest.date) : nil, more: open ? "hide" : "show", high: high) {
-                    ArtView(newest.art, px: 156, corner: 6)
-                }
+                row(newest, oldest)
             }
             .buttonStyle(Press())
             .accessibilityElement(children: .combine)
+            // Press and hold: the album's own menu, "open album" first (the press shows its songs; the album itself was two
+            // presses further, through one of them).
+            .pinsToStart(.album(PinRef(kind: .album, artist: newest.artist, album: newest.album, image: newest.image))) { row(newest, oldest) }
             .accessibilityHint(open ? "Hides the songs" : "Shows the songs")
+        }
+    }
+    private func row(_ newest: Scrobble, _ oldest: Scrobble) -> some View {
+        PlayedRow(title: newest.album, line: "\(run.count) songs · " + (pageWidth >= 560 || w8 ? newest.artist : Self.span(oldest.date, newest.date)),
+                  lineShort: pageWidth >= 560 || w8 ? nil : Self.span(oldest.date, newest.date),
+                  mark: pageWidth >= 560 && !w8 ? Self.span(oldest.date, newest.date) : nil, more: open ? "hide" : "show", high: high) {
+            ArtView(newest.art, px: 156, corner: 6)
         }
     }
     // "3:02 – 3:39 PM": the first time without its AM or PM when both share it.

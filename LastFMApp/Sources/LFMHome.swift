@@ -1387,6 +1387,7 @@ struct TileBars: View {
 
 struct MenuWords: View {
     let go: (String, Hub, Int?) -> Void
+    @Environment(\.openRoute) private var open
     @Environment(\.pageWidth) private var width
     @ScaledMetric(relativeTo: .largeTitle) private var k: CGFloat = 1
     var body: some View {
@@ -1422,6 +1423,22 @@ struct MenuWords: View {
                 }
                 .modifier(TurnstileOut(index: Home.order("w-" + h.rawValue), count: Home.count))
                 .accessibilityLabel(h.word)
+                // Search, a word of its own under the library it looks through: two presses from Start to the keyboard (it
+                // was three: library, its "search" row, the box). The same page the library's row opens.
+                if h == .library {
+                    Button { if PinMenu.shared.swallowsTap() { return }; open.search() } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("search").font(.zuneLower(size: size)).tracking(-1.2).foregroundStyle(.white)
+                                .lineLimit(1).fixedSize().padding(.leading, -3)
+                            Text("everything you've played").font(.zune(size: WP.pt(17))).foregroundStyle(Z.subtle).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: size * 1.3, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(Tilt())
+                    .modifier(TurnstileOut(index: Home.order("w-" + h.rawValue), count: Home.count))
+                    .modifier(FilmAim(name: "menu-search"))
+                }
             }
             // Then the live tiles that aren't hubs, as the app list went on past the apps: each pinned from its own menu.
             Text("tiles").font(.zuneLower(size: WP.pt(32))).tracking(-0.6).foregroundStyle(.white.opacity(0.6))
