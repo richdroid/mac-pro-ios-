@@ -331,24 +331,25 @@ struct AppInfoView: View {
     }
 }
 
-// An app he added himself, removed from the Mac (the Mac's `ios-remove`: it deletes its copy of the package and the copy
-// it signed for this iPhone, nothing else; the phone is not touched). Asked once, said done only when the Mac's own list
-// no longer has it (the Mac answers yes to the request whatever happened), and said why when it isn't.
+// An app he added himself, removed from the Mac (the Mac's `ios-remove`: its package is set aside for 7 days and then
+// deleted, or deleted at once when the Mac is under 5.5 GB free; the copy signed for this iPhone goes; the phone is not
+// touched). Asked once; done is said in the Mac's own sentence, on its yes (a Mac that sends `removable` answers yes only
+// when the app is gone), and its reason is said when it refuses. With no answer at all, its list decides.
 struct AppRemoval: View {
     let app: Status.SeedApp
     let model: AppModel
     var began: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
-    enum Stage: Equatable { case idle, removing, done, failed(String) }
+    enum Stage: Equatable { case idle, removing, done(String), failed(String) }
     @State private var stage: Stage = .idle
     @State private var asking = false
 
-    // Any app the Mac holds a package of (the ones he added: Nuvio, Stremio…; the Mac's "added from the phone" mark is
-    // not on the ones added before it existed, so it isn't asked for). Never his own apps: the three from TestFlight,
-    // Rotation, or anything carrying his apps' bundle prefix, whatever the Mac marks.
+    // Only a row the Mac marks `removable` (it leaves his own apps unmarked; a Mac from before the mark sends none, and
+    // then this isn't offered). And a second net here, whatever the Mac marks: never the three from TestFlight,
+    // Rotation, or anything carrying his apps' bundle prefix.
     static let never: Set<String> = Status.SeedApp.ourFiles.union(["LastFM.ipa", "Rotation.ipa"])
     static func offered(_ a: Status.SeedApp, bundle: String?) -> Bool {
-        guard a.own, !a.testFlight, !a.file.isEmpty, !never.contains(a.file) else { return false }
+        guard a.removable == true, a.own, !a.testFlight, !a.file.isEmpty, !never.contains(a.file) else { return false }
         if let b = bundle, b.hasPrefix("local.macpro.") { return false }
         return !["Rotation", "Mac Pro", "Chumby", "Mint Remote", "TV Remote"].contains(a.name)
     }
@@ -356,8 +357,8 @@ struct AppRemoval: View {
     var body: some View {
         Section {
             switch stage {
-            case .done:
-                Label("Removed from the Mac", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
+            case .done(let said):
+                Label { Text(said).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "checkmark.circle.fill") }.foregroundStyle(.secondary)
             default:
                 Button(role: .destructive) { asking = true } label: {
                     HStack {
@@ -371,24 +372,38 @@ struct AppRemoval: View {
                 if case .failed(let why) = stage { FailText(why) }
             }
         } footer: {
-            if stage != .done { Text("The Mac deletes its copy, so it can’t install or update \(app.name) any more. The app on this iPhone stays until you delete it there.") }
+            if !finished { Text("\(app.name) comes off the Mac, which can’t install or update it any more. The Mac keeps it for 7 days, then deletes it. The app on this iPhone stays until you delete it there.") }
         }
         .confirmationDialog("Remove \(app.name) from the Mac?", isPresented: $asking, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await remove() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The Mac deletes its copy and stops offering updates for it. The app on this iPhone stays until you delete it there.")
+            Text("The Mac keeps it for 7 days, then deletes it, and stops offering updates for it. The app on this iPhone stays until you delete it there.")
         }
     }
 
+    private var finished: Bool { if case .done = stage { return true }; return false }
+    private func finish(_ said: String?) async {
+        Haptic.fire(.done)
+        // The Mac's own sentence: it says whether the package was kept ("kept for 7 days", or too little room to keep it).
+        withAnimation(Motion.quick) { stage = .done(said ?? "Removed from the Mac") }
+        await model.refresh()
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        dismiss()
+    }
     private func remove() async {
         began()
         withAnimation(Motion.quick) { stage = .removing }
         let file = app.file
-        do { try await model.api.action("ios-remove", ["file": file]) }
-        catch {
-            // No word back may still be a removal: the Mac's list decides below. Anything else is its no.
-            if !MacReply.unheard(error) { withAnimation(Motion.quick) { stage = .failed("Not removed: " + AppModel.say(error)) }; return }
+        do {
+            let a = try await model.api.macDo("/api/action/ios-remove", ["file": file])
+            if a.ok == true { await finish(a.say); return }
+            Haptic.fire(.fail)
+            withAnimation(Motion.quick) { stage = .failed(a.error ?? a.say ?? "The Mac didn’t remove it.") }
+            return
+        } catch {
+            // No word back may still be a removal: the Mac's list decides below. Anything else didn't get there.
+            if !MacReply.unheard(error) { Haptic.fire(.fail); withAnimation(Motion.quick) { stage = .failed("Not removed: " + AppModel.say(error)) }; return }
         }
         let asked = Date()
         var heard = false
@@ -398,13 +413,7 @@ struct AppRemoval: View {
             guard let now = await model.reading(since: asked) else { continue }
             heard = true
             // Gone from the Mac's own apps (a copy on the phone may still be listed, as an app the Mac doesn't hold).
-            if !(now.iosApps?.apps ?? []).contains(where: { $0.file == file && $0.own }) {
-                Haptic.fire(.done)
-                withAnimation(Motion.quick) { stage = .done }
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                dismiss()
-                return
-            }
+            if !(now.iosApps?.apps ?? []).contains(where: { $0.file == file && $0.own }) { await finish(nil); return }
         }
         Haptic.fire(.fail)
         withAnimation(Motion.quick) { stage = .failed(heard ? "The Mac still lists it. Look again in a minute." : "The Mac was asked, but hasn’t answered since. Its list will show whether it went.") }

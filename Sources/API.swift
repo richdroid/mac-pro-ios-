@@ -70,6 +70,8 @@ struct Status: Decodable {
         // Sent to this iPhone (ms) and not seen on it since; and one he added himself, last, whatever its build.
         var sentAt: Double? = nil
         var picked: Bool? = nil
+        // The Mac would agree to take this one off itself (AppRemoval). Missing from a Mac that can't say, and from his own.
+        var removable: Bool? = nil
         var id: String { file.isEmpty ? name : file }
         var testFlight: Bool { state == "testflight" }
         // A TestFlight build newer than the one on the phone, if any.
