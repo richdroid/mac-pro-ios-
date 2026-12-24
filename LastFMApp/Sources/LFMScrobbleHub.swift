@@ -291,8 +291,6 @@ struct ScrobbleSettingsPage: View {
                 VStack(alignment: .leading, spacing: S.gap) {
                     ForEach(how, id: \.self) { Text($0).font(name).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true) }
                 }
-                    }
-                }
             }
             .padding(.horizontal, S.margin)
         }
