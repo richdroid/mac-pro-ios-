@@ -159,10 +159,11 @@ enum ListItem {
     // regular line, one voice with the hubs' "for you" rows.
     // Folded and upright at Windows Phone's physical size (WP, LFMMetrics.swift): the name 32 px (26 pt; it was 30), the
     // line 20 px (16 pt; it was 19), the cover 64 px (51 pt; it was 60).
-    static let titleSize: CGFloat = WP.large
+    // (Open flat outside a hub's section, as it was: 30, 19 and 60.)
+    static var titleSize: CGFloat { WP.flat() ? 30 : WP.large }
     static func title(_ w8: Bool) -> Font { w8 ? .zune(size: 22, .light) : .zune(size: titleSize, .light) }
-    static func line(_ w8: Bool) -> Font { w8 ? .zune(size: 15) : .zune(size: WP.normal) }
-    static func art(_ w8: Bool) -> CGFloat { w8 ? S.art : WP.rowArt }
+    static func line(_ w8: Bool) -> Font { w8 ? .zune(size: 15) : .zune(size: WP.pt(20)) }
+    static func art(_ w8: Bool) -> CGFloat { w8 ? S.art : WP.flat() ? 60 : WP.rowArt }
 }
 
 // A name in a list: one line at the list's size, a step smaller (WP's 25.333 px) when it is long, and only then two lines, so
@@ -182,7 +183,7 @@ struct RowName: View {
         // What flies to the page's title when the row is tapped (LFMFlight.swift).
         .fliesName(text, size: w8 ? 22 : ListItem.titleSize)
     }
-    private var small: Font { w8 ? .zune(size: 19, .light) : .zune(size: WP.mediumLarge, .light) }
+    private var small: Font { w8 ? .zune(size: 19, .light) : .zune(size: WP.pt(25.333), .light) }
 }
 
 // A play in a list, the same everywhere one is listed: History's day and all plays, a friend's lately, the scrobble log and
@@ -809,12 +810,20 @@ func ago(_ uts: Int) -> String {
 // Inside the strip's inset (pages since 12-10) the strip's Back and Wi-Fi rings still stand about 7 pt out past its edge
 // (run 134 gate: the scrobble toggle's thumb under Back, Rediscover's first year, the search field's end at the Wi-Fi
 // ring, the sort button's corner): a top row stays 16 pt further in when the strip is beside it.
+// Only where it rests beside the box (its top above Back's foot), since 12-23: it was held short of the strip wherever it
+// stood, so folded a page's figures, grids and notes kept to 386 of the 466 pt all the way down, beside nothing ("its too
+// SQUISHED"). Until its place is read it is held short, as it always was, so what opens beside the box never starts wide.
 struct ClearOfStrip: ViewModifier {
     @Environment(\.stripInset) private var strip
     @Environment(\.pageBleed) private var bleed
+    @Environment(\.scrolledDown) private var down
+    @State private var top = RestTop()
     static let backOverhang: CGFloat = 16
+    private var rests: CGFloat { down.map { RowsRule.rest(top.y, origin: $0.origin) } ?? top.y }
     func body(content: Content) -> some View {
-        content.padding(.trailing, strip > 0 ? strip + 8 : (bleed.trailing > 0 ? Self.backOverhang : 0))
+        let beside = !rests.isFinite || rests < StripBox.bottom
+        content.padding(.trailing, strip > 0 ? (beside ? strip + 8 : 0) : (bleed.trailing > 0 ? Self.backOverhang : 0))
+            .modifier(RestRead(down: down, top: top))
     }
 }
 extension View {

@@ -203,7 +203,7 @@ struct DatePickPage: View {
                 // it stood alone in 200 pt of black over the picker, which waits for Back's foot. (The toolkit's page has none: own.)
                 VStack(alignment: .leading, spacing: 0) {
                     AppTitle(text: "choose date", besideBack: true)
-                    HubTitle(text: from ? "from" : "to", size: WP.title1)
+                    HubTitle(text: from ? "from" : "to", size: WP.pt(72))
                 }
                 .padding(.bottom, S.head - S.section)
                 WPDatePicker(day: $day).padding(.horizontal, S.margin).belowStripBox()

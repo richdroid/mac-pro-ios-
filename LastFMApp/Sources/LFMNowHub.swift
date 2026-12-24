@@ -339,7 +339,7 @@ struct AlbumStats: View {
                                         // WP's list item (25.333 px Semilight); the song on now in the accent, never bold (run 157 early review).
                                         // (Open flat a section's list item, 22, as every list there.)
                                         Text(t.title).font(.zune(size: w8 ? 22 : 25.333, .light)).foregroundStyle(on ? lit : AnyShapeStyle(.white)).lineLimit(1)
-                                            .fliesName(t.title, size: w8 ? 22 : WP.mediumLarge, .light)
+                                            .fliesName(t.title, size: w8 ? 22 : WP.pt(25.333), .light)
                                         GeometryReader { g in
                                             Rectangle().fill(on ? lit : AnyShapeStyle(.white.opacity(0.5)))
                                                 .frame(width: n > 0 ? max(2, g.size.width * CGFloat(n) / CGFloat(peak)) : 0, height: 3)

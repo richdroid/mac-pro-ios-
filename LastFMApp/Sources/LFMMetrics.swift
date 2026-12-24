@@ -17,23 +17,27 @@ import CoreGraphics
 enum WP {
     // One Windows Phone pixel, in points.
     static let px: CGFloat = 0.8
+    // Open flat the app is Windows 8.1, not Windows Phone: its pages keep the sizes they had (the app says when; LFMApp).
+    nonisolated(unsafe) static var flat: () -> Bool = { false }
     // A length given in Windows Phone pixels.
     static func len(_ pixels: CGFloat) -> CGFloat { (pixels * px).rounded() }
     // A type size given in Windows Phone pixels: never under 15 pt, so the theme's smallest text (18.667 px) and the
     // app's own small lines stay readable. Chrome gets smaller, body text does not get tiny.
     static let leastType: CGFloat = 15
-    static func pt(_ pixels: CGFloat) -> CGFloat { max(leastType, (pixels * px).rounded()) }
+    static func pt(_ pixels: CGFloat) -> CGFloat { flat() ? pixels : max(leastType, (pixels * px).rounded()) }
+    // The same on the phone pages whatever the posture now (the table's own values).
+    static func phone(_ pixels: CGFloat) -> CGFloat { max(leastType, (pixels * px).rounded()) }
 
     // The type ramp.
-    static let small = pt(18.667)          // 15: PhoneTextSmallStyle, labels under figures
-    static let normal = pt(20)             // 16: PhoneTextNormalStyle and PhoneTextSubtleStyle, a list item's second line
-    static let medium = pt(22.667)         // 18
-    static let mediumLarge = pt(25.333)    // 20: a long name in a list, a step down
-    static let large = pt(32)              // 26: PhoneTextLargeStyle, a list item's name; PhoneTextGroupHeaderStyle
-    static let extraLarge = pt(42.667)     // 34
-    static let title1 = pt(72)             // 58: PhoneTextTitle1Style, a page's title and a pivot's names
-    static let sectionHeader = pt(66.667)  // 53: a panorama section's header (fidelity-audit-1214 F7, 67 to 72 px measured)
-    static let huge = pt(186.667)          // 149: PhoneTextHugeStyle, the panorama's title
+    static let small = phone(18.667)          // 15: PhoneTextSmallStyle, labels under figures
+    static let normal = phone(20)             // 16: PhoneTextNormalStyle and PhoneTextSubtleStyle, a list item's second line
+    static let medium = phone(22.667)         // 18
+    static let mediumLarge = phone(25.333)    // 20: a long name in a list, a step down
+    static let large = phone(32)              // 26: PhoneTextLargeStyle, a list item's name; PhoneTextGroupHeaderStyle
+    static let extraLarge = phone(42.667)     // 34
+    static let title1 = phone(72)             // 58: PhoneTextTitle1Style, a page's title and a pivot's names
+    static let sectionHeader = phone(66.667)  // 53: a panorama section's header (fidelity-audit-1214 F7, 67 to 72 px measured)
+    static let huge = phone(186.667)          // 149: PhoneTextHugeStyle, the panorama's title
 
     // Margins and gaps.
     static let margin = len(24)            // 19: content from the screen's edge (12 + 12)

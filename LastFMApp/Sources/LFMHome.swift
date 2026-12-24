@@ -136,7 +136,9 @@ private struct MetroHub: View {
                 guard swell == 1, !Ease.still, !StartLayout.shared.editing, ZoomRule.ask(zoomedOut: zoomedOut, magnification: Double(v.magnification)) == .bounce else { return }
                 swellAt = v.startAnchor
                 withAnimation(W8.decelerate(ZoomRule.bounceTime)) { swell = CGFloat(ZoomRule.bounced(zoomedOut: zoomedOut)) }
+                #if canImport(UIKit)
                 HitchLog.shared.note("zoom bounce")
+                #endif
             }
             .onEnded { v in
                 if swell != 1 { withAnimation(W8.decelerate(ZoomRule.bounceTime)) { swell = 1 }; return }
@@ -245,7 +247,9 @@ private struct MetroHub: View {
                             try? await Task.sleep(nanoseconds: 4_000_000_000)
                             swellAt = .center
                             withAnimation(W8.decelerate(ZoomRule.bounceTime)) { swell = CGFloat(ZoomRule.bounced(zoomedOut: zoomedOut)) }
+                            #if canImport(UIKit)
                             HitchLog.shared.note("zoom bounce")
+                            #endif
                             try? await Task.sleep(nanoseconds: 833_000_000)
                             withAnimation(W8.decelerate(ZoomRule.bounceTime)) { swell = 1 }
                         }
@@ -1446,7 +1450,7 @@ struct AlbumTiles: View {
         let cw = width ?? max(200, pageWidth - S.margin * 2)
         // As many across as stand nearest Windows Phone's own tile (WP.columns): two across were covers of 185 pt folded
         // and 285 pt open upright. Whole rows only, about eight covers.
-        let n = WP.columns(cw, gap: S.gap)
+        let n = WP.flat() ? 2 : WP.columns(cw, gap: S.gap)
         let t = floor((cw - S.gap * CGFloat(n - 1)) / CGFloat(n))
         let shown = CoverTile.whole(items.count, across: n)
         if !items.isEmpty {
@@ -1473,7 +1477,7 @@ struct ArtistTiles: View {
     @Environment(\.pageWidth) private var pageWidth
     var body: some View {
         let cw = width ?? max(200, pageWidth - S.margin * 2)
-        let n = WP.columns(cw, gap: S.gap)
+        let n = WP.flat() ? 2 : WP.columns(cw, gap: S.gap)
         let t = floor((cw - S.gap * CGFloat(n - 1)) / CGFloat(n))
         let shown = CoverTile.whole(list.count, across: n)
         if !list.isEmpty {

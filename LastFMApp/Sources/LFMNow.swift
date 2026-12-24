@@ -293,7 +293,7 @@ struct NowHero: View {
             let playing = s.nowPlaying
             VStack(alignment: .leading, spacing: S.head) {
                 if titled {
-                    HubTitle(text: s.artist, size: layout == .column || layout == .short ? WP.title1 : WP.pt(88))
+                    HubTitle(text: s.artist, size: layout == .column || layout == .short ? WP.pt(72) : WP.pt(88))
                         .id(s.artist).transition(.opacity)
                 }
                 Group {
@@ -359,7 +359,7 @@ struct NowHero: View {
             }
         } else {
             VStack(alignment: .leading, spacing: S.head) {
-                if titled { HubTitle(text: "listening", size: WP.title1) }
+                if titled { HubTitle(text: "listening", size: WP.pt(72)) }
                 // Before the very first answer: a record turning slowly, never an empty box. (The symbol's own
                 // rotation, not a timeline worked out thirty times a second.)
                 Image(systemName: "opticaldisc").resizable().scaledToFit().foregroundStyle(.white.opacity(0.35))

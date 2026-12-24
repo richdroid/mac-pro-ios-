@@ -157,7 +157,7 @@ struct StoryFigures: View {
                 if st?.plays == 0 {
                     // Words, not a figure, at the size of the figures beside it (Figure's 30 px: 24 pt), on up to two lines, never
                     // cut ("first list…", run 157 lfm-track folded). At 42.667 px it stood as large as a title (12-23).
-                    Text("first listen").font(.zune(size: WP.pt(30), .light)).foregroundStyle(.white).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text("first listen").font(.zune(size: WP.flat() ? 42.667 : WP.pt(30), .light)).foregroundStyle(.white).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 } else {
                     // Nothing drawn until his plays are known, and the figure set in one step when they are: the stand-in "0"
                     // cross-faded into the count as the part came in ("0 your plays" under 24,935, run 185 second review 4).
@@ -225,7 +225,7 @@ struct PageHead<Byline: View>: View {
                 AppTitle(text: noun == "artists" ? "artist" : noun == "albums" ? "album" : "song")
                     .frame(height: across ? PageCaps.height : nil, alignment: .center)
                     .padding(.leading, across ? 64 : 0)
-                HubTitle(text: title, size: WP.title1)
+                HubTitle(text: title, size: WP.pt(72))
             }
             }
             Group {
@@ -1211,7 +1211,7 @@ struct BioPage: View {
             VStack(alignment: .leading, spacing: S.head) {
                 VStack(alignment: .leading, spacing: 0) {
                     AppTitle(text: artist, besideBack: true)
-                    HubTitle(text: "biography", size: WP.title1)
+                    HubTitle(text: "biography", size: WP.pt(72))
                 }
                 VStack(alignment: .leading, spacing: S.section) {
                     if text != nil {

@@ -18,14 +18,15 @@ enum S {
     // from the left (12 + 12). In Windows Phone's own physical size (WP, LFMMetrics.swift: a pixel is 0.8 pt), not a
     // pixel as a point: that drew everything a quarter larger than WP and left no air (Richard, 12-23: "elements r too
     // big … not enough space … too SQUISHED, doesnt fit WP conventions at all").
-    static let margin: CGFloat = WP.margin    // a page's side inset (24 px: 19 pt; it was 24 pt)
-    static let section: CGFloat = WP.section  // between sections (38 pt; it was 36)
+    // Open flat (Windows 8.1, not Windows Phone) each keeps what it had: 24, 36, 12 and 30.
+    static var margin: CGFloat { WP.flat() ? 24 : WP.margin }    // a page's side inset (24 px: 19 pt; it was 24 pt)
+    static var section: CGFloat { WP.flat() ? 36 : WP.section }  // between sections (38 pt; it was 36)
     static let head: CGFloat = 12        // a section head (or a hub title) to its content
     static let gap: CGFloat = 12         // between rows, tiles, chips and cards side by side
     static let inner: CGFloat = 16       // a card's padding, and between the blocks inside it
     static let pair: CGFloat = 4         // a figure and its label; a title and its second line
     static let figures: CGFloat = 24     // between figures side by side
-    static let row: CGFloat = WP.rowGap  // between rows: 16 pt, 8 above and below a row (it was 12 under larger covers and names)
+    static var row: CGFloat { WP.flat() ? 12 : WP.rowGap }  // between rows: 16 pt, 8 above and below a row (it was 12 under larger covers and names)
     static let corner: CGFloat = 22      // cards
     static let art: CGFloat = 52         // a row's cover
     static let tile: CGFloat = 136       // a panorama's cover
@@ -38,7 +39,7 @@ enum S {
     static let soft = Color.white.opacity(0.6)
     // PhoneTextLargeStyle, 32 px Semilight (WP.large, 26 pt; it was 30): a list's names, a section's head
     // (PhoneTextGroupHeaderStyle is the same 32), the presets, the tags. They were 28, 30 and 32 for the one style.
-    static let large: CGFloat = WP.large
+    static var large: CGFloat { WP.flat() ? 30 : WP.large }
     // Windows Phone's dark chrome (PhoneChromeBrush, #1F1F1F): a tile or a ground with no picture and no colour of its own.
     // Never the accent for those: his friends, most without a picture, stood pink (Richard, 12-23).
     static let chrome = Color(white: 0.12)
@@ -51,7 +52,7 @@ enum S {
 // on purpose, never stopped at the bar's edge (Richard's phone, 2026-11-14: his name cut mid-word at the bar).
 struct HubTitle: View {
     let text: String
-    var size: CGFloat = WP.title1
+    var size: CGFloat = WP.pt(72)
     // How far it may shrink to fit. WP's page title is one size always, cut at the edge (fidelity-audit-1214 F4); only his
     // own name keeps his exception and is always whole (0.3, "also look at my username", 11-14).
     var least: CGFloat = 1
