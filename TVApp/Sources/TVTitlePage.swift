@@ -1262,20 +1262,51 @@ struct StreamRow: View {
 // Two full lines, and "More" to read the rest in place.
 struct Blurb: View {
     let text: String
+    private func words(_ t: String) -> some View {
+        Text(t).font(.body).foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal: false, vertical: true)
+    }
+    // The text cut after each whole word, longest first, each ending in the dots: from about as much as the lines could
+    // ever hold (some 90 letters a line at the page's widest) down to its first words.
+    static func cuts(_ text: String, lines: Int) -> [String] {
+        let most = lines * 90
+        var out: [String] = []
+        var end = text.endIndex
+        if text.count > most { end = text.index(text.startIndex, offsetBy: most) }
+        while let space = text[..<end].lastIndex(where: { $0 == " " || $0 == "\n" }) {
+            let head = text[..<space].trimmingCharacters(in: CharacterSet(charactersIn: " \n.,;:–—-"))
+            if !head.isEmpty, out.last != head + "…" { out.append(head + "…") }
+            end = space
+            if out.count >= 140 { break }
+        }
+        return out
+    }
     // How many lines it shows closed: two under the streams, more beside the card, where it has the room.
     var lines = 2
     @State private var all = false
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(text).font(.system(size: 17)).foregroundStyle(.white.opacity(0.82)).lineLimit(all ? nil : lines)
-                .fixedSize(horizontal: false, vertical: true)
+            if all {
+                words(text)
+            } else {
+                // Closed, it ends on a whole word: the system cuts a last line wherever the room ends ("The descri…", r37).
+                // The room is the same lines of the same words, unseen; over it, the longest run of whole words that fits it.
+                words(text).lineLimit(lines).hidden().accessibilityHidden(true)
+                    .overlay(alignment: .topLeading) {
+                        ViewThatFits(in: .vertical) {
+                            words(text)
+                            ForEach(Self.cuts(text, lines: lines), id: \.self) { words($0) }
+                        }
+                    }
+            }
             if !all && text.count > (lines == 2 ? 90 : lines * 38) {
                 Button { withAnimation(.easeOut(duration: 0.2)) { all = true } } label: {
-                    Text("More").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).frame(minHeight: 44).contentShape(Rectangle())
+                    Text("More").font(.body.weight(.semibold)).foregroundStyle(.white).frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
+        // With his text size, as far as the title beside it goes.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         // The build's shot of About ("-pose about"): opened in its place, as his tap on More opens it.
         .task {
             guard UserDefaults.standard.string(forKey: "pose") == "about" else { return }
@@ -1291,6 +1322,8 @@ struct Blurb: View {
 // as every tab's own top (TopFade), on this list's own top edge; it reaches past the list's frame below and at the sides,
 // where the rows run on under the tab bar and the side bar. Its own state, so crossing the top redraws nothing of the page.
 struct SoftTop: ViewModifier {
+    // How far down the soft edge reaches.
+    static let reach: CGFloat = 18
     @State private var scrolled = false
     func body(content: Content) -> some View {
         content
@@ -1319,11 +1352,15 @@ struct SectionTitle: View {
 // The page's ground: the poster's own colour, darkened, never a black void.
 struct TitleGround: View {
     let art: String
+    // How strongly the cover's blur is drawn: all of its 45 % for a dark cover, less for a light one, by the cover's own
+    // brightness, so the stream rows' second lines and "Didn’t start" can be read over it (r37: 4.1 and 2.3 to 1 over a
+    // pale cover). Known with the cover, which the card he opened the page from has already shown; a cover measured only
+    // after the page is up eases to it.
+    @State private var measured: Double?
+    private var strength: Double { ImageStore.shared.strength(URL(string: art), weight: Soft.groundOpacity, cap: Soft.ground) ?? measured ?? 1 }
     // The plain top colour the wash starts from.
     static let base = Color(hex: 0x0E0B16)
     // One wash for the whole screen, laid out from the screen's top to its foot wherever it is drawn: behind the lip (the
-    // How far down the soft edge reaches.
-    static let reach: CGFloat = 18
     // tab's PageGround) and as the pushed page's own ground (its navigation container). Drawn from its own frame, the
     // page's copy began at the stack's top, under the lip, at 146 pt, while the tab drew the plain base behind the lip: a
     // flat strip from 421 to 436 px, then a step to the wash at 439 (gate A on r8, F: the same pixels as r7, because the
@@ -1337,6 +1374,12 @@ struct TitleGround: View {
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
+        .animation(.easeOut(duration: 0.25), value: measured)
+        .task(id: art) {
+            guard let u = URL(string: art), ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground) == nil else { return }
+            _ = await ImageStore.shared.band(u)
+            measured = ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground)
+        }
     }
     static var screenHeight: CGFloat {
         #if os(iOS)
@@ -1352,12 +1395,6 @@ struct TitleGround: View {
                 .blur(radius: 60).opacity(Soft.groundOpacity * strength).clipped()
                 .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.28)], startPoint: .top, endPoint: .bottom))
             LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
-    // How strongly the cover's blur is drawn: all of its 45 % for a dark cover, less for a light one, by the cover's own
-    // brightness, so the stream rows' second lines and "Didn’t start" can be read over it (r37: 4.1 and 2.3 to 1 over a
-    // pale cover). Known with the cover, which the card he opened the page from has already shown; a cover measured only
-    // after the page is up eases to it.
-    @State private var measured: Double?
-    private var strength: Double { ImageStore.shared.strength(URL(string: art), weight: Soft.groundOpacity, cap: Soft.ground) ?? measured ?? 1 }
         }
     }
 }
@@ -1374,12 +1411,6 @@ struct TitleGround: View {
 // ms from the landing on). Its words follow Dynamic Type. Never touched: the card's own drag takes every touch through it.
 struct StartChip: UIViewRepresentable {
     let word: String?
-        .animation(.easeOut(duration: 0.25), value: measured)
-        .task(id: art) {
-            guard let u = URL(string: art), ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground) == nil else { return }
-            _ = await ImageStore.shared.band(u)
-            measured = ImageStore.shared.strength(u, weight: Soft.groundOpacity, cap: Soft.ground)
-        }
     let icon: String?
     let lit: Bool
     func makeUIView(context: Context) -> StartChipView {
