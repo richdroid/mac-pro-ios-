@@ -377,7 +377,7 @@ private struct WPSwitch: View {
         Button { if Date() < noTapUntil { return }; withAnimation(Self.over) { c.isOn.toggle() } } label: {
             HStack(alignment: .center, spacing: 14) {
                 c.label.frame(maxWidth: .infinity, alignment: .leading)
-                Text(on ? "On" : "Off").font(.zune(size: 20, .light)).foregroundStyle(.white).contentTransition(.identity).frame(width: 36, alignment: .trailing)
+                Text(on ? "On" : "Off").font(.zune(size: WP.pt(20), .light)).foregroundStyle(.white).contentTransition(.identity).frame(width: 36, alignment: .trailing)
                 ZStack(alignment: .leading) {
                     Rectangle().fill(Z.magenta).frame(width: max(0, (Self.track.width - Self.inset * 2) * place), height: Self.track.height - Self.inset * 2).padding(.leading, Self.inset)
                     Rectangle().strokeBorder(.white, lineWidth: 2)

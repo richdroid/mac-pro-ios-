@@ -130,8 +130,8 @@ struct AnyDays: View {
     private func dateRow(_ word: String, _ day: Int, _ from: Bool) -> some View {
         Button { open.datePick(from) } label: {
             VStack(alignment: .leading, spacing: 4) {
-                Text(word).font(.zune(size: 20)).foregroundStyle(S.soft)
-                Text(Self.say(day, year: true)).font(.zune(size: 25.333)).foregroundStyle(.black).monospacedDigit()
+                Text(word).font(.zune(size: WP.pt(20))).foregroundStyle(S.soft)
+                Text(Self.say(day, year: true)).font(.zune(size: WP.pt(25.333))).foregroundStyle(.black).monospacedDigit()
                     .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                     .background(Rectangle().fill(.white.opacity(0.75)))
             }
@@ -145,7 +145,7 @@ struct AnyDays: View {
 
     private func wordButton(_ word: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(word).font(.zune(size: 20)).foregroundStyle(.white).lineLimit(1)
+            Text(word).font(.zune(size: WP.pt(20))).foregroundStyle(.white).lineLimit(1)
                 .padding(.horizontal, 24).frame(height: 48).wpButton()
         }
         .buttonStyle(Press())
@@ -181,7 +181,7 @@ struct DatePickPage: View {
                         dismiss()
                     } label: {
                         // A word button standing alone, as "chart" and "report" on the page it came from (it was 34 high at 15).
-                        Text("done").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
+                        Text("done").font(.zune(size: WP.pt(20))).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
                     }
                     .buttonStyle(W8Press())
                     .modifier(FilmAim(name: "date-done"))
@@ -203,7 +203,7 @@ struct DatePickPage: View {
                 // it stood alone in 200 pt of black over the picker, which waits for Back's foot. (The toolkit's page has none: own.)
                 VStack(alignment: .leading, spacing: 0) {
                     AppTitle(text: "choose date", besideBack: true)
-                    HubTitle(text: from ? "from" : "to", size: 72)
+                    HubTitle(text: from ? "from" : "to", size: WP.title1)
                 }
                 .padding(.bottom, S.head - S.section)
                 WPDatePicker(day: $day).padding(.horizontal, S.margin).belowStripBox()
@@ -211,7 +211,7 @@ struct DatePickPage: View {
                     if from { RangeChoice.shared.fromDay = day } else { RangeChoice.shared.toDay = day }
                     dismiss()
                 } label: {
-                    Text("done").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
+                    Text("done").font(.zune(size: WP.pt(20))).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
                 }
                 .buttonStyle(Press())
                 .modifier(FilmAim(name: "date-done"))
@@ -340,9 +340,9 @@ struct WPLoopColumn: View {
             Rectangle().fill(on ? S.accent : .clear)
             if !on { Rectangle().strokeBorder(.white.opacity(0.35), lineWidth: 3) }
             VStack(alignment: .leading, spacing: 0) {
-                Text(top(v)).font(.zune(size: 42.667, .light)).monospacedDigit().foregroundStyle(.white.opacity(on ? 1 : 0.6))
+                Text(top(v)).font(.zune(size: WP.pt(42.667), .light)).monospacedDigit().foregroundStyle(.white.opacity(on ? 1 : 0.6))
                 Spacer(minLength: 0)
-                Text(foot(v)).font(.zune(size: 18.667)).foregroundStyle(.white.opacity(on ? 1 : 0.6)).lineLimit(1).minimumScaleFactor(0.7)
+                Text(foot(v)).font(.zune(size: WP.pt(18.667))).foregroundStyle(.white.opacity(on ? 1 : 0.6)).lineLimit(1).minimumScaleFactor(0.7)
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
         }

@@ -1330,5 +1330,27 @@ do {
     check(streak.scrobbles == 4321 && streak.song?.title == "Marble" && net.most == 2, "widget: the streak's too")
 }
 
+// The phone pages' sizes against Windows Phone's own table (LFMMetrics.swift; Theme resources for Windows Phone,
+// ff769552(v=vs.105)): a Windows Phone pixel is 0.8 pt, type is never under 15 pt and nothing touched is under 44 pt.
+do {
+    let table: [(String, CGFloat, CGFloat)] = [
+        ("PhoneFontSizeSmall 18.667", WP.small, 15), ("PhoneFontSizeNormal 20", WP.normal, 16), ("PhoneFontSizeMedium 22.667", WP.medium, 18),
+        ("PhoneFontSizeMediumLarge 25.333", WP.mediumLarge, 20), ("PhoneFontSizeLarge 32", WP.large, 26), ("PhoneFontSizeExtraLarge 42.667", WP.extraLarge, 34),
+        ("PhoneFontSizeExtraExtraLarge 72", WP.title1, 58), ("PhoneFontSizeHuge 186.667", WP.huge, 149), ("the 24 px margin", WP.margin, 19),
+        ("the 12 px gutter", WP.gutter, 10), ("PivotItem's 28 px top", WP.pivotTop, 22), ("the 173 px tile", WP.tile, 138),
+    ]
+    for (name, got, want) in table { check(got == want, "metrics: \(name) is \(Int(want)) pt", "\(got)") }
+    check(WP.title1 < WP.huge && WP.sectionHeader <= WP.title1 && WP.large < WP.extraLarge && WP.normal < WP.large && WP.small <= WP.normal, "metrics: the ramp stands in order")
+    check((17...40).allSatisfy { WP.pt(CGFloat($0)) >= WP.leastType && WP.pt(CGFloat($0)) <= CGFloat($0) }, "metrics: no type under 15 pt, none larger than it was")
+    check(WP.rowArt + WP.rowGap >= WP.touch, "metrics: a list's row is a touch tall", "\(WP.rowArt + WP.rowGap)")
+    // Folded (466 pt), open upright (669 pt) and three iPhone widths: Start's room is the section less its margin and 12 pt.
+    for (w, peek, cols) in [(466.0, 38.0, 3), (669.0, 56.0, 4), (375.0, 38.0, 2), (390.0, 38.0, 2), (430.0, 38.0, 2)] as [(CGFloat, CGFloat, Int)] {
+        let room = w - peek - WP.margin - 12
+        let n = WP.columns(room, gap: 12)
+        let tile = ((room - 12 * CGFloat(n - 1)) / CGFloat(n)).rounded(.down)
+        check(n == cols && tile >= 110 && tile <= 175 && (tile - 12) / 2 >= WP.touch, "metrics: \(Int(w)) pt across is \(cols) tiles", "\(n) of \(tile)")
+    }
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

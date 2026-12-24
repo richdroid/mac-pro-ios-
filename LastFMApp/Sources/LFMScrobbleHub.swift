@@ -20,11 +20,11 @@ private struct WaitingNote: View {
     var body: some View {
         VStack(alignment: .leading, spacing: S.head) {
             // Words that lead a page: PhoneTextExtraLargeStyle, 42.667 px, as "first listen" (54 is no Windows size).
-            Text("not set up").font(.zuneLower(size: 42.667)).foregroundStyle(.white)
+            Text("not set up").font(.zuneLower(size: WP.pt(42.667))).foregroundStyle(.white)
             // Plain words for him, never the build's (run 172 review: "in this copy of the app"; run 173: "build", "key").
             // Only a build signed without Last.fm's secret shows it (CI's); his signed builds have it.
             Text("Rotation can't send your plays to Last.fm yet, so nothing goes from this phone. Your history still comes in from Last.fm as always.")
-                .font(.zune(size: 20)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
+                .font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, S.margin)
         // Folded its words end short of the strip's Back (run 164 review, #52: "Nothing" under Back).
@@ -47,7 +47,7 @@ struct ScrobbleLogPage: View {
                     (number(sc.queue.count), "waiting to send"),
                 ]).padding(.horizontal, S.margin)
                 if !sc.enabled {
-                    Text("Scrobbling is off. Turn it on in settings.").font(.zune(size: 19)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin)
+                    Text("Scrobbling is off. Turn it on in settings.").font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).padding(.horizontal, S.margin)
                 }
                 if let l = sc.live { LiveSong(l: l).padding(.horizontal, S.margin) }
                 if !sc.queue.isEmpty { WaitingList().padding(.horizontal, S.margin) }
@@ -58,7 +58,7 @@ struct ScrobbleLogPage: View {
                     // (The check of his library was a third big figure, alone on a row of its own folded and open flat.)
                     SectionHead(text: "latest")
                     if let c = sc.lastCatchUp {
-                        Text("library checked at " + c.formatted(date: .omitted, time: .shortened).plainSpaces).font(.zune(size: 18.667)).monospacedDigit().foregroundStyle(Z.subtle)
+                        Text("library checked at " + c.formatted(date: .omitted, time: .shortened).plainSpaces).font(.zune(size: WP.pt(18.667))).monospacedDigit().foregroundStyle(Z.subtle)
                     }
                     LazyVStack(spacing: 0) { // By when each was played, newest first: what "send now" sends was played before what already stands here.
                         ForEach(sc.log.sorted { $0.played > $1.played }.prefix(150)) { n in LogRow(n: n) } }
@@ -79,14 +79,14 @@ private struct WaitingList: View {
         let list = sc.queue.sorted { $0.started < $1.started }
         VStack(alignment: .leading, spacing: S.head) {
             SectionHead(text: "waiting", trailing: number(list.count))
-            Text(why(now)).font(.zune(size: 20)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
+            Text(why(now)).font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(list.prefix(50), id: \.self) { p in
                     PlayedRow(title: p.title, line: p.artist, mark: (p.notBefore ?? 0) > now ? "tomorrow" : nil) { RowTime(at: TimeInterval(p.started)) }
                 }
             }
             Button { send() } label: {
-                Text(sending ? "sending…" : "send now").font(.zune(size: 20)).foregroundStyle(.white)
+                Text(sending ? "sending…" : "send now").font(.zune(size: WP.pt(20))).foregroundStyle(.white)
                     .padding(.horizontal, 24).frame(height: 48).wpButton()
                     .opacity(sending ? 0.6 : 1)
             }
@@ -136,7 +136,7 @@ private struct LiveSong: View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             let p = l.progress, need = l.threshold
             VStack(alignment: .leading, spacing: S.pair + 2) {
-                Text("listening").font(.zune(size: 18)).foregroundStyle(Z.subtle)
+                Text("listening").font(.zune(size: WP.pt(18))).foregroundStyle(Z.subtle)
                 Text(l.title).font(.zune(.title3, .light)).foregroundStyle(.white).lineLimit(1)
                 Text(l.artist).font(.zune(.body)).foregroundStyle(Z.subtle).lineLimit(1)
                 GeometryReader { g in
@@ -196,18 +196,18 @@ private struct ConnectBlock: View {
     private var account: LFMAccount { LFMAccount.shared }
     var body: some View {
         VStack(alignment: .leading, spacing: S.inner) {
-            Text("connect").font(.zuneLower(size: 42.667)).foregroundStyle(.white)
+            Text("connect").font(.zuneLower(size: WP.pt(42.667))).foregroundStyle(.white)
             Text("Scrobble what you play in Apple Music: live while the app is open, and caught up from your library's play counts when it opens again.")
-                .font(.zune(size: 20)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
+                .font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
             Button { account.connect() } label: {
                 Text(account.busy ? "connecting…" : account.state == .waiting ? "finish in safari, then come back" : "connect last.fm")
                     // (The word button standing alone: 20 pt, 48 high, 24 at the sides, as "send now".)
-                    .font(.zune(size: 20)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
+                    .font(.zune(size: WP.pt(20))).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
                     .padding(.horizontal, 24).frame(minHeight: 48)
             }
             .buttonStyle(Tilt())
             .wpButton()
-            if let p = account.problem { Text(p).font(.zune(size: 18)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true) }
+            if let p = account.problem { Text(p).font(.zune(size: WP.pt(18))).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true) }
         }
         .padding(.horizontal, S.margin)
         // Folded its words end short of Back's box, as WaitingNote's do (stills of 9747637, scrobble-connect: "live wh").
@@ -223,8 +223,8 @@ struct ScrobbleSettingsPage: View {
     @State private var howAll = false
     // A setting's name and the line under it: PhoneTextNormalStyle and PhoneTextSmallStyle, 20 px and 18.667 (they were 17 and
     // 15 in every posture); open flat as they were.
-    private var name: Font { w8 ? .zune(.body) : .zune(size: 20) }
-    private var under: Font { w8 ? .zune(.subheadline) : .zune(size: 18) }
+    private var name: Font { w8 ? .zune(.body) : .zune(size: WP.pt(20)) }
+    private var under: Font { w8 ? .zune(.subheadline) : .zune(size: WP.pt(18)) }
     var body: some View {
         VStack(alignment: .leading, spacing: S.section) {
             // (Not set up / not connected are said once, on the log page: open flat both panes show at once.)
@@ -299,7 +299,7 @@ struct ScrobbleSettingsPage: View {
                     VStack(alignment: .leading, spacing: S.gap) {
                         ForEach(howAll ? how : Array(how.prefix(1)), id: \.self) { Text($0).font(name).foregroundStyle(.white.opacity(0.9)).fixedSize(horizontal: false, vertical: true) }
                         Button { withAnimation(.linear(duration: W8.fadeIn)) { howAll.toggle() } } label: {
-                            Text(howAll ? "less" : "more").font(.zune(size: 18)).foregroundStyle(.white).frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                            Text(howAll ? "less" : "more").font(.zune(size: WP.pt(18))).foregroundStyle(.white).frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
                         }
                     }
                 }

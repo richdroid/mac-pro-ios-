@@ -29,12 +29,12 @@ struct ReportPage: View {
     }
     private var nothing: some View {
         Text(HistorySync.shared.complete ? "You played nothing in these days." : "Ready once your history is read.")
-            .font(.zune(size: 25.333, .light)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true).padding(.horizontal, S.margin)
+            .font(.zune(size: WP.pt(25.333), .light)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true).padding(.horizontal, S.margin)
     }
     private var hub: some View {
         W8Hub(title: name, sections: [
             Panel(0, "overview") {
-                if let r, r.plays == 0 { nothing } else if let r { FigureGrid(items: figures(r), size: 40).padding(.horizontal, S.margin) } else { WPDots().padding(.horizontal, S.margin) }
+                if let r, r.plays == 0 { nothing } else if let r { FigureGrid(items: figures(r), size: WP.pt(40)).padding(.horizontal, S.margin) } else { WPDots().padding(.horizontal, S.margin) }
             },
             // One header a section (F13): "top artist", then "top album" and "top song" under it, as folded and upright. It was
             // "top", with "artist" larger under it.
@@ -66,12 +66,12 @@ struct ReportPage: View {
                     AppTitle(text: "report", besideBack: true)
                     // A stretch's name is the title ("the past 3 days"): folded it steps down further than a page's name
                     // before it would be cut (run 174 review, #52: "the past 3 d" still cut at the strip at 70 %).
-                    HubTitle(text: name, size: 72, least: 0.52)
+                    HubTitle(text: name, size: WP.title1, least: 0.52)
                 }
                 // (S.head from a title to what follows, on every pushed page: BioPage.)
                 .padding(.bottom, S.head - S.section)
                 if let r, r.plays == 0 { nothing } else if let r {
-                    FigureGrid(items: figures(r), size: 40).clearOfStrip().padding(.horizontal, S.margin)
+                    FigureGrid(items: figures(r), size: WP.pt(40)).clearOfStrip().padding(.horizontal, S.margin)
                     lead("artist", r.artists.first)
                     lead("album", r.albums.first)
                     lead("song", r.tracks.first)
@@ -129,7 +129,7 @@ struct ReportPage: View {
                     HStack(spacing: S.gap) {
                         ArtView(ArtRef(artist: e.artist, album: e.album, url: e.image), px: 300, corner: 0).frame(width: 96, height: 96)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(e.title).font(.zuneLower(size: 30)).foregroundStyle(.white).lineLimit(2)
+                            Text(e.title).font(.zuneLower(size: WP.pt(30))).foregroundStyle(.white).lineLimit(2)
                             // (A list's second line, 19 or open flat 15; the plays too, which were the brighter of the two.)
                             if what != "artist" { Text(e.artist).font(ListItem.line(pane)).foregroundStyle(Z.subtle).lineLimit(1) }
                             Text(plays(e.plays)).font(ListItem.line(pane)).foregroundStyle(Z.subtle)

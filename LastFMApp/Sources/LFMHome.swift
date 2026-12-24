@@ -742,7 +742,8 @@ private struct HomePanorama: View {
                 // no wider than a phone's, so more of the next section shows (never stretched tiles).
                 // Open upright (audit item 7): the page less a 56 pt peek, as WP7 showed 48 px of the next section, not 90 % of
                 // it with "scrobblin" cut at the screen's edge. The tiles grow with it (and read larger, item 22).
-                let sec = pw > 500 ? pw - 56 : pw - 48
+                // (WP7's 48 px of the next section at its physical size, WP.len(48) = 38 pt, since 12-23.)
+                let sec = pw > 500 ? pw - 56 : pw - WP.len(48)
                 let count = 4
                 // WP7's panorama title (study §1): FontSize 187 on a 480 px screen (0.39 of the width), Light, plain white,
                 // Margin 10,-76,0,9 in its row under the 32 px tray: the letters' x-height starts 0.18 of the size below
@@ -754,7 +755,10 @@ private struct HomePanorama: View {
                 // And WP's share of the height, 186.667 of 800: this window is wider for its height than WP's 480 x 800 was,
                 // and by the width alone the title and its air took the first 40 % of it (warden, ten things 10; his 11-25
                 // "artifically lowered like the interface").
-                let T0 = min(300, max(112, min(W * 186.667 / 480, H * 186.667 / 800)))
+                // Since 12-23, Windows Phone's physical size, one size in every posture (WP.huge, 186.667 px = 149 pt): as a
+                // share of the screen it stood 158 pt folded and 222 pt open upright, a fifth larger and half as large again as
+                // any Windows Phone's (Richard, 12-23: "elements r too big … doesnt fit WP conventions at all").
+                let T0 = WP.huge
                 // Folded, the strip's clock stands in the title's row and the title ended under it part way through its last
                 // letter: "last.fn" (run 185, every folded still of Home; both reviews). A word cut by the screen's edge
                 // reads as going on; one cut by a box in the middle of the screen reads as another word. So where there is
@@ -837,8 +841,8 @@ private struct HomePanorama: View {
         // scrolled up under it reads as scrolled, not as a word jammed under "menu" (Richard's home shot, 11-27).
         // WP7.5's music+videos hub measured (fidelity-audit-1214 F7): the section header ~67-72 px, the equal of the items
         // under it, not 40 pt (the hierarchy read upside down under Zune HD's menu words); ~30 pt to the items.
-        VStack(alignment: .leading, spacing: 28) {
-            Text(name).font(.zuneLower(size: w > 520 ? 67 : 64)).tracking(-0.8).foregroundStyle(.white)
+        VStack(alignment: .leading, spacing: WP.sectionTop) {
+            Text(name).font(.zuneLower(size: WP.sectionHeader)).tracking(-0.8).foregroundStyle(.white)
                 .lineLimit(1).fixedSize()
                 .padding(.leading, S.margin - 2)
                 .modifier(TurnstileOut(index: Home.order(key), count: Home.count))
@@ -945,7 +949,9 @@ struct StartTiles: View {
         let cw = width ?? max(200, pageWidth - S.margin * 2)
         // Three medium tiles across open upright, two folded: Windows Phone 8's third column on its big screens (GDR3), so a
         // tile is the same size in the hand in both and the first screen is tiles, not two huge ones cut by its foot.
-        let n: CGFloat = cw > 460 ? 3 : 2
+        // Counted from Windows Phone's own tile (173 px, WP.tile = 138 pt) since 12-23: three folded (121 pt) and four open
+        // upright (136 pt). Two and three made tiles of 185 pt, a third larger than WP's ("elements r too big").
+        let n = CGFloat(WP.columns(cw, gap: S.gap))
         let t = floor((cw - S.gap * (n - 1)) / n)
         // His start, as he has laid it out (LFMStartTiles.swift): WP7's tiles and tilt here.
         StartGrid(medium: t, gap: S.gap, cols: Int(n) * 2, go: go)
@@ -1106,7 +1112,7 @@ struct NowLiveTile: View {
                             LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
                                 .frame(height: g.size.height * 0.55).frame(maxWidth: .infinity)
                             VStack(alignment: .leading, spacing: 0) {
-                                Text(s.title).font(.zune(size: 20)).foregroundStyle(.white).lineLimit(1)
+                                Text(s.title).font(.zune(size: WP.pt(20))).foregroundStyle(.white).lineLimit(1)
                                 Text(s.artist).font(.zune(size: 15)).foregroundStyle(Z.subtle).lineLimit(1)
                             }
                             .padding(.leading, 10).padding(.trailing, 10).padding(.bottom, 28)
@@ -1362,7 +1368,8 @@ struct MenuWords: View {
     @Environment(\.pageWidth) private var width
     @ScaledMetric(relativeTo: .largeTitle) private var k: CGFloat = 1
     var body: some View {
-        let want = min(64, max(46, width * 0.13)) * min(max(k, 0.9), 1.2)
+        // Zune HD's menu words, the app's own size, at WP's physical scale since 12-23 (51 pt at most; it was 64).
+        let want = WP.len(min(64, max(46, width * 0.13))) * min(max(k, 0.9), 1.2)
         // Every word whole within its section: open upright "scrobbling" ran past the menu's edge and was cut mid-screen
         // (run 62). The longest word sets the size; measured once per width.
         let size = Self.fit(want, width)
@@ -1376,7 +1383,7 @@ struct MenuWords: View {
                             .foregroundStyle(.white)
                             .lineLimit(1).fixedSize()
                             .padding(.leading, -3)
-                        Text(Self.inside(h)).font(.zune(size: 17))
+                        Text(Self.inside(h)).font(.zune(size: WP.pt(17)))
                             // What's inside, small and grey, in lowercase as everything Windows Phone's is (the capitals were
                             // Zune HD's, not the phone's: warden, ten things 8).
                             .foregroundStyle(Z.subtle).lineLimit(1)
@@ -1395,7 +1402,7 @@ struct MenuWords: View {
                 .accessibilityLabel(h.word)
             }
             // Then the live tiles that aren't hubs, as the app list went on past the apps: each pinned from its own menu.
-            Text("tiles").font(.zuneLower(size: 32)).tracking(-0.6).foregroundStyle(.white.opacity(0.6))
+            Text("tiles").font(.zuneLower(size: WP.pt(32))).tracking(-0.6).foregroundStyle(.white.opacity(0.6))
                 .padding(.top, 26).padding(.bottom, 12)
                 .accessibilityAddTraits(.isHeader)
             TileList(go: go)
@@ -1437,12 +1444,16 @@ struct AlbumTiles: View {
     @Environment(\.pageWidth) private var pageWidth
     var body: some View {
         let cw = width ?? max(200, pageWidth - S.margin * 2)
-        let t = floor((cw - S.gap) / 2)
+        // As many across as stand nearest Windows Phone's own tile (WP.columns): two across were covers of 185 pt folded
+        // and 285 pt open upright. Whole rows only, about eight covers.
+        let n = WP.columns(cw, gap: S.gap)
+        let t = floor((cw - S.gap * CGFloat(n - 1)) / CGFloat(n))
+        let shown = CoverTile.whole(items.count, across: n)
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: S.gap) {
-                if let title { Text(title).font(.zuneLower(size: 40)).tracking(-0.8).foregroundStyle(.white).padding(.leading, -2) }
-                LazyVGrid(columns: [GridItem(.fixed(t), spacing: S.gap), GridItem(.fixed(t), spacing: S.gap)], alignment: .leading, spacing: S.gap) {
-                    ForEach(items.prefix(8)) { e in
+                if let title { Text(title).font(.zuneLower(size: WP.pt(40))).tracking(-0.8).foregroundStyle(.white).padding(.leading, -2) }
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(t), spacing: S.gap), count: n), alignment: .leading, spacing: S.gap) {
+                    ForEach(items.prefix(shown)) { e in
                         Opens(route: e.route, zoom: "tile|\(e.id)") {
                             CoverTile(ref: e.art, name: e.title, line: when(e.last.map { Date(timeIntervalSince1970: TimeInterval($0)) }), side: t)
                                 .zoomSource("tile|\(e.id)")
@@ -1462,12 +1473,14 @@ struct ArtistTiles: View {
     @Environment(\.pageWidth) private var pageWidth
     var body: some View {
         let cw = width ?? max(200, pageWidth - S.margin * 2)
-        let t = floor((cw - S.gap) / 2)
+        let n = WP.columns(cw, gap: S.gap)
+        let t = floor((cw - S.gap * CGFloat(n - 1)) / CGFloat(n))
+        let shown = CoverTile.whole(list.count, across: n)
         if !list.isEmpty {
             VStack(alignment: .leading, spacing: S.gap) {
-                if let title { Text(title).font(.zuneLower(size: 40)).tracking(-0.8).foregroundStyle(.white).padding(.leading, -2) }
-                LazyVGrid(columns: [GridItem(.fixed(t), spacing: S.gap), GridItem(.fixed(t), spacing: S.gap)], alignment: .leading, spacing: S.gap) {
-                    ForEach(list.prefix(8)) { a in
+                if let title { Text(title).font(.zuneLower(size: WP.pt(40))).tracking(-0.8).foregroundStyle(.white).padding(.leading, -2) }
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(t), spacing: S.gap), count: n), alignment: .leading, spacing: S.gap) {
+                    ForEach(list.prefix(shown)) { a in
                         Opens(route: .artist(a.name), zoom: "tile|a|\(a.name)", seed: ArtRef(artist: a.name, album: a.album, url: a.image)) {
                             CoverTile(ref: ArtRef(artist: a.name, album: a.album, url: a.image), name: a.name, line: "\(number(a.plays)) plays", side: t)
                                 .zoomSource("tile|a|\(a.name)")
@@ -1486,12 +1499,19 @@ struct CoverTile: View {
     let name: String
     let line: String
     let side: CGFloat
+    // How many of `count` covers a grid `across` wide shows: about eight, in whole rows (a last row never part filled),
+    // all of them when there are fewer than one row.
+    static func whole(_ count: Int, across: Int) -> Int {
+        let most = across * max(2, Int((8.0 / Double(across)).rounded(.up)))
+        let c = min(count, most)
+        return c >= across ? c - c % across : c
+    }
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             ArtView(ref, px: 400, corner: 0).frame(width: side, height: side)
             LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .center, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 0) {
-                Text(name).font(.zune(size: 17)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.leading)
+                Text(name).font(.zune(size: WP.pt(17))).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.leading)
                 if !line.isEmpty { Text(line).font(.zune(size: 14)).foregroundStyle(.white.opacity(0.8)).lineLimit(1) }
             }
             .padding(.leading, 10).padding(.bottom, 6).padding(.trailing, 6)

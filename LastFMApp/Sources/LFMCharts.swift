@@ -414,7 +414,7 @@ struct ChartsTab: View {
                 FoldSplit {
                     Page(top: top) {
                         VStack(alignment: .leading, spacing: S.section) {
-                            VStack(alignment: .leading, spacing: S.head) { VStack(alignment: .leading, spacing: 0) { AppTitle(text: "charts"); HubTitle(text: m.period.name.lowercased(), size: 58) }; periods; kindRow.padding(.horizontal, S.margin) }
+                            VStack(alignment: .leading, spacing: S.head) { VStack(alignment: .leading, spacing: 0) { AppTitle(text: "charts"); HubTitle(text: m.period.name.lowercased(), size: WP.pt(58)) }; periods; kindRow.padding(.horizontal, S.margin) }
                             content(m.period, onlyLeft: true)
                         }
                         .padding(.top, S.head)
@@ -512,14 +512,14 @@ struct ChartsTab: View {
                 VStack(alignment: .leading, spacing: S.head) {
                     TroubleNote(nothing: true)
                     Button { m.again() } label: {
-                        Text("try again").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
+                        Text("try again").font(.zune(size: WP.pt(20))).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
                     }
                     .buttonStyle(Press())
                 }
                 .padding(.horizontal, S.margin).clearOfStrip().padding(.vertical, S.head)
             } else {
                 Text("Nothing played in this stretch.")
-                    .font(.zune(size: 19)).foregroundStyle(Z.subtle).frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, S.margin).padding(.vertical, S.section)
             }
         }
@@ -567,7 +567,7 @@ struct ChartsTab: View {
     // A word button (20 pt, 48 high, 24 at each side); open flat, beside a drop-down, as tall as it (34 at 15, as "share" is).
     private func rowWord(_ t: String, _ height: CGFloat) -> some View {
         Text(t).padding(.horizontal, height < 44 ? 12 : 24)
-            .font(height < 44 ? .zune(.subheadline) : .zune(size: 20)).foregroundStyle(.white).lineLimit(1).fixedSize()
+            .font(height < 44 ? .zune(.subheadline) : .zune(size: WP.pt(20))).foregroundStyle(.white).lineLimit(1).fixedSize()
             .frame(height: height)
             .wpButton()
             // (Still 44 pt to the finger where it is drawn 34 high.)
@@ -608,7 +608,7 @@ struct ChartsTab: View {
                         Text(number(s.plays)).font(.zune(size: size, .thin)).monospacedDigit().foregroundStyle(.white)
                             .lineLimit(1).minimumScaleFactor(0.6)
                             .frame(height: ceil(size * 1.2), alignment: .bottom)
-                        Text("plays").font(.zune(size: 20)).foregroundStyle(Z.subtle)
+                        Text("plays").font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle)
                     }
                     if let c = s.change {
                         // A change that rounds to nothing is "level" over "with the week before", as the report and the tiles
@@ -616,9 +616,9 @@ struct ChartsTab: View {
                         let level = Int((abs(c) * 100).rounded()) == 0
                         VStack(alignment: .leading, spacing: S.pair) {
                             HStack(spacing: 4) {
-                                if level { Text("level").font(.zune(size: 30, .light)) } else {
+                                if level { Text("level").font(.zune(size: WP.pt(30), .light)) } else {
                                     Text(c >= 0 ? "↑" : "↓").font(.zune(.title3))
-                                    Text("\(Int((abs(c) * 100).rounded()))%").font(.zune(size: 30, .light)).monospacedDigit()
+                                    Text("\(Int((abs(c) * 100).rounded()))%").font(.zune(size: WP.pt(30), .light)).monospacedDigit()
                                 }
                             }
                             .foregroundStyle(.white)
@@ -741,7 +741,7 @@ struct ChartsTab: View {
                 }
                 if entries.count > 10 {
                     Button { all.toggle() } label: {
-                        Text(open ? "Show the top 10" : "Show all \(entries.count)").textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
+                        Text(open ? "Show the top 10" : "Show all \(entries.count)").textCase(.lowercase).font(.zune(size: WP.pt(18))).foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(height: 44)
                             .wpButton()
                     }
@@ -946,7 +946,7 @@ struct WeekPicker: View {
                     Page(capsRow: true, scrolled: $scrolled) {
                         LazyVStack(alignment: .leading, spacing: 0, pinnedViews: []) {
                             AppTitle(text: "charts", besideBack: true)
-                            HubTitle(text: "any time", size: 72).padding(.bottom, S.head)
+                            HubTitle(text: "any time", size: WP.title1).padding(.bottom, S.head)
                             AnyDays().padding(.horizontal, S.margin).padding(.bottom, S.section)
                             ForEach(years, id: \.self) { y in
                                 SectionHead(text: String(y)).padding(.horizontal, S.margin).padding(.top, y == years.first ? 0 : S.section).padding(.bottom, S.head)
@@ -980,9 +980,9 @@ struct WeekPicker: View {
         if away {
             VStack(alignment: .leading, spacing: S.head) {
                 Text(Net.shared.online ? "Last.fm isn't answering, so its weeks aren't here. Every other stretch still works." : "You're offline, so Last.fm's weeks aren't here. Every other stretch still works.")
-                    .font(.zune(size: 19)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
+                    .font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
                 Button { Task { await ask() } } label: {
-                    Text("try again").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
+                    Text("try again").font(.zune(size: WP.pt(20))).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
                 }
                 .buttonStyle(Press())
             }
@@ -1092,7 +1092,7 @@ struct WorldChart: View {
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             SectionHead(text: Self.name(kind), restatesHub: true).padding(.bottom, w8 ? 0 : S.head)
-            if list.isEmpty { if loaded { Text("Last.fm's chart isn't answering.").font(.zune(size: 19)).foregroundStyle(Z.subtle) } else { WPDots() } }
+            if list.isEmpty { if loaded { Text("Last.fm's chart isn't answering.").font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle) } else { WPDots() } }
             ForEach(list) { e in 
                 // His plays once (run 198: "you: 16,700" stood over "16,700 plays" on every row).
                 EntryRow(e: e, context: "world", trailing: e.plays > 0 ? "you: \(number(e.plays))" : strip > 0 ? " " : "–", under: reach[e.id].map { "\(compact($0)) listeners" }, counted: true)
@@ -1140,7 +1140,7 @@ struct ChartGhost: View {
             VStack(spacing: 0) {
                 ForEach(1...rows, id: \.self) { i in
                     HStack(spacing: S.gap) {
-                        Text("\(i)").font(.zune(size: 28, .thin)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 40)
+                        Text("\(i)").font(.zune(size: WP.pt(28), .thin)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 40)
                         Rectangle().fill(S.accent.opacity(0.16)).frame(width: ListItem.art(w8), height: ListItem.art(w8))
                         VStack(alignment: .leading, spacing: 0) { Text("M").font(ListItem.title(w8)); Text("M").font(ListItem.line(w8)) }.hidden()
                         Spacer(minLength: 0)

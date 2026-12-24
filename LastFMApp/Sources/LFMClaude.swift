@@ -244,7 +244,7 @@ struct TastePortrait: View {
             VStack(alignment: .leading, spacing: S.section) {
                 VStack(alignment: .leading, spacing: S.inner) {
                     ForEach(lines, id: \.self) { l in
-                        Text(l).font(.zune(size: 22, .light)).foregroundStyle(.white.opacity(0.94)).fixedSize(horizontal: false, vertical: true)
+                        Text(l).font(.zune(size: WP.pt(22), .light)).foregroundStyle(.white.opacity(0.94)).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(.horizontal, S.margin)
@@ -269,7 +269,7 @@ struct TasteWeekNote: View {
     private var t: Taste { Taste.shared }
     var body: some View {
         if t.on, let note = t.kept.week?.data {
-            Text(note).font(.zune(size: 22, .light)).foregroundStyle(.white.opacity(0.94))
+            Text(note).font(.zune(size: WP.pt(22), .light)).foregroundStyle(.white.opacity(0.94))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, S.margin)
                 // The pivot's first line, beside the strip's Back folded (run 164 review, #52: "Nadia Sorel" cut at Back).
@@ -512,7 +512,7 @@ struct TasteAsk: View {
                 ForEach(t.kept.asked.prefix(3), id: \.self) { a in
                     VStack(alignment: .leading, spacing: S.pair) {
                         Text(a.q).font(.zune(.subheadline)).foregroundStyle(S.soft)
-                        Text(a.answer).font(.zune(size: 20, .light)).foregroundStyle(.white.opacity(0.94)).fixedSize(horizontal: false, vertical: true)
+                        Text(a.answer).font(.zune(size: WP.pt(20), .light)).foregroundStyle(.white.opacity(0.94)).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.top, S.pair)
                 }

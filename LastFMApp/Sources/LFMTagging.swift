@@ -174,7 +174,7 @@ struct TagEditPage: View {
     private var newRow: some View {
         HStack(spacing: S.gap) {
             TextField("", text: $new, prompt: Text("a new tag").foregroundStyle(.black.opacity(0.45)))
-                .font(.zune(size: 20)).foregroundStyle(.black).tint(S.accent)
+                .font(.zune(size: WP.pt(20))).foregroundStyle(.black).tint(S.accent)
                 .focused($typing).submitLabel(.done).autocorrectionDisabled().textInputAutocapitalization(.never)
                 .onSubmit { add() }
                 .padding(.horizontal, 10).frame(height: 48)
@@ -182,7 +182,7 @@ struct TagEditPage: View {
                 .overlay { Rectangle().strokeBorder(typing ? S.accent : .white.opacity(0.75), lineWidth: 2.5) }
                 .modifier(FilmAim(name: "tag-field"))
             Button(action: add) {
-                Text("add").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 20).frame(height: 48).wpButton()
+                Text("add").font(.zune(size: WP.pt(20))).foregroundStyle(.white).padding(.horizontal, 20).frame(height: 48).wpButton()
             }
             .buttonStyle(Press())
             .modifier(FilmAim(name: "tag-add"))
@@ -195,7 +195,7 @@ struct TagEditPage: View {
             VStack(alignment: .leading, spacing: S.section) {
                 VStack(alignment: .leading, spacing: 0) {
                     AppTitle(text: name, besideBack: true)
-                    HubTitle(text: "tags", size: 72)
+                    HubTitle(text: "tags", size: WP.title1)
                 }
                 // (S.head from a title to what follows, on every pushed page: BioPage.)
                 .padding(.bottom, S.head - S.section)
@@ -218,7 +218,7 @@ struct TagEditPage: View {
             if let head { SectionHead(text: head) }
             if tags.isEmpty {
                 // One line of it while nothing failed, so a tick never changes its height and moves the rows under his finger.
-                if let empty { Text(empty).font(.zune(size: 20)).foregroundStyle(S.soft).lineLimit(ed.failed ? nil : 1) } else { WPDots() }
+                if let empty { Text(empty).font(.zune(size: WP.pt(20))).foregroundStyle(S.soft).lineLimit(ed.failed ? nil : 1) } else { WPDots() }
             }
             ForEach(tags, id: \.self) { t in row(t).modifier(FilmAim(name: t == ed.suggested.first ? "tag1" : "")).transition(t == ed.typed ? .joinsList() : .identity) }
         }

@@ -70,8 +70,8 @@ struct HubPivot: View {
             FoldSplit {
                 Page {
                     VStack(alignment: .leading, spacing: 0) {
-                        AppTitle(text: title ?? hubName ?? Home.title).frame(height: ceil(20 * min(max(k, 0.9), 1.3)) + 2, alignment: .top).turnstile(0)
-                        Text(first.header).font(.zuneLower(size: 58 * min(max(k, 0.9), 1.2))).tracking(-1).foregroundStyle(.white)
+                        AppTitle(text: title ?? hubName ?? Home.title).frame(height: ceil(WP.normal * 1.25 * min(max(k, 0.9), 1.3)) + 2, alignment: .top).turnstile(0)
+                        Text(first.header).font(.zuneLower(size: WP.title1 * min(max(k, 0.9), 1.2))).tracking(-1).foregroundStyle(.white)
                             .lineLimit(1).fixedSize().padding(.leading, S.margin - 2).turnstile(0)
                             .accessibilityAddTraits(.isHeader)
                         first.content.padding(.top, S.head * 2)
@@ -120,7 +120,7 @@ struct AppTitle: View {
         // spacing (fidelity-audit-1214 F5: it was 18 pt, tracked 0.6).
         let across = besideBack && !pane && TopBar.across() != nil
         Text(text.uppercased())
-            .font(.zuneCaps(size: 19.5))
+            .font(.zuneCaps(size: WP.pt(19.5)))
             .foregroundStyle(.white)
             .lineLimit(1)
             .frame(height: across ? PageCaps.height : nil, alignment: .center)
@@ -844,7 +844,7 @@ struct LiveTile<Front: View, Back: View>: View {
                     .frame(height: g.size.height * 0.4).frame(maxWidth: .infinity).allowsHitTesting(false)
             }
             // Only on the picture's side: the back's words say what the tile is (run 135 gate: "this week" under its words).
-            Text(name).font(.zune(size: 17, .regular)).foregroundStyle(.white).lineLimit(1)
+            Text(name).font(.zune(size: WP.pt(17), .regular)).foregroundStyle(.white).lineLimit(1)
                 .padding(.leading, 10).padding(.bottom, 6)
                 .opacity(named && (isFront || twin) ? 1 : 0)
         }
@@ -1117,7 +1117,7 @@ struct TileGrid<Item: Identifiable, Cell: View>: View {
                 // Room on Ease.room, the tiles fading in when it is made (A37; B18 open flat), as the lists that open in place;
                 // the button's words change in one frame (they were cross-faded on a 0.35 s ease, with the tiles).
                 Button { withAnimation(Ease.room) { all.toggle() } } label: {
-                    Text(all ? "Show fewer" : "Show all \(items.count)").contentTransition(.identity).textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
+                    Text(all ? "Show fewer" : "Show all \(items.count)").contentTransition(.identity).textCase(.lowercase).font(.zune(size: WP.pt(18))).foregroundStyle(.white)
                         .frame(maxWidth: .infinity).frame(height: 44).wpButton()
                 }
                 .buttonStyle(Press())
@@ -1505,13 +1505,13 @@ struct WPListPicker<T: Hashable>: View {
         let cur = chosen ?? selection
         let i = CGFloat(items.firstIndex(of: cur) ?? 0)
         VStack(alignment: .leading, spacing: 4) {
-            if !header.isEmpty { Text(header).font(.zune(size: 20)).foregroundStyle(Z.subtle) }
+            if !header.isEmpty { Text(header).font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle) }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(items, id: \.self) { t in
                     Button {
                         if open { choose(t) } else { withAnimation(Self.ease) { open = true } }
                     } label: {
-                        Text(label(t)).font(.zune(size: 25))
+                        Text(label(t)).font(.zune(size: WP.pt(25)))
                             .foregroundStyle((open || chosen != nil) && t == cur ? S.accent : .black)
                             .frame(maxWidth: .infinity, minHeight: row, maxHeight: row, alignment: .leading)
                             .padding(.horizontal, 10)

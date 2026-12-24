@@ -188,7 +188,7 @@ struct ErasSection: View {
                     if chapters.count > 5 {
                         // The button makes room on Ease.room and the rows fade in when it has (B18); its own words change in one frame.
                         Button { withAnimation(Ease.room) { all.toggle() } } label: {
-                            Text(all ? "Show fewer" : "Show all \(chapters.count)").contentTransition(.identity).textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
+                            Text(all ? "Show fewer" : "Show all \(chapters.count)").contentTransition(.identity).textCase(.lowercase).font(.zune(size: WP.pt(18))).foregroundStyle(.white)
                                 .frame(maxWidth: .infinity).frame(height: 44).wpButton()
                         }
                         .buttonStyle(Press())
@@ -251,10 +251,10 @@ struct ErasSection: View {
                     .zoomSource("takeover|\(t.month)")
                 LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.4), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: S.pair) {
-                    Text(monthName(t.month)).font(.zune(size: 44, .thin)).tracking(-1).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
+                    Text(monthName(t.month)).font(.zune(size: WP.pt(44), .thin)).tracking(-1).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
                     Text(t.artist).font(.zune(.title3, .light)).foregroundStyle(.white).lineLimit(2)
                     HStack(spacing: S.gap) {
-                        Text("\(Int((t.share * 100).rounded()))%").font(.zune(size: 24, .light)).monospacedDigit().foregroundStyle(.white)
+                        Text("\(Int((t.share * 100).rounded()))%").font(.zune(size: WP.pt(24), .light)).monospacedDigit().foregroundStyle(.white)
                         Text("of the month, \(plays(t.plays))").font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85))
                     }
                 }
@@ -277,8 +277,8 @@ struct TimeCard: View {
                 SectionHead(text: "listening time")
                 VStack(alignment: .leading, spacing: S.inner) {
                     VStack(alignment: .leading, spacing: S.pair) {
-                        Text(number(t.all / 3600)).font(.zune(size: 64, .thin)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
-                        Text("hours, about \(number(t.all / 86400)) days").font(.zune(size: 20)).foregroundStyle(Z.subtle)
+                        Text(number(t.all / 3600)).font(.zune(size: WP.pt(64), .thin)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
+                        Text("hours, about \(number(t.all / 86400)) days").font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle)
                     }
                     .accessibilityElement(children: .combine)
                     FigureGrid(items: [
@@ -327,7 +327,7 @@ struct RecordsSection: View {
                 // thin "155" on a dotted cover was hard to read (runs 33, 34).
                 LinearGradient(stops: [.init(color: .black.opacity(0.2), location: 0), .init(color: .black.opacity(0.75), location: 0.25), .init(color: .black.opacity(0.92), location: 1)], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: S.pair) {
-                    Text(number(r.plays)).font(.zune(size: 64, .light)).monospacedDigit().foregroundStyle(.white)
+                    Text(number(r.plays)).font(.zune(size: WP.pt(64), .light)).monospacedDigit().foregroundStyle(.white)
                     Text(what).font(.zune(.subheadline)).foregroundStyle(.white)
                     Text(name).font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
                     Text(LocalDay.date(r.day).formatted(.dateTime.month(.wide).day().year())).font(.zune(.subheadline)).foregroundStyle(.white.opacity(0.7))
@@ -463,8 +463,8 @@ struct VolumeCard: View {
                 SectionHead(text: "month by month")
                 VStack(alignment: .leading, spacing: S.inner) {
                     HStack(alignment: .top, spacing: S.figures) {
-                        Figure(value: number(d.median), label: "your usual month", size: 30)
-                        if let b = busiest { Figure(value: String(format: "%.1f×", Double(b.n) / Double(d.median)), label: "busiest, \(monthShort(b.m))", size: 30) }
+                        Figure(value: number(d.median), label: "your usual month", size: WP.pt(30))
+                        if let b = busiest { Figure(value: String(format: "%.1f×", Double(b.n) / Double(d.median)), label: "busiest, \(monthShort(b.m))", size: WP.pt(30)) }
                         Spacer(minLength: 0)
                     }
                     MonthBars(all: all, first: first, median: d.median)
@@ -497,7 +497,7 @@ struct CarryCard: View {
                 SectionHead(text: "carried over")
                 VStack(alignment: .leading, spacing: S.inner) {
                     HStack(alignment: .top, spacing: S.figures) {
-                        Figure(value: "\(Int((mean * 100).rounded()))%", label: "of a year's top 50 stays the next", size: 30)
+                        Figure(value: "\(Int((mean * 100).rounded()))%", label: "of a year's top 50 stays the next", size: WP.pt(30))
                         Spacer(minLength: 0)
                     }
                     Chart {
@@ -543,7 +543,7 @@ struct YearStories: View {
         VStack(alignment: .leading, spacing: S.section) {
             if let first = years.last?.year {
                 Text(verbatim: "Your listening since \(first), a year at a time, newest first. Tap anyone to open them.")
-                    .font(.zune(size: 19)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
+                    .font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
                     // Ends short of the strip's Back folded (run 164 review, #52: "newest first" under Back).
                     .clearOfBox()
             }
@@ -563,7 +563,7 @@ private struct YearBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: S.gap) {
             // PhoneTextExtraLargeStyle, 42.667 px (it was 44).
-            Text(verbatim: String(year.year)).font(.zuneLower(size: 42.667)).foregroundStyle(.white)
+            Text(verbatim: String(year.year)).font(.zuneLower(size: WP.pt(42.667))).foregroundStyle(.white)
                 .accessibilityAddTraits(.isHeader)
             if let lead = year.top.first {
                 Opens(route: .artist(lead.name), zoom: "year|\(year.year)") {
@@ -572,7 +572,7 @@ private struct YearBlock: View {
                             .frame(width: 96, height: 96).zoomSource("year|\(year.year)")
                         VStack(alignment: .leading, spacing: S.pair) {
                             Text(current ? "so far, the year of" : "the year of").font(.zune(size: small)).foregroundStyle(S.soft)
-                            Text(lead.name).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
+                            Text(lead.name).font(.zune(size: WP.pt(25.333), .light)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
                             Text("\(plays(lead.plays)) of \(number(year.plays))").font(.zune(size: small)).monospacedDigit().foregroundStyle(S.soft).lineLimit(1).minimumScaleFactor(0.8)
                         }
                         Spacer(minLength: 0)
@@ -589,10 +589,10 @@ private struct YearBlock: View {
                 ForEach(Array(year.top.dropFirst().enumerated()), id: \.element.id) { i, a in
                     Opens(route: .artist(a.name)) {
                         HStack(alignment: .firstTextBaseline, spacing: S.gap) {
-                            Text("\(i + 2)").font(.zune(size: 18, .light)).monospacedDigit().foregroundStyle(S.soft).frame(width: 20, alignment: .leading)
-                            Text(a.name).font(.zune(size: 20)).foregroundStyle(.white).lineLimit(1)
+                            Text("\(i + 2)").font(.zune(size: WP.pt(18), .light)).monospacedDigit().foregroundStyle(S.soft).frame(width: 20, alignment: .leading)
+                            Text(a.name).font(.zune(size: WP.pt(20))).foregroundStyle(.white).lineLimit(1)
                             Spacer(minLength: S.gap)
-                            Text(number(a.plays)).font(.zune(size: 18)).monospacedDigit().foregroundStyle(S.soft)
+                            Text(number(a.plays)).font(.zune(size: WP.pt(18))).monospacedDigit().foregroundStyle(S.soft)
                         }
                         .frame(minHeight: 40)
                         .contentShape(Rectangle())

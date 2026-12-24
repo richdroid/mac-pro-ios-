@@ -130,7 +130,7 @@ enum DiscoverParts {
                 VStack(alignment: .leading, spacing: S.section) {
                     VStack(alignment: .leading, spacing: S.head) {
                         Text(HistorySync.shared.complete || m.working ? "Finding artists like yours" : "Ready once your history is read")
-                            .font(.zune(size: 22, .light)).foregroundStyle(Z.subtle)
+                            .font(.zune(size: WP.pt(22), .light)).foregroundStyle(Z.subtle)
                         if HistorySync.shared.complete || m.working { WPDots() }
                     }
                     FromYourOwn()
@@ -172,9 +172,9 @@ enum DiscoverParts {
                 VStack(alignment: .leading, spacing: S.head) {
                     Text((Net.shared.online ? "Last.fm isn't answering." : "You're offline.")
                          + (m.recs.isEmpty || m.day == 0 ? " New ones come when it's back." : " These are from \(dayName(LocalDay.date(m.day)))."))
-                        .font(.zune(size: 19)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
+                        .font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
                     Button { m.appear() } label: {
-                        Text(m.working ? "asking…" : "try again").font(.zune(size: 20)).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
+                        Text(m.working ? "asking…" : "try again").font(.zune(size: WP.pt(20))).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
                     }
                     .buttonStyle(Press())
                     .disabled(m.working)
@@ -194,7 +194,7 @@ enum DiscoverParts {
                 if m.recs.allSatisfy({ $0.track == nil }), re.likeFavourites.isEmpty {
                     if m.failed || Store.shared.trouble {
                         // (Under the hub's "for you", which has the note and "try again"; here what the phone itself can offer.)
-                        Text("Songs to try come when Last.fm is back.").font(.zune(size: 19)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin)
+                        Text("Songs to try come when Last.fm is back.").font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).padding(.horizontal, S.margin)
                         FromYourOwn(songs: 12).padding(.horizontal, S.margin)
                     }
                 }
@@ -205,7 +205,7 @@ enum DiscoverParts {
                         Rows(re.likeFavourites, name: "discover.likefav") { e in
                             VStack(alignment: .leading, spacing: 0) {
                                 EntryRow(e: e, showRank: false, context: "likefav", trailing: "new", music: true)
-                                if let b = e.because { Text("because you play \(b)").font(.zune(size: 17)).foregroundStyle(Z.subtle).lineLimit(1).padding(.leading, 60 + S.gap).padding(.bottom, 6) }
+                                if let b = e.because { Text("because you play \(b)").font(.zune(size: WP.pt(17))).foregroundStyle(Z.subtle).lineLimit(1).padding(.leading, 60 + S.gap).padding(.bottom, 6) }
                             }
                         }
                     }
@@ -252,7 +252,7 @@ struct ArtistRec: View {
                         // step smaller when long, then two lines (RowName, as every list's names).
                         RowName(r.name, w8: false)
                         Text(why.flatMap { $0.isEmpty ? nil : $0 } ?? "because you play \(r.because.joined(separator: " and "))")
-                            .font(.zune(size: 19)).foregroundStyle(Z.subtle).lineLimit(3).multilineTextAlignment(.leading)
+                            .font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).lineLimit(3).multilineTextAlignment(.leading)
                     }
                     Spacer(minLength: 0)
                 }

@@ -452,7 +452,7 @@ private struct PinToast: View {
     var body: some View {
         Group {
             if let s = StartReveal.shared.said {
-                Text("\(s.name.lowercased()) is on start").font(.zune(size: 19)).foregroundStyle(.white).lineLimit(1)
+                Text("\(s.name.lowercased()) is on start").font(.zune(size: WP.pt(19))).foregroundStyle(.white).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, S.margin).padding(.vertical, 14)
                     .background { Rectangle().fill(S.accent).ignoresSafeArea(edges: [.bottom, .horizontal]) }
@@ -481,7 +481,7 @@ private struct WP7ContextMenu: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(cmds.enumerated()), id: \.offset) { _, c in
                     Button { PinMenu.shared.choose(c.act) } label: {
-                        Text(c.wp).font(.zune(size: 30, .regular)).foregroundStyle(.black)
+                        Text(c.wp).font(.zune(size: WP.pt(30), .regular)).foregroundStyle(.black)
                             .lineLimit(1)
                             .padding(.horizontal, 24).padding(.vertical, 10)
                             .frame(maxWidth: .infinity, minHeight: Self.itemH, alignment: .leading)

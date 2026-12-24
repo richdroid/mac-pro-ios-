@@ -157,9 +157,12 @@ enum ListItem {
     // Run 174 review (#18): open flat the chart's rows read small and heavy beside Discover's large light ones; the app's
     // ramp is light everywhere (no bold), so the W8 item title is Windows 8.1's Subheader (20 pt Light, here 22) over the
     // regular line, one voice with the hubs' "for you" rows.
-    static func title(_ w8: Bool) -> Font { w8 ? .zune(size: 22, .light) : .zune(size: 30, .light) }
-    static func line(_ w8: Bool) -> Font { w8 ? .zune(size: 15) : .zune(size: 19) }
-    static func art(_ w8: Bool) -> CGFloat { w8 ? S.art : 60 }
+    // Folded and upright at Windows Phone's physical size (WP, LFMMetrics.swift): the name 32 px (26 pt; it was 30), the
+    // line 20 px (16 pt; it was 19), the cover 64 px (51 pt; it was 60).
+    static let titleSize: CGFloat = WP.large
+    static func title(_ w8: Bool) -> Font { w8 ? .zune(size: 22, .light) : .zune(size: titleSize, .light) }
+    static func line(_ w8: Bool) -> Font { w8 ? .zune(size: 15) : .zune(size: WP.normal) }
+    static func art(_ w8: Bool) -> CGFloat { w8 ? S.art : WP.rowArt }
 }
 
 // A name in a list: one line at the list's size, a step smaller (WP's 25.333 px) when it is long, and only then two lines, so
@@ -177,9 +180,9 @@ struct RowName: View {
         }
         .foregroundStyle(.white)
         // What flies to the page's title when the row is tapped (LFMFlight.swift).
-        .fliesName(text, size: w8 ? 22 : 30)
+        .fliesName(text, size: w8 ? 22 : ListItem.titleSize)
     }
-    private var small: Font { w8 ? .zune(size: 19, .light) : .zune(size: 25.333, .light) }
+    private var small: Font { w8 ? .zune(size: 19, .light) : .zune(size: WP.mediumLarge, .light) }
 }
 
 // A play in a list, the same everywhere one is listed: History's day and all plays, a friend's lately, the scrobble log and
@@ -527,7 +530,7 @@ struct WaysOut: View {
         }
     }
     private func word(_ t: String) -> some View {
-        Text(t).font(.zune(size: 20)).foregroundStyle(.white).lineLimit(1).padding(.horizontal, 20).frame(height: 48).wpButton()
+        Text(t).font(.zune(size: WP.pt(20))).foregroundStyle(.white).lineLimit(1).padding(.horizontal, 20).frame(height: 48).wpButton()
     }
 }
 
@@ -536,7 +539,7 @@ struct WaysOut: View {
 // and two), never two and a stray one.
 struct FigureGrid: View {
     let items: [(String, String)]
-    var size: CGFloat = 30
+    var size: CGFloat = WP.pt(30)
     @Environment(\.entranceIndex) private var entrance
     var body: some View {
         // A column is as wide as the longest figure needs, allowing it to shrink to 72 % (Figure's own limit is 70 %),

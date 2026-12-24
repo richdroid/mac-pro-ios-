@@ -865,7 +865,7 @@ struct FriendsLiveTile: View {
         return d == 1 ? "yesterday" : d < 14 ? "\(d) days ago" : "a while ago"
     }
     var body: some View {
-        CycleTile(id: "friends", name: "friends", icon: "person.2", cards: Self.cards(friends.heard))
+        CycleTile(id: "friends", name: "friends", icon: "person.2", cards: Self.cards(friends.heard), bare: S.chrome)
             .task { while !Task.isCancelled { try? await Task.sleep(nanoseconds: 4_000_000_000); await friends.load(); try? await Task.sleep(nanoseconds: 300_000_000_000) } }
     }
 }
@@ -977,7 +977,7 @@ struct StartColourView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .firstTextBaseline) {
-                Text("start colour").font(.zuneLower(size: 36)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+                Text("start colour").font(.zuneLower(size: WP.pt(36))).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
                 Spacer(minLength: 8)
                 Button(action: done) {
                     Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
@@ -1026,7 +1026,7 @@ struct TileList: View {
         let face = HStack(spacing: 14) {
             StartTileFace(tile: StartTile(id: "list|" + k.rawValue, kind: k, size: .small)).frame(width: 52, height: 52)
                 .environment(\.w8Mode, w8)
-            Text(k.name).font(w8 ? .w8UI(20) : .zuneLower(size: 28)).foregroundStyle(.white).lineLimit(1).fixedSize()
+            Text(k.name).font(w8 ? .w8UI(20) : .zuneLower(size: WP.pt(28))).foregroundStyle(.white).lineLimit(1).fixedSize()
         }
         .contentShape(Rectangle())
         return Button {

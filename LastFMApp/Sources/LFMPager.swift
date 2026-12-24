@@ -234,7 +234,7 @@ struct Pager: View {
     // should be like big text on top"; run 157 early review: "PROFILE", "sam", then the pivot, three heads).
     private var caps: String? { hero != nil ? nil : (title ?? hubName) }
     // The application title's line and the gap under it.
-    private var capsHeight: CGFloat { caps == nil ? 0 : ceil(20 * min(max(k, 0.9), 1.3)) + 2 }
+    private var capsHeight: CGFloat { caps == nil ? 0 : ceil(WP.normal * 1.25 * min(max(k, 0.9), 1.3)) + 2 }
 
     init(_ look: Look, title: String? = nil, hero: String? = nil, page: Binding<Int>, top: Int, locked: Bool = false, accessory: AnyView? = nil, accessoryHeight: CGFloat = 44, panels: [Panel]) {
         self.look = look; self.title = title; self.hero = hero; self.panels = panels; _page = page; self.top = top
@@ -524,7 +524,9 @@ struct Pager: View {
             WPScroll(keep: "\(caps ?? hero ?? "pager")|\(p.header)") {
                 Color.clear.frame(height: 0).id("top")
                 p.content
-                    .padding(.top, S.head)
+                    // WP's PivotItem stands 28 px under the names (WP.pivotTop, 22 pt): at 12 pt a list began almost against
+                    // their descenders (Richard, 12-23: "not enough space … too SQUISHED").
+                    .padding(.top, WP.pivotTop)
                     .padding(.bottom, S.section)
                     .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id("foot") }
                     .frame(width: pw, alignment: .topLeading)
@@ -613,7 +615,9 @@ private struct PivotHeaders: View {
     // (fable-audit-1209 fix 12): 64 pt upright whatever the count, 58 folded.
     // One size, WP's 64 px header (62 pt on the folded 466 pt screen), never grown by Dynamic Type: WP's chrome didn't
     // scale (fidelity-audit-1214 F6).
-    static func size(_ count: Int, _ k: CGFloat, width: CGFloat = 0) -> CGFloat { width > 560 ? 64 : 62 }
+    // In Windows Phone's physical size since 12-23 (WP.title1, 72 px = 58 pt, the same in every posture): 62 and 64 pt read
+    // a pixel as a point, larger than any Windows Phone drew them ("elements r too big").
+    static func size(_ count: Int, _ k: CGFloat, width: CGFloat = 0) -> CGFloat { WP.title1 }
     var body: some View {
         let n = names.count
         let f = n > 1 ? motion.f : 0
@@ -675,7 +679,9 @@ extension Pager {
     // WP7's page title, 72 px of a 480 px screen and a step over the pivot's 64 px names (run 86 drew it at 47 pt under
     // 58 pt names, the order upside down), stepped down until the whole of it fits the page (margins both sides).
     @MainActor static func heroFit(_ text: String, _ pw: CGFloat, _ k: CGFloat) -> CGFloat {
-        let want = min(84, max(64, pw * 0.2)) * min(max(k, 0.9), 1.2)
+        // One size, the names' own (PhoneTextTitle1Style, WP.title1): it grew with the page's width to 84 pt upright over
+        // 64 pt names, two giant lines before the first row (Richard, 12-23: "elements r too big … not enough space").
+        let want = WP.title1 * min(max(k, 0.9), 1.2)
         let room = pw - S.margin * 2
         let w = textWidth(text.lowercased(), size: want, tracking: -1.2, weight: -0.4, face: Z.lower())
         return w > room && w > 0 ? max(26, floor(want * room / w)) : want

@@ -225,6 +225,8 @@ final class MockLastFM: @unchecked Sendable {
 
     // A song's length, the same every time it's asked.
     static func length(_ title: String) -> Int { 150 + hash(title) % 170 }
+    // The friend with no picture and no covers (user.getfriends, below).
+    static let bareFriend = "papermoth"
     static func hash(_ s: String) -> Int { Int(s.lowercased().unicodeScalars.reduce(UInt32(5381)) { ($0 &* 33) &+ $1.value } % 1_000_000) }
     // Artists he's never played, for what's similar and what to discover.
     static let invented = ["Marrow Lane", "The Paper Kites Club", "Juniper Static", "Hollis Wren", "Saltwater Hymns", "Night Ferry", "Opal Sisters",
@@ -292,7 +294,10 @@ final class MockLastFM: @unchecked Sendable {
         case "user.getfriends":
             // Six friends for the build's friends tile (his real account has 55).
             let names = ["northwindow", "harbourlights", "tinmarlowe", "kestrelbloom", "lowtideclub", "papermoth"]
-            return ["friends": ["user": names.enumerated().map { ["name": $1, "image": image($0 == 0 ? "avatar" : "cover-\(40 + $0 * 5)")] }, "@attr": ["total": "\(names.count)"]]]
+            // The last of them has no picture of their own and plays songs with no cover, as many of his real friends do: no
+            // build had shown such a friend, and their pages and Start's tile stood in the accent (12-23: "dont like the
+            // friends tab being pink").
+            return ["friends": ["user": names.enumerated().map { ["name": $1, "image": $1 == Self.bareFriend ? [["#text": "", "size": "extralarge"]] : image($0 == 0 ? "avatar" : "cover-\(40 + $0 * 5)")] }, "@attr": ["total": "\(names.count)"]]]
         case "user.getrecenttracks" where params["user"] != nil && params["user"] != profileName:
             // A friend's latest: a run of his own plays picked by the name (as many as asked, as Last.fm gives up to the limit;
             // one alone left the friend's "lately" a single row on an empty page, run 164 review), the first of them listening now.
@@ -307,7 +312,9 @@ final class MockLastFM: @unchecked Sendable {
                 let j = start - i * 3
                 guard j >= 0 else { return nil }
                 let p = plays[j]
-                return trackJSON(Play(uts: nowUts - behind - i * 230, artist: p.artist, album: p.album, track: p.track), now: i == 0 && on, extended: false)
+                var t = trackJSON(Play(uts: nowUts - behind - i * 230, artist: p.artist, album: p.album, track: p.track), now: i == 0 && on, extended: false)
+                if n == Self.bareFriend { t["image"] = [["#text": "", "size": "extralarge"]] }
+                return t
             }
             return ["recenttracks": ["track": list, "@attr": ["user": n, "page": "1", "perPage": "\(want)", "total": "\(list.count)", "totalPages": "1"]]]
         case "user.getrecenttracks":

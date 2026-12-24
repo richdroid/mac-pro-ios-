@@ -227,7 +227,7 @@ struct LibraryTab: View {
 
     private var head: some View {
         VStack(alignment: .leading, spacing: S.head) {
-            VStack(alignment: .leading, spacing: 0) { AppTitle(text: "library"); HubTitle(text: m.shelf.name.lowercased(), size: 58) }
+            VStack(alignment: .leading, spacing: 0) { AppTitle(text: "library"); HubTitle(text: m.shelf.name.lowercased(), size: WP.pt(58)) }
             search(m.shelf).padding(.horizontal, S.margin).clearOfStrip()
             if m.query.isEmpty {
                 Segments(items: LibShelf.allCases, selection: Binding(get: { m.shelf }, set: { m.shelf = $0 }), fill: true) { $0.name }
@@ -285,7 +285,7 @@ struct LibraryTab: View {
         let on = typing == sh
         return HStack(spacing: 10) {
             TextField("", text: Binding(get: { m.query }, set: { m.query = $0 }), prompt: Text("artists, albums and songs").foregroundStyle(.black.opacity(0.45)))
-                .font(.zune(size: 20))
+                .font(.zune(size: WP.pt(20)))
                 .foregroundStyle(.black)
                 .tint(S.accent)
                 .focused($typing, equals: sh)
@@ -293,7 +293,7 @@ struct LibraryTab: View {
                 .onSubmit { typing = nil }
                 .autocorrectionDisabled()
             if !m.query.isEmpty {
-                Button { m.query = "" } label: { Text("clear").font(.zune(size: 18)).foregroundStyle(.black.opacity(0.6)).frame(minWidth: 44, minHeight: 44) }
+                Button { m.query = "" } label: { Text("clear").font(.zune(size: WP.pt(18))).foregroundStyle(.black.opacity(0.6)).frame(minWidth: 44, minHeight: 44) }
                     .buttonStyle(Tilt())
                     .accessibilityLabel("Clear")
             }
@@ -334,7 +334,7 @@ struct LibraryTab: View {
         .zIndex(2)
         if isLoved {
             ForEach(m.loved) { l in lovedRow(l).padding(.horizontal, S.margin).modifier(FilmAim(name: l.id == m.loved.first?.id ? "loved1" : "")).transition(.joinsList()) }
-            if m.loved.isEmpty { Text("Songs you love on Last.fm show here.").font(.zune(size: 19)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).padding(.top, S.head) }
+            if m.loved.isEmpty { Text("Songs you love on Last.fm show here.").font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).padding(.top, S.head) }
         } else {
             // His plays as a bar on every row against the shelf's most played, so a wide row isn't a name, a gulf and a
             // number (review 2026-11-14, item 17).
@@ -347,7 +347,7 @@ struct LibraryTab: View {
             if m.count(kind) == nil || (list.isEmpty && !m.known(kind)) { WPDots().padding(.top, S.head) }
             // Nothing yet (the first read hasn't reached any plays): said, not a blank shelf; and only once the shelf has
             // been worked out, never of one still being asked for.
-            else if list.isEmpty { Text(HistorySync.shared.complete ? "Nothing here yet." : "Your \(kind.noun) show here as your history is read.").font(.zune(size: 19)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).padding(.top, S.head) }
+            else if list.isEmpty { Text(HistorySync.shared.complete ? "Nothing here yet." : "Your \(kind.noun) show here as your history is read.").font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).padding(.top, S.head) }
         }
     }
     private func trailing(_ e: Entry) -> String? {
@@ -410,7 +410,7 @@ struct LibraryResults: View {
                     if list.count > Self.first(k) {
                         // Room on Ease.room, the rows fading in when it is made (B18); the button's words change in one frame.
                         Button { withAnimation(Ease.room) { if open { grown.remove(k) } else { grown.insert(k) } } } label: {
-                            Text(open ? "Show fewer" : "Show all \(number(min(list.count, 200)))").contentTransition(.identity).textCase(.lowercase).font(.zune(size: 18)).foregroundStyle(.white)
+                            Text(open ? "Show fewer" : "Show all \(number(min(list.count, 200)))").contentTransition(.identity).textCase(.lowercase).font(.zune(size: WP.pt(18))).foregroundStyle(.white)
                                 .frame(maxWidth: .infinity).frame(height: 44)
                                 .wpButton()
                         }
@@ -460,9 +460,9 @@ struct LibrarySearchPage: View {
         // On the same title line as every detail page (capsRow; run 150 review B5: 140 px lower upright).
         Page(capsRow: true) {
             VStack(alignment: .leading, spacing: S.head) {
-                VStack(alignment: .leading, spacing: 0) { AppTitle(text: "library", besideBack: true); HubTitle(text: "search", size: 72) }
+                VStack(alignment: .leading, spacing: 0) { AppTitle(text: "library", besideBack: true); HubTitle(text: "search", size: WP.title1) }
                 TextField("", text: Binding(get: { m.query }, set: { m.query = $0 }), prompt: Text("artists, albums and songs").foregroundStyle(.black.opacity(0.45)))
-                    .font(.zune(size: 20))
+                    .font(.zune(size: WP.pt(20)))
                     .foregroundStyle(.black)
                     .tint(S.accent)
                     .focused($typing)
@@ -517,7 +517,7 @@ struct OnLastFM: View {
             } else if away {
                 // Said, so an artist he has never played isn't taken for one that doesn't exist.
                 Text(Net.shared.online ? "Last.fm isn't answering, so only what you've played is searched." : "You're offline, so only what you've played is searched.")
-                    .font(.zune(size: 19)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
+                    .font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
                     .transition(.found(othersMove: false))
             }
         }

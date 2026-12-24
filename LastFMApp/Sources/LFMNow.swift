@@ -10,8 +10,8 @@ struct TodayFigures: View {
         let today = store.today
         VStack(alignment: .leading, spacing: S.inner) {
             VStack(alignment: .leading, spacing: S.pair) {
-                Counting(today.count, key: "today").font(.zune(size: 64, .thin)).monospacedDigit().foregroundStyle(.white)
-                Text(today.count == 1 ? "play" : "plays").font(.zune(size: 20)).foregroundStyle(Z.subtle)
+                Counting(today.count, key: "today").font(.zune(size: WP.pt(64), .thin)).monospacedDigit().foregroundStyle(.white)
+                Text(today.count == 1 ? "play" : "plays").font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle)
             }
             .accessibilityElement(children: .combine)
             FigureGrid(items: [
@@ -43,9 +43,9 @@ ArtView(s.art, px: 300, corner: 10).frame(width: 80).zoomSource("last|\(s.id)")
                     }
                     .lineLimit(1)
                     // (The same three sizes as now playing's "played 2 min ago" and a list's row.)
-                    .font(.zune(size: 18)).textCase(.lowercase).foregroundStyle(Z.subtle)
-                    Text(s.title).font(.zune(size: 25.333, .light)).foregroundStyle(.white).lineLimit(2)
-                    Text(s.artist).font(.zune(size: 19)).foregroundStyle(Z.subtle).lineLimit(2)
+                    .font(.zune(size: WP.pt(18))).textCase(.lowercase).foregroundStyle(Z.subtle)
+                    Text(s.title).font(.zune(size: WP.pt(25.333), .light)).foregroundStyle(.white).lineLimit(2)
+                    Text(s.artist).font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).lineLimit(2)
                 }
                 Spacer(minLength: 0)
             }
@@ -66,12 +66,12 @@ struct WeekGlance: View {
                 SectionHead(text: "this week")
                 VStack(alignment: .leading, spacing: S.inner) {
                     HStack(alignment: .top, spacing: S.figures) {
-                        Figure(value: number(p.now), label: "plays so far", size: 30)
+                        Figure(value: number(p.now), label: "plays so far", size: WP.pt(30))
                         let against = Against(now: p.now, usual: p.usual)
                         if against.known { VStack(alignment: .leading, spacing: S.pair) {
                             HStack(spacing: 4) {
                                 if let arrow = against.arrow { Text(arrow).font(.zune(.body)) }
-                                Text(against.figure).font(.zune(size: 30, .light)).monospacedDigit()
+                                Text(against.figure).font(.zune(size: WP.pt(30), .light)).monospacedDigit()
                             }
                             .foregroundStyle(.white)
                             Text(against.words).font(.zune(.subheadline)).foregroundStyle(S.soft)
@@ -115,11 +115,11 @@ struct TroubleNote: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 // Words only, wrapping inside its column (run 150 review B2: "and ther…" cut; F18: no SF glyphs).
                 Text((Net.shared.online ? "Last.fm isn't answering" : "You're offline") + (nothing ? ", and there's nothing saved for this yet." : ". Showing what it last said."))
-                    .font(.zune(size: 19)).foregroundStyle(Z.subtle)
+                    .font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button { withAnimation(Z.easeOut(0.25)) { hide.until = Date().addingTimeInterval(1800) } } label: {
-                    Text("hide").font(.zune(size: 19)).foregroundStyle(.white)
+                    Text("hide").font(.zune(size: WP.pt(19))).foregroundStyle(.white)
                         .frame(minWidth: 44, minHeight: 32).contentShape(Rectangle())
                 }
                 .buttonStyle(Tilt())
@@ -293,7 +293,7 @@ struct NowHero: View {
             let playing = s.nowPlaying
             VStack(alignment: .leading, spacing: S.head) {
                 if titled {
-                    HubTitle(text: s.artist, size: layout == .column || layout == .short ? 64 : 88)
+                    HubTitle(text: s.artist, size: layout == .column || layout == .short ? WP.title1 : WP.pt(88))
                         .id(s.artist).transition(.opacity)
                 }
                 Group {
@@ -359,7 +359,7 @@ struct NowHero: View {
             }
         } else {
             VStack(alignment: .leading, spacing: S.head) {
-                if titled { HubTitle(text: "listening", size: 72) }
+                if titled { HubTitle(text: "listening", size: WP.title1) }
                 // Before the very first answer: a record turning slowly, never an empty box. (The symbol's own
                 // rotation, not a timeline worked out thirty times a second.)
                 Image(systemName: "opticaldisc").resizable().scaledToFit().foregroundStyle(.white.opacity(0.35))
@@ -434,7 +434,7 @@ struct NowHero: View {
                 }
             }
             // WP's label over the song: 18.667 px subtle, lowercase (fidelity-audit-1214 F3).
-            .font(.zune(size: 18)).textCase(.lowercase)
+            .font(.zune(size: WP.pt(18))).textCase(.lowercase)
             .foregroundStyle(Z.subtle)
             .padding(.bottom, S.pair)
             }
@@ -451,7 +451,7 @@ struct NowHero: View {
             // Previous, play/pause, next while the song plays on this phone (fable-audit-1209 fix 7).
             NowTransport().padding(.top, S.pair)
             if line {
-                Text(depthLine(s, playing) ?? " ").font(.zune(size: 18)).monospacedDigit().foregroundStyle(Z.subtle)
+                Text(depthLine(s, playing) ?? " ").font(.zune(size: WP.pt(18))).monospacedDigit().foregroundStyle(Z.subtle)
                     .lineLimit(1).padding(.top, S.pair)
             }
         }

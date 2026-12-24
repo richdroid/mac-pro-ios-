@@ -21,7 +21,7 @@ import CoreText
 @MainActor final class NameSpot {
     var rect: CGRect = .zero
     var text = ""
-    var size: CGFloat = 30
+    var size: CGFloat = ListItem.titleSize
     var weight: Font.Weight = .light
 }
 private struct NameSpotKey: EnvironmentKey { static let defaultValue: NameSpot? = nil }
