@@ -369,7 +369,7 @@ final class RemoteScreen: ObservableObject {
         // connected").
         if drew {
             if let t = decoder?.timings(), t.firstPicture != nil { remember(t) }
-            if phase == .reconnecting || phase == .connecting { phase = .connected }
+            if phase == .reconnecting || phase == .connecting { phase = .connected; settleInput() }
             if slowReconnect || slowTimer != nil { slowTimer?.cancel(); slowTimer = nil; slowReconnect = false }
         }
         return running && socket === task
@@ -395,6 +395,7 @@ final class RemoteScreen: ObservableObject {
             watchWhole()
         }
         return true
+            settleInput()
     }
     // A reattach that never got through (no answer at all: the tunnel still coming up after an app switch, a slow link)
     // is not the Mac letting the session go; only its 410 is. Tried twice more on the same session before starting
@@ -679,7 +680,18 @@ final class RemoteScreen: ObservableObject {
     func key(_ sym: UInt32) { keyEvent(sym, down: true); keyEvent(sym, down: false) }
     // A key with modifiers held around it.
     func key(_ sym: UInt32, with modifiers: [UInt32]) {
+    // Keys as his fingers have them now, and as the Mac was last told. A release made while the session was being
+    // rejoined never reaches the Mac (nothing is sent outside "connected"), and the same session then carries on with
+    // the key, or the mouse button, still down there: settled the moment it is joined again.
+    private var keysWanted: Set<UInt32> = []
+    private var keysOnMac: Set<UInt32> = []
+    private func settleInput() {
+        for sym in keysOnMac.subtracting(keysWanted) { keyEvent(sym, down: false) }
+        sendPointer(x: Int(cursor.x), y: Int(cursor.y), mask: buttons)
+    }
         for m in modifiers { keyEvent(m, down: true) }
+        if down { keysWanted.insert(sym) } else { keysWanted.remove(sym) }
+        if phase == .connected { if down { keysOnMac.insert(sym) } else { keysOnMac.remove(sym) } }
         key(sym)
         for m in modifiers.reversed() { keyEvent(m, down: false) }
     }
