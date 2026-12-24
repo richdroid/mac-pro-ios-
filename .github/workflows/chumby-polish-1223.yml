@@ -111,11 +111,12 @@ jobs:
             cp "$C/Library/Caches/swipe-log.txt" dist/$n-$P-log.txt 2>/dev/null || echo "no log for $n $P"
             cp "$C/Library/Caches/stalls.txt" dist/$n-stalls-$P.txt 2>/dev/null || true
           }
-          for P in closed open openup; do
+          # 12-23: the run of 7e76dfe ran out of time before the upright phone (openup), his main posture: this one films it alone.
+          for P in openup; do
             case $P in
               closed) $D "$DEVICE" rotate 0 || true; $D "$DEVICE" pose closed || true; d=1 ;;
               open) $D "$DEVICE" rotate 0 || true; $D "$DEVICE" pose open || true; d=3 ;;
-              openup) $D "$DEVICE" rotate 1 || true; d=3 ;;
+              openup) $D "$DEVICE" pose open || true; sleep 3; $D "$DEVICE" rotate 1 || true; d=3 ;;
             esac
             sleep 5
             say "$P"
@@ -126,7 +127,7 @@ jobs:
             mv dist/pins-edit-film-$P-log.txt dist/pins-swipe-log-$P.txt 2>/dev/null
             mv dist/pins-edit-film-stalls-$P.txt dist/pins-stalls-$P.txt 2>/dev/null
             if [ $P != closed ]; then film macfail 32 -address $M -mac $M/macfail-$P -tab 3 -pose macfail; fi
-            if [ $P = open ]; then
+            if [ $P != closed ]; then
               film tonefail 28 -address $M/tonefail -tab 3 -pose tonetry
               film birdsong 20 -address $M/birdsong -tab 0 -pose birdsong
               film birdsongfail 26 -address $M/birdsongfail -tab 0 -pose birdsong
