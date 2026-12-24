@@ -111,6 +111,8 @@ final class AppModel: ObservableObject {
     @Published var signingIn = false
     // Claude's sign-in sheet (ClaudeSignIn.swift): from its push, the Status banner, the Claude tab or macproapp://claude/signin.
     @Published var claudeSignIn = false
+    // Opened from the card or the push, where he has already said "sign in": the sheet starts by itself (one tap).
+    var claudeSignInGo = false
     var status: Status? {
         get { statusStore.status }
         set { statusStore.status = newValue; seedStore.set(newValue?.iosApps); sessionStore.set(newValue?.claude.sessions ?? []) }

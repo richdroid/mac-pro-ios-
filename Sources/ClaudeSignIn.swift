@@ -47,7 +47,7 @@ struct ClaudeSignInCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 2)
-                Button { model.claudeSignIn = true } label: { Text("Sign In").font(.body.weight(.semibold)).frame(maxWidth: .infinity).frame(minHeight: 32) }
+                Button { model.claudeSignInGo = true; model.claudeSignIn = true } label: { Text("Sign In").font(.body.weight(.semibold)).frame(maxWidth: .infinity).frame(minHeight: 32) }
                     .buttonStyle(.borderedProminent).tint(.red)
                     .accessibilityIdentifier("claude.signin")
             } else {
@@ -61,7 +61,7 @@ struct ClaudeSignInCard: View {
                     }
                     .font(.body.weight(.semibold))
                     Spacer(minLength: 8)
-                    Button("Sign In") { model.claudeSignIn = true }
+                    Button("Sign In") { model.claudeSignInGo = true; model.claudeSignIn = true }
                         .buttonStyle(.bordered).tint(macBlue).font(.body.weight(.semibold))
                         .accessibilityIdentifier("claude.signin")
                 }
@@ -160,7 +160,12 @@ struct ClaudeSignInSheet: View {
             .animation(.snappy, value: step)
         }
         .interactiveDismissDisabled(step == .checking && !slow)
-        .onAppear(perform: stage)
+        .onAppear {
+            stage()
+            // From the card or the push the sign-in page opens at once: "Sign In" there was the ask, and a second
+            // button to press said nothing new. (Sign In Again, a link, the banner row: the steps first, as before.)
+            if model.claudeSignInGo { model.claudeSignInGo = false; if step == .start, !busy { begin() } }
+        }
         // Back from Safari with the code copied: filled in and sent, no paste needed.
         .onChange(of: phase) { _, p in if p == .active { pickUpCode() } }
         // A sign-in left open on the Mac is ended with the sheet; a finished one has nothing to end.
@@ -361,6 +366,12 @@ struct ClaudeSignInSheet: View {
                     // status is often one drawn before the sign-in, and still said "needs signing in" for up to a minute.
                     ClaudeSignedIn.at = Date()
                     AlertWatch.shared.putAway("claude:signin")
+                    // Said, then out of his way: the sheet closes a moment after "Claude is signed in" (Done still closes
+                    // it sooner).
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_800_000_000)
+                        if step == .done { dismiss() }
+                    }
                     await model.refresh()
                     try? await Task.sleep(nanoseconds: 4_000_000_000)
                     await model.refresh()
