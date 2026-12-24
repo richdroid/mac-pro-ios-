@@ -49,7 +49,7 @@ concurrency:
 jobs:
   shots:
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
         with:
@@ -79,7 +79,7 @@ jobs:
           grep -E "error:" dist/build.log | sort -u | head -40 > dist/build-notes.txt || true
       - name: Shots
         continue-on-error: true
-        timeout-minutes: 32
+        timeout-minutes: 50
         run: |
           set +e
           exec > >(tee dist/sim.log) 2>&1
@@ -121,38 +121,30 @@ jobs:
             cp "$C/Library/Caches/swipe-log.txt" dist/$n-$P-log.txt 2>/dev/null || echo "no log for $n $P"
             cp "$C/Library/Caches/stalls.txt" dist/$n-stalls-$P.txt 2>/dev/null || true
           }
-          # 12-23: the run of 7e76dfe ran out of time before the upright phone (openup), his main posture: this one films it alone.
-          for P in openup; do
+          # 12-23, round two: only what the judge sent back, the upright phone first (the first run had no time for it).
+          for P in openup open closed; do
             case $P in
               closed) $D "$DEVICE" rotate 0 || true; $D "$DEVICE" pose closed || true; d=1 ;;
-              open) $D "$DEVICE" rotate 0 || true; $D "$DEVICE" pose open || true; d=3 ;;
+              open) $D "$DEVICE" pose open || true; sleep 3; $D "$DEVICE" rotate 0 || true; d=3 ;;
               openup) $D "$DEVICE" pose open || true; sleep 3; $D "$DEVICE" rotate 1 || true; d=3 ;;
             esac
             sleep 5
             say "$P"
-            # The films first: they are what this round is judged on.
             film typing 20 -address $M -tab 4 -pose typing
-            film tone 22 -address $M/toneslow -tab 3 -pose tonetry
-            film pins-edit-film 34 -address $M -tab 4 -pose pinsedit
-            mv dist/pins-edit-film-$P-log.txt dist/pins-swipe-log-$P.txt 2>/dev/null
-            mv dist/pins-edit-film-stalls-$P.txt dist/pins-stalls-$P.txt 2>/dev/null
-            if [ $P != closed ]; then film macfail 32 -address $M -mac $M/macfail-$P -tab 3 -pose macfail; fi
+            shot alarms 12 -address $M/quietday -tab 2
             if [ $P != closed ]; then
-              film tonefail 28 -address $M/tonefail -tab 3 -pose tonetry
-              film birdsong 20 -address $M/birdsong -tab 0 -pose birdsong
-              film birdsongfail 26 -address $M/birdsongfail -tab 0 -pose birdsong
-              shot birdsong-alarms 10 -address $M/birdsongfail -tab 2 -pose birdsongshown
               film stopnever 40 -address $M/stopnever -tab 3 -pose stopmusic
               film stopqueued 40 -address $M/livequeued -tab 0 -pose ringpagestop
-              grep livequeued /tmp/chumby-ring-cmds.log > dist/stopqueued-cmds.txt 2>/dev/null || echo "no Stop reached the stand-in" > dist/stopqueued-cmds.txt
+              film birdsong 20 -address $M/birdsong -tab 0 -pose birdsong
+              film birdsongfail 26 -address $M/birdsongfail -tab 0 -pose birdsong
+              film tonefail 28 -address $M/tonefail -tab 3 -pose tonetry
+              film macfail 32 -address $M -mac $M/macfail-$P -tab 3 -pose macfail
+              film pins-edit-film 34 -address $M -tab 4 -pose pinsedit
+              mv dist/pins-edit-film-$P-log.txt dist/pins-swipe-log-$P.txt 2>/dev/null
+              mv dist/pins-edit-film-stalls-$P.txt dist/pins-stalls-$P.txt 2>/dev/null
+              shot home 12 -address $M -tab 0
+              shot sounds 12 -address $M -tab 3
             fi
-            shot home 12 -address $M -tab 0
-            shot alarms 12 -address $M -tab 2
-            shot sounds 12 -address $M -tab 3
-            shot quietday 14 -address $M/quietday -tab 2 -pose alarmsmine
-            shot pins 14 -address $M -tab 4 -pose pins
-            shot pins-scrolled 14 -address $M -tab 4 -pose pinsscrolled
-            shot pinsone 14 -address $M -tab 4 -pose pinsone
           done
           ls dist/pins-stalls-*.txt >/dev/null 2>&1 && T 300 python3 ci/stall-names.py build-sim/Build/Products/Release-iphonesimulator/Chumby.app dist/pins-stalls-*.txt > dist/pins-stalls-named.txt 2>&1 || true
           T 60 xcrun simctl shutdown "$DEVICE" || true
