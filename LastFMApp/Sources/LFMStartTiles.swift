@@ -442,6 +442,9 @@ struct StartGrid: View {
         if t.kind == .pin, let p = t.pin { open.go(Go(route: p.route, zoom: nil)); return }
         // The week's and month's tiles open their report (fable-audit-1209 §2 item 5).
         if t.kind == .week || t.kind == .month { open.report(t.kind == .week ? 7 : 30); return }
+        // The top artist's tile is the artist's picture and name: it opens them (it opened Charts, where they were the
+        // first row to press again). Until the week is known it shows no artist, and opens Charts as before.
+        if t.kind == .topArtist, let a = Store.shared.insights.week.first { open.go(Go(route: .artist(a.name), zoom: nil)); return }
         // The loved tile opens Library on its loved shelf (run 136 gate: it opened on whatever shelf was last left, artists).
         if t.kind == .loved { LibraryModel.shared.shelf = .loved }
         if let (h, panel) = t.kind.hub { go(t.id, h, panel) }
@@ -1011,6 +1014,7 @@ struct TileList: View {
     var w8 = false
     var rows = 0
     let go: (String, Hub, Int?) -> Void
+    @Environment(\.openRoute) private var open
     var body: some View {
         if rows > 0 {
             LazyHGrid(rows: Array(repeating: GridItem(.fixed(52), spacing: 10, alignment: .leading), count: rows), alignment: .top, spacing: 28) {
@@ -1031,6 +1035,8 @@ struct TileList: View {
         .contentShape(Rectangle())
         return Button {
             if PinMenu.shared.swallowsTap() { return }
+            // (As the tile itself: the top artist opens the artist.)
+            if k == .topArtist, let a = Store.shared.insights.week.first { open.go(Go(route: .artist(a.name), zoom: nil)); return }
             if let (h, p) = k.hub { go("l-" + k.rawValue, h, p) }
         } label: { face }
         .modifier(ListPress(w8: w8))
