@@ -677,11 +677,15 @@ struct WPPaging: ScrollTargetBehavior {
     @ObservationIgnored private var quietUntil = Date.distantPast
     func join(_ id: String, _ box: FrameBox, _ stamp: UUID) { live[id] = Place(box: box, stamp: stamp) }
     func leave(_ id: String, _ stamp: UUID) { if live[id]?.stamp == stamp { live[id] = nil } }
+    #if canImport(UIKit)
+    // The tiles on this Start and where each stands on the screen.
+    func places() -> [(id: String, rect: CGRect, box: FrameBox)] { live.compactMap { k, v in v.box.map { (k, $0.frame, $0) } } }
+    #endif
     // Nothing on Start moves by itself: with Reduce Motion, in the build's stills, under a scroll or a pan, in the edit state,
     // while a page turns, or under the hold menu.
     static var still: Bool {
         UIAccessibilityReduceMotion.on || UserDefaults.standard.bool(forKey: "tilesStill") || Store.shared.scrolling || HomeSwipe.moving
-            || PanBar.shared.shown || StartLayout.shared.editing || NavTransit.shared.inFlight || PinMenu.shared.open != nil
+            || LaunchHandover.up || PanBar.shared.shown || StartLayout.shared.editing || NavTransit.shared.inFlight || PinMenu.shared.open != nil
     }
     func start() {
         holders += 1
