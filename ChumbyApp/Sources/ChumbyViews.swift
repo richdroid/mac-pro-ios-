@@ -684,6 +684,7 @@ struct RootView: View {
         }
     }
     var body: some View {
+        let covered = model.ringCover
         PaneReader {
             ZStack {
                 // The sea's own base colour under everything, so the first frame matches the launch screen; and the sea itself
@@ -707,6 +708,11 @@ struct RootView: View {
             }
             .tint(ChumbyPalette.acc(scheme == .dark))
             .foregroundStyle(ChumbyPalette.ink(scheme == .dark))
+            // Under the ringing page nothing on a tab moves: whatever a ring's start, snooze or end changes here is in
+            // its place at once, so when the page goes the tab under it is whole and still (12-23, film
+            // stopqueued-openup: the ring ended under the page, and Home came back with its ringing card fading, the
+            // device left where a ring puts it and no next alarm).
+            .transaction { t in if covered { t.animation = nil; t.disablesAnimations = true } }
         }
         .onAppear {
             BackFinder.start()
@@ -1145,6 +1151,8 @@ struct HomeTab: View {
     // rest is kept apart and comes back on Stop. Home at rest is never sized by a ring's card (it is about 75 pt taller
     // than the next alarm's): before, one ring narrowed the device for the rest of the posture.
     @State private var ringFit: CGFloat?
+    // The next alarm's card as it stands, for the card that takes its place.
+    @State private var gelHeight: CGFloat = 0
     @State private var captionWidth: CGFloat = 0
     @State private var room: CGFloat = 0
     @State private var under: CGFloat = 0
@@ -1157,15 +1165,18 @@ struct HomeTab: View {
     // How far the caption's foot moves per point of stage width: the octopus's lift (58/380) and the device's own height.
     static let footPerWidth: CGFloat = 58.0 / 380 + 325.0 / 371
     var maxWidth: CGFloat { wide ? Self.wideStage : Self.maxStage }
-    var stageWidth: CGFloat { min(fitWidth ?? maxWidth, ringHolds && !wide ? (ringFit ?? maxWidth) : maxWidth, maxWidth) }
+    var stageWidth: CGFloat { min(fitWidth ?? maxWidth, slotHeld && !wide ? (ringFit ?? maxWidth) : maxWidth, maxWidth) }
     func refit() {
         guard room > 0, controlsFoot > 0, wide || slotFoot > 0 else { return }
         if abs(fitRoom - room) > 1 { fitRoom = room; fitWidth = nil; ringFit = nil }
         let w = stageWidth
         // A ring's reading sizes only the ring's width; one taken at rest, only the width at rest. A reading left from the
         // other state (before the page is laid out again) is passed over.
-        if !wide, slotRing != ringHolds { return }
-        if !wide, ringHolds {
+        // (The backup beep's card counts as a ring's here, 12-23: read as Home at rest, it and its note narrowed the
+        // device for as long as they stood. It is the next alarm's size, so nothing narrows; with no next alarm under it,
+        // the device gives way only as far as its Stop needs.)
+        if !wide, slotRing != slotHeld { return }
+        if !wide, slotHeld {
             let t = min(maxWidth, max(Self.minStage, slotWidth - (slotFoot + Self.footMargin - room) / Self.footPerWidth)).rounded(.down)
             if t < w - 0.6 { withAnimation(ChumbyModel.ringChange(to: model.sys.ringing)) { ringFit = t } }
             return
@@ -1211,6 +1222,8 @@ struct HomeTab: View {
     // gap is back (Richard, 11-21: the logo "too small" with the room always kept, which also pushed everything down
     // about 20 pt). It comes and goes in the ring change's own spring, with the ringing card.
     var ringHolds: Bool { model.sys.ringing != nil }
+    // The slot under the remote holds a card with Stop on it: a ring's, or the backup beep's.
+    var slotHeld: Bool { ringHolds || model.birdsong != nil }
     var snoozeRoom: CGFloat { ringHolds ? max(0, ringRise + Self.clearance - restGap) : 0 }
     // From the octopus's top up to the wordmark's foot.
     var wordGap: CGFloat { restGap + snoozeRoom }
@@ -1283,7 +1296,7 @@ struct HomeTab: View {
             // can't use keeps the last picture (2026-11-11 gate: a black screen read as "so it's off?").
             .onChange(of: model.dead) { _, gone in goneAt = gone ? Date() : nil }
             // Stopped: back to the width at rest, in the ring change's spring, as the ringing card goes.
-            .onChange(of: ringHolds) { _, holds in if !holds, ringFit != nil { withAnimation(ChumbyModel.ringChange(to: nil)) { ringFit = nil } } }
+            .onChange(of: slotHeld) { _, holds in if !holds, ringFit != nil { withAnimation(ChumbyModel.ringChange(to: nil)) { ringFit = nil } } }
             // Going quiet mid-snooze moves him too, in the same spring a ring change would.
             .animation(ChumbyModel.ringChange(to: model.sys.ringing), value: snoozing)
             .onAppear {
@@ -1574,13 +1587,18 @@ struct HomeTab: View {
         // lies over them. Before (gate, 11-20) the ringing card came in above the remote while the gel left below it:
         // the remote slid down across the card's keys, and the rows under the gel jumped up over it and back.
         ZStack(alignment: .top) {
-            if model.sys.ringing != nil { RingingCard().card().padding(.top, Self.sectionGap).transition(.ringCard) }
-            else if model.birdsong != nil { BirdsongCard().card().padding(.top, Self.sectionGap).transition(.ringCard) }
+            // (Under the ringing page they change hands with no fade: see RootView.)
+            if model.sys.ringing != nil { RingingCard().card().padding(.top, Self.sectionGap).transition(model.ringCover ? .identity : .ringCard) }
+            // The backup beep's card is the next alarm's size, laid over its place: the name under the controls is
+            // where it was and whole, and the device keeps its size (12-23, upright: the taller card pushed "Chumby
+            // Classic" half under the tab bar, and its note narrowed the device and let it grow back).
+            else if model.birdsong != nil { BirdsongCard(slab: true, minHeight: gelHeight).card().padding(.top, Self.sectionGap).transition(model.ringCover ? .identity : .ringCard) }
             // The gel stays in the page through a ring, unseen, and only its opacity moves, over the same fifth of a
             // second as the ringing card's: the two fades overlap, so the slot is never bare (gate, 11-20). Put back by
             // a transition instead, it could come back while the ringing page covered Home and stay unseen for good
             // (film, 11-20: Home with no next alarm after a slide to stop).
-            SkipCard().padding(.top, Self.sectionGap)
+            SkipCard().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { gelHeight = $0 }
+                .padding(.top, Self.sectionGap)
                 .opacity(slotFree ? 1 : 0)
                 .animation(.easeOut(duration: ChumbyModel.slotFade), value: slotFree)
                 .allowsHitTesting(slotFree).accessibilityHidden(!slotFree)
@@ -1627,7 +1645,7 @@ struct HomeTab: View {
                             .frame(maxWidth: Self.column)
                             .padding(.top, Self.underDevice)
                             // What the fit ends on, one column: the foot of the last control.
-                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("homeContent")).maxY } action: { slotFoot = $0; slotRing = ringHolds; slotWidth = stageWidth; refit() }
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("homeContent")).maxY } action: { slotFoot = $0; slotRing = slotHeld; slotWidth = stageWidth; refit() }
                         Color.clear.frame(height: 1).id("homebar")
                         about.padding(.top, Self.sectionGap)
                         if moreInfo { more.frame(maxWidth: Self.column) }

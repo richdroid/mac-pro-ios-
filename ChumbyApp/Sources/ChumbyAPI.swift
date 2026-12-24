@@ -1293,6 +1293,44 @@ struct RingBirdsong: Decodable, Equatable, Sendable {
     }
 }
 
+// Where the fold crosses the ringing page, for a page that can't see it yet (12-23, film stopqueued-openup 10.8 to 11.4
+// and 36.5). The crease is only read once the page has come to rest: all through its slide up it read none, so the page
+// came up laid out as on a folded phone (the keys at its foot, "Slide to stop" at the bottom edge) and jumped 150 pt to
+// the fold when the slide ended; closing, it dropped back the same way for a frame. So a page of one size keeps what it
+// last read at rest and lays out by that whenever it isn't at rest; a size never seen at rest goes by where the Duo's
+// hinge is, the middle of the display, until it has read its own. The crease is in the page's own space.
+enum RingFoldRule {
+    // What a page of one size last read at rest: the crease, or that the fold was the system's (partly closed) and the
+    // page is laid out plainly.
+    enum Kept: Equatable { case crease(CGRect), plain }
+    // The Duo open, by the page's size (folded it is under 600 pt wide upright, under 800 on its side): the hinge
+    // across the display's middle, taken to be 40 pt wide as the real one is read. `top` and the rest: the page's safe area.
+    static func guess(size: CGSize, top: CGFloat, bottom: CGFloat, leading: CGFloat, trailing: CGFloat) -> CGRect? {
+        if size.height > size.width, size.width >= 600 {
+            return CGRect(x: 0, y: (size.height + top + bottom) / 2 - top - 20, width: size.width, height: 40)
+        }
+        if size.width > size.height, size.width >= 800 {
+            return CGRect(x: (size.width + leading + trailing) / 2 - leading - 20, y: 0, width: 40, height: size.height)
+        }
+        return nil
+    }
+    // What this reading leaves to be kept for its size: only a reading at rest says anything.
+    static func keep(read: CGRect?, systems: Bool, atRest: Bool) -> Kept? {
+        guard atRest else { return nil }
+        return systems ? .plain : read.map { .crease($0) }
+    }
+    // The crease to lay out by. `read`: as the page reads it now; `systems`: the fold is in the system's own use.
+    static func use(read: CGRect?, systems: Bool, atRest: Bool, kept: Kept?, guess: CGRect?) -> CGRect? {
+        if atRest, systems { return nil }
+        if atRest, let read { return read }
+        switch kept {
+        case .crease(let c)?: return c
+        case .plain?: return nil
+        case nil: return read ?? guess
+        }
+    }
+}
+
 // A list just saved (streams, times), as the Chumby's next reading should show it. Taken from the form that was sent,
 // never from the list as it stands when the save ends: he may have changed it again meanwhile, and the note then said
 // "kept only part of that" of a save that had landed whole, or passed one that hadn't (review of the join, 12-23).

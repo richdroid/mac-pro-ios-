@@ -2073,6 +2073,33 @@ do {
     expect(times?.same(t) == true && SentList(action: "twset", form: []) == nil, "times the same way; other lists aren't looked for here")
 }
 
+section("The ringing page knows the fold before it can see it (12-23)")
+do {
+    let up = CGSize(width: 669, height: 786), flat = CGSize(width: 951, height: 580), shut = CGSize(width: 466, height: 560), side = CGSize(width: 678, height: 380)
+    let read = CGRect(x: 0, y: 373, width: 669, height: 40)
+    // At rest the page goes by what it reads, and that is what its size keeps.
+    expect(RingFoldRule.use(read: read, systems: false, atRest: true, kept: nil, guess: nil) == read, "at rest: the crease as read")
+    expect(RingFoldRule.keep(read: read, systems: false, atRest: true) == .crease(read), "and kept for a page of that size")
+    expect(RingFoldRule.keep(read: read, systems: false, atRest: false) == nil, "a reading taken on the move is never kept")
+    expect(RingFoldRule.keep(read: nil, systems: false, atRest: true) == nil, "nor one with nothing in it")
+    // Sliding up or away it reads none: laid out by what was kept, so nothing jumps when the slide ends or begins.
+    expect(RingFoldRule.use(read: nil, systems: false, atRest: false, kept: .crease(read), guess: nil) == read, "on the move: the kept crease")
+    expect(RingFoldRule.use(read: nil, systems: true, atRest: false, kept: .crease(read), guess: nil) == read, "whatever the moving page says of the fold")
+    expect(RingFoldRule.use(read: nil, systems: false, atRest: true, kept: .crease(read), guess: nil) == read, "at rest with the crease not yet read: still the kept one")
+    // Partly closed, the fold is the system's: plain at rest, and plain on the move for that size.
+    expect(RingFoldRule.use(read: nil, systems: true, atRest: true, kept: .crease(read), guess: read) == nil, "the system's fold at rest: laid out plainly")
+    expect(RingFoldRule.keep(read: nil, systems: true, atRest: true) == .plain, "kept as plain")
+    expect(RingFoldRule.use(read: nil, systems: false, atRest: false, kept: .plain, guess: read) == nil, "and plain on the move")
+    // A size never seen at rest: where the Duo's hinge is, the display's middle.
+    let g = RingFoldRule.guess(size: up, top: 82, bottom: 83, leading: 0, trailing: 0)
+    expect(g == CGRect(x: 0, y: 373.5, width: 669, height: 40), "open upright: across the middle of the display, in the page's own space")
+    expect(RingFoldRule.use(read: nil, systems: false, atRest: false, kept: nil, guess: g) == g, "used until the page has read its own")
+    let f = RingFoldRule.guess(size: flat, top: 60, bottom: 29, leading: 0, trailing: 0)
+    expect(f == CGRect(x: 455.5, y: 0, width: 40, height: 580), "open flat: down the middle")
+    expect(RingFoldRule.guess(size: shut, top: 60, bottom: 34, leading: 0, trailing: 0) == nil, "folded: no fold to go by")
+    expect(RingFoldRule.guess(size: side, top: 0, bottom: 21, leading: 60, trailing: 60) == nil, "folded and on its side: none")
+}
+
 section("the two rounds joined: nothing is said twice (12-23)")
 do {
     // A tone's Stop the Chumby turns down with "still playing": "Couldn’t stop it." says that already.

@@ -73,6 +73,10 @@ final class ChumbyModel: ObservableObject {
     // and by itself when the app is in front as an alarm starts to sound. `ringHint` is what the tap itself said, shown
     // until the Chumby's own reading arrives.
     @Published var ringScreen = false { didSet { if ringScreen != oldValue { RingPresenter.sync(self) } } }
+    // The ringing page is over the tabs: from the moment it is put up until it is off the display again. Under it
+    // nothing on a tab moves (RootView): a ring that ended there left Home's ringing card fading as the page went, the
+    // device still where a ring puts it and the next alarm's card unseen (film stopqueued-openup 36.6 to the end, 12-23).
+    @Published var ringCover = false
     var ringHint: ChumbyRingAttributes.ContentState?
     // Counts the Chumby's fresh readings of what's ringing, so the ringing page can tell "not heard from yet" from "heard,
     // and nothing is ringing".

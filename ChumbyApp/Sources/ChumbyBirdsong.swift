@@ -86,41 +86,88 @@ extension ChumbyModel {
 @MainActor enum BirdsongPose { static var pressed = false }
 
 // Where a ringing alarm's card would be, on Home and Alarms: what is playing and why, and Stop.
+// On Home it is a slab the size of the next alarm's card, whose place it takes (`slab`, with that card's height): the
+// words on the left, Stop at its end, and a Stop that didn't land said where the words are, so the card is one size
+// from the moment it comes to the moment it goes and nothing under it moves (12-23, upright: the tall card pushed
+// "Chumby Classic" half under the tab bar; its note, a row more, narrowed the device, which grew back as the note left.
+// Richard: "weird resizing issues … just weird and janky").
 struct BirdsongCard: View {
     @EnvironmentObject var model: ChumbyModel
+    @Environment(\.colorScheme) private var scheme
+    var slab = false
+    var minHeight: CGFloat = 0
     // Its words, kept while the card fades after Stop.
     @State private var frozen: RingBirdsong?
     // The Stop's word ("Stopping…"), kept while the card leaves after a Stop that landed: it leaves as it stood, dimmed,
     // never back at full strength for a frame (12-23, the film).
     @State private var leavingAs: String?
+    private func title(_ working: String?, size: CGFloat) -> some View {
+        ZStack {
+            Text(working ?? "Backup beep").id(working ?? "birdsong")
+                .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)), removal: .opacity.animation(.easeOut(duration: 0.14))))
+        }
+        .font(.custom("Trebuchet MS", size: size).weight(.bold))
+    }
+    private func stop(_ working: String?) -> some View {
+        // The ringing card's Stop, alone.
+        Button { model.stopBirdsong() } label: {
+            Label("Stop", systemImage: "stop.fill").lineLimit(1).foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .contentShape(Capsule())
+                .glassEffect(.regular.tint(ChumbyPalette.orange).interactive(), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .font(.custom("Trebuchet MS", size: 20).weight(.bold))
+        .opacity(working != nil ? 0.45 : 1).allowsHitTesting(working == nil)
+        .accessibilityLabel("Stop the backup beep")
+    }
+    private var words: String { (model.birdsong ?? frozen)?.words ?? "" }
     var body: some View {
         let working = model.ringWorking ?? leavingAs
-        VStack(spacing: 14) {
-            VStack(spacing: 3) {
-                ZStack {
-                    Text(working ?? "Backup beep").id(working ?? "birdsong")
-                        .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)), removal: .opacity.animation(.easeOut(duration: 0.14))))
+        Group {
+            if slab {
+                let failed = model.failed("ring")
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        title(working, size: 20).lineLimit(1).minimumScaleFactor(0.8)
+                        // Two lines' room, whichever is said: why it beeps, or that the Stop didn't land.
+                        ZStack(alignment: .leading) {
+                            if let failed {
+                                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                    Image(systemName: "exclamationmark.circle.fill")
+                                    Text(failed)
+                                }
+                                .fontWeight(.medium).foregroundStyle(ChumbyPalette.warn(scheme == .dark))
+                                .accessibilityElement(children: .combine)
+                                .transition(.opacity)
+                            } else {
+                                Text(words).foregroundStyle(.secondary).transition(.opacity)
+                            }
+                        }
+                        .font(.custom("Trebuchet MS", size: 14)).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.leading)
+                        .frame(minHeight: 34, alignment: .leading)
+                        .animation(.easeOut(duration: 0.2), value: failed)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    stop(working).frame(width: 128)
                 }
-                .font(.custom("Trebuchet MS", size: 24).weight(.bold))
-                Text((model.birdsong ?? frozen)?.words ?? "").font(.custom("Trebuchet MS", size: 16)).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 18).padding(.vertical, 16)
+                .frame(maxWidth: .infinity, minHeight: minHeight)
+            } else {
+                VStack(spacing: 14) {
+                    VStack(spacing: 3) {
+                        title(working, size: 24)
+                        Text(words).font(.custom("Trebuchet MS", size: 16)).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity)
+                    stop(working)
+                    if let f = model.failed("ring") { FailNote(text: f) }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity)
-            // The ringing card's Stop, alone.
-            Button { model.stopBirdsong() } label: {
-                Label("Stop", systemImage: "stop.fill").lineLimit(1).foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 56)
-                    .contentShape(Capsule())
-                    .glassEffect(.regular.tint(ChumbyPalette.orange).interactive(), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .font(.custom("Trebuchet MS", size: 20).weight(.bold))
-            .opacity(working != nil ? 0.45 : 1).allowsHitTesting(working == nil)
-            .accessibilityLabel("Stop the backup beep")
-            if let f = model.failed("ring") { FailNote(text: f) }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity)
         .onAppear { frozen = model.birdsong }
         .onChange(of: model.birdsong) { _, b in if let b { frozen = b } }
         // The word stays once the backup is gone with it (the Stop landed); it goes when the backup is still here (it didn't).
